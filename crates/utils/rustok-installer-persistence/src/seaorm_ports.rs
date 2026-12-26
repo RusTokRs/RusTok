@@ -958,7 +958,7 @@ fn requested_installation_schema(plan: &InstallPlan) -> rustok_migrations::Insta
     installation_schema_for_profile(plan.topology.event_delivery)
 }
 
-fn installation_schema_for_profile(
+pub(crate) fn installation_schema_for_profile(
     profile: InstallEventDelivery,
 ) -> rustok_migrations::InstallationSchema {
     match profile {

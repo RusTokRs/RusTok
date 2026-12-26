@@ -244,12 +244,25 @@ fn runtime_ca(directory: &Path, identity: &tls_identity::TlsIdentity) -> PathBuf
 #[tokio::test]
 #[ignore = "explicit PostgreSQL plus independently built, staged release artifacts"]
 async fn postgres_generated_remote_release_artifact_contract() {
+    run_contract(false).await;
+}
+
+#[tokio::test]
+#[ignore = "explicit PostgreSQL plus independently installed registry consumer versions"]
+async fn postgres_generated_remote_registry_package_contract() {
+    run_contract(true).await;
+}
+
+async fn run_contract(package: bool) {
     let url = std::env::var("RUSTOK_SCAFFOLD_TEST_POSTGRES_URL").unwrap();
     let name = unique_postgres_database_name("scaffold_release");
     let bundle = PathBuf::from(std::env::var_os("RUSTOK_SCAFFOLD_RELEASE_BUNDLE").unwrap());
     let manifest: Value =
         serde_json::from_slice(&fs::read(bundle.join("manifest.json")).unwrap()).unwrap();
-    assert_eq!(manifest["profile"], "release");
+    assert_eq!(
+        manifest["profile"],
+        if package { "package" } else { "release" }
+    );
     let owner = Artifact::load(
         bundle
             .join("owner")
@@ -263,6 +276,22 @@ async fn postgres_generated_remote_release_artifact_contract() {
         &manifest["consumer"],
     );
     assert_ne!(owner.sha256, client.sha256);
+    let next_package = if package {
+        let next = Artifact::load(
+            bundle
+                .join("consumer-next")
+                .join(format!("consumer{}", std::env::consts::EXE_SUFFIX)),
+            &manifest["consumer_next"],
+        );
+        assert_ne!(
+            client.sha256, next.sha256,
+            "upgrade must produce an independently built consumer"
+        );
+        Some(next)
+    } else {
+        None
+    };
+
     // Runtime files are staged into a new private directory, not the source or
     // compiler target directory. A byte-tampered copy must never execute.
     let deployment = tempfile::tempdir().unwrap();
@@ -279,7 +308,7 @@ async fn postgres_generated_remote_release_artifact_contract() {
     assert_ne!(first.ca, replacement.ca);
     let first_token = format!("fixture-release-{}", Uuid::new_v4().simple());
     let next_token = format!("fixture-release-{}", Uuid::new_v4().simple());
-    with_postgres_database(&url, &name, |fixture| async move {
+    with_postgres_database(&url, &name, move |fixture| async move {
         let db = fixture.connection();
         // The release binary must refuse a missing schema, not create one.
         let mut runtime = Runtime {
@@ -347,7 +376,10 @@ async fn postgres_generated_remote_release_artifact_contract() {
         // Both deployed process locations and their configuration change.
         // No cargo build or combined owner/client test process participates.
         let next_owner = owner.deploy(&deployment.path().join("owner-v2"));
-        let next_client = client.deploy(&deployment.path().join("client-v2"));
+        let next_client = next_package
+            .as_ref()
+            .unwrap_or(&client)
+            .deploy(&deployment.path().join("client-v2"));
         let next_ca = runtime_ca(next_client.path.parent().unwrap(), &replacement);
         let service = runtime.start(&fixture, &next_owner, &replacement, &next_token);
         runtime
@@ -398,7 +430,15 @@ async fn postgres_generated_remote_release_artifact_contract() {
                 )
                 .await,
         );
-        assert_eq!(serde_json::from_str::<Value>(&replay).unwrap(), original);
+        let replay: Value = serde_json::from_str(&replay).unwrap();
+        if package {
+            assert_eq!(original["package_version"], manifest["old_version"]);
+            assert_eq!(replay["package_version"], manifest["new_version"]);
+            assert_eq!(replay["create"], original["create"]);
+            assert_eq!(replay["edit"], original["edit"]);
+        } else {
+            assert_eq!(replay, original);
+        }
         assert_durable(&db, id).await;
         service.terminate().await.unwrap();
         Ok::<_, sea_orm::DbErr>(())

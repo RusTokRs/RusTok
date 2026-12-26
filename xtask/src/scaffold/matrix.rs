@@ -11,9 +11,12 @@ use std::process::{Command, Output};
 mod fba_public_collection_api;
 mod fba_public_mounted_api;
 mod fixtures;
+mod local_package_registry;
 mod mounted_api;
 mod port_api;
 mod public_mounted_api;
+mod remote_package_api;
+mod remote_package_consumer;
 mod remote_port_api;
 mod remote_release_api;
 mod selected_fba_admin_api;
@@ -24,7 +27,7 @@ mod selected_next_storefront_api;
 mod selected_public_projection_api;
 mod selected_standalone_form_api;
 
-pub(crate) const USAGE: &str = "cargo xtask module verify-scaffold [--offline] [--generated-api-tests-only | --generated-fba-api-tests-only | --generated-mounted-api-tests-only | --generated-public-mounted-api-tests-only | --generated-fba-public-mounted-api-tests-only | --generated-fba-public-collection-api-tests-only | --generated-port-api-tests-only | --generated-remote-port-api-tests-only | --generated-remote-tls-api-tests-only | --generated-remote-release-api-tests-only | --generated-selected-public-projection-api-tests-only | --generated-selected-fba-public-projection-api-tests-only | --generated-selected-fba-public-tls-projection-api-tests-only | --generated-selected-fba-broker-api-tests-only | --generated-selected-fba-admin-api-tests-only | --generated-selected-fba-tls-api-tests-only | --generated-selected-standalone-form-api-tests-only | --generated-selected-next-admin-api-tests-only | --generated-selected-next-storefront-api-tests-only | --record-ports-only | --flex-donor-only | --public-index-only | --public-search-only | --public-cache-only | --public-events-only | --standalone-outbox-only | --standalone-projections-only | --composition-only | --admin-clients-only | --storefront-browser-only] [--postgres (generated API tests only)] [--dry-run (generated API tests only)] [--compile-only (selected FBA broker profile only)]";
+pub(crate) const USAGE: &str = "cargo xtask module verify-scaffold [--offline] [--generated-api-tests-only | --generated-fba-api-tests-only | --generated-mounted-api-tests-only | --generated-public-mounted-api-tests-only | --generated-fba-public-mounted-api-tests-only | --generated-fba-public-collection-api-tests-only | --generated-port-api-tests-only | --generated-remote-port-api-tests-only | --generated-remote-tls-api-tests-only | --generated-remote-release-api-tests-only | --generated-remote-package-api-tests-only | --generated-selected-public-projection-api-tests-only | --generated-selected-fba-public-projection-api-tests-only | --generated-selected-fba-public-tls-projection-api-tests-only | --generated-selected-fba-broker-api-tests-only | --generated-selected-fba-admin-api-tests-only | --generated-selected-fba-tls-api-tests-only | --generated-selected-standalone-form-api-tests-only | --generated-selected-next-admin-api-tests-only | --generated-selected-next-storefront-api-tests-only | --record-ports-only | --flex-donor-only | --public-index-only | --public-search-only | --public-cache-only | --public-events-only | --standalone-outbox-only | --standalone-projections-only | --composition-only | --admin-clients-only | --storefront-browser-only] [--postgres (generated API tests only)] [--dry-run (generated API tests only)] [--compile-only (selected FBA broker profile only)]";
 
 const GENERATED_FBA_API_OWNER: &str = "rustok-scaffold-matrix-fba-api";
 const GENERATED_FBA_API_TEST: &str = "generated_fba_admin_graphql_receipts";
@@ -271,6 +274,7 @@ pub(crate) fn command(args: &[String]) -> Result<()> {
             | "--generated-remote-port-api-tests-only"
             | "--generated-remote-tls-api-tests-only"
             | "--generated-remote-release-api-tests-only"
+            | "--generated-remote-package-api-tests-only"
             | "--generated-selected-public-projection-api-tests-only"
             | "--generated-selected-fba-public-projection-api-tests-only"
             | "--generated-selected-fba-public-tls-projection-api-tests-only"
@@ -307,6 +311,11 @@ pub(crate) fn command(args: &[String]) -> Result<()> {
     let public_mounted_api = profile == Some("--generated-public-mounted-api-tests-only");
     let remote_tls_api = profile == Some("--generated-remote-tls-api-tests-only");
     let remote_release_api = profile == Some("--generated-remote-release-api-tests-only");
+    let remote_package_api = profile == Some("--generated-remote-package-api-tests-only");
+    ensure!(
+        !remote_package_api || !offline || dry_run,
+        "Package fixture needs Cargo registry resolution; --offline is not supported for a fresh index"
+    );
     let remote_port_api =
         profile == Some("--generated-remote-port-api-tests-only") || remote_tls_api;
     let fba_public_mounted_api = profile == Some("--generated-fba-public-mounted-api-tests-only");
@@ -338,6 +347,7 @@ pub(crate) fn command(args: &[String]) -> Result<()> {
         || port_api
         || remote_port_api
         || remote_release_api
+        || remote_package_api
         || fba_public_mounted_api
         || fba_public_collection_api
         || selected_projection_api
@@ -348,7 +358,9 @@ pub(crate) fn command(args: &[String]) -> Result<()> {
         || selected_next_admin_api
         || selected_next_storefront_api;
     ensure!(
-        !(remote_port_api || remote_release_api) || generated_postgres || dry_run,
+        !(remote_port_api || remote_release_api || remote_package_api)
+            || generated_postgres
+            || dry_run,
         "Remote RecordPort requires explicit --postgres and a disposable PostgreSQL fixture"
     );
     ensure!(
@@ -394,6 +406,8 @@ pub(crate) fn command(args: &[String]) -> Result<()> {
             fba_public_mounted_api::preview(offline, generated_postgres)
         } else if public_mounted_api {
             public_mounted_api::preview(offline, generated_postgres)
+        } else if remote_package_api {
+            remote_package_api::preview(offline, generated_postgres)
         } else if remote_release_api {
             remote_release_api::preview(offline, generated_postgres)
         } else if remote_port_api {
@@ -421,6 +435,7 @@ pub(crate) fn command(args: &[String]) -> Result<()> {
     if !compile_only
         && (remote_tls_api
             || remote_release_api
+            || remote_package_api
             || selected_fba_tls_api
             || selected_fba_projection_tls
             || selected_fba_broker_api)
@@ -544,6 +559,8 @@ pub(crate) fn command(args: &[String]) -> Result<()> {
         matrix.generated_fba_public_mounted_api_tests(generated_postgres)?;
     } else if public_mounted_api {
         matrix.generated_public_mounted_api_tests(generated_postgres)?;
+    } else if remote_package_api {
+        matrix.generated_remote_package_api_tests(&scratch.root)?;
     } else if remote_release_api {
         matrix.generated_remote_release_api_tests(&scratch.root)?;
     } else if remote_port_api {

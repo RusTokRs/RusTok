@@ -551,6 +551,20 @@ must be rejected before execution. Requires the disposable PostgreSQL URL
 and OpenSSL. This does not publish a registry package, deploy to a public
 network, or certify production ingress/PKI.
 
+Use `cargo xtask module verify-scaffold --generated-remote-package-api-tests-only --postgres`
+for the independent Cargo source package lifecycle. It builds actual Cargo
+archives for the generated ports and their required foundational packages
+(including the workspace-patched Fluent crates), exposes them only through
+a disposable `file://` Git registry index, and builds an external consumer
+with registry versions and no checkout paths or patches. A compatible patch
+upgrade, a yanked version, a locked consumer and a corrupt archive are
+verified using Cargo's own resolution/checksum enforcement. The old and
+updated registry consumers separately execute the real TLS owner contract
+against disposable PostgreSQL and must replay the original UUID receipts.
+Requires Git, OpenSSL, registry dependency resolution, and explicit PostgreSQL;
+a fresh registry cannot use `--offline`. No public registry publication,
+production module control-plane installation or external deployment is made.
+
 Use `cargo xtask module verify-scaffold --generated-selected-fba-public-projection-api-tests-only --postgres`
 for the actual selected **remote FBA** public projection composition. A
 supervised generated service on loopback owns one PostgreSQL database and

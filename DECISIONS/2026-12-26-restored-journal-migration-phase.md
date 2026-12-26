@@ -56,6 +56,13 @@ permission to mutate its data.
   fails rather than being assumed applied.
 - Restrict the restored runner to the explicitly named create-only recovery
   database, with its non-superuser owner and no default PUBLIC CONNECT.
+  Require observed primary cluster system identifier and database OID
+  from the reviewed import; re-observe both on the exact locked migration
+  session before and after each step. Do not infer physical identity from
+  the database name or a matching journal. Observation requires catalog
+  privileges provisioned externally; the archive tool grants none.
+  These narrower recovery identity facts do not replace the Installer
+  supervisor's separately authenticated endpoint/placement identity.
   These structural checks do not establish network isolation or authorize
   any deployment.
 
@@ -151,6 +158,34 @@ subsequent migration admission and later reactivation of omitted owners
 against that admitted active inventory plus preserved history, not a
 fabricated global prefix. The ordinary un-restored install/update path
 continues using its current strict marker and prefix checks.
+
+The default complete restore and explicit partial policy share one reviewed
+import and migration handoff: full mode refuses any missing source module,
+while partial requires the exact named exceptions. Both may select a
+compatible superset and preserve original history. Low-level inspection
+imports without target review are not eligible for this handoff.
+The existing signed fresh-bootstrap receipt carries a migration-plan digest
+and host composition identity; its owner verification is deliberately
+separate from the archive utility's digest acknowledgement. An opaque digest
+field or unverified JSON copy does not establish the actual linked plan,
+current target authorization or database identity. The Installer/Modules
+adapter must resolve and verify those facts before enabling cross-scope
+execution, without linking the host's policy or full runtime into the offline
+archive implementation.
+
+For this read-only target comparison, a newly issued signed bootstrap
+receipt must bind `migration_plan_digest` to the migration owner's
+canonical linked inventory export (SHA-256 of pretty JSON plus the final
+newline, prefixed with `sha256:`). This is the same digest as the reviewed
+request, not a separately supplied source file or a schema-diff digest.
+The native installer adapter derives it from its actual selected inventory
+and matches the independently verified signed host composition, receipt
+validity and reviewed digest. An earlier opaque digest is not silently
+accepted. This comparison produces only a redacted diagnostic with
+execution and serving authorization false. It is not a check of current
+revocation, current operator or data contract, destination DB identity
+or source compatibility; independent owner admission and migration
+execution remain required.
 
 ## Alternatives considered
 

@@ -12,11 +12,11 @@ use std::{
 };
 use toml::{Table, Value};
 
-const OWNER_BIN: &str = "rustok-scaffold-matrix-remote-port-api-service";
-const CLIENT_BIN: &str = "scaffold-release-consumer";
+pub(super) const OWNER_BIN: &str = "rustok-scaffold-matrix-remote-port-api-service";
+pub(super) const CLIENT_BIN: &str = "scaffold-release-consumer";
 const CASE: &str = "postgres_generated_remote_release_artifact_contract";
-const CLIENT: &str = include_str!("remote_release_client.rs.in");
-const SUPERVISOR: &str = include_str!("remote_release_supervisor.rs.in");
+pub(super) const CLIENT: &str = include_str!("remote_release_client.rs.in");
+pub(super) const SUPERVISOR: &str = include_str!("remote_release_supervisor.rs.in");
 const OWNER_GRAPH: &[&str] = &[
     "-p",
     OWNER,
@@ -88,7 +88,7 @@ pub(super) fn preview(offline: bool, postgres: bool) -> Json {
     })
 }
 
-fn manifest(workspace: &Value, supervisor: bool) -> Result<String> {
+pub(super) fn manifest(workspace: &Value, supervisor: bool) -> Result<String> {
     let name = if supervisor {
         "scaffold-release-supervisor"
     } else {
@@ -148,7 +148,7 @@ fn manifest(workspace: &Value, supervisor: bool) -> Result<String> {
     Ok(toml::to_string_pretty(&result)?)
 }
 
-fn verify_port_features(graph: &str, required: &str, forbidden: &str) -> Result<()> {
+pub(super) fn verify_port_features(graph: &str, required: &str, forbidden: &str) -> Result<()> {
     let mut resolved = std::collections::BTreeSet::new();
     for line in graph.lines() {
         let Some((package, features)) = line.split_once('|') else {
@@ -171,11 +171,11 @@ fn verify_port_features(graph: &str, required: &str, forbidden: &str) -> Result<
     Ok(())
 }
 
-fn sha256(path: &Path) -> Result<String> {
+pub(super) fn sha256(path: &Path) -> Result<String> {
     Ok(hex::encode(Sha256::digest(fs::read(path)?)))
 }
 
-fn stage(executable: &Path, path: &Path) -> Result<Json> {
+pub(super) fn stage(executable: &Path, path: &Path) -> Result<Json> {
     let source_digest = sha256(executable)?;
     fs::create_dir_all(path.parent().context("Artifact has no parent")?)?;
     fs::copy(executable, path)?;
@@ -191,10 +191,19 @@ impl Matrix {
     /// binary from Cargo's executable artifact message, never from a guessed
     /// target path or a debug executable left by another profile.
     fn build_release_artifact(&self, args: &[&str], name: &str) -> Result<PathBuf> {
-        let result = self.cargo_process("build").args(args).output()?;
+        self.build_named_artifact(self.cargo_process("build").args(args), name, "release")
+    }
+
+    pub(super) fn build_named_artifact(
+        &self,
+        command: &mut std::process::Command,
+        name: &str,
+        profile: &str,
+    ) -> Result<PathBuf> {
+        let result = command.output()?;
         ensure!(
             result.status.success(),
-            "Release build {name} failed:\n{}\n{}",
+            "Cargo build {name} failed:\n{}\n{}",
             String::from_utf8_lossy(&result.stdout),
             String::from_utf8_lossy(&result.stderr)
         );
@@ -214,14 +223,14 @@ impl Matrix {
         }
         ensure!(
             matches.len() == 1,
-            "Expected exactly one named Cargo release executable {name}"
+            "Expected exactly one named Cargo executable {name}"
         );
         let path = matches.pop().unwrap();
         ensure!(
-            path.starts_with(fs::canonicalize(&self.target)?.join("release")),
-            "Unexpected release artifact location"
+            path.starts_with(fs::canonicalize(&self.target)?.join(profile)),
+            "Unexpected Cargo artifact profile location"
         );
-        println!("Built release executable {name}");
+        println!("Built {profile} executable {name}");
         Ok(path)
     }
 

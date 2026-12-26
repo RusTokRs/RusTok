@@ -2,7 +2,7 @@
 // database credentials, owner types or service-side transport feature.
 use rustok_api::PortErrorKind;
 use rustok_scaffold_matrix_remote_port_api_ports::{
-    RecordOperation, RecordPort,
+    RECORD_CONTRACT_PACKAGE_VERSION, RecordOperation, RecordPort,
     grpc::{GrpcRecords, private_ca_tls_config},
 };
 use scaffold_release_consumer::{context, read, title};
@@ -119,5 +119,8 @@ async fn main() {
             .kind,
         PortErrorKind::NotFound
     );
-    println!("{}", serde_json::json!({"create": created, "edit": edited}));
+    println!(
+        "{}",
+        serde_json::json!({"create": created, "edit": edited, "package_version": RECORD_CONTRACT_PACKAGE_VERSION})
+    );
 }

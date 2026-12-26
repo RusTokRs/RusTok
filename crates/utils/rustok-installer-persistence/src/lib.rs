@@ -4,6 +4,7 @@
 //! readiness, schema application, durable sessions, step receipts, and the
 //! reusable installer ports shared by the HTTP and CLI wrappers.
 
+mod backup_target;
 mod distribution_observation;
 pub mod entities;
 mod persistence;
@@ -19,6 +20,9 @@ mod update_serving;
 mod update_traffic;
 mod update_workers;
 
+pub use backup_target::{
+    BackupTargetReview, backup_target_inventory_sha256, inspect_backup_target,
+};
 pub use distribution_observation::{
     InstallerDeployment, InstallerOperationsTools, bind_install_rollout_command,
     observe_install_distribution_deployment, submit_install_distribution_rollout,

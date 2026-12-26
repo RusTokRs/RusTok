@@ -453,8 +453,11 @@ refused. No production partial serving is mounted.
 
 The target executable exposes the explicit offline command
 `rustok-migrate restore-phase --schema standard|iggy --isolated-target --acknowledge SHA request.json`.
-The request is prepared from a verified archive and private partial import
-receipt by the backup CLI. The adapter requires its exact digest
+The request is prepared from a verified archive and private full or partial
+reviewed import receipt by the backup CLI. Both modes share the same request
+and runner; the full mode requires every captured owner and no exclusions.
+The request carries the general `import_acknowledgement_sha256` field;
+reprepare transient requests generated before this change. The adapter requires its exact digest
 acknowledgement and compares the SHA-256 of the actual linked inventory's
 canonical export bytes before connecting. It selects the explicit compiled
 schema instead of guessing from sparse history; full and phase `up`
@@ -485,8 +488,33 @@ Standard scope change, or unsupported layout change. Ambiguous, malformed
 or foreign-owner reserved markers fail closed. An unmarked declaration
 alone proves no layout. The separate admission design is recorded in the
 [restored journal ADR](../../../DECISIONS/2026-12-26-restored-journal-migration-phase.md#standard-composition-change-and-layout-admission).
-Targeted diagnostics and refusal evidence are pending CI; no ordinary
-host, installer or update behavior changes in this slice.
+[Run 51975747318](https://github.com/RusTokRs/RusTok/actions/runs/51975747318)
+on `e8ef75ba` passed thirteen exact unit invocations, both physical
+fixtures, formatting and stock composition-base CLI build; ambiguous
+and foreign-owner markers were refused. No ordinary host, installer or
+update behavior changes. [Run 51979751467](https://github.com/RusTokRs/RusTok/actions/runs/51979751467)
+on `6f4d2733` passed fourteen exact unit invocations, both physical
+fixtures, scoped formatting and the stock binary compile check.
+The full reviewed handoff applied interleaved pending steps on synthetic
+owners, retained exact history and replayed without writes.
+The installer can now compare its linked inventory's canonical digest
+with the independently signed target release and reviewed target digest;
+[Installer CLI run 51981334643](https://github.com/RusTokRs/RusTok/actions/runs/51981334643)
+passed the actual Core binary and sixteen exact installer invocations;
+[archive regression 51981334633](https://github.com/RusTokRs/RusTok/actions/runs/51981334633)
+was also green. Cross-scope execution remains closed.
+
+The reviewed restored-phase request now requires the observed PostgreSQL
+cluster system identifier and database OID as well as its isolated name.
+The same catalog query is used by the importer and migration owner; the
+locked non-reconnecting session revalidates the identity, primary and
+isolation facts before and after every migration. Wrong same-name database
+or a different incarnation cannot satisfy the binding. The restore operator
+must already have read access to `pg_control_system()`; the runner does
+not grant permissions. This is a physical identity observation, not an
+authenticated endpoint, archive, current operator or serving receipt.
+Old transient requests require a newly reviewed import. Targeted evidence
+is pending CI.
 
 ### Verification evidence
 

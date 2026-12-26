@@ -1,12 +1,14 @@
-//! Read-only handoff from a verified partial import to the target distribution's
+//! Read-only handoff from a verified full or partial import to the target distribution's
 //! canonical restored-phase CLI. This is operator review evidence, not release
 //! authentication, DDL authority for a live database, or serving admission.
 
 use crate::{
-    CompositionPassport, IdentityEvidence, PartialDatabaseRestore,
+    CompositionPassport, IdentityEvidence, ReviewedDatabaseRestore,
     pack::open_regular,
-    partial::{ArchiveDigestReader, plan_partial},
-    preview_identity, preview_migration_names, verify,
+    preview_identity, preview_migration_names,
+    restore_db::staged_database_name,
+    reviewed_import::{ArchiveDigestReader, ImportMode, plan_import},
+    verify,
 };
 use anyhow::{Context, Result, ensure};
 use rustok_migrations::{
@@ -41,6 +43,23 @@ fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T> {
     serde_json::from_slice(&read_bytes(path)?).context("parse restored request evidence")
 }
 
+pub fn prepare_full_migration_request(
+    reader: impl Read,
+    staged: &Path,
+    target: &CompositionPassport,
+    target_plan: &Path,
+    target_evidence_dir: &Path,
+) -> Result<RestoredPhasePreview> {
+    prepare_migration_request(
+        reader,
+        staged,
+        target,
+        target_plan,
+        target_evidence_dir,
+        ImportMode::Full,
+    )
+}
+
 pub fn prepare_partial_migration_request(
     reader: impl Read,
     staged: &Path,
@@ -48,35 +67,56 @@ pub fn prepare_partial_migration_request(
     target_plan: &Path,
     target_evidence_dir: &Path,
 ) -> Result<RestoredPhasePreview> {
+    prepare_migration_request(
+        reader,
+        staged,
+        target,
+        target_plan,
+        target_evidence_dir,
+        ImportMode::Partial,
+    )
+}
+
+fn prepare_migration_request(
+    reader: impl Read,
+    staged: &Path,
+    target: &CompositionPassport,
+    target_plan: &Path,
+    target_evidence_dir: &Path,
+    mode: ImportMode,
+) -> Result<RestoredPhasePreview> {
     ensure!(
         fs::symlink_metadata(staged)?.is_dir(),
-        "partial import evidence must be in a real private staging directory"
+        "reviewed import evidence must be in a real private staging directory"
     );
-    let receipt: PartialDatabaseRestore = read_json(&staged.join("partial-import-receipt.json"))?;
+    let receipt: ReviewedDatabaseRestore = read_json(&staged.join(mode.receipt_file()))?;
+    receipt.database_identity.validate()?;
     ensure!(
-        receipt.outcome == "isolated_partial_database_import"
+        receipt.outcome == mode.outcome()
+            && staged_database_name(staged)? == receipt.database
             && !receipt.migration_authorized
             && !receipt.serving_authorized
             && !receipt.storage_imported
             && fs::canonicalize(&receipt.staging)? == fs::canonicalize(staged)?,
-        "partial import receipt does not identify this isolated staging directory"
+        "reviewed import receipt does not identify this isolated staging directory"
     );
 
     let mut reader = ArchiveDigestReader::new(reader);
     let manifest = verify(&mut reader)?;
     let archive_sha256 = reader.finish();
-    let partial = plan_partial(
+    let reviewed = plan_import(
         &manifest,
         archive_sha256.clone(),
         target,
+        mode,
         &receipt.excluded_modules,
     )?;
-    let persisted: serde_json::Value = read_json(&staged.join("partial-restore-plan.json"))?;
+    let persisted: serde_json::Value = read_json(&staged.join(mode.plan_file()))?;
     ensure!(
-        partial.acknowledgement_sha256 == receipt.acknowledgement_sha256
+        reviewed.acknowledgement_sha256 == receipt.acknowledgement_sha256
             && receipt.archive_migration_journal_sha256
                 == manifest.migration_journal.entries_sha256
-            && serde_json::to_value(&partial)? == persisted,
+            && serde_json::to_value(&reviewed)? == persisted,
         "archive/target/exclusion evidence differs from acknowledged isolated import"
     );
 
@@ -221,10 +261,11 @@ pub fn prepare_partial_migration_request(
     RestoredPhasePreview::new(RestoredPhaseRequest {
         archive_sha256,
         target_manifest_sha256: target.declared_manifest_sha256.clone(),
-        partial_import_acknowledgement_sha256: receipt.acknowledgement_sha256,
+        import_acknowledgement_sha256: receipt.acknowledgement_sha256,
         target_inventory_sha256: names.target_inventory_sha256,
         phase: RestoredExecutionPhase {
             isolated_database: receipt.database,
+            database_identity: receipt.database_identity,
             captured,
             excluded_modules: receipt.excluded_modules,
             steps: names.target_not_applied,

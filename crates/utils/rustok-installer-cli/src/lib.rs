@@ -37,6 +37,8 @@ use rustok_runtime::{RuntimeComposition, db_clone};
 use rustok_worker_transport::MutualTlsClientConfig;
 use uuid::Uuid;
 
+mod backup_target;
+
 pub struct InstallerCommandProvider {
     runtime: RuntimeComposition,
     deployment: InstallerDeployment,
@@ -899,6 +901,12 @@ impl CommandProvider for InstallerCommandProvider {
             .with_explicit_target(),
             CommandDescriptor::new(
                 "install",
+                "inspect-backup-target",
+                "Compare a signed target release to the linked recovery migration inventory without database access",
+            )
+            .with_explicit_target(),
+            CommandDescriptor::new(
+                "install",
                 "preflight",
                 "Validate installer policy without database access or mutation",
             )
@@ -1008,6 +1016,9 @@ impl CommandProvider for InstallerCommandProvider {
     async fn execute(&self, request: CommandRequest) -> CliCoreResult<CommandOutcome> {
         match (request.namespace.as_str(), request.name.as_str()) {
             ("install", "plan") => return install_plan_command(&request.args),
+            ("install", "inspect-backup-target") => {
+                return backup_target::inspect_command(&request.args);
+            }
             ("install", "preflight") => {
                 return install_preflight_command(&request.args, &self.selected_deployment()?);
             }
@@ -2217,6 +2228,181 @@ mod tests {
             std::env::temp_dir().join(format!("rustok-test-receipt-{}.json", uuid::Uuid::new_v4()));
         std::fs::write(&path, serde_json::to_vec(&receipt).unwrap()).unwrap();
         (path, public_key)
+    }
+
+    #[tokio::test]
+    async fn backup_target_inspection_binds_signed_release_to_real_linked_inventory() {
+        use base64::{Engine, engine::general_purpose::STANDARD};
+        use ed25519_dalek::{Signer, SigningKey};
+        use rustok_installer::InstallEventDelivery;
+        let now = chrono::Utc::now();
+        let (mut receipt, public_key) = signed_base_distribution_receipt(now);
+        let actual = rustok_installer_persistence::backup_target_inventory_sha256(
+            InstallEventDelivery::Outbox,
+        )
+        .unwrap();
+        let path =
+            std::env::temp_dir().join(format!("rustok-backup-target-{}.json", Uuid::new_v4()));
+        let sign = |receipt: &mut rustok_modules::ModuleStaticDistributionBootstrapReceipt| {
+            let signing_key = SigningKey::from_bytes(&[7_u8; 32]);
+            receipt.signature = STANDARD.encode(
+                signing_key
+                    .sign(
+                        &rustok_api::manifest_hash::canonical_json_bytes(&receipt.payload).unwrap(),
+                    )
+                    .to_bytes(),
+            );
+        };
+        let runtime = RuntimeComposition::without_database(serde_json::Value::Null);
+        let provider = command_provider(&runtime);
+        let args = |digest: &str, event: &str| {
+            serde_json::json!({
+                "options": {
+                    "event_delivery": event,
+                    "target_inventory_sha256": digest,
+                    "base_distribution_receipt": path,
+                    "base_distribution_public_key": public_key,
+                }
+            })
+        };
+        // A valid signature over the existing placeholder digest is insufficient.
+        std::fs::write(&path, serde_json::to_vec(&receipt).unwrap()).unwrap();
+        let error = provider
+            .execute(CommandRequest::new(
+                "install",
+                "inspect-backup-target",
+                args(&actual, "outbox"),
+                false,
+            ))
+            .await
+            .unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("does not bind the linked canonical migration inventory")
+        );
+
+        receipt.payload.migration_plan_digest = format!("sha256:{actual}");
+        sign(&mut receipt);
+        std::fs::write(&path, serde_json::to_vec(&receipt).unwrap()).unwrap();
+        let outcome = provider
+            .execute(CommandRequest::new(
+                "install",
+                "inspect-backup-target",
+                args(&actual, "outbox"),
+                false,
+            ))
+            .await
+            .unwrap();
+        assert_eq!(outcome.exit_code, 0);
+        assert_eq!(outcome.data["target_inventory_sha256"], actual);
+        assert_eq!(
+            outcome.data["signed_receipt_digest"],
+            receipt.digest().unwrap()
+        );
+        assert_eq!(outcome.data["execution_authorized"], false);
+        assert_eq!(outcome.data["serving_authorized"], false);
+        assert_eq!(outcome.data["event_delivery"], "outbox");
+        assert!(!outcome.data.to_string().contains(&public_key));
+        assert!(!outcome.data.to_string().contains(&receipt.signature));
+        // CI invokes the actual stock binary using the same valid signed
+        // fixture, with deliberately unusable database settings.
+        if let Some(dir) = std::env::var_os("RUSTOK_BACKUP_TARGET_CI_DIR") {
+            assert_eq!(std::env::var("CI").ok().as_deref(), Some("true"));
+            let dir = std::path::PathBuf::from(dir);
+            std::fs::write(
+                dir.join("backup-target-receipt.json"),
+                serde_json::to_vec(&receipt).unwrap(),
+            )
+            .unwrap();
+            std::fs::write(dir.join("backup-target-public-key"), &public_key).unwrap();
+            std::fs::write(dir.join("backup-target-inventory"), &actual).unwrap();
+        }
+        assert!(
+            provider
+                .execute(CommandRequest::new(
+                    "install",
+                    "inspect-backup-target",
+                    args(&"0".repeat(64), "outbox"),
+                    false
+                ))
+                .await
+                .is_err()
+        );
+        assert!(
+            provider
+                .execute(CommandRequest::new(
+                    "install",
+                    "inspect-backup-target",
+                    args(&actual, "iggy"),
+                    false
+                ))
+                .await
+                .is_err()
+        );
+        let mut wrong_option = args(&actual, "outbox");
+        wrong_option["options"]["database_url"] = serde_json::json!("fixture-private-connection");
+        let error = provider
+            .execute(CommandRequest::new(
+                "install",
+                "inspect-backup-target",
+                wrong_option,
+                false,
+            ))
+            .await
+            .unwrap_err();
+        assert!(!error.to_string().contains("fixture-private-connection"));
+
+        // Re-signed but different compiled composition must fail independently.
+        let original = receipt.clone();
+        receipt.payload.host_composition_hash = "f".repeat(64);
+        sign(&mut receipt);
+        std::fs::write(&path, serde_json::to_vec(&receipt).unwrap()).unwrap();
+        assert!(
+            provider
+                .execute(CommandRequest::new(
+                    "install",
+                    "inspect-backup-target",
+                    args(&actual, "outbox"),
+                    false
+                ))
+                .await
+                .unwrap_err()
+                .to_string()
+                .contains("differs from linked composition")
+        );
+        // Tampering with a signed digest or an expired signed receipt fails.
+        receipt = original.clone();
+        receipt.payload.migration_plan_digest = format!("sha256:{}", "e".repeat(64));
+        std::fs::write(&path, serde_json::to_vec(&receipt).unwrap()).unwrap();
+        assert!(
+            provider
+                .execute(CommandRequest::new(
+                    "install",
+                    "inspect-backup-target",
+                    args(&actual, "outbox"),
+                    false
+                ))
+                .await
+                .is_err()
+        );
+        receipt = original;
+        receipt.payload.issued_at = now - chrono::Duration::hours(2);
+        receipt.payload.expires_at = now - chrono::Duration::hours(1);
+        sign(&mut receipt);
+        std::fs::write(&path, serde_json::to_vec(&receipt).unwrap()).unwrap();
+        assert!(
+            provider
+                .execute(CommandRequest::new(
+                    "install",
+                    "inspect-backup-target",
+                    args(&actual, "outbox"),
+                    false
+                ))
+                .await
+                .is_err()
+        );
+        std::fs::remove_file(path).unwrap();
     }
 
     #[tokio::test]

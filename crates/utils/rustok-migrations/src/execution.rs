@@ -29,9 +29,10 @@ use sea_orm_migration::sea_orm::{DatabaseTransaction, TransactionError, Transact
 mod recovery;
 pub use recovery::{
     CapturedMigration, DeclaredInstallationBinding, InstallationBindingTransition,
-    RestoredExecutionPhase, RestoredInstallationBindingReview, RestoredMigrationPlan,
-    RestoredPhasePreview, RestoredPhaseRequest, assess_restored_installation_binding,
-    installation_binding, plan_restored_migrations, restored_inventory_sha256,
+    RESTORED_DATABASE_OBSERVATION_SQL, RestoredDatabaseIdentity, RestoredExecutionPhase,
+    RestoredInstallationBindingReview, RestoredMigrationPlan, RestoredPhasePreview,
+    RestoredPhaseRequest, assess_restored_installation_binding, installation_binding,
+    plan_restored_migrations, restored_inventory_sha256,
 };
 
 const MIGRATION_LOCK_KEY: &str = "hashtext('rustok-migrate'), 1";
@@ -316,6 +317,7 @@ enum JournalBoundary {
     Prefix,
     Restored {
         database: String,
+        identity: RestoredDatabaseIdentity,
         captured: Vec<CapturedMigration>,
     },
 }
@@ -385,6 +387,7 @@ impl StepRunner {
                 "invalid isolated database name",
             ));
         }
+        phase.database_identity.validate()?;
         let plan = plan_restored_migrations(&inventory, &phase.captured, &phase.excluded_modules)?;
         if plan.pending != phase.steps {
             return Err(ExecutionError::InvalidRestoredHistory(
@@ -405,6 +408,7 @@ impl StepRunner {
             0..end,
             JournalBoundary::Restored {
                 database: phase.isolated_database,
+                identity: phase.database_identity,
                 captured: phase.captured,
             },
         )
@@ -495,9 +499,10 @@ impl StepRunner {
                 }
                 JournalBoundary::Restored {
                     database: expected,
+                    identity,
                     captured,
                 } => {
-                    recovery::check_database(&database, expected).await?;
+                    recovery::check_database(&database, expected, identity).await?;
                     recovery::observed_progress(&database, captured, &migrations).await
                 }
             }
@@ -566,8 +571,12 @@ impl StepRunner {
                 &read_journal(&self.database).await?,
                 completed,
             ),
-            JournalBoundary::Restored { database, captured } => {
-                recovery::check_database(&self.database, database).await?;
+            JournalBoundary::Restored {
+                database,
+                identity,
+                captured,
+            } => {
+                recovery::check_database(&self.database, database, identity).await?;
                 let observed =
                     recovery::observed_progress(&self.database, captured, &self.migrations).await?;
                 if observed != completed {

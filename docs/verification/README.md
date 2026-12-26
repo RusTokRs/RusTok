@@ -118,8 +118,28 @@ Changed installation composition/layout markers are explicitly refused
 pending [separate rebinding admission](../../DECISIONS/2026-12-26-restored-journal-migration-phase.md#standard-composition-change-and-layout-admission).
 The new read-only classification separates Standard scope changes from
 layout changes, refuses malformed/ambiguous reserved identities and the
-canonical planner checks platform ownership. Targeted diagnostics evidence
-is pending. Authenticated owner-aware execution
+canonical planner checks platform ownership. [Run 51975747318](https://github.com/RusTokRs/RusTok/actions/runs/51975747318)
+on `e8ef75ba` passed thirteen exact unit invocations, both physical fixtures,
+scoped formatting and stock composition-base CLI compilation.
+[Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/51975747318/artifacts/17922234112).
+The full reviewed import mode also binds exact archive/target/mode and
+requires all source modules. Its same-runner interleaved superset and
+receipt redirection refusals passed in
+[run 51979751467](https://github.com/RusTokRs/RusTok/actions/runs/51979751467)
+on `6f4d2733` with fourteen exact unit invocations, both physical fixtures,
+scoped formatting and stock composition-base CLI compilation.
+[Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/51979751467/artifacts/17924547461).
+The installer read-only target inspection now joins the signed release,
+linked composition and linked canonical migration digest with the reviewed
+digest. [Installer CLI run 51981334643](https://github.com/RusTokRs/RusTok/actions/runs/51981334643)
+passed sixteen exact invocations, stock Core CLI inspection with a
+deliberately unusable database URL, and formatting.
+[Archive regression 51981334633](https://github.com/RusTokRs/RusTok/actions/runs/51981334633)
+also passed sixteen targeted invocations and stock migrator compilation.
+Reviewed import now requires current PostgreSQL primary/catalog observation,
+binds the cluster system identifier and database OID, and the locked
+migration session rechecks both. Exact-target and privilege refusal
+evidence is pending CI. Authenticated owner-aware execution
 admission and partial serving are open.
 
 ## Main Documents

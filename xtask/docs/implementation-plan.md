@@ -1274,6 +1274,66 @@ unrelated owners or default host. **34 named executable runtime contracts**.
 A disposable binary deployment stands proven; signed package publication,
 production external deployment/ingress and real-world PKI remain separate.
 
+### Independent Cargo source package lifecycle acceptance
+
+Use `--generated-remote-package-api-tests-only --postgres` for the separate
+generated compact RecordPort package lifecycle. Materialize workspace-inherited
+package/dependency metadata in disposable standalone source copies, including
+the actual workspace-patched Fluent crates, RusToK UI locale foundation and
+API contract. Build real Cargo `.crate` archives and index checksums in a
+private local `file://` Git registry; no registry publishing API or external
+publication is used. The installed consumer manifest and lockfile must
+contain only registry dependencies, including the exact published RecordPort,
+with no source checkout patches, owner, storage, or host graph.
+
+Verify an initial package, an additive patch-version release, a yanked old
+version that refuses fresh selection but preserves the existing locked
+consumer, explicit patch update, and Cargo's rejection of a tampered archive
+whose digest still points to the original bytes. Expose the actual
+compile-time RecordPort package version (distinct from owner service version)
+in the independent test executable. Both versions must execute the actual
+TLS owner over separately deployed binaries: old consumer writes, upgraded
+consumer replays both original UUID receipts after owner restarted and
+rotated its trust and token, proving compatible contract behavior and no
+duplicate data. Record actual execution evidence separately. This is local
+Cargo package lifecycle qualification, not signed production registry
+publication, RusToK module control-plane installation or external ingress.
+
+**Independent Cargo package evidence, 2026-12-26.** The exact
+`cargo xtask module verify-scaffold --generated-remote-package-api-tests-only --postgres`
+run exited 0 on disposable source snapshot
+`757967b6e42d1d0da453ac91426164cb068d189dc416d0ba750f5fc3b6db976d`
+from main `2616ef3b`, PostgreSQL 18.7 and OpenSSL 3.5.10. Both scaffold
+aliases, architecture lint and publish metadata passed. Cargo produced
+actual `.crate` archives of the two vendored Fluent dependencies,
+`rustok-ui-i18n`, `rustok-api` and the generated ports package versions:
+- 0.1.0: `1cc2976685f8f99495fda341301aa60c3c71416bbb76d5bb5f0ef1692f440822`
+- 0.1.1: `1a7af68dc4704bc1e3e5255f3c389742d49fad68eb9040bbcb4525ce43ae3cf0`
+- 0.1.2: expected original checksum
+  `447c022750bf0fc7dc5c10c932e367afd516cb6b87868084c9ea9ac265d896e1`;
+  deliberately corrupted download rejected by Cargo before use.
+
+The private file registry was the sole source for all five local packages,
+including patched Fluent. The installed client graph had only gRPC client
+admission, no checkout paths/owner/storage/host. Fresh exact yanked 0.1.0
+selection was rejected; the old lockfile and executable remained unchanged.
+Explicit update to 0.1.1 produced a different lock and independent binary.
+The named `postgres_generated_remote_registry_package_contract`
+**PASS 1/1** after correcting a supervisor closure lifetime at compilation.
+Actual 0.1.0 client wrote create/edit against real migrated TLS owner; after
+owner redeployment and CA/token rotation the 0.1.1 client attested its package
+version and replayed both exact original UUID receipts, without added receipts,
+records or events. Old trust and token refused writes; one record revision 2,
+two completed receipts, zero Outbox facts. Initial scoped registry/manifest/
+release preview assertions passed 3/3; the corrected supervisor preview
+assertion passed again. File formatting and selected graph checks passed;
+no general tests. Final main sync `9a8e71ae` changes backup/restore and
+migration execution/recovery (not the identity or owner migrations invoked
+by this fixture), docs/workflows, not the generated package or consumer
+sources. **35 named executable runtime contracts**. Isolated real Cargo
+package lifecycle, not production registry signing/module control-plane
+install or an external production deployment.
+
 ## Module authoring sequence
 
 1. In parallel with isolation, close applicable [registration and consumer

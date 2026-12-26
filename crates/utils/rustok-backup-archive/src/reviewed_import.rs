@@ -1,4 +1,4 @@
-//! Explicit named optional-module exclusions for *isolated* database import.
+//! Target-reviewed *isolated* database import, with explicit partial policy.
 //! No data is removed, migrations are not run, and nothing admits serving.
 
 use crate::{CompositionPassport, Manifest, verify};
@@ -50,7 +50,7 @@ pub struct ExcludedOptionalModule {
 }
 
 #[derive(Debug, Serialize)]
-pub struct PartialRestorePlan {
+pub struct ReviewedRestorePlan {
     pub operation: &'static str,
     pub archive_sha256: String,
     pub source_manifest_sha256: String,
@@ -66,11 +66,51 @@ pub struct PartialRestorePlan {
 }
 
 #[derive(Debug, Serialize)]
-pub struct PartialRestorePreview {
-    pub plan: PartialRestorePlan,
+pub struct ReviewedRestorePreview {
+    pub plan: ReviewedRestorePlan,
     /// Explicit acknowledgement binds to the exact verified archive, target
     /// composition and named exclusions. It is not a signature or live authority.
     pub acknowledgement_sha256: String,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum ImportMode {
+    Full,
+    Partial,
+}
+
+impl ImportMode {
+    pub(crate) fn outcome(self) -> &'static str {
+        match self {
+            Self::Full => "isolated_full_database_import",
+            Self::Partial => "isolated_partial_database_import",
+        }
+    }
+
+    pub(crate) fn plan_file(self) -> &'static str {
+        match self {
+            Self::Full => "full-restore-plan.json",
+            Self::Partial => "partial-restore-plan.json",
+        }
+    }
+
+    pub(crate) fn receipt_file(self) -> &'static str {
+        match self {
+            Self::Full => "full-import-receipt.json",
+            Self::Partial => "partial-import-receipt.json",
+        }
+    }
+}
+
+/// Default reviewed import requires every source module; extra target modules
+/// are allowed. No source owner may be silently omitted.
+pub fn preview_full_restore(
+    reader: impl Read,
+    target: &CompositionPassport,
+) -> Result<ReviewedRestorePreview> {
+    let mut reader = ArchiveDigestReader::new(reader);
+    let manifest = verify(&mut reader)?;
+    plan_import(&manifest, reader.finish(), target, ImportMode::Full, &[])
 }
 
 /// Read-only preview; the operator must name precisely the absent optional
@@ -79,18 +119,25 @@ pub fn preview_partial_restore(
     reader: impl Read,
     target: &CompositionPassport,
     excluded: &[String],
-) -> Result<PartialRestorePreview> {
+) -> Result<ReviewedRestorePreview> {
     let mut reader = ArchiveDigestReader::new(reader);
     let manifest = verify(&mut reader)?;
-    plan_partial(&manifest, reader.finish(), target, excluded)
+    plan_import(
+        &manifest,
+        reader.finish(),
+        target,
+        ImportMode::Partial,
+        excluded,
+    )
 }
 
-pub(crate) fn plan_partial(
+pub(crate) fn plan_import(
     manifest: &Manifest,
     archive_sha256: String,
     target: &CompositionPassport,
+    mode: ImportMode,
     excluded: &[String],
-) -> Result<PartialRestorePreview> {
+) -> Result<ReviewedRestorePreview> {
     ensure!(
         archive_sha256.len() == 64
             && archive_sha256
@@ -117,14 +164,22 @@ pub(crate) fn plan_partial(
         .filter(|slug| !target_modules.contains(*slug))
         .collect();
     let named: BTreeSet<_> = excluded.iter().map(String::as_str).collect();
-    ensure!(
-        !named.is_empty() && named.len() == excluded.len(),
-        "name distinct missing optional modules for partial recovery"
-    );
-    ensure!(
-        named == missing,
-        "partial recovery exclusions must exactly match missing source modules"
-    );
+    match mode {
+        ImportMode::Full => ensure!(
+            named.is_empty() && excluded.is_empty() && missing.is_empty(),
+            "full recovery requires every source module; use an explicit partial review for missing optional modules"
+        ),
+        ImportMode::Partial => {
+            ensure!(
+                !named.is_empty() && named.len() == excluded.len(),
+                "name distinct missing optional modules for partial recovery"
+            );
+            ensure!(
+                named == missing,
+                "partial recovery exclusions must exactly match missing source modules"
+            );
+        }
+    }
 
     let registry: BTreeMap<_, _> = manifest
         .identity_evidence
@@ -134,8 +189,8 @@ pub(crate) fn plan_partial(
         .flat_map(|r| &r.modules)
         .map(|m| (m.slug.as_str(), m))
         .collect();
-    // If the observed registry carries a missing owner not captured by the
-    // source declaration, no named exception can safely account for it.
+    // An observed owner outside the declaration cannot be accounted for by
+    // either reviewed mode.
     ensure!(
         registry.keys().all(|slug| selected.contains_key(slug)),
         "archived registry contains undeclared modules"
@@ -203,8 +258,8 @@ pub(crate) fn plan_partial(
             data_status: "unknown",
         });
     }
-    let plan = PartialRestorePlan {
-        operation: "isolated_partial_database_import",
+    let plan = ReviewedRestorePlan {
+        operation: mode.outcome(),
         archive_sha256,
         source_manifest_sha256: manifest.composition.declared_manifest_sha256.clone(),
         target_manifest_sha256: target.declared_manifest_sha256.clone(),
@@ -218,13 +273,20 @@ pub(crate) fn plan_partial(
             .map(|row| row.version.clone())
             .collect(),
         historical_contributors_without_source_module,
-        warning: "Excluded functionality is unavailable. Data ownership and cross-owner compatibility remain unverified. This imports all database data only into a new isolated target; no migration or serving is authorized.",
+        warning: match mode {
+            ImportMode::Full => {
+                "All declared source modules are present. Data ownership and cross-owner compatibility remain unverified. This imports all database data only into a new isolated target; no migration or serving is authorized."
+            }
+            ImportMode::Partial => {
+                "Excluded functionality is unavailable. Data ownership and cross-owner compatibility remain unverified. This imports all database data only into a new isolated target; no migration or serving is authorized."
+            }
+        },
         data_retention: "retain_entire_dump_journal_and_staged_objects",
         migration_authorized: false,
         serving_authorized: false,
     };
     let acknowledgement_sha256 = hex::encode(Sha256::digest(serde_json::to_vec(&plan)?));
-    Ok(PartialRestorePreview {
+    Ok(ReviewedRestorePreview {
         plan,
         acknowledgement_sha256,
     })
@@ -257,6 +319,72 @@ mod tests {
             },
             objects: vec![],
         }
+    }
+
+    fn plan_partial(
+        manifest: &Manifest,
+        archive_sha256: String,
+        target: &CompositionPassport,
+        excluded: &[String],
+    ) -> Result<ReviewedRestorePreview> {
+        plan_import(
+            manifest,
+            archive_sha256,
+            target,
+            ImportMode::Partial,
+            excluded,
+        )
+    }
+
+    #[test]
+    fn full_plan_requires_all_source_modules_and_binds_exact_target() {
+        let source = manifest(
+            "schema=2\n[modules]\nbase={crate='rustok-base',required=true}\nbusiness_plus={crate='rustok-business-plus'}",
+        );
+        let target = composition(
+            "schema=2\n[modules]\nbase={crate='rustok-base',required=true}\nbusiness_plus={crate='rustok-business-plus'}\nextra={crate='rustok-extra'}",
+        );
+        let full = plan_import(&source, "a".repeat(64), &target, ImportMode::Full, &[]).unwrap();
+        assert_eq!(full.plan.operation, "isolated_full_database_import");
+        assert!(full.plan.excluded_modules.is_empty());
+        assert!(!full.plan.migration_authorized && !full.plan.serving_authorized);
+        let changed = plan_import(&source, "b".repeat(64), &target, ImportMode::Full, &[]).unwrap();
+        assert_ne!(full.acknowledgement_sha256, changed.acknowledgement_sha256);
+        let missing = composition("schema=2\n[modules]\nbase={crate='rustok-base',required=true}");
+        assert!(plan_import(&source, "a".repeat(64), &missing, ImportMode::Full, &[]).is_err());
+        assert!(
+            plan_import(
+                &source,
+                "a".repeat(64),
+                &missing,
+                ImportMode::Full,
+                &["business_plus".into()]
+            )
+            .is_err()
+        );
+        assert!(plan_import(&source, "a".repeat(64), &target, ImportMode::Partial, &[]).is_err());
+        let partial = plan_import(
+            &source,
+            "a".repeat(64),
+            &missing,
+            ImportMode::Partial,
+            &["business_plus".into()],
+        )
+        .unwrap();
+        assert_ne!(full.acknowledgement_sha256, partial.acknowledgement_sha256);
+        let reclassified = composition(
+            "schema=2\n[modules]\nbase={crate='rustok-base'}\nbusiness_plus={crate='rustok-business-plus'}",
+        );
+        assert!(
+            plan_import(
+                &source,
+                "a".repeat(64),
+                &reclassified,
+                ImportMode::Full,
+                &[]
+            )
+            .is_err()
+        );
     }
 
     #[test]
