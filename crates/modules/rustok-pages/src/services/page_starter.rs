@@ -1,6 +1,8 @@
 //! Starter templates catalog (presets) for quick page creation.
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use chrono::Utc;
+use rustok_page_builder_ports::render::PageBuilderDocumentRenderingPort;
+use rustok_page_builder_ports::static_landing::PageBuilderStaticLandingPort;
 use sea_orm::{
     ActiveValue::Set,
     ColumnTrait, ConnectionTrait, DatabaseConnection, DbErr, EntityTrait, FromQueryResult,
@@ -236,11 +238,25 @@ pub struct StarterRecoveryPreview {
 #[derive(Clone)]
 pub struct PageStarterService {
     db: DatabaseConnection,
+    builder_computations: super::builder_computations::BuilderComputations,
 }
 
 impl PageStarterService {
     pub fn new(db: DatabaseConnection) -> Self {
-        Self { db }
+        Self {
+            db,
+            builder_computations: Default::default(),
+        }
+    }
+
+    /// Preview computations are selected by the host; storage operations need neither.
+    pub fn with_builder_computations_host(
+        mut self,
+        host: Option<&rustok_api::HostRuntimeContext>,
+    ) -> Self {
+        self.builder_computations =
+            super::builder_computations::BuilderComputations::from_host(host);
+        self
     }
 
     /// Lists built-ins and tenant starters, with tenant records overriding built-ins by key.
@@ -512,7 +528,8 @@ impl PageStarterService {
         strip_site_symbol_projection(&mut resolved.project_mut().extensions);
         let project = encode_starter_editor_document(&resolved)?;
         let html = render_starter_preview(
-            sanitize_starter_preview_body(&project)?,
+            self.builder_computations.renderer()?,
+            sanitize_starter_preview_body(self.builder_computations.static_landing()?, &project)?,
             fly::PageSelection::Index(index),
         )?;
         Ok(StarterRecoveryPreview {
@@ -621,7 +638,7 @@ impl PageStarterService {
             )
         };
         snapshot.commit().await?;
-        if format != rustok_page_builder::PAGE_BUILDER_DOCUMENT_FORMAT {
+        if format != rustok_page_builder_ports::document::PAGE_BUILDER_DOCUMENT_FORMAT {
             return Err(PagesError::validation(
                 "Source is not a Page Builder document",
             ));
@@ -948,7 +965,12 @@ impl PageStarterService {
         }
         let project = if let Some(layout) = custom_layout {
             PageTemplateService::compose_assigned_preview_document(
-                &snapshot, tenant_id, layout, &locale, &document,
+                self.builder_computations.static_landing()?,
+                &snapshot,
+                tenant_id,
+                layout,
+                &locale,
+                &document,
             )
             .await?
         } else {
@@ -956,10 +978,15 @@ impl PageStarterService {
             let project = serde_json::from_str(&resolved).map_err(|error| {
                 PagesError::validation(format!("Invalid starter preview: {error}"))
             })?;
-            sanitize_starter_preview_body(&project)?
+            sanitize_starter_preview_body(self.builder_computations.static_landing()?, &project)?
         };
         snapshot.commit().await?;
-        render_starter_preview(project, fly::PageSelection::First).map(StarterPreview::Html)
+        render_starter_preview(
+            self.builder_computations.renderer()?,
+            project,
+            fly::PageSelection::First,
+        )
+        .map(StarterPreview::Html)
     }
 
     async fn get_selected_on(
@@ -1049,21 +1076,26 @@ fn parse_recovery_content(content: &str) -> PagesResult<serde_json::Value> {
         .map_err(|error| PagesError::validation(format!("Invalid starter draft JSON: {error}")))
 }
 
-fn sanitize_starter_preview_body(project: &serde_json::Value) -> PagesResult<serde_json::Value> {
-    rustok_page_builder::sanitize_static_landing_project(project)
+fn sanitize_starter_preview_body(
+    engine: &dyn PageBuilderStaticLandingPort,
+    project: &serde_json::Value,
+) -> PagesResult<serde_json::Value> {
+    engine
+        .sanitize_static_landing_project(project)
         .map(|sanitized| sanitized.project_data().clone())
         .map_err(|error| PagesError::validation(format!("Unsafe starter preview: {error}")))
 }
 
 fn render_starter_preview(
+    renderer: &dyn PageBuilderDocumentRenderingPort,
     project: serde_json::Value,
     page: fly::PageSelection,
 ) -> PagesResult<String> {
-    let html = rustok_page_builder::render::PageBuilderRenderer
+    let html = renderer
         .render_document_html(
             project,
             page,
-            rustok_page_builder::static_landing::static_publish_render_policy(),
+            rustok_page_builder_ports::landing_artifact::static_publish_render_policy(),
         )
         .map_err(|error| {
             PagesError::validation(format!("Cannot render starter preview: {error}"))

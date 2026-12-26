@@ -127,3 +127,15 @@ catalog scope; the marker grants no access or change of scope. Without a
 dedicated slot, legacy `v1` still mounts categories and eight unfiltered
 arrivals. No other landing, editor, or disabled owner can supply this
 composition.
+
+
+The inert Blog, Shop and Forum marker schemas and option parsers come from
+`rustok-page-builder-ports`; the storefront's actual released-HTML discovery,
+route/section filtering, empty-slot checks, host render callbacks and
+admitted data access remain UI/runtime responsibilities. No authoring markers
+carry authority or a provider URL.
+
+The SSR profile obtains the shared Forum layout validator and empty-slot
+predicate for authored markers directly from the opt-in Page Builder
+ports `forum-layout-analysis` feature. It does not depend on the Builder
+runtime for this artifact-local check. Native rendering remains separate.

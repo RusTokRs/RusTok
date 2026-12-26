@@ -99,15 +99,31 @@ pub struct OciArtifactReference {
 }
 
 impl OciArtifactReference {
-    pub fn validate(&self) -> Result<(), ModuleInstallationError> {
-        if self.registry.trim().is_empty()
-            || self.registry.contains('/')
-            || self.registry.chars().any(char::is_whitespace)
+    pub fn validate_registry_host(registry: &str) -> Result<(), ModuleInstallationError> {
+        if registry.is_empty()
+            || registry.len() > 253
+            || registry.contains(['/', '@', '?', '#', '\\', '%'])
+            || registry
+                .chars()
+                .any(|ch| ch.is_whitespace() || ch.is_control())
+            || !url::Url::parse(&format!("https://{}/", registry)).is_ok_and(|url| {
+                url.host().is_some()
+                    && url.username().is_empty()
+                    && url.password().is_none()
+                    && url.path() == "/"
+                    && url.query().is_none()
+                    && url.fragment().is_none()
+            })
         {
             return Err(ModuleInstallationError::InvalidOciReference(
                 "registry must be a non-empty OCI host".to_string(),
             ));
         }
+        Ok(())
+    }
+
+    pub fn validate(&self) -> Result<(), ModuleInstallationError> {
+        Self::validate_registry_host(&self.registry)?;
         if self.repository.trim().is_empty()
             || self.repository.starts_with('/')
             || self.repository.ends_with('/')

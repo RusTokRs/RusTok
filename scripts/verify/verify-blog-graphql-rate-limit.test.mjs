@@ -100,7 +100,7 @@ function fixture({
   write(
     root,
     "crates/modules/rustok-blog/docs/implementation-plan.md",
-    "blog-graphql-rate-limit-runtime-harness.json Retry-After verify-blog-graphql-rate-limit.mjs",
+    "[Evidence](../contracts/evidence/blog-graphql-rate-limit-runtime-harness.json)",
   );
 
   return root;

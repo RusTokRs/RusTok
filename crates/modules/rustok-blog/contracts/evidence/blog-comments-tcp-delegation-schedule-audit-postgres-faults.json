@@ -6,7 +6,7 @@
   "status": "source_verified_no_compile",
   "compile_policy": "not_run_by_request",
   "runtime_status": "not_run",
-  "generated_from": "crates/modules/rustok-blog/docs/implementation-plan-slice-85.md",
+  "generated_from": "crates/modules/rustok-blog/contracts/evidence/history/implementation-plan-slice-85.md",
   "source_contract": {
     "integration_test": "apps/server/tests/blog_comments_schedule_audit_postgres_faults.rs",
     "slice_84_harness_preserved": "apps/server/tests/blog_comments_schedule_audit_postgres.rs",

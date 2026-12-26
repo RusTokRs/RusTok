@@ -1,8 +1,9 @@
 use std::env;
 use std::error::Error;
 
-use rustok_page_builder::{compile_materialized_static_landing, sanitize_static_landing_project};
+use rustok_page_builder::static_landing::PageBuilderStaticLandingEngine;
 use rustok_page_builder_ports::PageBuilderReviewedPublishRuntime;
+use rustok_page_builder_ports::static_landing::PageBuilderStaticLandingPort;
 use sea_orm::{ConnectOptions, ConnectionTrait, Database, DbBackend, Statement};
 use serde_json::{Value, json};
 
@@ -55,7 +56,7 @@ async fn sanitized_project_hash_survives_postgres_jsonb_roundtrip() -> TestResul
         }]
     });
 
-    let before = sanitize_static_landing_project(&source)?;
+    let before = PageBuilderStaticLandingEngine.sanitize_static_landing_project(&source)?;
     db.execute_raw(Statement::from_sql_and_values(
         DbBackend::Postgres,
         "INSERT INTO pages_sanitized_jsonb_roundtrip (payload) VALUES ($1)",
@@ -71,7 +72,7 @@ async fn sanitized_project_hash_survives_postgres_jsonb_roundtrip() -> TestResul
         .await?
         .ok_or_else(|| std::io::Error::other("JSONB roundtrip regression row is missing"))?;
     let roundtripped: Value = row.try_get("", "payload")?;
-    let after = sanitize_static_landing_project(&roundtripped)?;
+    let after = PageBuilderStaticLandingEngine.sanitize_static_landing_project(&roundtripped)?;
 
     assert_eq!(
         before.project_data(),
@@ -88,10 +89,10 @@ async fn sanitized_project_hash_survives_postgres_jsonb_roundtrip() -> TestResul
         "sanitized-jsonb-roundtrip-postgres",
         json!({ "surface": "storefront", "channel": "web" }),
     )?;
-    let before_materialized =
-        compile_materialized_static_landing(before.project_data(), reviewed.preview_runtime()?)?;
-    let after_materialized =
-        compile_materialized_static_landing(after.project_data(), reviewed.preview_runtime()?)?;
+    let before_materialized = PageBuilderStaticLandingEngine
+        .compile_materialized_static_landing(before.project_data(), reviewed.preview_runtime()?)?;
+    let after_materialized = PageBuilderStaticLandingEngine
+        .compile_materialized_static_landing(after.project_data(), reviewed.preview_runtime()?)?;
 
     assert_eq!(
         before_materialized.artifact.identity.source_hash,

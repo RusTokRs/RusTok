@@ -149,7 +149,7 @@ async fn seed_page(
         page_id: Set(page_id),
         locale: Set("en".to_string()),
         content: Set(builder_document("initial").to_string()),
-        format: Set(rustok_page_builder::PAGE_BUILDER_DOCUMENT_FORMAT.to_string()),
+        format: Set(rustok_page_builder_ports::document::PAGE_BUILDER_DOCUMENT_FORMAT.to_string()),
         updated_at: Set(now),
     }
     .insert(db)

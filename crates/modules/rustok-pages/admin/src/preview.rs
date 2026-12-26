@@ -195,7 +195,7 @@ pub(crate) fn exact_preview_body<'a>(
         .as_ref()
         .filter(|body| {
             body.locale == locale
-                && body.format == rustok_page_builder::PAGE_BUILDER_DOCUMENT_FORMAT
+                && body.format == rustok_page_builder_ports::document::PAGE_BUILDER_DOCUMENT_FORMAT
         })
         .ok_or(PagesBrowserIntentError::LocalizedDocumentNotFound)
 }
@@ -393,7 +393,7 @@ mod tests {
         localized.body = Some(crate::model::PageBody {
             locale: "en".to_string(),
             content: "{}".to_string(),
-            format: rustok_page_builder::PAGE_BUILDER_DOCUMENT_FORMAT.to_string(),
+            format: rustok_page_builder_ports::document::PAGE_BUILDER_DOCUMENT_FORMAT.to_string(),
             content_json: None,
             updated_at: localized.updated_at.clone(),
             state: "draft".to_string(),

@@ -13,8 +13,8 @@ const files = {
   event: "crates/libs/rustok-events/src/blog_comments_schedule_audit.rs",
   writer: "apps/server/src/services/comments_provider_runtime_keyring_schedule_audit_canonical_writer.rs",
   outboxPlan: "crates/modules/rustok-outbox/docs/implementation-plan.md",
-  previousPlan: "crates/modules/rustok-blog/docs/implementation-plan-slice-96.md",
-  plan: "crates/modules/rustok-blog/docs/implementation-plan-slice-97.md",
+  previousPlan: "crates/modules/rustok-blog/contracts/evidence/history/implementation-plan-slice-96.md",
+  plan: "crates/modules/rustok-blog/contracts/evidence/history/implementation-plan-slice-97.md",
 };
 const failures = [];
 const absolute = (relativePath) => path.join(repoRoot, relativePath);

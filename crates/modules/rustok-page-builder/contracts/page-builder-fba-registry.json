@@ -8,6 +8,51 @@
     "builder_contract_version": "1.1",
     "consumer_min_version": "1.0",
     "capabilities": ["preview", "tree", "properties", "publish"],
+    "native_computation_contracts": {
+      "profile": "trusted_embedded_build_only",
+      "authorization": "caller_owner",
+      "remote_selection_supported": false,
+      "document_render": {
+        "contract_source": "crates/modules/rustok-page-builder/ports/src/render.rs",
+        "port": "PageBuilderDocumentRenderingPort",
+        "implementation": "PageBuilderRenderer",
+        "implementation_source": "crates/modules/rustok-page-builder/src/render.rs",
+        "binding_source": "crates/modules/rustok-page-builder/src/module.rs",
+        "consumer_selection_source": "crates/modules/rustok-pages/src/services/builder_computations.rs",
+        "selected_operations": ["layout_assignment_preview", "draft_layout_preview", "starter_preview", "starter_recovery_preview"]
+      },
+      "static_landing": {
+        "contract_source": "crates/modules/rustok-page-builder/ports/src/static_landing.rs",
+        "port": "PageBuilderStaticLandingPort",
+        "implementation": "PageBuilderStaticLandingEngine",
+        "implementation_source": "crates/modules/rustok-page-builder/src/static_landing.rs",
+        "binding_source": "crates/modules/rustok-page-builder/src/module.rs",
+        "consumer_selection_source": "crates/modules/rustok-pages/src/services/builder_computations.rs",
+        "selected_operations": ["authorized_layout_preview", "starter_preview", "layout_freshness", "exact_artifact_rebuild", "reviewed_publish", "publish_manifest_provenance", "starter_import_preflight"],
+        "publish_receipt_participant_source": "crates/modules/rustok-pages/src/services/page/publish_manifest.rs",
+        "transaction_owner": "pages",
+        "source_admission": "native_full_revalidation",
+        "immutable_reads_require_engine": false
+      },
+      "scenario_release": {
+        "contract_source": "crates/modules/rustok-page-builder/ports/src/scenario/api.rs",
+        "port": "PageBuilderRuntimeScenarioReleasePort",
+        "implementation": "PageBuilderRuntimeScenarioReleaseInspector",
+        "implementation_source": "crates/modules/rustok-page-builder/src/runtime_scenario_release.rs",
+        "binding_source": "crates/modules/rustok-page-builder/src/module.rs",
+        "consumer_selection_source": "crates/modules/rustok-pages/src/services/scenario_release_binding.rs",
+        "withdrawal": "fail_closed_when_promoted_baseline_requires_evaluation"
+      },
+      "forum_layout": {
+        "projection_source": "crates/modules/rustok-page-builder/ports/src/forum_layout.rs",
+        "implementation_source": "crates/modules/rustok-page-builder/ports/src/forum_workspace_analysis.rs",
+        "profile": "artifact_local_validation",
+        "feature": "forum-layout-analysis",
+        "requires_live_provider": false,
+        "strict_inspection": "validate_forum_layout",
+        "projection_is_admission": false
+      }
+    },
     "preview_runtime_contract": {
       "input": "PageBuilderPreviewRuntime",
       "port": "PageBuilderPreviewRenderingPort",
@@ -43,11 +88,13 @@
       "format": "page_builder_static_publish_sanitization_v2",
       "function": "sanitize_static_landing_project",
       "envelope": "PageBuilderSanitizedStaticLandingProject",
+      "envelope_source": "crates/modules/rustok-page-builder/ports/src/publish_sanitization.rs",
       "hash_algorithm": "sha256",
       "hash_payload": ["format", "policy_format", "policy_hash", "sanitized_project"],
       "policy": {
         "format": "page_builder_static_publish_policy_v14",
         "source": "crates/modules/rustok-page-builder/src/static_publish_policy.rs",
+        "contract_source": "crates/modules/rustok-page-builder/ports/src/static_publish_policy.rs",
         "dto": "PageBuilderStaticPublishPolicy",
         "evidence": "PageBuilderStaticPublishPolicyEvidence",
         "hash_algorithm": "sha256",

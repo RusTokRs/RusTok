@@ -5,7 +5,7 @@ use fly::{
 };
 use leptos::prelude::*;
 use rustok_page_builder::HostFormProviderEndpoints;
-use rustok_page_builder::locale::PageBuilderLocaleContext;
+use rustok_page_builder_ports::locale::PageBuilderLocaleContext;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 

@@ -565,6 +565,20 @@ Requires Git, OpenSSL, registry dependency resolution, and explicit PostgreSQL;
 a fresh registry cannot use `--offline`. No public registry publication,
 production module control-plane installation or external deployment is made.
 
+Use `cargo xtask module verify-scaffold --generated-native-control-plane-api-tests-only --postgres`
+to qualify the generated native owner's **control-plane preparation**. On a
+disposable PostgreSQL instance with the selected composition-base migrations,
+derive portable registry metadata from the actual generated module, upload
+it to private filesystem storage, claim and independently reverify the
+exact stored bytes for two versions, and reject mismatched version/checksum
+and missing canonical publication evidence. The static fixture declaration
+contains no executable artifact digest. Separately package the actual
+generated source into a private CAS, create and read two immutable native
+composition build candidates, verify intake/lease replay and authorization,
+and prove the serving snapshot has not changed. This is the native candidate
+boundary, not dynamic module installation, a signed native release, or
+production deployment. No full server compilation or general suite is needed.
+
 Use `cargo xtask module verify-scaffold --generated-selected-fba-public-projection-api-tests-only --postgres`
 for the actual selected **remote FBA** public projection composition. A
 supervised generated service on loopback owns one PostgreSQL database and

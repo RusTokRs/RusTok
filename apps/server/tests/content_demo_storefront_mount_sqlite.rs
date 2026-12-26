@@ -239,7 +239,12 @@ impl MountedFixture {
                 .iter()
                 .map(|slug| (*slug).to_owned())
                 .collect::<Vec<_>>();
+            let builder_host = rustok_core::ModuleRegistry::new()
+                .register(rustok_page_builder::PageBuilderModule::new())
+                .build_runtime_extensions()?
+                .apply_to_host_runtime(rustok_api::HostRuntimeContext::new(db.clone()));
             let (_, report) = StarterEngine::new(db.clone(), events.clone())
+                .with_page_builder_host(&builder_host)
                 .with_blog_taxonomy_port(blog_taxonomy.clone())
                 .with_forum_taxonomy_port(forum_taxonomy.clone())
                 .import_enabled_defaults(tenant_id, &security, &enabled)

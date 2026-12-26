@@ -1,5 +1,5 @@
 use crate::LandingReadinessPolicy;
-use crate::landing::{LandingProjectInspection, LandingProjectResult};
+use crate::landing::LandingProjectInspection;
 use async_trait::async_trait;
 use fly::{RegistrySet, RenderPolicy, ValidationLimits};
 use rustok_api::PortContext;
@@ -8,6 +8,7 @@ use rustok_page_builder_ports::dto::{
     PreviewPageBuilderInput, PreviewPageBuilderResult, PublishPageBuilderInput,
     PublishPageBuilderResult,
 };
+use rustok_page_builder_ports::landing_artifact::LandingProjectResult;
 use rustok_page_builder_ports::service::{
     PageBuilderCapabilityService, PageBuilderServiceError, PageBuilderServiceResult,
 };

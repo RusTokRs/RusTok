@@ -22,7 +22,7 @@ Public surface and contract invariants are documented in [CRATE_API.md](CRATE_AP
 
 ## Entry points
 
-- `StarterEngine::new(db, event_bus)`: Main entrypoint for importing blueprints.
+- `StarterEngine::new(db, event_bus)`: Main entrypoint for importing blueprints. Bind the actual selected Page Builder computations through `with_page_builder_host(&host)` when importing publishable Pages. Preflight and subsequent owner publication use the same selected engine; missing/withdrawn selection rejects the whole preflight before import writes.
 - `StarterBlueprint`: Typed blueprint definition.
 - `StarterExecutionReport`: Structured execution telemetry and counts.
 - `embedded::default_starter()`: Full built-in starter blueprint for the operational CLI.

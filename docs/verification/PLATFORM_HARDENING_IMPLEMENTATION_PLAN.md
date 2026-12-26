@@ -615,8 +615,32 @@ structurally rather than through a broad text allowlist.
      Reviewed import now records PostgreSQL cluster system identifier and
      database OID, and migration execution rechecks both under its lock.
      Missing catalog privilege, wrong incarnation and same-name foreign
-     cluster are pending targeted CI. Actual database endpoint authorization,
-     data-owner contracts, and cross-scope execution remain separate.
+     cluster refused in [run 51985886227](https://github.com/RusTokRs/RusTok/actions/runs/51985886227)
+     on `d92e15fd`: fifteen exact unit invocations, both physical fixtures,
+     scoped formatting and stock CLI compilation passed.
+     Changed Standard scope now has a distinct read-only archive handoff
+     and linked inventory planner preserving source marker provenance,
+     deferring the target marker and refusing any dependency on that
+     deferred marker. Ordinary execution remains closed. [Run 51987664635](https://github.com/RusTokRs/RusTok/actions/runs/51987664635)
+     on `a1ab15e0` passed fifteen exact unit invocations, both physical
+     fixtures, formatting and actual stock CLI/exporter review.
+     A distinct signature-gated isolated execution command now requires
+     exact request, signed target/source/schema evidence and current
+     bounded authority, using the same locked runner without ordinary
+     marker changes. [Run 51989425801](https://github.com/RusTokRs/RusTok/actions/runs/51989425801)
+     on `d6b8901c` passed fifteen exact unit invocations, both physical
+     fixtures, stock CLI/exporter checks and formatting, including signed
+     synthetic isolated data DDL, failure/resume/no-op and wrong authority
+     refusal. The executor now emits a private no-clobber completion receipt
+     from the actual locked terminal journal, bound to exact permit,
+     request, physical target and retained/deferred scope.
+     [Run 51991354474](https://github.com/RusTokRs/RusTok/actions/runs/51991354474)
+     on `ebd93a8a` passed fifteen exact unit invocations, both physical
+     fixtures, stock CLI checks and formatting. Exact original timestamps,
+     terminal replay, partial/tampered receipt refusal and no-clobber
+     publication were verified. Issuer integration, endpoint/data-owner
+     contracts, durable authenticated operation admission and serving remain
+     separate.
      Verify empty
      and retained-data cases, preserve owner rows/objects/history and expose
      partial outcome; Core, active dependency, integrity and security failures

@@ -23,13 +23,11 @@ mod ui;
 mod contract_tests;
 
 pub use css_scope::{LANDING_SCOPE_SELECTOR, scope_landing_css};
-pub use rustok_page_builder::shop_catalog_slot::ShopCatalogSlot;
+pub use rustok_page_builder_ports::shop_catalog_slot::ShopCatalogSlot;
 #[cfg(feature = "ssr")]
 mod blog_editorial;
 #[cfg(feature = "ssr")]
 mod forum_workspace;
-#[cfg(feature = "ssr")]
-mod published_slot;
 #[cfg(feature = "ssr")]
 mod shop_catalog;
 #[cfg(feature = "ssr")]
@@ -67,8 +65,10 @@ use fly::{
     GrapesJsCodec, PageHead, RenderPolicy, RenderedPage, RichTextHtmlRenderer, RuntimeRenderResult,
 };
 use leptos::prelude::*;
-use rustok_page_builder::render::{
-    PageBuilderRuntimeRenderRequest, PageBuilderRuntimeRenderResponse, render_page_builder_runtime,
+use rustok_page_builder::render::PageBuilderRenderer;
+use rustok_page_builder_ports::render::{
+    PageBuilderDocumentRenderingPort, PageBuilderRuntimeRenderRequest,
+    PageBuilderRuntimeRenderResponse,
 };
 use rustok_ui_core::{UiCspNonce, UiRouteContext};
 use serde::{Deserialize, Serialize};
@@ -152,7 +152,7 @@ pub fn render_storefront_page_with_context(
 ) -> fly::FlyResult<StorefrontRuntimePageOutput> {
     policy.instrument_components = false;
     let PageBuilderRuntimeRenderResponse { result } =
-        render_page_builder_runtime(PageBuilderRuntimeRenderRequest {
+        PageBuilderRenderer.render_runtime(PageBuilderRuntimeRenderRequest {
             project_data,
             selection,
             policy,

@@ -24,7 +24,7 @@ const publicationPath =
 const writerPath =
   'apps/server/src/services/comments_provider_runtime_keyring_schedule_audit_canonical_writer.rs';
 const runtimePath = 'apps/server/src/services/comments_provider_runtime.rs';
-const planPath = 'crates/modules/rustok-blog/docs/implementation-plan-slice-89.md';
+const planPath = 'crates/modules/rustok-blog/contracts/evidence/history/implementation-plan-slice-89.md';
 const evidencePath =
   'crates/modules/rustok-blog/contracts/evidence/blog-comments-audit-canonical-writer.json';
 const temporaryWorkflowPath =

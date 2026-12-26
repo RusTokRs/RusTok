@@ -1,0 +1,378 @@
+use super::{SLUG, context};
+use async_trait::async_trait;
+use rustok_build::{
+    BuildCandidateBinding, BuildExecutionPlan, BuildRequest, BuildRuntimeMode, BuildService,
+    DeploymentProfile, ModuleSpec,
+};
+use rustok_build_source::{
+    ArchiveLimits, CasArchivePublisher, CasArchiveStore, SourceArchiveBuilder,
+};
+use rustok_manifest::{
+    ModulesManifest, ServerBuildConfig, load_modules_manifest, native_build::ServerFeatureGraph,
+};
+use rustok_modules::{
+    ModuleCompositionBuildAdmission, ModuleCompositionBuildEnqueueError,
+    ModuleCompositionBuildEnqueuer, ModuleCompositionOperation, ModuleCompositionSnapshot,
+    ModuleCompositionUpdate, ModuleControlPlane, NativeCandidateBuildAdmissionAuthorizer,
+    NativeCandidateBuildAdmissionCommand, NativeCandidateBuildAdmissionError,
+    NativeCandidateLeaseAuthorizer, NativeCandidateLeaseError, NativeCandidateLeaseRequest,
+    NativeCandidateSourceAuthorizer,
+};
+use sea_orm::{DatabaseConnection, DatabaseTransaction};
+use std::{fs, path::Path};
+use uuid::Uuid;
+
+// Explicit fixture review authority; this is not a production credential.
+struct ReviewedSource {
+    actor: Uuid,
+    digest: String,
+}
+#[async_trait]
+impl NativeCandidateBuildAdmissionAuthorizer for ReviewedSource {
+    async fn authorize_native_candidate(
+        &self,
+        _: &DatabaseTransaction,
+        command: &NativeCandidateBuildAdmissionCommand,
+    ) -> Result<(), NativeCandidateBuildAdmissionError> {
+        if command.context.actor_id == self.actor && command.platform_source_digest == self.digest {
+            Ok(())
+        } else {
+            Err(NativeCandidateBuildAdmissionError::Unauthorized)
+        }
+    }
+}
+struct ReadAuthority(bool);
+#[async_trait]
+impl NativeCandidateSourceAuthorizer for ReadAuthority {
+    async fn authorize_source_read(
+        &self,
+        _: &DatabaseTransaction,
+        _: Uuid,
+    ) -> Result<(), NativeCandidateBuildAdmissionError> {
+        if self.0 {
+            Ok(())
+        } else {
+            Err(NativeCandidateBuildAdmissionError::Unauthorized)
+        }
+    }
+}
+struct Worker(Option<Uuid>);
+#[async_trait]
+impl NativeCandidateLeaseAuthorizer for Worker {
+    async fn authorize_native_candidate_lease(
+        &self,
+        _: &DatabaseTransaction,
+        _: &NativeCandidateLeaseRequest,
+    ) -> Result<Uuid, NativeCandidateLeaseError> {
+        self.0.ok_or(NativeCandidateLeaseError::Unauthorized)
+    }
+}
+
+struct Queue<'a> {
+    base_hash: &'a str,
+    source: &'a Path,
+    actor: Uuid,
+}
+#[async_trait]
+impl ModuleCompositionBuildEnqueuer for Queue<'_> {
+    type Output = Uuid;
+    async fn enqueue(
+        &self,
+        transaction: &DatabaseTransaction,
+        snapshot: &ModuleCompositionSnapshot,
+    ) -> Result<Uuid, ModuleCompositionBuildEnqueueError> {
+        let manifest: ModulesManifest = serde_json::from_value(snapshot.manifest.clone()).unwrap();
+        let graph = ServerFeatureGraph::from_cargo_toml(
+            &fs::read_to_string(self.source.join("apps/server/Cargo.toml")).unwrap(),
+        )
+        .unwrap();
+        let features = graph
+            .composition_roots(|slug| manifest.modules.contains_key(slug), false, false)
+            .unwrap();
+        assert!(
+            graph
+                .effective_module_slugs(&features)
+                .unwrap()
+                .contains(SLUG)
+        );
+        let binding = BuildCandidateBinding {
+            base_revision: snapshot.revision,
+            base_manifest_hash: self.base_hash.into(),
+            target_manifest_hash: snapshot.manifest_hash.clone(),
+        };
+        let request = BuildRequest {
+            manifest_ref: binding.manifest_ref(),
+            manifest_revision: snapshot.revision,
+            manifest_snapshot: snapshot.manifest.clone(),
+            artifact_identity: snapshot.manifest_hash.clone(),
+            requested_by: self.actor.to_string(),
+            reason: Some("generated native candidate contract".into()),
+            modules_delta: "{}".into(),
+            modules: manifest
+                .modules
+                .into_iter()
+                .map(|(slug, spec)| {
+                    (
+                        slug,
+                        ModuleSpec {
+                            source: spec.source,
+                            crate_name: spec.crate_name,
+                            version: spec.version,
+                            git: spec.git,
+                            rev: spec.rev,
+                            path: spec.path,
+                        },
+                    )
+                })
+                .collect(),
+            profile: DeploymentProfile::HeadlessApi,
+            execution_plan: BuildExecutionPlan {
+                runtime_mode: BuildRuntimeMode::Full,
+                cargo_package: "rustok-server".into(),
+                cargo_profile: "release".into(),
+                cargo_target: None,
+                cargo_no_default_features: true,
+                cargo_command: format!(
+                    "cargo build -p rustok-server --release --no-default-features --features {}",
+                    features.join(",")
+                ),
+                cargo_features: features,
+                admin_build: None,
+                storefront_build: None,
+            },
+        };
+        BuildService::request_candidate_on_connection(transaction, request, binding)
+            .await
+            .map(|(build, _)| build.id)
+            .map_err(|e| ModuleCompositionBuildEnqueueError::Store(e.to_string()))
+    }
+}
+
+// Portable candidate input excludes the checkout's Cargo host config;
+// the owner CAS deliberately rejects Cargo config/credentials in source.
+// Copy rather than temporarily removing files from the generated workspace.
+fn portable_source(root: &Path, destination: &Path) {
+    fn copy(root: &Path, current: &Path, destination: &Path) {
+        fs::create_dir(destination).unwrap();
+        for entry in fs::read_dir(current).unwrap() {
+            let entry = entry.unwrap();
+            let path = entry.path();
+            let relative = path.strip_prefix(root).unwrap();
+            if relative == Path::new(".cargo/config.toml") {
+                continue;
+            }
+            let metadata = fs::symlink_metadata(&path).unwrap();
+            assert!(!metadata.file_type().is_symlink());
+            let target = destination.join(entry.file_name());
+            if metadata.is_dir() {
+                copy(root, &path, &target);
+            } else {
+                assert!(metadata.is_file());
+                fs::copy(&path, &target).unwrap();
+            }
+        }
+    }
+    copy(root, root, destination);
+}
+
+pub(super) async fn check(
+    db: &DatabaseConnection,
+    plane: &ModuleControlPlane,
+    source: &Path,
+    base_path: &Path,
+    scratch: &Path,
+    actor: Uuid,
+) {
+    let mut base = load_modules_manifest(base_path).unwrap();
+    base.modules.retain(|_, spec| spec.required);
+    let build = base.build.get_or_insert_with(Default::default);
+    build.server = Some(ServerBuildConfig {
+        embed_admin: Some(false),
+        embed_storefront: Some(false),
+    });
+    build.admin = None;
+    build.storefront = None;
+    build.deployment_profile = Some("headless-api".into());
+    let settings = base.settings.get_or_insert_with(Default::default);
+    settings.integration_defaults.clear();
+    settings.default_enabled = Some(Vec::new());
+    let generated = load_modules_manifest(source.join("modules.toml")).unwrap();
+    assert!(!base.modules.contains_key(SLUG));
+    let mut target = base.clone();
+    target
+        .modules
+        .insert(SLUG.into(), generated.modules[SLUG].clone());
+    let composition = plane.composition();
+    let initial = composition
+        .ensure_active_snapshot(&serde_json::to_value(&base).unwrap(), "scaffold-bootstrap")
+        .await
+        .unwrap();
+    let cas = scratch.join("cas");
+    fs::create_dir(&cas).unwrap();
+    let limits = ArchiveLimits::new(1024 * 1024 * 1024, 1024 * 1024 * 1024, 65536).unwrap();
+    let tar = scratch.join("source.tar");
+    let package = scratch.join("portable-source");
+    portable_source(source, &package);
+    let archive = SourceArchiveBuilder::new(limits)
+        .write(&package, &tar)
+        .unwrap();
+    let published = CasArchivePublisher::new(cas.clone())
+        .unwrap()
+        .publish(&tar, &archive.source_digest, limits)
+        .unwrap();
+    assert_eq!(published.source_digest, archive.source_digest);
+    let restored = scratch.join("verified-source");
+    CasArchiveStore::new(cas.clone())
+        .unwrap()
+        .materialize_with_tree(
+            &format!("cas://{}", archive.source_digest),
+            &archive.source_digest,
+            &restored,
+            limits,
+        )
+        .unwrap();
+    let module_file = format!("crates/modules/{}/rustok-module.toml", super::OWNER);
+    assert_eq!(
+        fs::read(restored.join(&module_file)).unwrap(),
+        fs::read(source.join(&module_file)).unwrap()
+    );
+    let mut updated = target.clone();
+    updated.settings.as_mut().unwrap().default_enabled = Some(vec![SLUG.into()]);
+    let mut builds = Vec::new();
+    let mut overlays = Vec::new();
+    for proposal in [target, updated] {
+        let manifest = serde_json::to_value(&proposal).unwrap();
+        let operation = ModuleCompositionOperation {
+            context: context(actor),
+            expected_revision: initial.revision,
+        };
+        let lease = match composition
+            .admit_build_operation::<Uuid, _>(&operation, &manifest)
+            .await
+            .unwrap()
+        {
+            ModuleCompositionBuildAdmission::Run(lease) => lease,
+            _ => panic!("fresh candidate must have a new receipt lease"),
+        };
+        let queued = composition
+            .enqueue_candidate_build(
+                ModuleCompositionUpdate {
+                    operation: operation.clone(),
+                    manifest: manifest.clone(),
+                },
+                &initial.manifest_hash,
+                &Queue {
+                    base_hash: &initial.manifest_hash,
+                    source,
+                    actor,
+                },
+                lease,
+            )
+            .await
+            .unwrap();
+        match composition
+            .admit_build_operation::<Uuid, _>(&operation, &manifest)
+            .await
+            .unwrap()
+        {
+            ModuleCompositionBuildAdmission::Replay(replay) => {
+                assert_eq!(replay.output, queued.output)
+            }
+            _ => panic!("exact replay must not create another build"),
+        }
+        let input = BuildService::new(db.clone())
+            .read_candidate_release_input(queued.output)
+            .await
+            .unwrap();
+        let overlay = input
+            .publish_native_candidate_overlay(&cas, &archive.source_digest)
+            .unwrap();
+        let command = NativeCandidateBuildAdmissionCommand {
+            context: context(actor),
+            build_id: queued.output,
+            platform_source_digest: archive.source_digest.clone(),
+            overlay_digest: overlay.overlay_digest.clone(),
+        };
+        let intake = plane.native_candidate_build_admission(
+            ReviewedSource {
+                actor,
+                digest: archive.source_digest.clone(),
+            },
+            CasArchiveStore::new(cas.clone()).unwrap(),
+        );
+        let mut unreviewed = command.clone();
+        unreviewed.context = context(Uuid::new_v4());
+        assert!(matches!(
+            intake.admit(unreviewed).await,
+            Err(NativeCandidateBuildAdmissionError::Unauthorized)
+        ));
+        let admitted = intake.admit(command.clone()).await.unwrap();
+        assert_eq!(intake.admit(command.clone()).await.unwrap(), admitted);
+        let mut conflict = command;
+        conflict.context = context(actor);
+        assert!(matches!(
+            intake.admit(conflict).await,
+            Err(NativeCandidateBuildAdmissionError::AdmissionConflict)
+        ));
+        let blocked_read = plane.native_candidate_source_reader(
+            ReadAuthority(false),
+            CasArchiveStore::new(cas.clone()).unwrap(),
+        );
+        assert!(matches!(
+            blocked_read.read(queued.output).await,
+            Err(NativeCandidateBuildAdmissionError::Unauthorized)
+        ));
+        let reader = plane.native_candidate_source_reader(
+            ReadAuthority(true),
+            CasArchiveStore::new(cas.clone()).unwrap(),
+        );
+        let read = reader.read(queued.output).await.unwrap();
+        assert_eq!(read.admission(), &admitted);
+        let bytes = read.release_input().manifest_bytes();
+        assert_eq!(
+            serde_json::to_value(
+                toml::from_str::<ModulesManifest>(std::str::from_utf8(bytes).unwrap()).unwrap()
+            )
+            .unwrap(),
+            manifest
+        );
+        let request = NativeCandidateLeaseRequest {
+            build_id: queued.output,
+            request_id: Uuid::new_v4(),
+        };
+        let denied =
+            plane.native_candidate_leases(Worker(None), CasArchiveStore::new(cas.clone()).unwrap());
+        assert!(matches!(
+            denied.claim(request.clone()).await,
+            Err(NativeCandidateLeaseError::Unauthorized)
+        ));
+        let service = plane.native_candidate_leases(
+            Worker(Some(Uuid::new_v4())),
+            CasArchiveStore::new(cas.clone()).unwrap(),
+        );
+        let work = service.claim(request.clone()).await.unwrap();
+        assert_eq!(
+            service.claim(request.clone()).await.unwrap().lease(),
+            work.lease()
+        );
+        assert!(matches!(
+            service
+                .claim(NativeCandidateLeaseRequest {
+                    build_id: queued.output,
+                    request_id: Uuid::new_v4()
+                })
+                .await,
+            Err(NativeCandidateLeaseError::Busy)
+        ));
+        assert_eq!(work.source().admission(), &admitted);
+        assert_eq!(composition.active_snapshot().await.unwrap(), initial);
+        builds.push(queued.output);
+        overlays.push(overlay.overlay_digest);
+    }
+    assert_ne!(builds[0], builds[1]);
+    assert_ne!(overlays[0], overlays[1]);
+    println!(
+        "NATIVE_CONTROL_EVIDENCE source={} distinct_candidates=2 serving_unchanged=true",
+        archive.source_digest
+    );
+}

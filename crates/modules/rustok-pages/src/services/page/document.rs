@@ -11,7 +11,7 @@ use uuid::Uuid;
 
 use rustok_api::{Action, PLATFORM_FALLBACK_LOCALE, Resource};
 use rustok_core::{SecurityContext, error::ErrorKind, error::RichError};
-use rustok_page_builder::PAGE_BUILDER_DOCUMENT_FORMAT;
+use rustok_page_builder_ports::document::PAGE_BUILDER_DOCUMENT_FORMAT;
 
 use crate::dto::{
     PageBodyRevisionResponse, PageBodyRevisionSource, PageResponse, RestorePageBodyRevisionInput,

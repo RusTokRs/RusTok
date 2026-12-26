@@ -86,3 +86,59 @@ under the request/job lock; late work cannot record evidence or settle the
 request. The deadline does not itself interrupt an external IO operation.
 Only current contiguous evidence revisions attributed to that exact job can
 advance its reviewed revision. Terminal replay is exact and read-only.
+
+
+## Isolated initial-admission pull worker
+
+This package also builds the independent binary
+`rustok-registry-pull-worker`. Unlike the validation queue process, it
+opens no database or CAS and has no signing or publication path. Run it as a
+separate identity, with its own deployment-pinned **pull-only** broker program
+and network policy allowing only its reviewed registries. Do not mount the
+validation/build publisher's credentials or Cosign key. It serves only the
+digest-pinned streaming fetch RPC in `rustok-verification-transport`.
+
+Required deployment configuration:
+
+- `RUSTOK_INSTANCE_ROOT` and instance-relative
+  `RUSTOK_REGISTRY_PULL_CREDENTIAL_BROKER`; its exact executable SHA-256 in
+  `RUSTOK_REGISTRY_PULL_CREDENTIAL_BROKER_DIGEST`.
+- `RUSTOK_REGISTRY_PULL_LISTEN_ADDR`, `RUSTOK_REGISTRY_PULL_SERVER_CERT_PEM`,
+  `RUSTOK_REGISTRY_PULL_SERVER_KEY_PEM`, `RUSTOK_REGISTRY_PULL_CLIENT_CA_PEM`.
+- `RUSTOK_REGISTRY_PULL_MAX_MESSAGE_SIZE=524288`,
+  `RUSTOK_REGISTRY_PULL_CONCURRENCY_LIMIT` between 1 and 8 (2 recommended),
+  `RUSTOK_REGISTRY_PULL_REQUEST_TIMEOUT_MS=360000` recommended;
+  the absolute fetch/stream deadline is at most 360 seconds.
+- `RUSTOK_REGISTRY_PULL_PEER_POLICY_JSON`: bounded JSON array such as
+  `[{"peer_fingerprint":"sha256:<64 lowercase hex>","repositories":[{"registry":"registry.example","repository":"rustok/modules"}]}]`.
+  Fingerprints are SHA-256 of each approved verified leaf certificate's DER.
+  A trusted CA alone does not authorize a caller; no wildcard or prefix
+  matches, duplicate peers or duplicate repository pairs. Rotate a leaf
+  through a reviewed policy update and worker restart.
+- Mount the registry TLS CA through the worker's verified native trust
+  configuration, not by disabling TLS. The OCI client retains its strict
+  HTTPS, redirect, credential-origin, proxy, and bounded transfer policy.
+
+A fresh call requests the distinct `rustok.registry_credential.pull.request`
+contract and accepts only `rustok.registry_credential.pull.response` for the
+same registry/repository and current bounded expiry. The deployment issuer
+must enforce repository pull-only access in the actual registry policy (the
+contract is not proof of a remote IAM grant). The client is created for one
+operation, not cached. The worker checks lifetime before and after OCI I/O.
+Credentials are neither in RPC fields nor returned in error details. The
+worker streams verified package bytes in at-most-64-KiB chunks and holds its
+global admission permit through stream termination; the owner independently
+checks reference, declared size, canonical descriptor, media type, digest,
+completion and EOF in its own private staging file.
+
+A disposable mounted rehearsal is available:
+`python3 tests/support/run_private_registry_pull_fixture.py /path/to/docker-registry`
+(from this package, with Cargo on PATH). It starts real Distribution on
+loopback, creates a temporary CA and private registry auth, publishes a
+multi-frame digest-pinned package, builds the actual worker binary, and runs
+the ignored integration test. Verified 2026-12-26 against Distribution
+2.8.3: authorized multi-chunk digest pull passed; unauthorized leaf and
+repository, oversized transfer, missing digest, expired/wrong-scope/
+publication-shaped responses, rejected registry auth and worker loss failed
+closed, and worker staging was removed. It does not deploy or verify real
+provider IAM, Cosign signing, the application owner DB/CAS, or fleet readiness.

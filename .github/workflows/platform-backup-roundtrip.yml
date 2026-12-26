@@ -9,6 +9,8 @@ on:
       - 'crates/utils/rustok-storage/src/runtime.rs'
       - 'crates/utils/rustok-storage/src/key.rs'
       - 'crates/libs/rustok-manifest/**'
+      - 'crates/utils/rustok-migrations/Cargo.toml'
+      - 'crates/utils/rustok-migrations/src/bin/export_migration_plan.rs'
       - 'crates/utils/rustok-migrations/src/bin/rustok_migrate.rs'
       - 'crates/utils/rustok-migrations/src/execution.rs'
       - 'crates/utils/rustok-migrations/src/execution/**'
@@ -180,13 +182,73 @@ jobs:
                       "ambiguous_and_foreign_binding_refused", "full_reviewed_import_and_interleaved_migration",
                       "full_missing_or_stale_refused_before_database", "full_wrong_mode_and_redirected_receipt_refused",
                       "full_history_and_replay_preserved", "reviewed_catalog_permission_required_before_creation",
-                      "wrong_cluster_and_database_oid_refused_before_migration"):
+                      "wrong_cluster_and_database_oid_refused_before_migration",
+                      "standard_scope_candidate_preserves_history_without_executing_marker",
+                      "standard_scope_candidate_refuses_deferred_prerequisite_and_wrong_request",
+                      "signed_scope_execution_refuses_untrusted_stale_or_different_authority",
+                      "signed_scope_execution_commits_only_data_steps_resumes_and_preserves_history",
+                      "signed_scope_terminal_receipt_exact_and_no_clobber", "signed_scope_partial_or_tampered_completion_refused"):
               assert result[key] is True
           result["revision"] = os.environ["GITHUB_SHA"]
           (temp / "backup-forward-evidence.json").write_text(json.dumps(result, indent=2) + "\n")
           PYTHON
-      - name: Check actual stock restored-phase CLI build
-        run: cargo check --locked -p rustok-migrations --no-default-features --features composition-base --bin rustok-migrate
+      - name: Verify stock Standard scope review without database access
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo build --locked -p rustok-migrations --no-default-features --features composition-base --bin rustok-migrate --bin export-migration-plan
+          target/debug/export-migration-plan --output "$RUNNER_TEMP/stock-migration-plan.json"
+          python3 - <<'PYTHON'
+          import hashlib, json, os
+          from pathlib import Path
+          root = Path(os.environ["RUNNER_TEMP"])
+          raw = (root / "stock-migration-plan.json").read_bytes()
+          inventory = json.loads(raw)
+          prefix = "m20250101_000000_bind_standard_scope_"
+          markers = [entry["migration"] for entry in inventory["entries"] if entry["migration"].startswith(prefix)]
+          assert len(markers) == 1
+          marker = markers[0]
+          predecessor = prefix + ("f" * 64 if marker != prefix + "f" * 64 else "e" * 64)
+          captured = [{"version": entry["migration"], "applied_at": 1, "owner": entry["owner"]}
+                      for entry in inventory["entries"] if entry["migration"] != marker]
+          captured.append({"version": predecessor, "applied_at": 1, "owner": {"kind": "platform"}})
+          captured.sort(key=lambda row: row["version"])
+          request = {"archive_sha256": "a" * 64, "target_manifest_sha256": "b" * 64,
+                     "import_acknowledgement_sha256": "c" * 64,
+                     "target_inventory_sha256": hashlib.sha256(raw).hexdigest(),
+                     "phase": {"isolated_database": "rustok_restore_ci_review",
+                               "database_identity": {"system_identifier": "1", "database_oid": 1},
+                               "captured": captured, "excluded_modules": [], "steps": []}}
+          compact = json.dumps(request, separators=(",", ":"), ensure_ascii=False).encode()
+          ack = hashlib.sha256(compact).hexdigest()
+          (root / "stock-scope-request.json").write_text(json.dumps({"request": request, "acknowledgement_sha256": ack}))
+          (root / "stock-scope-ack").write_text(ack)
+          PYTHON
+          unset DATABASE_URL
+          target/debug/rustok-migrate review-standard-scope --acknowledge "$(cat "$RUNNER_TEMP/stock-scope-ack")" "$RUNNER_TEMP/stock-scope-request.json" > "$RUNNER_TEMP/stock-scope-review.json"
+          python3 - <<'PYTHON'
+          import json, os
+          from pathlib import Path
+          root = Path(os.environ["RUNNER_TEMP"])
+          review = json.loads((root / "stock-scope-review.json").read_text())
+          plan = review["migration_plan"]
+          assert review["binding"]["transition"] == "standard_scope_change"
+          assert plan["retained_source_binding"]["version"] == review["binding"]["source"]["marker"]
+          assert plan["deferred_target_binding"] == review["binding"]["target"]["marker"]
+          assert plan["pending"] == [] and plan["retained_excluded"] == []
+          assert review["execution_authorized"] is False and review["serving_authorized"] is False
+          PYTHON
+          if DATABASE_URL=fixture-unusable target/debug/rustok-migrate restore-phase --schema standard --isolated-target --acknowledge "$(cat "$RUNNER_TEMP/stock-scope-ack")" "$RUNNER_TEMP/stock-scope-request.json" > "$RUNNER_TEMP/stock-scope-refusal.log" 2>&1; then exit 1; fi
+          grep -Fq 'explicit rebinding is required' "$RUNNER_TEMP/stock-scope-refusal.log"
+          unset RUSTOK_RESTORE_AUTHORITY_PUBLIC_KEY
+          if DATABASE_URL=fixture-unusable target/debug/rustok-migrate restore-standard-scope --isolated-target --acknowledge "$(cat "$RUNNER_TEMP/stock-scope-ack")" --authorization "$RUNNER_TEMP/nonexistent-permit.json" --completion "$RUNNER_TEMP/stock-scope-completion.json" "$RUNNER_TEMP/stock-scope-request.json" > "$RUNNER_TEMP/stock-permit-refusal.log" 2>&1; then exit 1; fi
+          grep -Fq 'independent RUSTOK_RESTORE_AUTHORITY_PUBLIC_KEY is required' "$RUNNER_TEMP/stock-permit-refusal.log"
+          printf 'do not overwrite' > "$RUNNER_TEMP/stock-scope-completion.json"
+          if RUSTOK_RESTORE_AUTHORITY_PUBLIC_KEY=fixture-key DATABASE_URL=fixture-unusable target/debug/rustok-migrate restore-standard-scope --isolated-target --acknowledge "$(cat "$RUNNER_TEMP/stock-scope-ack")" --authorization "$RUNNER_TEMP/nonexistent-permit.json" --completion "$RUNNER_TEMP/stock-scope-completion.json" "$RUNNER_TEMP/stock-scope-request.json" > "$RUNNER_TEMP/stock-completion-refusal.log" 2>&1; then exit 1; fi
+          grep -Fq 'scope completion destination already exists' "$RUNNER_TEMP/stock-completion-refusal.log"
+          test "$(cat "$RUNNER_TEMP/stock-scope-completion.json")" = 'do not overwrite'
+
+
       - name: Check affected package formatting
         if: always()
         run: |
@@ -194,6 +256,8 @@ jobs:
           rustfmt --check --edition 2024 --config skip_children=true \
             crates/utils/rustok-migrations/src/execution.rs \
             crates/utils/rustok-migrations/src/execution/recovery.rs \
+            crates/utils/rustok-migrations/src/execution/scope_authorization.rs \
+            crates/utils/rustok-migrations/src/execution/scope_completion.rs \
             crates/utils/rustok-migrations/src/bin/rustok_migrate.rs
       - name: Retain redacted fixture evidence only
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9

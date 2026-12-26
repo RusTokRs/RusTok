@@ -28,16 +28,11 @@ function main() {
   const planPath = "crates/modules/rustok-blog/docs/implementation-plan.md";
   const plan = read(planPath);
 
-  for (const marker of [
-    "`rustok-blog` owns localized posts, Blog Category membership/settings,",
-    "Category localized identity, route history, and hierarchy are Taxonomy-owned",
-    "### Blog Category Taxonomy ownership",
-    "The former Blog-owned Category Translation pilot is retired.",
-    "Category copy uses the registered `taxonomy/term` provider and its Taxonomy-owned",
-    "Do not reintroduce a second `blog/category`\nprovider or direct Blog Category localized storage.",
-  ]) {
-    requireMarker(plan, marker, planPath);
-  }
+  requireMarker(plan, "(README.md)", planPath);
+  const categoryPath = "crates/modules/rustok-blog/docs/category-hierarchy-contract.md";
+  const categoryContract = read(categoryPath);
+  requireMarker(categoryContract, "`taxonomy/term`", categoryPath);
+  requireMarker(categoryContract, "`blog_categories`", categoryPath);
 
   for (const stale of [
     "### Blog category Translation target pilot",

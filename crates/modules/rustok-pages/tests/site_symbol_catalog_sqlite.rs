@@ -1,11 +1,14 @@
 //! Site symbols catalog: tenant/locale isolation, descriptor validation,
 //! and deletion reference protection across page templates and page bodies.
 
+#[path = "support/builder.rs"]
+mod support;
+
 use std::error::Error;
 
 use chrono::Utc;
 use rustok_core::{MigrationSource, SecurityContext};
-use rustok_page_builder::PAGE_BUILDER_DOCUMENT_FORMAT;
+use rustok_page_builder_ports::document::PAGE_BUILDER_DOCUMENT_FORMAT;
 use rustok_pages::entities::{page_body, site_symbol};
 use rustok_pages::{PageTemplateService, PagesModule, SaveSiteSymbolInput, SiteSymbolService};
 use sea_orm::{
@@ -390,7 +393,8 @@ async fn deletion_reference_protection() -> TestResult<()> {
     let db = fixture().await?;
     let tenant = Uuid::new_v4();
     let symbol_service = SiteSymbolService::new(db.clone());
-    let template_service = PageTemplateService::new(db.clone());
+    let template_service = PageTemplateService::new(db.clone())
+        .with_builder_computations_host(Some(&support::builder_host(db.clone())));
     let actor = SecurityContext::system();
 
     // 1. Create site symbol "site-footer"

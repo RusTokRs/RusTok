@@ -510,9 +510,15 @@ async fn reviewed_published_page_in_locale(
     let tenant_id = Uuid::new_v4();
     let db = setup_db(tenant_id).await?;
     let event_bus = TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone())));
-    let service = PageService::new(db.clone(), event_bus.clone()).with_module_settings(
-        rustok_modules::DatabaseStaticModuleSettingsReader::new(db.clone()),
-    );
+    let host = rustok_core::ModuleRegistry::new()
+        .register(rustok_page_builder::PageBuilderModule::new())
+        .build_runtime_extensions()?
+        .apply_to_host_runtime(rustok_api::HostRuntimeContext::new(db.clone()));
+    let service = PageService::new(db.clone(), event_bus.clone())
+        .with_module_settings(rustok_modules::DatabaseStaticModuleSettingsReader::new(
+            db.clone(),
+        ))
+        .with_builder_computations_host(Some(&host));
 
     let draft = service
         .create(

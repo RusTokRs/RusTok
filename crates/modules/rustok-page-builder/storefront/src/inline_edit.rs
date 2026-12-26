@@ -8,9 +8,10 @@ use fly_leptos::{
     InlineEditableField,
 };
 use leptos::prelude::*;
-use rustok_page_builder::render::{
-    PageBuilderRenderRequest, PageBuilderRenderResponse, PageBuilderRuntimeRenderRequest,
-    PageBuilderRuntimeRenderResponse, render_page_builder_project, render_page_builder_runtime,
+use rustok_page_builder::render::PageBuilderRenderer;
+use rustok_page_builder_ports::render::{
+    PageBuilderDocumentRenderingPort, PageBuilderRenderRequest, PageBuilderRenderResponse,
+    PageBuilderRuntimeRenderRequest, PageBuilderRuntimeRenderResponse,
 };
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
@@ -421,7 +422,7 @@ fn render_authenticated_inline_page(
     match context {
         Some(context) => {
             let PageBuilderRuntimeRenderResponse { result } =
-                render_page_builder_runtime(PageBuilderRuntimeRenderRequest {
+                PageBuilderRenderer.render_runtime(PageBuilderRuntimeRenderRequest {
                     project_data,
                     selection,
                     policy,
@@ -433,7 +434,7 @@ fn render_authenticated_inline_page(
         }
         None => {
             let PageBuilderRenderResponse { page } =
-                render_page_builder_project(PageBuilderRenderRequest {
+                PageBuilderRenderer.render(PageBuilderRenderRequest {
                     project_data,
                     selection,
                     policy,

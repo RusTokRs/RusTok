@@ -1763,6 +1763,32 @@ rollback without relying on workspace source composition.
   regressions passed under the no-default-feature server profile (60 server
   tests plus 75 owner tests). Real mounted fleet/registry and maintenance-mode
   verification remain open.
+- [x] Compose isolated authenticated private registry pulls for both initial
+  admission transports, separate from signing/publication and runtime. The
+  deployment policy selects the reader explicitly; a distinct mTLS pull
+  worker authorizes exact leaf-certificate/repository pairs, acquires a
+  repository pull-only credential lease, and streams bounded package frames.
+  The owner independently validates identity and payload, preserves
+  cancellation cleanup and receipt replay without worker I/O, and never
+  falls back to anonymous on private failure. The 2026-12-26 disposable
+  rehearsal used real Distribution 2.8.3 over verified HTTPS with registry
+  authentication, a pinned fixture pull-broker executable, independently
+  generated CA/worker/client identities and the actual pull-worker binary.
+  A multi-frame digest-pinned package survived readback and independent
+  hashing. Anonymous registry reads, unauthorized mTLS peers and
+  repositories, smaller payload bounds, missing digest, expired/wrong-scope/
+  publication-shaped credentials, bad registry authentication and worker
+  loss all failed closed; worker staging was empty after the run. The
+  fixture issuer is not a deployed provider IAM proof and the live test did
+  not mount the application owner DB/CAS or a signed Cosign verifier.
+  Scoped regression: 50 worker/transport/broker tests, 57 installation-owner
+  cases, 16 additional OCI/publication cases, two disposable PostgreSQL 17.12
+  owner scenarios, 17 release-admission/external-prebuilt ingress regressions
+  and 48 distinct no-default-feature server admission, lifecycle and
+  security/host-authority checks passed separately (191 with the live pull
+  scenario). The
+  PostgreSQL scenarios prove concurrent owner admission/replay and selection
+  fencing, not private registry ingress into the production owner.
 - [ ] Deliver private authenticated registry initial admission and mounted
   platform-specific verification. The 2026-12-25 expanded verification on `ccb5204c17` exercised
   71 PostgreSQL owner/integration cases (including real migration and lock

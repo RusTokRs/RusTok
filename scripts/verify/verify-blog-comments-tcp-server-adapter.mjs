@@ -8,7 +8,7 @@ const protocolPath = 'crates/modules/rustok-comments/src/tcp_protocol.rs';
 const remotePath = 'crates/modules/rustok-comments/src/remote.rs';
 const serverPath = 'crates/modules/rustok-comments/src/tcp_server.rs';
 const transportPath = 'crates/modules/rustok-comments/src/tcp_transport.rs';
-const planPath = 'crates/modules/rustok-blog/docs/implementation-plan-slice-69.md';
+const planPath = 'crates/modules/rustok-blog/contracts/evidence/history/implementation-plan-slice-69.md';
 
 function read(path) {
   return fs.readFileSync(path, 'utf8');

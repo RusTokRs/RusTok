@@ -15,7 +15,9 @@ use rustok_api::{
     normalize_locale_tag,
 };
 use rustok_events::DomainEvent;
-use rustok_page_builder::{PAGE_BUILDER_DOCUMENT_FORMAT, validate_page_builder_document};
+use rustok_page_builder_ports::document::{
+    PAGE_BUILDER_DOCUMENT_FORMAT, validate_page_builder_document,
+};
 
 use crate::dto::{
     PageBodyInput, PageBodyResponse, PageBodyState, PageTranslationInput, PageTranslationResponse,

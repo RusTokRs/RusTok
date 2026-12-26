@@ -3739,8 +3739,23 @@ or stale topology fails closed. Cross-runtime/ABI replacement requires
 maintenance. The transport never exposes tenant authority, arbitrary rollback
 targets, or a direct activation path. See the
 [deployment reference](../../../docs/operations/configuration-reference.md#52-initial-artifact-admission).
-Private registry credential-broker composition and fleet-wide mounted OCI/host
-verification remain open. On the refreshed main the no-default-feature
+Initial admission selects the registry reader from the cached deployment
+policy: strict anonymous HTTPS for public registries, or a separate mTLS
+pull-only worker for private registries. The worker owns the read-only
+credential exchange and permits exact peer/repository pairs only. The server
+receives bounded descriptor/payload frames, verifies the returned identity and
+digest again, and reuses the same authorized installer, independent verifier,
+CAS and idempotent receipt path. Private failure never triggers anonymous
+fallback; exact committed replay still precedes worker access. Production
+credential issuer, signed verifier and fleet-wide mounted OCI/host proof
+remain open. The separate disposable HTTPS Distribution 2.8.3 rehearsal
+verified the actual mTLS pull-worker process, credential helper, denied
+peer/repository/lease and wrong authentication, and multi-frame digest
+readback with cleaned staging. It did not mount the application DB/CAS or
+production Cosign verifier. With the private reader wired, 14
+initial-admission checks and 34 distinct related platform lifecycle, artifact
+security, and host-authority checks passed under the no-default-feature server
+profile (48 total). On the previous platform-lifecycle slice the no-default-feature
 server run passed six dedicated platform lifecycle cases and 54 distinct
 adjacent admission, security, host-authority and cache regressions. The
 mounted application router denies tenant/host-read/missing authority,

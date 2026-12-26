@@ -21,7 +21,7 @@ const runtimePath = "apps/server/src/services/comments_provider_runtime.rs";
 const workerPath =
   "apps/server/src/services/comments_provider_runtime_keyring_schedule_audit_handoff_worker.rs";
 const bootstrapPath = "apps/server/src/services/server_bootstrap.rs";
-const planPath = "crates/modules/rustok-blog/docs/implementation-plan-slice-92.md";
+const planPath = "crates/modules/rustok-blog/contracts/evidence/history/implementation-plan-slice-92.md";
 const evidencePath =
   "crates/modules/rustok-blog/contracts/evidence/blog-comments-audit-source-retry-policy.json";
 

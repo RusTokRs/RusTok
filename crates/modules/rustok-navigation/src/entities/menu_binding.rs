@@ -7,7 +7,6 @@ use uuid::Uuid;
 pub struct Model {
     #[sea_orm(primary_key, auto_increment = false)]
     pub id: Uuid,
-    pub tenant_id: Uuid,
     pub channel_id: Uuid,
     pub location: String,
     pub menu_id: Uuid,

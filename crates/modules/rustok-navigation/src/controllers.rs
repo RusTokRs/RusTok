@@ -1,6 +1,6 @@
 use crate::services::{
     MENU_LOCALE_NOT_FOUND_ERROR_CODE, MENU_TRANSLATION_INTEGRITY_ERROR_CODE,
-    channel_availability::public_menu_available,
+    channel_availability::{module_available, public_menu_available},
 };
 use crate::{
     ActiveMenuBindingResponse, BindActiveMenuInput, CreateMenuInput, MenuBindingService,
@@ -12,13 +12,14 @@ use axum::{
     http::StatusCode,
 };
 use rustok_api::{
-    AuthContext, HostRuntimeContext, Permission, RequestContext, TenantContext,
-    has_any_effective_permission, module_policy::SharedModuleEffectivePolicyReader,
+    AuthContext, HostRuntimeContext, Permission, RequestContext, StorageScope,
+    bound_table::RequestStorage, has_any_effective_permission,
+    module_policy::SharedModuleEffectivePolicyReader,
 };
 use rustok_channel_ports::{ActiveChannelSelectionPort, ChannelActiveIdentityReadPort};
 use rustok_web::{HttpError, HttpResult};
 use sea_orm::DatabaseConnection;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
@@ -64,24 +65,18 @@ fn security(auth: &AuthContext) -> rustok_core::SecurityContext {
     responses((status = 200, body = MenuResponse), (status = 404), (status = 500)))]
 pub async fn get_menu(
     State(runtime): State<NavigationHttpRuntime>,
-    tenant: TenantContext,
+    binding: RequestStorage,
     request: RequestContext,
     Path(id): Path<Uuid>,
     Query(params): Query<GetMenuParams>,
 ) -> HttpResult<Json<MenuResponse>> {
-    if tenant.id.is_nil() {
-        return Err(HttpError::bad_request(
-            "invalid_tenant_id",
-            "Tenant ID must not be nil",
-        ));
-    }
     if id.is_nil() {
         return Err(HttpError::bad_request(
             "invalid_menu_id",
             "Menu ID must not be nil",
         ));
     }
-    ensure_enabled(&runtime, &tenant, &request).await?;
+    ensure_enabled(&runtime, binding.scope, &request).await?;
     let locale = params
         .locale
         .as_deref()
@@ -91,7 +86,7 @@ pub async fn get_menu(
         .unwrap_or_else(|| request.locale.trim().to_string());
     MenuService::new(runtime.db.clone())
         .get(
-            tenant.id,
+            binding.scope,
             rustok_core::SecurityContext::public_read(),
             id,
             &locale,
@@ -106,17 +101,11 @@ pub async fn get_menu(
     responses((status = 200, body = MenuResponse), (status = 404), (status = 500)))]
 pub async fn get_active_menu(
     State(runtime): State<NavigationHttpRuntime>,
-    tenant: TenantContext,
+    binding: RequestStorage,
     request: RequestContext,
     Path(location): Path<MenuLocation>,
     Query(params): Query<GetMenuParams>,
 ) -> HttpResult<Json<MenuResponse>> {
-    if tenant.id.is_nil() {
-        return Err(HttpError::bad_request(
-            "invalid_tenant_id",
-            "Tenant ID must not be nil",
-        ));
-    }
     let channel_id = request.channel_id.ok_or_else(|| {
         HttpError::not_found("active_menu_not_found", "Active menu was not found")
     })?;
@@ -126,7 +115,7 @@ pub async fn get_active_menu(
             "Channel ID must not be nil",
         ));
     }
-    ensure_enabled(&runtime, &tenant, &request).await?;
+    ensure_enabled(&runtime, binding.scope, &request).await?;
     let locale = params
         .locale
         .as_deref()
@@ -136,7 +125,7 @@ pub async fn get_active_menu(
         .unwrap_or_else(|| request.locale.trim().to_string());
     MenuBindingService::new(runtime.db.clone())
         .get_active(
-            tenant.id,
+            binding.scope,
             rustok_core::SecurityContext::public_read(),
             channel_id,
             location,
@@ -152,31 +141,26 @@ pub async fn get_active_menu(
     responses((status = 201, body = MenuResponse), (status = 400), (status = 401), (status = 403)))]
 pub async fn create_menu(
     State(runtime): State<NavigationHttpRuntime>,
-    tenant: TenantContext,
+    binding: RequestStorage,
     auth: AuthContext,
     request: RequestContext,
     Query(params): Query<CreateMenuParams>,
     Json(input): Json<CreateMenuInput>,
 ) -> HttpResult<(StatusCode, Json<MenuResponse>)> {
     require_permission(&auth, Permission::NAVIGATION_CREATE)?;
-    if tenant.id.is_nil() {
-        return Err(HttpError::bad_request(
-            "invalid_tenant_id",
-            "Tenant ID must not be nil",
-        ));
-    }
     if auth.user_id.is_nil() {
         return Err(HttpError::unauthorized(
             "authentication_required",
             "Actor user ID must not be nil",
         ));
     }
-    if auth.tenant_id != tenant.id {
+    if !binding.scope.matches_actor(&auth) {
         return Err(HttpError::forbidden(
             "tenant_mismatch",
-            "Authenticated tenant mismatch",
+            "Authenticated storage binding mismatch",
         ));
     }
+    ensure_write_enabled(&runtime, binding.scope, &request).await?;
     let locale = params
         .locale
         .as_deref()
@@ -185,42 +169,60 @@ pub async fn create_menu(
         .map(ToOwned::to_owned)
         .unwrap_or_else(|| request.locale.trim().to_string());
     let menu = MenuService::new(runtime.db.clone())
-        .create(tenant.id, security(&auth), &locale, input)
+        .create(binding.scope, security(&auth), &locale, input)
         .await
         .map_err(map_error)?;
     Ok((StatusCode::CREATED, Json(menu)))
 }
 
+#[derive(Serialize, ToSchema)]
+#[schema(as = ActiveMenuBindingResponse)]
+pub struct ActiveMenuBindingPayload {
+    #[serde(rename = "tenant_id")]
+    binding: Uuid,
+    id: Uuid,
+    channel_id: Uuid,
+    location: MenuLocation,
+    menu_id: Uuid,
+}
+
+impl ActiveMenuBindingPayload {
+    fn new(storage: StorageScope, menu: ActiveMenuBindingResponse) -> Self {
+        Self {
+            binding: storage.for_adapter(),
+            id: menu.id,
+            channel_id: menu.channel_id,
+            location: menu.location,
+            menu_id: menu.menu_id,
+        }
+    }
+}
+
 #[utoipa::path(put, path = "/api/admin/menus/active/{location}", tag = "navigation",
     params(("location" = MenuLocation, Path)), request_body = BindActiveMenuInput,
-    responses((status = 200, body = ActiveMenuBindingResponse), (status = 400), (status = 401), (status = 403), (status = 404), (status = 503)))]
+    responses((status = 200, body = ActiveMenuBindingPayload), (status = 400), (status = 401), (status = 403), (status = 404), (status = 503)))]
 pub async fn bind_active_menu(
     State(runtime): State<NavigationHttpRuntime>,
-    tenant: TenantContext,
+    binding: RequestStorage,
     auth: AuthContext,
     request: RequestContext,
     Path(location): Path<MenuLocation>,
     Json(input): Json<BindActiveMenuInput>,
-) -> HttpResult<Json<ActiveMenuBindingResponse>> {
+) -> HttpResult<Json<ActiveMenuBindingPayload>> {
     require_permission(&auth, Permission::NAVIGATION_UPDATE)?;
-    if tenant.id.is_nil() {
-        return Err(HttpError::bad_request(
-            "invalid_tenant_id",
-            "Tenant ID must not be nil",
-        ));
-    }
     if auth.user_id.is_nil() {
         return Err(HttpError::unauthorized(
             "authentication_required",
             "Actor user ID must not be nil",
         ));
     }
-    if auth.tenant_id != tenant.id {
+    if !binding.scope.matches_actor(&auth) {
         return Err(HttpError::forbidden(
             "tenant_mismatch",
-            "Authenticated tenant mismatch",
+            "Authenticated storage binding mismatch",
         ));
     }
+    ensure_write_enabled(&runtime, binding.scope, &request).await?;
     let channel_id = request.channel_id.ok_or_else(|| {
         HttpError::bad_request(
             "channel_context_required",
@@ -242,14 +244,14 @@ pub async fn bind_active_menu(
     MenuBindingService::new(runtime.db.clone())
         .with_active_channel_reader(runtime.active_channels.clone())
         .bind(
-            tenant.id,
+            binding.scope,
             security(&auth),
             &request,
             location,
             input.menu_id,
         )
         .await
-        .map(Json)
+        .map(|menu| Json(ActiveMenuBindingPayload::new(binding.scope, menu)))
         .map_err(map_error)
 }
 
@@ -271,13 +273,13 @@ pub fn axum_router(runtime: &HostRuntimeContext) -> Result<axum::Router, Navigat
 
 async fn ensure_enabled(
     runtime: &NavigationHttpRuntime,
-    tenant: &TenantContext,
+    storage: StorageScope,
     request: &RequestContext,
 ) -> HttpResult<()> {
     let enabled = public_menu_available(
         runtime.module_policy.as_ref(),
         runtime.channels.as_deref(),
-        tenant.id,
+        storage,
         request,
     )
         .await
@@ -291,6 +293,27 @@ async fn ensure_enabled(
         Err(HttpError::not_found("menu_not_found", "Menu was not found"))
     }
 }
+async fn ensure_write_enabled(
+    runtime: &NavigationHttpRuntime,
+    storage: StorageScope,
+    request: &RequestContext,
+) -> HttpResult<()> {
+    match module_available(runtime.module_policy.as_ref(), storage, request).await {
+        Ok(true) => Ok(()),
+        Ok(false) => Err(HttpError::forbidden(
+            "module_not_enabled",
+            "Navigation is not enabled",
+        )),
+        Err(error) => {
+            tracing::warn!(code = %error.code, "Navigation write policy unavailable");
+            Err(HttpError::service_unavailable(
+                "navigation_module_policy_unavailable",
+                "Navigation availability is temporarily unavailable",
+            ))
+        }
+    }
+}
+
 fn require_permission(auth: &AuthContext, permission: Permission) -> HttpResult<()> {
     if has_any_effective_permission(&auth.permissions, &[permission]) {
         Ok(())
@@ -337,7 +360,7 @@ mod public_channel_tests {
     use axum::response::IntoResponse;
     use rustok_api::{
         ModuleEffectivePolicyDecisionView, ModuleEffectivePolicySelectionSource,
-        ModuleEffectivePolicyView, PortActorKind, PortContext, PortError,
+        ModuleEffectivePolicyView, PortActorKind, PortContext, PortError, TenantContext,
         graphql::GraphqlRuntimeInputs,
         module_policy::{ModuleEffectivePolicyReader, ModuleEffectivePolicyReaderError},
     };
@@ -434,7 +457,7 @@ mod public_channel_tests {
         };
         let menu = MenuService::new(db.clone())
             .create(
-                tenant_id,
+                StorageScope::try_from(tenant_id).unwrap(),
                 SecurityContext::system(),
                 "en",
                 CreateMenuInput {
@@ -530,7 +553,11 @@ mod public_channel_tests {
 
             let result = get_menu(
                 State(NavigationHttpRuntime::from_host(&host)),
-                tenant.clone(),
+                RequestStorage {
+                    scope: StorageScope::from_active(&tenant).unwrap(),
+                    slug: tenant.slug.clone(),
+                    default_locale: tenant.default_locale.clone(),
+                },
                 request.clone(),
                 Path(menu.id),
                 Query(GetMenuParams { locale: None }),

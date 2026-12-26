@@ -2,10 +2,12 @@ use std::io::{self, Write};
 
 use rustok_api::{Action, Resource};
 use rustok_core::{PermissionScope, SecurityContext};
-use rustok_page_builder::{
-    ComponentRegistryManifest, LandingSectionSnapshot,
+use rustok_page_builder_ports::landing_artifact::{
+    ComponentRegistryManifest, LandingSectionSnapshot, PageHead, StaticLandingArtifact,
+    StaticLandingBuildIdentity, StaticLandingPage,
+};
+use rustok_page_builder_ports::materialization::{
     PageBuilderMaterializedStaticLandingArtifact, PageBuilderStaticLandingMaterializationIdentity,
-    PageHead, StaticLandingArtifact, StaticLandingBuildIdentity, StaticLandingPage,
 };
 use sea_orm::{
     ColumnTrait, ConnectionTrait, DbBackend, EntityTrait, QueryFilter, QueryOrder, QuerySelect,

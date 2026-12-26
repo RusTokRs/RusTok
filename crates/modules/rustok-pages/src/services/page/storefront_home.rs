@@ -45,10 +45,9 @@ impl StorefrontSection {
     pub(crate) fn validate_layout(
         self,
         body_html: &str,
-    ) -> Result<(), rustok_page_builder::forum_workspace_analysis::ForumLayoutIssue> {
-        use rustok_page_builder::forum_workspace_analysis::{
-            ForumLayoutSurface, validate_forum_layout,
-        };
+    ) -> Result<(), rustok_page_builder_ports::forum_layout::ForumLayoutIssue> {
+        use rustok_page_builder_ports::forum_layout::ForumLayoutSurface;
+        use rustok_page_builder_ports::forum_workspace_analysis::validate_forum_layout;
 
         let surface = match self {
             Self::Forum | Self::ForumCategory => ForumLayoutSurface::Listing,

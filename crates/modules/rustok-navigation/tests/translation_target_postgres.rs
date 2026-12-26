@@ -131,9 +131,10 @@ async fn run_menu_read_snapshot_contract(database: &TestDatabase) -> TestResult<
         .await?;
     let service = MenuService::new(reader.clone());
     let tenant_id = Uuid::new_v4();
+    let storage = rustok_api::StorageScope::try_from(tenant_id).unwrap();
     let menu = service
         .create(
-            tenant_id,
+            storage,
             SecurityContext::system(),
             "en",
             source_menu_input(),
@@ -146,7 +147,7 @@ async fn run_menu_read_snapshot_contract(database: &TestDatabase) -> TestResult<
         .execute_unprepared("LOCK TABLE menu_item_translations IN ACCESS EXCLUSIVE MODE")
         .await?;
 
-    let read = || service.get(tenant_id, SecurityContext::public_read(), menu_id, "en");
+    let read = || service.get(storage, SecurityContext::public_read(), menu_id, "en");
     let (observed, ()) = tokio::time::timeout(Duration::from_secs(10), async {
         tokio::try_join!(
             async { Ok::<_, Box<dyn Error + Send + Sync>>(read().await?) },
@@ -283,11 +284,12 @@ async fn run_commit_order_contract(database: &TestDatabase) -> TestResult<()> {
 
 async fn run_contract(database: &TestDatabase) -> TestResult<()> {
     let tenant_id = Uuid::new_v4();
+    let storage = rustok_api::StorageScope::try_from(tenant_id).unwrap();
     let seed_connection = database.connection().await?;
     let seed_service = Arc::new(MenuService::new(seed_connection.clone()));
     let menu = seed_service
         .create(
-            tenant_id,
+            storage,
             SecurityContext::system(),
             "en",
             source_menu_input(),

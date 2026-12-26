@@ -122,18 +122,12 @@ impl NavigationMenuTranslationTargetProvider {
 
     async fn load_snapshot(
         &self,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         request: &ReadTranslationResourceRequest,
     ) -> Result<TranslationResourceSnapshot, PortError> {
-        if tenant_id.is_nil() {
-            return Err(PortError::validation(
-                "navigation.translation_tenant_id_invalid",
-                "Tenant ID must not be nil",
-            ));
-        }
         let menu_id = parse_identity(&request.identity)?;
         let menu = MenuEntity::find_by_id(menu_id)
-            .filter(MenuColumn::TenantId.eq(tenant_id))
+            .filter(storage.predicate::<MenuEntity>())
             .one(self.service.database())
             .await
             .map_err(navigation_database_error_to_port_error)?
@@ -144,7 +138,7 @@ impl NavigationMenuTranslationTargetProvider {
                 )
             })?;
         let aggregate = self
-            .load_menu_aggregates(tenant_id, vec![menu])
+            .load_menu_aggregates(storage, vec![menu])
             .await?
             .pop()
             .ok_or_else(|| {
@@ -158,7 +152,7 @@ impl NavigationMenuTranslationTargetProvider {
 
     async fn load_menu_aggregates(
         &self,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         menus: Vec<MenuModel>,
     ) -> Result<Vec<MenuAggregate>, PortError> {
         if menus.is_empty() {
@@ -166,16 +160,16 @@ impl NavigationMenuTranslationTargetProvider {
         }
 
         let menu_ids = menus.iter().map(|menu| menu.id).collect::<Vec<_>>();
-        let translations = MenuTranslationEntity::find()
-            .filter(MenuTranslationColumn::TenantId.eq(tenant_id))
+        let translations = storage
+            .rows::<MenuTranslationEntity>()
             .filter(MenuTranslationColumn::MenuId.is_in(menu_ids.clone()))
             .order_by_asc(MenuTranslationColumn::MenuId)
             .order_by_asc(MenuTranslationColumn::Locale)
             .all(self.service.database())
             .await
             .map_err(navigation_database_error_to_port_error)?;
-        let items = MenuItemEntity::find()
-            .filter(MenuItemColumn::TenantId.eq(tenant_id))
+        let items = storage
+            .rows::<MenuItemEntity>()
             .filter(MenuItemColumn::MenuId.is_in(menu_ids.clone()))
             .order_by_asc(MenuItemColumn::MenuId)
             .order_by_asc(MenuItemColumn::Position)
@@ -184,8 +178,8 @@ impl NavigationMenuTranslationTargetProvider {
             .all(self.service.database())
             .await
             .map_err(navigation_database_error_to_port_error)?;
-        let item_translations = MenuItemTranslationEntity::find()
-            .filter(MenuItemTranslationColumn::TenantId.eq(tenant_id))
+        let item_translations = storage
+            .rows::<MenuItemTranslationEntity>()
             .filter(MenuItemTranslationColumn::MenuId.is_in(menu_ids))
             .order_by_asc(MenuItemTranslationColumn::MenuId)
             .order_by_asc(MenuItemTranslationColumn::MenuItemId)
@@ -238,10 +232,10 @@ impl NavigationMenuTranslationTargetProvider {
 
     async fn latest_change_cursor(
         &self,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
     ) -> Result<Option<OpaqueCursor>, PortError> {
-        TranslationChangeEntity::find()
-            .filter(TranslationChangeColumn::TenantId.eq(tenant_id))
+        storage
+            .rows::<TranslationChangeEntity>()
             .filter(TranslationChangeColumn::ResourceKind.eq(TRANSLATION_RESOURCE_KIND))
             .filter(TranslationChangeColumn::Position.is_not_null())
             .order_by_desc(TranslationChangeColumn::Position)
@@ -255,19 +249,19 @@ impl NavigationMenuTranslationTargetProvider {
 
     async fn progress_facts(
         &self,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         request: &TranslationTargetProgressRequest,
     ) -> Result<TranslationTargetProgressFacts, PortError> {
         let menus = MenuEntity::find()
             .inner_join(MenuTranslationEntity)
-            .filter(MenuColumn::TenantId.eq(tenant_id))
-            .filter(MenuTranslationColumn::TenantId.eq(tenant_id))
+            .filter(storage.predicate::<MenuEntity>())
+            .filter(storage.predicate::<MenuTranslationEntity>())
             .filter(MenuTranslationColumn::Locale.eq(request.source_locale.as_str()))
             .order_by_asc(MenuColumn::Id)
             .all(self.service.database())
             .await
             .map_err(navigation_database_error_to_port_error)?;
-        let aggregates = self.load_menu_aggregates(tenant_id, menus).await?;
+        let aggregates = self.load_menu_aggregates(storage, menus).await?;
 
         let mut required_units = 0_u64;
         let mut exact_required_units = 0_u64;
@@ -401,7 +395,7 @@ impl TranslationTargetProvider for NavigationMenuTranslationTargetProvider {
         request
             .validate()
             .map_err(|error| contract_validation_error(error.to_string()))?;
-        let tenant_id = parse_tenant_id(&context)?;
+        let storage = storage_scope(&context)?;
         let after = request
             .cursor
             .as_ref()
@@ -416,8 +410,8 @@ impl TranslationTargetProvider for NavigationMenuTranslationTargetProvider {
             .transpose()?;
         let mut query = MenuEntity::find()
             .inner_join(MenuTranslationEntity)
-            .filter(MenuColumn::TenantId.eq(tenant_id))
-            .filter(MenuTranslationColumn::TenantId.eq(tenant_id))
+            .filter(storage.predicate::<MenuEntity>())
+            .filter(storage.predicate::<MenuTranslationEntity>())
             .filter(MenuTranslationColumn::Locale.eq(request.source_locale.as_str()))
             .order_by_asc(MenuColumn::Id);
         if let Some(after) = after {
@@ -438,7 +432,7 @@ impl TranslationTargetProvider for NavigationMenuTranslationTargetProvider {
                 .expect("Navigation UUID cursor must satisfy the opaque cursor contract")
         });
         let resources = self
-            .load_menu_aggregates(tenant_id, menus)
+            .load_menu_aggregates(storage, menus)
             .await?
             .iter()
             .map(|aggregate| summary_from_aggregate(aggregate, &request.source_locale))
@@ -463,8 +457,8 @@ impl TranslationTargetProvider for NavigationMenuTranslationTargetProvider {
                 "source and target locale must differ",
             ));
         }
-        let tenant_id = parse_tenant_id(&context)?;
-        self.load_snapshot(tenant_id, &request).await
+        let storage = storage_scope(&context)?;
+        self.load_snapshot(storage, &request).await
     }
 
     async fn validate_patch(
@@ -477,9 +471,9 @@ impl TranslationTargetProvider for NavigationMenuTranslationTargetProvider {
         request
             .validate()
             .map_err(|error| contract_validation_error(error.to_string()))?;
-        let tenant_id = parse_tenant_id(&context)?;
+        let storage = storage_scope(&context)?;
         let snapshot = self
-            .load_snapshot(tenant_id, &read_request_from_patch(&request))
+            .load_snapshot(storage, &read_request_from_patch(&request))
             .await?;
         Ok(validate_patch_against_snapshot(&request, &snapshot))
     }
@@ -494,12 +488,12 @@ impl TranslationTargetProvider for NavigationMenuTranslationTargetProvider {
         request
             .validate()
             .map_err(|error| contract_validation_error(error.to_string()))?;
-        let tenant_id = parse_tenant_id(&context)?;
+        let storage = storage_scope(&context)?;
         let menu_id = parse_identity(&request.identity)?;
         let idempotency_key = context.idempotency_key.as_deref().unwrap_or_default();
         let lease = match idempotency::admit(
             self.service.database(),
-            idempotency::OwnerOperationScope::Tenant(tenant_id),
+            idempotency::OwnerOperationScope::from(storage),
             TRANSLATION_OWNER_SLUG,
             idempotency_key,
             OPERATION_APPLY_PATCH,
@@ -514,7 +508,7 @@ impl TranslationTargetProvider for NavigationMenuTranslationTargetProvider {
 
         let result = async {
             let snapshot = self
-                .load_snapshot(tenant_id, &read_request_from_patch(&request))
+                .load_snapshot(storage, &read_request_from_patch(&request))
                 .await?;
             let validation = validate_patch_against_snapshot(&request, &snapshot);
             if !validation.accepted {
@@ -531,7 +525,7 @@ impl TranslationTargetProvider for NavigationMenuTranslationTargetProvider {
                 .service
                 .apply_exact_translation_in_tx(
                     &transaction,
-                    tenant_id,
+                    storage,
                     menu_id,
                     ApplyExactMenuTranslationInput {
                         source_locale: request.source_locale.clone(),
@@ -598,12 +592,12 @@ impl TranslationTargetProvider for NavigationMenuTranslationTargetProvider {
         request
             .validate()
             .map_err(|error| contract_validation_error(error.to_string()))?;
-        let tenant_id = parse_tenant_id(&context)?;
+        let storage = storage_scope(&context)?;
 
         for _ in 0..PROGRESS_STABILITY_ATTEMPTS {
-            let cursor_before = self.latest_change_cursor(tenant_id).await?;
-            let mut facts = self.progress_facts(tenant_id, &request).await?;
-            let cursor_after = self.latest_change_cursor(tenant_id).await?;
+            let cursor_before = self.latest_change_cursor(storage).await?;
+            let mut facts = self.progress_facts(storage, &request).await?;
+            let cursor_after = self.latest_change_cursor(storage).await?;
             if cursor_before == cursor_after {
                 facts.owner_change_cursor = cursor_after;
                 facts.validate().map_err(|error| {
@@ -632,15 +626,15 @@ impl TranslationTargetProvider for NavigationMenuTranslationTargetProvider {
         request
             .validate()
             .map_err(|error| contract_validation_error(error.to_string()))?;
-        let tenant_id = parse_tenant_id(&context)?;
+        let storage = storage_scope(&context)?;
         let after = request
             .after
             .as_ref()
             .map(parse_change_cursor)
             .transpose()?
             .unwrap_or(0);
-        let rows = TranslationChangeEntity::find()
-            .filter(TranslationChangeColumn::TenantId.eq(tenant_id))
+        let rows = storage
+            .rows::<TranslationChangeEntity>()
             .filter(TranslationChangeColumn::ResourceKind.eq(TRANSLATION_RESOURCE_KIND))
             .filter(TranslationChangeColumn::Position.gt(after))
             .order_by_asc(TranslationChangeColumn::Position)
@@ -673,11 +667,11 @@ struct MenuLocaleRows<'a> {
     item_translations: BTreeMap<Uuid, &'a MenuItemTranslationModel>,
 }
 
-fn parse_tenant_id(context: &PortContext) -> Result<Uuid, PortError> {
-    Uuid::parse_str(&context.tenant_id).map_err(|_| {
+fn storage_scope(context: &PortContext) -> Result<rustok_api::StorageScope, PortError> {
+    rustok_api::StorageScope::from_port(context).map_err(|_| {
         PortError::validation(
             "navigation.invalid_tenant_id",
-            "Navigation translation target context must carry a UUID tenant_id",
+            "Navigation translation target context must carry a valid storage binding",
         )
     })
 }

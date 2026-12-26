@@ -1,7 +1,9 @@
 # rustok-verification-transport
 
-This support crate provides the typed gRPC adapter for the owner-owned
-`rustok_modules::TrustVerifier` port. It contains protobuf framing, the
+This support crate provides the typed gRPC adapters for the owner-owned
+`rustok_modules::TrustVerifier` and isolated private `ArtifactRegistry` ports.
+The two services run on separate deployment listeners and do not share
+credentials or authorization. It contains protobuf framing, the
 host-side client adapter, and the worker-side server adapter.
 
 `rustok-modules` owns admission and the policy decision. The verification

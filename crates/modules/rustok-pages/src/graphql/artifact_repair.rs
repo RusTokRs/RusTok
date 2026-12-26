@@ -54,6 +54,10 @@ impl PageArtifactRepairMutation {
         let tenant_id = resolve_current_tenant(tenant, &auth, tenant_id)?;
 
         let result = PageService::new(db.clone(), event_bus.clone())
+            .with_builder_computations_host(
+                ctx.data_opt::<rustok_api::graphql::GraphqlRuntimeInputs>()
+                    .map(|inputs| inputs.host()),
+            )
             .rebuild_immutable_artifact(
                 tenant_id,
                 page_security(&auth),
@@ -258,6 +262,15 @@ fn map_rebuild_error(error: PagesError) -> async_graphql::Error {
             public_graphql_error(
                 PAGE_ARTIFACT_REBUILD_OPERATION_INTEGRITY,
                 "Stored artifact rebuild receipt failed integrity validation",
+            )
+        }
+        PagesError::Rich(rich)
+            if rich.error_code.as_deref()
+                == Some(crate::error::PAGE_BUILDER_STATIC_ENGINE_UNAVAILABLE) =>
+        {
+            public_graphql_error(
+                crate::error::PAGE_BUILDER_STATIC_ENGINE_UNAVAILABLE,
+                "Page Builder static engine is unavailable",
             )
         }
         PagesError::ArtifactIntegrity(_) => public_graphql_error(

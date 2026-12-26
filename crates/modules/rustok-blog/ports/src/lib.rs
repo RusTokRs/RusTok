@@ -1,4 +1,4 @@
-//! Published, transport-independent Blog owner contracts.
+#![doc = include_str!("../CRATE_API.md")]
 
 mod editorial_draft;
 mod published_post;

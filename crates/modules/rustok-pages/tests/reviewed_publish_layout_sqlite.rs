@@ -154,7 +154,8 @@ async fn publish_reviewed_composes_page_template_layout_into_published_artifact(
     let db = setup_db(tenant_id).await?;
     let event_bus = TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone())));
     let service = support::page_service(db.clone(), event_bus);
-    let template_service = PageTemplateService::new(db.clone());
+    let template_service = PageTemplateService::new(db.clone())
+        .with_builder_computations_host(Some(&support::builder_host(db.clone())));
     let actor = SecurityContext::system();
 
     // 1. Create site symbols: header and footer
@@ -445,6 +446,7 @@ async fn save_document_strips_layout_nodes_before_persistence() -> TestResult<()
     let actor = SecurityContext::system();
 
     PageTemplateService::new(db.clone())
+        .with_builder_computations_host(Some(&support::builder_host(db.clone())))
         .save(tenant_id, &actor, "site", "en", vec![], vec![], None)
         .await?;
 
@@ -566,5 +568,360 @@ async fn save_document_strips_layout_nodes_before_persistence() -> TestResult<()
     );
     assert_eq!(components[0]["id"], "b1");
 
+    Ok(())
+}
+
+#[tokio::test]
+async fn reviewed_publish_selects_native_scenario_evaluator_and_replays_after_withdrawal()
+-> TestResult<()> {
+    use rustok_api::HostRuntimeContext;
+    use rustok_core::ModuleRegistry;
+    use rustok_page_builder::{PageBuilderModule, capture_runtime_scenario_baseline};
+    use rustok_page_builder_ports::scenario::{
+        PageBuilderRuntimeScenarioReleasePort, RuntimeContextScenario,
+    };
+    use rustok_pages::PageBuilderScenarioBaselineService;
+    use rustok_pages::entities::page_publish_operation;
+    use rustok_pages::error::{PAGE_BUILDER_SCENARIO_EVALUATOR_UNAVAILABLE, PagesError};
+
+    type Selected = Arc<dyn PageBuilderRuntimeScenarioReleasePort>;
+    let tenant_id = Uuid::new_v4();
+    let db = setup_db(tenant_id).await?;
+    let events = TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone())));
+    let unbound = support::page_service(db.clone(), events.clone());
+    let actor = SecurityContext::system();
+    let project = valid_fly_project_json("Reviewed scenario artifact");
+    let page = unbound
+        .create(
+            tenant_id,
+            actor.clone(),
+            CreatePageInput {
+                translations: vec![PageTranslationInput {
+                    locale: "en".into(),
+                    title: "Scenario release".into(),
+                    slug: Some("scenario-release".into()),
+                    meta_title: None,
+                    meta_description: None,
+                }],
+                template: Some("default".into()),
+                body: Some(PageBodyInput {
+                    locale: "en".into(),
+                    document: project.clone(),
+                }),
+                channel_slugs: None,
+                publish: false,
+            },
+        )
+        .await?;
+    let baseline_service = PageBuilderScenarioBaselineService::new(db.clone());
+    assert!(
+        baseline_service
+            .evaluate_candidate(tenant_id, page.id, project.clone())
+            .await?
+            .is_none()
+    );
+    let context = json!({"surface": "storefront"});
+    let document = fly::GrapesJsCodec::decode_value(project.clone())?;
+    let baseline = capture_runtime_scenario_baseline(
+        "selected-baseline",
+        &document,
+        &fly::PageSelection::First,
+        &fly::RenderPolicy::default(),
+        &[RuntimeContextScenario::new(
+            "selected-scenario",
+            "Selected",
+            context.clone(),
+        )],
+    );
+    // Baseline journal storage is owner-local and does not need the evaluator.
+    baseline_service
+        .save(tenant_id, actor.clone(), page.id, baseline.clone())
+        .await?;
+    let reviewed = PageBuilderReviewedPublishRuntime::new("selected-scenario", context)?;
+    let input = PublishPageInput {
+        expected_version: page.version,
+        expected_body_revisions: vec![PageBodyRevisionInput {
+            locale: "en".into(),
+            revision: page.body.as_ref().unwrap().updated_at.clone(),
+        }],
+        idempotency_key: "selected-scenario-publish".into(),
+        runtime: ReviewedPagePublishRuntimeInput {
+            format: reviewed.format,
+            scenario_id: reviewed.scenario_id,
+            context: reviewed.context,
+            review_hash: reviewed.review_hash,
+        },
+    };
+    let assert_unavailable = |error: PagesError| match error {
+        PagesError::Rich(rich) => assert_eq!(
+            rich.error_code.as_deref(),
+            Some(PAGE_BUILDER_SCENARIO_EVALUATOR_UNAVAILABLE)
+        ),
+        other => panic!("expected evaluator unavailable, got {other}"),
+    };
+    // Absence must not masquerade as an allowed release.
+    assert_unavailable(
+        baseline_service
+            .evaluate_candidate(tenant_id, page.id, project.clone())
+            .await
+            .unwrap_err(),
+    );
+    assert_unavailable(
+        unbound
+            .publish_reviewed(tenant_id, actor.clone(), page.id, input.clone())
+            .await
+            .unwrap_err(),
+    );
+
+    // The actual registered module supplies its native evaluator via neutral host composition.
+    let extensions = ModuleRegistry::new()
+        .register(PageBuilderModule::new())
+        .build_runtime_extensions()?;
+    let host = extensions.apply_to_host_runtime(HostRuntimeContext::new(db.clone()));
+    assert!(host.shared_get::<Selected>().is_some());
+    let withdrawn = host.clone().with_shared_value::<Option<Selected>>(None);
+    let withheld = support::page_service(db.clone(), events.clone())
+        .with_scenario_release_host(Some(&withdrawn));
+    assert_unavailable(
+        withheld
+            .publish_reviewed(tenant_id, actor.clone(), page.id, input.clone())
+            .await
+            .unwrap_err(),
+    );
+    assert!(
+        page_publish_operation::Entity::find()
+            .filter(page_publish_operation::Column::PageId.eq(page.id))
+            .all(&db)
+            .await?
+            .is_empty()
+    );
+    assert!(
+        page_static_landing_artifact::Entity::find()
+            .filter(page_static_landing_artifact::Column::PageId.eq(page.id))
+            .all(&db)
+            .await?
+            .is_empty()
+    );
+
+    let evaluation = PageBuilderScenarioBaselineService::new(db.clone())
+        .with_scenario_release_host(Some(&host))
+        .evaluate_candidate(tenant_id, page.id, project)
+        .await?
+        .expect("promoted baseline");
+    assert!(evaluation.allowed);
+    let selected =
+        support::page_service(db.clone(), events).with_scenario_release_host(Some(&host));
+    let published = selected
+        .publish_reviewed(tenant_id, actor.clone(), page.id, input.clone())
+        .await?;
+    assert!(!published.replayed);
+    let replay = withheld
+        .publish_reviewed(tenant_id, actor, page.id, input)
+        .await?;
+    assert!(replay.replayed);
+    assert_eq!(replay.operation_id, published.operation_id);
+    let artifacts = page_static_landing_artifact::Entity::find()
+        .filter(page_static_landing_artifact::Column::PageId.eq(page.id))
+        .all(&db)
+        .await?;
+    assert_eq!(artifacts.len(), 1);
+    assert!(
+        artifacts[0]
+            .document_html
+            .contains("Reviewed scenario artifact")
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn owner_manifest_rejects_both_aggregate_mismatches_and_rolls_back_every_write()
+-> TestResult<()> {
+    use rustok_pages::entities::{
+        page, page_body, page_publish_operation, page_publish_operation_artifact,
+        page_publish_rebuild_source, page_published_landing_artifact,
+    };
+    use sea_orm::PaginatorTrait;
+
+    let tenant_id = Uuid::new_v4();
+    let db = setup_db(tenant_id).await?;
+    let event_bus = TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone())));
+    let service = support::page_service(db.clone(), event_bus.clone());
+    let actor = SecurityContext::system();
+    let draft = service
+        .create(
+            tenant_id,
+            actor.clone(),
+            CreatePageInput {
+                translations: vec![PageTranslationInput {
+                    locale: "en".into(),
+                    title: "Atomic manifest".into(),
+                    slug: Some("atomic-manifest".into()),
+                    meta_title: None,
+                    meta_description: None,
+                }],
+                template: Some("default".into()),
+                body: Some(PageBodyInput {
+                    locale: "en".into(),
+                    document: valid_fly_project_json("Original manifest source"),
+                }),
+                channel_slugs: None,
+                publish: false,
+            },
+        )
+        .await?;
+    let body = page_body::Entity::find()
+        .filter(page_body::Column::PageId.eq(draft.id))
+        .one(&db)
+        .await?
+        .expect("original source body");
+    let original_content = body.content.clone();
+    let reviewed = PageBuilderReviewedPublishRuntime::new("atomic-manifest", json!({}))?;
+    let input = PublishPageInput {
+        expected_version: draft.version,
+        expected_body_revisions: vec![PageBodyRevisionInput {
+            locale: "en".into(),
+            revision: draft.body.as_ref().unwrap().updated_at.clone(),
+        }],
+        idempotency_key: "atomic-manifest-receipt".into(),
+        runtime: ReviewedPagePublishRuntimeInput {
+            format: reviewed.format,
+            scenario_id: reviewed.scenario_id,
+            context: reviewed.context,
+            review_hash: reviewed.review_hash,
+        },
+    };
+    // Fixture-only triggers in the disposable SQLite database perturb the exact
+    // bound artifact or source AFTER the owner stages and binds it but BEFORE
+    // receipt persistence. The actual locked manifest participant must reject
+    // both aggregate mismatches and roll back every publication write.
+    let artifact_sql = format!(
+        "CREATE TRIGGER manifest_fault AFTER INSERT ON page_published_landing_artifacts BEGIN UPDATE page_static_landing_artifacts SET artifact_hash = '{}' WHERE id = NEW.artifact_id; END",
+        "f".repeat(64),
+    );
+    let changed_source = valid_fly_project_json("Changed retained source")
+        .to_string()
+        .replace('\'', "''");
+    let source_sql = format!(
+        "CREATE TRIGGER manifest_fault AFTER INSERT ON page_published_landing_artifacts BEGIN UPDATE page_bodies SET content = '{}' WHERE id = NEW.page_body_id; END",
+        changed_source,
+    );
+    let events_before = rustok_outbox::SysEvents::find().count(&db).await?;
+    type StaticEngine =
+        Arc<dyn rustok_page_builder_ports::static_landing::PageBuilderStaticLandingPort>;
+    let withheld_host =
+        support::builder_host(db.clone()).with_shared_value::<Option<StaticEngine>>(None);
+    let withheld = service
+        .clone()
+        .with_builder_computations_host(Some(&withheld_host));
+    let unavailable = withheld
+        .publish_reviewed(tenant_id, actor.clone(), draft.id, input.clone())
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(unavailable, rustok_pages::PagesError::Rich(ref rich)
+        if rich.error_code.as_deref() == Some(rustok_pages::error::PAGE_BUILDER_STATIC_ENGINE_UNAVAILABLE))
+    );
+    assert_eq!(page_publish_operation::Entity::find().count(&db).await?, 0);
+    assert_eq!(
+        page_static_landing_artifact::Entity::find()
+            .count(&db)
+            .await?,
+        0
+    );
+    assert_eq!(
+        rustok_outbox::SysEvents::find().count(&db).await?,
+        events_before
+    );
+    for (sql, expected) in [
+        (artifact_sql, "artifact_set_hash"),
+        (source_sql, "sanitized_set_hash"),
+    ] {
+        db.execute_unprepared(&sql).await?;
+        let failure = service
+            .publish_reviewed(tenant_id, actor.clone(), draft.id, input.clone())
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(failure, rustok_pages::PagesError::PublishOperationIntegrity(ref detail) if detail.contains(expected)),
+            "unexpected owner failure: {failure}"
+        );
+        db.execute_unprepared("DROP TRIGGER manifest_fault").await?;
+        assert_eq!(page_publish_operation::Entity::find().count(&db).await?, 0);
+        assert_eq!(
+            page_publish_operation_artifact::Entity::find()
+                .count(&db)
+                .await?,
+            0
+        );
+        assert_eq!(
+            page_publish_rebuild_source::Entity::find()
+                .count(&db)
+                .await?,
+            0
+        );
+        assert_eq!(
+            page_published_landing_artifact::Entity::find()
+                .count(&db)
+                .await?,
+            0
+        );
+        assert_eq!(
+            page_static_landing_artifact::Entity::find()
+                .count(&db)
+                .await?,
+            0
+        );
+        assert_eq!(
+            rustok_outbox::SysEvents::find().count(&db).await?,
+            events_before
+        );
+        let persisted = page::Entity::find_by_id(draft.id).one(&db).await?.unwrap();
+        assert_eq!(persisted.version, draft.version);
+        assert_eq!(persisted.status, "draft");
+        let persisted_body = page_body::Entity::find_by_id(body.id)
+            .one(&db)
+            .await?
+            .unwrap();
+        assert_eq!(persisted_body.content, original_content);
+    }
+    let published = service
+        .publish_reviewed(tenant_id, actor.clone(), draft.id, input.clone())
+        .await?;
+    assert!(!published.replayed);
+    assert_eq!(page_publish_operation::Entity::find().count(&db).await?, 1);
+    assert_eq!(
+        page_publish_operation_artifact::Entity::find()
+            .count(&db)
+            .await?,
+        1
+    );
+    assert_eq!(
+        page_publish_rebuild_source::Entity::find()
+            .count(&db)
+            .await?,
+        1
+    );
+    let receipt = page_publish_operation::Entity::find_by_id(published.operation_id)
+        .one(&db)
+        .await?
+        .unwrap();
+    let mut raw: page_publish_operation::ActiveModel = receipt.into();
+    raw.id = Set(Uuid::new_v4());
+    raw.idempotency_key = Set("raw-receipt".into());
+    assert!(
+        raw.insert(&db)
+            .await
+            .unwrap_err()
+            .to_string()
+            .contains("owner reviewed publish transaction")
+    );
+    assert_eq!(page_publish_operation::Entity::find().count(&db).await?, 1);
+
+    // A completed receipt remains replayable without any native computation.
+    let replay = withheld
+        .publish_reviewed(tenant_id, actor, draft.id, input)
+        .await?;
+    assert!(replay.replayed);
+    assert_eq!(replay.operation_id, published.operation_id);
     Ok(())
 }

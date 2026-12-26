@@ -1,10 +1,10 @@
 use crate::i18n::t;
 use leptos::prelude::*;
-use rustok_page_builder::shop_catalog_slot::{
+use rustok_page_builder_admin::AdminCanvasController;
+use rustok_page_builder_ports::shop_catalog_slot::{
     SHOP_CATALOG_CATEGORY_ATTRIBUTE, SHOP_CATALOG_SLOT_ATTRIBUTE, ShopCatalogSlot,
     parse_shop_catalog_category,
 };
-use rustok_page_builder_admin::AdminCanvasController;
 use rustok_ui_leptos::{Button, ButtonVariant, Select, SelectOption, Size};
 
 /// Presentation of one structural category from the admitted Product owner.

@@ -1,11 +1,6 @@
-//! # RusToK Blog
-//!
-//! Blog domain module for the RusToK platform.
-//!
-//! The crate owns Blog posts, Blog-specific Category membership/settings and tag
-//! attachment state, while integrating with canonical platform owners through
-//! explicit contracts. Physical source placement follows the canonical native
-//! module layout; public compatibility is preserved through deliberate re-exports.
+#![doc = include_str!("../CRATE_API.md")]
+
+#[cfg_attr(feature = "server", doc = "Start with [`PostService`], [`BlogPostStatus`], [`BlogQuery`] or [`controllers::axum_router`].")]
 
 #[cfg(feature = "server")]
 pub(crate) mod domain;

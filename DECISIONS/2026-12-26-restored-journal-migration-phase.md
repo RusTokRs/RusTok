@@ -136,10 +136,22 @@ target executable schema and ordered owner inventory, and the current
 admitted installation composition. The last fact belongs to the existing
 Installer/Modules release and candidate admission boundary outside the
 replaceable application database, not the archive or an operator-edited
-JSON file. Until that owner boundary is implemented, a changed binding
-remains a blocker to execution and serving. The read-only classifier
+JSON file. A changed binding remains a blocker in the ordinary runner
+and serving admission. A distinct isolated execution command may consume
+an independently signed, time-bounded recovery authority permit; an archive
+or digest acknowledgement alone is insufficient. The read-only classifier
 reports the exact two declarations and distinguishes a Standard scope
 change from an unsupported layout change without authorizing either.
+A separate read-only changed-Standard review may derive the exact
+candidate data steps from the actual target inventory and captured
+contributors. Preserve the original platform marker as a distinct
+historical row; defer the target fresh-only marker, never treat it as
+applied. Refuse any declared prerequisite involving that deferred marker
+or unsupported execution semantics. Recompute the candidate against the
+linked target's exact inventory digest and the operator-reviewed archive
+handoff. A candidate is not a plan accepted by the ordinary executor;
+only a subsequent independently admitted owner operation may authorize
+isolated data DDL.
 
 The subsequent isolated execution contract must independently verify source
 layout and platform marker provenance, target layout and current signed
@@ -186,6 +198,41 @@ execution and serving authorization false. It is not a check of current
 revocation, current operator or data contract, destination DB identity
 or source compatibility; independent owner admission and migration
 execution remain required.
+
+### Signed isolated Standard scope execution
+
+Use a separate `rustok.backup.standard_scope_execution.v1` signed
+authorization containing the exact reviewed request digest (therefore
+archive, target, original journal, physical database identity, exclusions
+and steps), operation/actor identities and policy revision, verified target
+signed release receipt, source compatibility and target schema evidence
+digests, independently provisioned signer-key digest, and a bounded validity
+interval (at most one hour). The recovery authority attests those evidence
+facts; it must verify them independently before issuing a permit. An opaque
+signed reference is not itself a source-code/schema inspection or a current
+release revocation check. The standalone archive does not issue or sign
+permits and does not supply the authority key. A separately configured
+trusted key is mandatory at the execution entry point. Use the existing
+canonical JSON and workspace Ed25519 verifier. Never treat the earlier fresh
+installer receipt or a reviewed plan as this purpose-specific permit.
+
+The migration owner rederives the exact changed-Standard candidate from the
+linked inventory, verifies the signature and reviewed request, and checks
+the permit validity before the locked session begins and before initiating
+each new step. A step started in the valid window may finish and commit;
+the original and committed-prefix history are still verified after it.
+An expired permit cannot start more DDL; reconnection with fresh valid
+authority for the exact same reviewed request reconciles the committed
+prefix. The same locked StepRunner executes only the domain data steps,
+retains the historical marker and never writes the new marker. The ordinary
+runner still refuses changed binding. The terminal result is a private, create-only scope completion receipt
+from the exact locked observed journal, binding the operation, signed
+permit digest, archive/request/inventory/release, physical database,
+original and terminal journal digests and rows, retained/deferred binding
+and completed data identities. It is an unsigned diagnostic evidence
+document, never a serving receipt. Independent issuer integration, durable authenticated
+operation receipts, actual data-contract evidence, endpoint fences and
+serving/cutover admission remain open.
 
 ## Alternatives considered
 

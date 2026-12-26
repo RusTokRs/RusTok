@@ -500,8 +500,12 @@ role; absence fails closed before database creation when detected on the
 maintenance connection. The raw inspection primitive remains unchanged.
 The private receipt now carries `database_identity`; older pre-release
 receipts must be regenerated via a new reviewed isolated import rather than
-guessing identity. Targeted evidence of catalog and exact-target refusals
-is pending CI. Both modes import the complete dump,
+guessing identity. [Run 51985886227](https://github.com/RusTokRs/RusTok/actions/runs/51985886227)
+on `d92e15fd` passed fifteen exact unit invocations, both physical fixtures,
+formatting and stock CLI compilation. Missing catalog permission refused
+before creation; a wrong OID and a same-name foreign-cluster database
+with captured journal refused before DDL.
+[Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/51985886227/artifacts/17926916364). Both modes import the complete dump,
 check the original journal, and keep migration and serving authorization
 false. Recheck current target and archive before preparing a migration
 request; a partial receipt cannot substitute for a complete receipt.
@@ -597,6 +601,61 @@ on `e8ef75ba` passed thirteen exact unit invocations, both physical
 fixtures, scoped formatting and stock composition-base CLI compilation.
 The canonical planner refused ambiguous and foreign-owner markers;
 [redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/51975747318/artifacts/17922234112).
+
+## Review migration steps for a changed Standard scope
+
+When a reviewed full/partial import has a different Standard scope marker,
+use the separate **read-only** handoff. It re-verifies the same archive,
+target declaration and private import plan/receipt, then captures source
+owner evidence and exact target export. It allows retaining the historical
+platform marker as provenance, not as an omitted module. The new target
+fresh-only marker is excluded from the candidate data steps.
+
+```sh
+cargo run -p rustok-backup-archive -- prepare-standard-scope-review --full \
+  ./platform-backup.tar ./private-restore-parent/rustok-restore-EXAMPLE \
+  ./target/modules.toml ./target/migration-plan.json ./target > scope-review.json
+rustok-migrate review-standard-scope --acknowledge <request-sha256> scope-review.json
+```
+
+Use `--partial` only for a previously reviewed partial import. The target
+migration executable verifies the exact request and linked Standard
+inventory, including marker owner and prerequisites, and returns the
+retained source binding, deferred target binding and pending data steps.
+It refuses any layout conversion, unchanged declaration, foreign owner
+or step requiring the deferred marker. No database is connected. The
+ordinary `restore-phase` write command still refuses this candidate.
+The plan is not source layout/code proof, owner authorization or a
+serving receipt. Independent authenticated target admission and execution
+remain open. [Run 51987664635](https://github.com/RusTokRs/RusTok/actions/runs/51987664635)
+on `a1ab15e0` passed fifteen exact unit invocations, both physical
+fixtures, scoped formatting and actual stock Core exporter and
+`review-standard-scope` command with no database. Candidate execution
+through the ordinary write command was refused.
+[Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/51987664635/artifacts/17928260467).
+
+The changed-scope candidate can now be submitted through the separate
+`rustok-migrate restore-standard-scope` isolated execution command,
+**only** with independently signed recovery authorization and a separately
+provisioned trusted key. See the
+[migration owner contract](../rustok-migrations/README.md#signed-isolated-standard-scope-execution).
+The archive utility neither issues the authorization nor supplies the key.
+The issuer/admission and serving workflow remains open.
+[Run 51989425801](https://github.com/RusTokRs/RusTok/actions/runs/51989425801)
+on `d6b8901c` passed fifteen exact unit invocations, both physical fixtures,
+stock Core CLI checks and formatting. The real signed isolated fixture
+committed two domain steps, rolled back a deliberately failed step,
+resumed and replayed, preserved original history and never ran the
+new binding marker. Stale/foreign/modified authorizations failed.
+[Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/51989425801/artifacts/17927718999).
+The executor now requires a new private completion receipt path and
+observes the actual terminal journal under the same lock before writing
+a no-clobber document. [Run 51991354474](https://github.com/RusTokRs/RusTok/actions/runs/51991354474)
+on `ebd93a8a` passed fifteen exact unit invocations, both physical fixtures,
+stock Core CLI checks and formatting. The signed fixture refused partial,
+tampered and recomputed-hash completion evidence, preserved original journal
+timestamps, and produced identical terminal evidence on replay without
+clobbering a prior file. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/51991354474/artifacts/17928868771).
 
 ## Stage an archive for restore without touching the installation
 

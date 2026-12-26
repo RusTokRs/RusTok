@@ -21,7 +21,7 @@ const read = (relativePath) =>
 const testPath =
   'apps/server/tests/blog_comments_schedule_audit_postgres_faults.rs';
 const planPath =
-  'crates/modules/rustok-blog/docs/implementation-plan-slice-85.md';
+  'crates/modules/rustok-blog/contracts/evidence/history/implementation-plan-slice-85.md';
 const evidencePath =
   'crates/modules/rustok-blog/contracts/evidence/blog-comments-tcp-delegation-schedule-audit-postgres-faults.json';
 

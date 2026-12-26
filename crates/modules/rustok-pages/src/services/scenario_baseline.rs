@@ -1,11 +1,10 @@
 use chrono::Utc;
 use rustok_api::{Action, Resource};
 use rustok_core::SecurityContext;
-use rustok_page_builder::PAGE_BUILDER_DOCUMENT_FORMAT;
-use rustok_page_builder::runtime_scenario_release::evaluate_page_builder_runtime_scenario_release;
+use rustok_page_builder_ports::document::PAGE_BUILDER_DOCUMENT_FORMAT;
 use rustok_page_builder_ports::scenario::{
-    PAGE_BUILDER_SCENARIO_REGRESSION_BLOCKED_ERROR_CODE, PageBuilderRuntimeScenarioReleaseRequest,
-    RuntimeScenarioReleaseBaseline, RuntimeScenarioReleaseEvaluation, RuntimeScenarioReleasePolicy,
+    PAGE_BUILDER_SCENARIO_REGRESSION_BLOCKED_ERROR_CODE, RuntimeScenarioReleaseBaseline,
+    RuntimeScenarioReleaseEvaluation,
 };
 use sea_orm::{
     ActiveModelTrait, ActiveValue::Set, ColumnTrait, DatabaseConnection, DatabaseTransaction,
@@ -15,6 +14,9 @@ use serde_json::Value;
 use tracing::instrument;
 use uuid::Uuid;
 
+use super::scenario_release_binding::{
+    SelectedScenarioRelease, evaluate_scenario_release, selected_scenario_release,
+};
 use crate::entities::{
     page, page_body, page_builder_scenario_baseline, page_builder_scenario_baseline_revision,
 };
@@ -87,6 +89,7 @@ pub struct PageBuilderScenarioBaselineRecord {
 
 pub struct PageBuilderScenarioBaselineService {
     db: DatabaseConnection,
+    evaluator: Option<SelectedScenarioRelease>,
 }
 
 pub struct SaveIfCurrentScenarioBaselineRequest {
@@ -112,7 +115,19 @@ struct SaveScenarioBaselineRequest {
 
 impl PageBuilderScenarioBaselineService {
     pub fn new(db: DatabaseConnection) -> Self {
-        Self { db }
+        Self {
+            db,
+            evaluator: None,
+        }
+    }
+
+    /// Baseline storage is independent of computation; only actual evaluation needs the binding.
+    pub fn with_scenario_release_host(
+        mut self,
+        host: Option<&rustok_api::HostRuntimeContext>,
+    ) -> Self {
+        self.evaluator = selected_scenario_release(host);
+        self
     }
 
     pub async fn get(
@@ -620,13 +635,7 @@ impl PageBuilderScenarioBaselineService {
         project_data: Value,
         baseline: RuntimeScenarioReleaseBaseline,
     ) -> PagesResult<RuntimeScenarioReleaseEvaluation> {
-        evaluate_page_builder_runtime_scenario_release(PageBuilderRuntimeScenarioReleaseRequest {
-            project_data,
-            baseline: Some(baseline),
-            policy: RuntimeScenarioReleasePolicy::block_broken(),
-        })
-        .map(|response| response.evaluation)
-        .map_err(|error| PagesError::validation(error.to_string()))
+        evaluate_scenario_release(self.evaluator.as_deref(), project_data, baseline)
     }
 
     async fn load_record_unchecked(

@@ -1,11 +1,9 @@
 use chrono::Utc;
 use rustok_api::{Action, Resource};
 use rustok_core::{PermissionScope, SecurityContext};
-use rustok_page_builder::PAGE_BUILDER_DOCUMENT_FORMAT;
-use rustok_page_builder::{
-    PageBuilderStaticLandingMaterializationIdentity, compile_materialized_static_landing,
-    sanitize_static_landing_project,
-};
+use rustok_page_builder_ports::document::PAGE_BUILDER_DOCUMENT_FORMAT;
+use rustok_page_builder_ports::materialization::PageBuilderStaticLandingMaterializationIdentity;
+use rustok_page_builder_ports::static_landing::PageBuilderStaticLandingPort;
 use rustok_page_builder_ports::{
     PageBuilderPublishRuntimeReviewError, PageBuilderReviewedPublishRuntime,
 };
@@ -107,7 +105,11 @@ impl PageService {
             ));
         }
 
-        let compiled = compile_exact_rebuild(&source, &reviewed)?;
+        let compiled = compile_exact_rebuild(
+            self.builder_computations.static_landing()?,
+            &source,
+            &reviewed,
+        )?;
         let operation_id = Uuid::new_v4();
         let (rebuilt_artifact_id, artifact_instance_key) =
             PageBuilderArtifactService::append_rebuilt_in_tx(
@@ -194,20 +196,24 @@ async fn find_operation_in_tx(
 }
 
 fn compile_exact_rebuild(
+    engine: &dyn PageBuilderStaticLandingPort,
     source: &page_publish_rebuild_source::Model,
     reviewed: &PageBuilderReviewedPublishRuntime,
 ) -> PagesResult<CompiledLandingArtifact> {
-    let sanitized =
-        sanitize_static_landing_project(&source.sanitized_project).map_err(|error| {
+    let sanitized = engine
+        .sanitize_static_landing_project(&source.sanitized_project)
+        .map_err(|error| {
             rebuild_source_invalid(format!(
                 "retained source failed canonical sanitization: {error}",
             ))
         })?;
-    sanitized.verify_integrity().map_err(|error| {
-        rebuild_source_invalid(format!(
-            "retained sanitization envelope failed integrity: {error}",
-        ))
-    })?;
+    engine
+        .verify_sanitized_static_landing_project(&sanitized)
+        .map_err(|error| {
+            rebuild_source_invalid(format!(
+                "retained sanitization envelope failed integrity: {error}",
+            ))
+        })?;
     if sanitized.sanitized_hash() != source.sanitized_hash {
         return Err(rebuild_source_invalid(
             "retained sanitized source hash drifted",
@@ -234,7 +240,8 @@ fn compile_exact_rebuild(
     let runtime = reviewed
         .preview_runtime()
         .map_err(|error| PagesError::publish_runtime_review_invalid(error.to_string()))?;
-    let materialized = compile_materialized_static_landing(sanitized.project_data(), runtime)
+    let materialized = engine
+        .compile_materialized_static_landing(sanitized.project_data(), runtime)
         .map_err(|error| {
             PagesError::artifact_integrity(format!(
                 "artifact rebuild materialization failed: {error}",

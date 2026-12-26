@@ -51,7 +51,7 @@ their persistence and apply the shared validator with their fixed profiles.
 
 Pages is not a richtext owner. `PageBodyInput` carries localized Page Builder
 project data, and Pages selects the sole internal format. Validation is owned by
-`rustok-page-builder::validate_page_builder_document`; clients do not submit a
+`rustok-page-builder-ports::document::validate_page_builder_document`; clients do not submit a
 format discriminator.
 
 ## Locale and slug values

@@ -123,7 +123,7 @@ impl SeaOrmModuleGovernanceService {
                 .query_one_raw(Statement::from_sql_and_values(
                     backend.db_backend(),
                     format!(
-                        "SELECT COALESCE(MAX(attempt_number), 0) AS attempt_number \
+                        "SELECT CAST(COALESCE(MAX(attempt_number), 0) AS BIGINT) AS attempt_number \
                          FROM registry_validation_stages WHERE request_id = {} AND stage_key = {}",
                         mark(1),
                         mark(2),

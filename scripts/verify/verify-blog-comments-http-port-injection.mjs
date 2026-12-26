@@ -135,15 +135,7 @@ for (const marker of [
   'settings_reader: Option<SharedStaticModuleSettingsReader>',
 ]) requireMarker(service, marker, servicePath);
 
-for (const marker of [
-  'blog-comments-http-port-injection.json',
-  'verify-blog-comments-http-port-injection.mjs',
-  'verify-blog-comments-http-port-injection.test.mjs',
-  'BlogHttpRuntime::comment_service',
-  'HTTP moderation',
-  'remote network transport remains pending',
-  'Slice 59',
-]) requireMarker(plan, marker, planPath);
+requireMarker(plan, "(../contracts/evidence/blog-comments-http-port-injection.json)", planPath);
 
 if (failures.length > 0) {
   console.error('Blog Comments HTTP port injection verification failed:');

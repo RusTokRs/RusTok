@@ -29,7 +29,10 @@ pub use restore_db::{
     restore_database_partial,
 };
 pub use restore_storage::restore_local_storage;
-pub use restored_request::{prepare_full_migration_request, prepare_partial_migration_request};
+pub use restored_request::{
+    prepare_full_migration_request, prepare_partial_migration_request,
+    prepare_standard_scope_review,
+};
 pub use reviewed_import::{
     ExcludedOptionalModule, ReviewedRestorePlan, ReviewedRestorePreview, preview_full_restore,
     preview_partial_restore,

@@ -3,7 +3,7 @@ import { readComposedRustSource } from './lib/rust-facade-source.mjs';
 
 const evidencePath =
   'crates/modules/rustok-blog/contracts/evidence/blog-comments-tcp-bearer-auth.json';
-const planPath = 'crates/modules/rustok-blog/docs/implementation-plan-slice-72.md';
+const planPath = 'crates/modules/rustok-blog/contracts/evidence/history/implementation-plan-slice-72.md';
 const authPath = 'crates/modules/rustok-comments/src/tcp_auth.rs';
 const delegationPath = 'crates/modules/rustok-comments/src/tcp_delegation.rs';
 const serverPath = 'crates/modules/rustok-comments/src/tcp_server.rs';

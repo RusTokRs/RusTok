@@ -3,7 +3,7 @@ import { readComposedRustSource } from './lib/rust-facade-source.mjs';
 
 const evidencePath =
   'crates/modules/rustok-blog/contracts/evidence/blog-comments-tcp-channel-seam.json';
-const planPath = 'crates/modules/rustok-blog/docs/implementation-plan-slice-74.md';
+const planPath = 'crates/modules/rustok-blog/contracts/evidence/history/implementation-plan-slice-74.md';
 const lockPath = 'Cargo.lock';
 const manifestPath = 'crates/modules/rustok-comments/Cargo.toml';
 const exportPath = 'crates/modules/rustok-comments/src/lib.rs';

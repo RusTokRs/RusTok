@@ -14,7 +14,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '.
 const read = (relativePath) => readFileSync(path.join(root, relativePath), 'utf8');
 
 const testPath = 'apps/server/tests/blog_comments_schedule_audit_postgres.rs';
-const planPath = 'crates/modules/rustok-blog/docs/implementation-plan-slice-84.md';
+const planPath = 'crates/modules/rustok-blog/contracts/evidence/history/implementation-plan-slice-84.md';
 const evidencePath =
   'crates/modules/rustok-blog/contracts/evidence/blog-comments-tcp-delegation-schedule-audit-postgres-harness.json';
 

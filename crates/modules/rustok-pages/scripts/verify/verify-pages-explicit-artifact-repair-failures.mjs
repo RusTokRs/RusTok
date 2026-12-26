@@ -329,7 +329,8 @@ requireOrder(
     "verify_source(&source)?;",
     "if source.provenance_hash != input.expected_provenance_hash",
     "if source.review_hash != reviewed.review_hash",
-    "let compiled = compile_exact_rebuild(&source, &reviewed)?;",
+    "let compiled = compile_exact_rebuild(",
+    "self.builder_computations.static_landing()?",
   ],
   "rebuild owner rejection-before-append ordering",
 );

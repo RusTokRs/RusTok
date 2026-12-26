@@ -21,8 +21,8 @@ const files = [
   'crates/modules/rustok-blog/src/services/search_projection.rs',
   'crates/modules/rustok-search/tests/blog_projection_postgres_test.rs',
   'crates/modules/rustok-search/contracts/evidence/search-blog-projection-postgres-harness.json',
-  'crates/modules/rustok-blog/docs/implementation-plan-slice-103.md',
-  'crates/modules/rustok-blog/docs/README.md',
+  'crates/modules/rustok-blog/contracts/evidence/history/implementation-plan-slice-103.md',
+  'crates/modules/rustok-blog/docs/architecture.md',
   'crates/modules/rustok-taxonomy/docs/README.md',
   'crates/modules/rustok-forum/src/search_projection.rs',
 ];

@@ -81,8 +81,9 @@ fn localized_menu() -> CreateMenuInput {
 #[tokio::test]
 async fn menu_round_trip_uses_exact_host_selected_locale() {
     let (_db, service, tenant_id) = setup().await;
+    let storage = rustok_api::StorageScope::try_from(tenant_id).unwrap();
     let russian = service
-        .create(tenant_id, SecurityContext::system(), "ru", localized_menu())
+        .create(storage, SecurityContext::system(), "ru", localized_menu())
         .await
         .expect("localized menu should be created");
 
@@ -94,7 +95,7 @@ async fn menu_round_trip_uses_exact_host_selected_locale() {
     assert_eq!(russian.items[1].children[0].title, "Распродажа");
 
     let english = service
-        .get(tenant_id, SecurityContext::system(), russian.id, "en")
+        .get(storage, SecurityContext::system(), russian.id, "en")
         .await
         .expect("English locale should resolve exactly");
     assert_eq!(english.effective_locale, "en");
@@ -106,13 +107,14 @@ async fn menu_round_trip_uses_exact_host_selected_locale() {
 #[tokio::test]
 async fn missing_effective_locale_never_falls_back_to_english() {
     let (_db, service, tenant_id) = setup().await;
+    let storage = rustok_api::StorageScope::try_from(tenant_id).unwrap();
     let menu = service
-        .create(tenant_id, SecurityContext::system(), "ru", localized_menu())
+        .create(storage, SecurityContext::system(), "ru", localized_menu())
         .await
         .expect("localized menu should be created");
 
     let error = service
-        .get(tenant_id, SecurityContext::system(), menu.id, "de")
+        .get(storage, SecurityContext::system(), menu.id, "de")
         .await
         .expect_err("missing effective locale must fail closed");
     let rich: RichError = error.into();
@@ -125,9 +127,10 @@ async fn missing_effective_locale_never_falls_back_to_english() {
 #[tokio::test]
 async fn menu_item_locale_set_must_match_menu_locale_set() {
     let (_db, service, tenant_id) = setup().await;
+    let storage = rustok_api::StorageScope::try_from(tenant_id).unwrap();
     let error = service
         .create(
-            tenant_id,
+            storage,
             SecurityContext::system(),
             "en",
             CreateMenuInput {
@@ -153,8 +156,9 @@ async fn menu_item_locale_set_must_match_menu_locale_set() {
 #[tokio::test]
 async fn sqlite_rejects_cross_tenant_menu_item_translation() {
     let (db, service, tenant_id) = setup().await;
+    let storage = rustok_api::StorageScope::try_from(tenant_id).unwrap();
     let menu = service
-        .create(tenant_id, SecurityContext::system(), "en", localized_menu())
+        .create(storage, SecurityContext::system(), "en", localized_menu())
         .await
         .expect("localized menu should be created");
     let item_id = menu.items[0].id;
@@ -182,30 +186,14 @@ async fn sqlite_rejects_cross_tenant_menu_item_translation() {
 #[tokio::test]
 async fn test_navigation_nil_uuid_and_bounds_guards() {
     let (db, service, tenant_id) = setup().await;
+    let storage = rustok_api::StorageScope::try_from(tenant_id).unwrap();
     let binding_service = rustok_navigation::MenuBindingService::new(db);
 
-    // Nil tenant ID in create
-    let err = service
-        .create(
-            Uuid::nil(),
-            SecurityContext::system(),
-            "en",
-            localized_menu(),
-        )
-        .await
-        .unwrap_err();
-    assert!(err.to_string().contains("Tenant ID must not be nil"));
-
-    // Nil tenant ID in get
-    let err = service
-        .get(Uuid::nil(), SecurityContext::system(), Uuid::new_v4(), "en")
-        .await
-        .unwrap_err();
-    assert!(err.to_string().contains("Tenant ID must not be nil"));
+    assert!(rustok_api::StorageScope::try_from(Uuid::nil()).is_err());
 
     // Nil menu ID in get
     let err = service
-        .get(tenant_id, SecurityContext::system(), Uuid::nil(), "en")
+        .get(storage, SecurityContext::system(), Uuid::nil(), "en")
         .await
         .unwrap_err();
     assert!(err.to_string().contains("Menu ID must not be nil"));
@@ -214,7 +202,7 @@ async fn test_navigation_nil_uuid_and_bounds_guards() {
     let mut menu_input = localized_menu();
     menu_input.items[0].position = -1;
     let err = service
-        .create(tenant_id, SecurityContext::system(), "en", menu_input)
+        .create(storage, SecurityContext::system(), "en", menu_input)
         .await
         .unwrap_err();
     assert!(err.to_string().contains("position cannot be negative"));
@@ -229,22 +217,9 @@ async fn test_navigation_nil_uuid_and_bounds_guards() {
         correlation_id: "navigation-bind".into(),
     };
 
-    // Nil checks in MenuBindingService
     let err = binding_service
         .bind(
-            Uuid::nil(),
-            SecurityContext::system(),
-            &request(Uuid::new_v4()),
-            MenuLocation::Header,
-            Uuid::new_v4(),
-        )
-        .await
-        .unwrap_err();
-    assert!(err.to_string().contains("Tenant ID must not be nil"));
-
-    let err = binding_service
-        .bind(
-            tenant_id,
+            storage,
             SecurityContext::system(),
             &request(Uuid::nil()),
             MenuLocation::Header,
@@ -256,7 +231,7 @@ async fn test_navigation_nil_uuid_and_bounds_guards() {
 
     let err = binding_service
         .bind(
-            tenant_id,
+            storage,
             SecurityContext::system(),
             &request(Uuid::new_v4()),
             MenuLocation::Header,
@@ -303,6 +278,7 @@ async fn administrative_binding_uses_only_exact_active_channel_capability() {
     use rustok_navigation::{MenuBindingService, NavigationError};
 
     let (db, service, tenant_id) = setup().await;
+    let storage = rustok_api::StorageScope::try_from(tenant_id).unwrap();
     let channel_id = Uuid::new_v4();
     // The existing embedded FK remains. A minimal fixture deliberately has no
     // Channel implementation schema or storefront policy to fall back to.
@@ -317,7 +293,7 @@ async fn administrative_binding_uses_only_exact_active_channel_capability() {
     .await
     .unwrap();
     let menu = service
-        .create(tenant_id, SecurityContext::system(), "en", localized_menu())
+        .create(storage, SecurityContext::system(), "en", localized_menu())
         .await
         .unwrap();
     let location = menu.location;
@@ -334,7 +310,7 @@ async fn administrative_binding_uses_only_exact_active_channel_capability() {
     assert!(matches!(
         missing
             .bind(
-                tenant_id,
+                storage,
                 SecurityContext::system(),
                 &request,
                 location,
@@ -352,7 +328,7 @@ async fn administrative_binding_uses_only_exact_active_channel_capability() {
     assert!(matches!(
         binding
             .bind(
-                tenant_id,
+                storage,
                 SecurityContext::public_read(),
                 &request,
                 location,
@@ -368,7 +344,7 @@ async fn administrative_binding_uses_only_exact_active_channel_capability() {
     assert!(matches!(
         binding
             .bind(
-                tenant_id,
+                storage,
                 SecurityContext::system(),
                 &mismatch,
                 location,
@@ -380,7 +356,7 @@ async fn administrative_binding_uses_only_exact_active_channel_capability() {
     assert_eq!(channels.calls.load(std::sync::atomic::Ordering::Relaxed), 0);
     assert!(
         missing
-            .get_binding(tenant_id, SecurityContext::system(), channel_id, location)
+            .get_binding(storage, SecurityContext::system(), channel_id, location)
             .await
             .unwrap()
             .is_none()
@@ -392,7 +368,7 @@ async fn administrative_binding_uses_only_exact_active_channel_capability() {
     assert!(matches!(
         binding
             .bind(
-                tenant_id,
+                storage,
                 SecurityContext::system(),
                 &inactive,
                 location,
@@ -403,7 +379,7 @@ async fn administrative_binding_uses_only_exact_active_channel_capability() {
     ));
     let saved = binding
         .bind(
-            tenant_id,
+            storage,
             SecurityContext::system(),
             &request,
             location,
@@ -412,7 +388,7 @@ async fn administrative_binding_uses_only_exact_active_channel_capability() {
         .await
         .unwrap();
     let read = missing
-        .get_binding(tenant_id, SecurityContext::system(), channel_id, location)
+        .get_binding(storage, SecurityContext::system(), channel_id, location)
         .await
         .unwrap()
         .unwrap();

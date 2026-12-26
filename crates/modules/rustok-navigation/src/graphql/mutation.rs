@@ -5,7 +5,7 @@ use crate::{
 };
 use async_graphql::{Context, ErrorExtensions, FieldError, Object, Result};
 use rustok_api::{
-    AuthContext, Permission, RequestContext, TenantContext,
+    AuthContext, Permission, RequestContext, StorageScope,
     graphql::{GraphQLError, GraphqlRuntimeInputs, require_module_enabled, resolve_graphql_locale},
     has_any_effective_permission,
 };
@@ -30,12 +30,11 @@ impl NavigationMutation {
         require_module_enabled(ctx, MODULE_SLUG).await?;
         let db = ctx.data::<DatabaseConnection>()?;
         let auth = require_navigation_permission(ctx, Permission::NAVIGATION_CREATE)?;
-        let tenant = ctx.data::<TenantContext>()?;
-        ensure_current_tenant(tenant, &auth)?;
+        let (storage, _) = StorageScope::graphql(ctx, None)?;
         let effective_locale = resolve_graphql_locale(ctx, locale.as_deref());
         MenuService::new(db.clone())
             .create(
-                tenant.id,
+                storage,
                 security(&auth),
                 &effective_locale,
                 CreateMenuInput {
@@ -68,8 +67,7 @@ impl NavigationMutation {
         require_module_enabled(ctx, MODULE_SLUG).await?;
         let db = ctx.data::<DatabaseConnection>()?;
         let auth = require_navigation_permission(ctx, Permission::NAVIGATION_UPDATE)?;
-        let tenant = ctx.data::<TenantContext>()?;
-        ensure_current_tenant(tenant, &auth)?;
+        let (storage, _) = StorageScope::graphql(ctx, None)?;
         let request = ctx
             .data_opt::<RequestContext>()
             .filter(|request| request.channel_id.is_some())
@@ -87,14 +85,14 @@ impl NavigationMutation {
         MenuBindingService::new(db.clone())
             .with_active_channel_reader(channels)
             .bind(
-                tenant.id,
+                storage,
                 security(&auth),
                 request,
                 input.location.into(),
                 input.menu_id,
             )
             .await
-            .map(Into::into)
+            .map(|binding| GqlActiveMenuBinding::new(storage, binding))
             .map_err(map_error)
     }
 }
@@ -123,18 +121,6 @@ fn security(auth: &AuthContext) -> rustok_core::SecurityContext {
         &auth.grant_type,
         &auth.permissions,
     )
-}
-fn ensure_current_tenant(tenant: &TenantContext, auth: &AuthContext) -> Result<()> {
-    if tenant.id.is_nil() || auth.tenant_id.is_nil() || auth.user_id.is_nil() {
-        return Err(<FieldError as GraphQLError>::unauthenticated());
-    }
-    if auth.tenant_id == tenant.id {
-        Ok(())
-    } else {
-        Err(<FieldError as GraphQLError>::permission_denied(
-            "Authenticated actor is not bound to the current tenant",
-        ))
-    }
 }
 fn require_navigation_permission(ctx: &Context<'_>, permission: Permission) -> Result<AuthContext> {
     let auth = ctx

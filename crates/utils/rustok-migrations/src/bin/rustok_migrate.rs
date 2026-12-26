@@ -10,14 +10,17 @@ use std::{
 
 use rustok_migrations::{
     InstallationSchema,
-    execution::{ExecutionPhase, RestoredPhasePreview, StepRunner},
+    execution::{
+        ExecutionPhase, RestoredPhasePreview, StandardScopeExecutionAuthorization, StepRunner,
+        review_standard_scope_request,
+    },
     installation_inventory, pending_installation_migrations,
     verification::APPLIED_STEP_PREFIX,
 };
 use sea_orm_migration::sea_orm::Database;
 
 const PHASE_LIMIT: u64 = 1024 * 1024;
-const USAGE: &str = "usage: rustok-migrate <up [--phase <json-file> | --schema iggy]|status|restore-phase --schema standard|iggy --isolated-target --acknowledge <sha256> <request.json>>";
+const USAGE: &str = "usage: rustok-migrate <up [--phase <json-file> | --schema iggy]|status|review-standard-scope --acknowledge <sha256> <request.json>|restore-standard-scope --isolated-target --acknowledge <sha256> --authorization <permit.json> --completion <receipt.json> <request.json>|restore-phase --schema standard|iggy --isolated-target --acknowledge <sha256> <request.json>>";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Command {
@@ -26,6 +29,16 @@ enum Command {
     },
     InitializeIggy,
     Status,
+    ExecuteStandardScope {
+        acknowledgement: String,
+        authorization: PathBuf,
+        completion: PathBuf,
+        path: PathBuf,
+    },
+    ReviewStandardScope {
+        acknowledgement: String,
+        path: PathBuf,
+    },
     RestorePhase {
         schema: InstallationSchema,
         acknowledgement: String,
@@ -76,10 +89,48 @@ fn parse_command(arguments: &[String]) -> Result<Command, Box<dyn Error + Send +
                 path: path.into(),
             })
         }
+        [
+            command,
+            isolated,
+            ack_flag,
+            acknowledgement,
+            authorization_flag,
+            authorization,
+            completion_flag,
+            completion,
+            path,
+        ] if command == "restore-standard-scope"
+            && isolated == "--isolated-target"
+            && ack_flag == "--acknowledge"
+            && authorization_flag == "--authorization"
+            && completion_flag == "--completion"
+            && !completion.trim().is_empty()
+            && !acknowledgement.trim().is_empty()
+            && !authorization.trim().is_empty()
+            && !path.trim().is_empty() =>
+        {
+            Ok(Command::ExecuteStandardScope {
+                acknowledgement: acknowledgement.clone(),
+                authorization: authorization.into(),
+                completion: completion.into(),
+                path: path.into(),
+            })
+        }
+        [command, flag, acknowledgement, path]
+            if command == "review-standard-scope"
+                && flag == "--acknowledge"
+                && !acknowledgement.trim().is_empty()
+                && !path.trim().is_empty() =>
+        {
+            Ok(Command::ReviewStandardScope {
+                acknowledgement: acknowledgement.clone(),
+                path: path.into(),
+            })
+        }
         [command] if command == "status" => Ok(Command::Status),
         [] => Err(invalid_input(format!("missing command; {USAGE}"))),
         [command] => Err(invalid_input(format!(
-            "unsupported command {command:?}; only up, status and restore-phase are allowed",
+            "unsupported command {command:?}; only up, status, review-standard-scope, restore-standard-scope and restore-phase are allowed",
         ))),
         _ => Err(invalid_input(format!("invalid arguments; {USAGE}"))),
     }
@@ -97,10 +148,60 @@ fn read_phase(reader: impl Read) -> Result<ExecutionPhase, Box<dyn Error + Send 
 async fn run() -> Result<(), Box<dyn Error + Send + Sync>> {
     let arguments = env::args().skip(1).collect::<Vec<_>>();
     let command = parse_command(&arguments)?;
+    if let Command::ReviewStandardScope {
+        acknowledgement,
+        path,
+    } = &command
+    {
+        let preview = RestoredPhasePreview::read(File::open(path)?)?;
+        let inventory = InstallationSchema::Standard.inventory()?;
+        let review = review_standard_scope_request(&inventory, &preview, acknowledgement)?;
+        println!("{}", serde_json::to_string_pretty(&review)?);
+        return Ok(());
+    }
     let database_url = env::var("DATABASE_URL")
         .map_err(|_| invalid_input("DATABASE_URL must be set for rustok-migrate"))?;
     if database_url.trim().is_empty() {
         return Err(invalid_input("DATABASE_URL must not be empty"));
+    }
+    if let Command::ExecuteStandardScope {
+        acknowledgement,
+        authorization,
+        completion,
+        path,
+    } = &command
+    {
+        let trusted_key = env::var("RUSTOK_RESTORE_AUTHORITY_PUBLIC_KEY").map_err(|_| {
+            invalid_input("independent RUSTOK_RESTORE_AUTHORITY_PUBLIC_KEY is required")
+        })?;
+        // Check the intended new receipt destination before any DB mutation.
+        match std::fs::symlink_metadata(completion) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error.into()),
+            Ok(_) => {
+                return Err(invalid_input(
+                    "scope completion destination already exists; choose a new private path",
+                ));
+            }
+        }
+        let parent = completion
+            .parent()
+            .filter(|path| !path.as_os_str().is_empty())
+            .unwrap_or_else(|| std::path::Path::new("."));
+        tempfile::NamedTempFile::new_in(parent)?;
+        let preview = RestoredPhasePreview::read(File::open(path)?)?;
+        let permit = StandardScopeExecutionAuthorization::read(File::open(authorization)?)?;
+        let inventory = InstallationSchema::Standard.inventory()?;
+        let runner = StepRunner::connect_authorized_standard_scope(
+            &database_url,
+            inventory,
+            preview,
+            acknowledgement,
+            &permit,
+            &trusted_key,
+        )
+        .await?;
+        return drive_scope_runner(runner, completion).await;
     }
     // The explicitly selected target's executable inventory is compared to
     // the acknowledged export before connecting to the restored database.
@@ -144,7 +245,10 @@ async fn run() -> Result<(), Box<dyn Error + Send + Sync>> {
     match command {
         Command::Up { phase } => run_up(&database_url, phase, inventory).await,
         Command::InitializeIggy => run_up(&database_url, None, inventory).await,
-        Command::Status | Command::RestorePhase { .. } => {
+        Command::Status
+        | Command::RestorePhase { .. }
+        | Command::ReviewStandardScope { .. }
+        | Command::ExecuteStandardScope { .. } => {
             unreachable!("command returned before selecting the ordinary write plan")
         }
     }
@@ -176,6 +280,34 @@ async fn run_up(
         },
     )
     .await
+}
+
+async fn drive_scope_runner(
+    mut runner: StepRunner,
+    completion: &std::path::Path,
+) -> Result<(), Box<dyn Error + Send + Sync>> {
+    let result: Result<(), Box<dyn Error + Send + Sync>> = async {
+        while let Some(name) = runner.apply_next().await? {
+            println!("{APPLIED_STEP_PREFIX}{name}");
+        }
+        let receipt = runner.observe_standard_scope_completion().await?;
+        receipt.write_new(completion)?;
+        Ok(())
+    }
+    .await;
+    let close = runner.close().await;
+    match (result, close) {
+        (Err(error), Err(cleanup)) => {
+            return Err(io::Error::other(format!("{error}; session cleanup: {cleanup}")).into());
+        }
+        (Err(error), _) => return Err(error),
+        (_, Err(error)) => return Err(error.into()),
+        (Ok(()), Ok(())) => {}
+    }
+    println!(
+        "isolated Standard scope data migrations complete; receipt saved; serving not authorized"
+    );
+    Ok(())
 }
 
 async fn drive_runner(

@@ -4,6 +4,8 @@
 Typed gRPC transport adapter for the RusToK trust verification port (`rustok_modules::TrustVerifier`). Bridges the module control plane with the isolated verification worker process over secure mTLS.
 
 ## Public surface
+- `GrpcArtifactRegistry`: bounded mTLS streaming adapter implementing the owner's ArtifactRegistry port; no credential or remote filesystem path.
+- `ArtifactPullGrpcService` / `ArtifactPullPeerPolicy` / `ArtifactPullRepository`: isolated peer/repository allowlist and bounded fetch streaming; separately deployed from the verifier.
 - `GrpcTrustVerifier`: Control-plane client adapter implementing `rustok_modules::TrustVerifier` and `check_readiness()` probe.
 - `VerificationGrpcService<V>`: Worker-side gRPC service adapter implementing `VerificationService` with `WorkerAdmission` rate limiting.
 - `ClientTlsConfig`: Re-exported from `tonic::transport::ClientTlsConfig` for strict mTLS client connections.
@@ -13,6 +15,7 @@ Typed gRPC transport adapter for the RusToK trust verification port (`rustok_mod
 - Protobuf schema `proto/rustok/verification/v1/verification.proto`:
   - `Verify(VerifyRequest) returns (VerifyResponse)`
   - `GetReadiness(ReadinessRequest) returns (ReadinessResponse)`
+  - Separate `ArtifactPullService.Fetch(ArtifactPullRequest) returns (stream ArtifactPullFrame)` on the pull-worker listener.
 - The request body contains canonical UTF-8 JSON serialization of `TrustVerificationRequest`.
 - The response body contains canonical UTF-8 JSON serialization of `TrustVerificationDecision`.
 - Strict mTLS: The only production connection constructor requires `ClientTlsConfig` (`connect_with_tls`), ensuring bidirectional identity authentication.

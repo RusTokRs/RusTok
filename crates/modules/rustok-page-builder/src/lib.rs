@@ -6,15 +6,12 @@
 //! static landing rendering, and integration capability adapters.
 
 pub mod adapters;
-pub mod blog_editorial_slot;
 pub mod browser_host;
 #[cfg(feature = "server")]
 pub mod composition;
-pub mod document;
 pub mod domain;
-#[cfg(feature = "forum-layout-analysis")]
-pub mod forum_workspace_analysis;
-pub mod forum_workspace_slot;
+#[cfg(all(test, feature = "forum-layout-analysis"))]
+mod forum_workspace_analysis;
 pub mod health;
 pub mod interaction_providers;
 pub mod landing;
@@ -24,8 +21,6 @@ pub mod locale;
 #[cfg(feature = "server")]
 pub mod module;
 pub mod publish_sanitization;
-#[cfg(feature = "forum-layout-analysis")]
-pub mod published_slot;
 pub mod render;
 pub mod runtime_context;
 pub mod runtime_context_compatibility;
@@ -38,58 +33,37 @@ pub mod runtime_scenario_snapshot;
 pub mod runtime_telemetry;
 #[cfg(feature = "server")]
 pub mod service;
-pub mod shop_catalog_slot;
 pub mod static_landing;
 pub mod static_landing_materialization;
 pub mod static_publish_policy;
 pub mod transport;
 
-pub use document::{
-    PAGE_BUILDER_DOCUMENT_FORMAT, PageBuilderDocumentError, validate_page_builder_document,
-};
 pub use domain::{
-    ComponentRegistryContract, ComponentRegistryManifest, CurrentContextGateMode,
-    FLY_HTML_RENDERER_ID, FLY_LANDING_PROPERTY_FIELD, FLY_LANDING_SECTION_FIELD,
+    CurrentContextGateMode, FLY_HTML_RENDERER_ID, FLY_LANDING_PROPERTY_FIELD,
     FlyHtmlLandingRenderer, LandingPropertyEditError, LandingPropertyIssue,
     LandingPropertyIssueKind, LandingPropertySchema, LandingPropertySnapshot,
     LandingPropertyTargetSnapshot, LandingPropertyValidationReport, LandingReadinessCategory,
     LandingReadinessCategorySummary, LandingReadinessIssue, LandingReadinessPolicy,
-    LandingReadinessReport, LandingRenderedPage, LandingRenderer, LandingRendererManifest,
-    LandingSectionIssue, LandingSectionIssueKind, LandingSectionKind, LandingSectionPageManifest,
-    LandingSectionPropertySnapshot, LandingSectionSnapshot, LandingSectionValidationReport,
-    RegistryCompatibilityIssue, RegistryCompatibilityIssueKind, RegistryCompatibilityReport,
+    LandingReadinessReport, LandingRenderer, LandingSectionIssue, LandingSectionIssueKind,
+    LandingSectionPageManifest, LandingSectionPropertySnapshot, LandingSectionValidationReport,
     RuntimeContextScenarioResult, RuntimeContextScenarioSuiteResult, RuntimePublishGateEvaluation,
-    RuntimePublishGatePolicy, ScenarioGateMode, StaticLandingArtifact, StaticLandingBuildIdentity,
-    StaticLandingBuildResult, StaticLandingPage, build_static_landing_artifact,
-    build_static_landing_artifact_with_renderer, capture_runtime_scenario_baseline,
-    capture_runtime_scenario_snapshot, capture_runtime_scenario_snapshot_with_providers,
-    evaluate_landing_readiness, evaluate_landing_readiness_with_context,
-    evaluate_runtime_publish_gate, evaluate_runtime_publish_gate_with_capabilities,
-    evaluate_runtime_scenario_release, landing_property_schemas,
-    preflight_runtime_context_scenarios, render_runtime_scenario_matrix,
+    RuntimePublishGatePolicy, ScenarioGateMode, StaticLandingBuildResult,
+    build_static_landing_artifact, build_static_landing_artifact_with_renderer,
+    capture_runtime_scenario_baseline, capture_runtime_scenario_snapshot,
+    capture_runtime_scenario_snapshot_with_providers, evaluate_landing_readiness,
+    evaluate_landing_readiness_with_context, evaluate_runtime_publish_gate,
+    evaluate_runtime_publish_gate_with_capabilities, evaluate_runtime_scenario_release,
+    landing_property_schemas, preflight_runtime_context_scenarios, render_runtime_scenario_matrix,
     render_runtime_scenario_matrix_with_providers, validate_runtime_context_scenarios,
 };
-pub use fly::{PageHead, RuntimeContextExamplePolicy};
+pub use fly::RuntimeContextExamplePolicy;
 pub use interaction_providers::{
     FORMS_PROVIDER_ID, FORMS_SUBMIT_ENDPOINT_TEMPLATE, FORMS_SUBMIT_OPERATION,
     HostFormProviderEndpoints, evaluate_host_runtime_publish_gate,
     evaluate_host_runtime_publish_gate_with_policy, host_interaction_capability_policy,
     host_interaction_capability_registry,
 };
-pub use publish_sanitization::{
-    PAGE_BUILDER_STATIC_SANITIZATION_FORMAT, PageBuilderSanitizedStaticLandingProject,
-    PageBuilderStaticLandingSanitizationError, sanitize_static_landing_project,
-};
-pub use static_landing_materialization::{
-    PAGE_BUILDER_STATIC_MATERIALIZATION_FORMAT, PageBuilderMaterializedStaticLandingArtifact,
-    PageBuilderStaticLandingMaterializationError, PageBuilderStaticLandingMaterializationIdentity,
-    compile_materialized_static_landing,
-};
-pub use static_publish_policy::{
-    PAGE_BUILDER_STATIC_PUBLISH_POLICY_FORMAT, PageBuilderStaticPublishPolicy,
-    PageBuilderStaticPublishPolicyDiagnostic, PageBuilderStaticPublishPolicyError,
-    PageBuilderStaticPublishPolicyEvidence, validate_static_publish_document,
-};
+pub use static_publish_policy::validate_static_publish_document;
 
 #[cfg(feature = "server")]
 pub use module::PageBuilderModule;

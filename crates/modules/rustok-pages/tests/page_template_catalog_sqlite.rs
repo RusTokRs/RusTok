@@ -1,4 +1,7 @@
 //! Pages layout catalog: tenant/locale isolation, CAS, symbol references and safe deletion.
+#[path = "support/builder.rs"]
+mod support;
+
 use std::error::Error;
 
 use chrono::Utc;
@@ -81,7 +84,8 @@ async fn revision_migration_preserves_existing_layouts_and_allows_cas() -> TestR
         .find(|migration| migration.name().ends_with("replace_page_template_revision"))
         .expect("layout revision migration is registered");
     migration.up(&manager).await?;
-    let owner = PageTemplateService::new(db);
+    let owner = PageTemplateService::new(db.clone())
+        .with_builder_computations_host(Some(&support::builder_host(db)));
     let actor = SecurityContext::system();
     let english = owner.get(tenant, &actor, "site", "en").await?.unwrap();
     let french = owner.get(tenant, &actor, "site", "fr").await?.unwrap();
@@ -101,7 +105,8 @@ async fn revision_migration_preserves_existing_layouts_and_allows_cas() -> TestR
 async fn saving_a_draft_as_a_new_layout_inserts_only_the_new_exact_locale_key() -> TestResult<()> {
     let db = fixture().await?;
     let tenant = Uuid::new_v4();
-    let service = PageTemplateService::new(db.clone());
+    let service = PageTemplateService::new(db.clone())
+        .with_builder_computations_host(Some(&support::builder_host(db.clone())));
     let actor = SecurityContext::system();
     for id in ["Header:Main", "Header:Extra", "Footer:Main"] {
         symbol(&db, tenant, "fr-CA", id).await?;
@@ -167,7 +172,8 @@ async fn catalog_is_tenant_and_exact_locale_scoped_with_revision_cas() -> TestRe
     let db = fixture().await?;
     let tenant = Uuid::new_v4();
     let other = Uuid::new_v4();
-    let service = PageTemplateService::new(db.clone());
+    let service = PageTemplateService::new(db.clone())
+        .with_builder_computations_host(Some(&support::builder_host(db.clone())));
     let actor = SecurityContext::system();
     symbol(&db, tenant, "en", "header").await?;
     symbol(&db, tenant, "en", "unused").await?;
@@ -378,7 +384,8 @@ async fn catalog_is_tenant_and_exact_locale_scoped_with_revision_cas() -> TestRe
 async fn preview_resolves_layout_without_writing_the_source() -> TestResult<()> {
     let db = fixture().await?;
     let tenant = Uuid::new_v4();
-    let service = PageTemplateService::new(db.clone());
+    let service = PageTemplateService::new(db.clone())
+        .with_builder_computations_host(Some(&support::builder_host(db.clone())));
     let actor = SecurityContext::system();
     symbol(&db, tenant, "en", "header").await?;
     service
@@ -393,6 +400,18 @@ async fn preview_resolves_layout_without_writing_the_source() -> TestResult<()> 
         )
         .await?;
     let source = json!({"pages":[{"id":"home","flyPageMeta":{"title":"Home","description":"Preview","slug":"home"},"component":{"id":"root","type":"wrapper","components":[{"id":"body","type":"text","content":"Body"}]}}]}).to_string();
+    let host = support::builder_host(db.clone());
+    type StaticEngine =
+        std::sync::Arc<dyn rustok_page_builder_ports::static_landing::PageBuilderStaticLandingPort>;
+    assert!(host.shared_get::<StaticEngine>().is_some());
+    let withheld = host.with_shared_value::<Option<StaticEngine>>(None);
+    let unavailable = PageTemplateService::new(db.clone())
+        .with_builder_computations_host(Some(&withheld))
+        .preview_document(tenant, &actor, "site", "en", &source)
+        .await
+        .unwrap_err();
+    assert!(matches!(unavailable, PagesError::Rich(ref rich)
+        if rich.error_code.as_deref() == Some(rustok_pages::error::PAGE_BUILDER_STATIC_ENGINE_UNAVAILABLE)));
     let project = service
         .preview_document(tenant, &actor, "site", "en", &source)
         .await?;
@@ -427,7 +446,8 @@ async fn preview_rejects_site_symbols_whose_stored_identity_does_not_match_conte
 -> TestResult<()> {
     let db = fixture().await?;
     let tenant = Uuid::new_v4();
-    let service = PageTemplateService::new(db.clone());
+    let service = PageTemplateService::new(db.clone())
+        .with_builder_computations_host(Some(&support::builder_host(db.clone())));
     let actor = SecurityContext::system();
     symbol(&db, tenant, "en", "header").await?;
 
@@ -485,7 +505,8 @@ async fn preview_rejects_site_symbols_whose_stored_identity_does_not_match_conte
 async fn preview_ignores_corrupt_symbol_rows_from_other_locales() -> TestResult<()> {
     let db = fixture().await?;
     let tenant = Uuid::new_v4();
-    let service = PageTemplateService::new(db.clone());
+    let service = PageTemplateService::new(db.clone())
+        .with_builder_computations_host(Some(&support::builder_host(db.clone())));
     let actor = SecurityContext::system();
     symbol(&db, tenant, "en", "header").await?;
     symbol(&db, tenant, "ru", "header").await?;
@@ -539,7 +560,8 @@ async fn preview_ignores_corrupt_symbol_rows_from_other_locales() -> TestResult<
 async fn authoring_requires_tenant_wide_authority() -> TestResult<()> {
     let db = fixture().await?;
     let tenant = Uuid::new_v4();
-    let service = PageTemplateService::new(db);
+    let service = PageTemplateService::new(db.clone())
+        .with_builder_computations_host(Some(&support::builder_host(db)));
     let public = SecurityContext::public_read();
     assert!(service.list(tenant, &public, "en").await.is_err());
     assert!(

@@ -1,14 +1,15 @@
 use crate::evaluate_runtime_scenario_release;
 use fly::{FlyResult, GrapesJsCodec};
 use rustok_page_builder_ports::scenario::{
-    PageBuilderRuntimeScenarioReleaseRequest, PageBuilderRuntimeScenarioReleaseResponse,
+    PageBuilderRuntimeScenarioReleasePort, PageBuilderRuntimeScenarioReleaseRequest,
+    PageBuilderRuntimeScenarioReleaseResponse,
 };
 
 #[derive(Debug, Clone, Copy, Default)]
 pub struct PageBuilderRuntimeScenarioReleaseInspector;
 
-impl PageBuilderRuntimeScenarioReleaseInspector {
-    pub fn evaluate(
+impl PageBuilderRuntimeScenarioReleasePort for PageBuilderRuntimeScenarioReleaseInspector {
+    fn evaluate(
         &self,
         request: PageBuilderRuntimeScenarioReleaseRequest,
     ) -> FlyResult<PageBuilderRuntimeScenarioReleaseResponse> {
@@ -21,12 +22,6 @@ impl PageBuilderRuntimeScenarioReleaseInspector {
             ),
         })
     }
-}
-
-pub fn evaluate_page_builder_runtime_scenario_release(
-    request: PageBuilderRuntimeScenarioReleaseRequest,
-) -> FlyResult<PageBuilderRuntimeScenarioReleaseResponse> {
-    PageBuilderRuntimeScenarioReleaseInspector.evaluate(request)
 }
 
 #[cfg(feature = "server")]
@@ -136,14 +131,15 @@ mod tests {
                 json!({ "page": { "title": "Welcome" } }),
             )],
         );
-        let response = evaluate_page_builder_runtime_scenario_release(
-            PageBuilderRuntimeScenarioReleaseRequest {
+        let inspector: &dyn PageBuilderRuntimeScenarioReleasePort =
+            &PageBuilderRuntimeScenarioReleaseInspector;
+        let response = inspector
+            .evaluate(PageBuilderRuntimeScenarioReleaseRequest {
                 project_data,
                 baseline: Some(baseline),
                 policy: RuntimeScenarioReleasePolicy::require_stable(),
-            },
-        )
-        .expect("release response");
+            })
+            .expect("release response");
         assert!(response.evaluation.allowed);
     }
 

@@ -1,40 +1,74 @@
-use crate::landing::{LandingProjectError, LandingProjectInspection, LandingProjectResult};
-use crate::static_publish_policy::{
-    PageBuilderStaticPublishPolicyError, validate_static_publish_document,
-};
+use crate::landing::LandingProjectInspection;
+use crate::static_publish_policy::validate_static_publish_document;
 use crate::{
-    FlyHtmlLandingRenderer, LandingReadinessPolicy, LandingRenderer, StaticLandingArtifact,
+    FlyHtmlLandingRenderer, LandingReadinessPolicy, LandingRenderer,
     build_static_landing_artifact_with_renderer,
 };
 use fly::{
     ProjectDocument, RegistrySet, RenderPolicy, SequentialIdGenerator, ValidationDiagnostic,
     ValidationLimits, ValidationSeverity,
 };
+use rustok_page_builder_ports::landing_artifact::{LandingProjectError, LandingProjectResult};
+use rustok_page_builder_ports::landing_artifact::{
+    StaticLandingArtifact, static_publish_render_policy,
+};
+use rustok_page_builder_ports::static_publish_policy::PageBuilderStaticPublishPolicyError;
 use serde_json::Value;
 
 #[path = "static_publish_resource_limits.rs"]
 pub mod static_publish_resource_limits;
 
-use static_publish_resource_limits::{
-    PageBuilderStaticPublishResourceLimitError, validate_static_publish_resource_limits,
+use rustok_page_builder_ports::static_publish_resource_limits::PageBuilderStaticPublishResourceLimitError;
+use static_publish_resource_limits::validate_static_publish_resource_limits;
+
+use rustok_page_builder_ports::{
+    dto::PageBuilderPreviewRuntime,
+    materialization::{
+        PageBuilderMaterializedStaticLandingArtifact, PageBuilderStaticLandingMaterializationError,
+    },
+    publish_sanitization::{
+        PageBuilderSanitizedStaticLandingProject, PageBuilderStaticLandingSanitizationError,
+    },
+    static_landing::PageBuilderStaticLandingPort,
 };
 
-const STATIC_LANDING_ID_PREFIX: &str = "fly-static";
+/// The fixed-policy native implementation used by Pages. Deliberately has no customized
+/// compiler configuration: a retained source must be rebuilt under the same canonical policy.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct PageBuilderStaticLandingEngine;
 
-/// Render policy of a public static landing artifact.
-///
-/// Single source for the publish compiler and for every preview that claims to show what
-/// will be published: a preview rendered with a looser policy shows resources the publish
-/// step then rejects, turning an authoring mistake into a late, confusing publish failure.
-///
-/// Public artifacts are served with an HTTPS-only resource CSP, so `http://` subresources
-/// are not rendered; everything else follows the Fly default.
-pub fn static_publish_render_policy() -> RenderPolicy {
-    RenderPolicy {
-        allow_http: false,
-        ..RenderPolicy::default()
+impl PageBuilderStaticLandingPort for PageBuilderStaticLandingEngine {
+    fn sanitize_static_landing_project(
+        &self,
+        project_data: &Value,
+    ) -> Result<PageBuilderSanitizedStaticLandingProject, PageBuilderStaticLandingSanitizationError>
+    {
+        crate::publish_sanitization::sanitize_static_landing_project(project_data)
+    }
+
+    fn verify_sanitized_static_landing_project(
+        &self,
+        sanitized: &PageBuilderSanitizedStaticLandingProject,
+    ) -> Result<(), PageBuilderStaticLandingSanitizationError> {
+        crate::publish_sanitization::verify_sanitized_static_landing_project(sanitized)
+    }
+
+    fn compile_materialized_static_landing(
+        &self,
+        project_data: &Value,
+        runtime: PageBuilderPreviewRuntime,
+    ) -> Result<
+        PageBuilderMaterializedStaticLandingArtifact,
+        PageBuilderStaticLandingMaterializationError,
+    > {
+        crate::static_landing_materialization::compile_materialized_static_landing(
+            project_data,
+            runtime,
+        )
     }
 }
+
+const STATIC_LANDING_ID_PREFIX: &str = "fly-static";
 
 /// Pure compiler from an editor project into a deterministic static landing artifact.
 ///
@@ -292,8 +326,9 @@ fn require_secure_resource_urls(document: &ProjectDocument) -> LandingProjectRes
 
 #[cfg(test)]
 mod tests {
-    use super::static_publish_resource_limits::PageBuilderStaticPublishResourceLimits;
     use super::*;
+    use rustok_page_builder_ports::render::PageBuilderDocumentRenderingPort;
+    use rustok_page_builder_ports::static_publish_resource_limits::PageBuilderStaticPublishResourceLimits;
     use serde_json::json;
 
     fn project() -> Value {

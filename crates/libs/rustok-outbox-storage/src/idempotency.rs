@@ -94,6 +94,12 @@ pub enum OwnerOperationScope {
     Tenant(Uuid),
 }
 
+impl From<rustok_api::StorageScope> for OwnerOperationScope {
+    fn from(storage: rustok_api::StorageScope) -> Self {
+        Self::Tenant(storage.for_adapter())
+    }
+}
+
 impl OwnerOperationScope {
     fn tenant_id(self) -> Option<Uuid> {
         match self {

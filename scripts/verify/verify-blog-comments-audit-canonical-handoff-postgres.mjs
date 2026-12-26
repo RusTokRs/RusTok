@@ -14,7 +14,7 @@ const migrationsModPath = "crates/modules/rustok-blog/src/migrations/mod.rs";
 const servicePath =
   "apps/server/src/services/comments_provider_runtime_keyring_schedule_audit_handoff_postgres.rs";
 const runtimePath = "apps/server/src/services/comments_provider_runtime.rs";
-const planPath = "crates/modules/rustok-blog/docs/implementation-plan-slice-90.md";
+const planPath = "crates/modules/rustok-blog/contracts/evidence/history/implementation-plan-slice-90.md";
 const evidencePath =
   "crates/modules/rustok-blog/contracts/evidence/blog-comments-audit-canonical-handoff-postgres.json";
 

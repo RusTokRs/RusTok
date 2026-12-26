@@ -287,7 +287,7 @@ and with no new Reactions publications.
 
 The Blog Comments projection is the first scoped application. Its detailed
 sequence and open decisions are tracked in
-[`rustok-blog` implementation plan](../crates/modules/rustok-blog/docs/implementation-plan.md#projection-simplification-and-infrastructure-budget-2026-12-04).
+[`rustok-blog` implementation plan](../crates/modules/rustok-blog/docs/implementation-plan.md#comment-projection-causal-ordering).
 The accepted [Durable Comment Revision Authority ADR](./2026-12-04-comment-revision-authority.md)
 continues to govern the causal cutover.
 

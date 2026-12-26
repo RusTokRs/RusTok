@@ -147,5 +147,5 @@ The 2026-11-06 Blog reference integration passed 80 Grid library tests and three
 Leptos adapter tests, including SSR page 2/3 over a complete client collection
 with French range copy. Fluent locale/range/plural cases, scoped Clippy for Grid
 and both adapters, and platform UI/i18n parity checks passed. The
-[Blog reference plan](../../modules/rustok-blog/docs/implementation-plan.md#integrated-client-and-widget-verification-2026-11-06)
+[Blog reference plan](https://github.com/RusTokRs/RusTok/blob/9369ab056d95b0c2d10a506ad2b968a4f8cb0645/crates/modules/rustok-blog/docs/implementation-plan.md#integrated-client-and-widget-verification-2026-11-06)
 records the combined commands. Mounted browser coverage remains pending.

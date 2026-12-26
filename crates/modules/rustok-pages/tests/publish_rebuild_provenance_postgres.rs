@@ -6,8 +6,8 @@ use std::sync::Arc;
 
 use rustok_core::{MigrationSource, SecurityContext};
 use rustok_outbox::{OutboxModule, OutboxTransport, TransactionalEventBus};
-use rustok_page_builder::PAGE_BUILDER_DOCUMENT_FORMAT;
 use rustok_page_builder_ports::PageBuilderReviewedPublishRuntime;
+use rustok_page_builder_ports::document::PAGE_BUILDER_DOCUMENT_FORMAT;
 use rustok_pages::PagesModule;
 use rustok_pages::dto::{
     CreatePageInput, PageBodyInput, PageBodyRevisionInput, PageTranslationInput, PublishPageInput,
@@ -347,12 +347,9 @@ async fn assert_aggregate_mismatch_rolls_back(
     let insert_error = active
         .insert(&txn)
         .await
-        .expect_err("mismatched publish aggregate must reject receipt persistence");
+        .expect_err("raw publish receipt insertion must be rejected by the owner transaction gate");
     let message = insert_error.to_string();
-    match mismatch {
-        AggregateMismatch::ArtifactSet => assert!(message.contains("artifact_set_hash")),
-        AggregateMismatch::SanitizedSet => assert!(message.contains("sanitized_set_hash")),
-    }
+    assert!(message.contains("owner reviewed publish transaction"));
     txn.rollback().await?;
 
     assert!(

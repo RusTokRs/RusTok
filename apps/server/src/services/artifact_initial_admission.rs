@@ -10,15 +10,17 @@ use rustok_api::{
     },
 };
 use rustok_modules::{
-    ArtifactAdmissionCommand, ArtifactAdmissionReceiptRequest, ArtifactAdmissionResult,
-    ArtifactOperatorAuthorizer, ArtifactServingAuthorization, ArtifactServingPolicy,
-    ArtifactVerificationEvidence, ControlPlaneInfrastructure, InstalledModuleArtifact,
+    ArtifactAdmissionCommand, ArtifactAdmissionLimits, ArtifactAdmissionReceiptRequest,
+    ArtifactAdmissionResult, ArtifactOperatorAuthorizer, ArtifactRegistry,
+    ArtifactServingAuthorization, ArtifactServingPolicy, ArtifactVerificationEvidence,
+    ControlPlaneInfrastructure, InstalledModuleArtifact, ModuleArtifactPackage,
     ModuleCommandContext, ModuleControlPlane, ModuleInstallationError, ModuleInstallationScope,
-    OciDistributionArtifactRegistry, PublishedArtifactDependencyReview, TrustPolicyRevision,
+    OciArtifactReference, OciDistributionArtifactRegistry, PublishedArtifactDependencyReview,
+    TrustPolicyRevision,
 };
 use rustok_rbac::RbacArtifactPermissionCatalog;
 use rustok_sandbox::{CapabilityGrant, SandboxLimits, SandboxPolicy};
-use rustok_verification_transport::GrpcTrustVerifier;
+use rustok_verification_transport::{GrpcArtifactRegistry, GrpcTrustVerifier};
 use rustok_worker_transport::MutualTlsClientConfig;
 use serde::Deserialize;
 use uuid::Uuid;
@@ -45,6 +47,7 @@ struct InitialAdmissionConfig {
     endpoint: String,
     tls: MutualTlsClientConfig,
     policy: Arc<InitialAdmissionPolicy>,
+    private_registry: Option<PrivateRegistryConfig>,
     admission_slots: Arc<tokio::sync::Semaphore>,
 }
 
@@ -62,6 +65,56 @@ struct InitialAdmissionPolicy {
 struct AllowedRegistry {
     registry_id: String,
     host: String,
+    #[serde(default)]
+    access: RegistryAccess,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum RegistryAccess {
+    #[default]
+    Anonymous,
+    Private,
+}
+
+#[derive(Clone)]
+struct PrivateRegistryConfig {
+    endpoint: String,
+    tls: MutualTlsClientConfig,
+}
+
+enum InitialAdmissionRegistry {
+    Anonymous(OciDistributionArtifactRegistry),
+    Private(GrpcArtifactRegistry),
+}
+
+#[async_trait::async_trait]
+impl ArtifactRegistry for InitialAdmissionRegistry {
+    async fn fetch(
+        &self,
+        reference: &OciArtifactReference,
+        limits: ArtifactAdmissionLimits,
+    ) -> std::result::Result<ModuleArtifactPackage, ModuleInstallationError> {
+        match self {
+            Self::Anonymous(registry) => registry.fetch(reference, limits).await,
+            Self::Private(registry) => registry.fetch(reference, limits).await,
+        }
+    }
+}
+
+fn validate_worker_endpoint(endpoint: &str) -> std::result::Result<(), ()> {
+    let url = url::Url::parse(endpoint).map_err(|_| ())?;
+    if url.scheme() != "https"
+        || url.host().is_none()
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.query().is_some()
+        || url.fragment().is_some()
+        || url.path() != "/"
+    {
+        return Err(());
+    }
+    Ok(())
 }
 
 /// One explicit release approval for one installation scope. An empty grant list is an
@@ -97,34 +150,68 @@ impl InitialAdmissionConfig {
         let endpoint = match std::env::var("RUSTOK_MODULE_INITIAL_ADMISSION_VERIFICATION_ENDPOINT")
         {
             Ok(value) => value,
-            Err(std::env::VarError::NotPresent) => return Ok(None),
+            Err(std::env::VarError::NotPresent) => {
+                // A private pull endpoint alone is never an admission configuration.
+                return match std::env::var("RUSTOK_MODULE_INITIAL_ADMISSION_REGISTRY_ENDPOINT") {
+                    Err(std::env::VarError::NotPresent) => Ok(None),
+                    _ => Err(()),
+                };
+            }
             Err(_) => return Err(()),
         };
-        let url = url::Url::parse(&endpoint).map_err(|_| ())?;
-        if url.scheme() != "https"
-            || url.host().is_none()
-            || !url.username().is_empty()
-            || url.password().is_some()
-            || url.query().is_some()
-            || url.fragment().is_some()
-            || url.path() != "/"
-        {
-            return Err(());
-        }
+        validate_worker_endpoint(&endpoint)?;
         let policy =
             std::env::var("RUSTOK_MODULE_INITIAL_ADMISSION_POLICY_JSON").map_err(|_| ())?;
         let policy = Arc::new(InitialAdmissionPolicy::parse(&policy)?);
         let tls =
             MutualTlsClientConfig::from_env_prefix("RUSTOK_MODULE_INITIAL_ADMISSION_VERIFICATION")
                 .map_err(|_| ())?;
+        let private_endpoint =
+            match std::env::var("RUSTOK_MODULE_INITIAL_ADMISSION_REGISTRY_ENDPOINT") {
+                Ok(value) => Some(value),
+                Err(std::env::VarError::NotPresent) => None,
+                Err(_) => return Err(()),
+            };
+        let private_registry = match policy.private_registry_endpoint(private_endpoint)? {
+            Some(endpoint) => Some(PrivateRegistryConfig {
+                endpoint,
+                tls: MutualTlsClientConfig::from_env_prefix(
+                    "RUSTOK_MODULE_INITIAL_ADMISSION_REGISTRY",
+                )
+                .map_err(|_| ())?,
+            }),
+            None => None,
+        };
         Ok(Some(Self {
             endpoint,
             tls,
             policy,
+            private_registry,
             admission_slots: Arc::new(tokio::sync::Semaphore::new(
                 MAX_CONCURRENT_INITIAL_ADMISSIONS,
             )),
         }))
+    }
+
+    async fn registry_for(
+        &self,
+        reference: &OciArtifactReference,
+    ) -> Result<InitialAdmissionRegistry> {
+        match self.policy.registry_access(&reference.registry)? {
+            RegistryAccess::Anonymous => Ok(InitialAdmissionRegistry::Anonymous(
+                OciDistributionArtifactRegistry::strict_anonymous().map_err(map_owner_error)?,
+            )),
+            RegistryAccess::Private => {
+                let config = self.private_registry.as_ref().ok_or_else(unavailable)?;
+                let endpoint = tonic::transport::Endpoint::from_shared(config.endpoint.clone())
+                    .map_err(|_| unavailable())?;
+                let registry =
+                    GrpcArtifactRegistry::connect_with_tls(endpoint, config.tls.tls_config())
+                        .await
+                        .map_err(map_owner_error)?;
+                Ok(InitialAdmissionRegistry::Private(registry))
+            }
+        }
     }
 
     async fn verifier(&self) -> Result<Arc<GrpcTrustVerifier>> {
@@ -198,18 +285,7 @@ fn reserved_native_slug(slug: &str) -> bool {
 }
 
 fn valid_registry_host(host: &str) -> bool {
-    !host.is_empty()
-        && host.len() <= 253
-        && !host.bytes().any(|byte| byte.is_ascii_whitespace())
-        && !host.contains(['/', '@', '?', '#', '\\'])
-        && url::Url::parse(&format!("https://{host}")).is_ok_and(|url| {
-            url.host().is_some()
-                && url.username().is_empty()
-                && url.password().is_none()
-                && url.path() == "/"
-                && url.query().is_none()
-                && url.fragment().is_none()
-        })
+    OciArtifactReference::validate_registry_host(host).is_ok()
 }
 
 impl InitialAdmissionPolicy {
@@ -219,6 +295,7 @@ impl InitialAdmissionPolicy {
         }
         let policy: Self = serde_json::from_str(raw).map_err(|_| ())?;
         let mut registry_ids = BTreeSet::new();
+        let mut registry_access = std::collections::BTreeMap::new();
         let mut releases = BTreeSet::new();
         if !positive_revision(policy.trust_policy_revision)
             || !positive_revision(policy.capability_policy_revision)
@@ -234,6 +311,9 @@ impl InitialAdmissionPolicy {
                 != Some(registry.registry_id.as_str())
                 || !valid_registry_host(&registry.host)
                 || !registry_ids.insert(&registry.registry_id)
+                || registry_access
+                    .insert(&registry.host, registry.access)
+                    .is_some_and(|previous| previous != registry.access)
             {
                 return Err(());
             }
@@ -253,6 +333,36 @@ impl InitialAdmissionPolicy {
             }
         }
         Ok(policy)
+    }
+
+    fn requires_private_registry(&self) -> bool {
+        self.registries
+            .iter()
+            .any(|registry| registry.access == RegistryAccess::Private)
+    }
+
+    fn private_registry_endpoint(
+        &self,
+        endpoint: Option<String>,
+    ) -> std::result::Result<Option<String>, ()> {
+        match (self.requires_private_registry(), endpoint) {
+            (true, Some(endpoint)) => {
+                validate_worker_endpoint(&endpoint)?;
+                Ok(Some(endpoint))
+            }
+            (false, None) => Ok(None),
+            _ => Err(()),
+        }
+    }
+
+    fn registry_access(&self, host: &str) -> Result<RegistryAccess> {
+        self.registries
+            .iter()
+            .find(|registry| registry.host == host)
+            .map(|registry| registry.access)
+            .ok_or_else(|| {
+                Error::Forbidden("Registry is outside deployment admission policy".into())
+            })
     }
 
     fn select(
@@ -779,10 +889,9 @@ async fn confirm_scoped(
         .shared_get::<rustok_storage::StorageRuntime>()
         .ok_or_else(unavailable)?;
     let verifier = config.verifier().await?;
-    // Strict HTTPS anonymous reads are enabled only by the exact deployment
-    // allowlist. Private credential-broker composition is deliberately not
-    // inferred from a catalog record or caller input.
-    let registry = OciDistributionArtifactRegistry::strict_anonymous().map_err(map_owner_error)?;
+    // Exact deployment policy chooses one reader before any OCI access.
+    // Private errors can never fall back to anonymous registry access.
+    let registry = config.registry_for(&command.reference).await?;
     let installer = owner.authorized_artifact_installer(
         registry,
         owner.artifact_blob_store(storage),
@@ -1205,6 +1314,59 @@ mod tests {
             assert!(authorizer.require(&scope, &command).is_err());
         })
         .await;
+    }
+
+    #[test]
+    fn artifact_initial_admission_private_registry_route_is_explicit_and_unambiguous() {
+        let tenant = Uuid::new_v4();
+        let mut policy = artifact_initial_admission_policy(tenant);
+        let anonymous = InitialAdmissionPolicy::parse(&policy.to_string()).unwrap();
+        assert!(!anonymous.requires_private_registry());
+        assert!(anonymous.private_registry_endpoint(None).unwrap().is_none());
+        assert!(
+            anonymous
+                .private_registry_endpoint(Some("https://pull.example".into()))
+                .is_err()
+        );
+        assert_eq!(
+            anonymous.registry_access("registry.example").unwrap(),
+            RegistryAccess::Anonymous
+        );
+        assert!(anonymous.registry_access("other.example").is_err());
+        policy["registries"][0]["access"] = serde_json::json!("private");
+        let private = InitialAdmissionPolicy::parse(&policy.to_string()).unwrap();
+        assert!(private.requires_private_registry());
+        assert!(private.private_registry_endpoint(None).is_err());
+        assert!(
+            private
+                .private_registry_endpoint(Some("http://pull.example".into()))
+                .is_err()
+        );
+        assert!(
+            private
+                .private_registry_endpoint(Some("https://pull.example".into()))
+                .unwrap()
+                .is_some()
+        );
+        assert_eq!(
+            private.registry_access("registry.example").unwrap(),
+            RegistryAccess::Private
+        );
+        policy["registries"]
+            .as_array_mut()
+            .unwrap()
+            .push(serde_json::json!({
+                "registry_id": "mirror", "host": "registry.example", "access": "anonymous"
+            }));
+        assert!(InitialAdmissionPolicy::parse(&policy.to_string()).is_err());
+        for endpoint in [
+            "http://registry.example",
+            "https://user@registry.example",
+            "https://registry.example/path",
+        ] {
+            assert!(validate_worker_endpoint(endpoint).is_err());
+        }
+        assert!(validate_worker_endpoint("https://registry.example:9443").is_ok());
     }
 
     #[test]

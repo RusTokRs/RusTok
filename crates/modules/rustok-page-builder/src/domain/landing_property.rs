@@ -1,8 +1,8 @@
-use crate::{FLY_LANDING_SECTION_FIELD, LandingSectionKind};
 use fly::{
     ComponentNode, ComponentObject, ComponentPatch, EditorCommand, FlyError, ProjectDocument,
     TraitOption, TraitSchema, TraitTarget, TraitValueKind,
 };
+use rustok_page_builder_ports::landing_artifact::{FLY_LANDING_SECTION_FIELD, LandingSectionKind};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};

@@ -171,7 +171,7 @@ const publish = between(
 );
 ordered(publish, [
   '"Published immutable artifact"',
-  "PageService::new",
+  "support::page_service(db.clone(), event_bus)",
   ".create(",
   "page_body::Entity::find()",
   "PageBuilderReviewedPublishRuntime::new(",

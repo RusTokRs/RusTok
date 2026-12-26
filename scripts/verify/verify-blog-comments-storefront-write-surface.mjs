@@ -286,16 +286,7 @@ need(ui, 'let submit = Action::new_local', files.ui);
 need(ui, 'transport::create_comment(', files.ui);
 need(selectedPostUi, '<crate::ui::comment::BlogDiscussion props=discussion', selectedPostUiPath);
 
-for (const marker of [
-  'storefront_comment_form_active_source_verified',
-  'owns the public comment write surface',
-  'hide_comment_form',
-  'fallback_vocabulary_for_active_storefront_write_surface',
-  'comment_form_fallback = source_verified',
-  'storefront_public_comments_fail_closed_source_ready_maintainer_execution_pending',
-  'cachedSnapshot=false',
-  'suppress_cached_thread_items',
-]) need(plan, marker, files.plan);
+need(plan, "(../contracts/evidence/blog-comments-storefront-write-surface.json)", files.plan);
 
 if (failures.length) {
   console.error('[verify-blog-comments-storefront-write-surface] FAIL');

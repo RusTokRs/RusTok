@@ -165,7 +165,10 @@ impl ModuleWorkRegistration for PageScheduledPublishWorkRegistration {
             )
         })?;
         PageScheduledPublishWorkAdapter::new(
-            PageService::new(host.db_clone(), events).with_module_settings_host(Some(host)),
+            PageService::new(host.db_clone(), events)
+                .with_module_settings_host(Some(host))
+                .with_scenario_release_host(Some(host))
+                .with_builder_computations_host(Some(host)),
         )
         .register_with(scheduler)
         .await

@@ -1,16 +1,13 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::future::Future;
-use std::pin::Pin;
 
 use chrono::Utc;
 use sea_orm::{
-    AccessMode, ActiveModelTrait, ActiveValue::Set, ColumnTrait, DatabaseConnection,
-    DatabaseTransaction, DbBackend, EntityTrait, IsolationLevel, QueryFilter, QueryOrder,
-    TransactionTrait, sea_query::Expr,
+    AccessMode, ColumnTrait, DatabaseConnection, DatabaseTransaction, DbBackend, EntityTrait,
+    IsolationLevel, PaginatorTrait, QueryFilter, QueryOrder, TransactionTrait, sea_query::Expr,
 };
 use uuid::Uuid;
 
-use rustok_api::{Action, Resource, RuntimeLocale, TenantLocale};
+use rustok_api::{Action, Resource, RuntimeLocale, StorageScope, TenantLocale};
 use rustok_core::{
     SecurityContext,
     error::{ErrorKind, RichError},
@@ -82,17 +79,14 @@ impl MenuService {
         &self.db
     }
 
-    #[tracing::instrument(skip(self, security, input), fields(tenant_id = %tenant_id, effective_locale = %effective_locale))]
+    #[tracing::instrument(skip(self, security, input), fields(storage = ?storage, effective_locale = %effective_locale))]
     pub async fn create(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         security: SecurityContext,
         effective_locale: &str,
         input: CreateMenuInput,
     ) -> NavigationResult<MenuResponse> {
-        if tenant_id.is_nil() {
-            return Err(NavigationError::validation("Tenant ID must not be nil"));
-        }
         if input.translations.len() > 50 {
             return Err(NavigationError::validation(
                 "Menu cannot have more than 50 translation locales",
@@ -121,39 +115,55 @@ impl MenuService {
         let now = Utc::now();
         let menu_id = Uuid::new_v4();
         let txn = self.db.begin().await?;
-        menu::ActiveModel {
-            id: Set(menu_id),
-            tenant_id: Set(tenant_id),
-            location: Set(menu_location_to_storage(&input.location).to_string()),
-            revision: Set(1),
-            created_at: Set(now.into()),
-            updated_at: Set(now.into()),
-        }
-        .insert(&txn)
-        .await?;
-
-        for translation in translations {
-            menu_translation::ActiveModel {
-                id: Set(Uuid::new_v4()),
-                tenant_id: Set(tenant_id),
-                menu_id: Set(menu_id),
-                locale: Set(translation.locale),
-                name: Set(translation.name),
-                revision: Set(1),
-            }
-            .insert(&txn)
+        storage
+            .insert_on::<menu::Entity>(
+                &txn,
+                [menu::Model {
+                    id: menu_id,
+                    location: menu_location_to_storage(&input.location).to_string(),
+                    revision: 1,
+                    created_at: now.into(),
+                    updated_at: now.into(),
+                }],
+            )
             .await?;
-        }
 
-        for item in items {
-            self.create_menu_item_in_tx(&txn, tenant_id, menu_id, None, item)
-                .await?;
-        }
+        storage
+            .insert_on::<menu_translation::Entity>(
+                &txn,
+                translations
+                    .into_iter()
+                    .map(|translation| menu_translation::Model {
+                        id: Uuid::new_v4(),
+                        menu_id,
+                        locale: translation.locale,
+                        name: translation.name,
+                        revision: 1,
+                    }),
+            )
+            .await?;
+
+        let mut item_rows = Vec::new();
+        let mut title_rows = Vec::new();
+        collect_menu_items(
+            menu_id,
+            None,
+            items,
+            now.fixed_offset(),
+            &mut item_rows,
+            &mut title_rows,
+        );
+        storage
+            .insert_on::<menu_item::Entity>(&txn, item_rows)
+            .await?;
+        storage
+            .insert_on::<menu_item_translation::Entity>(&txn, title_rows)
+            .await?;
 
         record_translation_change_in_tx(
             &txn,
             TranslationChangeEvidence {
-                tenant_id,
+                storage,
                 menu_id,
                 locale: &effective_locale,
                 resource_revision: 1,
@@ -165,69 +175,34 @@ impl MenuService {
         .await?;
 
         let response = self
-            .read_menu_in(&txn, tenant_id, menu_id, effective_locale)
+            .read_menu_in(&txn, storage, menu_id, effective_locale)
             .await?;
         txn.commit().await?;
         Ok(response)
     }
 
-    fn create_menu_item_in_tx<'a>(
-        &'a self,
-        txn: &'a DatabaseTransaction,
-        tenant_id: Uuid,
-        menu_id: Uuid,
-        parent_item_id: Option<Uuid>,
-        input: PreparedMenuItem,
-    ) -> Pin<Box<dyn Future<Output = NavigationResult<Uuid>> + Send + 'a>> {
-        Box::pin(async move {
-            let now = Utc::now();
-            let item_id = Uuid::new_v4();
-            menu_item::ActiveModel {
-                id: Set(item_id),
-                menu_id: Set(menu_id),
-                tenant_id: Set(tenant_id),
-                parent_item_id: Set(parent_item_id),
-                position: Set(input.position),
-                url: Set(input.url),
-                icon: Set(input.icon),
-                created_at: Set(now.into()),
-                updated_at: Set(now.into()),
-            }
-            .insert(txn)
-            .await?;
-
-            for translation in input.translations {
-                menu_item_translation::ActiveModel {
-                    id: Set(Uuid::new_v4()),
-                    tenant_id: Set(tenant_id),
-                    menu_id: Set(menu_id),
-                    menu_item_id: Set(item_id),
-                    locale: Set(translation.locale),
-                    title: Set(translation.title),
-                }
-                .insert(txn)
-                .await?;
-            }
-
-            for child in input.children {
-                self.create_menu_item_in_tx(txn, tenant_id, menu_id, Some(item_id), child)
-                    .await?;
-            }
-
-            Ok(item_id)
-        })
+    /// Owner lookup for an importer checking whether a menu already occupies this location.
+    pub async fn has_menu_for_location(
+        &self,
+        storage: StorageScope,
+        security: &SecurityContext,
+        location: MenuLocation,
+    ) -> NavigationResult<bool> {
+        enforce_scope(security, Resource::Navigation, Action::Read)?;
+        Ok(storage
+            .rows::<menu::Entity>()
+            .filter(menu::Column::Location.eq(menu_location_to_storage(&location)))
+            .exists(&self.db)
+            .await?)
     }
 
     pub(crate) async fn apply_exact_translation_in_tx(
         &self,
         txn: &DatabaseTransaction,
-        tenant_id: Uuid,
+        storage: StorageScope,
         menu_id: Uuid,
         input: ApplyExactMenuTranslationInput,
     ) -> NavigationResult<MenuTranslationApplyResult> {
-        if tenant_id.is_nil() {
-            return Err(NavigationError::validation("Tenant ID must not be nil"));
-        }
         if menu_id.is_nil() {
             return Err(NavigationError::validation("Menu ID must not be nil"));
         }
@@ -238,7 +213,7 @@ impl MenuService {
         }
 
         let menu = menu::Entity::find_by_id(menu_id)
-            .filter(menu::Column::TenantId.eq(tenant_id))
+            .filter(storage.predicate::<menu::Entity>())
             .one(txn)
             .await?
             .ok_or_else(|| NavigationError::menu_not_found(menu_id))?;
@@ -248,8 +223,8 @@ impl MenuService {
             ));
         }
 
-        let source = menu_translation::Entity::find()
-            .filter(menu_translation::Column::TenantId.eq(tenant_id))
+        let source = storage
+            .rows::<menu_translation::Entity>()
             .filter(menu_translation::Column::MenuId.eq(menu_id))
             .filter(menu_translation::Column::Locale.eq(input.source_locale.as_str()))
             .one(txn)
@@ -263,15 +238,15 @@ impl MenuService {
             ));
         }
 
-        let items = menu_item::Entity::find()
-            .filter(menu_item::Column::TenantId.eq(tenant_id))
+        let items = storage
+            .rows::<menu_item::Entity>()
             .filter(menu_item::Column::MenuId.eq(menu_id))
             .order_by_asc(menu_item::Column::Id)
             .all(txn)
             .await?;
         let item_ids = items.iter().map(|item| item.id).collect::<BTreeSet<_>>();
-        let source_item_translations = menu_item_translation::Entity::find()
-            .filter(menu_item_translation::Column::TenantId.eq(tenant_id))
+        let source_item_translations = storage
+            .rows::<menu_item_translation::Entity>()
             .filter(menu_item_translation::Column::MenuId.eq(menu_id))
             .filter(menu_item_translation::Column::Locale.eq(input.source_locale.as_str()))
             .all(txn)
@@ -299,14 +274,14 @@ impl MenuService {
             .map(|(item_id, title)| Ok((item_id, normalize_menu_item_title(&title)?)))
             .collect::<NavigationResult<BTreeMap<_, _>>>()?;
 
-        let existing_target = menu_translation::Entity::find()
-            .filter(menu_translation::Column::TenantId.eq(tenant_id))
+        let existing_target = storage
+            .rows::<menu_translation::Entity>()
             .filter(menu_translation::Column::MenuId.eq(menu_id))
             .filter(menu_translation::Column::Locale.eq(input.target_locale.as_str()))
             .one(txn)
             .await?;
-        let target_item_translations = menu_item_translation::Entity::find()
-            .filter(menu_item_translation::Column::TenantId.eq(tenant_id))
+        let target_item_translations = storage
+            .rows::<menu_item_translation::Entity>()
             .filter(menu_item_translation::Column::MenuId.eq(menu_id))
             .filter(menu_item_translation::Column::Locale.eq(input.target_locale.as_str()))
             .all(txn)
@@ -340,6 +315,7 @@ impl MenuService {
                 let updated = menu_translation::Entity::update_many()
                     .col_expr(menu_translation::Column::Name, Expr::value(name.clone()))
                     .col_expr(menu_translation::Column::Revision, Expr::value(revision))
+                    .filter(storage.predicate::<menu_translation::Entity>())
                     .filter(menu_translation::Column::Id.eq(target.id))
                     .filter(menu_translation::Column::Revision.eq(target.revision))
                     .exec(txn)
@@ -357,16 +333,18 @@ impl MenuService {
                         "translation proposal expected a target menu locale that does not exist",
                     ));
                 }
-                let inserted = menu_translation::ActiveModel {
-                    id: Set(Uuid::new_v4()),
-                    tenant_id: Set(tenant_id),
-                    menu_id: Set(menu_id),
-                    locale: Set(input.target_locale.as_str().to_string()),
-                    name: Set(name.clone()),
-                    revision: Set(1),
-                }
-                .insert(txn)
-                .await;
+                let inserted = storage
+                    .insert_on::<menu_translation::Entity>(
+                        txn,
+                        [menu_translation::Model {
+                            id: Uuid::new_v4(),
+                            menu_id,
+                            locale: input.target_locale.as_str().to_string(),
+                            name: name.clone(),
+                            revision: 1,
+                        }],
+                    )
+                    .await;
                 match inserted {
                     Ok(_) => 1,
                     Err(error) if is_unique_constraint(&error) => {
@@ -390,23 +368,31 @@ impl MenuService {
                 .clone();
             match target_items_by_id.get(&item.id) {
                 Some(target) => {
-                    menu_item_translation::Entity::update_many()
+                    let updated = menu_item_translation::Entity::update_many()
                         .col_expr(menu_item_translation::Column::Title, Expr::value(title))
+                        .filter(storage.predicate::<menu_item_translation::Entity>())
                         .filter(menu_item_translation::Column::Id.eq(target.id))
                         .exec(txn)
                         .await?;
+                    if updated.rows_affected != 1 {
+                        return Err(NavigationError::conflict(
+                            "target menu item title changed before translation apply could commit",
+                        ));
+                    }
                 }
                 None => {
-                    menu_item_translation::ActiveModel {
-                        id: Set(Uuid::new_v4()),
-                        tenant_id: Set(tenant_id),
-                        menu_id: Set(menu_id),
-                        menu_item_id: Set(item.id),
-                        locale: Set(input.target_locale.as_str().to_string()),
-                        title: Set(title),
-                    }
-                    .insert(txn)
-                    .await?;
+                    storage
+                        .insert_on::<menu_item_translation::Entity>(
+                            txn,
+                            [menu_item_translation::Model {
+                                id: Uuid::new_v4(),
+                                menu_id,
+                                menu_item_id: item.id,
+                                locale: input.target_locale.as_str().to_string(),
+                                title,
+                            }],
+                        )
+                        .await?;
                 }
             }
         }
@@ -419,7 +405,7 @@ impl MenuService {
                 Expr::value(Utc::now().fixed_offset()),
             )
             .filter(menu::Column::Id.eq(menu_id))
-            .filter(menu::Column::TenantId.eq(tenant_id))
+            .filter(storage.predicate::<menu::Entity>())
             .filter(menu::Column::Revision.eq(menu.revision))
             .exec(txn)
             .await?;
@@ -432,7 +418,7 @@ impl MenuService {
         record_translation_change_in_tx(
             txn,
             TranslationChangeEvidence {
-                tenant_id,
+                storage,
                 menu_id,
                 locale: input.target_locale.as_str(),
                 resource_revision,
@@ -451,14 +437,14 @@ impl MenuService {
 
     pub async fn get(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         security: SecurityContext,
         menu_id: Uuid,
         effective_locale: &str,
     ) -> NavigationResult<MenuResponse> {
-        let locale = validate_menu_read(tenant_id, &security, menu_id, effective_locale)?;
+        let locale = validate_menu_read(&security, menu_id, effective_locale)?;
         let txn = begin_menu_read_snapshot(&self.db).await?;
-        let menu = self.read_menu_in(&txn, tenant_id, menu_id, locale).await?;
+        let menu = self.read_menu_in(&txn, storage, menu_id, locale).await?;
         txn.commit().await?;
         Ok(menu)
     }
@@ -466,30 +452,30 @@ impl MenuService {
     pub(super) async fn get_in(
         &self,
         txn: &DatabaseTransaction,
-        tenant_id: Uuid,
+        storage: StorageScope,
         security: &SecurityContext,
         menu_id: Uuid,
         effective_locale: &str,
     ) -> NavigationResult<MenuResponse> {
-        let locale = validate_menu_read(tenant_id, security, menu_id, effective_locale)?;
-        self.read_menu_in(txn, tenant_id, menu_id, locale).await
+        let locale = validate_menu_read(security, menu_id, effective_locale)?;
+        self.read_menu_in(txn, storage, menu_id, locale).await
     }
 
     async fn read_menu_in(
         &self,
         txn: &DatabaseTransaction,
-        tenant_id: Uuid,
+        storage: StorageScope,
         menu_id: Uuid,
         effective_locale: String,
     ) -> NavigationResult<MenuResponse> {
         let menu = menu::Entity::find_by_id(menu_id)
-            .filter(menu::Column::TenantId.eq(tenant_id))
+            .filter(storage.predicate::<menu::Entity>())
             .one(txn)
             .await?
             .ok_or_else(|| NavigationError::menu_not_found(menu_id))?;
 
-        let translations = menu_translation::Entity::find()
-            .filter(menu_translation::Column::TenantId.eq(tenant_id))
+        let translations = storage
+            .rows::<menu_translation::Entity>()
             .filter(menu_translation::Column::MenuId.eq(menu.id))
             .order_by_asc(menu_translation::Column::Locale)
             .all(txn)
@@ -504,7 +490,7 @@ impl MenuService {
             .map(|translation| translation.name.clone())
             .ok_or_else(|| menu_locale_not_found(menu.id, &effective_locale))?;
         let items = self
-            .load_menu_items(txn, tenant_id, menu.id, &effective_locale)
+            .load_menu_items(txn, storage, menu.id, &effective_locale)
             .await?;
 
         Ok(MenuResponse {
@@ -520,18 +506,15 @@ impl MenuService {
     async fn load_menu_items(
         &self,
         txn: &DatabaseTransaction,
-        tenant_id: Uuid,
+        storage: StorageScope,
         menu_id: Uuid,
         effective_locale: &str,
     ) -> NavigationResult<Vec<MenuItemResponse>> {
-        if tenant_id.is_nil() {
-            return Err(NavigationError::validation("Tenant ID must not be nil"));
-        }
         if menu_id.is_nil() {
             return Err(NavigationError::validation("Menu ID must not be nil"));
         }
-        let items = menu_item::Entity::find()
-            .filter(menu_item::Column::TenantId.eq(tenant_id))
+        let items = storage
+            .rows::<menu_item::Entity>()
             .filter(menu_item::Column::MenuId.eq(menu_id))
             .order_by_asc(menu_item::Column::Position)
             .order_by_asc(menu_item::Column::CreatedAt)
@@ -542,8 +525,8 @@ impl MenuService {
         }
 
         let item_ids = items.iter().map(|item| item.id).collect::<Vec<_>>();
-        let translations = menu_item_translation::Entity::find()
-            .filter(menu_item_translation::Column::TenantId.eq(tenant_id))
+        let translations = storage
+            .rows::<menu_item_translation::Entity>()
             .filter(menu_item_translation::Column::MenuId.eq(menu_id))
             .filter(menu_item_translation::Column::MenuItemId.is_in(item_ids))
             .filter(menu_item_translation::Column::Locale.eq(effective_locale))
@@ -576,15 +559,44 @@ impl MenuService {
     }
 }
 
+fn collect_menu_items(
+    menu_id: Uuid,
+    parent_item_id: Option<Uuid>,
+    items: Vec<PreparedMenuItem>,
+    now: chrono::DateTime<chrono::FixedOffset>,
+    item_rows: &mut Vec<menu_item::Model>,
+    title_rows: &mut Vec<menu_item_translation::Model>,
+) {
+    for item in items {
+        let id = Uuid::new_v4();
+        item_rows.push(menu_item::Model {
+            id,
+            menu_id,
+            parent_item_id,
+            position: item.position,
+            url: item.url,
+            icon: item.icon,
+            created_at: now,
+            updated_at: now,
+        });
+        title_rows.extend(item.translations.into_iter().map(|translation| {
+            menu_item_translation::Model {
+                id: Uuid::new_v4(),
+                menu_id,
+                menu_item_id: id,
+                locale: translation.locale,
+                title: translation.title,
+            }
+        }));
+        collect_menu_items(menu_id, Some(id), item.children, now, item_rows, title_rows);
+    }
+}
+
 fn validate_menu_read(
-    tenant_id: Uuid,
     security: &SecurityContext,
     menu_id: Uuid,
     effective_locale: &str,
 ) -> NavigationResult<String> {
-    if tenant_id.is_nil() {
-        return Err(NavigationError::validation("Tenant ID must not be nil"));
-    }
     if menu_id.is_nil() {
         return Err(NavigationError::validation("Menu ID must not be nil"));
     }

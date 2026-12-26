@@ -138,9 +138,32 @@ deliberately unusable database URL, and formatting.
 also passed sixteen targeted invocations and stock migrator compilation.
 Reviewed import now requires current PostgreSQL primary/catalog observation,
 binds the cluster system identifier and database OID, and the locked
-migration session rechecks both. Exact-target and privilege refusal
-evidence is pending CI. Authenticated owner-aware execution
-admission and partial serving are open.
+migration session rechecks both. [Run 51985886227](https://github.com/RusTokRs/RusTok/actions/runs/51985886227)
+on `d92e15fd` passed fifteen exact unit invocations, both physical fixtures,
+formatting and stock CLI compilation.
+[Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/51985886227/artifacts/17926916364).
+Changed Standard scope now has a read-only reviewed archive handoff and
+linked inventory planner that retains original binding, defers target
+marker and refuses dependencies on it; no database is connected. [Run 51987664635](https://github.com/RusTokRs/RusTok/actions/runs/51987664635)
+on `a1ab15e0` passed fifteen exact unit invocations, both physical fixtures,
+formatting and real stock CLI/exporter review without database access.
+[Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/51987664635/artifacts/17928260467).
+The dedicated signed Standard scope execution path now verifies the
+independently provisioned authority, exact request/evidence and bounded
+validity. [Run 51989425801](https://github.com/RusTokRs/RusTok/actions/runs/51989425801)
+on `d6b8901c` passed fifteen exact unit invocations, both physical fixtures,
+stock CLI checks and formatting. Real signed synthetic isolated execution
+committed only data steps, refused untrusted/stale/modified authority,
+preserved exact history and resumed/no-op replayed.
+[Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/51989425801/artifacts/17927718999).
+The terminal receipt now observes exact journal rows under the same lock,
+binds them to signed authorization and target, and publishes a new
+private file without overwriting. [Run 51991354474](https://github.com/RusTokRs/RusTok/actions/runs/51991354474)
+on `ebd93a8a` passed fifteen exact unit invocations, both physical fixtures,
+stock Core CLI checks and formatting. The signed fixture verified terminal
+replay, exact captured timestamps, partial/tampered receipt refusal and
+no-clobber publication. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/51991354474/artifacts/17928868771).
+Authenticated owner-aware execution admission and partial serving are open.
 
 ## Main Documents
 

@@ -139,7 +139,7 @@ settings_reader: Option<SharedStaticModuleSettingsReader>
     planPath,
     missingPlanMarker
       ? 'Slice 59 remote network transport remains pending'
-      : 'blog-comments-http-port-injection.json verify-blog-comments-http-port-injection.mjs verify-blog-comments-http-port-injection.test.mjs BlogHttpRuntime::comment_service HTTP moderation remote network transport remains pending Slice 59',
+      : '[Evidence](../contracts/evidence/blog-comments-http-port-injection.json)',
   );
 
   return root;

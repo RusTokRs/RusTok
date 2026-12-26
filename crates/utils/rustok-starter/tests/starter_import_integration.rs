@@ -164,7 +164,12 @@ async fn test_starter_engine_import_default_blueprint_and_verify_storefront_visi
     let event_bus = TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone())));
     let blog_taxonomy = rustok_content_orchestration::in_process_blog_taxonomy_port(db.clone());
     let forum_taxonomy = rustok_distribution::in_process_forum_taxonomy_port(db.clone());
+    let builder_host = rustok_core::ModuleRegistry::new()
+        .register(rustok_page_builder::PageBuilderModule::new())
+        .build_runtime_extensions()?
+        .apply_to_host_runtime(rustok_api::HostRuntimeContext::new(db.clone()));
     let engine = StarterEngine::new(db.clone(), event_bus.clone())
+        .with_page_builder_host(&builder_host)
         .with_blog_taxonomy_port(blog_taxonomy.clone())
         .with_forum_taxonomy_port(forum_taxonomy.clone());
     let blueprint = default_starter();
@@ -336,7 +341,7 @@ async fn test_starter_engine_import_default_blueprint_and_verify_storefront_visi
     let binding_service = MenuBindingService::new(db.clone());
     let active_header = binding_service
         .get_active(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             SecurityContext::system(),
             channel_id,
             MenuLocation::Header,
@@ -448,7 +453,11 @@ async fn starter_never_adopts_unrelated_unpublished_homepage() -> TestResult<()>
             },
         )
         .await?;
-    let engine = StarterEngine::new(db.clone(), event_bus);
+    let builder_host = rustok_core::ModuleRegistry::new()
+        .register(rustok_page_builder::PageBuilderModule::new())
+        .build_runtime_extensions()?
+        .apply_to_host_runtime(rustok_api::HostRuntimeContext::new(db.clone()));
+    let engine = StarterEngine::new(db.clone(), event_bus).with_page_builder_host(&builder_host);
     let enabled = ["pages", "page_builder"].map(str::to_owned);
     let error = engine
         .import_enabled_defaults(tenant_id, &security, &enabled)

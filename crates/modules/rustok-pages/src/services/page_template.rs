@@ -2,6 +2,7 @@
 //! `default` is a virtual empty layout. Non-default layouts compose at preview
 //! and reviewed publish; legacy free-form page labels still require auditing.
 
+use rustok_page_builder_ports::static_landing::PageBuilderStaticLandingPort;
 use std::collections::BTreeSet;
 
 use chrono::Utc;
@@ -96,11 +97,25 @@ const LAYOUT_USAGE_PAGE_SIZE: usize = 25;
 #[derive(Clone)]
 pub struct PageTemplateService {
     db: DatabaseConnection,
+    builder_computations: super::builder_computations::BuilderComputations,
 }
 
 impl PageTemplateService {
     pub fn new(db: DatabaseConnection) -> Self {
-        Self { db }
+        Self {
+            db,
+            builder_computations: Default::default(),
+        }
+    }
+
+    /// Preview computations are selected by the host; storage operations need neither.
+    pub fn with_builder_computations_host(
+        mut self,
+        host: Option<&rustok_api::HostRuntimeContext>,
+    ) -> Self {
+        self.builder_computations =
+            super::builder_computations::BuilderComputations::from_host(host);
+        self
     }
 
     /// List exact-locale templates for a tenant. No fallback or implicit `default` row.
@@ -202,7 +217,9 @@ impl PageTemplateService {
             )
         };
         snapshot.commit().await?;
-        let states = batch.map(|batch| batch.compare()).unwrap_or_default();
+        let states = batch
+            .map(|batch| batch.compare(self.builder_computations.static_landing_opt()))
+            .unwrap_or_default();
         let items = items
             .into_iter()
             .map(|(id, title)| PublishedLayoutUsage {
@@ -377,8 +394,15 @@ impl PageTemplateService {
         require_all(security, Action::Manage)?;
         let locale = normalize_locale(locale)?;
         let snapshot = begin_page_read_snapshot(&self.db).await?;
-        let preview =
-            Self::compose_preview_document(&snapshot, tenant_id, key, &locale, document).await?;
+        let preview = Self::compose_preview_document(
+            self.builder_computations.static_landing()?,
+            &snapshot,
+            tenant_id,
+            key,
+            &locale,
+            document,
+        )
+        .await?;
         snapshot.commit().await?;
         Ok(preview)
     }
@@ -414,6 +438,7 @@ impl PageTemplateService {
             }]
         });
         let project = Self::compose_preview_sections(
+            self.builder_computations.static_landing()?,
             &self.db,
             tenant_id,
             &locale,
@@ -422,11 +447,12 @@ impl PageTemplateService {
             footer,
         )
         .await?;
-        rustok_page_builder::render::PageBuilderRenderer
+        self.builder_computations
+            .renderer()?
             .render_document_html(
                 project,
                 fly::PageSelection::First,
-                rustok_page_builder::static_landing::static_publish_render_policy(),
+                rustok_page_builder_ports::landing_artifact::static_publish_render_policy(),
             )
             .map_err(|error| {
                 PagesError::validation(format!("Cannot render layout preview: {error}"))
@@ -436,6 +462,7 @@ impl PageTemplateService {
     /// Re-compose a scoped editor preview even if its input is already
     /// decorated (for example a saved preview). Never keep old layout nodes.
     pub(super) async fn compose_assigned_preview_document(
+        engine: &dyn PageBuilderStaticLandingPort,
         snapshot: &DatabaseTransaction,
         tenant_id: Uuid,
         key: &str,
@@ -444,7 +471,7 @@ impl PageTemplateService {
     ) -> PagesResult<serde_json::Value> {
         Self::validate_preview_size(document)?;
         let document = crate::services::page::strip_layout_nodes(document)?;
-        Self::compose_preview_document(snapshot, tenant_id, key, locale, &document).await
+        Self::compose_preview_document(engine, snapshot, tenant_id, key, locale, &document).await
     }
 
     fn validate_preview_size(document: &str) -> PagesResult<()> {
@@ -459,6 +486,7 @@ impl PageTemplateService {
     // The caller establishes the authorized read snapshot. Layout membership
     // and section bodies cannot be read from separate committed catalogs.
     pub(super) async fn compose_preview_document(
+        engine: &dyn PageBuilderStaticLandingPort,
         snapshot: &DatabaseTransaction,
         tenant_id: Uuid,
         key: &str,
@@ -479,11 +507,14 @@ impl PageTemplateService {
             let record = PageTemplateRecord::try_from(row)?;
             (record.header_symbol_ids, record.footer_symbol_ids)
         };
-        Self::compose_preview_sections(snapshot, tenant_id, locale, document, &header, &footer)
-            .await
+        Self::compose_preview_sections(
+            engine, snapshot, tenant_id, locale, document, &header, &footer,
+        )
+        .await
     }
 
     async fn compose_preview_sections(
+        engine: &dyn PageBuilderStaticLandingPort,
         conn: &impl ConnectionTrait,
         tenant_id: Uuid,
         locale: &str,
@@ -498,10 +529,11 @@ impl PageTemplateService {
         let project: serde_json::Value = serde_json::from_str(&composed).map_err(|error| {
             PagesError::validation(format!("Cannot decode layout preview: {error}"))
         })?;
-        let sanitized = rustok_page_builder::sanitize_static_landing_project(&project)
+        let sanitized = engine
+            .sanitize_static_landing_project(&project)
             .map_err(|error| PagesError::validation(format!("Unsafe layout preview: {error}")))?;
-        sanitized
-            .verify_integrity()
+        engine
+            .verify_sanitized_static_landing_project(&sanitized)
             .map_err(|error| PagesError::validation(format!("Invalid layout preview: {error}")))?;
         Ok(sanitized.project_data().clone())
     }
@@ -884,20 +916,34 @@ mod tests {
             .delete(tenant, &actor, "old-header", "en", &old_symbol.revision)
             .await?;
 
-        let before =
-            PageTemplateService::compose_preview_document(&snapshot, tenant, "site", "en", &source)
-                .await?
-                .to_string();
+        let host = rustok_core::ModuleRegistry::new()
+            .register(rustok_page_builder::PageBuilderModule::new())
+            .build_runtime_extensions()?
+            .apply_to_host_runtime(rustok_api::HostRuntimeContext::new(reader.clone()));
+        let computations =
+            super::super::builder_computations::BuilderComputations::from_host(Some(&host));
+        let before = PageTemplateService::compose_preview_document(
+            computations.static_landing()?,
+            &snapshot,
+            tenant,
+            "site",
+            "en",
+            &source,
+        )
+        .await?
+        .to_string();
         snapshot.commit().await?;
         assert!(before.contains("Original header"));
         assert!(!before.contains("New header"));
 
         let after = PageTemplateService::new(reader)
+            .with_builder_computations_host(Some(&host))
             .preview_document(tenant, &actor, "site", "en", &source)
             .await?
             .to_string();
         assert!(after.contains("New header"));
         assert!(!after.contains("Original header"));
+        drop(host);
         drop(layouts);
         drop(symbols);
         drop(writer);

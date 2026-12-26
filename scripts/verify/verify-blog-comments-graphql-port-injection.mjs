@@ -236,18 +236,7 @@ requireMarker(
 );
 requireMarker(service, 'settings_reader: Option<SharedStaticModuleSettingsReader>', servicePath);
 
-for (const marker of [
-  'blog-comments-graphql-port-injection.json',
-  'verify-blog-comments-graphql-port-injection.mjs',
-  'verify-blog-comments-graphql-port-injection.test.mjs',
-  'BlogGraphqlRuntimeData',
-  'graphql::attach_schema_data',
-  'schema_codegen::attach_module_graphql_data',
-  'GraphQL Comments host selection is source-locked',
-  'Blog FBA package-chain registration remains pending',
-  'remote network transport remains pending',
-  'Slice 61',
-]) requireMarker(plan, marker, planPath);
+requireMarker(plan, "(../contracts/evidence/blog-comments-graphql-port-injection.json)", planPath);
 
 if (failures.length > 0) {
   console.error('Blog GraphQL Comments port injection verification failed:');

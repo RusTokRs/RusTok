@@ -125,7 +125,7 @@ pub(crate) fn install_pages_shop_catalog_blocks(
     controller: &mut AdminCanvasController,
     locale: Option<&str>,
 ) -> Result<(), AdminCanvasError> {
-    use rustok_page_builder::shop_catalog_slot::ShopCatalogSlot;
+    use rustok_page_builder_ports::shop_catalog_slot::ShopCatalogSlot;
 
     controller.install_contribution_registries(|registries| {
         for (slot, id) in ShopCatalogSlot::PALETTE
@@ -177,7 +177,7 @@ pub(crate) fn install_pages_blog_editorial_blocks(
     controller: &mut AdminCanvasController,
     locale: Option<&str>,
 ) -> Result<(), AdminCanvasError> {
-    use rustok_page_builder::blog_editorial_slot::BlogEditorialSlot;
+    use rustok_page_builder_ports::blog_editorial_slot::BlogEditorialSlot;
 
     controller.install_contribution_registries(|registries| {
         for (slot, id) in BlogEditorialSlot::ALL
@@ -227,7 +227,7 @@ pub(crate) fn install_pages_forum_workspace_block(
     controller: &mut AdminCanvasController,
     locale: Option<&str>,
 ) -> Result<(), AdminCanvasError> {
-    use rustok_page_builder::forum_workspace_slot::{ForumSlotPlacement, ForumWorkspaceSlot};
+    use rustok_page_builder_ports::forum_workspace_slot::{ForumSlotPlacement, ForumWorkspaceSlot};
 
     controller.install_contribution_registries(|registries| {
         for (slot, id) in ForumWorkspaceSlot::ALL
@@ -356,7 +356,7 @@ mod tests {
             }),
         )
         .unwrap();
-        use rustok_page_builder::shop_catalog_slot::{
+        use rustok_page_builder_ports::shop_catalog_slot::{
             SHOP_CATALOG_SLOT_ATTRIBUTE, ShopCatalogSlot,
         };
         install_pages_shop_catalog_blocks(&mut controller, Some("en")).unwrap();
@@ -394,7 +394,7 @@ mod tests {
 
     #[test]
     fn editorial_palette_is_independent_of_shop_and_inserts_authored_sections() {
-        use rustok_page_builder::blog_editorial_slot::{
+        use rustok_page_builder_ports::blog_editorial_slot::{
             BLOG_EDITORIAL_ATTRIBUTE, BlogEditorialSlot,
         };
         let policy = pages_admin_contribution_policy();
@@ -466,7 +466,7 @@ mod tests {
 
     #[test]
     fn forum_palette_names_slots_without_changing_their_markers() {
-        use rustok_page_builder::forum_workspace_slot::{
+        use rustok_page_builder_ports::forum_workspace_slot::{
             FORUM_WORKSPACE_ATTRIBUTE, ForumSlotPlacement, ForumWorkspaceSlot,
         };
 

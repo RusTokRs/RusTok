@@ -469,24 +469,8 @@ for (const smokeCase of fallbackEvidence?.fallback_smoke?.cases ?? []) {
   }
 }
 
-for (const marker of [
-  'blog-comments-consumer-static-matrix.json',
-  'blog-comments-runtime-fallback-smoke.json',
-  'verify:blog:comments-port-boundary',
-  'test:verify:blog:comments-port-boundary',
-  'source_verified_no_compile',
-  'typed storefront comments availability',
-  'CommentService::from_runtime_capabilities',
-]) requireMarker(plan, marker, planPath);
+requireMarker(plan, "(../contracts/evidence/blog-comments-consumer-static-matrix.json)", planPath);
 
-for (const marker of [
-  'storefront_public_comments_fail_closed_source_ready_maintainer_execution_pending',
-  'degraded public-snapshot policy is fail-closed',
-  'cachedSnapshot=false',
-  'both storefront transports suppress cached items',
-  'projection_revision',
-  'hide_comment_form',
-]) requireMarker(plan, marker, planPath);
 
 if (failures.length > 0) {
   console.error('Blog Comments port boundary verification failed:');

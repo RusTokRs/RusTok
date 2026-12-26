@@ -69,7 +69,6 @@ const facade = read(facadePath);
 const nativeAdapter = read(nativeAdapterPath);
 const service = read(servicePath);
 const plan = read(planPath);
-const normalizedPlan = plan.replace(/\s+/g, ' ');
 
 if (evidence) {
   if (evidence.schema_version !== 1) failures.push(`${evidencePath}: schema_version drift`);
@@ -231,15 +230,7 @@ for (const marker of [
   'PortActor::service(PUBLIC_COMMENTS_PORT_ACTOR)',
 ]) requireMarker(service, marker, servicePath);
 
-for (const marker of [
-  'blog-comments-storefront-native-port-injection.json',
-  'verify-blog-comments-storefront-native-port-injection.mjs',
-  'verify-blog-comments-storefront-native-port-injection.test.mjs',
-  'storefront native SSR Comments host selection is source-locked',
-  'Blog FBA package-chain registration remains pending',
-  'remote network transport remains pending',
-  'Slice 63',
-]) requireMarker(normalizedPlan, marker, planPath);
+requireMarker(plan, "(../contracts/evidence/blog-comments-storefront-native-port-injection.json)", planPath);
 
 if (failures.length > 0) {
   console.error('Blog storefront native Comments port injection verification failed:');

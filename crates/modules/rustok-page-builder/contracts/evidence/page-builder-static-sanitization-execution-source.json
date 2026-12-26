@@ -51,6 +51,10 @@
   },
   "required_source_files": [
     "crates/modules/rustok-page-builder/src/publish_sanitization.rs",
+    "crates/modules/rustok-page-builder/ports/src/publish_sanitization.rs",
+    "crates/modules/rustok-page-builder/ports/src/static_landing.rs",
+    "crates/modules/rustok-page-builder/ports/src/static_publish_policy.rs",
+    "crates/modules/rustok-page-builder/ports/src/static_publish_resource_limits.rs",
     "crates/modules/rustok-page-builder/src/static_publish_policy.rs",
     "crates/modules/rustok-page-builder/src/static_publish_resource_limits.rs",
     "crates/modules/rustok-page-builder/src/static_landing.rs",

@@ -57,7 +57,9 @@ impl PagesPublishHttpRuntime {
         )?;
         Ok(Self {
             service: PageService::new(runtime.db_clone(), event_bus)
-                .with_module_settings_host(Some(runtime)),
+                .with_module_settings_host(Some(runtime))
+                .with_scenario_release_host(Some(runtime))
+                .with_builder_computations_host(Some(runtime)),
         })
     }
 }
@@ -75,7 +77,8 @@ impl PagesPublishHttpRuntime {
         (status = 403, description = "Forbidden"),
         (status = 404, description = "Page not found"),
         (status = 409, description = "Revision, materialization, or idempotency conflict"),
-        (status = 500, description = "Publish receipt or persistence integrity failure")
+        (status = 500, description = "Publish receipt or persistence integrity failure"),
+        (status = 503, description = "Required scenario computation is unavailable")
     )
 )]
 pub async fn publish_page(
@@ -265,6 +268,9 @@ fn map_publication_error(error: PagesError) -> HttpError {
                 }
                 rustok_core::error::ErrorKind::Database
                 | rustok_core::error::ErrorKind::Internal => HttpError::internal(message),
+                rustok_core::error::ErrorKind::ExternalService => {
+                    HttpError::new(StatusCode::SERVICE_UNAVAILABLE, code, message)
+                }
                 _ => HttpError::bad_request(code, message),
             }
         }

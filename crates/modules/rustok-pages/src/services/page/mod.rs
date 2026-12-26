@@ -124,6 +124,8 @@ pub struct PageService {
     pub(super) event_bus: TransactionalEventBus,
     pub(super) homepage_channel:
         Option<std::sync::Arc<dyn rustok_channel_ports::ChannelHomepageReadPort>>,
+    builder_computations: super::builder_computations::BuilderComputations,
+    scenario_release: Option<super::scenario_release_binding::SelectedScenarioRelease>,
     module_settings: Option<rustok_api::SharedStaticModuleSettingsReader>,
     module_settings_tx: Option<rustok_api::SharedStaticModuleSettingsTransactionReader>,
 }
@@ -134,9 +136,32 @@ impl PageService {
             db,
             event_bus,
             homepage_channel: None,
+            builder_computations: Default::default(),
+            scenario_release: None,
             module_settings: None,
             module_settings_tx: None,
         }
+    }
+
+    /// Select static source verification and document rendering independently.
+    /// Missing bindings fail only operations that actually need computation.
+    pub fn with_builder_computations_host(
+        mut self,
+        host: Option<&rustok_api::HostRuntimeContext>,
+    ) -> Self {
+        self.builder_computations =
+            super::builder_computations::BuilderComputations::from_host(host);
+        self
+    }
+
+    /// Bind the trusted native scenario computation selected for this host.
+    /// A missing/withdrawn evaluator blocks actual baseline evaluation, not reads or replay.
+    pub fn with_scenario_release_host(
+        mut self,
+        host: Option<&rustok_api::HostRuntimeContext>,
+    ) -> Self {
+        self.scenario_release = super::scenario_release_binding::selected_scenario_release(host);
+        self
     }
 
     /// Bind ordinary and transactional reads independently. A withheld provider

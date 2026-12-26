@@ -44,21 +44,25 @@ The provenance row deliberately does not foreign-key its artifact UUID. It remai
 
 ## Transactional capture
 
-`page_publish_operation::ActiveModelBehavior::after_save` already persists the immutable publish manifest before the owner transaction commits.
-
-The same hook now:
+The explicit owner transaction participant `persist_publish_receipt_in_tx`
+receives the same selected static landing port as reviewed compilation. It replaces
+the unbindable ORM after-save hook. The raw ActiveModel insert guard refuses a
+receipt without the owner transaction. The owner participant:
 
 1. loads the exact locale-ordered published bindings;
 2. reloads each exact GrapesJS body selected by the binding;
-3. parses and sanitizes the project through the canonical Page Builder sanitizer;
-4. verifies the sanitization envelope;
+3. parses and sanitizes the project through the selected canonical Page Builder static engine;
+4. repeats full native source verification, not merely envelope integrity;
 5. requires complete reviewed materialization evidence;
 6. recomputes the locale-ordered `sanitized_set_hash`;
 7. recomputes the locale-ordered `artifact_set_hash`;
 8. rejects the publish receipt when either aggregate differs;
-9. writes the artifact manifest and rebuild provenance rows.
+9. inserts the receipt only after both checks, then writes the artifact manifest and rebuild provenance rows in the same transaction.
 
-Because an error from the hook aborts the surrounding owner transaction, a publish receipt cannot commit with a partial manifest or partial provenance set.
+An error from the participant aborts the surrounding owner transaction; no partial receipt,
+manifest or provenance may commit. The sole low-level receipt insert is inside this
+validated participant. Exact completed replay is resolved before requiring the static
+engine; immutable reads, activation and rollback do not acquire it.
 
 ## Historical boundary
 

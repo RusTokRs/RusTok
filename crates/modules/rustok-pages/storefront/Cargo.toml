@@ -63,6 +63,7 @@ axum.workspace = true
 chrono.workspace = true
 rustok-events.workspace = true
 rustok-page-builder = { path = "../../rustok-page-builder", default-features = false }
+rustok-page-builder-ports.workspace = true
 sea-orm.workspace = true
 sea-orm-migration.workspace = true
 tokio.workspace = true

@@ -388,15 +388,8 @@ for (const marker of [
   'snapshot_key(identity)',
 ]) requireMarker(snapshot, marker, files.snapshot);
 
-for (const marker of [
-  'degraded public-snapshot policy is fail-closed',
-  'one-time',
-  'reconciliation',
-  'projection_revision',
-  'comment_projection_postgres_test',
-  'comment_projection_restart_postgres_test',
-  'RUSTOK_BLOG_TEST_DATABASE_URL',
-]) requireMarker(plan, marker, files.plan);
+requireMarker(plan, "(../contracts/evidence/blog-comments-event-projection.json)", files.plan);
+requireMarker(plan, "comments.md#repairing-a-count", files.plan);
 
 if (failures.length) {
   console.error('[verify-blog-comments-event-projection] FAIL');

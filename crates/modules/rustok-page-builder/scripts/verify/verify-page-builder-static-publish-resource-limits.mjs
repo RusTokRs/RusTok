@@ -8,7 +8,9 @@ const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), ".."
 const failures = [];
 const files = {
   limits: "crates/modules/rustok-page-builder/src/static_publish_resource_limits.rs",
+  limitsContract: "crates/modules/rustok-page-builder/ports/src/static_publish_resource_limits.rs",
   sanitization: "crates/modules/rustok-page-builder/src/publish_sanitization.rs",
+  sanitizationContract: "crates/modules/rustok-page-builder/ports/src/publish_sanitization.rs",
   staticLanding: "crates/modules/rustok-page-builder/src/static_landing.rs",
   runtimeContract:
     "crates/modules/rustok-page-builder/contracts/page-builder-publish-runtime-review.json",
@@ -156,6 +158,8 @@ for (const marker of [
   "max_component_depth: 128",
   "max_assets: 4_096",
   "max_style_rules: 20_000",
+]) need(sources.limitsContract, marker, "portable resource-limit source");
+for (const marker of [
   "serde_json::to_writer(&mut counter, document.project())",
   "BoundedByteCounter::new(maximum)",
   "document.project().pages.len()",
@@ -221,11 +225,15 @@ requireOrdered(
 
 for (const marker of [
   '"page_builder_static_publish_sanitization_v2"',
-  "static_publish_resource_limits::{",
-  "PageBuilderStaticPublishResourceLimitError",
-  "validate_static_publish_resource_limits(&document)?",
   "sanitization_hash(&sanitized_project, &policy_format, &policy_hash)?",
-  "result.verify_integrity()?",
+  "pub fn verify_envelope_integrity",
+]) need(sources.sanitizationContract, marker, "portable sanitized-source identity");
+for (const marker of [
+  "static_publish_resource_limits::validate_static_publish_resource_limits",
+  "PageBuilderStaticLandingSanitizationError",
+  "validate_static_publish_resource_limits(&document)?",
+  "PageBuilderSanitizedStaticLandingProject::from_policy_evidence(",
+  "verify_sanitized_static_landing_project(&result)?",
   "sanitization_rejects_excess_global_resources",
 ]) need(sources.sanitization, marker, "sanitization source");
 for (const marker of [
@@ -265,8 +273,8 @@ forbid(
 
 const sanitizeFunction = sliceBetween(
   sources.sanitization,
-  "pub fn sanitize_static_landing_project",
-  "fn sanitization_hash",
+  "pub(crate) fn sanitize_static_landing_project",
+  "pub(crate) fn verify_sanitized_static_landing_project",
   "reviewed sanitization function",
 );
 requireOrdered(
@@ -274,17 +282,19 @@ requireOrdered(
   [
     "validate_static_publish_document(&document)?",
     "validate_static_publish_resource_limits(&document)?",
-    "sanitization_hash(&sanitized_project, &policy_format, &policy_hash)?",
+    "PageBuilderSanitizedStaticLandingProject::from_policy_evidence(",
+    "verify_sanitized_static_landing_project(&result)?",
   ],
   "reviewed sanitization order",
 );
 
 const integrityFunction = sliceBetween(
   sources.sanitization,
-  "pub fn verify_integrity",
-  "#[derive(Debug, thiserror::Error)]",
+  "pub(crate) fn verify_sanitized_static_landing_project",
+  "#[cfg(test)]",
   "sanitization integrity function",
 );
+requireOrdered(integrityFunction, ["sanitized.verify_envelope_integrity()?", "prepare_document(sanitized.project_data())?", "validate_static_publish_document(&document)?", "validate_static_publish_resource_limits(&document)?"], "full native revalidation");
 if (
   integrityFunction.indexOf("validate_static_publish_document(&document)?") < 0 ||
   integrityFunction.indexOf("validate_static_publish_resource_limits(&document)?") < 0
@@ -343,7 +353,7 @@ for (const marker of [
   "max_pages: usize::MAX",
   "max_components: usize::MAX",
   "max_component_depth: usize::MAX",
-]) forbid(sources.limits, marker, "fail-closed resource boundary");
+]) forbid(sources.limitsContract, marker, "fail-closed resource boundary");
 
 for (const marker of [
   "source-ready / maintainer-validation-pending",

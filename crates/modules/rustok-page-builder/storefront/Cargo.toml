@@ -25,7 +25,7 @@ hydrate = [
 ssr = [
   "dep:html5ever",
   "dep:markup5ever_rcdom",
-  "rustok-page-builder/forum-layout-analysis",
+  "rustok-page-builder-ports/forum-layout-analysis",
   "leptos/ssr",
   "fly-leptos?/ssr",
 ]
@@ -38,6 +38,7 @@ fly = { path = "../../../ui/fly" }
 fly-browser = { path = "../../../ui/fly/browser" }
 fly-leptos = { path = "../../../ui/fly/leptos", optional = true, default-features = false }
 rustok-page-builder = { path = "..", default-features = false }
+rustok-page-builder-ports.workspace = true
 leptos.workspace = true
 rustok-ui-core.workspace = true
 rustok-ui-i18n.workspace = true

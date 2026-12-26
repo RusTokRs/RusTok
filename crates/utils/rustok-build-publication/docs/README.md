@@ -23,6 +23,13 @@ exceed the ceiling fail closed. The actual fractional time remaining at acceptan
 the actual remaining lease lifetime covers the rest of the publication budget.
 Unknown fields, cross-repository responses,
 expired leases, oversized output, command failure, and timeout fail closed.
+Independent initial-admission pull workers use the same bounded process
+exchange with the distinct `rustok.registry_credential.pull.request` and
+`rustok.registry_credential.pull.response` contracts. A publication response
+cannot satisfy a pull request, and the distinct `PullRegistryCredentialLease`
+cannot be supplied to publication/signing APIs. The deployment issuer must
+grant only pull access for the requested repository; the worker never accepts
+a broker chosen by an application or a catalog record.
 The lease retains its checked registry and repository. OCI authentication
 and the Cosign Docker configuration are provided only after checking the
 exact destination again. The broker environment and stderr are discarded. One monotonic exchange deadline covers validation, spawn, request writing,

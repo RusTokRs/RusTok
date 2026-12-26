@@ -1264,9 +1264,7 @@ requireAll("crates/modules/rustok-blog/src/dto/post.rs", [
 ]);
 
 requireAll("crates/modules/rustok-blog/docs/implementation-plan.md", [
-  "comment_form_policy = source_verified_hide_on_provider_absence",
-  "the composer is available only when Comments is `AVAILABLE`",
-  "hiding the composer",
+  "(../contracts/evidence/blog-comments-storefront-write-surface.json)",
 ]);
 
 if (failures.length > 0) {

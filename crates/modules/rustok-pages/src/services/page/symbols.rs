@@ -9,7 +9,7 @@
 use std::collections::{BTreeMap, HashMap};
 
 use fly::{FLY_SYMBOLS_FIELD, GrapesJsCodec, SymbolDescriptor, resolve_symbol_instances};
-use rustok_page_builder::PAGE_BUILDER_DOCUMENT_FORMAT;
+use rustok_page_builder_ports::document::PAGE_BUILDER_DOCUMENT_FORMAT;
 use sea_orm::{
     ColumnTrait, ConnectionTrait, DatabaseBackend, EntityTrait, QueryFilter, QueryOrder,
     QuerySelect, Set, Statement,

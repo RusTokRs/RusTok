@@ -193,6 +193,16 @@ expectNotContains(
   "fn parse_accept_language(",
   "a duplicate Page Builder Accept-Language parser",
 );
+expectContains(
+  "crates/modules/rustok-page-builder/ports/src/locale.rs",
+  "rustok_ui_i18n::normalize_locale_tag",
+  "portable Page Builder locale context to use the canonical platform normalizer",
+);
+expectNotContains(
+  "crates/modules/rustok-page-builder/ports/src/locale.rs",
+  "fn parse_accept_language(",
+  "a duplicate portable Page Builder Accept-Language parser",
+);
 // Fly inverts the platform i18n dependency behind the `LocaleResolver` trait
 // (`platform-i18n` feature, on by default) so the crate stays extractable.
 // Host builds must still delegate locale identity to rustok-ui-i18n through

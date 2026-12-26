@@ -8,14 +8,21 @@ repository.workspace = true
 description = "Transport-neutral Page Builder capability, rollout and scenario evidence contracts"
 readme = "README.md"
 
+[features]
+forum-layout-analysis = ["dep:html5ever", "dep:markup5ever_rcdom"]
+
 [dependencies]
 async-trait.workspace = true
 fly = { path = "../../../ui/fly", default-features = false }
+html5ever = { version = "=0.40.1", optional = true }
+markup5ever_rcdom = { version = "=0.40.1", optional = true }
 rustok-api.workspace = true
+rustok-ui-i18n.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 thiserror.workspace = true
+uuid.workspace = true
 
 [dev-dependencies]
 tokio.workspace = true

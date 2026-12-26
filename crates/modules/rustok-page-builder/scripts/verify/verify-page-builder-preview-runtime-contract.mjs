@@ -20,7 +20,7 @@ const wavePackets = [
     read("crates", "modules", "rustok-page-builder", "contracts", "evidence", filename),
   ),
 }));
-const manifest = read("crates", "modules", "rustok-page-builder", "Cargo.toml");
+const manifest = read("crates", "modules", "rustok-page-builder", "ports", "Cargo.toml");
 const dto = read("crates", "modules", "rustok-page-builder", "ports", "src", "dto.rs");
 const previewPort = read("crates", "modules", "rustok-page-builder", "ports", "src", "preview_port.rs");
 const flyService = read(
@@ -35,6 +35,8 @@ const staticMaterialization = read(
   "src",
   "static_landing_materialization.rs",
 );
+const materializationContract = read("crates", "modules", "rustok-page-builder", "ports", "src", "materialization.rs");
+const landingArtifactContract = read("crates", "modules", "rustok-page-builder", "ports", "src", "landing_artifact.rs");
 const health = read("crates", "modules", "rustok-page-builder", "ports", "src", "health.rs");
 const pagesBuilder = read("crates", "modules", "rustok-pages", "admin", "src", "builder.rs");
 const pagesArtifact = read(
@@ -185,48 +187,58 @@ requireMarker(
 
 requireMarker(manifest, "sha2.workspace = true", "materialization SHA-256 dependency");
 requireMarker(
-  staticMaterialization,
+  materializationContract,
   "pub const PAGE_BUILDER_STATIC_MATERIALIZATION_FORMAT: &str",
   "static materialization format",
 );
-requireMarker(staticMaterialization, staticContract.format, "static materialization format");
+requireMarker(materializationContract, staticContract.format, "static materialization format");
 requireMarker(
-  staticMaterialization,
+  materializationContract,
   `pub struct ${staticContract.envelope}`,
   "static materialization envelope",
 );
 requireMarker(
-  staticMaterialization,
+  materializationContract,
   `pub struct ${staticContract.identity}`,
   "static materialization identity",
 );
 requireMarker(
-  staticMaterialization,
+  materializationContract,
   `Vec<${staticContract.snapshot}>`,
   "static runtime snapshots",
 );
 for (const marker of [
-  "runtime.validate()",
-  "capture_runtime_scenario_snapshot_with_providers",
-  "materialize_project_with_runtime_context",
   "stable_hash(&runtime.context)",
   "stable_hash(&runtime_snapshots)",
   "Sha256::digest(bytes)",
   "ProjectHash::from_bytes(page.document_html.as_bytes()).hex()",
   "case.document_hash.as_deref()",
 ]) {
-  requireMarker(staticMaterialization, marker, "static runtime materialization");
+  requireMarker(materializationContract, marker, "portable static materialization evidence");
 }
 for (const field of [
   staticContract.context_evidence,
   staticContract.scenario_evidence,
   staticContract.snapshot_evidence,
 ]) {
-  requireMarker(staticMaterialization, `pub ${field}`, "static materialization evidence");
+  requireMarker(materializationContract, `pub ${field}`, "static materialization evidence");
 }
-if (staticMaterialization.includes("pub context: Value")) {
+if (materializationContract.includes("pub context: Value")) {
   fail("static materialization identity must not persist raw runtime context");
 }
+for (const marker of [
+  "runtime.validate()",
+  "capture_runtime_scenario_snapshot_with_providers",
+  "materialize_project_with_runtime_context",
+  "compiler.compile_materialized_document",
+  "PageBuilderMaterializedStaticLandingArtifact::from_capture",
+]) requireMarker(staticMaterialization, marker, "native static materialization execution");
+for (const marker of [
+  "pub struct StaticLandingArtifact",
+  "pub fn verify_integrity",
+  "static landing artifact hash mismatch",
+  "static landing build hash does not match",
+]) requireMarker(landingArtifactContract, marker, "portable static landing artifact integrity");
 for (const marker of [
   "pub(crate) fn prepare_document",
   "pub(crate) fn compile_prepared_document",

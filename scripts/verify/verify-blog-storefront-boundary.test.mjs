@@ -248,9 +248,7 @@ ${pagination ? "bounded_comments_request_page(comments_page); comments_per_page:
   writeFixtureFile(
     root,
     "crates/modules/rustok-blog/docs/implementation-plan.md",
-    `verify-blog-storefront-boundary.mjs public comments ${
-      pagination ? "storefront comment pagination" : ""
-    } server-rendered \`RichTextView\` HTML exactly one shared \`RichTextHtml\` sink`,
+    "[Evidence](../contracts/evidence/blog-storefront-richtext-view.json)",
   );
   writeFixtureFile(
     root,

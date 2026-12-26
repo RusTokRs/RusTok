@@ -1114,8 +1114,13 @@ platform lifecycle uses current request-bound Host Manage and exact serving
 approval, complete scoped owner visibility, preserved tenant disable intent,
 and smoke on every applicable declared executor pool. It exposes no bare
 activation or arbitrary rollback selector. Host platform inventory and exact
-checkpoint reads are not observed runtime evidence. Private registry
-credential-broker composition and mounted platform-specific OCI/PG/rollout
+checkpoint reads are not observed runtime evidence. Private registry initial
+admission uses the existing ArtifactRegistry port through a separate mTLS
+pull-only worker; exact reviewed references and independently verified local
+payload staging remain owner input. The worker is the only credential
+consumer, and no private error falls back to an anonymous client. Application
+admission owns temporary files across verification, CAS, and cancellation.
+Production credential issuer/signing and mounted platform-specific OCI/PG/rollout
 proof remain pending.
 Every required artifact must match the policy's installation/graph/capability
 facts and active observed assignment on the same node and reconciliation
@@ -2130,6 +2135,14 @@ obsolete queued and running remote attempts immediately and queues a successor
 only for the latest still-required stage in its canonical owner mode. Both the
 retirement and any successor are revisioned and audited together. Identical
 publication evidence replay does not mutate later stage state.
+Publish-request identities retain the complete `rpr_` plus SHA-256
+command digest (68 characters). Migration
+`m20261226_000355_registry_request_id_width` expands the original seven
+PostgreSQL bounded request-ID columns to the existing 128-byte protocol
+limit without changing stored identities, foreign keys or receipt semantics.
+SQLite already accepts these identifiers, so the migration leaves its schema
+unchanged. PostgreSQL rollback may narrow the columns only if no longer
+identity exists; it must refuse rather than truncate a durable request.
 Artifact upload uses a single owner byte-delivery entrypoint: it validates
 platform-scoped command context, bounds, checksum and content type, verifies
 the physical content-addressed object, then locks the request and current

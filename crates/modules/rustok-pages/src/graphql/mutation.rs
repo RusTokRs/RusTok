@@ -381,7 +381,9 @@ fn mutation_service(ctx: &Context<'_>) -> Result<PageService> {
         ctx.data::<DatabaseConnection>()?.clone(),
         ctx.data::<TransactionalEventBus>()?.clone(),
     )
-    .with_module_settings_host(host))
+    .with_module_settings_host(host)
+    .with_scenario_release_host(host)
+    .with_builder_computations_host(host))
 }
 
 fn page_translation_input(input: GqlPageTranslationInput) -> PageTranslationInput {

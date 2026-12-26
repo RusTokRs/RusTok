@@ -4,16 +4,16 @@ use chrono::Utc;
 use rustok_api::{Action, Resource};
 use rustok_core::SecurityContext;
 use rustok_events::DomainEvent;
-use rustok_page_builder::runtime_scenario_release::evaluate_page_builder_runtime_scenario_release;
-use rustok_page_builder::{
-    PageBuilderStaticLandingMaterializationError, PageBuilderStaticLandingSanitizationError,
-    StaticLandingPage, compile_materialized_static_landing, sanitize_static_landing_project,
-};
 use rustok_page_builder_ports::PageBuilderReviewedPublishRuntime;
+use rustok_page_builder_ports::landing_artifact::StaticLandingPage;
+use rustok_page_builder_ports::materialization::PageBuilderStaticLandingMaterializationError;
+use rustok_page_builder_ports::publish_sanitization::PageBuilderStaticLandingSanitizationError;
+use rustok_page_builder_ports::scenario::PageBuilderRuntimeScenarioReleasePort;
 use rustok_page_builder_ports::scenario::{
-    PAGE_BUILDER_SCENARIO_REGRESSION_BLOCKED_ERROR_CODE, PageBuilderRuntimeScenarioReleaseRequest,
-    RuntimeScenarioReleaseBaseline, RuntimeScenarioReleaseEvaluation, RuntimeScenarioReleasePolicy,
+    PAGE_BUILDER_SCENARIO_REGRESSION_BLOCKED_ERROR_CODE, RuntimeScenarioReleaseBaseline,
+    RuntimeScenarioReleaseEvaluation,
 };
+use rustok_page_builder_ports::static_landing::PageBuilderStaticLandingPort;
 
 use sea_orm::{
     ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait, DatabaseTransaction,
@@ -30,6 +30,7 @@ use crate::entities::{
 use crate::error::{PagesError, PagesResult};
 use crate::services::page_builder_artifact::CompiledLandingArtifact;
 use crate::services::rbac::enforce_owned_scope;
+use crate::services::scenario_release_binding::evaluate_scenario_release;
 use crate::services::{PageBuilderArtifactService, PageTemplateRecord};
 use crate::translation_evidence::{TranslationChangeEvidence, record_translation_change_in_tx};
 
@@ -94,8 +95,10 @@ impl PageService {
     /// Read-only check for a caller preparing a direct static landing source.
     /// This is not publication or proof of a runtime/materialized artifact.
     /// The actual reviewed publish still repeats all admission gates.
-    pub fn validate_static_publish_source(document: &serde_json::Value) -> PagesResult<()> {
-        sanitize_static_landing_project(document)
+    pub fn validate_static_publish_source(&self, document: &serde_json::Value) -> PagesResult<()> {
+        self.builder_computations
+            .static_landing()?
+            .sanitize_static_landing_project(document)
             .map(|_| ())
             .map_err(sanitization_error)
     }
@@ -282,8 +285,17 @@ impl PageService {
         let compiled = match precompiled {
             Some(precompiled) if precompiled.fingerprint == fingerprint => precompiled.outcome?,
             _ => {
-                ensure_candidates_allowed(baseline, &reviewed, project_values)?;
-                compile_builder_sources_with_reviewed_runtime(builder_sources, &reviewed)?
+                ensure_candidates_allowed(
+                    self.scenario_release.as_deref(),
+                    baseline,
+                    &reviewed,
+                    project_values,
+                )?;
+                compile_builder_sources_with_reviewed_runtime(
+                    self.builder_computations.static_landing()?,
+                    builder_sources,
+                    &reviewed,
+                )?
             }
         };
         let sanitized_set_hash = sanitized_set_hash(&compiled)?;
@@ -351,6 +363,7 @@ impl PageService {
 
         let operation = insert_publish_operation_in_tx(
             &txn,
+            self.builder_computations.static_landing()?,
             tenant_id,
             page_id,
             idempotency_key,
@@ -473,10 +486,19 @@ impl PageService {
         let fingerprint = reviewed_publish_fingerprint(&builder_sources, baseline.as_ref())?;
         // The same two steps, in the same order, as the transaction runs when it cannot reuse
         // this result.
-        let outcome =
-            ensure_candidates_allowed(baseline, reviewed, project_values).and_then(|()| {
-                compile_builder_sources_with_reviewed_runtime(builder_sources, reviewed)
-            });
+        let outcome = ensure_candidates_allowed(
+            self.scenario_release.as_deref(),
+            baseline,
+            reviewed,
+            project_values,
+        )
+        .and_then(|()| {
+            compile_builder_sources_with_reviewed_runtime(
+                self.builder_computations.static_landing()?,
+                builder_sources,
+                reviewed,
+            )
+        });
         Ok(Some(PrecompiledReviewedPublish {
             fingerprint,
             outcome,
@@ -616,6 +638,7 @@ fn parse_builder_project_values(sources: &BuilderSourceSet) -> PagesResult<Vec<s
 }
 
 fn compile_builder_sources_with_reviewed_runtime(
+    engine: &dyn PageBuilderStaticLandingPort,
     sources: BuilderSourceSet,
     reviewed: &PageBuilderReviewedPublishRuntime,
 ) -> PagesResult<Vec<ReviewedCompiledLanding>> {
@@ -633,14 +656,15 @@ fn compile_builder_sources_with_reviewed_runtime(
                     "Page Builder project for locale `{locale}` is not valid JSON: {error}"
                 ))
             })?;
-            let sanitized =
-                sanitize_static_landing_project(&project_data).map_err(sanitization_error)?;
-            sanitized
-                .verify_integrity()
+            let sanitized = engine
+                .sanitize_static_landing_project(&project_data)
+                .map_err(sanitization_error)?;
+            engine
+                .verify_sanitized_static_landing_project(&sanitized)
                 .map_err(sanitization_integrity_error)?;
-            let materialized =
-                compile_materialized_static_landing(sanitized.project_data(), runtime.clone())
-                    .map_err(artifact_compile_error)?;
+            let materialized = engine
+                .compile_materialized_static_landing(sanitized.project_data(), runtime.clone())
+                .map_err(artifact_compile_error)?;
             materialized
                 .verify_integrity()
                 .map_err(artifact_integrity_error)?;
@@ -696,6 +720,7 @@ fn builder_publish_enabled(settings: Option<&serde_json::Value>) -> bool {
 /// Gates the publish candidates against the promoted scenario baseline, when
 /// the page has one.
 fn ensure_candidates_allowed(
+    evaluator: Option<&dyn PageBuilderRuntimeScenarioReleasePort>,
     stored: Option<StoredScenarioBaseline>,
     reviewed: &PageBuilderReviewedPublishRuntime,
     project_data: Vec<serde_json::Value>,
@@ -735,15 +760,8 @@ fn ensure_candidates_allowed(
         )));
     }
     for candidate in project_data {
-        let response = evaluate_page_builder_runtime_scenario_release(
-            PageBuilderRuntimeScenarioReleaseRequest {
-                project_data: candidate,
-                baseline: Some(baseline.clone()),
-                policy: RuntimeScenarioReleasePolicy::block_broken(),
-            },
-        )
-        .map_err(|error| PagesError::validation(error.to_string()))?;
-        ensure_evaluation_allowed(response.evaluation)?;
+        let evaluation = evaluate_scenario_release(evaluator, candidate, baseline.clone())?;
+        ensure_evaluation_allowed(evaluation)?;
     }
     Ok(())
 }
@@ -794,6 +812,7 @@ async fn find_publish_operation_in_tx(
 #[allow(clippy::too_many_arguments)]
 async fn insert_publish_operation_in_tx(
     txn: &DatabaseTransaction,
+    engine: &dyn PageBuilderStaticLandingPort,
     tenant_id: Uuid,
     page_id: Uuid,
     idempotency_key: String,
@@ -805,22 +824,20 @@ async fn insert_publish_operation_in_tx(
     published_at: chrono::DateTime<Utc>,
 ) -> PagesResult<page_publish_operation::Model> {
     let timestamp: sea_orm::prelude::DateTimeWithTimeZone = published_at.into();
-    page_publish_operation::ActiveModel {
-        id: Set(Uuid::new_v4()),
-        tenant_id: Set(tenant_id),
-        page_id: Set(page_id),
-        idempotency_key: Set(idempotency_key),
-        request_hash: Set(request_hash),
-        review_hash: Set(review_hash),
-        sanitized_set_hash: Set(sanitized_set_hash),
-        artifact_set_hash: Set(artifact_set_hash),
-        result_version: Set(result_version),
-        published_at: Set(timestamp),
-        created_at: Set(timestamp),
-    }
-    .insert(txn)
-    .await
-    .map_err(Into::into)
+    let operation = page_publish_operation::Model {
+        id: Uuid::new_v4(),
+        tenant_id,
+        page_id,
+        idempotency_key,
+        request_hash,
+        review_hash,
+        sanitized_set_hash,
+        artifact_set_hash,
+        result_version,
+        published_at: timestamp,
+        created_at: timestamp,
+    };
+    super::publish_manifest::persist_publish_receipt_in_tx(txn, engine, operation).await
 }
 
 fn ensure_same_publish_request(
@@ -1049,7 +1066,14 @@ mod tests {
         .expect("reviewed runtime");
         reviewed.context = json!({ "page": { "title": "Changed" } });
 
-        assert!(compile_builder_sources_with_reviewed_runtime(BTreeMap::new(), &reviewed).is_err());
+        assert!(
+            compile_builder_sources_with_reviewed_runtime(
+                &rustok_page_builder::static_landing::PageBuilderStaticLandingEngine,
+                BTreeMap::new(),
+                &reviewed
+            )
+            .is_err()
+        );
     }
 
     fn sources(locale: &str, source: &str) -> BuilderSourceSet {
@@ -1118,7 +1142,7 @@ mod tests {
     #[test]
     fn scenario_gate_applies_only_to_pages_with_a_promoted_baseline() {
         let reviewed = reviewed_runtime();
-        assert!(ensure_candidates_allowed(None, &reviewed, vec![json!({})]).is_ok());
+        assert!(ensure_candidates_allowed(None, None, &reviewed, vec![json!({})]).is_ok());
 
         // A stored baseline that does not decode is rejected, not skipped.
         let corrupt = StoredScenarioBaseline {
@@ -1127,7 +1151,9 @@ mod tests {
             source_project_hash: "source".to_string(),
             baseline: json!("not a baseline"),
         };
-        assert!(ensure_candidates_allowed(Some(corrupt), &reviewed, vec![json!({})]).is_err());
+        assert!(
+            ensure_candidates_allowed(None, Some(corrupt), &reviewed, vec![json!({})]).is_err()
+        );
     }
 
     #[test]

@@ -173,9 +173,11 @@ for (const marker of [
   '"Stored landing materialization evidence is partial"',
   "hex_sha256(record.locale.as_bytes())",
   "artifact_record_identity_hash(&record)?",
-  // The payload pass reads one selected record at a time, fenced by tenant and page.
-  "page_static_landing_artifact::Entity::find_by_id(*artifact_id)",
-  "for artifact_id in &artifact_ids",
+  // The bounded payload batch is fenced by selected IDs, tenant and page.
+  "page_static_landing_artifact::Column::Id.is_in(artifact_ids.clone())",
+  "page_static_landing_artifact::Column::TenantId.eq(tenant_id)",
+  "page_static_landing_artifact::Column::PageId.eq(page_id)",
+  "for record in records",
   "hex_sha256(error.to_string().as_bytes())",
 ]) requireText(owner, marker, "audit owner contract");
 requireOrder(owner, [

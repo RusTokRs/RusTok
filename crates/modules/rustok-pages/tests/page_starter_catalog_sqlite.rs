@@ -12,10 +12,17 @@ use rustok_pages::services::page_starter::{
     CopyPageStarterInput, StarterPreview, UpdatePageStarterMetadataInput,
 };
 use rustok_pages::{PageStarterService, PagesModule, SavePageStarterInput};
-use sea_orm::{ConnectOptions, ConnectionTrait, Database, DatabaseConnection};
+use sea_orm::{
+    ConnectOptions, ConnectionTrait, Database, DatabaseConnection, DbBackend, Statement,
+};
 use sea_orm_migration::{MigrationTrait, SchemaManager};
 use serde_json::json;
 use uuid::Uuid;
+
+fn starter_service(db: DatabaseConnection) -> PageStarterService {
+    let host = support::builder_host(db.clone());
+    PageStarterService::new(db).with_builder_computations_host(Some(&host))
+}
 
 type TestResult<T> = Result<T, Box<dyn Error + Send + Sync>>;
 
@@ -96,7 +103,7 @@ async fn setup_db_with_connections(
 async fn starter_catalog_returns_builtins_when_tenant_has_no_overrides() -> TestResult<()> {
     let tenant_id = Uuid::new_v4();
     let db = setup_db(tenant_id).await?;
-    let starter_service = PageStarterService::new(db);
+    let starter_service = starter_service(db);
     let actor = SecurityContext::system();
 
     let all = starter_service.list(tenant_id, &actor, None).await?;
@@ -165,7 +172,7 @@ async fn starter_preview_reports_reachable_missing_keys_for_the_exact_locale() -
     let tenant = Uuid::new_v4();
     let db = setup_db(tenant).await?;
     let manager = SecurityContext::system();
-    let service = PageStarterService::new(db.clone());
+    let service = starter_service(db.clone());
     let symbols = SiteSymbolService::new(db.clone());
     for locale in ["fr", "fr-CA"] {
         for (id, body) in [
@@ -288,7 +295,7 @@ async fn starter_preview_is_read_only_scoped_and_uses_the_rendered_stylesheet_ha
 
     let tenant = Uuid::new_v4();
     let db = setup_db(tenant).await?;
-    let service = PageStarterService::new(db.clone());
+    let service = starter_service(db.clone());
     let actor = SecurityContext::system();
     let source = service
         .copy(
@@ -349,7 +356,7 @@ async fn starter_preview_composes_only_an_explicit_authorized_exact_locale_layou
     let tenant = Uuid::new_v4();
     let db = setup_db(tenant).await?;
     let manager = SecurityContext::system();
-    let service = PageStarterService::new(db.clone());
+    let service = starter_service(db.clone());
     let symbols = SiteSymbolService::new(db.clone());
     for (id, text) in [
         ("starter-header", "Candidate Header"),
@@ -372,6 +379,7 @@ async fn starter_preview_composes_only_an_explicit_authorized_exact_locale_layou
             .await?;
     }
     let layout = PageTemplateService::new(db.clone())
+        .with_builder_computations_host(Some(&support::builder_host(db.clone())))
         .save(
             tenant,
             &manager,
@@ -423,6 +431,7 @@ async fn starter_preview_composes_only_an_explicit_authorized_exact_locale_layou
     assert!(!default_html.contains("Candidate Header"));
     assert!(default_html.contains("Our Mission"));
     let after = PageTemplateService::new(db.clone())
+        .with_builder_computations_host(Some(&support::builder_host(db.clone())))
         .get(tenant, &manager, "candidate", "fr-CA")
         .await?;
     assert_eq!(
@@ -447,7 +456,7 @@ async fn copies_preserve_the_observed_source_and_never_replace_a_catalog_key() -
     let db = setup_db(tenant).await?;
     db.execute_unprepared(&format!("INSERT INTO tenants (id) VALUES ('{other}')"))
         .await?;
-    let service = PageStarterService::new(db);
+    let service = starter_service(db);
     let actor = SecurityContext::system();
     let builtin = service.get(tenant, &actor, "about-company").await?.unwrap();
     let from_builtin = CopyPageStarterInput {
@@ -560,7 +569,7 @@ async fn custom_starters_are_tenant_isolated_and_instantiate_into_clean_pages() 
 
     let event_bus = TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone())));
     let page_service = support::page_service(db.clone(), event_bus);
-    let starter_service = PageStarterService::new(db);
+    let starter_service = starter_service(db);
     let actor = SecurityContext::system();
 
     // 1. Tenant A saves a custom starter
@@ -679,7 +688,7 @@ async fn custom_starters_are_tenant_isolated_and_instantiate_into_clean_pages() 
 #[tokio::test]
 async fn overrides_are_filtered_after_merging_and_invalid_updates_are_rejected() -> TestResult<()> {
     let tenant = Uuid::new_v4();
-    let service = PageStarterService::new(setup_db(tenant).await?);
+    let service = starter_service(setup_db(tenant).await?);
     let actor = SecurityContext::system();
     let input = SavePageStarterInput {
         key: "landing-product".into(),
@@ -747,7 +756,7 @@ async fn overrides_are_filtered_after_merging_and_invalid_updates_are_rejected()
 async fn starter_writes_and_deletes_are_revision_guarded_and_tenant_scoped() -> TestResult<()> {
     let tenant = Uuid::new_v4();
     let other = Uuid::new_v4();
-    let service = PageStarterService::new(setup_db(tenant).await?);
+    let service = starter_service(setup_db(tenant).await?);
     let actor = SecurityContext::system();
     assert!(
         service
@@ -884,11 +893,15 @@ async fn starter_revision_migration_backfills_existing_rows() -> TestResult<()> 
     create.up(&manager).await?;
     let id = Uuid::new_v4();
     let tenant = Uuid::new_v4();
-    db.execute_unprepared(&format!(
-        "INSERT INTO page_starters (id, tenant_id, starter_key, category, name, content) VALUES ('{id}', '{tenant}', 'existing', 'other', 'Existing', '{{\"pages\":[]}}')"
+    // Use the same UUID storage representation as the SeaORM SQLite owner path.
+    // Quoted textual UUIDs do not match its bound UUID query on SQLite.
+    db.execute_raw(Statement::from_sql_and_values(
+        DbBackend::Sqlite,
+        "INSERT INTO page_starters (id, tenant_id, starter_key, category, name, content) VALUES (?, ?, 'existing', 'other', 'Existing', '{\"pages\":[]}' )",
+        [id.into(), tenant.into()],
     )).await?;
     revision.up(&manager).await?;
-    let service = PageStarterService::new(db);
+    let service = starter_service(db);
     let row = service
         .get(tenant, &SecurityContext::system(), "existing")
         .await?
@@ -907,7 +920,7 @@ async fn starter_symbols_use_current_exact_locale_without_disclosing_catalog_to_
     let tenant = Uuid::new_v4();
     let db = setup_db(tenant).await?;
     let actor = SecurityContext::system();
-    let service = PageStarterService::new(db.clone());
+    let service = starter_service(db.clone());
     let symbols = SiteSymbolService::new(db.clone());
     let current =
         json!({"id": "cta", "components": [{"id": "copy", "type": "text", "content": "Current"}]});
@@ -1031,7 +1044,7 @@ async fn visual_starter_save_preserves_identity_and_metadata_and_checks_locale_a
     let tenant = Uuid::new_v4();
     let db = setup_db(tenant).await?;
     let actor = SecurityContext::system();
-    let service = PageStarterService::new(db.clone());
+    let service = starter_service(db.clone());
     let symbols = SiteSymbolService::new(db.clone());
     let definition = json!({"id": "brand", "components": [
         {"id": "brand-copy", "type": "text", "content": "Current section"}
@@ -1165,7 +1178,7 @@ async fn visual_starter_save_preserves_identity_and_metadata_and_checks_locale_a
 #[tokio::test]
 async fn unlinked_starter_does_not_install_its_embedded_symbol_catalog() -> TestResult<()> {
     let tenant = Uuid::new_v4();
-    let service = PageStarterService::new(setup_db(tenant).await?);
+    let service = starter_service(setup_db(tenant).await?);
     let actor = SecurityContext::system();
     let starter = service.save(tenant, &actor, SavePageStarterInput {
         key: "unlinked".into(), category: "custom".into(), name: "Unlinked".into(),
@@ -1208,7 +1221,7 @@ async fn saved_page_snapshot_is_exact_locale_create_only_and_strips_symbol_autho
             "flySymbols": [{"id": "shared", "components": []}]
         }) }),
     }).await?;
-    let starters = PageStarterService::new(db.clone());
+    let starters = starter_service(db.clone());
     let input = || SavePageStarterFromPageInput {
         page_id: page.id,
         locale: "en".into(),
@@ -1270,7 +1283,7 @@ async fn saved_page_snapshot_is_exact_locale_create_only_and_strips_symbol_autho
     rustok_pages::entities::page_body_draft::ActiveModel {
         id: Set(Uuid::new_v4()), tenant_id: Set(tenant), page_id: Set(page.id), locale: Set("en".into()),
         content: Set(json!({"pages": [{"id": "p", "component": {"id": "root", "type": "wrapper", "components": [{"id": "text", "type": "text", "content": "Draft"}]}}]}).to_string()),
-        format: Set(rustok_page_builder::PAGE_BUILDER_DOCUMENT_FORMAT.into()),
+        format: Set(rustok_page_builder_ports::document::PAGE_BUILDER_DOCUMENT_FORMAT.into()),
         created_at: Set(now), updated_at: Set(now), created_by: Set(None),
     }.insert(&db).await?;
     let mut draft_input = input();
@@ -1379,7 +1392,7 @@ async fn metadata_updates_are_cas_guarded_and_preserve_document_and_thumbnail() 
     use rustok_pages::services::page_starter::UpdatePageStarterMetadataInput;
     let tenant = Uuid::new_v4();
     let other = Uuid::new_v4();
-    let service = PageStarterService::new(setup_db(tenant).await?);
+    let service = starter_service(setup_db(tenant).await?);
     let actor = SecurityContext::system();
     let created = service.save(tenant, &actor, SavePageStarterInput {
         key: "landing-product".into(), category: "custom".into(), name: "Original".into(),
@@ -1517,7 +1530,8 @@ async fn create_checks_the_layout_for_every_translation_and_rejects_unknown_labe
         db.clone(),
         TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone()))),
     );
-    let catalog = PageTemplateService::new(db.clone());
+    let catalog = PageTemplateService::new(db.clone())
+        .with_builder_computations_host(Some(&support::builder_host(db.clone())));
     let actor = SecurityContext::system();
     let creator = SecurityContext::from_permissions(
         UserRole::Manager,
@@ -1639,7 +1653,8 @@ async fn metadata_assignment_requires_the_layout_in_every_locale_and_does_not_re
         db.clone(),
         TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone()))),
     );
-    let layouts = PageTemplateService::new(db);
+    let layouts = PageTemplateService::new(db.clone())
+        .with_builder_computations_host(Some(&support::builder_host(db)));
     let system = SecurityContext::system();
     let translation = |locale: &str, slug: &str| PageTranslationInput {
         locale: locale.into(),
@@ -1785,7 +1800,8 @@ async fn layout_create_and_same_locale_delete_do_not_both_commit() -> TestResult
         db.clone(),
         TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone()))),
     );
-    let catalog = PageTemplateService::new(db.clone());
+    let catalog = PageTemplateService::new(db.clone())
+        .with_builder_computations_host(Some(&support::builder_host(db.clone())));
     for index in 0..10 {
         let key = format!("race-{index}");
         let slug = format!("page-{index}");
@@ -1832,7 +1848,7 @@ async fn recovered_starter_is_create_only_and_never_uses_an_embedded_catalog() -
     use rustok_pages::services::page_starter::RecoverPageStarterInput;
 
     let tenant = Uuid::new_v4();
-    let service = PageStarterService::new(setup_db(tenant).await?);
+    let service = starter_service(setup_db(tenant).await?);
     let actor = SecurityContext::system();
     let content = json!({
         "flyDocumentKind": "starter_preset",
@@ -1896,7 +1912,7 @@ async fn recovered_starter_is_create_only_and_never_uses_an_embedded_catalog() -
 async fn raw_starter_writes_cannot_replace_a_usable_blueprint_with_an_invalid_one() -> TestResult<()>
 {
     let tenant = Uuid::new_v4();
-    let service = PageStarterService::new(setup_db(tenant).await?);
+    let service = starter_service(setup_db(tenant).await?);
     let actor = SecurityContext::system();
     let page = json!({"id": "p", "component": {"id": "root", "type": "wrapper"}});
     let valid = json!({"pages": [page.clone()]});
@@ -1960,7 +1976,7 @@ async fn raw_and_copied_starters_keep_references_not_catalog_snapshots() -> Test
 
     let tenant = Uuid::new_v4();
     let db = setup_db(tenant).await?;
-    let service = PageStarterService::new(db.clone());
+    let service = starter_service(db.clone());
     let actor = SecurityContext::system();
     let body = json!({
         "pages": [{"id": "p", "component": {"id": "root", "type": "wrapper", "components": [
@@ -2051,7 +2067,7 @@ async fn recovery_preview_renders_only_the_requested_page_and_creates_no_records
 
     let tenant = Uuid::new_v4();
     let db = setup_db(tenant).await?;
-    let service = PageStarterService::new(db.clone());
+    let service = starter_service(db.clone());
     let actor = SecurityContext::system();
     let body = json!({
         "flyDocumentKind": "starter_preset",
@@ -2065,6 +2081,33 @@ async fn recovery_preview_renders_only_the_requested_page_and_creates_no_records
         ]
     })
     .to_string();
+    type Renderer =
+        std::sync::Arc<dyn rustok_page_builder_ports::render::PageBuilderDocumentRenderingPort>;
+    type StaticEngine =
+        std::sync::Arc<dyn rustok_page_builder_ports::static_landing::PageBuilderStaticLandingPort>;
+    let host = support::builder_host(db.clone());
+    assert!(host.shared_get::<Renderer>().is_some());
+    assert!(host.shared_get::<StaticEngine>().is_some());
+    let no_renderer = host.clone().with_shared_value::<Option<Renderer>>(None);
+    let no_engine = host.with_shared_value::<Option<StaticEngine>>(None);
+    let missing_renderer = PageStarterService::new(db.clone())
+        .with_builder_computations_host(Some(&no_renderer))
+        .preview_recovery_draft(tenant, &actor, "en", &body, 0)
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(missing_renderer, rustok_pages::PagesError::Rich(ref rich)
+        if rich.error_code.as_deref() == Some(rustok_pages::error::PAGE_BUILDER_RENDERER_UNAVAILABLE))
+    );
+    let missing_engine = PageStarterService::new(db.clone())
+        .with_builder_computations_host(Some(&no_engine))
+        .preview_recovery_draft(tenant, &actor, "en", &body, 0)
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(missing_engine, rustok_pages::PagesError::Rich(ref rich)
+        if rich.error_code.as_deref() == Some(rustok_pages::error::PAGE_BUILDER_STATIC_ENGINE_UNAVAILABLE))
+    );
     let first = service
         .preview_recovery_draft(tenant, &actor, "en", &body, 0)
         .await?;

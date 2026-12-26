@@ -136,9 +136,13 @@ impl PageTemplateQuery {
         require_module_enabled(ctx, "pages").await?;
         let (tenant_id, security) = scope(ctx, tenant_id, Permission::PAGES_MANAGE)?;
         let project = PageTemplateService::new(ctx.data::<DatabaseConnection>()?.clone())
+            .with_builder_computations_host(
+                ctx.data_opt::<rustok_api::graphql::GraphqlRuntimeInputs>()
+                    .map(|inputs| inputs.host()),
+            )
             .preview_document(tenant_id, &security, &key, &locale, &document)
             .await
-            .map_err(|err| async_graphql::Error::new(err.to_string()))?;
+            .map_err(super::map_pages_error)?;
         serde_json::to_string(&project).map_err(|err| async_graphql::Error::new(err.to_string()))
     }
 
@@ -153,6 +157,10 @@ impl PageTemplateQuery {
         require_module_enabled(ctx, "pages").await?;
         let (tenant_id, security) = scope(ctx, None, Permission::PAGES_MANAGE)?;
         PageTemplateService::new(ctx.data::<DatabaseConnection>()?.clone())
+            .with_builder_computations_host(
+                ctx.data_opt::<rustok_api::graphql::GraphqlRuntimeInputs>()
+                    .map(|inputs| inputs.host()),
+            )
             .render_draft_layout_preview(
                 tenant_id,
                 &security,
@@ -206,6 +214,10 @@ impl PageTemplateQuery {
         require_module_enabled(ctx, "pages").await?;
         let (tenant_id, security) = scope(ctx, None, Permission::PAGES_MANAGE)?;
         let page = PageTemplateService::new(ctx.data::<DatabaseConnection>()?.clone())
+            .with_builder_computations_host(
+                ctx.data_opt::<rustok_api::graphql::GraphqlRuntimeInputs>()
+                    .map(|inputs| inputs.host()),
+            )
             .published_usage(tenant_id, &security, &key, &locale, after)
             .await
             .map_err(super::map_pages_error)?;
@@ -295,6 +307,10 @@ impl PageTemplateQuery {
             ctx.data::<DatabaseConnection>()?.clone(),
             ctx.data::<rustok_core::events::TransactionalEventBus>()?
                 .clone(),
+        )
+        .with_builder_computations_host(
+            ctx.data_opt::<rustok_api::graphql::GraphqlRuntimeInputs>()
+                .map(|inputs| inputs.host()),
         )
         .preview_layout_assignment(
             tenant_id,

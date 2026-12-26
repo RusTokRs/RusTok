@@ -13,6 +13,7 @@ const paths = {
   flyBrowserJs: 'crates/ui/fly/browser/assets/fly-browser.js',
   flyLeptosCargo: 'crates/ui/fly/leptos/Cargo.toml',
   flyLeptosRoot: 'crates/ui/fly/leptos/src/root.rs',
+  flyLeptosBrowserRuntime: 'crates/ui/fly/leptos/src/browser_runtime.rs',
   runtimePipeline: 'crates/ui/fly/src/runtime_pipeline.rs',
   pageBuilderLib: 'crates/modules/rustok-page-builder/src/lib.rs',
   pageBuilderBrowserHost: 'crates/modules/rustok-page-builder/src/browser_host.rs',
@@ -202,7 +203,14 @@ requireMarkers('flyLeptosRoot', [
   '#[cfg(all(target_arch = "wasm32", feature = "wasm-client"))]',
   'mod browser_interaction;',
   'mod browser_runtime;',
+  'RealDomInlineEditSubscription',
+  'attach_real_dom_inline_editing',
 ], 'fly-leptos browser module gate');
+requireMarkers('flyLeptosBrowserRuntime', [
+  'pub use fly_web::{',
+  'RealDomInlineEditSubscription',
+  'attach_real_dom_inline_editing',
+], 'feature-gated real-DOM inline editor owner re-export');
 rejectMarker(
   'flyLeptosRoot',
   '#[cfg(target_arch = "wasm32")]',

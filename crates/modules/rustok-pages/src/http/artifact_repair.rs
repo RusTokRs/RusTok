@@ -10,7 +10,6 @@ use rustok_api::{
 };
 use rustok_core::events::TransactionalEventBus;
 use rustok_web::{HttpError, HttpResult};
-use sea_orm::DatabaseConnection;
 use uuid::Uuid;
 
 use crate::{
@@ -36,8 +35,7 @@ const PAGE_ARTIFACT_BINDING_REPLACEMENT_FAILED: &str = "PAGE_ARTIFACT_BINDING_RE
 
 #[derive(Clone)]
 pub struct PagesArtifactRepairHttpRuntime {
-    db: DatabaseConnection,
-    event_bus: TransactionalEventBus,
+    service: PageService,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -52,8 +50,8 @@ impl PagesArtifactRepairHttpRuntime {
             PagesRepairHttpError::MissingHostDependency("TransactionalEventBus"),
         )?;
         Ok(Self {
-            db: runtime.db_clone(),
-            event_bus,
+            service: PageService::new(runtime.db_clone(), event_bus)
+                .with_builder_computations_host(Some(runtime)),
         })
     }
 }
@@ -71,7 +69,8 @@ impl PagesArtifactRepairHttpRuntime {
         (status = 403, description = "Tenant mismatch or tenant-wide pages:manage required"),
         (status = 404, description = "Page not found"),
         (status = 409, description = "Rebuild source, reproduction, or idempotency conflict"),
-        (status = 500, description = "Rebuild receipt or persistence integrity failure")
+        (status = 500, description = "Rebuild receipt or persistence integrity failure"),
+        (status = 503, description = "Required static engine unavailable")
     )
 )]
 pub async fn rebuild_page_artifact(
@@ -83,7 +82,8 @@ pub async fn rebuild_page_artifact(
 ) -> HttpResult<Json<RebuildPageArtifactTransportResult>> {
     ensure_current_tenant(&tenant, &auth)?;
     ensure_manage_permission(&auth)?;
-    let result = PageService::new(runtime.db, runtime.event_bus)
+    let result = runtime
+        .service
         .rebuild_immutable_artifact(tenant.id, page_security(&auth), id, input)
         .await
         .map_err(map_rebuild_error)?;
@@ -115,7 +115,8 @@ pub async fn activate_rebuilt_page_artifact(
 ) -> HttpResult<Json<ActivateRebuiltPageArtifactTransportResult>> {
     ensure_current_tenant(&tenant, &auth)?;
     ensure_manage_permission(&auth)?;
-    let result = PageService::new(runtime.db, runtime.event_bus)
+    let result = runtime
+        .service
         .replace_rebuilt_artifact_binding(tenant.id, page_security(&auth), id, input)
         .await
         .map_err(map_activation_error)?;
@@ -203,6 +204,16 @@ fn map_rebuild_error(error: PagesError) -> HttpError {
                 StatusCode::INTERNAL_SERVER_ERROR,
                 PAGE_ARTIFACT_REBUILD_OPERATION_INTEGRITY,
                 "Stored artifact rebuild receipt failed integrity validation",
+            )
+        }
+        PagesError::Rich(rich)
+            if rich.error_code.as_deref()
+                == Some(crate::error::PAGE_BUILDER_STATIC_ENGINE_UNAVAILABLE) =>
+        {
+            HttpError::new(
+                StatusCode::SERVICE_UNAVAILABLE,
+                crate::error::PAGE_BUILDER_STATIC_ENGINE_UNAVAILABLE,
+                "Page Builder static engine is unavailable",
             )
         }
         PagesError::ArtifactIntegrity(_) => HttpError::new(

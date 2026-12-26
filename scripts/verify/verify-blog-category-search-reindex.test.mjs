@@ -285,7 +285,7 @@ function fixture({
   write(
     root,
     "crates/modules/rustok-blog/docs/implementation-plan.md",
-    "blog-category-search-reindex-contract.json verify-blog-category-search-reindex.mjs category_name category_slug non-empty ASCII slug service and HTTP pagination blog_categories:* CategoryService::new(db, event_bus)",
+    "[Evidence](../contracts/evidence/blog-category-search-reindex-contract.json)",
   );
 
   return root;
