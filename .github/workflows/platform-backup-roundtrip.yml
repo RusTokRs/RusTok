@@ -12,6 +12,9 @@ on:
       - 'crates/modules/rustok-media/src/service.rs'
       - 'crates/modules/rustok-media/cli/src/lib.rs'
       - 'crates/modules/rustok-media/tests/lifecycle.rs'
+      - 'crates/modules/rustok-translation/src/exchange.rs'
+      - 'crates/modules/rustok-translation/src/bin/rustok-translation-verify-references.rs'
+      - 'crates/modules/rustok-translation/tests/workflow.rs'
       - 'crates/libs/rustok-manifest/**'
       - 'crates/utils/rustok-migrations/Cargo.toml'
       - 'crates/utils/rustok-migrations/src/bin/export_migration_plan.rs'
@@ -273,6 +276,15 @@ jobs:
           cargo test --locked -p rustok-media-cli --lib tests::verify_references_requires_drained_writers_and_exact_tenant -- --exact | tee "$RUNNER_TEMP/backup-media-cli.log"
           grep -Fq 'test result: ok. 1 passed; 0 failed;' "$RUNNER_TEMP/backup-media-cli.log"
 
+      - name: Owner-local Translation reference verification
+        shell: bash
+        run: |
+          set -euo pipefail
+          PGPASSWORD=backup-fixture-only psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -p 5433 -U postgres -d postgres -c 'CREATE DATABASE rustok_restore_translation_refs OWNER forward_restore TEMPLATE template0'
+          PGPASSWORD=backup-fixture-only psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -p 5433 -U postgres -d postgres -c 'REVOKE CONNECT ON DATABASE rustok_restore_translation_refs FROM PUBLIC'
+          cargo test --locked -p rustok-translation --test workflow restored_interchange_references_check_published_and_cleared_bytes -- --exact | tee "$RUNNER_TEMP/backup-translation-references.log"
+          grep -Fq 'test result: ok. 1 passed; 0 failed;' "$RUNNER_TEMP/backup-translation-references.log"
+
       - name: Check affected package formatting
         if: always()
         run: |
@@ -288,7 +300,11 @@ jobs:
             crates/modules/rustok-media/src/storage_inventory.rs \
             crates/modules/rustok-media/src/service.rs \
             crates/modules/rustok-media/cli/src/lib.rs \
-            crates/modules/rustok-media/tests/lifecycle.rs
+            crates/modules/rustok-media/tests/lifecycle.rs \
+            crates/modules/rustok-translation/src/exchange.rs \
+            crates/modules/rustok-translation/src/lib.rs \
+            crates/modules/rustok-translation/src/bin/rustok-translation-verify-references.rs \
+            crates/modules/rustok-translation/tests/workflow.rs
       - name: Retain redacted fixture evidence only
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:

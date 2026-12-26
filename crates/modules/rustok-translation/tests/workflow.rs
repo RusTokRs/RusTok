@@ -401,10 +401,16 @@ fn build_exchange_fixture(
 }
 
 async fn seed_tenant(database: &DatabaseConnection, tenant_id: Uuid) {
+    let backend = database.get_database_backend();
+    let sql = if backend == DbBackend::Postgres {
+        "INSERT INTO tenants (id) VALUES ($1)"
+    } else {
+        "INSERT INTO tenants (id) VALUES (?)"
+    };
     database
         .execute_raw(Statement::from_sql_and_values(
-            DbBackend::Sqlite,
-            "INSERT INTO tenants (id) VALUES (?)",
+            backend,
+            sql,
             [tenant_id.into()],
         ))
         .await
@@ -1367,6 +1373,200 @@ async fn import_artifact_retries_temporary_owner_failures_without_duplicate_prop
     assert_eq!(report.rejected_items, 0);
     assert_eq!(state.validation_calls.load(Ordering::SeqCst), fail_at + 1);
     assert_eq!(proposals().count(&database).await.unwrap(), 2);
+}
+
+#[tokio::test]
+async fn restored_interchange_references_check_published_and_cleared_bytes() {
+    use rustok_translation::{
+        InterchangeReferenceFinding as Finding, verify_interchange_storage_references,
+    };
+    let ci = std::env::var("RUSTOK_BACKUP_ROUNDTRIP_CI").as_deref() == Ok("1");
+    let url = "postgresql://forward_restore:backup-fixture-only@127.0.0.1:5433/rustok_restore_translation_refs";
+    let (database, tenant) = if ci {
+        let db = Database::connect(url).await.unwrap();
+        db.execute_unprepared("CREATE TABLE tenants (id UUID PRIMARY KEY NOT NULL)")
+            .await
+            .unwrap();
+        migrate_translation(&db).await;
+        let tenant = Uuid::new_v4();
+        seed_tenant(&db, tenant).await;
+        (db, tenant)
+    } else {
+        test_database().await
+    };
+    let (database, workflow, exchange, storage, storage_dir, tenant, _) =
+        build_exchange_fixture(database, tenant);
+    let other = Uuid::new_v4();
+    seed_tenant(&database, other).await;
+    let mut artifacts = Vec::new();
+    for (tenant, label) in [(tenant, "restore-a"), (other, "restore-b")] {
+        let job = workflow
+            .create_job(write_context(tenant, label), job_input("de"))
+            .await
+            .unwrap();
+        workflow
+            .add_item(
+                write_context(tenant, &format!("{label}-item")),
+                AddItemInput {
+                    job_id: job.id,
+                    identity: identity(label),
+                },
+            )
+            .await
+            .unwrap();
+        artifacts.push(
+            exchange
+                .create_export_artifact(
+                    write_context(tenant, &format!("{label}-export")),
+                    CreateInterchangeExportArtifactInput {
+                        job_id: job.id,
+                        max_items: 1,
+                        expires_in_seconds: 300,
+                    },
+                )
+                .await
+                .unwrap(),
+        );
+    }
+    let row = exchange_job::Entity::find_by_id(artifacts[0].id)
+        .one(&database)
+        .await
+        .unwrap()
+        .unwrap();
+    let path = Path::from(row.object_key.as_str());
+    let original = storage
+        .objects
+        .get(&path)
+        .await
+        .unwrap()
+        .bytes()
+        .await
+        .unwrap();
+    let healthy = verify_interchange_storage_references(&database, &storage, tenant)
+        .await
+        .unwrap();
+    assert_eq!(healthy.findings.get(&Finding::PublishedVerified), Some(&1));
+    assert!(healthy.references_match && !healthy.serving_authorized);
+    let cli = |tenant: Uuid| {
+        std::process::Command::new(env!("CARGO_BIN_EXE_rustok-translation-verify-references"))
+            .env("DATABASE_URL", url)
+            .args([
+                "--writers-drained",
+                "--tenant-id",
+                &tenant.to_string(),
+                "--storage-root",
+                storage_dir.path().to_str().unwrap(),
+            ])
+            .output()
+            .unwrap()
+    };
+    if ci {
+        let output = cli(tenant);
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(report["references_match"], true);
+        assert_eq!(report["serving_authorized"], false);
+    }
+    storage.objects.delete(&path).await.unwrap();
+    let missing = verify_interchange_storage_references(&database, &storage, tenant)
+        .await
+        .unwrap();
+    assert_eq!(missing.findings.get(&Finding::Missing), Some(&1));
+    assert!(!missing.references_match);
+    assert!(storage.objects.head(&path).await.is_err());
+    if ci {
+        assert!(!cli(tenant).status.success());
+    }
+    let mut corrupt = original.to_vec();
+    corrupt[0] ^= 1;
+    storage
+        .objects
+        .put(&path, bytes::Bytes::from(corrupt.clone()).into())
+        .await
+        .unwrap();
+    let mismatch = verify_interchange_storage_references(&database, &storage, tenant)
+        .await
+        .unwrap();
+    assert_eq!(mismatch.findings.get(&Finding::PayloadMismatch), Some(&1));
+    assert!(!mismatch.references_match);
+    assert_eq!(
+        storage
+            .objects
+            .get(&path)
+            .await
+            .unwrap()
+            .bytes()
+            .await
+            .unwrap()
+            .as_ref(),
+        corrupt.as_slice()
+    );
+    assert_eq!(
+        exchange_job::Entity::find_by_id(row.id)
+            .one(&database)
+            .await
+            .unwrap(),
+        Some(row.clone())
+    );
+    assert!(
+        verify_interchange_storage_references(&database, &storage, other)
+            .await
+            .unwrap()
+            .references_match
+    );
+    storage.objects.put(&path, original.into()).await.unwrap();
+    exchange_job::Entity::update_many()
+        .col_expr(exchange_job::Column::Status, Expr::value("writing"))
+        .filter(exchange_job::Column::Id.eq(row.id))
+        .exec(&database)
+        .await
+        .unwrap();
+    let unresolved = verify_interchange_storage_references(&database, &storage, tenant)
+        .await
+        .unwrap();
+    assert_eq!(
+        unresolved.findings.get(&Finding::PublicationUnresolved),
+        Some(&1)
+    );
+    assert!(!unresolved.references_match);
+
+    // Represent acknowledged fenced cleanup from the capture point. The
+    // diagnostic verifies the zero marker, not the historical document.
+    exchange_job::Entity::update_many()
+        .col_expr(exchange_job::Column::Status, Expr::value("expired"))
+        .col_expr(
+            exchange_job::Column::ExpiresAt,
+            Expr::value((Utc::now() - ChronoDuration::seconds(1)).fixed_offset()),
+        )
+        .col_expr(
+            exchange_job::Column::StorageDeletedAt,
+            Expr::value(Some(Utc::now().fixed_offset())),
+        )
+        .filter(exchange_job::Column::Id.eq(row.id))
+        .exec(&database)
+        .await
+        .unwrap();
+    storage
+        .objects
+        .put(&path, bytes::Bytes::new().into())
+        .await
+        .unwrap();
+    let cleared = verify_interchange_storage_references(&database, &storage, tenant)
+        .await
+        .unwrap();
+    assert_eq!(cleared.findings.get(&Finding::ClearedVerified), Some(&1));
+    assert!(cleared.references_match);
+    storage.objects.delete(&path).await.unwrap();
+    let missing_marker = verify_interchange_storage_references(&database, &storage, tenant)
+        .await
+        .unwrap();
+    assert_eq!(missing_marker.findings.get(&Finding::Missing), Some(&1));
+    assert!(!missing_marker.references_match);
+    assert!(storage.objects.head(&path).await.is_err());
 }
 
 #[tokio::test]

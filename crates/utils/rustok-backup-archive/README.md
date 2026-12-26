@@ -764,6 +764,15 @@ objects (8,388,645 bytes, including empty and multipart), exact replay and
 refusal of different bytes, missing/extra/hidden entries, links, wrong
 archive digest and missing root without repair. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/51994478194/artifacts/17930296160).
 
+Archive-perfect bytes do not prove owner references. The separately selected
+owners supply database-first diagnostics: [Media Ready and Active references](../../modules/rustok-media/docs/README.md#restored-ready-reference-verification)
+and [Translation interchange references](../../modules/rustok-translation/docs/README.md#restored-interchange-reference-verification).
+Modules' artifact namespaces and retained copies remain under the
+[existing Modules owner boundary](../../modules/rustok-modules/docs/README.md).
+Backup must compose these independently admitted observations for all actual
+data owners, including custom owners and retained exclusions; no generic
+cross-owner SQL or inference from a module slug.
+
 ## Format 3
 
 Use an uncompressed tar of regular files, in this order:

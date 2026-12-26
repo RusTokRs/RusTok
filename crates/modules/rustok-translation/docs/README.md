@@ -445,3 +445,32 @@ wired into this suite is not evidence that it passed or that a pilot is ready.
 - [Central translation plan](../../../../docs/modules/translation-implementation-plan.md)
 - [Translation surface registry](../../../../docs/modules/translation-surfaces.json)
 - [Module authoring guide](../../../../docs/modules/module-authoring.md)
+
+
+## Restored interchange reference verification
+
+For an isolated restore, run the owner diagnostic on the explicitly selected
+tenant with all database/Storage writes and mount changes fenced:
+
+```sh
+DATABASE_URL=<isolated-target-url> rustok-translation-verify-references \
+  --writers-drained --tenant-id <uuid> --storage-root <verified-existing-local-root>
+```
+
+This owner executable uses the same typed
+`verify_interchange_storage_references` implementation as an offline caller.
+It reads the Translation owner's rows in bounded keyset pages inside a
+read-only PostgreSQL snapshot, checks each job/tenant, exact canonical
+object identity and the persisted length, checksum, schema and job locale
+pair of the published document. This is not a Storage LIST: missing
+referenced objects are detected. A confirmed expired fenced object must be
+the original zero-byte marker; a confirmed legacy deletion must be absent.
+Unconfirmed publication, processing or cleanup is reported as unresolved;
+no expiry, import, provider call, deletion or repair is run. The report
+contains bounded counts, tenant and Unix Local root device/inode; match the
+placement to the archive's separate verified root. An empty scope does not
+prove the tenant exists. The diagnostic fails nonzero on disagreement or
+unknown state; it neither authenticates the selected target nor authorizes
+serving. Current operation authority, all-owner/tenant coverage, external
+effects and restoration of worker admission remain independent gates.
+Targeted PostgreSQL owner/CLI evidence is pending CI.

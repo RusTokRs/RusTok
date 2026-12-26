@@ -179,7 +179,7 @@ For backup recovery, `media verify-references --tenant-id <uuid> --writers-drain
 is a separate read-only database-first diagnostic. It verifies every Ready
 blob and active asset link for the explicit tenant, including absent files,
 and reports unresolved PUTs. It neither repairs metadata nor grants serving
-authority. See [owner verification details](docs/README.md#restored-ready-reference-verification).
+authority. Verified by [Run 51997846761](https://github.com/RusTokRs/RusTok/actions/runs/51997846761) on PostgreSQL 16. See [owner verification details](docs/README.md#restored-ready-reference-verification).
 
 The owner CLI `media inventory --tenant-id <uuid> --limit <sample-count>` is
 read-only. It lists tenant object/staging prefixes, classifies exact metadata

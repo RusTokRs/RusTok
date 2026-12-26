@@ -667,9 +667,23 @@ structurally rather than through a broad text allowlist.
      Media now has a database-first owner-local Ready blob and active asset
      reference diagnostic, verifying all requested-tenant Ready object
      bodies and reporting missing objects, metadata conflicts and
-     unconfirmed PUTs without mutation. Targeted owner evidence is pending;
-     all tenants/owners, database and root admission, rendition/lifecycle
-     and external references remain separate.
+     unconfirmed PUTs without mutation. [Run 51997846761](https://github.com/RusTokRs/RusTok/actions/runs/51997846761)
+     on `85aad2ec` passed the exact Media PostgreSQL 16 owner test (two
+     tenants, missing/corrupt object, invalid active link, unchanged rows
+     and second tenant) and CLI option check.
+     Translation is another direct native Storage data owner: its private
+     interchange objects require owner-authored job/key/length/hash and
+     acknowledged expiry marker verification. The new offline database-first
+     diagnostic covers these states and refuses unresolved publication,
+     processing and cleanup without replay. Targeted evidence is pending.
+     Modules' owner-specific artifact-data snapshots, references and
+     protected copy verification stay with the existing Modules control
+     plane; reuse its admitted evidence rather than inspecting its tables
+     from Backup. Forum's direct Storage usage is test infrastructure;
+     its attachment ownership is through Media. This source inventory is
+     not exhaustive admission for independent/custom owners. All tenant and
+     owner coverage, database/root admission, Media rendition/lifecycle,
+     external references and effects remain separate.
      Verify empty
      and retained-data cases, preserve owner rows/objects/history and expose
      partial outcome; Core, active dependency, integrity and security failures

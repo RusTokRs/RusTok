@@ -189,8 +189,16 @@ Media's owner-local `media verify-references` diagnostic enumerates
 requested-tenant Ready blobs and active asset links from the database
 instead of Storage LIST, reads bodies and compares size/hash, reports
 missing references and unconfirmed PUTs, and never repairs data.
-Targeted owner CI evidence is pending; reference provenance, all owners,
-owner lifecycle and effects, and serving admission remain separate.
+[Run 51997846761](https://github.com/RusTokRs/RusTok/actions/runs/51997846761) on `85aad2ec`
+passed the exact PostgreSQL 16 Media lifecycle test (two tenants, missing/
+corrupt object, invalid active link and no repair), exact CLI option test
+and seventeen preceding archive/migration checks.
+Translation's owner-local offline reference diagnostic now checks published
+interchange documents, acknowledged fenced zero markers or legacy absence,
+and refuses unresolved lifecycle states from the actual database rows.
+Targeted evidence is pending. Reference provenance, all tenant/owner
+coverage, Modules independent protected evidence, other lifecycle and
+external effects, and serving admission remain separate.
 
 ## Main Documents
 

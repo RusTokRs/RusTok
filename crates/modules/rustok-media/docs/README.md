@@ -176,7 +176,12 @@ scope is not proof that a tenant exists or that all tenants were covered.
 Pending/deleted blob lifecycle, renditions, external references,
 other owner domains, authenticated database/root admission and the
 platform recovery operation ledger require separate checks.
-Targeted owner lifecycle and CLI evidence is pending CI.
+[Run 51997846761](https://github.com/RusTokRs/RusTok/actions/runs/51997846761)
+on `85aad2ec` passed the exact Media owner lifecycle test on a disposable
+PostgreSQL 16 database owned by a non-superuser role, plus the exact CLI
+option test and previous seventeen archive/migration checks. Missing object,
+same-length corruption and invalid active link were refused without changing
+rows/bytes; the second tenant remained healthy.
 
 ## Unconfirmed object-write recovery
 
