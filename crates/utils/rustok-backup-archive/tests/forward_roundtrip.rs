@@ -5,8 +5,8 @@ use rustok_core::{MigrationDependencyDescriptor, MigrationSource};
 use rustok_migrations::{
     MigrationInventory, MigrationOwner, ModuleMigrationSource,
     execution::{
-        CapturedMigration, ExecutionError, ExecutionPhase, RestoredExecutionPhase, StepRunner,
-        plan_restored_migrations,
+        CapturedMigration, ExecutionError, ExecutionPhase, RestoredExecutionPhase,
+        RestoredPhasePreview, StepRunner, plan_restored_migrations,
     },
 };
 use sea_orm_migration::prelude::*;
@@ -236,11 +236,18 @@ struct FixtureSourceFile {
 // local source fingerprints and registry labels are fixture observations,
 // not trusted runtime or production executable attestation.
 fn stage_identity(dir: &Path, newer: bool, interleaved: bool) -> PathBuf {
+    stage_identity_for(dir, newer, interleaved, false)
+}
+
+fn stage_identity_for(dir: &Path, newer: bool, interleaved: bool, omit_business: bool) -> PathBuf {
     fs::create_dir_all(dir).unwrap();
     let mut modules = vec![
         json!({"moduleSlug":"business_plus","version":"0.1.0","kind":"optional"}),
         json!({"moduleSlug":"fixture_base","version":if newer {"0.2.0"} else {"0.1.0"},"kind":"core"}),
     ];
+    if omit_business {
+        modules.retain(|row| row["moduleSlug"] != "business_plus");
+    }
     if newer {
         modules.push(json!({"moduleSlug":"fixture_extra","version":"0.1.0","kind":"optional"}));
     }
@@ -250,8 +257,8 @@ fn stage_identity(dir: &Path, newer: bool, interleaved: bool) -> PathBuf {
         serde_json::to_vec(&pages).unwrap(),
     )
     .unwrap();
-    let executable = inventory(newer, false, interleaved);
-    let plan = serde_json::to_vec(&executable).unwrap();
+    let executable = target_inventory(newer, false, interleaved, omit_business);
+    let plan = format!("{}\n", serde_json::to_string_pretty(&executable).unwrap()).into_bytes();
     let plan_path = dir.join("migration-plan.json");
     fs::write(&plan_path, &plan).unwrap();
     let plan: Value = serde_json::from_slice(&plan).unwrap();
@@ -1079,13 +1086,92 @@ async fn older_archive_forward_migrates_on_newer_composition() {
         "2"
     );
 
+    // The actual utility CLI produces a request tied to the private import
+    // receipt and canonical export of the partial target. The same target
+    // CLI adapter checks acknowledgment and re-exports its linked inventory.
+    let partial_evidence = root.path().join("partial-target-evidence");
+    let partial_plan = stage_identity_for(&partial_evidence, true, true, true);
+    let handoff = success(
+        invoke(
+            TARGET,
+            "forward_restore",
+            "postgres",
+            &[
+                "prepare-partial-migrations",
+                path(&archive),
+                path(&staged),
+                path(&partial_target),
+                path(&partial_plan),
+                path(&partial_evidence),
+            ],
+        ),
+        "prepare exact partial migration handoff",
+    );
+    let handoff = RestoredPhasePreview::read(handoff.as_bytes()).unwrap();
+    assert_eq!(handoff.request.phase, phase);
+    handoff
+        .validate_acknowledgement(&handoff.acknowledgement_sha256)
+        .unwrap();
+    assert!(
+        StepRunner::connect_acknowledged_restored_phase(
+            &partial_url,
+            target_inventory(true, false, true, true),
+            handoff.clone(),
+            &"0".repeat(64)
+        )
+        .await
+        .is_err()
+    );
+    assert!(
+        StepRunner::connect_acknowledged_restored_phase(
+            &partial_url,
+            target_inventory(true, false, false, true),
+            handoff.clone(),
+            &handoff.acknowledgement_sha256
+        )
+        .await
+        .is_err()
+    );
+    let mut tampered = handoff.clone();
+    tampered.request.phase.steps.reverse();
+    assert!(
+        tampered
+            .validate_acknowledgement(&handoff.acknowledgement_sha256)
+            .is_err()
+    );
+    let changed_plan = partial_evidence.join("changed-scope.json");
+    let mut changed: Value = serde_json::from_slice(&fs::read(&partial_plan).unwrap()).unwrap();
+    let binding = format!("m20250101_000000_bind_standard_scope_{}", "a".repeat(64));
+    changed["migrations"]
+        .as_array_mut()
+        .unwrap()
+        .insert(0, json!(binding));
+    changed["entries"].as_array_mut().unwrap().insert(0,json!({"migration":binding,"owner":{"kind":"platform"},"after":[],"safety":null,"use_transaction":true}));
+    fs::write(&changed_plan, serde_json::to_vec(&changed).unwrap()).unwrap();
+    let denied = invoke(
+        TARGET,
+        "forward_restore",
+        "postgres",
+        &[
+            "prepare-partial-migrations",
+            path(&archive),
+            path(&staged),
+            path(&partial_target),
+            path(&changed_plan),
+            path(&partial_evidence),
+        ],
+    );
+    assert!(!denied.status.success());
+    assert!(String::from_utf8_lossy(&denied.stderr).contains("explicit rebinding is required"));
+
     // The first newly interleaved step commits; a deliberately failing second
     // step cannot alter the captured history or run additional work. A fresh
     // session resumes exactly the committed pending prefix.
-    let mut failed_sparse = StepRunner::connect_restored_phase(
+    let mut failed_sparse = StepRunner::connect_acknowledged_restored_phase(
         &partial_url,
         target_inventory(true, true, true, true),
-        phase.clone(),
+        handoff.clone(),
+        &handoff.acknowledgement_sha256,
     )
     .await
     .unwrap();
@@ -1120,10 +1206,11 @@ async fn older_archive_forward_migrates_on_newer_composition() {
         ),
         "0"
     );
-    let mut runner = StepRunner::connect_restored_phase(
+    let mut runner = StepRunner::connect_acknowledged_restored_phase(
         &partial_url,
         target_inventory(true, false, true, true),
-        phase.clone(),
+        handoff.clone(),
+        &handoff.acknowledgement_sha256,
     )
     .await
     .unwrap();
@@ -1137,10 +1224,11 @@ async fn older_archive_forward_migrates_on_newer_composition() {
     );
     assert!(runner.apply_next().await.unwrap().is_none());
     runner.close().await.unwrap();
-    let mut replay = StepRunner::connect_restored_phase(
+    let mut replay = StepRunner::connect_acknowledged_restored_phase(
         &partial_url,
         target_inventory(true, false, true, true),
-        phase,
+        handoff.clone(),
+        &handoff.acknowledgement_sha256,
     )
     .await
     .unwrap();
@@ -1211,7 +1299,7 @@ async fn older_archive_forward_migrates_on_newer_composition() {
         "partial_receipt_and_objects_preserved":true,"partial_serving_not_authorized":true,"partial_public_connect_refused":true,
         "restored_phase_active_steps":2,"restored_phase_retained_excluded_history":1,"restored_phase_terminal_journal":4,
         "restored_phase_ordinary_runner_refused":true,"restored_phase_wrong_owner_target_steps_timestamp_refused":true,
-        "restored_phase_replay_noop":true,"restored_phase_original_data_and_timestamps_preserved":true,"restored_phase_failure_resume_exact":true,"restored_phase_unmet_prerequisite_refused":true
+        "restored_phase_replay_noop":true,"restored_phase_original_data_and_timestamps_preserved":true,"restored_phase_failure_resume_exact":true,"restored_phase_unmet_prerequisite_refused":true,"restored_request_bound_to_import_and_compiled_inventory":true,"restored_request_changed_ack_or_inventory_refused":true,"changed_installation_scope_refused":true
         })
     );
 }

@@ -8,20 +8,27 @@ use sea_orm_migration::{
     prelude::MigrationName,
     sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, Statement},
 };
-use std::collections::{BTreeMap, BTreeSet};
+use sha2::{Digest, Sha256};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    io::Read,
+};
 
 const MAX_HISTORY: usize = 4096;
 
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct CapturedMigration {
     pub version: String,
     pub applied_at: i64,
+    #[serde(deserialize_with = "deserialize_owner")]
     pub owner: MigrationOwner,
 }
 
 /// Untrusted operational restriction. The recovery owner must independently
 /// admit the exact target, archive, source code/schema, and optional exclusions.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct RestoredExecutionPhase {
     pub isolated_database: String,
     pub captured: Vec<CapturedMigration>,
@@ -34,6 +41,105 @@ pub struct RestoredMigrationPlan {
     pub selected_applied: Vec<String>,
     pub retained_excluded: Vec<CapturedMigration>,
     pub pending: Vec<String>,
+}
+
+// Deserialize the existing canonical inventory owner representation at the
+// request boundary; the protected inventory exporter remains unchanged.
+fn deserialize_owner<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> std::result::Result<MigrationOwner, D::Error> {
+    #[derive(serde::Deserialize)]
+    #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+    enum Input {
+        Platform,
+        Module { slug: String },
+    }
+    Ok(
+        match <Input as serde::Deserialize>::deserialize(deserializer)? {
+            Input::Platform => MigrationOwner::Platform,
+            Input::Module { slug } => MigrationOwner::Module { slug },
+        },
+    )
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RestoredPhaseRequest {
+    pub archive_sha256: String,
+    pub target_manifest_sha256: String,
+    pub partial_import_acknowledgement_sha256: String,
+    /// SHA-256 of the exact canonical export-migration-plan JSON, including
+    /// its trailing newline. The target CLI re-exports its own inventory.
+    pub target_inventory_sha256: String,
+    pub phase: RestoredExecutionPhase,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RestoredPhasePreview {
+    pub request: RestoredPhaseRequest,
+    pub acknowledgement_sha256: String,
+}
+
+fn digest(bytes: &[u8]) -> String {
+    hex::encode(Sha256::digest(bytes))
+}
+fn valid_digest(value: &str) -> bool {
+    value.len() == 64
+        && value
+            .bytes()
+            .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+impl RestoredPhasePreview {
+    pub fn new(request: RestoredPhaseRequest) -> Result<Self> {
+        if ![
+            &request.archive_sha256,
+            &request.target_manifest_sha256,
+            &request.partial_import_acknowledgement_sha256,
+            &request.target_inventory_sha256,
+        ]
+        .iter()
+        .all(|value| valid_digest(value))
+            || !valid_isolated_database(&request.phase.isolated_database)
+        {
+            return Err(invalid("invalid restored phase request identity"));
+        }
+        let acknowledgement_sha256 = digest(&serde_json::to_vec(&request)?);
+        Ok(Self {
+            request,
+            acknowledgement_sha256,
+        })
+    }
+
+    pub fn validate_acknowledgement(&self, acknowledgement: &str) -> Result<()> {
+        let canonical = Self::new(self.request.clone())?;
+        if acknowledgement != canonical.acknowledgement_sha256
+            || self.acknowledgement_sha256 != canonical.acknowledgement_sha256
+        {
+            return Err(invalid(
+                "restored phase acknowledgement does not match request",
+            ));
+        }
+        Ok(())
+    }
+
+    pub fn read(reader: impl Read) -> Result<Self> {
+        let mut bytes = Vec::new();
+        const LIMIT: u64 = 8 * 1024 * 1024;
+        reader.take(LIMIT + 1).read_to_end(&mut bytes)?;
+        if bytes.len() as u64 > LIMIT {
+            return Err(invalid("restored phase request too large"));
+        }
+        Ok(serde_json::from_slice(&bytes)?)
+    }
+}
+
+/// Exact byte convention of the existing migration export CLI. This compares
+/// declarations/order of the linked inventory, not the executable code digest.
+pub fn restored_inventory_sha256(inventory: &MigrationInventory) -> Result<String> {
+    let bytes = format!("{}\n", serde_json::to_string_pretty(inventory)?);
+    Ok(digest(bytes.as_bytes()))
 }
 
 fn invalid(reason: &'static str) -> ExecutionError {
@@ -85,6 +191,11 @@ pub fn plan_restored_migrations(
                 selected.insert(row.version.as_str());
             }
             Some(_) => return Err(invalid("applied migration contributor changed")),
+            None if installation_binding(&row.version) => {
+                return Err(invalid(
+                    "installation schema/composition binding differs; explicit rebinding is required",
+                ));
+            }
             None => match &row.owner {
                 MigrationOwner::Module { slug } if excluded.contains(slug.as_str()) => {
                     retained_excluded.push(row.clone())
@@ -109,6 +220,11 @@ pub fn plan_restored_migrations(
             }
             selected_applied.push(entry.migration.clone());
         } else {
+            if installation_binding(&entry.migration) {
+                return Err(invalid(
+                    "installation schema/composition binding differs; explicit rebinding is required",
+                ));
+            }
             if entry.use_transaction == Some(false) {
                 return Err(ExecutionError::UnsupportedRecovery(entry.migration.clone()));
             }
@@ -123,6 +239,16 @@ pub fn plan_restored_migrations(
         retained_excluded,
         pending,
     })
+}
+
+/// Reserved historical installation binding identities, not ordinary data
+/// migrations. Rebinding is a separate owner operation; never fake either row.
+/// See the Standard/Iggy composition owner in crate::lib.
+pub fn installation_binding(name: &str) -> bool {
+    name == "m20250101_000000_bind_iggy_installation_schema"
+        || name
+            .strip_prefix("m20250101_000000_bind_standard_scope_")
+            .is_some_and(valid_digest)
 }
 
 pub(super) fn valid_isolated_database(database: &str) -> bool {

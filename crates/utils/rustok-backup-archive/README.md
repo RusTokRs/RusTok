@@ -168,6 +168,11 @@ of the partial history. The custom data remained intact and the separate
 empty-owner restore remained unchanged. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/51969143925/artifacts/17919698733).
 Actual authenticated phase admission and serving are not implemented.
 
+The next scoped check exercises the actual backup CLI's migration handoff,
+its acknowledged request adapter and the stock target CLI build. It checks
+the exact inventory binding, modified request/acknowledgement refusal and
+explicit installation-scope marker mismatch. Evidence is pending CI.
+
 ## Target recovery contract
 
 The [Core Backup and offline restore ADR](../../../DECISIONS/2026-12-26-core-backup-and-offline-restore.md)
@@ -397,8 +402,8 @@ The [typed recovered-history phase](../../../DECISIONS/2026-12-26-restored-journ
 rederives the active pending plan from the actual executable inventory and
 preserves the full captured journal. Targeted CI tests it against the
 partial fixture with retained Business Plus history and an interleaved
-new owner. No automatic command invokes it from an archive; independent
-owner/source/schema/security admission is required. Do not edit or discard
+new owner. The operator-confirmed isolated handoff invokes it only against the reviewed
+compiled target; independent owner/source/schema/security admission is required. Do not edit or discard
 journal rows to manufacture a prefix.
 
 A target superset may satisfy membership; this is not compatibility or an
@@ -458,8 +463,62 @@ always has `migration_authorized: false` and `serving_authorized: false`.
 Ordinary prefix-only migration execution cannot account for retained
 excluded-owner history. The separate typed restored-history phase is the
 new isolated execution prerequisite, with targeted evidence pending; the
-CLI does not yet invoke it. No force option bypasses current owner-aware
+explicit CLI handoff is separate. No force option bypasses current owner-aware
 admission or inactive owner access and serving gates.
+
+## Prepare and run an isolated restored migration phase
+
+After acknowledged partial database import, prepare a read-only handoff using
+its private staging directory and the proposed target's exact canonical
+`export-migration-plan` file and registry/source reports:
+
+```sh
+cargo run -p rustok-backup-archive -- prepare-partial-migrations \
+  ./platform-backup.tar ./private-restore-parent/rustok-restore-EXAMPLE \
+  ./target/modules.toml ./target/migration-plan.json ./target > restored-phase.json
+```
+
+The output request binds the exact archive, target declaration, isolated
+database and prior partial acknowledgement, captured rows/contributors,
+excluded modules, and exact exported target inventory hash. The archived
+and target registry/source evidence must be present and consistent; active
+applied migration contributors and declared local source digests must match.
+Absent applied rows must be attributable to the named excluded owners.
+An incomplete or changed receipt, unsupported nontransactional step, or
+inventory contributor outside the intended module set refuses preparation.
+The raw target migration order is only a candidate: the target executable
+runner rederives it from its actual linked inventory and checks all
+prerequisites and original journal timestamps.
+
+With the trusted, target-specific `rustok-migrate` executable and an
+explicitly isolated restored database connection, review the JSON and use
+its `acknowledgement_sha256`:
+
+```sh
+DATABASE_URL=<isolated-restored-db-url> rustok-migrate restore-phase \
+  --schema standard --isolated-target --acknowledge <request-sha256> restored-phase.json
+```
+
+The chosen `standard` or `iggy` inventory is re-exported and its exact
+canonical declaration digest must match before connecting. The runner
+checks the named isolated database, its non-superuser owner, PUBLIC CONNECT
+denial and exact captured history under the shared session lock. Repeat
+with the same reviewed request to resume only committed pending steps.
+Completion is isolated migration evidence, never permission to route
+traffic or run workers. The acknowledgement is not an authenticated
+signature, runtime attestation or authorization to execute untrusted code.
+
+**Current installation binding limitation:** Standard stock scoped builds
+record `m20250101_000000_bind_standard_scope_...` (scope-specific) in the
+migration journal, and Iggy uses its own installation marker. Changing the
+owner set can change the Standard marker even when all domain migrations
+remain compatible. Such a mismatch is an explicit blocker, not an omitted
+module or pending data migration. Marker rebinding needs a separate
+owner-approved compatibility, journal-history and active-schema admission
+contract before arbitrary stock composition restore; never delete or
+fabricate a binding row. The scoped CI fixture exercises the shared
+target runner with synthetic executable owners, not this still-open
+stock rebinding path.
 
 ## Stage an archive for restore without touching the installation
 

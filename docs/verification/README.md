@@ -107,7 +107,11 @@ and owner data survived, failure/restart resumed an exact boundary and replay
 was a no-op. Wrong owner/target/steps/timestamp and unmet prerequisite were
 refused; ordinary prefix rejection remains.
 [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/51969143925/artifacts/17919698733).
-Authenticated owner-aware execution admission and partial serving are open.
+The isolated CLI handoff adds exact request/acknowledgement and compiled
+inventory checks; targeted fixture and CLI compilation evidence are pending.
+Changed installation composition/layout markers are explicitly refused
+pending a separate rebinding contract. Authenticated owner-aware execution
+admission and partial serving are open.
 
 ## Main Documents
 

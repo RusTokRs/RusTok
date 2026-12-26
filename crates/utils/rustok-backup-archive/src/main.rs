@@ -104,6 +104,24 @@ fn main() -> Result<()> {
             )?;
             return Ok(());
         }
+        [command, archive, staged, target, inventory, evidence]
+            if command == "prepare-partial-migrations" =>
+        {
+            let target = rustok_backup_archive::CompositionPassport::read(Path::new(target))?;
+            let preview = rustok_backup_archive::prepare_partial_migration_request(
+                open_archive(Path::new(archive))?,
+                Path::new(staged),
+                &target,
+                Path::new(inventory),
+                Path::new(evidence),
+            )?;
+            writeln!(
+                io::stdout().lock(),
+                "{}",
+                serde_json::to_string_pretty(&preview)?
+            )?;
+            return Ok(());
+        }
         [command, archive, target, excluded @ ..]
             if command == "preview-partial-restore" && !excluded.is_empty() =>
         {
@@ -201,7 +219,7 @@ fn main() -> Result<()> {
             )
         }
         _ => bail!(
-            "usage: rustok-backup-archive observe-migration-journal | verify <archive.tar> | preview-restore <archive.tar> <target-modules.toml> [target-migration-plan.json [target-evidence-dir]] | preview-partial-restore <archive.tar> <target-modules.toml> <missing-module>... | restore-db-partial --isolated-target --trusted-archive --acknowledge <sha256> <archive.tar> <private-parent> <target-modules.toml> <missing-module>... | stage-restore <archive.tar> <private-parent> | restore-db --isolated-target --trusted-archive <archive.tar> <private-parent> | restore-local-storage <archive.tar> <private-parent> | pack <staging-dir> <archive.tar> | capture --writers-drained <storage-staging-dir> <archive.tar>"
+            "usage: rustok-backup-archive observe-migration-journal | verify <archive.tar> | preview-restore <archive.tar> <target-modules.toml> [target-migration-plan.json [target-evidence-dir]] | preview-partial-restore <archive.tar> <target-modules.toml> <missing-module>... | prepare-partial-migrations <archive.tar> <receipt-staging-dir> <target-modules.toml> <target-migration-plan.json> <target-evidence-dir> | restore-db-partial --isolated-target --trusted-archive --acknowledge <sha256> <archive.tar> <private-parent> <target-modules.toml> <missing-module>... | stage-restore <archive.tar> <private-parent> | restore-db --isolated-target --trusted-archive <archive.tar> <private-parent> | restore-local-storage <archive.tar> <private-parent> | pack <staging-dir> <archive.tar> | capture --writers-drained <storage-staging-dir> <archive.tar>"
         ),
     };
     writeln!(

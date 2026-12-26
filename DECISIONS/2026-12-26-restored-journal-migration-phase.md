@@ -63,8 +63,10 @@ permission to mutate its data.
 
 This is not a second migration engine, general live sparse update, generic
 data merge, schema confinement for arbitrary SQL, source provenance service,
-or partial serving admission. No CLI command automatically executes it until
-the owner can verify all execution, schema, security and effect prerequisites.
+or partial serving admission. No automatic archive or serving command executes it. The standalone
+operator CLI may submit a digest-acknowledged isolated request, re-export
+the linked inventory and enforce the restored boundary; this is not
+independent owner/schema/security/effect admission.
 
 ## Data, transaction, and concurrency boundary
 
@@ -100,8 +102,12 @@ conditions; preserve the isolated target and original archive.
 
 ## Migration and cutover
 
-Opt in through the separate typed restored-phase API; existing CLI and
-ordinary installation/update prefix contracts do not change. Cutover, later
+Opt in through the separate typed restored-phase API and explicit
+operator-acknowledged target CLI command; ordinary installation/update
+prefix contracts do not change. Installation scope/layout marker changes
+cannot become omitted module history or pending data DDL. Cross-scope
+binding is a separate admitted installation operation and requires
+non-destructive owner-authorized resolution before serving. Cutover, later
 owner activation, source identity trust, schema checks and operator admission
 remain independent. Do not select a restored database based on phase success.
 

@@ -573,8 +573,14 @@ structurally rather than through a broad text allowlist.
      and zero rows respectively, both journals and staged objects. Stale
      archive/target acknowledgement prevented database creation, and
      unauthorized CONNECT was denied.
-     The standalone partial import does not admit serving or invoke the
-     restored-history runner. Verify empty
+     The standalone partial import does not admit serving. The read-only
+     request handoff binds the exact imported archive/receipt to the target
+     exported migration inventory, and the explicitly acknowledged target
+     CLI re-exports the linked inventory before isolated execution. Scoped
+     handoff/CLI build evidence is pending. Standard scope-specific journal
+     binding and Iggy layout markers cannot be treated as ordinary module
+     steps or rewritten; cross-scope restore needs a separate owner-approved
+     rebinding and active-schema validation contract. Verify empty
      and retained-data cases, preserve owner rows/objects/history and expose
      partial outcome; Core, active dependency, integrity and security failures
      still block serving.

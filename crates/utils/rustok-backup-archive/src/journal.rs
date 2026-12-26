@@ -112,6 +112,7 @@ pub struct MigrationNamePreview {
     /// complete applied history actually matches one. Membership alone is insufficient.
     pub ordered_applied_prefix: Option<Vec<String>>,
     pub target_nontransactional_pending: Vec<String>,
+    pub installation_bindings_changed: Vec<String>,
     pub migration_authorized: bool,
 }
 
@@ -177,7 +178,7 @@ fn preview_inventory(journal: &MigrationJournal, bytes: &[u8]) -> Result<Migrati
         .difference(&selected)
         .map(|name| (*name).to_owned())
         .collect();
-    let target_not_applied = inventory
+    let target_not_applied: Vec<String> = inventory
         .migrations
         .iter()
         .filter(|name| !applied.contains(name.as_str()))
@@ -196,7 +197,14 @@ fn preview_inventory(journal: &MigrationJournal, bytes: &[u8]) -> Result<Migrati
         })
         .map(|entry| entry.migration.clone())
         .collect();
+    let installation_bindings_changed = applied_missing_from_target
+        .iter()
+        .chain(&target_not_applied)
+        .filter(|name| rustok_migrations::execution::installation_binding(name))
+        .cloned()
+        .collect();
     Ok(MigrationNamePreview {
+        installation_bindings_changed,
         ordered_applied_prefix,
         target_nontransactional_pending,
         target_inventory_sha256: hex::encode(Sha256::digest(bytes)),

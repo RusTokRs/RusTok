@@ -451,6 +451,26 @@ replay did not execute again; conflicting contributors, unmet prerequisite,
 wrong target/order, changed timestamp and ordinary-prefix execution were
 refused. No production partial serving is mounted.
 
+The target executable exposes the explicit offline command
+`rustok-migrate restore-phase --schema standard|iggy --isolated-target --acknowledge SHA request.json`.
+The request is prepared from a verified archive and private partial import
+receipt by the backup CLI. The adapter requires its exact digest
+acknowledgement and compares the SHA-256 of the actual linked inventory's
+canonical export bytes before connecting. It selects the explicit compiled
+schema instead of guessing from sparse history; full and phase `up`
+continue to use ordinary admission. The same restored-phase runner
+rechecks the target and executes only the verified pending boundary.
+This operation is restricted to an isolated operator-controlled database,
+not a production authorization or serving receipt.
+
+The Standard scope-binding marker is a separate installer admission fact
+currently represented in the journal, not a domain migration. A different
+scope marker or Iggy marker fails this path explicitly. Moving scope
+binding into separately admitted installation composition state, or
+another owner-proven non-destructive rebinding contract, is required before
+arbitrary differently scoped stock builds can serve restored data; no marker
+is deleted, forged or re-executed on a populated database.
+
 ### Verification evidence
 
 The seeded Modules phase test compares one uninterrupted run with a fresh

@@ -28,7 +28,9 @@ use sea_orm_migration::sea_orm::{DatabaseTransaction, TransactionError, Transact
 
 mod recovery;
 pub use recovery::{
-    CapturedMigration, RestoredExecutionPhase, RestoredMigrationPlan, plan_restored_migrations,
+    CapturedMigration, RestoredExecutionPhase, RestoredMigrationPlan, RestoredPhasePreview,
+    RestoredPhaseRequest, installation_binding, plan_restored_migrations,
+    restored_inventory_sha256,
 };
 
 const MIGRATION_LOCK_KEY: &str = "hashtext('rustok-migrate'), 1";
@@ -59,6 +61,10 @@ async fn lock_schema_transaction(
 
 #[derive(Debug, Error)]
 pub enum ExecutionError {
+    #[error("read restored phase request: {0}")]
+    RestoredRequestIo(#[from] std::io::Error),
+    #[error("decode restored phase request: {0}")]
+    RestoredRequestJson(#[from] serde_json::Error),
     #[error("restored migration history is not admissible: {0}")]
     InvalidRestoredHistory(&'static str),
     #[error("migration plan must be nonempty with distinct, nonempty identities")]
@@ -402,6 +408,24 @@ impl StepRunner {
             },
         )
         .await
+    }
+
+    /// Operator-reviewed request adapter for the offline CLI. The compiled
+    /// target inventory must match the exact exported declaration bytes.
+    /// This does not establish authenticated release or serving authority.
+    pub async fn connect_acknowledged_restored_phase(
+        url: &str,
+        inventory: crate::MigrationInventory,
+        preview: RestoredPhasePreview,
+        acknowledgement: &str,
+    ) -> Result<Self> {
+        preview.validate_acknowledgement(acknowledgement)?;
+        if restored_inventory_sha256(&inventory)? != preview.request.target_inventory_sha256 {
+            return Err(ExecutionError::InvalidRestoredHistory(
+                "compiled target migration inventory differs from reviewed export",
+            ));
+        }
+        Self::connect_restored_phase(url, inventory, preview.request.phase).await
     }
 
     async fn connect_steps(
