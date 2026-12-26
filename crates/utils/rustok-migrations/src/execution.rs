@@ -35,6 +35,8 @@ mod scope_completion;
 mod scope_coverage;
 #[cfg(feature = "scope-execution")]
 mod scope_schema;
+#[cfg(feature = "scope-execution")]
+mod scope_verification;
 pub use recovery::{
     CapturedMigration, DeclaredInstallationBinding, InstallationBindingTransition,
     RESTORED_DATABASE_OBSERVATION_SQL, RestoredDatabaseIdentity, RestoredExecutionPhase,
@@ -61,6 +63,13 @@ pub use scope_coverage::{
 };
 #[cfg(feature = "scope-execution")]
 pub use scope_schema::{StandardScopeSchemaEvidence, observe_standard_scope_schema_reference};
+
+#[cfg(feature = "scope-execution")]
+pub use scope_verification::{
+    STANDARD_SCOPE_VERIFICATION_CONTRACT, StandardScopeVerificationAttestation,
+    StandardScopeVerificationContext, StandardScopeVerificationPayload,
+    StandardScopeVerifiedRecovery, verify_attested_standard_scope_recovery,
+};
 
 use rustok_core::migrations::MIGRATION_LOCK_KEY;
 pub use rustok_core::migrations::{

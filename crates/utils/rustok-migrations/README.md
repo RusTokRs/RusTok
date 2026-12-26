@@ -701,27 +701,45 @@ mount writers are independently fenced. Prepare a private coverage document:
 The roster above is illustrative, not a complete installed owner list.
 An independent authority must derive the required owner/tenant scopes and
 actual selected root, including retained data and custom owners. Replace
-the string placeholders with the actual JSON objects. Use the combined
-read-only verification command:
+the string placeholders with the actual JSON objects.
+
+[Run 52002944410](https://github.com/RusTokRs/RusTok/actions/runs/52002944410) on `0830b083` passed the twenty targeted
+invocations, actual Media/Translation PostgreSQL owner checks, stock CLI and
+formatting. Physical aggregate evidence matched the exact root and terminal
+journal, refused missing/duplicate/foreign/failed nominated reports, and
+proved direct async library restore and verification in an existing runtime.
+[Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52002944410/artifacts/17933761706).
+
+The combined verifier requires a separate independently reviewed,
+current-policy signed `rustok.backup.standard_scope_verification.v1`
+attestation. It binds the operation/reviewer, configured policy revision,
+exact reviewed request, signed execution permit, completion, release,
+schema evidence and canonical coverage bundle digests, plus independently
+reviewed roster and endpoint/mount evidence digests. A distinct Ed25519
+verification key, provisioned independently from the execution key, is
+mandatory. The validity window is at most one hour; expiry and configured
+policy mismatch fail before any database access. The signature is rechecked
+after live verification. No signing key is supplied by the archive.
 
 ```sh
-RUSTOK_RESTORE_AUTHORITY_PUBLIC_KEY=<trusted-base64-key> \
+RUSTOK_RESTORE_AUTHORITY_PUBLIC_KEY=<execution-key> \
+  RUSTOK_RESTORE_VERIFICATION_PUBLIC_KEY=<distinct-verifier-key> \
+  RUSTOK_RESTORE_VERIFICATION_POLICY_REVISION=<trusted-current-revision> \
   DATABASE_URL=<isolated-target-url> rustok-migrate verify-standard-scope-recovery \
   --isolated-target --writers-drained --acknowledge <reviewed-sha256> \
   --authorization permit.json --completion receipt.json --schema-evidence schema.json \
-  --pg-dump /path/to/pg_dump --coverage coverage.json request.json
+  --pg-dump /path/to/pg_dump --coverage coverage.json --attestation verification.json request.json
 ```
 
-The verifier refuses a different archive/root, missing/duplicate/unexpected
-owner/tenant observations, failed checks, foreign physical database or
-different exact journal digest. It then independently verifies the live
-journal and signed-reference schema again. The resulting diagnostic
-reports only the supplied roster match and exact schema/journal comparison.
-It never authenticates unsigned owner reports, proves roster completeness,
-re-observes the Storage bodies or owner references, authorizes workers or
-serves traffic. A complete authenticated operation receipt and current
-policy/effect reconciliation remain separate. Targeted coverage evidence is
-pending CI.
+The verifier rejects different archive/root/journal, missing/duplicate/
+unexpected owner scope and failed observations, then requires the signed
+exact packet and independently rechecks live journal and schema. The result
+states that the supplied owner coverage was attested and live schema/journal
+matched; it does not recreate owner/storage reads or itself verify the
+attesting issuer's evidence, revocation, exhaustive roster, external effects
+or serving authority. Production issuer and durable authenticated operation
+admission are separate. Targeted independent verification attestation
+evidence is pending CI.
 
 ### Verification evidence
 

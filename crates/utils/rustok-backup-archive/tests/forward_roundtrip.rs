@@ -1626,6 +1626,135 @@ async fn older_archive_forward_migrates_on_newer_composition() {
     assert!(review_owner_reference_coverage(&completion, &bundle).is_err());
     bundle.storage.archive_sha256 = original_digest;
     assert!(review_owner_reference_coverage(&completion, &bundle).is_ok());
+    // The independent post-verification key signs the exact restored roster
+    // and observations, execution/terminal/schema receipts and policy, not
+    // a permission to serve traffic. The fixture uses a distinct key.
+    use rustok_migrations::execution::{
+        STANDARD_SCOPE_VERIFICATION_CONTRACT, StandardScopeVerificationAttestation,
+        StandardScopeVerificationContext, StandardScopeVerificationPayload,
+        verify_attested_standard_scope_recovery,
+    };
+    let verification_signer = SigningKey::from_bytes(&[45; 32]);
+    let verification_key = STANDARD.encode(verification_signer.verifying_key().to_bytes());
+    let sign_verification = |payload: StandardScopeVerificationPayload, signer: &SigningKey| {
+        let bytes = rustok_api::manifest_hash::canonical_json_bytes(&payload).unwrap();
+        StandardScopeVerificationAttestation {
+            payload,
+            signature: STANDARD.encode(signer.sign(&bytes).to_bytes()),
+        }
+    };
+    let verification_payload = StandardScopeVerificationPayload {
+        contract: STANDARD_SCOPE_VERIFICATION_CONTRACT.into(),
+        operation_id: permit.payload.operation_id,
+        reviewer_id: "00000000-0000-0000-0000-000000000003".parse().unwrap(),
+        policy_revision: "fixture-current-verification-policy".into(),
+        reviewed_request_sha256: scope_candidate.acknowledgement_sha256.clone(),
+        signed_execution_authorization_sha256: rustok_api::manifest_hash::hash_manifest(&permit)
+            .unwrap(),
+        completion_sha256: completion.receipt_sha256.clone(),
+        target_release_receipt_digest: permit.payload.target_release_receipt_digest.clone(),
+        schema_evidence_digest: schema_evidence.digest().unwrap(),
+        coverage_bundle_sha256: rustok_api::manifest_hash::hash_manifest(&bundle).unwrap(),
+        owner_roster_evidence_digest: format!("sha256:{}", "d".repeat(64)),
+        endpoint_mount_evidence_digest: format!("sha256:{}", "e".repeat(64)),
+        signer_key_digest: format!(
+            "sha256:{}",
+            digest(&verification_signer.verifying_key().to_bytes())
+        ),
+        issued_at: Utc::now(),
+        expires_at: Utc::now() + Duration::minutes(10),
+    };
+    let attestation = sign_verification(verification_payload.clone(), &verification_signer);
+    macro_rules! verify_attested {
+        ($url:expr, $attestation:expr, $key:expr, $policy:expr) => {
+            verify_attested_standard_scope_recovery(
+                $url,
+                scoped_inventory(),
+                StandardScopeVerificationContext {
+                    preview: &scope_candidate,
+                    acknowledgement: &scope_candidate.acknowledgement_sha256,
+                    execution: &permit,
+                    execution_key: &trusted_key,
+                    completion: &completion,
+                    schema: &schema_evidence,
+                    pg_dump: Path::new("pg_dump"),
+                    coverage: &bundle,
+                    attestation: $attestation,
+                    verification_key: $key,
+                    verification_policy_revision: $policy,
+                },
+            )
+            .await
+        };
+    }
+    let current_policy = verification_payload.policy_revision.as_str();
+    let verified =
+        verify_attested!(&scope_url, &attestation, &verification_key, current_policy).unwrap();
+    assert_eq!(verified.operation_id, permit.payload.operation_id);
+    assert!(verified.journal_and_schema_match && verified.owner_observations_attested);
+    assert!(
+        !verified.issuer_revocation_verified
+            && !verified.serving_authorized
+            && !verified.reported_coverage.all_owners_verified
+    );
+    assert!(verify_attested!("not-a-db-url", &attestation, &trusted_key, current_policy).is_err());
+    assert!(
+        verify_attested!(
+            "not-a-db-url",
+            &attestation,
+            &verification_key,
+            "revoked-policy"
+        )
+        .is_err()
+    );
+    let mut changed_attestation = attestation.clone();
+    changed_attestation.payload.reviewer_id =
+        "00000000-0000-0000-0000-000000000004".parse().unwrap();
+    assert!(
+        verify_attested!(
+            "not-a-db-url",
+            &changed_attestation,
+            &verification_key,
+            current_policy
+        )
+        .is_err()
+    );
+    let mut expired_attestation = verification_payload.clone();
+    expired_attestation.issued_at = permit.payload.issued_at;
+    expired_attestation.expires_at = Utc::now() - Duration::milliseconds(1);
+    let expired_attestation = sign_verification(expired_attestation, &verification_signer);
+    assert!(
+        verify_attested!(
+            "not-a-db-url",
+            &expired_attestation,
+            &verification_key,
+            current_policy
+        )
+        .is_err()
+    );
+    let mut self_review = verification_payload.clone();
+    self_review.signer_key_digest = permit.payload.signer_key_digest.clone();
+    let self_review = sign_verification(self_review, &signing_key);
+    assert!(verify_attested!("not-a-db-url", &self_review, &trusted_key, current_policy).is_err());
+    let removed_scope = bundle.required.pop().unwrap();
+    let removed_observation = bundle.observations.pop().unwrap();
+    // A consistent but smaller roster passed unsigned diagnostic review.
+    // It cannot be substituted under the existing independent signature.
+    assert!(review_owner_reference_coverage(&completion, &bundle).is_ok());
+    assert!(matches!(
+        verify_attested!(
+            "not-a-db-url",
+            &attestation,
+            &verification_key,
+            current_policy
+        ),
+        Err(ExecutionError::InvalidRestoredHistory(
+            "independent verification attestation differs from reviewed evidence or current policy"
+        ))
+    ));
+    bundle.required.push(removed_scope);
+    bundle.observations.push(removed_observation);
+    assert!(verify_attested!(&scope_url, &attestation, &verification_key, current_policy).is_ok());
 
     let mut false_reference = schema_evidence.clone();
     false_reference.schema_definition_sha256 = "c".repeat(64);
@@ -2579,6 +2708,8 @@ async fn older_archive_forward_migrates_on_newer_composition() {
         "independent_scope_schema_drift_refused_without_journal_change",
         "owner_coverage_matches_exact_database_journal_and_root",
         "storage_library_async_restore_and_verify_inside_existing_runtime",
+        "independent_verification_attestation_and_live_recheck",
+        "independent_verification_attestation_refuses_scope_policy_key_and_expiry_drift",
         "owner_coverage_refuses_missing_duplicate_foreign_and_failed",
     ] {
         evidence[key] = json!(true);

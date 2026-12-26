@@ -204,9 +204,15 @@ missing acknowledged zero marker, plus nineteen preceding targeted tests.
 The combined `verify-standard-scope-recovery` command checks the supplied
 owner/tenant roster against exact physical target, terminal journal and
 archive/root evidence, then re-observes the live journal and signed-reference
-schema. It refuses missing/duplicate/foreign/failed reports. Targeted CI
-evidence is pending. The reports are unsigned diagnostics, not complete
-authenticated coverage, current policy or serving admission.
+schema. It refuses missing/duplicate/foreign/failed reports. [Run 52002944410](https://github.com/RusTokRs/RusTok/actions/runs/52002944410)
+on `0830b083` passed twenty targeted tests, real owner PostgreSQL observations,
+physical coverage refusals, stock CLI checks, async library restore and
+verification. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52002944410/artifacts/17933761706).
+The combined command now requires an independent current signed attestation
+binding the exact coverage bundle, execution/completion/schema evidence
+and separately configured verification key and policy revision. Targeted
+CI evidence is pending; issuer, revocation, full owner/tenant coverage,
+effects and serving admission remain open.
 
 ## Main Documents
 

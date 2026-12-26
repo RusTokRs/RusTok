@@ -739,8 +739,9 @@ entry points are async and use the caller's Tokio runtime. Archive reads,
 staging and physical directory inspection run on the blocking executor;
 only the standalone CLI constructs a runtime. Callers in the future Backup
 control plane await these typed operations rather than starting a nested
-executor. The disposable forward-restore fixture exercises both directly
-within its existing async runtime as well as the existing standalone CLI.
+executor. [Run 52002944410](https://github.com/RusTokRs/RusTok/actions/runs/52002944410) on `0830b083`
+passed all twenty targeted invocations, direct async restore/verification
+in the physical fixture and standalone CLI checks. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52002944410/artifacts/17933761706).
 
 
 Do not route traffic to this directory until the database, module
@@ -784,8 +785,10 @@ cross-owner SQL or inference from a module slug.
 The [combined recovery coverage verifier](../rustok-migrations/README.md#review-an-exact-restored-owner-coverage-bundle)
 compares the exact terminal DB/journal, verified archive and host-local
 Storage placement from nominated owner/tenant observations and rechecks
-the live journal and schema. It never turns unsigned diagnostic evidence
-or an operator-supplied roster into serving authority.
+the live journal and schema. It now requires purpose-specific independent
+signed verification evidence, with a distinct configured key and current
+policy revision; neither an unsigned roster nor the signature alone grants
+serving authority.
 
 ## Format 3
 

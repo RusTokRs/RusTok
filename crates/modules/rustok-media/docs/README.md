@@ -189,6 +189,7 @@ Local Storage root under the canonical transaction writer fence. SQLite
 fixtures do not emit recovery evidence. This unsigned observation must be
 joined to independently admitted recovery context; it grants no serving
 authority.
+[Run 52002944410](https://github.com/RusTokRs/RusTok/actions/runs/52002944410) verified the bound owner observation on actual PostgreSQL 16.
 
 ## Unconfirmed object-write recovery
 

@@ -234,6 +234,28 @@ document, never a serving receipt. Independent issuer integration, durable authe
 operation receipts, actual data-contract evidence, endpoint fences and
 serving/cutover admission remain open.
 
+
+### Independently attested verification packet
+
+The separate recovery verification authority signs
+`rustok.backup.standard_scope_verification.v1` over the exact execution
+permit, completion receipt, reviewed request, target release receipt,
+reference schema evidence and full owner coverage report digest, plus its
+independently reviewed roster and authenticated endpoint/mount evidence
+references, operation/reviewer, current policy revision, signer identity
+and validity of at most one hour. Provision a distinct verification key
+and current policy revision outside restore data; the DDL execution signer
+cannot substitute for the verification signer. The operator command verifies
+the exact packet before connecting, re-observes the isolated live journal
+and schema under the migration fence, and rechecks signature and validity
+before reporting a reviewed result. An attested coverage packet cannot
+prove that the signer actually checked the authoritative roster, placement
+or all owner data, and no signature is a current issuer revocation or
+external-effect reconciliation check. The result is read-only evidence,
+not authenticated operation storage, worker admission, serving or cutover
+authority. Production policy/issuer and independent durable operation
+control remain explicit open gates.
+
 ## Alternatives considered
 
 Deleting excluded journal rows fabricates history. Applying arbitrarily
