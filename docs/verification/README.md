@@ -283,10 +283,20 @@ uses the same reusable fixture lifecycle with explicit Core client/case
 pairs. It first verifies both exact CLI plans, then runs separate job-local
 PostgreSQL/host fixtures: embedded Leptos Admin authentication, or external
 Next Admin two-tab session recovery with the embedded surfaces omitted.
-Each invocation runs one named real-browser case. The broad Rust-host suite
+Each invocation runs one named real-browser case. The external Next job in
+[run 51851591118](https://github.com/RusTokRs/RusTok/actions/runs/51851591118)
+passed the exact two-tab response-loss and confirmed logout case
+(1 passed, 0 failed, 0 skipped) on `16cb7af`; the separate embedded Leptos
+job in the same run also passed its exact authentication case (1 passed,
+0 failed, 0 skipped). [Run 51857757101](https://github.com/RusTokRs/RusTok/actions/runs/51857757101)
+repeated both exact browser cases on `e4b60fc`, one passing case and zero
+failures/skips for each client. The broad Rust-host suite
 remains a separate scheduled/manual workflow; no installed production release
-is implied. Required repository ruleset and migration-approval evaluators
-are unchanged.
+is implied. [Next Admin Logout Cookie](../../.github/workflows/next-admin-logout-cookie.yml)
+checks the exact host cookie-expiration staging boundary using locked Next
+classes, then reuses only the Core external Next Admin recovery case. It
+does not run the Leptos or broader browser matrix. Required repository
+ruleset and migration-approval evaluators are unchanged.
 
 [Xtask Isolated Build Cost](../../.github/workflows/xtask-isolated-build-cost.yml)
 is an independent targeted workflow (own file changes or manual dispatch).
@@ -299,8 +309,52 @@ aggregate process-tree memory, compiler internals or evidence of a full
 platform speedup. See the
 [owner plan](../../xtask/docs/implementation-plan.md#isolated-module-checks)
 for exact prerequisites and pending comparative profiles.
+[Xtask Blog Check Evidence](../../.github/workflows/xtask-blog-check-evidence.yml)
+observes the three planned Blog backend/Admin/Storefront package checks
+separately, with a fresh target, locked graph and shared normalized Cargo
+artifact reader. The workflow refuses platform hosts and sibling UI
+packages, and never executes the default plan's library tests. The Storefront
+job separately executes only three named routing unit cases with no default
+features. [Run 51851355908](https://github.com/RusTokRs/RusTok/actions/runs/51851355908)
+passed all three independent package checks and the three exact Storefront
+routing cases on `06e2535`. The default-feature host-target checks themselves
+are not linked binaries, WASM or mounted client evidence. The separate
+[mounted native Content storefront fixture](https://github.com/RusTokRs/RusTok/actions/runs/51851355758)
+passed with demo off/on at that revision.
+
+[Digital Case Query Budget](../../.github/workflows/digital-case-query-budget.yml)
+runs one exact read-budget regression per backend (SQLite and disposable
+PostgreSQL) in each of Digital Keys and Accounting. It compares a one-row inventory with a full 100-row page and
+the corresponding two or 200 distinct journal references. Real SeaORM
+callbacks record only bounded query counts, errors and timings.
+[Run 51858474911](https://github.com/RusTokRs/RusTok/actions/runs/51858474911)
+passed both exact SQLite cases on `74b6ae5`: one successful query on every first
+and repeat read, for one and 100 rows or two and 200 journal links. This is
+owner-service evidence. PostgreSQL verification uses a fresh fixed CI-only
+loopback database with explicit fixture opt-in.
+[Run 51860562494](https://github.com/RusTokRs/RusTok/actions/runs/51860562494)
+passed the four exact SQLite/PostgreSQL cases on `acd9613`: all sixteen
+observations reported one query and zero failures. The added concurrent
+callback checks keep distinct one- and two-query observations and verify
+three unobserved reads for another tenant do not enter either callback.
+[Run 51862056496](https://github.com/RusTokRs/RusTok/actions/runs/51862056496)
+passed all four exact backend/owner cases and all four attribution controls
+on `04ac980`. Neither claims mounted or installed PostgreSQL performance
+or global telemetry-disabled acceptance.
+
 Dependency-specific checks on manifest/lockfile changes, release workflows,
 and required repository approval evaluators retain their own triggers.
+
+Preview an explicit Platform handoff with
+`cargo xtask module test <slug> --profile platform --composition <core|content|digital-case> --dry-run`.
+It reads the reviewed manifest and reports its byte digest and full owner
+set, refusing omitted owners and any local platform execution. The preview
+runs no commands; compare its digest to the separate selected CI run at the
+reviewed revision. The independent plan CI
+([run 51857757028](https://github.com/RusTokRs/RusTok/actions/runs/51857757028))
+passed all three previews against the canonical installer plan, including
+the exact required-owner drift and refusal controls on `e4b60fc`. It did
+not run a full test suite or a selected platform release build.
 
 For iterative backend changes, dispatch [Selected Composition CI](../../.github/workflows/selected-composition-ci.yml)
 with `core`, `content`, or `digital-case` (Content is the default).

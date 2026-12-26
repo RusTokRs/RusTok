@@ -3124,6 +3124,33 @@ were intentionally not run.
   scoped to Modules and its operator surfaces; the full workspace and stock
   managed deployment were not run.
 
+  Physical stock activation follow-up (2026-12-25 UTC, runtime source
+  `81ed39c98581f55a7a48223fae49efc4b59b1676`): locally linked, unoptimized
+  Content server and Content CLI passed the canonical independent composition
+  probes against `modules.content.toml`, with all 30 exact modules and
+  composition hash `7db62a5eb25c03432c32c2770c576fb6e6024f85b0539c198ddb2afb1c527b5d`.
+  Both opt-in PostgreSQL 17.12 stock scenarios of
+  `postgres_native_drain_requires_an_exact_maintenance_decision` passed on a
+  disposable UTF-8 cluster, with the real CLI, mTLS controller and live
+  successor. The first exposed a stale fixture comparison: renewal returns
+  the later database-clock settlement sample, while activation inspection
+  returns the durable issue time. The corrected test compares the exact
+  persisted lease, executor and observation digest, requires bounded live
+  windows and permits only the monotonic issue-sample difference. No runtime
+  code or activation fence changed. The successful CLI test verifies stale
+  generation denial, exact activation replay, converged rollout and active
+  release, transactional events and preserved existing data. The second
+  run used the actual agent subprocess supervisor and passed stock
+  `update-launch`, `update-workers`, `update-traffic`, `update-ingress`,
+  `update-serving` and `update-activate`, including denied pre-approval
+  ingress and an observed new serving generation on the same PID/port.
+  The nested `stock_paused_successor_subprocess` passed independently within
+  that run. These are real locally mounted process/transport/owner proofs,
+  not signed release-build, production placement or network evidence. They
+  use fixture predecessor-stop, schema and Recovery evidence. Real predecessor
+  exit, two-artifact version migration, actual backup/restore and Recovery
+  cutover, production registry credentials and release signing remain open.
+
   Tenant lifecycle and removal now share the exact lock graph reverse
   dependency check. Deactivation checks the prospective active selection
   transactionally, and uninstall retains the active rollback-predecessor

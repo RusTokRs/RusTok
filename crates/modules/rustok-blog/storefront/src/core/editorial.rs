@@ -1,5 +1,6 @@
 //! Presentation options and links for the owner-selected public Blog feed.
 
+use super::{archive_href, category_href};
 use crate::model::BlogPostListItem;
 use rustok_ui_i18n::{UiDateStyle, UiDateTimeFormatter};
 
@@ -71,39 +72,9 @@ pub fn search_category_scope(value: Option<&str>) -> Result<Option<String>, &'st
     Ok(Some(category))
 }
 
-pub fn archive_href(index: &str) -> String {
-    format!("{index}?view=archive")
-}
-
-pub fn category_href(index: &str, id: &str) -> String {
-    format!(
-        "{index}?view=archive&category={}",
-        super::percent_encode(id)
-    )
-}
-
-pub fn tag_href(index: &str, slug: &str) -> String {
-    format!("{index}?view=archive&tag={}", super::percent_encode(slug))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn tag_filter_preserves_the_localized_archive_and_encodes_the_slug() {
-        assert_eq!(
-            tag_href("/ru/stati", "rust-2026"),
-            "/ru/stati?view=archive&tag=rust-2026",
-        );
-        assert_eq!(tag_href("/blog", "a&b"), "/blog?view=archive&tag=a%26b");
-    }
-
-    #[test]
-    fn archive_link_bypasses_the_editorial_home_on_a_localized_route() {
-        assert_eq!(archive_href("/ru/stati"), "/ru/stati?view=archive");
-        assert_eq!(archive_href("/articles"), "/articles?view=archive");
-    }
 
     #[test]
     fn publication_date_uses_the_locale_and_the_utc_day() {
@@ -129,14 +100,6 @@ mod tests {
         for value in ["", "not-a-category", "000000000000400080000000000000ab"] {
             assert!(search_category_scope(Some(value)).is_err());
         }
-    }
-
-    #[test]
-    fn category_link_preserves_the_localized_archive() {
-        assert_eq!(
-            category_href("/ru/stati", "00000000-0000-4000-8000-000000000003"),
-            "/ru/stati?view=archive&category=00000000-0000-4000-8000-000000000003",
-        );
     }
 
     #[test]

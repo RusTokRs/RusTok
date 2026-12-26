@@ -367,8 +367,35 @@ at `http://127.0.0.1:5150`. Its
 uses the exact required-owner Core manifest, no embedded Admin or Storefront,
 and selected migrations. It requires exactly one passing, unskipped case;
 raw auth runner output is not uploaded. The auth runner mounts the development
-Next host, not a release-built artifact. Runtime evidence for the reviewed
-case is pending; the rest of the suite remains authored but unverified here.
+Next host, not a release-built artifact.
+[Run 51843452665](https://github.com/RusTokRs/RusTok/actions/runs/51843452665)
+on `77ac965fbf536cf285c274aa5ae4dc6e58fadf0d` reached the logout
+confirmation assertion after both recovered reads, the unchanged identity and
+cookie-name checks. Logout did not return HTTP 200; the case therefore failed.
+The locked Next 16.4.6 `ResponseCookies` parser drops falsy fields, including
+the empty value and zero Max-Age of an Auth.js deletion. The host now
+validates the raw Auth.js expiration directives instead of that lossy
+projection, rejects incomplete or ambiguous chunks, and forwards the original
+directives only after owner confirmation. The
+[focused logout workflow](../../../.github/workflows/next-admin-logout-cookie.yml)
+checks the staging boundary against the locked Next classes and repeats the
+single real browser case. [Run 51847889524](https://github.com/RusTokRs/RusTok/actions/runs/51847889524)
+on `720cc903f4584cc383515c38ded80a48f8b9bf3c` passed both targeted cookie
+staging tests and the scoped lint. Its real Next rerun then passed the
+logout HTTP 200 assertion but failed the following response JSON read/check
+after the sign-out interaction. The fixture now clones and observes the
+actual browser fetch response before the UI can navigate, returning the
+original unmodified response to the UI. It retains only the bounded status
+and receipt classification plus the Set-Cookie names/count, never cookie
+values or raw bodies. It still requires explicit `status: ok`, the expected
+expirations, confirmed sign-in navigation and signed-out state in both
+tabs; no synthetic logout or bypass is introduced.
+[Run 51851591118](https://github.com/RusTokRs/RusTok/actions/runs/51851591118)
+on `16cb7af0a81117c7cce99169553d3c0d9b49d9eb` completed the exact
+external Next Admin Core case (job 160306643522): 1 passed, 0 failed,
+0 skipped. The checked real response, cookie expirations and both-tab
+sign-out were confirmed; the disposable resources were cleaned up.
+The rest of the suite remains authored but unverified here.
 These scenarios use one owner instance and do not cover cross-replica timing,
 a refresh response arriving after logout, or failure during local cookie cleanup.
 
@@ -542,7 +569,12 @@ The host requires HTTP 200 and the owner's `status: ok` receipt before
 staging cookie expirations. An HTTP 202 does not confirm revocation.
 After owner confirmation, the host stages the Auth.js session expirations
 through its CSRF-validated handler and stages Rustok cookie expirations without
-writing either set to the ambient cookie store. It emits both sets only on the
+writing either set to the ambient cookie store. Validate the raw, separate
+Auth.js `Set-Cookie` deletion directives: an empty value, a single explicit
+`Max-Age=0`, and existing cookie names, including all observed chunks of
+the deleted session family. Do not round-trip the deletion through the
+locked Next `ResponseCookies` parser because it removes the falsy fields.
+Forward the exact owner directives, not new or unrelated cookies. It emits both sets only on the
 confirmed response. If either set cannot be prepared, the failure response
 emits neither set and the same admitted session can retry. The browser requires HTTP 200
 with `status: ok`, rejects redirects, and navigates to sign-in only on

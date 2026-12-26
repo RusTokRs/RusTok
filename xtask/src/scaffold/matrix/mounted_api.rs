@@ -8,6 +8,9 @@ const CONTRACT: &str = "tests::native::generated_mounted_http_contract";
 const REPLAY: &str =
     "tests::native::native_admin_reauthorizes_the_same_write_before_receipt_replay";
 const JOURNAL: &str = "transport::journal::tests::retained_journal_refuses_replacement_and_clears_only_matching_terminal_evidence";
+const FORM_COMMAND: &str =
+    "transport::form::tests::exact_record_form_command_and_scope_survive_replay";
+const FORM_RENDER: &str = "ui::leptos::standalone::tests::rendered_forms_carry_current_values_and_revision_without_hydration";
 const POSTGRES_CONTRACT: &str = "tests::native::postgres_generated_mounted_http_contract";
 const POSTGRES_REPLAY: &str =
     "tests::native::postgres_native_admin_reauthorizes_the_same_write_before_receipt_replay";
@@ -104,6 +107,7 @@ pub(super) fn preview(offline: bool, postgres: bool) -> serde_json::Value {
         "feature_graphs": [cargo("tree", feature_args(NATIVE)), cargo("tree", feature_args(FBA))],
         "positive": [cargo("test", test_args(NATIVE, CONTRACT)), cargo("test", test_args(FBA, CONTRACT)), cargo("test", test_args(FBA, REPLAY))],
         "journal_unit": cargo("test", test_args(FBA, JOURNAL)),
+        "form_units": [cargo("test", test_args(NATIVE, FORM_COMMAND)), cargo("test", test_args(NATIVE, FORM_RENDER)), cargo("test", test_args(FBA, FORM_COMMAND)), cargo("test", test_args(FBA, FORM_RENDER))],
         "postgres_positive": if postgres { vec![cargo("test", postgres_args(NATIVE, POSTGRES_CONTRACT)), cargo("test", postgres_args(FBA, POSTGRES_CONTRACT)), cargo("test", postgres_args(FBA, POSTGRES_REPLAY))] } else { Vec::new() },
         "negative": { "mutation": "disposable native HTTP response mapping replaces title", "command": cargo("test", test_args(NATIVE, CONTRACT)), "expected_failure": "generated mounted create response title" }
     })
@@ -157,6 +161,8 @@ impl Matrix {
                 "Mounted API must not select non-durable event fallback"
             );
             self.mounted_case(package, CONTRACT, false)?;
+            self.mounted_case(package, FORM_COMMAND, false)?;
+            self.mounted_case(package, FORM_RENDER, false)?;
             if postgres {
                 self.mounted_case(package, POSTGRES_CONTRACT, true)?;
             }
@@ -264,6 +270,7 @@ mod tests {
                 "--exact"
             ])
         );
+        assert_eq!(plan["form_units"].as_array().unwrap().len(), 4);
         assert_eq!(plan["external_services"], serde_json::json!([]));
         assert_eq!(plan["postgres_positive"], serde_json::json!([]));
     }
@@ -290,6 +297,7 @@ mod tests {
             );
         }
         assert_eq!(plan["positive"][0], plan["negative"]["command"]);
+        assert_eq!(plan["form_units"].as_array().unwrap().len(), 4);
         assert_eq!(plan["external_services"].as_array().unwrap().len(), 1);
         assert!(
             plan["external_services"][0]

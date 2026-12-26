@@ -259,8 +259,39 @@ response, checks both real authenticated reads and the unchanged lineage,
 then confirms logout. Its test worker receives disposable credentials; the
 Next child is not given the password aliases. It uploads bounded pass counts
 rather than raw auth reports. Plan/refusal and actual Chromium verification
-are separate; mounted Next runtime evidence remains pending. This is one
-live development-server fixture, not a release-built Next artifact, generalized
+are separate. [Run 51843452665](https://github.com/RusTokRs/RusTok/actions/runs/51843452665)
+passed all three planner tests and CLI refusals on
+`77ac965fbf536cf285c274aa5ae4dc6e58fadf0d`; the real Next case reached
+logout after both recovered reads but did not confirm the exit. The
+[Next Admin owner notes](../../apps/next-admin/docs/README.md#two-tab-session-regression)
+and [focused logout workflow](../../.github/workflows/next-admin-logout-cookie.yml)
+track the raw cookie staging correction and exact rerun. [Run 51847889524](https://github.com/RusTokRs/RusTok/actions/runs/51847889524)
+passed two targeted cookie staging cases against locked Next classes and
+scoped lint on `720cc903f4584cc383515c38ded80a48f8b9bf3c`; the actual
+Next rerun reached HTTP 200 on logout, then failed the receipt JSON
+read/assertion. The existing browser fixture now observes the exact real
+fetch response before UI navigation can release the Playwright response
+body and preserves the same status, receipt, expiration and both-tab
+sign-out assertions. [Run 51851591118](https://github.com/RusTokRs/RusTok/actions/runs/51851591118)
+on `16cb7af0a81117c7cce99169553d3c0d9b49d9eb` passed the three
+exact planner/refusal tests and scoped formatting. The separate external
+Next job (160306643522) applied the exact Core migrations, built and
+started the selected monolith, and completed the reviewed Chromium case:
+1 passed, 0 failed, 0 skipped. The job uploaded bounded outcome evidence
+and cleaned up the disposable credentials, database and role. This closes
+the selected mounted two-tab recovery case, not the broader Auth suite.
+The independent Leptos job in
+[run 51843452665](https://github.com/RusTokRs/RusTok/actions/runs/51843452665)
+completed one passing Chromium case with zero failures/skips on
+`77ac965fbf536cf285c274aa5ae4dc6e58fadf0d`. The repeat embedded Leptos job
+(160306643477) in [run 51851591118](https://github.com/RusTokRs/RusTok/actions/runs/51851591118)
+also completed one passing Chromium case with zero failures/skips on
+`16cb7af0a81117c7cce99169553d3c0d9b49d9eb`; both reviewed clients passed
+independently at that revision. [Run 51857757101](https://github.com/RusTokRs/RusTok/actions/runs/51857757101)
+on `e4b60fcca2fde763fd20ba3f20f1ccb2592edbd1` passed the planner and
+both independent browser jobs again (one passing case, zero failures/skips
+per client) after the Platform command handoff change. The external Next
+case is one live development-server fixture, not a release-built Next artifact, generalized
 browser matrix, cross-replica Auth, or proof of omitted frontend packages.
 [Module Plan 51834828152](https://github.com/RusTokRs/RusTok/actions/runs/51834828152),
 [Inventory 51834828097](https://github.com/RusTokRs/RusTok/actions/runs/51834828097),
@@ -294,7 +325,96 @@ passed their complete scoped checks on the same revision.
   sample as a platform-wide speedup. Its independent parser/refusal tests
   and actual measurement run through the focused workflow. The numeric
   baseline, actual linked artifacts and wider comparative profiles remain
-  open until measured.
+  separate evidence.
+
+  [Run 51846012318](https://github.com/RusTokRs/RusTok/actions/runs/51846012318)
+  on `0f2924d5e44464b27c2e2c1d41402f324a0fb8b5` passed all three parser
+  controls and all three exact owner executions (one passed, zero failed,
+  39 filtered out each). The normalized archive records 4 logical CPUs,
+  two Cargo jobs, Rust 1.100.1, one fresh target and the restored source.
+  The planner graph resolved 404 package instances and 412 feature variants;
+  actual compiler-artifact observations covered 402 package IDs and 411
+  package/feature variants on each phase.
+
+  | Phase | Elapsed seconds | GNU time max RSS KiB | Artifact records | Nonfresh records / packages |
+  | --- | ---: | ---: | ---: | ---: |
+  | Cold target | 381.110 | 3,311,736 | 477 | 477 / 402 |
+  | Unchanged repeat | 0.624 | 218,336 | 477 | 0 / 0 |
+  | Incremental-enabled owner comment edit | 1.597 | 678,380 | 477 | 1 / 1 |
+
+  The owner test artifact was fresh on the unchanged repeat and nonfresh
+  after the edit; the exact test still ran and passed each time. No host or
+  Distribution artifact was observed. These are measured scoped values,
+  not full-platform performance ratios, linked-artifact proof or aggregate
+  process-tree peak memory.
+
+  [Xtask Blog Check Evidence](../../.github/workflows/xtask-blog-check-evidence.yml)
+  extends the same normalized Cargo artifact observation to the three
+  existing plan-only Blog check commands. Each isolated Linux job uses
+  the live owner's exact required scope, the existing resolved graph and
+  an independent fresh Cargo target. The current static plan declares
+  `cargo check -p <package>`; execution adds only `--locked` (matching
+  the graph) and `--message-format=json` instrumentation. It never executes
+  the plan's broad library test or other commands. Backend, Leptos Admin
+  and Leptos Storefront checks must observe their own nonfresh package,
+  reject the platform hosts/Distribution and exclude the other UI
+  package(s) as applicable. The shared artifact reader keeps build records,
+  cache freshness and declared graph separate. The two UI checks use the
+  existing declared default feature sets on the host target; this is not
+  CSR/SSR/hydrate or WASM acceptance, a linked release artifact, mounted
+  client evidence, or a comparison of timings across identical machines.
+  [Run 51849644793](https://github.com/RusTokRs/RusTok/actions/runs/51849644793)
+  on `967a875e6f8a32bdd05bc70fcfa3881b302035f5` passed the backend and
+  Admin checks and all independent parser/refusal cases, without tests or
+  forbidden host/sibling UI packages. Their observed compiler-artifact
+  records were all nonfresh: backend 509 records, 414 package IDs and 423
+  feature variants (graph 416/424; root `default,migrations,server`);
+  Admin 465 records, 353 IDs and 364 variants (graph 353/364; root
+  `default`). The separate Storefront check failed with E0433 because its
+  normal selected-post card called an SSR-gated editorial archive link.
+  The pure archive/category/tag link builders and their tests now live in the
+  feature-neutral storefront routing core; owner feed and editorial
+  presentation remain SSR-only.
+  [Run 51851355908](https://github.com/RusTokRs/RusTok/actions/runs/51851355908)
+  on `06e2535b933a16489686ec20a8250036f2d02d42` passed all three
+  independent package checks and parser/refusal controls. Observed
+  compiler-artifact records were all nonfresh: backend 509 records
+  (414 package IDs/423 feature variants, 280.572 s), Admin 465
+  (353/364, 247.540 s), and Storefront 355 (275/283, root `default`,
+  179.953 s). Each of the three exact localized routing cases passed
+  with no default features (one passed, zero failed per invocation).
+  [Run 51851355758](https://github.com/RusTokRs/RusTok/actions/runs/51851355758)
+  passed the separate mounted native Content storefront SQLite fixture
+  with demo off/on at the same revision. This is scoped observed evidence,
+  not a full suite, linked release, WASM or broader client acceptance.
+
+### Explicit Platform handoff
+
+The Platform profile accepts only
+`cargo xtask module test <slug> --profile platform --composition <core|content|digital-case> --dry-run`.
+It selects exactly one existing reviewed manifest (not a closure inferred
+from the owner), checks the canonical package deployment requirements and
+refuses an absent owner. The preview carries the manifest-byte SHA-256,
+complete selected owners and declared target/profile. It releases no local
+commands, does not resolve or compile Cargo roots, and never dispatches CI.
+All narrower profile options and non-dry-run execution are refused before
+planning. A separate maintainer or CI invocation of
+[Selected Composition CI](../../.github/workflows/selected-composition-ci.yml)
+at the reviewed revision must use the same named input and manifest digest.
+Its existing canonical installer planner derives the selected server and CLI
+features. The Core manifest describes a Windows dev build; the CI check
+remains Linux feedback, not a Windows release. The module-plan workflow
+compares the three real CLI previews with the existing installer
+`--plan-only` output and checks explicit refusal controls; no full tests,
+host lifecycle or release admission are run by this step.
+[Run 51857757028](https://github.com/RusTokRs/RusTok/actions/runs/51857757028)
+on `e4b60fcca2fde763fd20ba3f20f1ccb2592edbd1` passed the eight exact
+planner/runner regressions (including required-owner drift), the three real
+Platform previews and canonical installer plan comparisons (Core 13,
+Content 30, Digital Case 18 owners), all Platform refusal controls,
+the existing exact Accounting cases and scoped formatting. The preview
+workflow executed no platform suite or selected release build. Installed
+Platform acceptance remains open.
 
 ### Generated API tests
 
@@ -624,6 +744,23 @@ and the existing mounted FBA receipt scenario exercise reconstructed
 commands, actor/tenant retarget rejection, reauthorization and one Outbox
 fact. Browser storage is not authorization or cross-tab durable evidence.
 Record executable acceptance separately.
+
+**Generated standalone record form replay increment.** The plain HTML
+record form now pins the verified projected actor and tenant UUIDs and
+submits the original expected revision, locale and explicit publish/withdraw
+intent. The host still admits same-origin navigation with a verified cookie
+session; the submitted scope is only a precondition, never authority.
+Reconstruct the command from the original form fields before dispatch instead
+of loading the current owner revision or toggling the current publication
+state. Native revision checks still belong to the owner; FBA permits exact
+receipt replay of the original UUID after a lost response, including
+publication replay after a later withdrawal. A form with an unsaved title
+cannot publish. The focused mounted profile adds native/FBA form render and
+command/admission checks, and the FBA owner scenario reconstructs the same
+form command against the actual owner and checks the final state and Outbox.
+This is not full standalone browser cookie verification or a durable form
+journal across newly rendered pages. Record settings form replay is a separate
+contract.
 
 **Selected remote FBA projection transport increment.** Generate an
 external selected Distribution profile with the actual gRPC owner

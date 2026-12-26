@@ -2,8 +2,7 @@ import {
   expect,
   test as baseTest,
   type BrowserContext,
-  type Page,
-  type Response
+  type Page
 } from '@playwright/test';
 import {
   ADMIN_GRAPHQL_DISPATCH_HEADER,
@@ -98,7 +97,86 @@ async function signIn(page: Page) {
   return email;
 }
 
-async function signOut(page: Page, email: string) {
+type LogoutReceiptObservation = {
+  httpStatus: number;
+  status: 'ok' | 'rejected' | 'invalid';
+  code: 'SESSION_REVOCATION_UNCONFIRMED' | 'other' | null;
+};
+
+type LogoutObservation = {
+  httpStatus: number;
+  body: Pick<LogoutReceiptObservation, 'status' | 'code'>;
+  setCookieCount: number;
+  expiredNames: string[];
+};
+
+let logoutObservationSerial = 0;
+
+// Read the real browser receipt before the UI can navigate away and release
+// its response body from the protocol. The clone and bounded observation do
+// not replace, modify or mock the response returned to the sign-out client.
+async function prepareLogoutReceiptObservation(page: Page) {
+  let observed: LogoutReceiptObservation | undefined;
+  const binding = '__rustokLogoutReceipt' + ++logoutObservationSerial;
+  await page.exposeFunction(binding, (receipt: LogoutReceiptObservation) => {
+    observed = receipt;
+  });
+  await page.evaluate((binding) => {
+    const originalFetch = window.fetch;
+    window.fetch = async (...args: Parameters<typeof fetch>) => {
+      const [input, init] = args;
+      const url = new URL(
+        input instanceof Request ? input.url : String(input),
+        window.location.href
+      );
+      const method = (
+        init?.method ?? (input instanceof Request ? input.method : 'GET')
+      ).toUpperCase();
+      const response = await originalFetch.apply(window, args);
+      if (
+        url.origin === window.location.origin &&
+        url.pathname === '/api/auth/signout' &&
+        method === 'POST'
+      ) {
+        window.fetch = originalFetch;
+        let payload: unknown;
+        try {
+          payload = await response.clone().json();
+        } catch {
+          payload = null;
+        }
+        const value: Record<string, unknown> =
+          payload && typeof payload === 'object'
+            ? (payload as Record<string, unknown>)
+            : {};
+        const receipt: LogoutReceiptObservation = {
+          httpStatus: response.status,
+          status:
+            value.status === 'ok' || value.status === 'rejected'
+              ? value.status
+              : 'invalid',
+          code:
+            value.code === 'SESSION_REVOCATION_UNCONFIRMED'
+              ? value.code
+              : value.code === undefined
+                ? null
+                : 'other'
+        };
+        const observe = (
+          window as unknown as Record<
+            string,
+            (receipt: LogoutReceiptObservation) => Promise<void>
+          >
+        )[binding];
+        await observe(receipt);
+      }
+      return response;
+    };
+  }, binding);
+  return () => observed;
+}
+
+async function signOut(page: Page, email: string): Promise<LogoutObservation> {
   await page
     .locator('header')
     .getByRole('button', { name: 'User', exact: true })
@@ -106,28 +184,46 @@ async function signOut(page: Page, email: string) {
   await expect(
     page.getByRole('menu').getByText(email, { exact: true })
   ).toBeVisible();
-  const [logout] = await Promise.all([
-    page.waitForResponse(
-      (response) =>
-        new URL(response.url()).pathname === '/api/auth/signout' &&
-        response.request().method() === 'POST'
-    ),
+  const readReceipt = await prepareLogoutReceiptObservation(page);
+  const [network] = await Promise.all([
+    page
+      .waitForResponse(
+        (response) =>
+          new URL(response.url()).pathname === '/api/auth/signout' &&
+          response.request().method() === 'POST'
+      )
+      .then(async (response) => {
+        // Capture headers while the request is still live; retain names/count
+        // only, never the raw cookie values.
+        const fields = await response.headerValues('set-cookie');
+        return {
+          httpStatus: response.status(),
+          setCookieCount: fields.length,
+          expiredNames: fields
+            .filter((cookie) => /;\s*max-age=0(?:;|$)/i.test(cookie))
+            .map((cookie) => cookie.slice(0, cookie.indexOf('=')))
+        };
+      }),
     page.getByRole('menuitem', { name: 'Sign out', exact: true }).click()
   ]);
-  return logout;
+  await expect.poll(() => readReceipt() !== undefined).toBe(true);
+  const receipt = readReceipt();
+  if (!receipt) throw new Error('Logout browser receipt was not observed');
+  expect(receipt.httpStatus).toBe(network.httpStatus);
+  return {
+    ...network,
+    body: { status: receipt.status, code: receipt.code }
+  };
 }
 
-async function expectCleanupResponse(response: Response) {
-  expect(response.status()).toBe(200);
-  expect(await response.json()).toMatchObject({ status: 'ok' });
-  const expiredNames = (await response.headerValues('set-cookie'))
-    .filter((cookie) => /;\s*max-age=0(?:;|$)/i.test(cookie))
-    .map((cookie) => cookie.slice(0, cookie.indexOf('=')));
-  expect(expiredNames).toContain(RUSTOK_ACCESS_COOKIE_NAME);
-  expect(expiredNames).toContain(RUSTOK_SESSION_COOKIE_NAME);
-  expect(expiredNames.some((name) => AUTH_JS_SESSION_COOKIE.test(name))).toBe(
-    true
-  );
+function expectCleanupResponse(response: LogoutObservation) {
+  expect(response.httpStatus).toBe(200);
+  expect(response.body).toMatchObject({ status: 'ok' });
+  expect(response.expiredNames).toContain(RUSTOK_ACCESS_COOKIE_NAME);
+  expect(response.expiredNames).toContain(RUSTOK_SESSION_COOKIE_NAME);
+  expect(
+    response.expiredNames.some((name) => AUTH_JS_SESSION_COOKIE.test(name))
+  ).toBe(true);
 }
 
 async function expectSignedOut(page: Page, context: BrowserContext) {
@@ -210,7 +306,7 @@ test('two tabs recover one session after a lost refresh response, then sign out'
 
   await page.goto('/dashboard?locale=en');
   const logout = await signOut(page, email);
-  await expectCleanupResponse(logout);
+  expectCleanupResponse(logout);
   expect(faultProxy.snapshot().logoutStatuses).toEqual([200]);
   await expectSignedOut(page, context);
 
@@ -233,9 +329,9 @@ test('an explicit logout retry recovers a lost owner confirmation', async ({
 
   faultProxy.arm('logout');
   const uncertain = await signOut(page, email);
-  expect(uncertain.status()).toBe(503);
-  expect(await uncertain.headerValues('set-cookie')).toEqual([]);
-  expect(await uncertain.json()).toMatchObject({
+  expect(uncertain.httpStatus).toBe(503);
+  expect(uncertain.setCookieCount).toBe(0);
+  expect(uncertain.body).toMatchObject({
     status: 'rejected',
     code: 'SESSION_REVOCATION_UNCONFIRMED'
   });
@@ -259,7 +355,7 @@ test('an explicit logout retry recovers a lost owner confirmation', async ({
   expect(await currentIdentity(page)).toEqual(identity);
 
   const confirmed = await signOut(page, email);
-  await expectCleanupResponse(confirmed);
+  expectCleanupResponse(confirmed);
   expect(faultProxy.snapshot()).toMatchObject({
     logoutStatuses: [200, 200],
     dropped: 1
@@ -345,7 +441,7 @@ for (const lostCredential of ['Auth.js identity', 'Rustok cookies'] as const) {
     expect(isCanonicalSessionId(next?.lineage)).toBe(true);
     expect(next?.lineage).not.toBe(first.lineage);
 
-    await expectCleanupResponse(await signOut(page, email));
+    expectCleanupResponse(await signOut(page, email));
     await expectSignedOut(page, context);
   });
 }
@@ -695,7 +791,7 @@ test('an email verification receipt preserves sign-in and keeps the token out of
   ).toBe(true);
 
   await page.goto('/dashboard?locale=en');
-  await expectCleanupResponse(await signOut(page, email));
+  expectCleanupResponse(await signOut(page, email));
   await expectSignedOut(page, context);
 });
 
@@ -729,6 +825,6 @@ test('two rapid submissions of the sign-in form create one credential attempt', 
   expect(faultProxy.snapshot().logoutStatuses).toEqual([]);
   expect(callbacks).toBe(1);
 
-  await expectCleanupResponse(await signOut(page, email.trim().toLowerCase()));
+  expectCleanupResponse(await signOut(page, email.trim().toLowerCase()));
   await expectSignedOut(page, context);
 });

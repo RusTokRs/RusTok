@@ -1,7 +1,7 @@
 use super::*;
 use crate::manifest_validation::module_validate_command;
 
-const MODULE_TEST_USAGE: &str = "cargo xtask module test <slug> [--test <target> | --profile <unit|integration|database|browser> --case <exact-case> [--client <leptos-admin|next-admin>]] [--dry-run [--resolve-cargo-graph]]";
+const MODULE_TEST_USAGE: &str = "cargo xtask module test <slug> [--test <target> | --profile <unit|integration|database|browser> --case <exact-case> [--client <leptos-admin|next-admin>]] [--dry-run [--resolve-cargo-graph]] | cargo xtask module test <slug> --profile platform --composition <core|content|digital-case> --dry-run";
 
 pub(crate) fn module_command(args: &[String]) -> Result<()> {
     if args.is_empty() {
@@ -124,6 +124,7 @@ enum ModuleTestProfile {
     Exact(ExactModuleTestProfile),
     Database,
     Browser,
+    Platform,
 }
 
 pub(crate) fn module_test_command(args: &[String]) -> Result<()> {
@@ -140,6 +141,7 @@ pub(crate) fn module_test_command(args: &[String]) -> Result<()> {
     let mut profile = None;
     let mut exact_case = None;
     let mut client = None;
+    let mut composition = None;
     let mut options = options.iter().map(String::as_str);
     while let Some(option) = options.next() {
         match option {
@@ -153,9 +155,10 @@ pub(crate) fn module_test_command(args: &[String]) -> Result<()> {
                     }
                     Some("database") => ModuleTestProfile::Database,
                     Some("browser") => ModuleTestProfile::Browser,
+                    Some("platform") => ModuleTestProfile::Platform,
                     _ => {
                         anyhow::bail!(
-                            "Only unit, integration, database and browser profiles are available"
+                            "Only unit, integration, database, browser and platform profiles are available"
                         )
                     }
                 });
@@ -174,6 +177,13 @@ pub(crate) fn module_test_command(args: &[String]) -> Result<()> {
                         .context("--client requires a browser client")?,
                 );
             }
+            "--composition" if composition.is_none() => {
+                composition = Some(
+                    options
+                        .next()
+                        .context("--composition requires a reviewed composition")?,
+                );
+            }
             "--test" if integration_test.is_none() => {
                 integration_test = Some(
                     options
@@ -185,6 +195,31 @@ pub(crate) fn module_test_command(args: &[String]) -> Result<()> {
             _ => anyhow::bail!("Usage: {MODULE_TEST_USAGE}"),
         }
     }
+    if matches!(profile, Some(ModuleTestProfile::Platform)) {
+        anyhow::ensure!(
+            dry_run
+                && !resolve_cargo_graph
+                && exact_case.is_none()
+                && client.is_none()
+                && integration_test.is_none(),
+            "Platform requires --dry-run and separate CI or maintainer execution; it cannot run local tests or accept narrower profile options"
+        );
+        let composition = composition.context("Platform requires exactly one --composition")?;
+        let manifest_path = manifest_path();
+        let project = load_manifest_from(&manifest_path)?;
+        let plan = crate::module_platform_profile::build_platform_plan(
+            &manifest_path,
+            &project,
+            slug,
+            composition,
+        )?;
+        println!("{}", serde_json::to_string_pretty(&plan)?);
+        return Ok(());
+    }
+    anyhow::ensure!(
+        composition.is_none(),
+        "--composition is only available for the Platform profile"
+    );
     anyhow::ensure!(
         !resolve_cargo_graph || dry_run,
         "--resolve-cargo-graph requires --dry-run"
@@ -243,8 +278,8 @@ pub(crate) fn module_test_command(args: &[String]) -> Result<()> {
                 &workspace_manifest,
                 case,
             )?,
-            ModuleTestProfile::Browser => {
-                anyhow::bail!("Browser profile requires its explicit host fixture")
+            ModuleTestProfile::Browser | ModuleTestProfile::Platform => {
+                anyhow::bail!("Host profiles require their explicit reviewed composition")
             }
         }
     } else {

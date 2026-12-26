@@ -1670,3 +1670,212 @@ async fn check_chargeback_recoveries(
     assert_eq!(row.try_get_by::<i64, _>("recovered_minor").unwrap(), 40);
     assert_eq!(row.try_get_by::<i64, _>("records").unwrap(), 2);
 }
+
+#[tokio::test]
+async fn inventory_query_budget_is_constant_for_one_and_full_page() {
+    let mut options = ConnectOptions::new("sqlite::memory:");
+    options.max_connections(1).sqlx_logging(false);
+    let db = Database::connect(options).await.unwrap();
+    db.execute_unprepared("PRAGMA foreign_keys = ON")
+        .await
+        .unwrap();
+    verify_inventory_query_budget(db).await;
+}
+
+#[tokio::test]
+#[ignore = "requires the disposable Digital Case query-budget PostgreSQL service"]
+async fn postgres_inventory_query_budget_is_constant_for_one_and_full_page() {
+    // This is a dedicated, fresh CI-owned database; never use an ambient URL.
+    assert!(
+        std::env::var("RUSTOK_DIGITAL_CASE_QUERY_BUDGET_POSTGRES")
+            .ok()
+            .as_deref()
+            == Some("1"),
+        "explicit disposable query-budget PostgreSQL opt-in required"
+    );
+    let mut options = ConnectOptions::new(
+        "postgres://query_budget_fixture:query_budget_fixture_password@127.0.0.1:5432/rustok_query_budget",
+    );
+    options.max_connections(3).sqlx_logging(false);
+    let db = Database::connect(options).await.unwrap();
+    let pristine = db
+        .query_one_raw(sea_orm::Statement::from_string(
+            sea_orm::DbBackend::Postgres,
+            "SELECT current_database() = 'rustok_query_budget'
+               AND current_user = 'query_budget_fixture'
+               AND current_schema() = 'public'
+               AND NOT EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema = 'public')
+               AS pristine",
+        ))
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(
+        pristine.try_get_by::<bool, _>("pristine").unwrap(),
+        "query-budget PostgreSQL fixture must be fresh and isolated"
+    );
+    verify_inventory_query_budget(db).await;
+}
+
+async fn verify_inventory_query_budget(db: DatabaseConnection) {
+    use std::{
+        collections::BTreeSet,
+        sync::{Arc, Mutex},
+        time::{Duration, Instant},
+    };
+
+    const PAGE: usize = 100;
+    let backend = match db.get_database_backend() {
+        sea_orm::DbBackend::Sqlite => "sqlite",
+        sea_orm::DbBackend::Postgres => "postgres",
+        _ => panic!("unsupported query-budget fixture backend"),
+    };
+    let (db, vault, tenant, other) = setup_on(db).await;
+    let actor = Uuid::new_v4();
+    let client = Uuid::new_v4();
+    let mut expected_units = Vec::new();
+    for index in 0..PAGE {
+        let id = Uuid::new_v4();
+        vault
+            .import(
+                tenant,
+                actor,
+                batch(id, ImportFormat::Csv),
+                format!("product_key\nQUERY-BUDGET-{index:03}\n").into_bytes(),
+            )
+            .await
+            .unwrap();
+        let receipt = vault
+            .submit(
+                tenant,
+                client,
+                invoice(&format!("budget-{index}"), 1),
+                Some("budget"),
+            )
+            .await
+            .unwrap();
+        vault.approve(tenant, actor, receipt.id).await.unwrap();
+        expected_units.push((id, receipt.id));
+    }
+
+    // Measure only the read boundary, after all fixture mutations. SeaORM's
+    // callback observes executed statements; never inspect its SQL or values.
+    let samples = Arc::new(Mutex::new(Vec::<(Duration, bool)>::new()));
+    let observed = samples.clone();
+    let mut observed_db = db.clone();
+    observed_db.set_metric_callback(move |info| {
+        observed.lock().unwrap().push((info.elapsed, info.failed));
+    });
+    let reader = Vault::new(observed_db, None);
+    for (scope, batch_id, expected) in [("one", Some(expected_units[0].0), 1), ("full", None, PAGE)]
+    {
+        for round in ["first", "repeat"] {
+            let start = Instant::now();
+            let page = reader
+                .units(
+                    tenant,
+                    crate::dto::UnitsQuery {
+                        batch_id,
+                        ..Default::default()
+                    },
+                )
+                .await
+                .unwrap();
+            let wall = start.elapsed();
+            let measurements = std::mem::take(&mut *samples.lock().unwrap());
+            assert_eq!(page.units.len(), expected);
+            assert!(page.next_before_id.is_none());
+            let returned = page
+                .units
+                .iter()
+                .map(|unit| (unit.batch_id, unit.sale.as_ref().unwrap().receipt_id))
+                .collect::<BTreeSet<_>>();
+            assert!(
+                returned
+                    == expected_units[..expected]
+                        .iter()
+                        .copied()
+                        .collect::<BTreeSet<_>>(),
+                "inventory batch/receipt identities differ"
+            );
+            assert_eq!(measurements.len(), 1, "inventory must not query per row");
+            assert!(!measurements[0].1);
+            println!(
+                "query-budget: backend={backend} owner=digital_key scope={scope} round={round} rows={expected} queries={} sql_us={} wall_us={} errors=0",
+                measurements.len(),
+                measurements[0].0.as_micros(),
+                wall.as_micros()
+            );
+        }
+    }
+
+    // Clone the original unobserved handle, not the instrumented reader.
+    // Distinct expected counts reveal misattribution even if all reads succeed.
+    let first_calls = Arc::new(Mutex::new(Vec::<bool>::new()));
+    let second_calls = Arc::new(Mutex::new(Vec::<bool>::new()));
+    let mut first_db = db.clone();
+    let first_observation = first_calls.clone();
+    first_db.set_metric_callback(move |info| {
+        first_observation.lock().unwrap().push(info.failed);
+    });
+    let mut second_db = db.clone();
+    let second_observation = second_calls.clone();
+    second_db.set_metric_callback(move |info| {
+        second_observation.lock().unwrap().push(info.failed);
+    });
+    let first = Vault::new(first_db, None);
+    let second = Vault::new(second_db, None);
+    let unobserved = Vault::new(db, None);
+    tokio::join!(
+        async {
+            let row = first
+                .units(
+                    tenant,
+                    crate::dto::UnitsQuery {
+                        batch_id: Some(expected_units[0].0),
+                        ..Default::default()
+                    },
+                )
+                .await
+                .unwrap();
+            assert_eq!(row.units.len(), 1);
+            assert!(row.units[0].batch_id == expected_units[0].0);
+            assert!(row.units[0].sale.as_ref().unwrap().receipt_id == expected_units[0].1);
+        },
+        async {
+            for _ in 0..2 {
+                let page = second.units(tenant, Default::default()).await.unwrap();
+                assert_eq!(page.units.len(), PAGE);
+                let actual = page
+                    .units
+                    .iter()
+                    .map(|unit| (unit.batch_id, unit.sale.as_ref().unwrap().receipt_id))
+                    .collect::<BTreeSet<_>>();
+                assert!(actual == expected_units.iter().copied().collect::<BTreeSet<_>>());
+            }
+        },
+        async {
+            for _ in 0..3 {
+                let page = unobserved.units(other, Default::default()).await.unwrap();
+                assert!(page.units.is_empty());
+            }
+        },
+    );
+    let first = first_calls.lock().unwrap();
+    let second = second_calls.lock().unwrap();
+    assert_eq!(first.as_slice(), &[false], "first read attribution");
+    assert_eq!(
+        second.as_slice(),
+        &[false, false],
+        "second read attribution"
+    );
+    assert!(
+        samples.lock().unwrap().is_empty(),
+        "retired sequential observer received another read"
+    );
+    println!(
+        "query-attribution: backend={backend} owner=digital_key first_queries={} second_queries={} unobserved_reads=3 errors=0",
+        first.len(),
+        second.len()
+    );
+}

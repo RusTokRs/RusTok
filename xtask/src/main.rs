@@ -35,6 +35,7 @@ pub mod module_manifest_contribution;
 mod module_mutation_commands;
 mod module_operation_previews;
 mod module_permission_contracts;
+mod module_platform_profile;
 mod module_publish_commands;
 mod module_publish_readiness;
 mod module_registry_commands;

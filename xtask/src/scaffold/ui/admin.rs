@@ -153,6 +153,9 @@ pub(super) fn render(opts: &ScaffoldOptions, module_stem: &str) -> Vec<(PathBuf,
                 .replace("__ADMIN_KEY_VALUE__", if opts.has_fba_admin() { ", idempotency_key" } else { "" })
                 .replace("__ADMIN_NEW_KEY__", if opts.has_fba_admin() { ", Uuid::new_v4()" } else { "" })
                 .replace("__ADMIN_KEY_JSON__", if opts.has_fba_admin() { ", \"idempotencyKey\": idempotency_key" } else { "" })
+                .replace("__ADMIN_FORM_TEST_KEY__", if opts.has_fba_admin() {
+                    r#"fields.append_pair("idempotency_key", &Uuid::new_v4().to_string());"#
+                } else { "" })
                 .replace("__ADMIN_FORM_KEY__", if opts.has_fba_admin() {
                     r#"<input type="hidden" name="idempotency_key" value=Uuid::new_v4().to_string() />"#
                 } else { "" })

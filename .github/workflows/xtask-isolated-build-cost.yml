@@ -7,6 +7,7 @@ on:
       - '.github/workflows/xtask-isolated-build-cost.yml'
       - 'scripts/ci/measure-isolated-cargo.py'
       - 'scripts/ci/test_measure_isolated_cargo.py'
+      - 'scripts/ci/cargo_artifact_evidence.py'
   workflow_dispatch:
 
 permissions:

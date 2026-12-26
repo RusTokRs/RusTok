@@ -118,7 +118,7 @@ pub(super) fn SelectedPostCard(
                     .unwrap_or(core::DEFAULT_ROUTE_SEGMENT),
             )
         });
-    let archive_href = core::editorial::archive_href(&index_href);
+    let archive_href = core::archive_href(&index_href);
     let article_base = route_context.module_route_base(
         route_context
             .route_segment

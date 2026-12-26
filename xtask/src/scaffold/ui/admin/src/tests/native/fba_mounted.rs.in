@@ -1,6 +1,7 @@
 pub(super) async fn assert_fba_receipt_replay(fixture: Fixture) {
     use crate::core::editor::Operation;
-    use crate::model::{RecordTitle, Rejection, RequestFailure};
+    use crate::model::{Rejection, RequestFailure};
+    use crate::transport::form::record_operation;
     use crate::transport::journal::{self, Pending, WriteScope, tests::MemoryStorage};
 
     fn wire_body(pending: &Pending) -> Value {
@@ -51,10 +52,7 @@ pub(super) async fn assert_fba_receipt_replay(fixture: Fixture) {
         &storage,
         scope,
         None,
-        Operation::Create(RecordTitle {
-            locale: "en".into(),
-            title: "Draft".into(),
-        }),
+        record_operation("save", None, None, "en", "Draft", None).unwrap(),
         Uuid::new_v4(),
     )
     .unwrap();
@@ -160,14 +158,15 @@ pub(super) async fn assert_fba_receipt_replay(fixture: Fixture) {
         &storage,
         editor_scope,
         Some(id),
-        Operation::Save {
-            id,
-            revision: "1".into(),
-            copy: RecordTitle {
-                locale: "en".into(),
-                title: "Edited".into(),
-            },
-        },
+        record_operation(
+            "save",
+            Some(id),
+            Some("1".into()),
+            "en",
+            "Edited",
+            Some("Draft"),
+        )
+        .unwrap(),
         Uuid::new_v4(),
     )
     .unwrap();
@@ -198,12 +197,15 @@ pub(super) async fn assert_fba_receipt_replay(fixture: Fixture) {
         &storage,
         editor_scope,
         Some(id),
-        Operation::Publication {
-            id,
-            revision: "2".into(),
-            locale: "en".into(),
-            published: true,
-        },
+        record_operation(
+            "publish",
+            Some(id),
+            Some("2".into()),
+            "en",
+            "Edited",
+            Some("Edited"),
+        )
+        .unwrap(),
         Uuid::new_v4(),
     )
     .unwrap();
@@ -238,9 +240,71 @@ pub(super) async fn assert_fba_receipt_replay(fixture: Fixture) {
         .checked_json(
             "record",
             &fixture.tenant,
-            editor,
+            editor.clone(),
             json!({"id":id,"locale":"en"}),
         )
         .await;
     assert_eq!(read, published);
+
+    // The original no-JS form is re-submittable after later owner state
+    // changes; it must not toggle publication based on today's record.
+    let withdraw = journal::prepare(
+        &storage,
+        editor_scope,
+        Some(id),
+        record_operation(
+            "withdraw",
+            Some(id),
+            Some("3".into()),
+            "en",
+            "Edited",
+            Some("Edited"),
+        )
+        .unwrap(),
+        Uuid::new_v4(),
+    )
+    .unwrap();
+    let withdrawn: WireRecord = fixture
+        .checked_json(
+            "set-record-publication",
+            &fixture.tenant,
+            editor.clone(),
+            wire_body(&withdraw),
+        )
+        .await;
+    assert!(!withdrawn.published);
+    assert_eq!(withdrawn.revision, "4");
+    confirm(&storage, &withdraw, &withdrawn);
+    let repeated = record_operation(
+        "publish",
+        Some(id),
+        Some("2".into()),
+        "en",
+        "Edited",
+        Some("Edited"),
+    )
+    .unwrap();
+    assert_eq!(
+        repeated, publish.operation,
+        "SSR form replay must reconstruct original publication intent"
+    );
+    let historical: WireRecord = fixture
+        .checked_json(
+            "set-record-publication",
+            &fixture.tenant,
+            editor.clone(),
+            wire_body(&publish),
+        )
+        .await;
+    assert_eq!(historical, published);
+    let current: WireRecord = fixture
+        .checked_json(
+            "record",
+            &fixture.tenant,
+            editor,
+            json!({"id":id,"locale":"en"}),
+        )
+        .await;
+    assert_eq!(current, withdrawn);
+    assert_eq!(fixture.outbox_count().await, after + 1);
 }

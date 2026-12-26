@@ -54,6 +54,32 @@ find and inspect a journal, reverse a posting and request trial balance.
   establish a customer payment.
 - Establish operator UI parity if a module-owned UI is introduced.
 
+## Stock journal query-budget fixture
+
+The [Digital Case Query Budget workflow](../../../../.github/workflows/digital-case-query-budget.yml)
+runs the exact owner-service regression on SQLite and disposable PostgreSQL
+with 100 receipt and 100 issue
+journals created through the posting service. It observes the real query for
+one stock row's two references and a complete page's 200 distinct references,
+twice each. It requires exactly one successful query and the correct journal
+identity per requested reference. The fixture records numeric query and wall
+time without SQL or values. See the [measurement boundary](../../../libs/rustok-telemetry/docs/implementation-plan.md#first-digital-case-owner-query-fixture).
+[Run 51858474911](https://github.com/RusTokRs/RusTok/actions/runs/51858474911)
+passed the exact case on `74b6ae5`: one successful query per read, both for
+two and for 200 journal references, first and repeat. The same exact
+PostgreSQL read fixture requires a fresh, explicitly opted-in CI service;
+[Run 51860562494](https://github.com/RusTokRs/RusTok/actions/runs/51860562494)
+passed both exact backend cases at `acd9613`, including one PostgreSQL
+query and zero failures for every read of two or 200 references. The
+repeat 200-link lookup observed 8798 µs driver SQL time and 9758 µs owner
+wall time. The fixture now also checks independent concurrent callback
+counts for one, two and three unobserved reads scoped to another tenant;
+[Run 51862056496](https://github.com/RusTokRs/RusTok/actions/runs/51862056496)
+passed the exact SQLite and PostgreSQL cases on `04ac980`, including
+distinct query callback counts of one and two, three unobserved reads,
+zero errors and no foreign journal links. Installed PostgreSQL and mounted
+client evidence are separate.
+
 ## Flexible document annotations
 
 The optional Flex integration exposes `accounting.document` through the
