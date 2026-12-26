@@ -79,6 +79,21 @@ impl StandardScopeExecutionAuthorization {
         preview: &RestoredPhasePreview,
         trusted_key_base64: &str,
     ) -> Result<VerifiedStandardScopeAuthorization> {
+        let verified = self.verify_historical_signature(preview, trusted_key_base64)?;
+        if verified.expires_at <= Utc::now() {
+            return Err(denied("scope execution authorization expired"));
+        }
+        Ok(verified)
+    }
+
+    // Historical signature verification never grants permission to execute.
+    // Expiry does not invalidate an earlier signature, but no inference
+    // about when the migrations ran or current policy is made here.
+    pub(super) fn verify_historical_signature(
+        &self,
+        preview: &RestoredPhasePreview,
+        trusted_key_base64: &str,
+    ) -> Result<VerifiedStandardScopeAuthorization> {
         let payload = &self.payload;
         let now = Utc::now();
         if payload.contract != STANDARD_SCOPE_EXECUTION_CONTRACT
@@ -90,7 +105,7 @@ impl StandardScopeExecutionAuthorization {
             || payload.policy_revision.chars().any(char::is_control)
             || payload.request_sha256 != preview.acknowledgement_sha256
             || payload.issued_at > now
-            || payload.expires_at <= now
+            || payload.expires_at <= payload.issued_at
             || payload.expires_at - payload.issued_at
                 > chrono::Duration::seconds(MAX_LIFETIME_SECONDS)
             || !canonical_digest(&payload.target_release_receipt_digest)

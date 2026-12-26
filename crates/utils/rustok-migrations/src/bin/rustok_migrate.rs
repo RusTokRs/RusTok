@@ -11,8 +11,9 @@ use std::{
 use rustok_migrations::{
     InstallationSchema,
     execution::{
-        ExecutionPhase, RestoredPhasePreview, StandardScopeExecutionAuthorization, StepRunner,
-        review_standard_scope_request,
+        ExecutionPhase, RestoredPhasePreview, StandardScopeCompletionReceipt,
+        StandardScopeExecutionAuthorization, StepRunner, review_standard_scope_request,
+        verify_standard_scope_completion,
     },
     installation_inventory, pending_installation_migrations,
     verification::APPLIED_STEP_PREFIX,
@@ -20,7 +21,7 @@ use rustok_migrations::{
 use sea_orm_migration::sea_orm::Database;
 
 const PHASE_LIMIT: u64 = 1024 * 1024;
-const USAGE: &str = "usage: rustok-migrate <up [--phase <json-file> | --schema iggy]|status|review-standard-scope --acknowledge <sha256> <request.json>|restore-standard-scope --isolated-target --acknowledge <sha256> --authorization <permit.json> --completion <receipt.json> <request.json>|restore-phase --schema standard|iggy --isolated-target --acknowledge <sha256> <request.json>>";
+const USAGE: &str = "usage: rustok-migrate <up [--phase <json-file> | --schema iggy]|status|review-standard-scope --acknowledge <sha256> <request.json>|restore-standard-scope --isolated-target --acknowledge <sha256> --authorization <permit.json> --completion <receipt.json> <request.json>|verify-standard-scope-completion --isolated-target --acknowledge <sha256> --authorization <permit.json> --completion <receipt.json> <request.json>|restore-phase --schema standard|iggy --isolated-target --acknowledge <sha256> <request.json>>";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Command {
@@ -30,6 +31,12 @@ enum Command {
     InitializeIggy,
     Status,
     ExecuteStandardScope {
+        acknowledgement: String,
+        authorization: PathBuf,
+        completion: PathBuf,
+        path: PathBuf,
+    },
+    VerifyStandardScopeCompletion {
         acknowledgement: String,
         authorization: PathBuf,
         completion: PathBuf,
@@ -99,8 +106,10 @@ fn parse_command(arguments: &[String]) -> Result<Command, Box<dyn Error + Send +
             completion_flag,
             completion,
             path,
-        ] if command == "restore-standard-scope"
-            && isolated == "--isolated-target"
+        ] if matches!(
+            command.as_str(),
+            "restore-standard-scope" | "verify-standard-scope-completion"
+        ) && isolated == "--isolated-target"
             && ack_flag == "--acknowledge"
             && authorization_flag == "--authorization"
             && completion_flag == "--completion"
@@ -109,12 +118,21 @@ fn parse_command(arguments: &[String]) -> Result<Command, Box<dyn Error + Send +
             && !authorization.trim().is_empty()
             && !path.trim().is_empty() =>
         {
-            Ok(Command::ExecuteStandardScope {
-                acknowledgement: acknowledgement.clone(),
-                authorization: authorization.into(),
-                completion: completion.into(),
-                path: path.into(),
-            })
+            if command == "restore-standard-scope" {
+                Ok(Command::ExecuteStandardScope {
+                    acknowledgement: acknowledgement.clone(),
+                    authorization: authorization.into(),
+                    completion: completion.into(),
+                    path: path.into(),
+                })
+            } else {
+                Ok(Command::VerifyStandardScopeCompletion {
+                    acknowledgement: acknowledgement.clone(),
+                    authorization: authorization.into(),
+                    completion: completion.into(),
+                    path: path.into(),
+                })
+            }
         }
         [command, flag, acknowledgement, path]
             if command == "review-standard-scope"
@@ -130,7 +148,7 @@ fn parse_command(arguments: &[String]) -> Result<Command, Box<dyn Error + Send +
         [command] if command == "status" => Ok(Command::Status),
         [] => Err(invalid_input(format!("missing command; {USAGE}"))),
         [command] => Err(invalid_input(format!(
-            "unsupported command {command:?}; only up, status, review-standard-scope, restore-standard-scope and restore-phase are allowed",
+            "unsupported command {command:?}; only up, status, review-standard-scope, restore-standard-scope, verify-standard-scope-completion and restore-phase are allowed",
         ))),
         _ => Err(invalid_input(format!("invalid arguments; {USAGE}"))),
     }
@@ -163,6 +181,34 @@ async fn run() -> Result<(), Box<dyn Error + Send + Sync>> {
         .map_err(|_| invalid_input("DATABASE_URL must be set for rustok-migrate"))?;
     if database_url.trim().is_empty() {
         return Err(invalid_input("DATABASE_URL must not be empty"));
+    }
+    if let Command::VerifyStandardScopeCompletion {
+        acknowledgement,
+        authorization,
+        completion,
+        path,
+    } = &command
+    {
+        let trusted_key = env::var("RUSTOK_RESTORE_AUTHORITY_PUBLIC_KEY").map_err(|_| {
+            invalid_input("independent RUSTOK_RESTORE_AUTHORITY_PUBLIC_KEY is required")
+        })?;
+        let preview = RestoredPhasePreview::read(File::open(path)?)?;
+        let permit = StandardScopeExecutionAuthorization::read(File::open(authorization)?)?;
+        let receipt = StandardScopeCompletionReceipt::read(File::open(completion)?)?;
+        verify_standard_scope_completion(
+            &database_url,
+            InstallationSchema::Standard.inventory()?,
+            &preview,
+            acknowledgement,
+            &permit,
+            &trusted_key,
+            &receipt,
+        )
+        .await?;
+        println!(
+            "isolated Standard scope terminal journal matches historical signed request and live target; schema, storage and serving not authorized"
+        );
+        return Ok(());
     }
     if let Command::ExecuteStandardScope {
         acknowledgement,
@@ -248,7 +294,8 @@ async fn run() -> Result<(), Box<dyn Error + Send + Sync>> {
         Command::Status
         | Command::RestorePhase { .. }
         | Command::ReviewStandardScope { .. }
-        | Command::ExecuteStandardScope { .. } => {
+        | Command::ExecuteStandardScope { .. }
+        | Command::VerifyStandardScopeCompletion { .. } => {
             unreachable!("command returned before selecting the ordinary write plan")
         }
     }

@@ -641,6 +641,12 @@ structurally rather than through a broad text allowlist.
      publication were verified. Issuer integration, endpoint/data-owner
      contracts, durable authenticated operation admission and serving remain
      separate.
+     A separate read-only terminal verifier reconstructs the reviewed receipt
+     against the linked inventory and historical signature, then compares
+     exact physical identity and journal under the migration writer fence
+     in a read-only transaction. Targeted evidence is pending; this is not
+     current policy, authenticated execution time, live schema or Storage
+     admission.
      Verify empty
      and retained-data cases, preserve owner rows/objects/history and expose
      partial outcome; Core, active dependency, integrity and security failures

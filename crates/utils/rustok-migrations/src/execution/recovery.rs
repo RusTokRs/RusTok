@@ -526,7 +526,7 @@ WHERE NOT pg_catalog.pg_is_in_recovery()
 /// Structural defense in depth, not proof of network isolation, trust or
 /// serving admission. Recheck on the exact locked PostgreSQL connection.
 pub(super) async fn check_database(
-    database: &DatabaseConnection,
+    database: &impl ConnectionTrait,
     expected: &str,
     identity: &RestoredDatabaseIdentity,
 ) -> Result<()> {

@@ -164,6 +164,13 @@ stock Core CLI checks and formatting. The signed fixture verified terminal
 replay, exact captured timestamps, partial/tampered receipt refusal and
 no-clobber publication. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/51991354474/artifacts/17928868771).
 Authenticated owner-aware execution admission and partial serving are open.
+The separate `verify-standard-scope-completion` command verifies the
+historical signed request and exact live journal under the migration fence
+in a read-only repeatable-read transaction; it never applies migrations.
+Concurrent writer, foreign identity, internally rehashed forged timestamp
+and live journal drift refusals are covered in the targeted fixture;
+CI evidence is pending. Current policy, active schema, Storage and serving
+remain independent gates.
 
 ## Main Documents
 

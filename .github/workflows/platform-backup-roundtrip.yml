@@ -187,7 +187,8 @@ jobs:
                       "standard_scope_candidate_refuses_deferred_prerequisite_and_wrong_request",
                       "signed_scope_execution_refuses_untrusted_stale_or_different_authority",
                       "signed_scope_execution_commits_only_data_steps_resumes_and_preserves_history",
-                      "signed_scope_terminal_receipt_exact_and_no_clobber", "signed_scope_partial_or_tampered_completion_refused"):
+                      "signed_scope_terminal_receipt_exact_and_no_clobber", "signed_scope_partial_or_tampered_completion_refused",
+                      "independent_scope_completion_matches_live_journal", "independent_scope_completion_refuses_lock_forgery_and_live_drift"):
               assert result[key] is True
           result["revision"] = os.environ["GITHUB_SHA"]
           (temp / "backup-forward-evidence.json").write_text(json.dumps(result, indent=2) + "\n")
@@ -246,6 +247,10 @@ jobs:
           printf 'do not overwrite' > "$RUNNER_TEMP/stock-scope-completion.json"
           if RUSTOK_RESTORE_AUTHORITY_PUBLIC_KEY=fixture-key DATABASE_URL=fixture-unusable target/debug/rustok-migrate restore-standard-scope --isolated-target --acknowledge "$(cat "$RUNNER_TEMP/stock-scope-ack")" --authorization "$RUNNER_TEMP/nonexistent-permit.json" --completion "$RUNNER_TEMP/stock-scope-completion.json" "$RUNNER_TEMP/stock-scope-request.json" > "$RUNNER_TEMP/stock-completion-refusal.log" 2>&1; then exit 1; fi
           grep -Fq 'scope completion destination already exists' "$RUNNER_TEMP/stock-completion-refusal.log"
+          test "$(cat "$RUNNER_TEMP/stock-scope-completion.json")" = 'do not overwrite'
+          unset RUSTOK_RESTORE_AUTHORITY_PUBLIC_KEY
+          if DATABASE_URL=fixture-unusable target/debug/rustok-migrate verify-standard-scope-completion --isolated-target --acknowledge "$(cat "$RUNNER_TEMP/stock-scope-ack")" --authorization "$RUNNER_TEMP/nonexistent-permit.json" --completion "$RUNNER_TEMP/stock-scope-completion.json" "$RUNNER_TEMP/stock-scope-request.json" > "$RUNNER_TEMP/stock-verifier-refusal.log" 2>&1; then exit 1; fi
+          grep -Fq 'independent RUSTOK_RESTORE_AUTHORITY_PUBLIC_KEY is required' "$RUNNER_TEMP/stock-verifier-refusal.log"
           test "$(cat "$RUNNER_TEMP/stock-scope-completion.json")" = 'do not overwrite'
 
 

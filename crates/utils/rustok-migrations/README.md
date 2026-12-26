@@ -602,6 +602,30 @@ observed identical terminal evidence on replay and refused overwrites.
 The stock CLI refused missing authority and an existing completion path
 before contacting the database. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/51991354474/artifacts/17928868771).
 
+Use a separate read-only observation, with the same reviewed request,
+original signed permit, independently trusted public key and receipt:
+
+```sh
+RUSTOK_RESTORE_AUTHORITY_PUBLIC_KEY=<trusted-base64-key> \
+  DATABASE_URL=<isolated-target-url> rustok-migrate verify-standard-scope-completion \
+  --isolated-target --acknowledge <reviewed-sha256> \
+  --authorization permit.json --completion receipt.json request.json
+```
+
+The verifier reconstructs the receipt from the exact reviewed linked
+inventory and historical signature before connecting. It takes the same
+migration writer fence on a fresh non-reconnecting session, then compares
+the complete journal (including new-step timestamps) and physical database
+identity in a read-only repeatable-read transaction. It neither creates a
+journal nor changes rows, files, or DDL. A concurrent writer, divergent
+journal, changed receipt, foreign target or wrong key fails closed.
+Historical signature verification accepts a well-formed expired permit for
+diagnostics only; it does not prove the time or authorization of execution,
+current operator policy, or release revocation. The digest-bound unsigned
+receipt is not an authenticated operation ledger. An exact live journal
+is not verification of active schema, Storage, external effects or serving.
+Targeted independent observation evidence is pending CI.
+
 ### Verification evidence
 
 The seeded Modules phase test compares one uninterrupted run with a fresh

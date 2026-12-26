@@ -657,6 +657,13 @@ tampered and recomputed-hash completion evidence, preserved original journal
 timestamps, and produced identical terminal evidence on replay without
 clobbering a prior file. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/51991354474/artifacts/17928868771).
 
+A separate [read-only terminal verifier](../rustok-migrations/README.md#scope-completion-evidence)
+now rechecks the signed reviewed request, actual linked inventory and full
+live journal under the canonical migration fence. It refuses wrong targets,
+concurrent migration writers and forged or drifted journal timestamps.
+It does not issue authority, repair journal rows, verify owner schema or
+authorize serving. Independent observation evidence is pending CI.
+
 ## Stage an archive for restore without touching the installation
 
 ```sh

@@ -9,6 +9,7 @@ use rustok_migrations::{
         RestoredExecutionPhase, RestoredPhasePreview, STANDARD_SCOPE_EXECUTION_CONTRACT,
         StandardScopeExecutionAuthorization, StandardScopeExecutionPayload, StepRunner,
         plan_restored_migrations, review_standard_scope_migrations, review_standard_scope_request,
+        verify_standard_scope_completion,
     },
 };
 use sea_orm_migration::prelude::*;
@@ -1402,6 +1403,25 @@ async fn older_archive_forward_migrates_on_newer_composition() {
     changed_history.receipt_sha256 =
         rustok_api::manifest_hash::hash_manifest(&changed_history.payload).unwrap();
     assert!(changed_history.validate_integrity().is_err());
+    macro_rules! verify_completion {
+        ($url:expr, $permit:expr, $key:expr, $receipt:expr) => {
+            verify_standard_scope_completion(
+                $url,
+                scoped_inventory(),
+                &scope_candidate,
+                &scope_candidate.acknowledgement_sha256,
+                $permit,
+                $key,
+                $receipt,
+            )
+            .await
+        };
+    }
+    // A separate observation must not race the live migration writer.
+    assert!(matches!(
+        verify_completion!(&scope_url, &permit, &trusted_key, &completion),
+        Err(ExecutionError::ConcurrentWriter)
+    ));
     scoped_runner.close().await.unwrap();
     let mut replay_scope = StepRunner::connect_authorized_standard_scope(
         &scope_url,
@@ -1422,6 +1442,112 @@ async fn older_archive_forward_migrates_on_newer_composition() {
         completion
     );
     replay_scope.close().await.unwrap();
+    // Independent, read-only observation of the exact terminal journal.
+    verify_completion!(&scope_url, &permit, &trusted_key, &completion).unwrap();
+    assert!(verify_completion!(&scope_url, &permit, &wrong_key, &completion).is_err());
+    assert!(verify_completion!(&full_url, &permit, &trusted_key, &completion).is_err());
+    let mut forged = completion.clone();
+    forged.payload.archive_sha256 = "d".repeat(64);
+    forged.receipt_sha256 = rustok_api::manifest_hash::hash_manifest(&forged.payload).unwrap();
+    forged.validate_integrity().unwrap();
+    assert!(matches!(
+        verify_completion!("not-a-db-url", &permit, &trusted_key, &forged),
+        Err(ExecutionError::InvalidRestoredHistory(
+            "scope completion differs from signed reviewed request"
+        ))
+    ));
+
+    // A receipt can be internally coherent while falsely reporting a new
+    // migration timestamp. Only observing the real journal detects this.
+    let mut forged_timestamp = completion.clone();
+    forged_timestamp
+        .payload
+        .terminal_journal
+        .iter_mut()
+        .find(|row| row.version == BACKFILL)
+        .unwrap()
+        .applied_at += 1;
+    forged_timestamp.payload.terminal_journal_sha256 =
+        digest(&serde_json::to_vec(&forged_timestamp.payload.terminal_journal).unwrap());
+    forged_timestamp.receipt_sha256 =
+        rustok_api::manifest_hash::hash_manifest(&forged_timestamp.payload).unwrap();
+    forged_timestamp.validate_integrity().unwrap();
+    assert!(matches!(
+        verify_completion!(&scope_url, &permit, &trusted_key, &forged_timestamp),
+        Err(ExecutionError::InvalidRestoredHistory(
+            "live isolated journal differs from scope completion"
+        ))
+    ));
+
+    // An expired historical signature can be inspected, not used to execute.
+    // This fabricated diagnostic demonstrates that signature/row matching is
+    // not proof that any particular signed permit was used during execution.
+    let mut historical_payload = payload.clone();
+    historical_payload.issued_at = now - Duration::minutes(10);
+    historical_payload.expires_at = now - Duration::seconds(1);
+    let historical_permit = sign(historical_payload);
+    let mut historical_receipt = completion.clone();
+    historical_receipt.payload.signed_authorization_sha256 =
+        rustok_api::manifest_hash::hash_manifest(&historical_permit).unwrap();
+    historical_receipt.receipt_sha256 =
+        rustok_api::manifest_hash::hash_manifest(&historical_receipt.payload).unwrap();
+    verify_completion!(
+        &scope_url,
+        &historical_permit,
+        &trusted_key,
+        &historical_receipt
+    )
+    .unwrap();
+    assert!(
+        StepRunner::connect_authorized_standard_scope(
+            &scope_url,
+            scoped_inventory(),
+            scope_candidate.clone(),
+            &scope_candidate.acknowledgement_sha256,
+            &historical_permit,
+            &trusted_key,
+        )
+        .await
+        .is_err()
+    );
+
+    // A later change to the live journal is denied even with the original
+    // receipt and valid signature. Observation does not repair the row.
+    sql(
+        TARGET,
+        "forward_restore",
+        scope_db,
+        &format!(
+            "UPDATE public.seaql_migrations SET applied_at=applied_at+1 WHERE version='{BACKFILL}'"
+        ),
+    );
+    assert!(verify_completion!(&scope_url, &permit, &trusted_key, &completion).is_err());
+    let original = completion
+        .payload
+        .terminal_journal
+        .iter()
+        .find(|row| row.version == BACKFILL)
+        .unwrap()
+        .applied_at;
+    assert_eq!(
+        sql(
+            TARGET,
+            "forward_restore",
+            scope_db,
+            &format!("SELECT applied_at FROM public.seaql_migrations WHERE version='{BACKFILL}'")
+        ),
+        (original + 1).to_string()
+    );
+    sql(
+        TARGET,
+        "forward_restore",
+        scope_db,
+        &format!(
+            "UPDATE public.seaql_migrations SET applied_at={original} WHERE version='{BACKFILL}'"
+        ),
+    );
+    verify_completion!(&scope_url, &permit, &trusted_key, &completion).unwrap();
+
     let scope_history: rustok_backup_archive::MigrationJournal = serde_json::from_str(&success(
         invoke(
             TARGET,
@@ -2225,6 +2351,8 @@ async fn older_archive_forward_migrates_on_newer_composition() {
         "signed_scope_execution_commits_only_data_steps_resumes_and_preserves_history",
         "signed_scope_terminal_receipt_exact_and_no_clobber",
         "signed_scope_partial_or_tampered_completion_refused",
+        "independent_scope_completion_matches_live_journal",
+        "independent_scope_completion_refuses_lock_forgery_and_live_drift",
     ] {
         evidence[key] = json!(true);
     }
