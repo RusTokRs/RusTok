@@ -1,0 +1,213 @@
+import { readFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { resolve } from "node:path";
+import { expect, test, type BrowserContext, type Page, type Locator } from "@playwright/test";
+
+const backend = process.env.RUSTOK_SCAFFOLD_LIVE_BACKEND_URL!;
+const origin = process.env.RUSTOK_SCAFFOLD_LIVE_LEPTOS_ADMIN_URL!;
+const tenant = process.env.RUSTOK_SCAFFOLD_LIVE_TENANT!;
+const email = process.env.RUSTOK_SCAFFOLD_LIVE_EMAIL!;
+const password = process.env.RUSTOK_SCAFFOLD_LIVE_PASSWORD!;
+const slug = "scaffold_matrix_localized";
+const records = "/modules/scaffold-matrix-localized/records";
+const action = "/api/fn/scaffold_matrix_localized/admin/record-form";
+const refreshCookie = "rustok-admin-refresh-v1";
+const docs = resolve(process.cwd(), "../../crates/modules/rustok-scaffold-matrix-localized/contracts/graphql");
+const operation = (name: string) => readFileSync(resolve(docs, name + ".graphql"), "utf8");
+const fields = operation("admin_record_fields");
+const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+type RecordView = { id: string; revision: string; title: string; published: boolean; requestedLocale: string; effectiveLocale: string };
+type Settings = { enabled: boolean; revision: number; settings: string };
+
+let token: string | undefined;
+async function api<T>(path: string, body: unknown, authenticated = true): Promise<T> {
+  const response = await fetch(new URL(path, backend), {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "X-Tenant-Slug": tenant,
+      "Accept-Language": "en",
+      ...(authenticated && token ? { Authorization: "Bearer " + token } : {}),
+    },
+    redirect: "error",
+    body: JSON.stringify(body),
+  });
+  const result = await response.json();
+  if (!response.ok) throw new Error(path + " refused HTTP " + response.status);
+  return result as T;
+}
+async function graphql<T>(query: string, variables: Record<string, unknown>): Promise<T> {
+  const result = await api<{ data?: T; errors?: { message: string }[] }>("/api/graphql", { query, variables });
+  if (result.errors?.length || !result.data) throw new Error("Owner operation refused: " + JSON.stringify(result.errors));
+  return result.data;
+}
+async function settings(): Promise<Settings> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return (await graphql<{ tenantModuleSettings: Settings }>(
+        "query Settings($slug: String!) { tenantModuleSettings(moduleSlug: $slug) { enabled revision settings } }",
+        { slug },
+      )).tenantModuleSettings;
+    } catch (error) {
+      if (attempt === 19 || !(error instanceof Error) || !error.message.includes("Request authority is temporarily unavailable")) throw error;
+      await new Promise(resolve => setTimeout(resolve, 250));
+    }
+  }
+}
+async function setEnabled(enabled: boolean) {
+  const current = await settings();
+  if (current.enabled === enabled) return;
+  const result = (await graphql<{ toggleModule: Settings }>(
+    "mutation Toggle($slug: String!, $enabled: Boolean!, $revision: Int!, $key: UUID!) { toggleModule(moduleSlug: $slug, enabled: $enabled, expectedRevision: $revision, idempotencyKey: $key) { enabled revision settings } }",
+    { slug, enabled, revision: current.revision, key: randomUUID() },
+  )).toggleModule;
+  expect(result.enabled).toBe(enabled);
+}
+async function record(id: string): Promise<RecordView> {
+  return (await graphql<{ scaffoldMatrixLocalizedAdminRecord: RecordView }>(
+    operation("admin_record") + "\n" + fields, { id, locale: "en" },
+  )).scaffoldMatrixLocalizedAdminRecord;
+}
+async function listTotal(): Promise<number> {
+  // Omit perPage deliberately: this tenant inherits platform enablement
+  // without an explicit settings row. The owner must use its default size.
+  const page = (await graphql<{ scaffoldMatrixLocalizedAdminRecords: { total: number; perPage: number } }>(
+    operation("admin_records") + "\n" + fields, { input: { page: 1, order: "NEWEST_FIRST" }, locale: "en" },
+  )).scaffoldMatrixLocalizedAdminRecords;
+  expect(page.perPage, "inherited module enablement uses the owner default").toBe(25);
+  return page.total;
+}
+function redirectTarget(location: string): string {
+  const url = new URL(location, origin);
+  expect(url.origin).toBe(origin);
+  expect(url.pathname).toBe(records);
+  const id = url.searchParams.get("record_id")!;
+  expect(id).toMatch(uuid);
+  expect(url.searchParams.get("record_locale")).toBe("en");
+  return id;
+}
+
+// Capture the actual non-hydrated browser POST, including the originally
+// generated UUID and old revision. Never rebuild a replay using current UI.
+async function clickForm(page: Page, button: Locator, command: string, expectedRevision?: string) {
+  const responsePromise = page.waitForResponse(response =>
+    new URL(response.url()).pathname === action && response.request().method() === "POST",
+  );
+  await button.click();
+  const response = await responsePromise;
+  expect(response.status()).toBe(302);
+  expect((await response.headerValue("cache-control")) ?? "").toContain("no-store");
+  const data = response.request().postData()!;
+  const wire = new URLSearchParams(data);
+  expect(wire.get("command")).toBe(command);
+  expect(wire.get("idempotency_key")).toMatch(uuid);
+  expect(wire.get("actor_id")).toMatch(uuid);
+  expect(wire.get("tenant_id")).toMatch(uuid);
+  expect(wire.get("revision")).toBe(expectedRevision ?? null);
+  const id = redirectTarget((await response.headerValue("location"))!);
+  await expect(page).toHaveURL(new RegExp("record_id=" + id));
+  return { id, data, wire };
+}
+
+// Use the browser context's real HttpOnly cookie jar and captured form bytes.
+// These deliberate HTTP resubmissions do not pretend to be DOM navigation;
+// they check the real host's POST admission and same-UUID receipt boundary.
+async function resubmit(context: BrowserContext, body: string, html = true, site = "same-origin") {
+  return await context.request.post(new URL(action, origin).toString(), {
+    data: body, maxRedirects: 0,
+    headers: {
+      "content-type": "application/x-www-form-urlencoded",
+      accept: html ? "text/html" : "application/json",
+      "sec-fetch-site": site, "sec-fetch-mode": "navigate", "sec-fetch-dest": "document",
+    },
+  });
+}
+
+test("actual standalone Leptos FBA forms enforce real cookie authority and exact receipt replay", async ({ page, context, browser }) => {
+  expect(tenant).toMatch(/^scaffold-live-/);
+  expect(email).toMatch(/@example\.invalid$/);
+  token = (await api<{ access_token: string }>("/api/auth/login", { email, password }, false)).access_token;
+  await setEnabled(true);
+  await page.goto(origin + records);
+  await expect(page.getByRole("link", { name: "New record", exact: true })).toHaveCount(0);
+  await page.goto(origin + "/login");
+  await page.locator("#signin-tenant").fill(tenant);
+  await page.locator("#signin-email").fill(email);
+  await page.locator("#signin-password").fill(password);
+  await page.locator('form:has(#signin-password) button[type="submit"]').click();
+  await expect.poll(async () => (await context.cookies(origin)).some(cookie => cookie.name === refreshCookie && cookie.httpOnly && cookie.sameSite === "Lax")).toBe(true);
+  await page.goto(origin + records);
+  await expect(page.getByRole("heading", { name: "Records", exact: true })).toBeVisible();
+  await expect(page.getByRole("link", { name: "New record", exact: true })).toBeVisible();
+
+  await page.getByRole("link", { name: "New record", exact: true }).click();
+  await page.locator("#record-form-locale").fill("en");
+  await page.locator("#record-form-title").fill("Browser FBA draft");
+  const create = await clickForm(page, page.getByRole("button", { name: "Create draft", exact: true }), "save");
+  expect((await record(create.id)).title).toBe("Browser FBA draft");
+  expect((await record(create.id)).revision).toBe("1");
+  const replayCreate = await resubmit(context, create.data);
+  expect(replayCreate.status()).toBe(302);
+  expect(redirectTarget(replayCreate.headers()["location"])).toBe(create.id);
+  expect(await listTotal()).toBe(1);
+
+  await page.reload();
+  await page.locator("#record-form-title").fill("Browser FBA edited");
+  const edit = await clickForm(page, page.getByRole("button", { name: "Save title", exact: true }), "save", "1");
+  expect(edit.id).toBe(create.id);
+  const edited = await record(create.id);
+  expect([edited.title, edited.revision, edited.published]).toEqual(["Browser FBA edited", "2", false]);
+  const replayEdit = await resubmit(context, edit.data);
+  expect(replayEdit.status()).toBe(302);
+  expect(redirectTarget(replayEdit.headers()["location"])).toBe(create.id);
+  expect(await record(create.id)).toEqual(edited);
+
+  await page.reload();
+  const publish = await clickForm(page, page.getByRole("button", { name: "Publish", exact: true }), "publish", "2");
+  expect(publish.wire.get("original_title")).toBe(edited.title);
+  const published = await record(create.id);
+  expect([published.revision, published.published]).toEqual(["3", true]);
+
+  const withdraw = await clickForm(page, page.getByRole("button", { name: "Withdraw publication", exact: true }), "withdraw", "3");
+  const withdrawn = await record(create.id);
+  expect([withdrawn.revision, withdrawn.published]).toEqual(["4", false]);
+  expect(new Set([create, edit, publish, withdraw].map(form => form.wire.get("idempotency_key"))).size).toBe(4);
+  const historical = await resubmit(context, publish.data);
+  expect(historical.status()).toBe(302);
+  expect(redirectTarget(historical.headers()["location"])).toBe(create.id);
+  expect(await record(create.id)).toEqual(withdrawn);
+
+  const retargeted = new URLSearchParams(publish.data);
+  retargeted.set("actor_id", randomUUID());
+  const wrongActor = await resubmit(context, retargeted.toString(), false);
+  expect(wrongActor.status()).toBe(500);
+  expect(await wrongActor.text()).toContain("another actor or tenant");
+  const crossSite = await resubmit(context, publish.data, false, "cross-site");
+  expect(crossSite.status()).toBe(500);
+  expect(await crossSite.text()).toContain("same-origin browser form");
+  const anonymous = await browser.newContext({ javaScriptEnabled: false });
+  try {
+    const noCookie = await resubmit(anonymous, publish.data, false);
+    expect(noCookie.status()).toBe(500);
+    expect(await noCookie.text()).toContain("authenticated same-origin form");
+  } finally { await anonymous.close(); }
+  expect(await record(create.id)).toEqual(withdrawn);
+
+  // The existing live module admission is withdrawn after the first command.
+  // The same authenticated browser cookie and historical UUID cannot bypass it.
+  await setEnabled(false);
+  const revoked = await resubmit(context, publish.data, false);
+  expect(revoked.status()).toBe(500);
+  await page.goto(origin + records);
+  await expect(page.getByRole("link", { name: "New record", exact: true })).toHaveCount(0);
+  await setEnabled(true);
+  await page.goto(origin + records);
+  await expect(page.getByText("Browser FBA edited", { exact: true })).toBeVisible();
+  const restored = await resubmit(context, publish.data);
+  expect(restored.status()).toBe(302);
+  expect(redirectTarget(restored.headers()["location"])).toBe(create.id);
+  expect(await record(create.id)).toEqual(withdrawn);
+  expect(await listTotal()).toBe(1);
+  console.log("PASS: scriptless browser login, mounted form create/edit/publish/withdraw, exact replay and live Auth/Modules admission");
+});

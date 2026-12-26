@@ -78,6 +78,13 @@ required for exact file-handle reopening. The dependency materializer must mount
 never the final build job or attempt root. Read-only source/cache mounting,
 actual immutable OCI copy/mount of the verified cold seed, independent registry publication/yank status evidence, whole-job filesystem quotas, actual remote cache freeze, process containment, gVisor/Kata/provider
 execution and physical settlement remain separate deployment evidence.
+Both rendered packaged-SDK components pass actual pinned WIT extraction,
+canonical signature checks and the complete four-registry-archive cold cache
+stage and seed verification under unchanged strict policy. Independently
+packaged SDK archives match exactly and pass the actual bounded archive parser;
+actual guests compile from their verified extraction, not the checkout.
+Published SDK lock, full isolated worker admission and hardened deployment
+remain unverified.
 
 See [local documentation](./docs/README.md) and the
 [control-plane plan](../../../docs/modules/module-control-plane-consolidation-plan.md).

@@ -75,7 +75,7 @@ fn rebase_path(value: &mut Value) {
     }
 }
 
-fn dependency(workspace: &Value, name: &str, features: &[&str]) -> Result<Value> {
+pub(super) fn dependency(workspace: &Value, name: &str, features: &[&str]) -> Result<Value> {
     let mut value = workspace["workspace"]["dependencies"]
         .get(name)
         .with_context(|| format!("Missing workspace dependency {name}"))?

@@ -6,12 +6,12 @@ use anyhow::{Context, Result, ensure};
 use std::{fs, net::TcpListener, path::Path, process::Command};
 use toml::Value;
 
-const SLUG: &str = "scaffold_matrix_fba_projection_api";
-const OWNER: &str = "rustok-scaffold-matrix-fba-projection-api";
-const PORTS: &str = "rustok-scaffold-matrix-fba-projection-api-ports";
-const STOREFRONT: &str = "rustok-scaffold-matrix-fba-projection-api-storefront";
+pub(super) const SLUG: &str = "scaffold_matrix_fba_projection_api";
+pub(super) const OWNER: &str = "rustok-scaffold-matrix-fba-projection-api";
+pub(super) const PORTS: &str = "rustok-scaffold-matrix-fba-projection-api-ports";
+pub(super) const STOREFRONT: &str = "rustok-scaffold-matrix-fba-projection-api-storefront";
 const CASE: &str = "postgres_generated_selected_fba_public_projection_contract";
-const FIXTURE: &[&str] = &[
+pub(super) const FIXTURE: &[&str] = &[
     "scaffold_matrix_fba_projection_api",
     "--with-db",
     "--entity",
@@ -22,8 +22,8 @@ const FIXTURE: &[&str] = &[
     "storefront",
 ];
 const SOURCE: &str = include_str!("selected_fba_public_projection_fixture.rs.in");
-const SUPPORT: &str = include_str!("selected_fba_public_projection_support.rs.in");
-const DELIVERY: &str = include_str!("selected_fba_public_projection_delivery.rs.in");
+pub(super) const SUPPORT: &str = include_str!("selected_fba_public_projection_support.rs.in");
+pub(super) const DELIVERY: &str = include_str!("selected_fba_public_projection_delivery.rs.in");
 const EXPECTED_FAILURE: &str = "generated actual FBA mounted Index title";
 const WRONG_TITLE: &str = "wrong selected FBA provider title";
 
@@ -92,31 +92,7 @@ pub(super) fn select_remote(command: &mut Command) -> Result<()> {
 }
 
 impl Matrix {
-    pub(super) fn generated_selected_fba_public_projection_api_tests(
-        &self,
-        scratch: &Path,
-    ) -> Result<()> {
-        self.generate_with_matching_previews(FIXTURE)?;
-        let harness = scratch.join("selected-fba-public-projection");
-        fs::create_dir_all(harness.join("tests/support"))?;
-        fs::create_dir(harness.join("src"))?;
-        fs::write(harness.join("src/lib.rs"), "")?;
-        fs::write(harness.join("tests/public_transport.rs"), SOURCE)?;
-        fs::write(harness.join("tests/support/projection.rs"), SUPPORT)?;
-        fs::write(harness.join("tests/support/delivery.rs"), DELIVERY)?;
-        fs::write(harness.join("tests/support/wire.rs"), shared::WIRE)?;
-        fs::write(harness.join("tests/support/control.rs"), shared::CONTROL)?;
-        let workspace: Value =
-            toml::from_str(&fs::read_to_string(self.source.join("Cargo.toml"))?)?;
-        fs::write(
-            harness.join("Cargo.toml"),
-            shared::harness_manifest(&workspace, OWNER, SLUG, true)?,
-        )?;
-        fs::copy(self.source.join("Cargo.lock"), harness.join("Cargo.lock"))?;
-        let manifest = harness.join("Cargo.toml");
-        let manifest = manifest
-            .to_str()
-            .context("Harness manifest path is not UTF-8")?;
+    pub(super) fn assert_selected_fba_public_graph(&self, manifest: &str) -> Result<()> {
         let tree = self
             .cargo_process("tree")
             .args(&port_api::external_graph(manifest)[1..])
@@ -179,6 +155,35 @@ impl Matrix {
         println!(
             "Selected FBA graph contains actual Index/Search and generated gRPC service/client, without unrelated owners or default host."
         );
+        Ok(())
+    }
+
+    pub(super) fn generated_selected_fba_public_projection_api_tests(
+        &self,
+        scratch: &Path,
+    ) -> Result<()> {
+        self.generate_with_matching_previews(FIXTURE)?;
+        let harness = scratch.join("selected-fba-public-projection");
+        fs::create_dir_all(harness.join("tests/support"))?;
+        fs::create_dir(harness.join("src"))?;
+        fs::write(harness.join("src/lib.rs"), "")?;
+        fs::write(harness.join("tests/public_transport.rs"), SOURCE)?;
+        fs::write(harness.join("tests/support/projection.rs"), SUPPORT)?;
+        fs::write(harness.join("tests/support/delivery.rs"), DELIVERY)?;
+        fs::write(harness.join("tests/support/wire.rs"), shared::WIRE)?;
+        fs::write(harness.join("tests/support/control.rs"), shared::CONTROL)?;
+        let workspace: Value =
+            toml::from_str(&fs::read_to_string(self.source.join("Cargo.toml"))?)?;
+        fs::write(
+            harness.join("Cargo.toml"),
+            shared::harness_manifest(&workspace, OWNER, SLUG, true)?,
+        )?;
+        fs::copy(self.source.join("Cargo.lock"), harness.join("Cargo.lock"))?;
+        let manifest = harness.join("Cargo.toml");
+        let manifest = manifest
+            .to_str()
+            .context("Harness manifest path is not UTF-8")?;
+        self.assert_selected_fba_public_graph(manifest)?;
         let args = test_args(manifest);
         let mut command = self.cargo_process("test");
         command.args(&args);

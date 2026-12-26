@@ -201,6 +201,8 @@ mod tests {
             for path in [
                 "/api/modules/artifact-admission/preview",
                 "/api/modules/artifact-admission",
+                crate::controllers::artifact_initial_admission::PLATFORM_PATH,
+                crate::controllers::artifact_initial_admission::PLATFORM_PREVIEW_PATH,
             ] {
                 let mut request = Request::builder()
                     .method("POST")
@@ -225,10 +227,65 @@ mod tests {
                     ));
                 let response = app.clone().oneshot(request).await.unwrap();
                 if mounted {
-                    assert_eq!(response.status(), StatusCode::UNAUTHORIZED, "{path}");
+                    let expected = if path.starts_with("/api/operator/") {
+                        StatusCode::FORBIDDEN
+                    } else {
+                        StatusCode::UNAUTHORIZED
+                    };
+                    assert_eq!(response.status(), expected, "{path}");
                 } else {
                     assert_eq!(response.status(), StatusCode::NOT_FOUND, "{path}");
                 }
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn artifact_initial_admission_platform_requires_host_manage_without_tenant() {
+        use crate::controllers::artifact_initial_admission::{
+            PLATFORM_PATH, PLATFORM_PREVIEW_PATH,
+        };
+        use rustok_api::{HostAuthorityContext, with_host_authority_scope};
+        let settings = RustokSettings::default();
+        let router = build_application_router(RuntimeHostMode::Api, &settings);
+        let db = rustok_test_utils::db::setup_test_db_with_migrations::<
+            rustok_migrations::SqliteTestMigrator,
+        >()
+        .await;
+        let ctx = crate::services::server_runtime_context::ServerRuntimeContext::new(db, settings);
+        let app = router.with_state(ServerAuthRuntime::without_auth(ctx));
+        let actor = uuid::Uuid::new_v4();
+        let read = HostAuthorityContext::read(actor).unwrap();
+        let manage = HostAuthorityContext::manage(actor).unwrap();
+        for path in [PLATFORM_PATH, PLATFORM_PREVIEW_PATH] {
+            let body = if path == PLATFORM_PATH {
+                serde_json::json!({"slug":"test_module","version":"1.0.0",
+                    "confirmationDigest":format!("sha256:{}", "a".repeat(64)),
+                    "idempotencyKey":uuid::Uuid::new_v4()})
+            } else {
+                serde_json::json!({"slug":"test_module","version":"1.0.0"})
+            };
+            for (authority, task_scope, status) in [
+                (None, None, StatusCode::FORBIDDEN),
+                (Some(read), Some(read), StatusCode::FORBIDDEN),
+                (Some(manage), None, StatusCode::FORBIDDEN),
+                // Independently authenticated host, no tenant or user session.
+                // Disabled deployment policy denies fresh admission.
+                (Some(manage), Some(manage), StatusCode::SERVICE_UNAVAILABLE),
+            ] {
+                let mut request = Request::builder()
+                    .method("POST")
+                    .uri(path)
+                    .header("Content-Type", "application/json")
+                    .body(axum::body::Body::from(body.to_string()))
+                    .unwrap();
+                if let Some(authority) = authority {
+                    request.extensions_mut().insert(authority);
+                }
+                let response = with_host_authority_scope(task_scope, app.clone().oneshot(request))
+                    .await
+                    .unwrap();
+                assert_eq!(response.status(), status, "{path}: {authority:?}");
             }
         }
     }

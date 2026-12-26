@@ -1725,8 +1725,24 @@ rollback without relying on workspace source composition.
 - [x] Remove unguarded Leptos native rollback/finalize entry points and bind
   both Admins to the same authenticated owner transport. Finalization locks
   operator authority and checks the deadline before hold release commits.
-- [ ] Deliver platform-wide and private authenticated registry initial
-  admission. The 2026-12-25 expanded verification on `ccb5204c17` exercised
+- [x] Wire platform-scope initial admission through separate host-only REST
+  preview/confirm using the existing authenticated Host Manage contract, never
+  a tenant role or browser-supplied scope. Require explicit platform-only
+  deployment release approval, recheck the exact request actor/scope at the
+  owner boundary, share tenant-path verification and CAS, and preserve
+  inactive admission and scope-bound replay. Neither Admin gains a host token.
+  Platform serving selection remains a separate governed boundary. Scoped
+  verification: 13 initial-admission server tests, seven artifact-security
+  and fourteen host-authority tests (one overlapping test), all 53 ordinary
+  installation-owner cases and both ignored PostgreSQL installation scenarios
+  on disposable 17.12 passed. The two independent pools raced platform
+  admission, produced one platform receipt and event with no tenant, and
+  verified scoped replay, current-operator denial and inactive admission.
+  The owner published-release test also replays after yank without external
+  I/O. These tests use explicit registry/verifier fixtures and do not establish
+  mounted production verifier or fleet behavior.
+- [ ] Deliver private authenticated registry initial admission and mounted
+  platform-specific verification. The 2026-12-25 expanded verification on `ccb5204c17` exercised
   71 PostgreSQL owner/integration cases (including real migration and lock
   races) and a real disposable HTTPS OCI registry publication/digest-readback
   round-trip with strict certificate verification. These are meaningful
@@ -1747,11 +1763,25 @@ rollback without relying on workspace source composition.
   independent controller-loss scenarios passed; the latter closed ingress
   before expiry and retained the local launch fence without a restart.
   Authenticated production registry, signed production artifacts, production
-  placement and different-inventory migration remain pending. The owner now
+  placement and production different-inventory migration acceptance remain
+  pending. The owner now
   implements separate Recovery lease/continuity and retained-release atomic
-  activation gates; the signed Recovery installer and mTLS/host/agent
-  renewable handoff must still be mounted and exercised before permanent
-  physical Recovery serving/activation can be accepted.
+  activation gates. Separate signed Recovery installer commands, execution
+  mTLS RPCs and the Recovery-only host/agent renewable handoff are mounted.
+  The compatible Core local rehearsal passed sustained Recovery activation,
+  controller loss after activation and the unchanged temporary-only mode.
+  Distinct same-source server images and the CLI matched exact 13-owner
+  composition; actual PostgreSQL and mTLS proof confirmed retained data,
+  journal and same-PID/port renewal. Subsequent Core physical negative
+  verification linked a disposable image with one added test migration.
+  The exact retained image refused the expanded restored journal, and the
+  signed maintenance request could not stop the live predecessor, alter
+  its journal or change the active heads; fresh account writes succeeded.
+  Recovery separately refused signed incompatible and wrong-journal
+  approvals against a live incumbent, then completed after exact compatible
+  approval. Production placement/signing, real release-pair acceptance
+  and incompatible-inventory backup restoration/domain reconciliation
+  remain separate work.
   See the [Modules implementation plan](../../crates/modules/rustok-modules/docs/implementation-plan.md)
   for the exact scoped regression evidence and fixture repairs.
 - [x] Revalidate the exact admitted graph before plain/governed activation and
@@ -2718,11 +2748,17 @@ credentials.
    additionally binds a successful result to a fixed `output/component.wasm`,
    rehashes it, validates Component Model bytes, and compares the root
    imports/exports with runner evidence. A deployment-owned `wasm-tools` stage
-   extracts WIT from that same fixed payload; the worker parses it and requires
-   the requested package, world, version, and complete import/export surface to
-   match exactly.
-10. Require the configured WIT world and reject undeclared imports. This is
-    enforced from Component-derived WIT rather than runner-provided text.
+   extracts WIT from that same fixed payload; the worker binds the requested
+   package, world and version to the canonical SDK WIT and compares the
+   decoded import/export surface and full function signatures with that
+   source and the inspected binary. A concrete binary does not encode its
+   original world label; the pinned decoder synthesizes unversioned
+   `root:component/root`. Only this derived label or the exact canonical
+   identity is accepted, not arbitrary source-world substitutions.
+10. Require the configured canonical WIT world, versioned broker interface,
+    complete function names/kinds, ordered parameters and result types, and
+    reject undeclared imports and unsupported ABI shapes. This is enforced
+    from Component-derived WIT rather than runner-provided text.
     After this inspection, the worker combines the validated source
     declaration with the independently verified component digest and creates
     `module-artifact-descriptor.json` exactly once. Runner-provided descriptor
@@ -2775,6 +2811,13 @@ The terminal result contains:
   Wasmtime host binding consumes that exact file rather than retaining an
   inline duplicate. The SDK is product-neutral and has no server, database,
   marketplace, AI, Alloy, network-client, or platform-runtime dependency.
+  The SDK's pinned maintainer-side generator now emits reproducible shipped
+  Rust, so the untrusted guest build does not need the generator's
+  build-script-bearing dependency closure. Its WASI P2-only dynamic allocator
+  uses script-free `talc`; the worker still verifies every lock archive
+  before Cargo. Both checkout-SDK fixtures passed the four-archive strict
+  cache stage, immutable seed and actual component checks in CI; see the
+  [SDK owner plan](../../crates/utils/rustok-module-sdk/docs/implementation-plan.md#script-free-guest-dependency-closure).
 - [x] Add `rustok module` CLI flows for init, validate, test, build, package,
   inspect, and publish through existing CLI provider contracts.
   `rustok-modules-cli` now implements the canonical init/validate/test/build/

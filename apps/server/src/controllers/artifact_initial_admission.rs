@@ -1,4 +1,4 @@
-//! Operator-only tenant artifact admission API. Admission is not activation.
+//! Operator-only scoped artifact admission API. Admission is not activation.
 use axum::{
     Json,
     extract::{DefaultBodyLimit, State},
@@ -7,7 +7,7 @@ use axum::{
     routing::post,
 };
 use rustok_api::{
-    AuthContext, AuthPrincipalContext,
+    AuthContext, AuthPrincipalContext, HostAuthorityContext,
     module_marketplace::{
         ArtifactAdmissionConfirmation, ArtifactAdmissionPreviewRequest,
         ArtifactAdmissionPreviewView, ArtifactAdmissionReceiptView,
@@ -88,6 +88,57 @@ pub async fn confirm_artifact_admission(
     Ok(private_json_response(result))
 }
 
+pub(crate) const PLATFORM_PATH: &str = "/api/operator/modules/artifact-admission";
+pub(crate) const PLATFORM_PREVIEW_PATH: &str = "/api/operator/modules/artifact-admission/preview";
+
+#[utoipa::path(
+    post,
+    path = "/api/operator/modules/artifact-admission/preview",
+    tag = "modules",
+    security(("host_authority" = [])),
+    request_body = ArtifactAdmissionPreviewRequest,
+    responses(
+        (status = 200, description = "Reviewed platform release and exact confirmation digest", body = ArtifactAdmissionPreviewView),
+        (status = 400, description = "Invalid release identity"),
+        (status = 403, description = "Host manage authority or platform release approval required"),
+        (status = 409, description = "Release or dependency graph is not eligible"),
+        (status = 503, description = "Initial admission is unavailable")
+    )
+)]
+pub async fn preview_platform_artifact_admission(
+    State(ctx): State<ServerRuntimeContext>,
+    authority: HostAuthorityContext,
+    Json(input): Json<ArtifactAdmissionPreviewRequest>,
+) -> Result<Response> {
+    let result =
+        artifact_initial_admission::preview_platform(&ctx, authority, &input.slug, &input.version)
+            .await?;
+    Ok(private_json_response(result))
+}
+
+#[utoipa::path(
+    post,
+    path = "/api/operator/modules/artifact-admission",
+    tag = "modules",
+    security(("host_authority" = [])),
+    request_body = ArtifactAdmissionConfirmation,
+    responses(
+        (status = 200, description = "Durably admitted platform installation or receipt replay; not activation", body = ArtifactAdmissionReceiptView),
+        (status = 400, description = "Invalid confirmation"),
+        (status = 403, description = "Host manage authority or platform release approval required"),
+        (status = 409, description = "Stale preview or idempotency conflict"),
+        (status = 503, description = "Registry, verifier or admission configuration unavailable")
+    )
+)]
+pub async fn confirm_platform_artifact_admission(
+    State(ctx): State<ServerRuntimeContext>,
+    authority: HostAuthorityContext,
+    Json(input): Json<ArtifactAdmissionConfirmation>,
+) -> Result<Response> {
+    let result = artifact_initial_admission::confirm_platform(&ctx, authority, input).await?;
+    Ok(private_json_response(result))
+}
+
 fn private_json_response<T: serde::Serialize>(value: T) -> Response {
     let mut response = json_response(value);
     response
@@ -106,6 +157,11 @@ pub fn router() -> crate::routes::ServerRouter {
             "/api/modules/artifact-admission",
             post(confirm_artifact_admission),
         )
+        .route(
+            PLATFORM_PREVIEW_PATH,
+            post(preview_platform_artifact_admission),
+        )
+        .route(PLATFORM_PATH, post(confirm_platform_artifact_admission))
         .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
 }
 

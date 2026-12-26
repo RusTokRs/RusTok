@@ -443,17 +443,34 @@ the shared telemetry stack's Tonic dependency.
 For generated native HTTP use
 `cargo xtask module verify-scaffold --generated-mounted-api-tests-only`.
 `--dry-run` previews the two named generated SSR packages, three exact
-tests, dependency and feature graphs and disposable SQLite fixtures; no browser,
-host, non-durable event fallback or external service is selected. Actual
+owner contracts, one FBA retained journal check and four standalone form
+render/admission checks, dependency and feature graphs and disposable
+SQLite fixtures; no browser, host, non-durable event fallback or external
+service is selected. Actual
 registered Leptos server functions are exercised through their HTTP handler with explicit fixture admission.
 The independent JSON and typed rejection checks cover tenant isolation,
 revision conflicts, publication effects and embedded FBA receipt replay.
+The generated HTML forms carry the actor/tenant precondition, original
+revision and explicit publication intent; the actual form handler denies
+retargeted and cross-origin submissions. The FBA owner fixture verifies
+reconstruction and replay of that intent even after a later withdrawal.
 A disposable native title mapping must fail at its named assertion.
 Add `--postgres` with an explicitly disposable
 `RUSTOK_SCAFFOLD_TEST_POSTGRES_URL` with CREATE DATABASE; the matrix then runs
 the same native mounted, FBA mounted and FBA replay contracts against three
 independently supervised PostgreSQL databases. The dry-run lists these
 ignored cases only when explicitly selected and never reads the URL.
+
+For a real standalone HTML form through the remote FBA GraphQL owner use
+`cargo xtask module verify-scaffold --generated-selected-standalone-form-api-tests-only --postgres`
+with the explicit disposable PostgreSQL URL. It supervises the selected
+remote owner and a loopback GraphQL schema, and mounts the unmodified emitted
+URL-encoded server function in an exact child test. Check HTML redirects,
+discarded committed responses, exact body/UUID replay, restored authority,
+durable receipts and Outbox; invert the emitted publication intention to
+prove the owner assertion rejects it. The request-local verified session is
+a fixture projection, not production cookie verification or browser runtime.
+`--dry-run` previews the same named case, graph and negative control.
 
 For a native public SSR storefront run
 `cargo xtask module verify-scaffold --generated-public-mounted-api-tests-only`.
@@ -530,6 +547,32 @@ module allowance revocation. A disposable mounted title mutation must
 fail at its exact assertion. External PostgreSQL, selected gRPC service
 and explicit fixture policy/key material are visible in the dry run; this
 does not certify a separate broker deployment or production host middleware.
+
+Use `cargo xtask module verify-scaffold --generated-selected-next-storefront-api-tests-only --postgres`
+for the actual generated Next Storefront TypeScript route/model and transport,
+existing Apollo executor and Web-binding helpers, on the selected remote
+FBA owner and live Index/Search with acknowledged Outbox delivery. A
+27-record primary tenant exercises real 25-item cursor continuation and
+ranked paging; a foreign record, tampered/scoped cursor, withdrawal before
+replay and allowance revocation verify fail-closed behavior. Compare real
+mounted Leptos first pages. Only the mandatory pinned frontend npm closure
+is installed; no full browser or default platform host is started.
+
+Use `cargo xtask module verify-scaffold --generated-selected-next-admin-api-tests-only --postgres`
+for the actual generated Next Admin TypeScript transport with the existing
+host Apollo executor, supervised Node 24+ and two disposable PostgreSQL DBs.
+The fixture's loopback GraphQL bridge deliberately discards a committed reply,
+then observes exact UUID replay; reauthorization denial on a retry must not
+create another receipt. It also checks edit/publication and mounted Leptos
+read parity. Install only the pinned mandatory Apollo closure from the
+host lock. No full Next browser host, default platform or production
+authentication middleware is exercised.
+It also checks a genuine retryable INTERNAL_ERROR from an unavailable
+gRPC owner and recovery using the same command UUID, terminal refusal
+without resend, and preservation of prior uncertainty after a revoked
+retry. One exact generated Leptos retry unit checks parity; no full UI
+suite.
+
 
 Use `cargo xtask module verify-scaffold --generated-selected-fba-admin-api-tests-only --postgres`
 for actual generated remote FBA administration through GraphQL and mounted
@@ -754,12 +797,88 @@ scriptless Leptos document does not establish embedded hydration parity.
 Use `--next-admin-only` instead of `--leptos-admin` only for the narrower
 Next Admin live gate; it does not certify both hosts.
 
+### Standalone FBA browser form acceptance (Linux)
+
+For the scriptless FBA record form gate, prepare the disposable source and
+Core-plus-one manifest as in mounted live Admin acceptance, but generate
+the **wired FBA admin-only** owner instead of the native dual fixture:
+
+```bash
+args=(scaffold_matrix_localized --with-db --entity product --fba-resource Posts --admin-resource Posts --ui admin)
+"$work/cli-target/debug/xtask" scaffold "${args[@]}" --dry-run > "$work/preview-1"
+"$work/cli-target/debug/xtask" module new "${args[@]}" --dry-run > "$work/preview-2"
+cmp "$work/preview-1" "$work/preview-2"
+"$work/cli-target/debug/xtask" module new "${args[@]}"
+# Construct the selected manifest as above; embed_admin and embed_storefront
+# must both be false. Resolve only the disposable generated lockfile.
+export RUSTOK_MODULES_MANIFEST="$PWD/modules.scaffold-live.toml"
+cargo tree -p rustok-server --no-default-features \
+  --features redis-cache,mod-translation,mod-scaffold_matrix_localized --prefix none
+cargo build --locked -p rustok-server --bin rustok-server --no-default-features \
+  --features redis-cache,mod-translation,mod-scaffold_matrix_localized
+cargo build --locked -p rustok-admin --bin rustok-admin --no-default-features --features ssr
+python3 "$root/scripts/verify/verify-scaffold-live-storefront.py" \
+  --profile standalone-form --leptos-admin "$CARGO_TARGET_DIR/debug/rustok-admin" \
+  --workspace "$work/ws" --server "$CARGO_TARGET_DIR/debug/rustok-server" \
+  --manifest "$RUSTOK_MODULES_MANIFEST" --pg-bin "$PG_BIN" \
+  --next-dependencies "$root/apps/next-admin/node_modules" \
+  --chromium "$CHROMIUM" --log-dir "$work/standalone-form-logs"
+```
+
+For this profile the dependency path may contain only the installed
+lock-matched `@playwright/test`, `playwright`, and `playwright-core` packages;
+the launcher checks their versions and copies only those packages. It
+starts no Next process, no embedded client or projection check, uses a
+fresh private PostgreSQL database and real Auth/RBAC/Modules host services.
+The browser has JavaScript disabled. The generated form submissions prove
+real cookie login, actual HTML redirects and the original operation UUID.
+Resubmit the captured complete form POST from the authenticated browser
+context, without reconstructing it from current data. Historical
+publication receipts must not resurrect a withdrawn record; current
+module admission, wrong actor, unauthenticated and cross-origin submissions
+must fail. The HTTP resubmission is distinguished from DOM navigation.
+This case does not certify a separate remote gRPC provider or hydrated
+browser; those are independent profiles.
+
+### Live Next FBA browser acceptance (Linux)
+
+Reuse the same Core-plus-one freshly generated wired FBA admin-only owner
+and selected backend build from standalone form acceptance. Install the
+actual Next Admin dependencies from its lockfile in the disposable source:
+no standalone Leptos binary, embedded host, public projection test, or
+full Next test suite is required.
+
+```bash
+cd "$work/ws/apps/next-admin"
+npm ci --ignore-scripts --no-audit --no-fund --cache "$work/npm-cache"
+python3 "$root/scripts/verify/verify-scaffold-live-storefront.py" \
+  --profile next-fba-admin --workspace "$work/ws" \
+  --server "$CARGO_TARGET_DIR/debug/rustok-server" \
+  --manifest "$RUSTOK_MODULES_MANIFEST" --pg-bin "$PG_BIN" \
+  --next-dependencies "$work/ws/apps/next-admin/node_modules" \
+  --chromium "$CHROMIUM" --log-dir "$work/next-fba-admin-logs"
+```
+
+This single browser case logs in through real Auth.js/Rustok credentials
+and the Next BFF. Intercept only the selected generated create/title/
+publication requests, forward each to its actual host, verify the committed
+owner response, then discard two replies to exercise the same-tab journal
+and explicit resend after reload. Clear browser cookies in the same tab
+and log in again as the original actor; a stale BFF session fence must be
+rejected before dispatch, while explicit resume uses the new admitted
+session and the original UUID. Assert retained exact data, one owner
+record, unchanged historical publication replay after withdrawal, current
+tenant and module admission and four unique operation identities. The
+test deliberately loses responses; it does not mock the GraphQL owner.
+It uses an embedded FBA provider, not a separate deployed remote service.
+
 ### Mounted embedded Admin CSR acceptance (Linux)
 
 The current embedded Admin host serves a WASM CSR document at `/admin`.
 It is not the target SSR/hydrate document. For the focused browser fixture
 reuse the fresh generated workspace, add the existing Content capability
-to the selected manifest (required by the server's richtext-assets feature),
+to the selected manifest (required by the server's richtext-assets feature)
+and explicitly enable the corresponding native `mod-content` server feature,
 set `embed_admin = true` and `embed_storefront = false`, and use the exact
 same manifest for both builds. Set `RUSTOK_MODULES_MANIFEST` to this snapshot.
 
@@ -773,7 +892,7 @@ python3 "$root/scripts/verify/prepare-scaffold-embedded-admin.py" \
   --workspace "$PWD" --wasm "$CARGO_TARGET_DIR/wasm32-unknown-unknown/debug/rustok-admin.wasm" \
   --wasm-bindgen "$WASM_BINDGEN"
 cargo build --offline --locked -p rustok-server --bin rustok-server \
-  --no-default-features --features redis-cache,embed-admin,mod-translation,mod-scaffold_matrix_localized
+  --no-default-features --features redis-cache,embed-admin,mod-content,mod-translation,mod-scaffold_matrix_localized
 python3 "$root/scripts/verify/verify-scaffold-live-storefront.py" \
   --profile embedded-admin --workspace "$work/ws" \
   --server "$CARGO_TARGET_DIR/debug/rustok-server" \
@@ -817,7 +936,7 @@ python3 "$root/scripts/verify/prepare-scaffold-embedded-admin.py" \
   --wasm "$CARGO_TARGET_DIR/wasm32-unknown-unknown/debug/rustok_admin.wasm" \
   --wasm-bindgen "$WASM_BINDGEN"
 cargo build --offline --locked -p rustok-server --bin rustok-server \
-  --no-default-features --features redis-cache,embed-admin-hydrate,mod-translation,mod-scaffold_matrix_localized
+  --no-default-features --features redis-cache,embed-admin-hydrate,mod-content,mod-translation,mod-scaffold_matrix_localized
 python3 "$root/scripts/verify/verify-scaffold-live-storefront.py" \
   --profile hydrated-admin --workspace "$work/ws" \
   --server "$CARGO_TARGET_DIR/debug/rustok-server" \
@@ -844,6 +963,43 @@ then repeats a BFF refresh response in the opposite direction. It requires
 the exact successor cookie, distinct private document markers and genuine
 owner data, then runs the unchanged single-origin browser matrix. No
 credentials are printed. Production deployment remains outside this debug fixture.
+
+### Embedded hydrated FBA Admin acceptance (Linux)
+
+For the retained FBA write journal use the **wired FBA admin-only**
+generator arguments in standalone form acceptance, then construct the
+Core + Content + generated-owner embedded Admin manifest from the hydration
+procedure above. Resolve the generated lockfile and build/stage the same
+actual hydrated WASM and selected `embed-admin-hydrate` server. Install the
+lock-matched Tailwind dependencies in the disposable Leptos Admin app for
+asset staging. Only the three lock-matched Playwright packages are required
+from Next Admin; no Next process is started. PostgreSQL server tools and
+`psql` are required for the private owner database and effect witness.
+
+```bash
+python3 "$root/scripts/verify/verify-scaffold-live-storefront.py" \
+  --profile hydrated-fba-admin --workspace "$work/ws" \
+  --server "$CARGO_TARGET_DIR/debug/rustok-server" \
+  --manifest "$RUSTOK_MODULES_MANIFEST" --pg-bin "$PG_BIN" \
+  --next-dependencies "$root/apps/next-admin/node_modules" \
+  --chromium "$CHROMIUM" --log-dir "$work/hydrated-fba-admin-logs"
+```
+
+This distinct browser case requires actual SSR login and protected-record
+DOM identity after hydration, independent Auth, Modules and owner-read
+comparison. The test forwards each native generated FBA write to the real
+host before dropping **both** committed replies (original and immediate
+retry), then explicitly reopens its journal slot in the same browser tab
+after a full document load and real same-actor login. Exact native payload
+and UUID replay, current authority, historical publication receipt without
+resurrection, and one record at revision 4 are checked independently.
+The launcher additionally inspects four completed generated-owner receipts
+and two durable localized refresh facts at revisions 3 and 4 in the
+disposable database. A scriptless record-form or owner GraphQL browser
+fallback is a failure. This is opt-in debug hydration acceptance, not
+packaged release assets, replica, production HTTPS or deployed remote TLS.
+
+### Packaged embedded hydration assets acceptance (Linux)
 
 For the explicit release-assets gate (not a promotion of the default),
 use the same digest-checked composition and the main target directory.

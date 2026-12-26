@@ -194,12 +194,13 @@ pub trait ArtifactAdmissionStore: Send + Sync {
     async fn referenced_blob_digests(&self) -> Result<BTreeSet<String>, ModuleInstallationError>;
 }
 
-/// Host-supplied, transaction-bound authority for tenant artifact mutations.
-/// Credential identity precedes composition/slug locks; permission authority
-/// follows them and the credential deadline is checked at commit. No network
-/// or verifier calls occur while these fences are held.
+/// Host-supplied, transaction-bound authority for scoped artifact mutations.
+/// The host binds actor and scope. Credential identity precedes composition/slug
+/// locks; permission authority follows them. Current credential authority and
+/// any applicable deadline are checked at commit. No network or verifier calls
+/// occur while these fences are held.
 #[async_trait]
-pub trait ArtifactTenantOperatorAuthorizer: Send + Sync {
+pub trait ArtifactOperatorAuthorizer: Send + Sync {
     async fn authorize_identity(
         &self,
         transaction: &sea_orm::DatabaseTransaction,
@@ -236,7 +237,7 @@ pub trait ArtifactServingPolicy: Send + Sync {
 /// A missing policy permits only exact authorized receipt recovery.
 #[derive(Clone)]
 pub struct ArtifactServingAuthorization {
-    pub operator: std::sync::Arc<dyn ArtifactTenantOperatorAuthorizer>,
+    pub operator: std::sync::Arc<dyn ArtifactOperatorAuthorizer>,
     pub policy: Option<std::sync::Arc<dyn ArtifactServingPolicy>>,
 }
 

@@ -18,6 +18,18 @@ fn main() -> Result<()> {
             rustok_backup_archive::verify(open_archive(Path::new(path))?)?,
             "Integrity verified",
         ),
+        [command, path, target] if command == "preview-restore" => {
+            let manifest = rustok_backup_archive::verify(open_archive(Path::new(path))?)?;
+            let target = rustok_backup_archive::CompositionPassport::read(Path::new(target))?;
+            let report =
+                rustok_backup_archive::preview_composition(&manifest.composition, &target)?;
+            writeln!(
+                io::stdout().lock(),
+                "{}",
+                serde_json::to_string_pretty(&report)?
+            )?;
+            return Ok(());
+        }
         [command, path, parent] if command == "stage-restore" => {
             let staged = rustok_backup_archive::stage_restore(
                 open_archive(Path::new(path))?,
@@ -67,7 +79,7 @@ fn main() -> Result<()> {
             )
         }
         _ => bail!(
-            "usage: rustok-backup-archive verify <archive.tar> | stage-restore <archive.tar> <private-parent> | restore-db --isolated-target --trusted-archive <archive.tar> <private-parent> | restore-local-storage <archive.tar> <private-parent> | pack <staging-dir> <archive.tar> | capture --writers-drained <storage-staging-dir> <archive.tar>"
+            "usage: rustok-backup-archive verify <archive.tar> | preview-restore <archive.tar> <target-modules.toml> | stage-restore <archive.tar> <private-parent> | restore-db --isolated-target --trusted-archive <archive.tar> <private-parent> | restore-local-storage <archive.tar> <private-parent> | pack <staging-dir> <archive.tar> | capture --writers-drained <storage-staging-dir> <archive.tar>"
         ),
     };
     writeln!(

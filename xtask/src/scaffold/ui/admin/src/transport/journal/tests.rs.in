@@ -1,0 +1,89 @@
+use super::*;
+use crate::model::{RecordTitle, Rejection};
+use std::{cell::RefCell, collections::BTreeMap};
+
+#[derive(Default)]
+pub(crate) struct MemoryStorage {
+    items: RefCell<BTreeMap<String, String>>,
+    unavailable: bool,
+}
+
+impl Storage for MemoryStorage {
+    fn read(&self, key: &str) -> Result<Option<String>, JournalError> {
+        Ok(self.items.borrow().get(key).cloned())
+    }
+    fn write(&self, key: &str, value: Option<&str>) -> Result<(), JournalError> {
+        if self.unavailable {
+            return Err(JournalError::Unavailable);
+        }
+        let mut items = self.items.borrow_mut();
+        if let Some(value) = value {
+            items.insert(key.into(), value.into());
+        } else {
+            items.remove(key);
+        }
+        Ok(())
+    }
+}
+
+#[test]
+fn retained_journal_refuses_replacement_and_clears_only_matching_terminal_evidence() {
+    let scope = WriteScope {
+        actor_id: Uuid::new_v4(),
+        tenant_id: Uuid::new_v4(),
+    };
+    let storage = MemoryStorage::default();
+    let operation = Operation::Create(RecordTitle {
+        locale: "en".into(),
+        title: "Draft".into(),
+    });
+    let key = Uuid::new_v4();
+    let pending = prepare(&storage, scope, None, operation.clone(), key).unwrap();
+    assert_eq!(load(&storage, scope, None).unwrap(), Some(pending.clone()));
+    assert_eq!(
+        prepare(&storage, scope, None, operation.clone(), Uuid::new_v4()),
+        Err(JournalError::Changed)
+    );
+    let foreign = WriteScope {
+        tenant_id: Uuid::new_v4(),
+        ..scope
+    };
+    assert_eq!(load(&storage, foreign, None).unwrap(), None);
+    assert_eq!(load(&storage, scope, Some(Uuid::new_v4())).unwrap(), None);
+
+    let denial = Err(RequestFailure::Rejected(Rejection::Access));
+    assert!(!settle(&storage, &pending, true, &denial).unwrap());
+    verify(&storage, &pending).unwrap();
+    let mut record = Record {
+        id: Uuid::new_v4(),
+        revision: "0".into(),
+        published: false,
+        title: "Draft".into(),
+        requested_locale: "en".into(),
+        effective_locale: "en".into(),
+        available_locales: vec!["en".into()],
+    };
+    assert!(!settle(&storage, &pending, true, &Ok(record.clone())).unwrap());
+    record.revision = "1".into();
+    assert!(settle(&storage, &pending, true, &Ok(record)).unwrap());
+    assert_eq!(load(&storage, scope, None).unwrap(), None);
+    assert_eq!(verify(&storage, &pending), Err(JournalError::Changed));
+
+    let next = prepare(&storage, scope, None, operation.clone(), Uuid::new_v4()).unwrap();
+    assert!(settle(&storage, &next, false, &denial).unwrap());
+    let bad_storage = MemoryStorage {
+        unavailable: true,
+        ..Default::default()
+    };
+    assert_eq!(
+        prepare(&bad_storage, scope, None, operation.clone(), key),
+        Err(JournalError::Unavailable)
+    );
+    storage
+        .write(&scope.key(None), Some("{\"version\":1}"))
+        .unwrap();
+    assert_eq!(
+        prepare(&storage, scope, None, operation, key),
+        Err(JournalError::Invalid)
+    );
+}

@@ -1,11 +1,14 @@
 use leptos::prelude::*;
-use rustok_auth_ui::ui::leptos::ssr::same_origin_form_session;
+use rustok_auth_ui::{
+    core::tenant_id_from_access_token,
+    ui::leptos::{ServerAuthSnapshot, ssr::same_origin_form_session},
+};
 use rustok_ui_transport::UiTransportPath;
 use uuid::Uuid;
 
 use super::AdminClient;
 use crate::core::{
-    editor::{Editor, Operation, editor_title, failure_copy},
+    editor::{Editor, Operation, failure_copy},
     settings::{Settings, SettingsFields, message},
 };
 use crate::model::{Rejection, RequestFailure};
@@ -26,44 +29,128 @@ async fn form_client() -> Result<AdminClient, ServerFnError> {
     ))
 }
 
+/// Non-secret precondition from the verified, request-local Auth projection.
+/// The submitted values cannot grant authorization: the normal GraphQL owner
+/// must still admit the currently authenticated actor and tenant.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct FormScope {
+    pub actor_id: Uuid,
+    pub tenant_id: Uuid,
+}
+
+impl FormScope {
+    pub(crate) fn from_snapshot(snapshot: &ServerAuthSnapshot) -> Option<Self> {
+        let actor_id = snapshot.user.as_ref()?.id.parse::<Uuid>().ok()?;
+        let tenant_id = tenant_id_from_access_token(&snapshot.session.as_ref()?.token)?
+            .parse::<Uuid>()
+            .ok()?;
+        (!actor_id.is_nil() && !tenant_id.is_nil()).then_some(Self {
+            actor_id,
+            tenant_id,
+        })
+    }
+
+    fn require_current(self, snapshot: Option<&ServerAuthSnapshot>) -> Result<(), ServerFnError> {
+        if snapshot.and_then(Self::from_snapshot) != Some(self) {
+            return Err(ServerFnError::new(
+                "The record form belongs to another actor or tenant",
+            ));
+        }
+        Ok(())
+    }
+}
+
+/// Reconstruct the submitted command, not a command derived from a fresh
+/// record read. FBA receipts must see the original revision and intent even
+/// when the first response was lost after commit. Native owners still enforce
+/// the same optimistic revision themselves.
+pub(crate) fn record_operation(
+    command: &str,
+    record_id: Option<Uuid>,
+    revision: Option<String>,
+    locale: &str,
+    title: &str,
+    original_title: Option<&str>,
+) -> Result<Operation, ServerFnError> {
+    let invalid = || {
+        ServerFnError::new(failure_copy(
+            &RequestFailure::Rejected(Rejection::InvalidInput),
+            true,
+            Some(locale),
+        ))
+    };
+    let target = match (record_id, revision) {
+        (None, None) => None,
+        (Some(id), Some(revision))
+            if !id.is_nil()
+                && revision
+                    .parse::<i64>()
+                    .is_ok_and(|n| n > 0 && n.to_string() == revision) =>
+        {
+            Some((id, revision))
+        }
+        _ => return Err(invalid()),
+    };
+    match (command, target) {
+        ("save", target) => {
+            let operation = Editor::new(None)
+                .save(locale, title, Some(locale))
+                .map_err(|issue| ServerFnError::new(issue.message))?
+                .ok_or_else(invalid)?;
+            let Operation::Create(copy) = operation else {
+                return Err(invalid());
+            };
+            Ok(match target {
+                Some((id, revision)) => Operation::Save { id, revision, copy },
+                None => Operation::Create(copy),
+            })
+        }
+        ("publish" | "withdraw", Some((id, revision))) if original_title == Some(title) => {
+            let locale = rustok_api::TenantLocale::new(locale)
+                .map_err(|_| invalid())?
+                .into_inner();
+            Ok(Operation::Publication {
+                id,
+                revision,
+                published: command == "publish",
+                locale,
+            })
+        }
+        _ => Err(invalid()),
+    }
+}
+
 #[server(name = Submit__MODULE_STEM__RecordForm, prefix = "/api/fn", endpoint = "__SLUG__/admin/record-form")]
 async fn submit_record_form(
     command: String,
     record_id: Option<Uuid>,
     revision: Option<String>,
     locale: String,
-    title: String__ADMIN_KEY_PARAM__,
+    title: String,
+    original_title: Option<String>,
+    actor_id: Uuid,
+    tenant_id: Uuid__ADMIN_KEY_PARAM__,
 ) -> Result<(), ServerFnError> {
     let client = form_client().await?;
+    FormScope {
+        actor_id,
+        tenant_id,
+    }
+    .require_current(use_context::<ServerAuthSnapshot>().as_ref())?;
     let error = |failure| ServerFnError::new(failure_copy(&failure, true, Some(&locale)));
-    let invalid = || error(RequestFailure::Rejected(Rejection::InvalidInput));
-    let mut editor = Editor::new(record_id);
-    if let Some(id) = record_id {
-        let load = Operation::Load {
-            id,
-            locale: Some(locale.clone()),
-        };
-        let record = client.execute(load.clone()__ADMIN_NEW_KEY__).await.map_err(error)?;
-        if Some(record.revision.as_str()) != revision.as_deref() {
-            return Err(error(RequestFailure::Rejected(Rejection::Conflict)));
-        }
-        if !editor.apply(&load, record) {
-            return Err(invalid());
-        }
-    }
-    let op = match command.as_str() {
-        "save" => editor
-            .save(&locale, &title, Some(&locale))
-            .map_err(|issue| ServerFnError::new(issue.message))?,
-        "publication" => {
-            let record = editor.record.as_ref().ok_or_else(invalid)?;
-            editor.publication(editor_title(record) != title)
-        }
-        _ => None,
-    }
-    .ok_or_else(invalid)?;
-    let record = client.execute(op.clone()__ADMIN_KEY_VALUE__).await.map_err(error)?;
-    if !editor.apply(&op, record.clone()) {
+    let op = record_operation(
+        &command,
+        record_id,
+        revision,
+        &locale,
+        &title,
+        original_title.as_deref(),
+    )?;
+    let record = client
+        .execute(op.clone()__ADMIN_KEY_VALUE__)
+        .await
+        .map_err(error)?;
+    if !op.accepts(&record) {
         return Err(ServerFnError::new(
             "The record write could not be confirmed",
         ));
@@ -112,4 +199,166 @@ async fn submit_settings_form(
     }
     leptos_axum::redirect("/modules/__ROUTE__/settings/records");
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::response::IntoResponse;
+    use rustok_auth_ui::model::{AuthSession, AuthUser};
+
+    #[tokio::test]
+    async fn exact_record_form_command_and_scope_survive_replay() {
+        let id = Uuid::new_v4();
+        let save = || {
+            record_operation(
+                "save",
+                Some(id),
+                Some("17".into()),
+                "en",
+                "  New title  ",
+                Some("Old title"),
+            )
+        };
+        assert_eq!(
+            save().unwrap(),
+            Operation::Save {
+                id,
+                revision: "17".into(),
+                copy: crate::model::RecordTitle {
+                    locale: "en".into(),
+                    title: "New title".into()
+                },
+            }
+        );
+        assert_eq!(save().unwrap(), save().unwrap());
+        for (command, expected) in [("publish", true), ("withdraw", false)] {
+            let operation = record_operation(
+                command,
+                Some(id),
+                Some("18".into()),
+                "en",
+                "New title",
+                Some("New title"),
+            )
+            .unwrap();
+            assert_eq!(
+                operation,
+                Operation::Publication {
+                    id,
+                    revision: "18".into(),
+                    published: expected,
+                    locale: "en".into()
+                }
+            );
+        }
+        assert!(
+            record_operation(
+                "publication",
+                Some(id),
+                Some("18".into()),
+                "en",
+                "New title",
+                Some("New title")
+            )
+            .is_err()
+        );
+        assert!(
+            record_operation(
+                "publish",
+                Some(id),
+                Some("18".into()),
+                "en",
+                "Unsaved",
+                Some("New title")
+            )
+            .is_err()
+        );
+        assert!(
+            record_operation("save", Some(id), Some("018".into()), "en", "Title", None).is_err()
+        );
+        assert!(record_operation("save", Some(id), None, "en", "Title", None).is_err());
+        assert!(record_operation("save", None, Some("18".into()), "en", "Title", None).is_err());
+        assert!(record_operation("save", None, None, "en", " ", None).is_err());
+        assert!(matches!(
+            record_operation("save", None, None, "ru", "Draft", None).unwrap(),
+            Operation::Create(_)
+        ));
+
+        // Only a fixture projection, not a credential or token verification test.
+        let actor = Uuid::new_v4();
+        let mut snapshot = ServerAuthSnapshot {
+            user: Some(AuthUser {
+                id: actor.to_string(), email: "fixture@example.invalid".into(), name: None,
+                role: "fixture".into(), email_verification_required: false, permissions: vec![],
+            }),
+            session: Some(AuthSession {
+                token: "header.eyJ0ZW5hbnRfaWQiOiIzZGEyNWQ5Yi1iYzUyLTRlNTAtYTNmZC0zZTA1MDhjM2IzZTEifQ.signature".into(),
+                expires_at: 1000, tenant: "fixture".into(),
+            }),
+        };
+        let scope = FormScope::from_snapshot(&snapshot).unwrap();
+        assert_eq!(scope.actor_id, actor);
+        assert_eq!(
+            scope.tenant_id.to_string(),
+            "3da25d9b-bc52-4e50-a3fd-3e0508c3b3e1"
+        );
+        assert!(scope.require_current(Some(&snapshot)).is_ok());
+        assert!(
+            FormScope {
+                tenant_id: Uuid::new_v4(),
+                ..scope
+            }
+            .require_current(Some(&snapshot))
+            .is_err()
+        );
+        // Mount the real generated form endpoint. A different actor or
+        // cross-origin submission must fail at admission, before any owner call.
+        let _ = any_spawner::Executor::init_tokio();
+        let mut fields = url::form_urlencoded::Serializer::new(String::new());
+        fields.append_pair("command", "save");
+        fields.append_pair("locale", "en");
+        fields.append_pair("title", "Draft");
+        fields.append_pair("actor_id", &Uuid::new_v4().to_string());
+        fields.append_pair("tenant_id", &scope.tenant_id.to_string());
+        __ADMIN_FORM_TEST_KEY__
+        let body = fields.finish();
+        for (site, expected) in [
+            (
+                "same-origin",
+                "The record form belongs to another actor or tenant",
+            ),
+            ("cross-site", "A same-origin browser form is required"),
+        ] {
+            let request = axum::http::Request::post(RECORD_ACTION)
+                .header("content-type", "application/x-www-form-urlencoded")
+                .header("accept", "application/json")
+                .header("sec-fetch-site", site)
+                .header("sec-fetch-mode", "navigate")
+                .header("sec-fetch-dest", "document")
+                .body(axum::body::Body::from(body.clone()))
+                .unwrap();
+            let auth = snapshot.clone();
+            let response = leptos_axum::handle_server_fns_with_context(
+                move || {
+                    provide_context(UiTransportPath::Graphql);
+                    provide_context(auth.clone());
+                },
+                request,
+            )
+            .await
+            .into_response();
+            let bytes = axum::body::to_bytes(response.into_body(), 16 * 1024)
+                .await
+                .unwrap();
+            let text = String::from_utf8_lossy(&bytes);
+            assert!(
+                text.contains(expected),
+                "form admission should reject {site} before dispatch: {text}"
+            );
+        }
+        snapshot.user.as_mut().unwrap().id = Uuid::new_v4().to_string();
+        assert!(scope.require_current(Some(&snapshot)).is_err());
+        assert!(scope.require_current(None).is_err());
+    }
 }

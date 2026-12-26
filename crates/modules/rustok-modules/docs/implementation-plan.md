@@ -1584,8 +1584,10 @@ clearance. Recovery of health on the already-active release may reconverge
 without a second activation; loss of the retained predecessor's health
 settles the staged candidate. Claim/report/heartbeat settlement rechecks
 lease expiry. Production
-release-authorizer composition, physical process quiescence, restart and
-sustained Recovery activation remain open. The native drain/launch owner
+release-authorizer composition remains open. Physical process quiescence,
+restart and sustained Recovery activation now have local compatible Core
+fixture evidence described below; real deployment acceptance is separate.
+The native drain/launch owner
 now revalidates independent authority and deadlines before decision commit,
 checks the exact trace and correlation on authorization/stop replay, and
 does not redeliver expired or deadline-less stop authority. Dispatch and
@@ -1610,9 +1612,78 @@ authorization/read/renew/handoff, requires acknowledgement of the live
 temporary traffic before renewal, and atomically reselects the retained
 release after an observed new generation. Post-activation continuity binds
 the Recovery domain, original authority and live migration journal. The
-stock Recovery CLI, execution mTLS and host/agent handoff have not yet been
-composed for this owner path and must fail closed until mounted evidence is
-obtained.
+stock Recovery CLI, execution-only mTLS read/renew RPCs and private
+Recovery host/agent handoff now compose this owner path. The optional
+renewable bridge requires exact delivery, host acknowledgement and ongoing
+owner validation; without the handoff the existing temporary window remains.
+The local linked Core rehearsal on base `4543b095c8` with these
+changes passed all three opt-in PostgreSQL 17.12 scenarios: ordinary
+sustained Recovery, controller loss after activation, and temporary-only
+Recovery. Two independently linked debug Core server images from the
+same changed source used different bin optimization options (distinct
+SHA-256), matched the CLI's exact 13-owner composition and passed
+startup probes. Each scenario ran the exact predecessor drain and
+successor paused subprocess checks, real PostgreSQL backup/restore,
+actual installer CLI, dedicated mTLS controller and node agent, and
+healthy loopback TLS SMTP readiness. The sustained scenarios refused
+a wrong signed cutover plan and degraded activation, replayed the
+exact immutable authorizations, acknowledged and renewed the same
+Recovery process/listener beyond the original temporary expiry,
+reselected the retained release and read/wrote persisted accounts
+without modifying the migration journal. Losing the controller
+withdraws ingress before the renewable deadline, ends the retained
+process and preserves the durable release heads and local launch fence.
+Temporary-only mode still withdraws by its original deadline without
+activating. This is compatible-inventory local fixture evidence, not
+production signing, registry, placement or different-inventory acceptance.
+After rebasing onto `f7d4a160d8` (and the documentation-only
+`d24e08eaef`), scoped checks passed four runtime frame tests, four
+transport tests including actual mTLS principal/dispatch isolation,
+12 installer persistence tests including a disposable PostgreSQL
+migration-journal drift refusal, five installer CLI contract tests
+and eight node-agent serving tests including the three live mTLS
+Update bridge regressions. No workspace-wide test suite was run.
+
+  Incompatible inventory / signed Recovery refusal verification (2026-12-26):
+  built three separate debug Core executables from base `979ccf1925`.
+  The predecessor uses the existing inventory; the second uses the same
+  inventory with different bin optimization; the third is a disposable
+  build variant registering exactly one fixture-only Channel migration
+  `m20261226_000026_fixture_recovery_inventory` after the module binding
+  archive migration. Its up creates the empty fixture table
+  `fixture_recovery_inventory(id integer primary key)`. The temporary
+  registration/source was removed before owner test compilation and was
+  never integrated. All three actual server startup probes and the CLI
+  matched the 13-owner composition; executable SHA-256 prefixes were
+  `c5f9ed433ad0`, `9961e480d50a`, and `be588032483e`, respectively.
+  On disposable PostgreSQL 17.12 with the real CLI, controller and mTLS
+  drain agent, the negative Update fixture restored the predecessor backup
+  to a separate database, ran the additional executable migration, verified
+  every original journal row/timestamp plus exactly one new row, and confirmed
+  the exact retained image exited with classified `schema_readiness` (27)
+  without a listener. The original journal, active release and rollout state
+  remained unchanged; the signed incompatible rehearsal was rejected before
+  any stop authorization, and the original serving process read old accounts
+  and created/read a fresh account after refusal. The previous fixture
+  required an underlying database error string, which the managed host now
+  deliberately redacts; it was corrected to check the canonical typed stage.
+  The compatible physical scenario on the same build base then exercised real
+  Update followed by Recovery. The CLI refused an independently signed
+  negative Recovery decision and the live owner refused a positive signed
+  decision bound to a different journal, without a drain authorization,
+  owner-head/journal change or interruption of persisted account access.
+  Only the subsequent exact compatible approval stopped the incumbent and
+  completed the actual retained process's worker/traffic/ingress, renewed
+  serving and release activation. Physical tests use fixture trust and local
+  processes, not production signing, or a real incompatible release pair
+  admitted to a live fleet. The isolated backup is not restored over the
+  original database. Different-inventory return-to-service via data restore
+  and domain reconciliation remains a separate acceptance boundary.
+  Both physical scenarios passed; the negative scenario also passed the
+  real predecessor drain subprocess, and the compatible scenario passed
+  real predecessor and paused successor subprocess checks. On the refreshed
+  `5de08c037f` main, all 16 scoped distribution-rollout owner tests passed
+  (11 ordinary, five PostgreSQL). No full workspace suite was run.
 
   Recovery owner activation verification (2026-12-26, base `478e5ffd`):
   all 16 scoped distribution-rollout library cases passed (11 ordinary,
@@ -2976,9 +3047,14 @@ were intentionally not run.
   before composition/slug, role/policy afterward, deadline before commit.
   Exact scoped receipt lookup and permission repair can proceed without a
   live catalog, storage or verifier; no fresh admission can use receipt
-  recovery to bypass review. Platform-wide and private registry credential
-  admission, PostgreSQL lock/race and physically observed activation remain
-  separate production milestones. See the
+  recovery to bypass review. Host-only platform preview/confirm now derives
+  a platform command from deployment-owned host-manage authority, requires
+  explicit platform release approval, and checks exact actor, scope and
+  request authority at each owner transaction boundary. It shares the
+  tenant pipeline, CAS, verifier, registrar and I/O limit; no browser receives
+  a host credential and no activation follows admission. Platform lifecycle,
+  private credential access and mounted platform-specific verification
+  remain separate production milestones. See the
   [server README](../../../../apps/server/docs/README.md#tenant-initial-artifact-admission-2026-12-25)
   and [consolidation plan §3.2](../../../../docs/modules/module-control-plane-consolidation-plan.md#32-dependency-resolution-and-lock-graph).
   Tenant admission follow-up (2026-12-25, owner base `18cf560b`):
@@ -3228,7 +3304,10 @@ were intentionally not run.
   predecessor/backup evidence for compatible Core. Different migration
   inventories, a permanent owner-authorized Recovery serving/activation
   transition, real multi-node placement, production signing and registry
-  credentials remain separate open acceptance boundaries.
+  credentials were separate open acceptance boundaries at that point.
+  The later Core evidence above covers compatible sustained Recovery and
+  local negative incompatible-inventory refusal, not fleet deployment or
+  data restoration/reconciliation across incompatible inventories.
 
   Tenant lifecycle and removal now share the exact lock graph reverse
   dependency check. Deactivation checks the prospective active selection

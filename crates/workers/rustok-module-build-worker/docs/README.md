@@ -317,14 +317,61 @@ reported imports/exports to equal the root component's inspected interface.
 The opt-in rendered WASI workflow additionally diagnoses the actual
 `wasm-tools 1.263.0` release extraction: its upstream archive and
 executable SHA-256 are independently pinned, and the exact binary is
-passed through the same `PinnedTool`, bounded subprocess and unchanged
-WIT comparator. It records the decoded package/world, root names, source,
-extracted WIT and component digests, and the explicit comparator decision.
-The diagnostic itself is not an admission success; CI evidence is pending.
+passed through the same `PinnedTool` and bounded subprocess. It records
+the decoded package/world, root names, source, extracted WIT and component
+digests, and requires the canonical signature comparator to accept both
+actual binaries. Local fixture evidence is not full worker admission.
+[Run 51903936673](https://github.com/RusTokRs/RusTok/actions/runs/51903936673)
+on `8dbb62c` passed component root validation and verified the pinned
+executable but both helper invocations returned
+`Internal("wasm-tools WIT inspection exited unsuccessfully")`.
+Inspection of the checksum-verified upstream `wasm-tools 1.263.0`
+crate (SHA-256
+`14b8ed798ec13f0e0939dcc403836ba5fd7fb29ff9772e6438a9bcc227bfdc96`)
+showed that `WitOpts::decode_input` reads every present positional path
+using `std::fs::read`, including an explicit dash; it reads stdin only
+when the argument is absent. The worker now omits that argument entirely,
+with an exact two-argument/stdin regression and unchanged failure
+classification. [Run 51905888829](https://github.com/RusTokRs/RusTok/actions/runs/51905888829)
+on `fe27bdf` passed real extraction for both unchanged binaries; the former
+comparator still returned `wit_contract_mismatch` on the decoder's root label.
 
-The pinned `wasm-tools component wit -` executable receives the exact
-digest-verified bytes via stdin, not a mutable payload path. The worker parses the extracted WIT and requires the request's
-package, world, version, and complete import/export surface to match exactly.
+The pinned `wasm-tools component wit` executable receives the exact
+digest-verified bytes via stdin, not a mutable payload path. The immutable
+request must select the exact canonical SDK WIT package, world and version.
+The checksum-verified `wit-parser 0.263.0` concrete-component decoder
+source (SHA-256
+`874d6ce9db4261cb66980ab14f3da066b24292497b6f46f988c0d1b9b27913f3`)
+explicitly synthesizes the unversioned `root:component/root` label because
+the original package/world label is not encoded in the concrete binary.
+The worker recognizes precisely that label (or the exact canonical world),
+then compares the actual Component Model root names and decoded WIT shape
+to the sole SDK WIT source. The versioned host identity, complete function
+set, function kind, ordered parameter names/types and result types must
+match; unsupported shapes, extra resources/types or extra roots are refused.
+The focused CI covers identity, signature and root-drift refusals and
+requires acceptance of both actual extracted guests.
+[Run 51907985233](https://github.com/RusTokRs/RusTok/actions/runs/51907985233)
+on `f7d4a160d865e22670788b83e5bcb0e343398d92` passed all 28 exact test
+invocations (12 template, 16 Alloy), including the four WIT regressions in
+each job and actual acceptance after bounded extraction. Both components
+exposed the same 290-byte extracted WIT SHA-256
+`354f1cd66902875f2bfcd2af0ce38df9a8d621c2dc236da24ad9990b7e71f3a6`,
+canonical WIT SHA-256
+`ccbf131a80302368355a92525463a1d6ed5f98b4a04bb7bf7192a3bcd3b89438`,
+and pinned executable SHA-256
+`694cb37dcda84a5d557334c1db882b986e43061abdb0af976b41b1614ee4530b`.
+The template component SHA-256 was
+`9227412e7f8d73be69bebdf4bc35ebcd18656ae6d055e3d501c47cddb7b2d290`;
+Alloy's was `e942487430c338e99bd734c3b2b8dbaf0ae099c1a22d40b65667610444c65043`.
+Both decoded `root:component/root`, imported only
+`rustok:module/host@1.0.0`, exported only `run`, and returned
+`accepted_by_current_wit_comparator`. The Wasmtime execution, exact denial
+controls and scoped formatting also passed. The same diagnostic again
+recorded 12 build-script denials across 38 registry archives per fixture;
+that historical cache stage was refused. The later script-free closure
+passes the [current cold cache gate](#verified-cold-cargo-cache-current-worker-contract),
+which is still distinct from full production worker admission.
 This rejects undeclared capability imports; the runner cannot supply WIT text
 or choose the inspection executable. The JSON result is therefore evidence
 about a fixed output, not an unverified substitute for the payload. Publication
@@ -490,7 +537,7 @@ reports per-package parser denials, and calls the full cache-staging gate
 with the rendered fail-closed policy. The checkout SDK remains a local
 package in that fixture lock; it is excluded from the registry archive
 inventory and cannot certify publication or full worker admission.
-Expected build-script refusal is evidence of the unresolved dependency
+Previous build-script refusal was evidence of the unresolved dependency
 contract, not permission to execute or allow arbitrary build scripts.
 [Run 51902013907](https://github.com/RusTokRs/RusTok/actions/runs/51902013907)
 on `58608be` checked 38 registry archives and 6,141,646 compressed
@@ -506,6 +553,76 @@ evidence artifacts. The other 26 passed the individual archive parser,
 not the full build gate. The complete stage refused with
 `build_script_denied`, before any worker Cargo execution; no script was
 granted and the two prepublication guest executions remained green.
+
+The SDK now ships maintainer-generated bindings instead of a guest build
+macro/runtime dependency and a target-local `talc` allocator instead of
+`dlmalloc`. The new dependency-only lock preflight has four registry
+archives, not 38; it still excludes the unpublished local SDK. The
+unchanged production parser and complete cache staging are required to
+accept every exact archive, reconstruct the immutable seed and verify its
+tree/digest. [Run 51942456814](https://github.com/RusTokRs/RusTok/actions/runs/51942456814)
+on `298648d653d4878d0595f27ac2ec57d699aa0d41` passed both actual
+cache stages and immutable seed reconstruction/verification with zero
+denials. Both separately checked the same four registry archives:
+
+| Package | Version | Archive SHA-256 |
+| --- | --- | --- |
+| `allocator-api2` | `0.4.0` | `c880a97d28a3681c0267bd29cff89621202715b065127cd445fa0f0fe0aa2880` |
+| `lock_api` | `0.4.14` | `224399e74b87b5f3557511d98dff8b14089b3dadafcab6bb93eab67d3aace965` |
+| `scopeguard` | `1.2.0` | `94143f37725109f92c262ed2cf5e59bce7498c01bcc1502d7b9afe439a4e9f49` |
+| `talc` | `5.1.1` | `53f8ad14fa1c1b8635114abf9721076fe1e869572a5f26a52690f407292c80dc` |
+
+Each lock SHA-256 was
+`f08338e93f22e101e9fa0596d17c1caacf814da74f2649327b02c09f4eaef7d3`,
+with 184,439 compressed bytes; snapshot and verified seed digest both
+`sha256:37c380589e20465239455b2bbb1b5685bb1c7e325d67eb0b3980a190da9c54e3`.
+The exact-checksum synthetic build-script and native-link refusals passed
+in each job; no policy permission, target exemption, archive substitution
+or alternate source was introduced. All 30 exact invocations (13 Template,
+17 Alloy) and scoped formatting passed, including regeneration, real WIT
+acceptance and Wasmtime memory growth; the exact new component digests and
+runtime measurements are in the [SDK owner evidence](../../../utils/rustok-module-sdk/docs/implementation-plan.md#script-free-guest-dependency-closure).
+SDK registry publication, the complete registry-backed initial build, remote
+OCI seed-mount and physical deployment evidence remain open.
+
+The next prepublication gate packages the actual SDK with Cargo, validates
+its source inventory, normalized standalone manifest, lock and clean revision
+outside the worker, and uses its verified unpacked source for guest compilation.
+The worker separately hashes the real local compressed archive and passes it
+through the same bounded archive parser and strict manifest admission, using
+the SDK identity from the actual fixture lock. It remains a local package in
+that lock; its locally computed digest is not a registry checksum and it is
+not added to the registry cache. All four registry archives go through the
+same complete stage and seed checks.
+[Run 51947404738](https://github.com/RusTokRs/RusTok/actions/runs/51947404738)
+on `43d3e7089811147d360ceb0331522b0a77362c6f` passed both independent
+actual package inspections: SDK `0.1.0`, 18,815 compressed bytes, SHA-256
+`d87a30804d92031dc305bed30713f26fd98d6355f4285c227305bbc0b97515cc`,
+70,656 expanded bytes including tar framing. Both clean packages contained
+16 files, matched all original source/license/manifest bytes as appropriate,
+passed the exact native author API test and retained the same four registry
+archives and cold seed digest as the preceding CI. All 34 exact invocations
+(15 Template, 19 Alloy), component and WIT hashes, real Wasmtime outcomes
+and scoped formatting passed. The exact qualified local archive and evidence
+are available through the [SDK owner evidence](../../../utils/rustok-module-sdk/docs/implementation-plan.md#exact-release-candidate-package).
+This is not the published SDK archive or isolated OCI build admission.
+
+The explicit registry verification mode of the same workflow independently
+requires the official crates.io sparse-index entry to match the qualified
+SDK checksum and be non-yanked, then checks the corresponding actual
+registry archive against the release revision. Only this mode requires the
+SDK itself to appear as a registry package in the actual fixture lock.
+The unchanged production cold-cache stage and seed verification then cover
+all five registry archives, not four plus a fabricated SDK entry. Local mode
+keeps the SDK as an explicitly patched local package and inspects the local
+archive separately. [Run 51949970457](https://github.com/RusTokRs/RusTok/actions/runs/51949970457)
+on `beb66bb` passed both prepublication paths, 35 exact Rust invocations
+and four exact Python index controls. The new local archive's SHA-256 was
+`9717cd3248075058d54b14bbf9c07d7aba4b4105c4ac6a9df5c889b4933dd0c0`,
+20,245 bytes, accepted independently by the strict parser; four registry
+archives, unchanged seed and actual component checks remained green.
+Registry-positive execution is pending publication; the manual workflow
+neither publishes nor executes a remote OCI worker.
 
 The resolved metadata package identities and edges must be a subset of the
 exact verified lock graph; ambiguous short dependency identities, unknown

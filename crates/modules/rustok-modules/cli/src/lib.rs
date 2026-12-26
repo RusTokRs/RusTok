@@ -1750,6 +1750,77 @@ mod tests {
         assert!(!target.exists());
     }
 
+    /// Exercise the real owner command and pinned Cargo against the published
+    /// registry package. No checkout patch or synthetic lock is supplied.
+    #[tokio::test]
+    #[ignore = "requires the published SDK and the explicit registry CI mode"]
+    async fn init_creates_real_published_sdk_fixture_for_ci() {
+        assert_eq!(
+            std::env::var("RUSTOK_RENDERED_COMPONENT_CI")
+                .ok()
+                .as_deref(),
+            Some("1")
+        );
+        assert_eq!(
+            std::env::var("RUSTOK_SDK_REGISTRY_MODE").ok().as_deref(),
+            Some("1")
+        );
+        let temp = PathBuf::from(std::env::var_os("RUNNER_TEMP").expect("CI temp directory"))
+            .canonicalize()
+            .unwrap();
+        let target = temp.join("rendered-module-component");
+        let input = ModuleTemplateInput {
+            slug: "contract_module".to_string(),
+            version: "0.1.0".to_string(),
+            display_name: "Contract Verification Module".to_string(),
+        };
+        let request = CommandRequest {
+            namespace: "module".to_owned(),
+            name: "init".to_owned(),
+            args: serde_json::json!({
+                "options": { "slug": input.slug, "name": input.display_name, "version": input.version },
+                "positionals": [target]
+            }),
+            dry_run: false,
+        };
+        let outcome = test_provider()
+            .execute(request)
+            .await
+            .expect("real module init");
+        assert_eq!(outcome.exit_code, 0);
+        assert_eq!(outcome.data["sdk_version"], rustok_module_sdk::SDK_VERSION);
+        assert_eq!(outcome.data["template_version"], TEMPLATE_VERSION);
+        let rendered = render(&input).unwrap();
+        for file in rendered.files() {
+            assert_eq!(fs::read(target.join(file.path)).unwrap(), file.contents);
+        }
+        let bytes = fs::read(target.join("Cargo.lock")).unwrap();
+        let lock: toml::Value = toml::from_str(std::str::from_utf8(&bytes).unwrap()).unwrap();
+        let sdk = lock["package"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|p| p["name"].as_str() == Some("rustok-module-sdk"))
+            .collect::<Vec<_>>();
+        let [sdk] = sdk.as_slice() else {
+            panic!("exact published SDK lock identity required")
+        };
+        assert_eq!(
+            sdk["source"].as_str(),
+            Some("registry+https://github.com/rust-lang/crates.io-index")
+        );
+        assert_eq!(
+            sdk["version"].as_str(),
+            Some(rustok_module_sdk::SDK_VERSION)
+        );
+        let expected = std::env::var("SDK_RELEASE_SHA256").unwrap();
+        assert_eq!(sdk["checksum"].as_str(), Some(expected.as_str()));
+        let digest = format!("sha256:{}", hex::encode(Sha256::digest(&bytes)));
+        assert_eq!(outcome.data["dependency_lock_digest"], digest);
+        println!("rendered-component: files={}", rendered.files().len());
+        println!("rendered-cli-lock: {digest}");
+    }
+
     #[test]
     fn rendered_template_uses_the_shared_owner_source_tree_materializer() {
         let root = std::env::temp_dir().join(format!("rustok-module-template-{}", Uuid::new_v4()));

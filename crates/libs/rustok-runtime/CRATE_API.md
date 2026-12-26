@@ -9,6 +9,9 @@ Host runtime foundation helpers providing neutral composition of database handle
 - `module_cache`: Content-addressed module payload cache and artifact preparation.
 - `native_process` (Unix/Windows): shared original-child ownership, exact
   stop capability and asynchronous pipe adaptation for trusted host commands.
+- `update_control`: strict private managed-process frame encoding. The
+  renewable Recovery serving admission uses the distinct `Y` frame, not the
+  Update `Q` frame or temporary Recovery `X` frame.
 
 On Windows, `bind_exclusive_listener` uses Winsock's exclusive address option
 before binding. The host uses it for HTTP serving and the local candidate

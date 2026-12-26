@@ -64,6 +64,9 @@ It operates strictly as a transport boundary:
 - `HeartbeatAssignmentRequest`: Protocol revision and claim ID for active assignment lease renewal.
 - `ReportAssignmentRequest`: Protocol revision and JSON-encoded `ModuleArtifactNodeAssignmentReport`.
 - Native RPCs use the same message envelope and encode `ModuleStaticDistributionAssignmentReport`, not the dynamic DTO.
+- `ReadRecoveryServing` and `RenewRecoveryServing` use the serving envelopes
+  but separate owner Recovery ports; only the authenticated execution identity
+  is accepted. Update serving RPCs cannot read or renew Recovery authority.
 - `ReconcileTopologyRequest`: Desired topology snapshot, policy revision, expected revision, idempotency key, and tracing context.
 
 ### Domain Invariants

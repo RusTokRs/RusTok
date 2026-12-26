@@ -1,0 +1,225 @@
+//! The browser keeps only non-secret scope and the exact owner command.
+//! Storage is recovery evidence, not authority; both transports still admit
+//! each request using current credentials.
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+use crate::core::editor::Operation;
+use crate::model::{Record, RequestFailure};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct WriteScope {
+    pub actor_id: Uuid,
+    pub tenant_id: Uuid,
+}
+
+impl WriteScope {
+    pub(crate) fn new(actor: &str, tenant: &str) -> Option<Self> {
+        let scope = Self {
+            actor_id: actor.parse().ok()?,
+            tenant_id: tenant.parse().ok()?,
+        };
+        (!scope.actor_id.is_nil() && !scope.tenant_id.is_nil()).then_some(scope)
+    }
+
+    pub(crate) fn key(self, target: Option<Uuid>) -> String {
+        format!(
+            "rustok:__SLUG__:record:leptos:{}:{}:{}",
+            self.tenant_id,
+            self.actor_id,
+            target.map_or_else(|| "new".into(), |id| id.to_string())
+        )
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Pending {
+    version: u8,
+    pub scope: WriteScope,
+    pub target: Option<Uuid>,
+    pub key: Uuid,
+    pub operation: Operation,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum JournalError {
+    Unavailable,
+    Invalid,
+    Changed,
+}
+
+pub(crate) trait Storage {
+    fn read(&self, key: &str) -> Result<Option<String>, JournalError>;
+    fn write(&self, key: &str, value: Option<&str>) -> Result<(), JournalError>;
+}
+
+pub(crate) struct SessionStorage;
+
+impl Storage for SessionStorage {
+    fn read(&self, _key: &str) -> Result<Option<String>, JournalError> {
+        #[cfg(target_arch = "wasm32")]
+        {
+            browser_storage()?
+                .get_item(_key)
+                .map_err(|_| JournalError::Unavailable)
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        Err(JournalError::Unavailable)
+    }
+
+    fn write(&self, _key: &str, _value: Option<&str>) -> Result<(), JournalError> {
+        #[cfg(target_arch = "wasm32")]
+        {
+            let storage = browser_storage()?;
+            match _value {
+                Some(value) => storage.set_item(_key, value),
+                None => storage.remove_item(_key),
+            }
+            .map_err(|_| JournalError::Unavailable)
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        Err(JournalError::Unavailable)
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+fn browser_storage() -> Result<web_sys::Storage, JournalError> {
+    web_sys::window()
+        .ok_or(JournalError::Unavailable)?
+        .session_storage()
+        .map_err(|_| JournalError::Unavailable)?
+        .ok_or(JournalError::Unavailable)
+}
+
+fn revision(value: &str) -> bool {
+    value
+        .parse::<i64>()
+        .is_ok_and(|n| n > 0 && n.to_string() == value)
+}
+
+fn locale(value: &str) -> bool {
+    rustok_api::TenantLocale::new(value).is_ok()
+}
+
+fn copy_valid(copy: &crate::model::RecordTitle) -> bool {
+    locale(&copy.locale) && !copy.title.trim().is_empty()
+}
+
+fn valid_operation(target: Option<Uuid>, operation: &Operation) -> bool {
+    match (target, operation) {
+        (None, Operation::Create(copy)) => copy_valid(copy),
+        (
+            Some(target),
+            Operation::Save {
+                id,
+                revision: expected,
+                copy,
+            },
+        ) => !target.is_nil() && *id == target && revision(expected) && copy_valid(copy),
+        (
+            Some(target),
+            Operation::Publication {
+                id,
+                revision: expected,
+                locale: language,
+                ..
+            },
+        ) => !target.is_nil() && *id == target && revision(expected) && locale(language),
+        _ => false,
+    }
+}
+
+fn validate(
+    pending: &Pending,
+    scope: WriteScope,
+    target: Option<Uuid>,
+) -> Result<(), JournalError> {
+    if pending.scope != scope || pending.target != target {
+        return Err(JournalError::Changed);
+    }
+    if pending.version != 1
+        || pending.key.is_nil()
+        || scope.actor_id.is_nil()
+        || scope.tenant_id.is_nil()
+        || !valid_operation(target, &pending.operation)
+    {
+        return Err(JournalError::Invalid);
+    }
+    Ok(())
+}
+
+pub(crate) fn load(
+    storage: &impl Storage,
+    scope: WriteScope,
+    target: Option<Uuid>,
+) -> Result<Option<Pending>, JournalError> {
+    storage
+        .read(&scope.key(target))?
+        .map(|raw| {
+            let pending: Pending = serde_json::from_str(&raw).map_err(|_| JournalError::Invalid)?;
+            validate(&pending, scope, target)?;
+            Ok(pending)
+        })
+        .transpose()
+}
+
+/// Check the storage predecessor immediately before sending any mutation.
+pub(crate) fn prepare(
+    storage: &impl Storage,
+    scope: WriteScope,
+    target: Option<Uuid>,
+    operation: Operation,
+    key: Uuid,
+) -> Result<Pending, JournalError> {
+    if load(storage, scope, target)?.is_some() {
+        return Err(JournalError::Changed);
+    }
+    let pending = Pending {
+        version: 1,
+        scope,
+        target,
+        key,
+        operation,
+    };
+    validate(&pending, scope, target)?;
+    let raw = serde_json::to_string(&pending).map_err(|_| JournalError::Invalid)?;
+    storage.write(&scope.key(target), Some(&raw))?;
+    verify(storage, &pending)?;
+    Ok(pending)
+}
+
+pub(crate) fn verify(storage: &impl Storage, pending: &Pending) -> Result<(), JournalError> {
+    if load(storage, pending.scope, pending.target)?.as_ref() == Some(pending) {
+        Ok(())
+    } else {
+        Err(JournalError::Changed)
+    }
+}
+
+/// A resumed refusal only describes that attempt. Keep the original command
+/// until an identity-matching success; never clear on uncertainty or bad shape.
+pub(crate) fn settle(
+    storage: &impl Storage,
+    pending: &Pending,
+    resumed: bool,
+    result: &Result<Record, RequestFailure>,
+) -> Result<bool, JournalError> {
+    verify(storage, pending)?;
+    let terminal = match result {
+        Ok(record) => pending.operation.accepts(record) && revision(&record.revision),
+        Err(RequestFailure::Rejected(_)) => !resumed,
+        Err(RequestFailure::Transport(_)) => false,
+    };
+    if terminal {
+        storage.write(&pending.scope.key(pending.target), None)?;
+        if load(storage, pending.scope, pending.target)?.is_some() {
+            return Err(JournalError::Changed);
+        }
+    }
+    Ok(terminal)
+}
+
+#[cfg(test)]
+pub(crate) mod tests;

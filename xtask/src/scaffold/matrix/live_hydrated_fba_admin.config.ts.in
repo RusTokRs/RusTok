@@ -1,0 +1,21 @@
+import { defineConfig, devices } from "@playwright/test";
+
+export default defineConfig({
+  testDir: "./tests/scaffold-matrix",
+  testMatch: "live-hydrated-fba-admin.spec.ts",
+  outputDir: "test-results/scaffold-hydrated-fba-admin",
+  workers: 1,
+  forbidOnly: true,
+  retries: 0,
+  timeout: 240_000,
+  expect: { timeout: 30_000 },
+  reporter: "list",
+  use: {
+    ...devices["Desktop Chrome"],
+    baseURL: process.env.RUSTOK_SCAFFOLD_LIVE_BACKEND_URL,
+    extraHTTPHeaders: { "X-Tenant-Slug": process.env.RUSTOK_SCAFFOLD_LIVE_TENANT! },
+    trace: "off",
+    screenshot: "off",
+    launchOptions: { executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE },
+  },
+});

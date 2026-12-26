@@ -336,7 +336,10 @@ pub(super) async fn run_local_recovery_boot() -> Result<(), Box<dyn std::error::
             &ingress.request_file,
             &ingress.handoff_file,
             &ingress.receipt_file,
-        ] {
+        ]
+        .into_iter()
+        .chain(ingress.serving_handoff_file.iter())
+        {
             if !path.is_absolute()
                 || used.contains(&path)
                 || path.parent().is_none_or(|parent| !parent.is_dir())
@@ -476,6 +479,8 @@ struct LocalRecoveryIngressConfig {
     request_file: std::path::PathBuf,
     handoff_file: std::path::PathBuf,
     receipt_file: std::path::PathBuf,
+    #[serde(default)]
+    serving_handoff_file: Option<std::path::PathBuf>,
 }
 
 #[cfg(any(target_os = "linux", windows))]
@@ -513,7 +518,7 @@ impl rustok_artifact_node_agent::NativeIngressExchange for LocalRecoveryIngressC
     async fn await_serving(
         &self,
     ) -> Result<rustok_modules::ModuleStaticNativeServingHandoff, String> {
-        Err("Recovery ingress cannot enter serving".into())
+        await_local_serving_handoff(self.serving_handoff_file.as_deref()).await
     }
 }
 
@@ -566,15 +571,22 @@ impl rustok_artifact_node_agent::NativeIngressExchange for LocalIngressConfig {
     async fn await_serving(
         &self,
     ) -> Result<rustok_modules::ModuleStaticNativeServingHandoff, String> {
-        let Some(path) = &self.serving_handoff_file else {
-            return std::future::pending().await;
-        };
-        loop {
-            if let Some(handoff) = read_local_handoff(path).await? {
-                return Ok(handoff);
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        await_local_serving_handoff(self.serving_handoff_file.as_deref()).await
+    }
+}
+
+#[cfg(any(target_os = "linux", windows))]
+async fn await_local_serving_handoff(
+    path: Option<&std::path::Path>,
+) -> Result<rustok_modules::ModuleStaticNativeServingHandoff, String> {
+    let Some(path) = path else {
+        return std::future::pending().await;
+    };
+    loop {
+        if let Some(handoff) = read_local_handoff(path).await? {
+            return Ok(handoff);
         }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
     }
 }
 

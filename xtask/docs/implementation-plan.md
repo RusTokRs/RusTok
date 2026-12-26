@@ -664,6 +664,290 @@ The fixture uses actual database settings and explicit fixture delegation
 and request authority; does not claim production authentication middleware.
 The mounted title mutation is an independent negative control.
 
+**Generated Next Admin live client increment.** After the selected
+remote administration fixture, the dedicated
+`--generated-selected-next-admin-api-tests-only --postgres` profile runs the
+actual emitted Next Admin TypeScript transport and the existing host Apollo
+GraphQL executor in a supervised Node process. Install only the locked
+mandatory Apollo dependency closure, not a full Next host. A loopback
+test-only HTTP bridge executes the actual generated GraphQL schema on the
+selected host against the independently supervised gRPC owner and separate
+PostgreSQL databases. Discard a successful create response after owner
+commit, verify the client repeats the exact operation UUID and variables,
+observe one durable receipt, then repeat with authority revoked before the
+retry and require a typed denial without another owner write. Check
+localized read/edit/publication, settings-driven pagination, foreign tenant
+denial, and the real mounted Leptos read of the same owner result. Prove an
+isolated generated client title mutation fails the actual consumer
+assertion. This is a real Node/HTTP/client/owner contract with explicit
+fixture request authority, not a mounted Next browser or production RBAC.
+Record exact executable evidence separately.
+
+**Uncertain FBA admin command outcome correction.** The live Next
+Admin case established that a lost committed reply followed by a denied
+retry retains the original receipt. Previously the generated client could
+report only that second denial and let the editor generate a new UUID;
+its retry allowlist also named `INTERNAL_SERVER_ERROR`, while the real
+generated Rust schema emits `INTERNAL_ERROR`. The FBA admin GraphQL
+adapter now annotates ambiguous port failures with the existing
+`outcome: unknown` and actual `retryable` metadata while retaining canonical
+error codes. The Next adapter snapshots identity, intent and session scope,
+retries eligible uncertainty once with that exact UUID, never resends a
+known refusal or explicitly nonretryable failure, and presents unresolved
+prior outcome separately from a retry's denial. The editor therefore
+requires reconciliation before another write. The generated Leptos adapter
+likewise preserves the original transport uncertainty when its one retry
+fails. Extend the same live Next profile with an actual gRPC owner outage:
+the real GraphQL INTERNAL_ERROR is returned after recovery; the existing
+gateway then accepts the same operation UUID. Assert committed-then-revoked
+remains unknown, typed nonretryable/gateway refusal guards do not resend,
+and an exact generated Leptos retry unit. No persistent browser journal or
+production authentication/BFF claim.
+
+**Generated Next Storefront live client increment.** The separate
+`--generated-selected-next-storefront-api-tests-only --postgres` profile
+runs the actual emitted Next storefront route model and GraphQL transport
+with the existing host Apollo executor and Web-binding/header helpers.
+Install only the locked mandatory frontend Apollo closure. A test-only
+loopback HTTP bridge maps the admitted Web/tenant scope to the real
+generated schema and selected remote owner/Index/Search composition.
+Publish 27 localized records in the primary tenant and one foreign copy,
+deliver actual sealed facts through the normal acknowledged Outbox relay,
+then exercise real 25-item continuation, ranked second page, detail and
+missing locale, forged/cross-Web/tenant/locale cursor denial, same-provider
+mounted Leptos page parity, stale projection fencing before refresh,
+withdrawal and allowance revocation. The client does not append owner facts.
+An isolated emitted Next result-title mutation must fail at the real client
+assertion. This is an executable Node/GraphQL/Web-binding-helper contract
+with explicit request/policy fixtures, not full Next browser middleware.
+
+**Generated Next FBA retained-write increment.** The generated Next record
+editor now stores the exact create/title/publication intent, operation UUID,
+expected revision and desired publication state in same-tab session storage
+before dispatch. Scope keys include module, actor, tenant and record/new route,
+not credentials. An unresolved operation blocks a new write, and explicit
+retry replays the retained intent through current admission even after the
+editor is reconstructed. Initial definitive refusal can clear the journal;
+refusal of a later attempt cannot determine whether the first committed.
+Storage failure fails closed. The existing selected Next client profile
+reconstructs the emitted journal over a fixture store and replays all three
+operations against the actual remote owner, with exact receipt and Outbox
+checks. This does not claim full browser, cross-tab, durable offline or
+Leptos journal evidence. Record runtime acceptance separately.
+
+**Generated Leptos FBA retained-write increment.** The generated hydrated
+administrator uses a same-tab journal before any record create, title edit
+or publication dispatch, addressed by the verified projected actor UUID,
+tenant UUID and record/new selection. It retains exact command and UUID;
+explicit replay verifies the predecessor and uses fresh authorization.
+The mounted native endpoint checks optional retained actor/tenant scope
+against trusted request context, including on automatic retries. The
+GraphQL adapter uses its existing frozen admitted bearer and tenant. Scope
+generation changes discard stale UI results; an unsuccessful resumed
+operation never clears an earlier uncertain write. A focused journal unit
+and the existing mounted FBA receipt scenario exercise reconstructed
+commands, actor/tenant retarget rejection, reauthorization and one Outbox
+fact. Browser storage is not authorization or cross-tab durable evidence.
+Record executable acceptance separately.
+
+**Generated standalone record form replay increment.** The plain HTML
+record form now pins the verified projected actor and tenant UUIDs and
+submits the original expected revision, locale and explicit publish/withdraw
+intent. The host still admits same-origin navigation with a verified cookie
+session; the submitted scope is only a precondition, never authority.
+Reconstruct the command from the original form fields before dispatch instead
+of loading the current owner revision or toggling the current publication
+state. Native revision checks still belong to the owner; FBA permits exact
+receipt replay of the original UUID after a lost response, including
+publication replay after a later withdrawal. A form with an unsaved title
+cannot publish. The focused mounted profile adds native/FBA form render and
+command/admission checks, and the FBA owner scenario reconstructs the same
+form command against the actual owner and checks the final state and Outbox.
+This is not full standalone browser cookie verification or a durable form
+journal across newly rendered pages. Record settings form replay is a separate
+contract.
+
+**Selected standalone form owner transport increment.** The separate
+`--generated-selected-standalone-form-api-tests-only --postgres` profile
+exercises the actual emitted HTML record server function with independent
+URL-encoded browser form fields and HTML redirects. A supervised child test
+uses the canonical Rust GraphQL HTTP transport against an isolated HTTP
+bridge executing the actual selected remote administration schema and
+independent gRPC owner on distinct PostgreSQL databases. Inject the explicit
+fixture-verified Auth projection, without claiming production login or
+cookie exchange. Discard both committed create/edit responses, then submit
+the identical body through fresh admission; revoked, foreign, cross-origin
+and dirty-title operations may not create effects. Check exact original
+revision and UUID, durable receipts, a historical publication replay after
+withdrawal, one stored record and two sealed publication/withdrawal facts.
+Flip only the generated publication command in the disposable source and
+require the actual owner intent assertion to fail. Preview the service,
+worker, selected graph, named commands and negative control before execution.
+This does not claim a deployed browser or full host middleware acceptance.
+Record exact executable evidence separately.
+
+**Live standalone FBA browser form increment.** Add a reduced
+`standalone-form` profile to the existing isolated live browser launcher.
+Select only Core and the freshly generated wired admin-only FBA owner,
+with no embedded host, Next process or public projection test. Run the
+actual standalone Leptos Admin and selected backend binaries, private
+PostgreSQL and Chromium with JavaScript disabled; authenticate via the
+real login form and verify the HttpOnly cookie. Submit actual generated
+HTML controls for create/edit/publication/withdrawal, capture original
+form body and UUID, compare owner GraphQL state, and replay the unchanged
+body using the real browser context cookie jar. Observe exactly one
+record, expected revisions and historical replay without resurrection.
+Current module admission, actor precondition, cross-origin metadata
+and missing cookie must reject the captured form. Restore allowance
+before confirming replay. The dependency preparation copies only the
+three lock-matched Playwright runner packages. Distinguish actual
+browser DOM navigation from explicit HTTP resubmission, and embedded
+owner execution from the independent remote provider acceptance.
+The first real-browser run signed in, created and replayed a record, then
+exposed a product defect: FBA default-page-size resolution treated a missing
+static settings row or inherited enablement as a denied module, despite
+the real canonical delegated authority admitting record writes and reads.
+Static settings project tri-state intent and are not effective admission.
+The FBA gateway now uses the default page size when no settings row exists
+and leaves the existing live delegated authorization before dispatch as
+the authoritative module decision. Persisted valid page sizes remain exact;
+invalid data/reader failure stays unavailable. The browser's independent
+list request omits perPage and asserts the declared default; the disable
+gate still must deny replay.
+
+**Live standalone FBA browser evidence, 2026-12-26.** The isolated
+`--profile standalone-form` completed one Chromium 159/Playwright 1.65.1
+case (1/1) on private PostgreSQL 18.7 and real selected Core + generated
+FBA backend and standalone Leptos Admin. Both binaries built from the
+reviewed source tree `d8e5d50692803162f00a27370c66bf2691938eff`
+with matching scaffold alias previews; the backend was rebuilt after
+applying the exact generated gateway correction above. The scriptless
+Admin client binary was unchanged (it invokes GraphQL, not its native
+gateway). Verified actual HttpOnly login, generated HTML create/edit/
+publish/withdraw redirects, same-form UUID and scope, title revisions
+1→2→3→4, one record, inherited default list page size 25, stale
+publication replay after withdrawal, wrong actor/cross-origin/no-cookie
+refusals, live disabled-module rejection and authorized replay after
+re-enablement. Captured HTTP form resubmission shares the actual browser
+cookie jar; it is not a second DOM navigation. Launcher lock-closure
+tests 2/2. The first run exposed the inherited settings defect described
+above; the corrected run completed 1/1. No Next or hydrated browser
+session, external deployment or general platform test is claimed.
+
+**Live Next FBA browser increment.** Extend the existing isolated live
+launcher with a `next-fba-admin` profile using Core plus one freshly
+generated wired FBA admin owner and actual Next Admin/Auth.js/BFF, not the
+standalone Leptos host or a mock API. The named Playwright case forwards
+each selected write to its real owner before dropping two successful
+responses; reconstruct the actual same-tab sessionStorage journal after
+reload, then simulate cookie loss and perform real reauthentication.
+Reject a stale session fence before forwarding, resume with the new
+admitted session but identical command UUID/variables, and verify real
+owner state. Cover create/title/publication replay, later withdrawal,
+historical publication replay without resurrection, wrong tenant and
+cross-origin BFF requests, current module disable/re-enable, and a single
+stored record with four distinct operation identities. The browser runs
+against an embedded FBA owner; external gRPC, hydrated Leptos and
+production deployment are distinct gates.
+
+**Live Next FBA browser evidence, 2026-12-26.** On source tree
+`3f6eeb2fb66edd20dbab54aae5d09750bb3c2469`, synchronized with main
+`918ce55e2756447947889dfe150ba857b606c2b7`, the actual selected backend
+built successfully from matching scaffold alias previews. The fresh
+`--profile next-fba-admin` execution exited 0: Chromium 159, locked
+Next 16.4.6 and Playwright 1.65.1, one private PostgreSQL 18.7 cluster,
+one actual Next dev host with real Auth.js/Rustok login and BFF.
+The one browser case passed (1/1, 1.4 minutes). For create, title and
+publish, the actual host forwarded and observed two committed replies
+before each was deliberately dropped; the journal survived same-tab
+reload and real cookie-loss/relogin, reused the exact original UUID
+and variables under updated session identity, and cleared only after
+the owner response. An old session fence, foreign tenant header and
+cross-origin request were refused before forwarding. Withdrawal left
+revision 4 and one record; historical publication receipt returned the
+original result without reviving current state, including after actual
+module disable/restore. Scoped TypeScript 7.0.2 check and the launcher
+tests (2/2) passed. This was not a general Next suite, full hydrated
+Leptos browser, or deployed remote TLS acceptance.
+
+**Embedded hydrated FBA Admin browser increment.** Add the dedicated
+`hydrated-fba-admin` live launcher profile, limited to Core, Content and
+one generated wired FBA admin owner. It stages the actual hydration bundle,
+requires the original SSR login and protected record DOM to survive after
+Auth, policy and owner-read comparison, and drives only the generated native
+server-function writes. Drop both genuine committed replies of create,
+title and publication, then require explicit same-tab journal recovery across
+new documents and real same-actor reauthentication. Check exact UUID/payload
+replay, no scriptless or owner GraphQL browser fallback, current actor,
+tenant and module admission, historical publication replay after withdrawal,
+four completed owner receipts and two durable refresh facts. The debug
+embedded provider case is distinct from separate deployed TLS or release
+asset qualification. Runtime evidence is recorded separately after execution. The host's fixed
+Admin UI packages and schema features (including Product schema) remain
+compiled even when their owners are absent from the selected runtime
+composition; this is not the isolated RecordPort consumer graph.
+
+**Hydrated FBA harness preparation, 2026-12-26.** The two canonical
+scaffold previews agree; generated architecture and publish metadata pass.
+With the selected manifest the actual hydration WASM library compiled,
+including the generated FBA Admin package, and the exact-lockfile
+wasm-bindgen 0.2.130 staged the JS/WASM assets. The host graph was unchanged
+for the WASM rebuild on main `298648d6`; the later `5de08c03` sync changes
+documentation only. Strict TypeScript 7.0.2 passes and the isolated
+Playwright collection contains one case. The six focused Python launcher
+tests pass. PostgreSQL 18.7 with psql executed the receipt/fact witness
+against a disposable synthetic witness table and rejected a deliberately
+duplicated fact; that does not claim real owner or browser evidence.
+The actual selected server/browser case is still separate runtime evidence.
+The initial selected native host build exposed an inherited
+`E0599`: embedded document admission used the removed
+`HttpUserAdmission::current_user` accessor. Keep canonical
+`validate_native_http_admission` first, then read the same
+`Authenticated` request-local user explicitly. Never re-resolve a new
+identity or skip the bearer, tenant, scope and signing-authority checks.
+The changed server file passes scoped rustfmt and the corrected selected
+server builds. Cold startup on the actual private PostgreSQL cluster then
+exposed a second independent composition defect in the documented recipe:
+the manifest selected Content, but `embed-admin-hydrate` only implied
+richtext/schema features and did not register Content as a native module.
+Both embedded Admin build commands explicitly select `mod-content` rather
+than hiding the missing registry entry or using the default full server.
+
+**Live embedded hydrated FBA browser evidence, 2026-12-26.** The selected
+actual server with `embed-admin-hydrate,mod-content,mod-translation,mod-scaffold_matrix_localized`
+built successfully on main `43d3e708` after the admission-accessor and
+explicit Content registration corrections. The actual 0.2.130 bindgen
+JS/WASM assets and selected host ran on a newly created PostgreSQL
+18.7 cluster, Chromium 159.0.8154.6 and Playwright 1.65.1. The first
+browser execution reached the genuine hydrated login DOM but a JWT
+generation-fence failure terminated the debug host. Preserve the existing
+fence; reserve CPU headroom for the database/host by running Chromium
+at lower priority on a subset of the fixture computer's CPUs. The
+subsequent run reached all four owner writes and correctly rejected the
+disabled module through the current tenant-wide permission check rather
+than the later availability code. Require the documented authority
+denial and confirm actual module state before and after this replay.
+The unchanged selected server and emitted WASM, with that narrow
+test assertion correction, completed `--profile hydrated-fba-admin`
+**1/1 PASS (1.2 minutes), exit 0**. The original server login and
+protected record DOM survived Auth, Modules and owner-read comparison;
+genuine create/edit/publish replies were withheld twice each. Same-tab
+journal recovery after full document loads and a real same-actor login
+used an updated session ID with the exact original native JSON and UUID,
+then withdrawal retained one record at revision 4. Wrong actor/tenant,
+anonymous and disabled-module replay were refused, re-enabled historical
+publication replay did not resurrect the withdrawn record, and no
+scriptless or owner GraphQL browser fallback occurred. The independent
+real database witness passed: exactly four completed generated-owner
+receipts and two durable localized refresh facts at revisions 3 and 4.
+Strict TypeScript, six focused launcher tests and scoped server rustfmt
+passed; the SQL witness independently rejects deliberately duplicated facts.
+The final main sync `1e6118c7` changes only docs, workflows, tests and
+CLI/worker code outside the resolved host and WASM graphs; no Cargo
+manifest, lockfile or selected runtime source changed. No platform-wide
+suite, deployed TLS, separate broker or release host qualification is
+claimed.
+
 **Selected remote FBA projection transport increment.** Generate an
 external selected Distribution profile with the actual gRPC owner
 entrypoint and two separately provisioned PostgreSQL databases. The
@@ -690,18 +974,32 @@ and intent-generation migrations instead of an outdated tenant_modules shape.
 After [two consumers](../../crates/utils/rustok-test-utils/docs/implementation-plan.md#mounted-consumer-tests)
 verify the shared helpers, extend the current scaffold and integration profile.
 
-- [ ] Generate a real operation through each selected transport, with its
+- [x] Generate a real operation through each selected transport, with its
   declared result, denied request and tenant boundary. Exercise writes
   through replay and inspect their documented effects. Generate a port
   consumer for a published port without an HTTP or GraphQL surface.
   Keep private modules on owner-local tests.
-- [ ] Include test-only dependencies, setup and a runnable example. Preview
+- [x] Include test-only dependencies, setup and a runnable example. Preview
   the named target, fixtures, selected providers and required services
   before execution. Keep real external adapters opt-in.
-- [ ] Run the generated checks unchanged in a disposable checkout. Break
+- [x] Run the generated checks unchanged in a disposable checkout. Break
   the response shape or authorization in a disposable fixture and require
   the test to fail for that reason. Verify no unrelated owner or default
   server build enters the test graph.
+
+**Contract-level closeout.** The named generated API, mounted HTTP,
+port-only and separately supervised gRPC/Distribution cases above meet
+the selected transport and dependency-graph criteria; the P1 private/local
+record control below supplies owner-local evidence without published
+ports or endpoints. Both native and FBA selected integrations exercise
+the declared read/write contracts with independent authority, response and
+effect assertions; the disposable negative controls and explicit previews
+witness the runner requirements. The supplementary real Next, scriptless
+Leptos and hydrated Leptos cases prove browser recovery, not isolation of
+the existing embedded host's mandatory schema/UI packages. External TLS,
+separate broker, independent package lifecycle and production release-host
+qualification remain distinct gates rather than implicit claims of this
+generated API checklist.
 
 ## Module authoring sequence
 

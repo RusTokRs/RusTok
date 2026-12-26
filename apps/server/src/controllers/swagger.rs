@@ -92,6 +92,8 @@ use crate::services::server_runtime_context::ServerRuntimeContext;
         // Tenant artifact admission
         crate::controllers::artifact_initial_admission::preview_artifact_admission,
         crate::controllers::artifact_initial_admission::confirm_artifact_admission,
+        crate::controllers::artifact_initial_admission::preview_platform_artifact_admission,
+        crate::controllers::artifact_initial_admission::confirm_platform_artifact_admission,
         // Global artifact release security
         crate::controllers::artifact_security::get_artifact_security_snapshot,
         crate::controllers::artifact_security::quarantine_artifact_release,
@@ -666,6 +668,26 @@ mod tests {
             assert_eq!(
                 serde_json::to_value(security).unwrap(),
                 serde_json::json!([{"bearer_auth": []}])
+            );
+        }
+    }
+
+    #[test]
+    fn artifact_initial_admission_platform_openapi_requires_host_authority() {
+        use utoipa::openapi::HttpMethod;
+        let openapi = ApiDoc::openapi();
+        for path in [
+            crate::controllers::artifact_initial_admission::PLATFORM_PATH,
+            crate::controllers::artifact_initial_admission::PLATFORM_PREVIEW_PATH,
+        ] {
+            let security = openapi
+                .paths
+                .get_path_operation(path, HttpMethod::Post)
+                .and_then(|operation| operation.security.as_ref())
+                .unwrap();
+            assert_eq!(
+                serde_json::to_value(security).unwrap(),
+                serde_json::json!([{"host_authority": []}])
             );
         }
     }

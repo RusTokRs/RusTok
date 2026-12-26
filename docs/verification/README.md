@@ -21,6 +21,42 @@ This section collects verification plans for the main platform circuits and capt
 
 Execution plans and remediation backlogs should not live in this section as an endless task list. Only verification rules, target commands, and links to profile plans remain here.
 
+## Platform backup and restore verification
+
+The [Platform Backup Roundtrip workflow](../../.github/workflows/platform-backup-roundtrip.yml)
+runs exact archive/refusal and module composition preview controls and the real isolated PostgreSQL +
+Local Storage roundtrip (two disposable PostgreSQL 16 clusters, synthetic
+data and actual file bytes). It requires verified referenced objects,
+non-overwriting capture and restore, corrupted archive refusal, preserved
+post-capture source state, restored foreign key/RLS policy metadata,
+restricted database connection and measured capture/restore duration. It
+retains redacted JSON evidence only. Format 2 also checks missing module
+membership, disabled defaults, declaration drift and unknown versions without
+authorizing restore. See the
+[archive owner contract](../../crates/utils/rustok-backup-archive/README.md#verification-boundary).
+[Run 51952040749](https://github.com/RusTokRs/RusTok/actions/runs/51952040749)
+on `b1848448` passed all five exact invocations and scoped formatting. It
+verified an actual 5,829-byte database dump and 8,388,645 Storage bytes,
+8,400,384 archive bytes, 120 ms capture and 256 ms isolated restore on two
+separate disposable PostgreSQL 16 clusters. Both restores retained the same
+snapshot; the post-capture source receipt remained absent from the restored
+copy. The existing database/archive and unauthorized CONNECT denial were
+verified. This is a primitive smoke, not a coordinated backup of a running
+installation, deployment RPO/RTO target or full platform disaster recovery.
+
+[Format 2 run 51956272242](https://github.com/RusTokRs/RusTok/actions/runs/51956272242)
+on `b5370048` passed seven exact unit invocations, the actual isolated
+roundtrip and scoped formatting. It proved source inventory persistence,
+missing/default-disabled/additional module diagnostics and no restore
+authority from the preview. The fixture restored two new databases, verified
+three Storage objects totaling 8,388,645 bytes against database references,
+and excluded the post-capture source receipt. The run captured 8,400,896
+archive bytes in 68 ms and restored in 141 ms; see the
+[redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/51956272242/artifacts/17915217062).
+Actual module/data-owner and applied migration identity, verified forward
+migration compatibility on independently admitted target compositions and
+effective tenant-state verification remain separate required gates.
+
 ## Main Documents
 
 - [Summary Verification Plan](./PLATFORM_VERIFICATION_PLAN.md)
@@ -376,9 +412,86 @@ on `58608be` passed both diagnostics: 38 checksummed archives,
 12 independent build-script refusals and full cache-stage refusal in each
 fixture. The WIT extraction diagnostic now runs independently pinned
 actual `wasm-tools 1.263.0` on the same verified component, parses the
-decoded root and records the unchanged comparator decision; results are
-pending. Neither an expected dependency refusal nor a diagnostic WIT
-result is production build admission or deployment.
+decoded root and records the unchanged comparator decision.
+[Run 51903936673](https://github.com/RusTokRs/RusTok/actions/runs/51903936673)
+failed both actual extractor calls. The released input decoder treats an
+explicit dash as a filename; the worker now omits the positional input,
+retaining exact stdin and nonzero-exit refusal. The checksum-verified
+concrete-component decoder source also confirms the synthetic unversioned
+`root:component/root` label; the worker now compares complete function
+signatures and actual root names to the exact canonical owner WIT contract.
+The fixture CI adds four identity/signature/root regression targets and
+requires actual extracted-WIT acceptance.
+[Run 51905888829](https://github.com/RusTokRs/RusTok/actions/runs/51905888829)
+on `fe27bdf` extracted both unchanged components but the former comparator
+returned `wit_contract_mismatch`. [Run 51907985233](https://github.com/RusTokRs/RusTok/actions/runs/51907985233)
+on `f7d4a16` passed 28 exact invocations (12 template, 16 Alloy), scoped
+formatting and real canonical WIT acceptance for both components. The four
+identity/signature/root regressions and two subprocess regressions passed in
+each job. Both extracted WITs have the same 290-byte SHA-256
+`354f1cd66902875f2bfcd2af0ce38df9a8d621c2dc236da24ad9990b7e71f3a6`;
+component, canonical WIT and executable digests are retained in the
+[worker evidence](../../crates/workers/rustok-module-build-worker/docs/README.md).
+Actual Wasmtime successes/refusals repeated; both complete cache stages again
+refused the 12 build-script violations. Neither expected dependency refusal
+nor local WIT acceptance is production build admission or deployment.
+
+The new SDK source removes the guest codegen dependency closure by shipping
+pinned maintainer-generated Rust, and replaces the allocator with
+`talc 5.1.1`. The rendered CI regenerates those bytes with the exact pinned
+`wit-bindgen-cli 0.63.0` executable and Rustfmt 1.100.1 before compiling the
+unchanged fixtures. It must accept all four registry archives with the
+unchanged worker policy, reconstruct and recheck the cold seed, verify
+actual extracted WIT and prove linear-memory growth on a larger UTF-8
+round trip. [Run 51942456814](https://github.com/RusTokRs/RusTok/actions/runs/51942456814)
+on `298648d` passed 30 exact invocations (13 Template, 17 Alloy), scoped
+formatting and byte-for-byte generator reproducibility. Each actual lock
+had four checksummed registry archives (184,439 compressed bytes), zero
+denials and verified immutable seed digest
+`sha256:37c380589e20465239455b2bbb1b5685bb1c7e325d67eb0b3980a190da9c54e3`.
+Both explicit build-script and native-link refusals passed with exact
+archive checksums. Actual component sizes fell to 4,714 and 7,611 bytes;
+identical extracted WIT and larger UTF-8 memory growth passed in real
+Wasmtime. See [SDK evidence](../../crates/utils/rustok-module-sdk/docs/implementation-plan.md#script-free-guest-dependency-closure).
+Previous refusal remains historical evidence. Publication and full isolated
+worker admission remain separate.
+
+The prepublication workflow now creates the actual SDK Cargo package and
+checks the exact source inventory, canonical license, normalized standalone
+manifest, clean revision and package lock before unpacking. It runs the exact
+native package author API test, compiles both generated fixtures from the
+same archive extraction using an external local patch, checks all extracted
+files remain identical, and independently inspects the SDK archive through the
+worker's existing strict parser. The four registry archives still undergo
+the actual unchanged cache stage and verified seed. The candidate `.crate`
+and source/lock/component evidence are retained as CI artifacts; they do not
+create a registry release. [Run 51947404738](https://github.com/RusTokRs/RusTok/actions/runs/51947404738)
+on `43d3e70` passed 34 exact invocations (15 Template, 19 Alloy) and scoped
+formatting. Both independent packages contained the same 16 regular files,
+18,815 compressed bytes and SHA-256
+`d87a30804d92031dc305bed30713f26fd98d6355f4285c227305bbc0b97515cc`.
+The native SDK author test, actual package archive parser and four-archive
+cold seed passed in both jobs. The exact component hashes, WIT digests and
+Wasmtime metrics matched the preceding checkout SDK run. The archive and
+full source inventory are available in the [Template](https://github.com/RusTokRs/RusTok/actions/runs/51947404738/artifacts/17911414291)
+and [Alloy](https://github.com/RusTokRs/RusTok/actions/runs/51947404738/artifacts/17911418196)
+artifacts (7-day retention). See the [SDK package gate](../../crates/utils/rustok-module-sdk/docs/implementation-plan.md#exact-release-candidate-package).
+Qualification is for the exact tested revision and archive; publication and
+full worker admission remain separate.
+
+The same workflow supports explicit manual registry-only verification:
+select `sdk_registry_mode=true` with the qualified source revision and
+archive SHA-256. It exclusively consumes the official index and registry
+archive, validates the exact standalone source through the real module-init
+owner command without regenerating its lock, and compiles both guests with
+no Cargo patch. The unchanged worker stage must accept all five registry
+archives and verify the seed. Prepublication CI exercises the exact registry
+identity negative controls and owner CLI dry-run compilation.
+[Run 51949970457](https://github.com/RusTokRs/RusTok/actions/runs/51949970457)
+on `beb66bb` passed 35 exact Rust invocations, four exact Python controls,
+both identical local packages, strict cache/seed, WIT and Wasmtime verification.
+The positive registry path requires the SDK release and has not run. No
+publication command is in the workflow. See the [SDK registry mode](../../crates/utils/rustok-module-sdk/docs/README.md#verify-an-already-published-sdk).
 
 Dependency-specific checks on manifest/lockfile changes, release workflows,
 and required repository approval evaluators retain their own triggers.

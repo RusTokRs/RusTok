@@ -1,0 +1,215 @@
+use rustok_auth_ui::{
+    model::{AuthSession, AuthUser},
+    ui::leptos::ServerAuthSnapshot,
+};
+use rustok_ui_transport::UiTransportPath;
+
+fn snapshot(identity: &Identity) -> ServerAuthSnapshot {
+    ServerAuthSnapshot {
+        user: Some(AuthUser {
+            id: identity.actor.to_string(),
+            email: "form@example.invalid".into(),
+            name: None,
+            role: "fixture".into(),
+            email_verification_required: false,
+            permissions: vec![],
+        }),
+        session: Some(AuthSession {
+            token: identity.token.clone(),
+            expires_at: i64::MAX,
+            tenant: identity.tenant.to_string(),
+        }),
+    }
+}
+fn fields(
+    identity: &Identity,
+    key: Uuid,
+    command: &str,
+    target: Option<(Uuid, &str)>,
+    locale: &str,
+    title: &str,
+    original: Option<&str>,
+) -> String {
+    // Submit the independent browser wire contract, not a call to the
+    // generated command constructor or owner API.
+    let mut fields = url::form_urlencoded::Serializer::new(String::new());
+    for (name, value) in [("command", command), ("locale", locale), ("title", title)] {
+        fields.append_pair(name, value);
+    }
+    fields.append_pair("actor_id", &identity.actor.to_string());
+    fields.append_pair("tenant_id", &identity.tenant.to_string());
+    fields.append_pair("idempotency_key", &key.to_string());
+    if let Some((id, rev)) = target {
+        fields.append_pair("record_id", &id.to_string());
+        fields.append_pair("revision", rev);
+    }
+    if let Some(original) = original {
+        fields.append_pair("original_title", original);
+    }
+    fields.finish()
+}
+async fn submit(
+    identity: &Identity,
+    body: &str,
+    site: &str,
+    page: bool,
+) -> axum::response::Response {
+    let accept = if page {
+        "text/html"
+    } else {
+        "application/json"
+    };
+    let req = Request::post(format!("/api/fn/{MODULE}/admin/record-form"))
+        .header("content-type", "application/x-www-form-urlencoded")
+        .header("accept", accept)
+        .header("sec-fetch-site", site)
+        .header("sec-fetch-mode", "navigate")
+        .header("sec-fetch-dest", "document")
+        .body(Body::from(body.to_owned()))
+        .unwrap();
+    let auth = snapshot(identity);
+    leptos_axum::handle_server_fns_with_context(
+        move || {
+            provide_context(UiTransportPath::Graphql);
+            provide_context(auth.clone());
+        },
+        req,
+    )
+    .await
+    .into_response()
+}
+async fn refused(identity: &Identity, body: &str, site: &str, expected: &str) {
+    let response = submit(identity, body, site, false).await;
+    assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(
+        response.headers()["serverfnerror"],
+        format!("/api/fn/{MODULE}/admin/record-form")
+    );
+    let bytes = axum::body::to_bytes(response.into_body(), 16 * 1024)
+        .await
+        .unwrap();
+    let message = String::from_utf8_lossy(&bytes);
+    assert!(
+        message.contains(expected),
+        "expected {expected:?}, got {message}"
+    );
+}
+async fn redirected(identity: &Identity, body: &str, locale: &str) -> Uuid {
+    let response = submit(identity, body, "same-origin", true).await;
+    let status = response.status();
+    let location = response
+        .headers()
+        .get("location")
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_owned);
+    assert_eq!(
+        status,
+        StatusCode::FOUND,
+        "successful browser form must redirect, location {location:?}"
+    );
+    let location = location.expect("record form redirect");
+    let url = url::Url::parse("http://localhost/")
+        .unwrap()
+        .join(&location)
+        .unwrap();
+    assert!(url.path().starts_with("/modules/") && url.path().ends_with("/records"));
+    let query = url
+        .query_pairs()
+        .collect::<std::collections::HashMap<_, _>>();
+    assert_eq!(query["record_locale"], locale);
+    query["record_id"].parse().unwrap()
+}
+
+#[tokio::test]
+#[ignore = "only run as explicitly configured supervised fixture child"]
+async fn standalone_record_form_worker() {
+    let _ = any_spawner::Executor::init_tokio();
+    let forms: Forms = serde_json::from_str(
+        &std::env::var("RUSTOK_FORM_FIXTURE").expect("supervised form fixture required"),
+    )
+    .unwrap();
+    let create = fields(
+        &forms.active,
+        forms.create,
+        "save",
+        None,
+        "en",
+        "Standalone draft",
+        None,
+    );
+    refused(
+        &forms.foreign,
+        &create,
+        "same-origin",
+        "another actor or tenant",
+    )
+    .await;
+    refused(
+        &forms.active,
+        &create,
+        "cross-site",
+        "same-origin browser form",
+    )
+    .await;
+    refused(
+        &forms.active,
+        &create,
+        "same-origin",
+        "write could not be confirmed",
+    )
+    .await;
+    refused(&forms.revoked, &create, "same-origin", "do not have access").await;
+    let id = redirected(&forms.active, &create, "en").await;
+    assert_eq!(redirected(&forms.active, &create, "en").await, id);
+
+    let edit = fields(
+        &forms.active,
+        forms.edit,
+        "save",
+        Some((id, "1")),
+        "fr",
+        "Titre SSR",
+        Some(""),
+    );
+    refused(
+        &forms.active,
+        &edit,
+        "same-origin",
+        "write could not be confirmed",
+    )
+    .await;
+    assert_eq!(redirected(&forms.active, &edit, "fr").await, id);
+    let publish = fields(
+        &forms.active,
+        forms.publish,
+        "publish",
+        Some((id, "2")),
+        "fr",
+        "Titre SSR",
+        Some("Titre SSR"),
+    );
+    let dirty = fields(
+        &forms.active,
+        forms.publish,
+        "publish",
+        Some((id, "2")),
+        "fr",
+        "Unsaved",
+        Some("Titre SSR"),
+    );
+    // Use explicit invalid wire intent: no publication is dispatched.
+    let response = submit(&forms.active, &dirty, "same-origin", false).await;
+    assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(redirected(&forms.active, &publish, "fr").await, id);
+    let withdraw = fields(
+        &forms.active,
+        forms.withdraw,
+        "withdraw",
+        Some((id, "3")),
+        "fr",
+        "Titre SSR",
+        Some("Titre SSR"),
+    );
+    assert_eq!(redirected(&forms.active, &withdraw, "fr").await, id);
+    assert_eq!(redirected(&forms.active, &publish, "fr").await, id);
+}

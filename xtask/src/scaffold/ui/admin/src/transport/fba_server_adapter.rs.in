@@ -2,6 +2,7 @@ use leptos::prelude::*;
 use uuid::Uuid;
 
 use crate::model::{Record, RecordFilter, RecordPage, RecordTitle};
+use super::journal::WriteScope;
 
 #[cfg(feature = "ssr")]
 mod runtime;
@@ -46,7 +47,7 @@ pub(super) async fn document_record(
 
 #[cfg(feature = "ssr")]
 async fn read_list(input: RecordFilter, locale: Option<String>) -> Result<RecordPage, ServerFnError> {
-    execute(locale, None, |fallback| {
+    execute(locale, None, None, |fallback| {
         Ok(__OWNER__::admin::list_operation(
             list_input(input),
             fallback,
@@ -58,7 +59,7 @@ async fn read_list(input: RecordFilter, locale: Option<String>) -> Result<Record
 
 #[cfg(feature = "ssr")]
 async fn read_record(id: Uuid, locale: Option<String>) -> Result<Record, ServerFnError> {
-    execute(locale, None, |fallback| {
+    execute(locale, None, None, |fallback| {
         Ok(__OWNER__::admin::detail_operation(id, fallback))
     })
     .await
@@ -69,8 +70,9 @@ async fn read_record(id: Uuid, locale: Option<String>) -> Result<Record, ServerF
 pub(super) async fn create(
     input: RecordTitle,
     idempotency_key: Uuid,
+    expected_scope: Option<WriteScope>,
 ) -> Result<Record, ServerFnError> {
-    execute(Some(input.locale.clone()), Some(idempotency_key), |_| {
+    execute(Some(input.locale.clone()), Some(idempotency_key), expected_scope, |_| {
         Ok(__OWNER__::admin::create_operation(
             input.locale,
             input.title,
@@ -86,8 +88,9 @@ pub(super) async fn save_title(
     expected_revision: String,
     input: RecordTitle,
     idempotency_key: Uuid,
+    expected_scope: Option<WriteScope>,
 ) -> Result<Record, ServerFnError> {
-    execute(Some(input.locale.clone()), Some(idempotency_key), |_| {
+    execute(Some(input.locale.clone()), Some(idempotency_key), expected_scope, |_| {
         __OWNER__::admin::edit_operation(id, &expected_revision, input.locale, input.title)
             .map_err(port_error)
     })
@@ -102,8 +105,9 @@ pub(super) async fn set_publication(
     published: bool,
     locale: String,
     idempotency_key: Uuid,
+    expected_scope: Option<WriteScope>,
 ) -> Result<Record, ServerFnError> {
-    execute(Some(locale.clone()), Some(idempotency_key), |_| {
+    execute(Some(locale.clone()), Some(idempotency_key), expected_scope, |_| {
         __OWNER__::admin::publication_operation(id, &expected_revision, published, locale)
             .map_err(port_error)
     })

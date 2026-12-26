@@ -1,0 +1,134 @@
+import assert from 'node:assert/strict';
+import { registerHooks } from 'node:module';
+
+const transport = new URL('./packages/scaffold-matrix-fba-projection-api/src/transport.ts', import.meta.url);
+const model = new URL('./packages/scaffold-matrix-fba-projection-api/src/model.ts', import.meta.url);
+registerHooks({
+  resolve(specifier, context, nextResolve) {
+    if (context.parentURL === transport.href && (specifier === './operations' || specifier === './model')) {
+      return nextResolve(new URL(specifier + '.ts', transport).href, context);
+    }
+    return nextResolve(specifier, context);
+  }
+});
+const { load } = await import(transport.href);
+const { readRoute, pageLinks, basePath, PAGE_SIZE } = await import(model.href);
+const { storefrontGraphql } = await import('./src/shared/lib/graphql.ts');
+const { resolveStorefrontWebBinding, storefrontWebHeaders } = await import('./src/shared/storefront/web-binding.ts');
+
+const env = process.env;
+const scope = (host, tenant) => {
+  // Fixture supplies the already-admitted authority, but uses the real Web
+  // binding resolver and header builder. No Next request middleware claim.
+  env.NEXT_PUBLIC_TENANT_SLUG = tenant;
+  const binding = resolveStorefrontWebBinding(host);
+  assert.ok(binding);
+  return {
+    tenant,
+    graphql: options => {
+      assert.equal(options.tenant, binding.tenant);
+      return storefrontGraphql(
+        { ...options, tenant: binding.tenant, baseUrl: binding.apiOrigin },
+        { headers: storefrontWebHeaders(binding) }
+      );
+    }
+  };
+};
+const primary = scope('primary.store.invalid', env.RUSTOK_NEXT_PRIMARY);
+const alternate = scope('alternate.store.invalid', env.RUSTOK_NEXT_PRIMARY);
+const foreign = scope('foreign.store.invalid', env.RUSTOK_NEXT_FOREIGN);
+assert.throws(() => resolveStorefrontWebBinding('inadmitted.store.invalid'), /not admitted/);
+const expected = JSON.parse(env.RUSTOK_NEXT_EXPECTED);
+const ids = JSON.parse(env.RUSTOK_NEXT_IDS);
+const foreignExpected = { [ids.foreign]: 'Foreign Magnolia' };
+const base = basePath('fr');
+const toQuery = href => Object.fromEntries(new URL(href, 'http://fixture.invalid').searchParams);
+const loadRoute = (s, query, locale = 'fr') => load(s.graphql, readRoute(query), locale, s.tenant);
+async function detail(s, id, locale = 'fr') {
+  const result = await loadRoute(s, { id }, locale);
+  assert.equal(result.kind, 'record');
+  return result.record;
+}
+async function collection(s, query, locale = 'fr') {
+  const result = await loadRoute(s, query, locale);
+  assert.equal(result.kind, 'list');
+  return result.page;
+}
+function checkRows(rows, expectedTitles) {
+  const seen = new Set();
+  for (const row of rows) {
+    assert.ok(!seen.has(row.id), 'duplicate public record');
+    seen.add(row.id);
+    assert.equal(row.title, expectedTitles[row.id], 'generated Next storefront owner title');
+  }
+  assert.deepEqual([...seen].sort(), Object.keys(expectedTitles).sort());
+}
+async function allPages(s, query) {
+  let rows = [];
+  let pages = [];
+  for (let i = 0; i < 4; i++) {
+    const page = await collection(s, query);
+    pages.push(page);
+    rows.push(...page.items);
+    const links = pageLinks(base, readRoute(query), page);
+    if (!links.next) {
+      assert.equal(page.hasMore, false);
+      return { rows, pages };
+    }
+    assert.equal(page.hasMore, true);
+    const next = toQuery(links.next);
+    if (readRoute(query).kind === 'search') {
+      assert.equal(next.q, query.q);
+      assert.equal(Number(next.page), Number(query.page ?? 1) + 1);
+      assert.equal(page.nextCursor, null);
+    } else {
+      assert.ok(page.nextCursor);
+      assert.equal(next.after, page.nextCursor);
+    }
+    query = next;
+  }
+  assert.fail('pagination did not terminate');
+}
+
+const phase = env.RUSTOK_NEXT_PHASE;
+if (phase === 'before') {
+  checkRows((await collection(primary, {})).items, {});
+  checkRows((await collection(primary, { q: 'Magnolia' })).items, {});
+  assert.equal((await detail(primary, ids.a)).title, 'Magnolia 00');
+  assert.equal(await detail(primary, ids.draft), null);
+} else if (phase === 'revoked') {
+  checkRows((await collection(primary, {})).items, {});
+  checkRows((await collection(primary, { q: 'Magnolia' })).items, {});
+  checkRows((await collection(foreign, {})).items, foreignExpected);
+} else {
+  const browsed = await allPages(primary, {});
+  checkRows(browsed.rows, expected);
+  const searchExpected = Object.fromEntries(Object.entries(expected).filter(([, value]) => value.includes('Magnolia')));
+  const searched = await allPages(primary, { q: 'Magnolia' });
+  checkRows(searched.rows, searchExpected);
+  checkRows((await collection(foreign, {})).items, foreignExpected);
+  const [a, outside, draft] = await Promise.all([detail(primary, ids.a), detail(foreign, ids.a), detail(primary, ids.draft)]);
+  assert.equal(outside, null);
+  assert.equal(draft, null);
+  if (phase === 'after') {
+    assert.equal(PAGE_SIZE, 25);
+    assert.deepEqual(browsed.pages.map(page => page.items.length), [25, 2]);
+    assert.deepEqual(searched.pages.map(page => page.items.length), [25, 1]);
+    assert.equal(a.title, 'Magnolia 00');
+    assert.equal(await detail(primary, ids.a, 'de'), null);
+    const cursor = browsed.pages[0].nextCursor;
+    assert.ok(cursor);
+    const tampered = (cursor[0] === 'A' ? 'B' : 'A') + cursor.slice(1);
+    for (const [s, token, locale] of [
+      [primary, tampered, 'fr'], [alternate, cursor, 'fr'],
+      [foreign, cursor, 'fr'], [primary, cursor, 'en']
+    ]) {
+      await assert.rejects(collection(s, { after: token }, locale), /Invalid continuation cursor/);
+    }
+    assert.equal((await loadRoute(primary, { id: 'invalid' })).record, null);
+  } else {
+    assert.equal(a.title, 'Magnolia Updated');
+    assert.equal(await detail(primary, ids.b), null);
+  }
+  console.log(JSON.stringify({ first: browsed.pages[0], firstSearch: searched.pages[0] }));
+}

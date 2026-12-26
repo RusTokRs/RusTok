@@ -1,4 +1,4 @@
-//! Temporary Recovery ingress can never enter the Update serving path.
+//! Recovery ingress may adopt only a separately approved Recovery lease.
 use super::*;
 use rustok_modules::ModuleStaticNativeIngressRequest;
 use std::net::{Ipv4Addr, SocketAddr};
@@ -83,7 +83,9 @@ impl ManagedSuccessorBoot {
                     result.map_err(|_| "Recovery ingress claim timed out")??,
         }
         .ok_or("owner denied Recovery ingress")?;
-        if work.boot != self.receipt
+        if work.publication_key != publication
+            || work.dispatch_key != dispatch
+            || work.boot != self.receipt
             || work.worker_admission_key != request.traffic.worker_admission_key
             || work.traffic_decision_key != request.traffic.decision_key
             || work.ingress_port != port
@@ -126,23 +128,68 @@ impl ManagedSuccessorBoot {
                 }
                 let receipt = observer.record_ingress_for(&work, observation, true).await?;
                 self.check_ingress_listener(&bridge, original).await?;
-                exchange.record_receipt(receipt).await
+                exchange.record_receipt(receipt.clone()).await?;
+                Ok::<_, String>(receipt)
             };
-            tokio::select! {
+            let receipt = tokio::select! {
                 biased;
                 _ = &mut shutdown => return Ok(true),
                 _ = sleep_until(deadline) => return Ok(false),
                 result = timeout(INGRESS_IO_BUDGET, initial) =>
                     result.map_err(|_| "Recovery ingress observation timed out")??,
-            }
+            };
             tracing::info!(rollout_id = %rollout, port, "temporary Recovery loopback ingress observed");
+            let offer = async {
+                let handoff = exchange.await_serving().await?;
+                if handoff.receipt != receipt
+                    || [Uuid::nil(), receipt.publication_key, receipt.dispatch_key].contains(&handoff.lease_key)
+                    || handoff.initial_expires_at <= chrono::Utc::now()
+                {
+                    return Err("Recovery serving handoff does not match its exact live ingress receipt".into());
+                }
+                Ok::<_, String>(ServingOffer { key: handoff.lease_key, initial_expires_at: Some(handoff.initial_expires_at) })
+            };
+            tokio::pin!(offer);
+            let mut lease: Option<ModuleStaticNativeServingLease> = None;
             loop {
-                tokio::select! {
+                let offered = tokio::select! {
                     biased;
                     _ = &mut shutdown => return Ok(true),
-                    _ = sleep_until(deadline) => return Ok(false),
+                    _ = sleep_until(deadline) => return if lease.is_some() { Err("Recovery serving lease expired".into()) } else { Ok(false) },
                     reason = watch_successor_exit(&mut self.child) => return Err(reason),
-                    _ = sleep(INGRESS_RECHECK) => {}
+                    granted = &mut offer, if lease.is_none() => Some(granted?),
+                    _ = sleep(INGRESS_RECHECK) => None,
+                };
+                if Instant::now() >= deadline {
+                    return if lease.is_some() { Err("Recovery serving lease expired".into()) } else { Ok(false) };
+                }
+                if bridge.is_finished() {
+                    return Err("Recovery ingress forwarder stopped".into());
+                }
+                if let Some(offered) = offered {
+                    let adopted = tokio::select! {
+                        biased;
+                        _ = &mut shutdown => return Ok(true),
+                        result = timeout_at(deadline, self.adopt_serving_offer(observer, &work, &bridge, original, offered, true)) => result.map_err(|_| "Recovery temporary ingress expired during serving handoff")??,
+                    };
+                    super::super::publish_local_deadline(&bridge, &self.control, adopted.1)?;
+                    deadline = adopted.1;
+                    lease = Some(adopted.0);
+                    tracing::info!(rollout_id = %rollout, port, "retained Recovery proxy adopted its own renewable serving lease");
+                    continue;
+                }
+                if let Some(current) = lease.as_ref() {
+                    let update = tokio::select! {
+                        biased;
+                        _ = &mut shutdown => return Ok(true),
+                        result = timeout_at(deadline.min(Instant::now() + INGRESS_IO_BUDGET), self.refresh_serving_lease(observer, ServingBridge { work: &work, ingress: &bridge, original, recovery: true }, current, &mut deadline)) => result.map_err(|_| "Recovery serving revalidation timed out")??,
+                    };
+                    if let Some((renewed, until)) = update {
+                        super::super::publish_local_deadline(&bridge, &self.control, until)?;
+                        deadline = until;
+                        lease = Some(renewed);
+                    }
+                    continue;
                 }
                 let sent = Instant::now();
                 let current = tokio::select! {

@@ -2890,7 +2890,7 @@ idempotencyKey)` is the corresponding headless action path. It resolves the
   bounded registry client disables redirects and fails startup if its bounded
   client cannot be constructed; it never falls back to an unbounded default
   client.
-- The current `module-system` exposes Admin-driven native candidate preparation and progress feedback. Physical distribution admission, observed rollout, recovery and complete production verification remain distinct release-owner work; rollout of `modules.rustok.dev` also remains an external infrastructure task.
+- The current `module-system` exposes Admin-driven native candidate preparation and progress feedback. Physical distribution admission, observed rollout, recovery and complete production verification remain distinct release-owner work; the managed Recovery boot accepts a separate private serving frame only after exact owner continuity confirmation and monitors renewable Recovery authority without ordinary startup or migrations; rollout of `modules.rustok.dev` also remains an external infrastructure task.
 - GraphQL control-plane surface publishes a read/write contract for lifecycle recovery: `moduleOperationRecoveryPlan` and `failedModuleOperationRecoveryPlans` return tenant-scoped retryability/action metadata from `module_operations`, and `retryFailedModuleOperationPostHook` / `compensateFailedModuleOperation` route through `ModuleLifecycleService` and `modules:manage`. New recovery actions currently fail closed; the endpoints must not bypass that restriction.
   Recovery plan projection validates both UUIDs and fails the affected field with a sanitized `INTERNAL_ERROR` rather than panicking or silently omitting a malformed plan. The retry command runs before its response is projected: a projection error does not imply that the command was rolled back. Clients should inspect the operation and use the existing idempotency/revision contract when recovering from an ambiguous response.
 - GraphQL auth surface `me.permissions` returns a request-scoped RBAC snapshot for headless/mobile UI gating; this does not replace server-side permission enforcement on mutations/queries.
@@ -3702,11 +3702,30 @@ additional artifact-security tests and one selected-donor regression passed
 under the no-default-feature server profile. The server explicitly enables
 the Modules OCI adapter; no workspace-wide tests were run.
 
-This is a tenant-scoped REST operator entry, not a platform-composition
+The tenant REST operator entry is not a platform-composition
 mutation. Both Admin Marketplace tabs consume its shared
 `rustok_api::module_marketplace` browser DTOs and explicit reviewed
-confirmation. Platform-wide admission, private registry credential-broker
-composition and fleet-wide mounted OCI/host verification remain open. Authenticated
+confirmation. The separate host-only platform preview/confirm paths are
+`POST /api/operator/modules/artifact-admission/preview` and
+`POST /api/operator/modules/artifact-admission`. They reuse the same DTOs and
+exact owner review with Platform scope and no synthetic tenant, but require
+authenticated request-scoped `HostAuthority::Manage` from the host credential
+header. A tenant session (including SuperAdmin) or host read privilege is
+insufficient. Explicit null `tenant_id` in a deployment release policy
+approves only platform scope; missing identity is invalid. The host actor,
+scope and request authority are rechecked in the owner transaction and
+receipt recovery. The authenticated host policy is deployment configuration,
+not a mutable user-session or database grant. Platform admission is inactive
+and does not grant tenant access. These machine-operator routes are not
+browser Admin actions and do not expose host tokens to the clients.
+The focused no-default-feature server run passed 13 initial-admission,
+seven artifact-security and fourteen host-authority tests (one overlap).
+Owner regression passed 53 installation cases and both disposable PostgreSQL
+17.12 installation scenarios; the concurrent platform admission creates one
+receipt/event and no active selection. Registry/verifier ports in the owner
+case are test fixtures. Platform lifecycle activation/rollback/uninstall,
+private registry credential-broker composition and fleet-wide mounted OCI/host
+verification remain open. Authenticated
 GraphQL plain/governed activation and direct/transition rollback now bind
 the same direct-session operator and exact current deployment approval
 through owner selection. A missing deployment policy rejects new selection,

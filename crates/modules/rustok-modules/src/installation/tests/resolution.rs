@@ -2242,13 +2242,32 @@ async fn published_admission_binds_exact_oci_and_runtime_payload_before_commit()
         .await
         .unwrap();
     reviewed.dependency_review_digest = Some(fresh.dependency_review.review_digest);
-    let committed = admit_reviewed_fixture(&owner, package.clone(), reviewed.clone())
+    let authorizer = Arc::new(InitialAdmissionTestAuthorizer::default());
+    let committed = owner
+        .authorized_artifact_installer(
+            FixtureRegistry(package.clone()),
+            InMemoryArtifactBlobStore::default(),
+            trust_verifier(),
+            trust_policy(),
+            AllowArtifactPermissionRegistrar,
+            authorizer.clone(),
+        )
+        .admit(reviewed.clone())
         .await
         .unwrap();
     assert!(committed.created);
     db.execute_unprepared("UPDATE registry_module_releases SET status='yanked'; UPDATE registry_release_authority_revisions SET revision=4").await.unwrap();
-    let replay = admit_reviewed_fixture(&owner, package, reviewed)
+    let receipt = crate::ArtifactAdmissionReceiptRequest {
+        scope,
+        context: reviewed.context.clone(),
+        slug: descriptor.slug.clone(),
+        version: descriptor.version.clone(),
+        request_digest: reviewed.request_digest().unwrap(),
+    };
+    let replay = owner
+        .replay_published_artifact_admission(receipt, AllowArtifactPermissionRegistrar, authorizer)
         .await
+        .unwrap()
         .unwrap();
     assert!(!replay.created);
     assert_eq!(replay.installation_id, committed.installation_id);
@@ -2263,15 +2282,19 @@ struct InitialAdmissionTestAuthorizer {
 }
 
 #[async_trait]
-impl crate::ArtifactTenantOperatorAuthorizer for InitialAdmissionTestAuthorizer {
+impl crate::ArtifactOperatorAuthorizer for InitialAdmissionTestAuthorizer {
     async fn authorize_identity(
         &self,
         _tx: &sea_orm::DatabaseTransaction,
         scope: &ModuleInstallationScope,
         context: &crate::ModuleCommandContext,
     ) -> Result<(), ModuleInstallationError> {
-        assert!(
-            matches!(scope, ModuleInstallationScope::Tenant { tenant_id } if Some(*tenant_id) == context.tenant_id)
+        assert_eq!(
+            context.tenant_id,
+            match scope {
+                ModuleInstallationScope::Tenant { tenant_id } => Some(*tenant_id),
+                ModuleInstallationScope::Platform => None,
+            }
         );
         self.identities
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
@@ -2317,8 +2340,21 @@ impl crate::ArtifactTenantOperatorAuthorizer for InitialAdmissionTestAuthorizer 
 
 #[tokio::test]
 async fn artifact_initial_admission_authorizes_commit_and_receipt_without_registry() {
+    verify_authorized_admission(false).await;
+}
+
+#[tokio::test]
+async fn artifact_initial_admission_platform_authorizes_commit_and_receipt_without_registry() {
+    verify_authorized_admission(true).await;
+}
+
+async fn verify_authorized_admission(platform: bool) {
     let (db, owner, tenant_id) = dependency_review_fixture().await;
-    let scope = ModuleInstallationScope::Tenant { tenant_id };
+    let scope = if platform {
+        ModuleInstallationScope::Platform
+    } else {
+        ModuleInstallationScope::Tenant { tenant_id }
+    };
     let item = dependency_review_package("authorized_admission", 'a', &[]);
     let command = reviewed_admission_command(&owner, &item, scope.clone()).await;
     let receipt_request = crate::ArtifactAdmissionReceiptRequest {
@@ -2374,6 +2410,40 @@ async fn artifact_initial_admission_authorizes_commit_and_receipt_without_regist
         .await
         .unwrap();
     assert!(committed.created);
+    // Admission is not an active binding in either scope.
+    assert!(
+        owner
+            .installation()
+            .list_active_for_tenant(tenant_id)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    let counts = db.query_one_raw(Statement::from_string(DbBackend::Sqlite,
+        "SELECT (SELECT COUNT(*) FROM module_artifact_admission_commands) AS receipts, (SELECT COUNT(*) FROM sys_events WHERE event_type='module.artifact.admitted') AS events, (SELECT COUNT(*) FROM module_artifact_admissions WHERE status = 'active') AS active"
+    )).await.unwrap().unwrap();
+    assert_eq!(counts.try_get::<i64>("", "receipts").unwrap(), 1);
+    assert_eq!(counts.try_get::<i64>("", "events").unwrap(), 1);
+    assert_eq!(counts.try_get::<i64>("", "active").unwrap(), 0);
+    let mut foreign_scope = receipt_request.clone();
+    foreign_scope.scope = if platform {
+        ModuleInstallationScope::Tenant { tenant_id }
+    } else {
+        ModuleInstallationScope::Platform
+    };
+    foreign_scope.context.tenant_id = if platform { Some(tenant_id) } else { None };
+    assert!(
+        owner
+            .replay_published_artifact_admission(
+                foreign_scope,
+                AllowArtifactPermissionRegistrar,
+                Arc::new(InitialAdmissionTestAuthorizer::default())
+            )
+            .await
+            .unwrap()
+            .is_none()
+    );
+
     assert!(matches!(
         owner
             .replay_published_artifact_admission(
@@ -3149,6 +3219,53 @@ async fn postgres_artifact_replica_review_confirmation_replay_and_rollback() {
         let inventory = a.authorized_artifact_serving(serving_authority(None,false,false)).tenant_artifact_inventory(tenant_id, &lifecycle_context(Some(tenant_id))).await.unwrap();
         assert_eq!(inventory.iter().filter(|item| item.status == "active").count(),1);
         assert!(inventory.iter().any(|item| item.installation_id == first.installation_id && item.status == "active"));
+        // A platform command has no synthetic tenant identity. Even reusing
+        // a tenant command's actor and key cannot alias its receipt.
+        let platform = ModuleInstallationScope::Platform;
+        let platform_package = dependency_review_package("platform_replica_approval", 'c', &[]);
+        let mut platform_command = reviewed_admission_command(&a, &platform_package, platform.clone()).await;
+        platform_command.context.actor_id = command.context.actor_id;
+        platform_command.context.idempotency_key = command.context.idempotency_key;
+        let platform_receipt = crate::ArtifactAdmissionReceiptRequest {
+            scope: platform.clone(), context: platform_command.context.clone(),
+            slug: platform_package.descriptor.slug.clone(), version: platform_package.descriptor.version.clone(),
+            request_digest: platform_command.request_digest().unwrap(),
+        };
+        let installer = |owner: &crate::ModuleControlPlane| owner.authorized_artifact_installer(
+            FixtureRegistry(platform_package.clone()), InMemoryArtifactBlobStore::default(),
+            trust_verifier(), trust_policy(), AllowArtifactPermissionRegistrar,
+            Arc::new(InitialAdmissionTestAuthorizer::default())
+        );
+        let left = installer(&a);
+        let right = installer(&b);
+        let (first_platform, second_platform) = tokio::time::timeout(std::time::Duration::from_secs(20), async {
+            tokio::join!(left.admit(platform_command.clone()), right.admit(platform_command.clone()))
+        }).await.expect("platform replicas finish without lock inversion");
+        let first_platform = first_platform.unwrap();
+        let second_platform = second_platform.unwrap();
+        assert_eq!(first_platform.installation_id, second_platform.installation_id);
+        assert_ne!(first_platform.created, second_platform.created);
+        assert_ne!(first_platform.installation_id, first.installation_id);
+        let receipt = b.replay_published_artifact_admission(platform_receipt.clone(),
+            AllowArtifactPermissionRegistrar, Arc::new(InitialAdmissionTestAuthorizer::default()))
+            .await.unwrap().unwrap();
+        assert_eq!(receipt.installation_id, first_platform.installation_id);
+        let mut wrong_actor = platform_receipt.clone();
+        wrong_actor.context.actor_id = Uuid::new_v4();
+        assert!(a.replay_published_artifact_admission(wrong_actor,
+            AllowArtifactPermissionRegistrar, Arc::new(InitialAdmissionTestAuthorizer::default()))
+            .await.unwrap().is_none());
+        assert!(matches!(a.replay_published_artifact_admission(platform_receipt,
+            AllowArtifactPermissionRegistrar, Arc::new(InitialAdmissionTestAuthorizer { deny_replay: true, ..Default::default() }))
+            .await, Err(ModuleInstallationError::OperatorAuthorizationDenied)));
+        let platform_counts = db.query_one_raw(Statement::from_string(DbBackend::Postgres,
+            "SELECT (SELECT COUNT(*) FROM module_artifact_admission_commands WHERE scope_kind = 'platform') AS receipts, (SELECT COUNT(*) FROM module_artifact_admissions a JOIN module_artifact_installations i ON a.installation_id = i.installation_id WHERE i.scope_kind = 'platform' AND a.status = 'active') AS active, (SELECT COUNT(*) FROM sys_events WHERE event_type = 'module.artifact.admitted' AND tenant_id IS NULL) AS events"
+        )).await?.unwrap();
+        assert_eq!(platform_counts.try_get::<i64>("", "receipts")?, 1);
+        assert_eq!(platform_counts.try_get::<i64>("", "active")?, 0);
+        assert_eq!(platform_counts.try_get::<i64>("", "events")?, 1);
+        let inventory_after = b.authorized_artifact_serving(serving_authority(None,false,false)).tenant_artifact_inventory(tenant_id, &lifecycle_context(Some(tenant_id))).await.unwrap();
+        assert!(!inventory_after.iter().any(|item| item.installation_id == first_platform.installation_id));
         Ok::<(), sea_orm::DbErr>(())
     }).await.unwrap();
 }

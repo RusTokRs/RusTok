@@ -246,13 +246,15 @@ async fn admit(State(state): State<Authority>, request: Request, next: Next) -> 
     ) {
         return unavailable();
     }
-    let Some(current) = parts
-        .extensions
-        .get::<HttpUserAdmission>()
-        .and_then(HttpUserAdmission::current_user)
+    // The canonical validator above checked the original admission's
+    // bearer digest, tenant, RBAC scope and current signing authority.
+    // Read that same admitted user; do not resolve a replacement identity.
+    let Some(HttpUserAdmission::Authenticated { user: current, .. }) =
+        parts.extensions.get::<HttpUserAdmission>()
     else {
         return unavailable();
     };
+    let current = current.as_ref();
     let Some(tenant) = parts.extensions.get::<TenantContextExtension>() else {
         return unavailable();
     };

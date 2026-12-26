@@ -477,15 +477,58 @@ structurally rather than through a broad text allowlist.
   from an operator-drained source alongside staged Storage. It can also stage
   verified payloads, import PostgreSQL into a new database on an isolated
   instance, and rebuild a new Local Storage root under the original keys.
+  The first scoped [physical archive roundtrip](../../crates/utils/rustok-backup-archive/README.md#verification-boundary)
+  exercises the existing tool with two disposable PostgreSQL clusters and
+  actual Local Storage readback; [run 51952040749](https://github.com/RusTokRs/RusTok/actions/runs/51952040749)
+  on `b1848448` passed five exact invocations. Two independent PostgreSQL
+  clusters, repeated restores, database/object reference hashes, corrupt and
+  unconfirmed restore refusal and unchanged source/target state were verified.
+  This baseline does not establish an installed platform recovery point.
+  The format 2 archive requires a reviewed source composition and supports
+  a read-only module membership preview, including missing owners, target
+  defaults, declaration drift and unresolved versions. This is a
+  declarative projection only, not proof of installed identity or live tenant
+  module state. [Run 51956272242](https://github.com/RusTokRs/RusTok/actions/runs/51956272242)
+  on `b5370048` passed seven exact unit invocations, the real physical
+  format 2 roundtrip and scoped formatting. The archive contained the
+  declared inventory; the CLI preview diagnosed missing, disabled-default
+  and additional modules without creating a database or authorizing
+  restore. Two isolated restores and database/object reference hashes
+  remained correct. See the [owner evidence](../../crates/utils/rustok-backup-archive/README.md#verification-boundary).
+  The [accepted Core Backup boundary](../../DECISIONS/2026-12-26-core-backup-and-offline-restore.md)
+  keeps the standalone CLI and shared library independent of the application;
+  schedule, catalog, retention and authenticated operator management belong
+  to a future required Core module, not this utility. The offline path remains
+  usable if the application is unavailable.
   Remaining work, in order:
-  1. Finish coordinated PostgreSQL + Local Storage capture: writer fencing and
+  1. Bind each recovery point to capture time, actual stable module/data-owner
+     identity, version, applied migration identities/digests, shared platform
+     migration state and owner dependencies. Source build identity is optional
+     provenance, not a required target match. Store data separately from
+     independently protected release artifacts and trust evidence; do not pin
+     every source build to ordinary backups.
+  2. Finish coordinated PostgreSQL + Local Storage capture: writer fencing and
      export of permanent local objects into the same archive.
-  2. Complete and verify isolated Local Storage restores: check release/module
-     compatibility and migrations, retain target deployment settings (including
-     Monolith-to-Headless restores), and verify database references to restored objects.
-  3. Document PostgreSQL point-in-time recovery and the local backup/restore
+  3. Complete and verify isolated Local Storage restores on a compatible
+     admitted target composition, not necessarily the original build. Compare
+     actual owners and applied migrations with target owner migration chains;
+     allow newer versions and added modules with a verified exact forward
+     plan. Reject missing owners, changed applied identities, unsupported
+     downgrade or failed migration before serving. Test a historical source
+     on a newer custom superset with clean initialization of added owners.
+     Retain target deployment settings (including Monolith-to-Headless
+     restores) and verify database/object references. Preserve the incumbent,
+     require separately authorized selection, verify post-point changes do not
+     silently reappear and reconcile effects before traffic or worker admission.
+  4. Document PostgreSQL point-in-time recovery and the local backup/restore
      procedure, and run scheduled end-to-end drills on isolated targets.
-  4. Add S3-compatible backup and restore, including provider-versioned objects,
+  5. Deliver the required native Backup module, durable operation and scheduling
+     state, protected catalog and retention management, current operator
+     admission and shared connected CLI/Leptos/Next Admin control surface.
+     Verify Core cannot be removed or disabled, while backup schedules can be
+     paused. Exercise the standalone offline CLI with the server unavailable
+     and verify that restored job state cannot execute before admission.
+  6. Add S3-compatible backup and restore, including provider-versioned objects,
      only after the local workflow is verified. S3 is the final item and does not
      block delivery of Local Storage support.
 - `HARD-305` Add secret rotation, key rotation and emergency credential revocation runbooks.

@@ -3,6 +3,7 @@
 mod graphql_adapter;
 mod native_server_adapter;
 mod settings;
+__ADMIN_JOURNAL_MOD__
 #[cfg(feature = "ssr")]
 pub(crate) mod form;
 
@@ -112,6 +113,7 @@ pub struct AdminClient {
     token: Option<String>,
     tenant: Option<String>,
     path: UiTransportPath,
+__ADMIN_JOURNAL_FIELD__
 }
 
 macro_rules! document {
@@ -130,9 +132,10 @@ impl AdminClient {
     }
 
     pub(crate) fn with_path(token: Option<String>, tenant: Option<String>, path: UiTransportPath) -> Self {
-        Self { token, tenant, path }
+        Self { token, tenant, path __ADMIN_JOURNAL_INIT__ }
     }
 
+__ADMIN_JOURNAL_BIND__
     pub async fn list(
         &self,
         input: RecordFilter,
@@ -203,7 +206,7 @@ impl AdminClient {
             document!("create_admin_record"),
             "__MODULE_FIELD__CreateAdminRecord",
             variables,
-            native_server_adapter::create(input__ADMIN_KEY_VALUE__),
+            native_server_adapter::create(input__ADMIN_KEY_VALUE____ADMIN_JOURNAL_ARG__),
         )
         .await
     }
@@ -221,7 +224,7 @@ impl AdminClient {
             document!("save_admin_record_title"),
             "__MODULE_FIELD__SaveAdminRecordTitle",
             variables,
-            native_server_adapter::save_title(id, expected_revision, input__ADMIN_KEY_VALUE__),
+            native_server_adapter::save_title(id, expected_revision, input__ADMIN_KEY_VALUE____ADMIN_JOURNAL_ARG__),
         )
         .await
     }
@@ -244,7 +247,7 @@ impl AdminClient {
             document!("set_admin_record_publication"),
             "__MODULE_FIELD__SetAdminRecordPublication",
             variables,
-            native_server_adapter::set_publication(id, expected_revision, published, locale__ADMIN_KEY_VALUE__),
+            native_server_adapter::set_publication(id, expected_revision, published, locale__ADMIN_KEY_VALUE____ADMIN_JOURNAL_ARG__),
         )
         .await
     }
@@ -302,6 +305,8 @@ impl AdminClient {
         .map_err(RequestFailure::Rejected)
     }
 }
+
+__ADMIN_RETRY_HELPER__
 
 // Owner refusals are known responses. Network, decoding and unknown failures
 // keep the shared transport evidence and may have an uncertain write outcome.

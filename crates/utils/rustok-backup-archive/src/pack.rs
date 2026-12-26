@@ -1,5 +1,6 @@
 use super::{
-    MAX_MANIFEST_BYTES, MAX_OBJECTS, Manifest, Payload, StorageObject, valid_label, verify,
+    CompositionPassport, MAX_MANIFEST_BYTES, MAX_OBJECTS, Manifest, Payload, StorageObject,
+    valid_label, verify,
 };
 use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
@@ -13,10 +14,17 @@ use std::{
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct CaptureInventory {
+    source_release: String,
+    postgres_major: u16,
+    objects: Vec<Object>,
+}
+
 pub(crate) struct Capture {
     source_release: String,
     pub(crate) postgres_major: u16,
     objects: Vec<Object>,
+    composition: CompositionPassport,
 }
 
 #[derive(Deserialize)]
@@ -47,8 +55,15 @@ pub(crate) fn read_capture(staging: &Path) -> Result<Capture> {
         description.len() as u64 <= MAX_MANIFEST_BYTES,
         "capture inventory too large"
     );
-    let capture: Capture =
+    let inventory: CaptureInventory =
         serde_json::from_slice(&description).context("invalid capture inventory")?;
+    let capture = Capture {
+        source_release: inventory.source_release,
+        postgres_major: inventory.postgres_major,
+        objects: inventory.objects,
+        composition: CompositionPassport::read(&staging.join("modules.toml"))
+            .context("read declared source composition")?,
+    };
     ensure!(
         valid_label(&capture.source_release, 128) && capture.postgres_major > 0,
         "invalid source release or PostgreSQL major"
@@ -111,6 +126,7 @@ pub(crate) fn pack_from_dump(
             format_version: super::FORMAT_VERSION,
             source_release: capture.source_release,
             postgres_major: capture.postgres_major,
+            composition: capture.composition,
             database,
             objects,
         };
@@ -136,7 +152,7 @@ pub(crate) fn pack_from_dump(
     Ok(manifest)
 }
 
-fn open_regular(path: &Path) -> Result<File> {
+pub(crate) fn open_regular(path: &Path) -> Result<File> {
     // The staging tree belongs to the trusted capture process, not an archive.
     ensure!(
         fs::symlink_metadata(path)
@@ -237,6 +253,13 @@ mod tests {
         fs::write(staging.join("objects/00000000"), b"attachment").unwrap();
         fs::write(staging.join("capture.json"), br#"{"source_release":"test","postgres_major":16,"objects":[{"store":"media","key":"photo.jpg","source_version":"old"}]}"#).unwrap();
         let destination = root.path().join("archive.tar");
+        assert!(pack(&staging, &destination).is_err());
+        assert!(!destination.exists());
+        fs::write(
+            staging.join("modules.toml"),
+            b"schema=2\n[modules]\nmedia={crate='rustok-media'}",
+        )
+        .unwrap();
         let result = pack(&staging, &destination).unwrap();
         assert_eq!(result.objects[0].key, "photo.jpg");
         let bytes = fs::read(&destination).unwrap();

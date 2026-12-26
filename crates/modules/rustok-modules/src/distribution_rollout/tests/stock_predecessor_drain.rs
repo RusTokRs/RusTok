@@ -222,6 +222,9 @@ pub(in super::super) async fn run_real_predecessor_drain(
             &backup,
         )
         .await;
+    let source_journal = release_migration::migration_journal(db).await;
+    let release_before = load_release_state(db, false).await.unwrap();
+    let rollout_before = load_rollout_state(db, false).await.unwrap();
     let checked_at = Utc::now();
     let rehearsal_payload = json!({
         "contract": "rustok.core_update_rollback_rehearsal",
@@ -304,7 +307,15 @@ pub(in super::super) async fn run_real_predecessor_drain(
         assert!(!receipt.exists());
         assert!(client.get(&url).send().await.unwrap().status().is_success());
         assert!(supervisor.try_wait().await.unwrap().is_none());
-        release_migration::verify_account(successor, port).await;
+        release_migration::verify_source_after_denied_update(successor, port).await;
+        assert_eq!(
+            release_migration::migration_journal(db).await,
+            source_journal
+        );
+        assert_eq!(load_release_state(db, false).await.unwrap(), release_before);
+        assert_eq!(load_rollout_state(db, false).await.unwrap(), rollout_before);
+        assert!(!receipt.exists());
+        assert!(supervisor.try_wait().await.unwrap().is_none());
         std::fs::write(&shutdown, b"fixture cleanup").unwrap();
         assert!(
             tokio::time::timeout(Duration::from_secs(17), supervisor.wait())
@@ -317,7 +328,7 @@ pub(in super::super) async fn run_real_predecessor_drain(
         assert!(TcpStream::connect(("127.0.0.1", port)).await.is_err());
         supervisor.confirm_descendant_completion().await.unwrap();
         emit_stock_evidence(format_args!(
-            "PASS: incompatible predecessor rejected before maintenance authorization"
+            "PASS: incompatible predecessor rejected before maintenance authorization; serving account read/write, owner heads and source journal preserved"
         ));
         host.stop_controller().await;
         return None;
@@ -362,7 +373,7 @@ pub(super) async fn verify_recovery_cli(
     proof: &SignedSuccessorBootFixture,
     operator: &ModuleCommandContext,
     predecessor: &Path,
-    (incumbent_id, incumbent_pid): (Uuid, u32),
+    (incumbent_id, incumbent_pid, incumbent_port): (Uuid, u32, u16),
 ) {
     use super::super::{CapturingEventWriter, FixedStageTopology, TestNativeMaintenanceGate};
     use crate::{
@@ -534,7 +545,12 @@ pub(super) async fn verify_recovery_cli(
     let checked_at = Utc::now();
     let mut context = operator.clone();
     context.idempotency_key = Uuid::new_v4();
-    let write_config = |tested: &str| {
+    let write_config = |tested: &str, outcome: &str, reviewed_journal: &str| {
+        let evidence_digest = if outcome == "compatible" {
+            read_write_digest.clone()
+        } else {
+            digest(b"fixture negative Recovery rehearsal decision")
+        };
         let rehearsed = json!({
             "contract": "rustok.core_recovery_target_rehearsal",
             "rollout_id": recovery.rollout_id, "predecessor_rollout_id": incumbent_id,
@@ -542,8 +558,8 @@ pub(super) async fn verify_recovery_cli(
             "predecessor_artifact_digest": plan["predecessor_artifact_digest"],
             "candidate_artifact_digest": artifact, "tested_artifact_digest": tested,
             "deployment_target": target, "rehearsal_target": test_target,
-            "source_backup_digest": backup_digest, "expanded_journal_digest": journal_digest,
-            "read_write_evidence_digest": read_write_digest, "outcome": "compatible",
+            "source_backup_digest": backup_digest, "expanded_journal_digest": reviewed_journal,
+            "read_write_evidence_digest": evidence_digest, "outcome": outcome,
             "checked_at": checked_at, "valid_until": checked_at + chrono::Duration::minutes(2),
             "signer_key_digest": digest(rollback_signer.verifying_key().as_bytes()),
         });
@@ -556,7 +572,7 @@ pub(super) async fn verify_recovery_cli(
             "predecessor_artifact_digest": plan["predecessor_artifact_digest"],
             "candidate_artifact_digest": artifact, "placement": placement,
             "target": target, "operations_release_id": proof.operations_release_id,
-            "recovery_backup_digest": backup_digest, "recovery_evidence_digest": read_write_digest,
+            "recovery_backup_digest": backup_digest, "recovery_evidence_digest": evidence_digest,
             "rollback_rehearsal_digest": rehearsal_digest,
             "signer_key_digest": digest(operator_signer.verifying_key().as_bytes()),
             "issued_at": checked_at, "expires_at": checked_at + chrono::Duration::seconds(35),
@@ -580,7 +596,11 @@ pub(super) async fn verify_recovery_cli(
             );
         cmd
     };
-    write_config(plan["predecessor_artifact_digest"].as_str().unwrap());
+    write_config(
+        plan["predecessor_artifact_digest"].as_str().unwrap(),
+        "compatible",
+        &journal_digest,
+    );
     let refused = tokio::time::timeout(Duration::from_secs(12), command().output())
         .await
         .unwrap()
@@ -595,7 +615,59 @@ pub(super) async fn verify_recovery_cli(
         )
     };
     assert!(db.query_one_raw(grant()).await.unwrap().is_none());
-    write_config(artifact);
+    let recovery_before = load_rollout_state(db, false).await.unwrap();
+    let journal_before = release_migration::migration_journal(db).await;
+    // Exercise refusal of a separately signed negative decision, even when
+    // the exact retained image, plan and rehearsal target are otherwise valid.
+    write_config(artifact, "incompatible", &journal_digest);
+    let refused = tokio::time::timeout(Duration::from_secs(12), command().output())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(!refused.status.success());
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("no stop authorized"));
+    assert!(db.query_one_raw(grant()).await.unwrap().is_none());
+    assert_eq!(load_release_state(db, false).await.unwrap(), release);
+    assert_eq!(
+        load_rollout_state(db, false).await.unwrap(),
+        recovery_before
+    );
+    assert_eq!(
+        release_migration::migration_journal(db).await,
+        journal_before
+    );
+    release_migration::verify_account(fixture, incumbent_port).await;
+    emit_stock_evidence(format_args!(
+        "PASS: exact signed incompatible Recovery decision refused without stop authorization or head/journal changes; incumbent still serves"
+    ));
+    // A positive signature over another journal is not permission to
+    // stop the currently serving incumbent, even with the correct plan.
+    let mismatched_journal = digest(b"fixture other migration journal");
+    write_config(artifact, "compatible", &mismatched_journal);
+    let refused = tokio::time::timeout(Duration::from_secs(12), command().output())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(!refused.status.success());
+    assert!(
+        String::from_utf8_lossy(&refused.stderr).contains("migration journal"),
+        "Recovery must refuse an otherwise valid approval for a different journal"
+    );
+    assert!(db.query_one_raw(grant()).await.unwrap().is_none());
+    assert_eq!(load_release_state(db, false).await.unwrap(), release);
+    assert_eq!(
+        load_rollout_state(db, false).await.unwrap(),
+        recovery_before
+    );
+    assert_eq!(
+        release_migration::migration_journal(db).await,
+        journal_before
+    );
+    release_migration::verify_account(fixture, incumbent_port).await;
+    emit_stock_evidence(format_args!(
+        "PASS: positive signed Recovery rehearsal for a different journal refused by the live owner before stop; incumbent still serves"
+    ));
+    write_config(artifact, "compatible", &journal_digest);
     let receipt: Value = cli_json(
         tokio::time::timeout(Duration::from_secs(12), command().output())
             .await

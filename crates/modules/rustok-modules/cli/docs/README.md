@@ -30,6 +30,17 @@ validation failure retains the incomplete project for explicit inspection
 rather than deleting a path that could have been replaced while the command
 ran. A repeated init cannot overwrite it.
 
+The explicit [SDK registry check](../../../../utils/rustok-module-sdk/docs/README.md#verify-an-already-published-sdk)
+runs the actual module command provider against the already-published SDK
+with no local Cargo patch. It checks the generated source and exact registry
+SDK checksum, consumes the returned lock digest unchanged and hands the
+project to the real component verification steps. It does not claim stock
+distribution CLI execution or a deployed build worker. The positive check
+requires registry publication; ordinary CI compiles the test and runs the
+existing dry-run contract. [Run 51949970457](https://github.com/RusTokRs/RusTok/actions/runs/51949970457)
+on `beb66bb` passed that exact dry-run and compiled the new registry test;
+the real registry-backed init has not been executed.
+
 `module validate` is an authoring preflight, not an admission bypass. The
 isolated worker repeats source, dependency, Component, WIT, SBOM, provenance,
 and publication checks under its immutable request and hardened job boundary.

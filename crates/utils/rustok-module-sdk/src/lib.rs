@@ -28,13 +28,12 @@ pub const WIT_WORLD: &str = "module-runtime";
 /// Canonical WIT source packaged with the author SDK.
 pub const WIT_SOURCE: &str = include_str!("../wit/module-runtime.wit");
 
-pub mod bindings {
-    wit_bindgen::generate!({
-        path: "wit",
-        world: "module-runtime",
-        pub_export_macro: true,
-    });
-}
+mod bindings_runtime;
+
+// Regenerated from the canonical WIT with the pinned maintainer-side CLI.
+// The guest compiler consumes only Rust source, not a codegen dependency.
+#[path = "module_runtime.rs"]
+pub mod bindings;
 
 pub use bindings::{Guest, rustok};
 
@@ -51,7 +50,7 @@ macro_rules! guest_runtime {
         #[cfg(all(target_arch = "wasm32", target_os = "wasi", target_env = "p2"))]
         #[global_allocator]
         static RUSTOK_GUEST_ALLOCATOR: $crate::guest_runtime::GuestAllocator =
-            $crate::guest_runtime::GuestAllocator;
+            $crate::guest_runtime::new_guest_allocator();
 
         #[cfg(all(target_arch = "wasm32", target_os = "wasi", target_env = "p2"))]
         #[panic_handler]

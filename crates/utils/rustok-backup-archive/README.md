@@ -7,6 +7,106 @@ connects to PostgreSQL or Storage, changes a manifest, or admits traffic.
 cargo run -p rustok-backup-archive -- verify platform-backup.tar
 ```
 
+## Verification boundary
+
+The focused [Platform Backup Roundtrip workflow](../../../.github/workflows/platform-backup-roundtrip.yml)
+runs the real binary against two independently provisioned, disposable
+PostgreSQL 16 clusters and a private Local Storage staging/restore tree.
+It captures a quiesced synthetic source, verifies the actual archive,
+restores only into new databases and a new Local Storage root, and checks
+database object references against the restored byte counts and SHA-256.
+A payload over 8 MiB exercises multipart import and an empty object exercises
+the create-only path. It verifies an existing archive is not overwritten,
+a corrupted archive and missing operator acknowledgement cannot create a
+database, a non-authorized role cannot connect to the restored database,
+foreign key and RLS policy metadata survive, and repeat restore builds a
+distinct target. Post-capture source changes remain on the source, not in
+the restored snapshot. It measures fixture capture/restore duration and
+retains redacted evidence only, never the dump. This is the first physical
+archive primitive verification, not an installed module profile, coordinated
+writer fence, full security/grant restore, PITR, or production disaster
+recovery.
+[Run 51952040749](https://github.com/RusTokRs/RusTok/actions/runs/51952040749)
+on `b1848448a6bf66d347c64ca783d173e58050f06d` passed all five exact
+invocations and scoped formatting. Two independent PostgreSQL 16 clusters
+used 16.16 client tools. The verified archive contained an actual 5,829-byte
+custom-format database dump and three Local Storage objects totaling
+8,388,645 bytes, with 8,400,384 archive bytes. Capture took 120 ms; isolated
+PostgreSQL + Local Storage restoration took 256 ms in this disposable
+fixture (not a platform RPO/RTO guarantee). Two restores had distinct database
+identities, retained the same snapshot, and matched database references to
+restored bytes. Existing database and archive were unchanged, corrupt input
+created no database, unauthorized CONNECT was denied, foreign key and RLS
+policy metadata survived, and a post-capture receipt remained exclusively
+in the source. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/51952040749/artifacts/17912484720).
+
+Format 2 was verified in [run 51956272242](https://github.com/RusTokRs/RusTok/actions/runs/51956272242)
+on `b537004860646bba92c47638341c0b1ddec1c736`: seven exact unit
+invocations, one physical roundtrip, and scoped formatting passed. The
+reviewed Digital Case to Content comparison reports missing Accounting,
+DigiSeller Connector and Digital Key, and the target-default-disabled Flex
+and Media. A target superset satisfies membership without authorizing
+restore; changed declarations, unknown defaults and unresolved versions are
+reported separately. Missing source composition prevents archive publication.
+
+The real format 2 archive includes the synthetic source module inventory
+without source paths or URLs. Its read-only CLI preview reports missing,
+default-disabled and additional modules without creating a database. The
+physical roundtrip again restored two distinct databases and matched
+database references against three Local Storage objects (8,388,645 bytes),
+with no post-point source row in either restore. All redacted evidence
+assertions passed: archive size 8,400,896 bytes; database dump 5,829 bytes;
+capture 68 ms; isolated restore 141 ms. These measurements are disposable
+fixture observations, not production RPO/RTO or proof of live tenant or
+installed release compatibility.
+[Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/51956272242/artifacts/17915217062).
+
+## Target recovery contract
+
+The [Core Backup and offline restore ADR](../../../DECISIONS/2026-12-26-core-backup-and-offline-restore.md)
+keeps this library and standalone CLI runnable independently of the server.
+The target native Backup module is mandatory Core; it will manage schedules,
+recovery inventory, retention, authorization and operation receipts via the same
+typed archive implementation, with connected CLI and both Admin clients.
+The module, schedule/retention control plane and mounted UI do not yet exist.
+
+The intended operator experience is install the required RusTok composition,
+select a recovery point, preview the replacement, and restore its data. The
+backup archive contains data, not a duplicate of the server or UI executable.
+The target [module-level compatibility contract](../../../DECISIONS/2026-12-26-core-backup-and-offline-restore.md#module-level-restore-compatibility)
+binds the recovery point to its capture instant, actual stable module/data
+owner identities, versions and applied migrations (including shared platform
+migration state), not the source build or preset. Format 2 includes a
+data-free projection and digest of the reviewed source composition; the
+source-release label and declared module versions are descriptive, not proof
+of the installed owners, migration journal or effective tenant state.
+
+The ordinary restore target is a fresh admitted composition with all needed
+owners, possibly newer versions and extra modules. Verify the applied
+journal against the target's retained owner migration chains and execute
+the exact forward plan on an isolated copy. Missing modules require adding
+them; present disabled modules are enablement candidates. Initialize extra
+owners through their normal migrations. Equal versions do not prove
+compatibility; newer versions should support old published migration history,
+but missing or divergent history, failed migration or unsupported downgrade
+denies activation. The archive does not require retention of the exact
+source build. Existing [release recovery and artifact retention](../../../docs/modules/module-release-rollback-plan.md#snapshots-and-restore)
+remain independent; a retained compatible artifact may assist exceptional
+staged upgrades, but mutable source is not execution identity.
+
+Restore the selected point into new isolated PostgreSQL and Storage targets
+before any cutover, verify the admitted target composition, journal/schema, references,
+owners, tenant/security state and external effects, and keep target deployment
+configuration and external secret authority separate. Capture the incumbent
+state before a destructive selection. Source credentials and serving state
+do not cross by implication. Code rollback against current data requires its
+own compatibility proof; data rollback to a prior recovery point intentionally
+omits later changes unless independently reconciled. Restore never automatically
+clears current quarantine/revocation or replays irreversible external effects.
+Cutover and eventual deletion of the predecessor remain separate confirmed
+owner operations. The current archive primitives do not yet implement this
+complete contract.
+
 ## Pack an already captured recovery point
 
 Prepare a **private and immutable** staging directory. The operator or capture
@@ -16,6 +116,10 @@ The packer does not connect to PostgreSQL or freeze a running installation.
 
 - `postgres.dump`: the staged custom-format dump.
 - `capture.json`: source identity and the ordered inventory of permanent objects.
+- `modules.toml`: the reviewed source composition, required even for an empty
+  Storage inventory. Only canonical module identity, declarations and default
+  enablement are projected into the archive, not the original manifest, paths,
+  URLs, integration defaults or deployment settings.
 - `objects/00000000`, `objects/00000001`, etc.: exactly the files listed in
   inventory order; omit this directory when the inventory is empty.
 
@@ -59,6 +163,34 @@ archive before publishing. The temporary dump and archive require space in
 the destination directory. A nonzero PostgreSQL tool exit prevents
 publication. The command does not start or stop services, export Storage on
 its own, or capture state of an external Events broker.
+
+## Preview the module composition before restore
+
+```sh
+cargo run -p rustok-backup-archive -- preview-restore ./platform-backup.tar ./target/modules.toml
+```
+
+This read-only command verifies the full archive and compares its source
+module declarations with the proposed target composition. It reports:
+
+- `missing_modules`: selected source modules absent from the target, including
+  source-default-disabled modules that may have retained data.
+- `target_default_disabled` and `enablement_candidates`: present modules
+  disabled by the target defaults; candidates were enabled by source defaults.
+  A missing module requires a composition containing it. A present module
+  can be reviewed for enablement without rebuilding it.
+- `target_default_unknown`: no explicit target default list.
+- `additional_target_modules`, `declaration_changes`, and
+  `unresolved_versions`: additional owners, declaration drift and unknown
+  version declarations, respectively.
+
+A target superset may satisfy membership; this is not compatibility or an
+authorization to restore. Compare actual admitted owner package and migration identities, the
+supported forward plan and effective tenant module state separately.
+Module defaults are not live tenant grants. The preview never enables,
+installs, grants, runs migrations or replaces data and always reports
+`restore_authorized: false`. The low-level isolated import commands remain
+non-serving inspection primitives.
 
 ## Stage an archive for restore without touching the installation
 
@@ -127,7 +259,7 @@ S3-compatible and multi-root restore are not implemented by this command.
 Do not route traffic to this directory until the database, module
 compatibility and target deployment settings have been verified together.
 
-## Format 1
+## Format 2
 
 Use an uncompressed tar of regular files, in this order:
 
@@ -138,9 +270,18 @@ Use an uncompressed tar of regular files, in this order:
 
 ```json
 {
-  "format_version": 1,
+  "format_version": 2,
   "source_release": "1.2.3",
   "postgres_major": 16,
+  "composition": {
+    "declared_manifest_sha256": "<lowercase hex SHA-256>",
+    "modules": [{
+      "slug": "media", "crate_name": "rustok-media", "source": "path",
+      "version": null, "source_revision": null, "runtime": "module",
+      "required": false, "dependencies": [], "features": [],
+      "enabled_by_default": true
+    }]
+  },
   "database": {"bytes": 1234, "sha256": "<lowercase hex SHA-256>"},
   "objects": [{
     "store": "media",
@@ -156,6 +297,11 @@ the object; do not interpret either as a filesystem path. The optional source
 version is evidence of the version copied, not a new provider's version ID.
 Metadata is limited to 16 MiB and 100,000 objects. Payloads are hashed as
 streams without extracting or loading an object into memory.
+
+The module list is ordered by slug and validated against the canonical
+composition graph. Format 1 lacks this inventory and is rejected by the
+format 2 verifier; do not invent missing source identity. Inspect historical
+pre-release format 1 archives with their original verified utility.
 
 A valid archive is not evidence of provenance or a consistent capture. A
 future capture command must obtain a single PostgreSQL + Storage recovery

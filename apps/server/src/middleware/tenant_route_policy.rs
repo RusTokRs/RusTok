@@ -25,6 +25,8 @@ pub(crate) fn tenant_route_scope(path: &str) -> TenantRouteScope {
     if matches!(
         normalized,
         rustok_api::context::LoginTenant::PATH
+            | crate::controllers::artifact_initial_admission::PLATFORM_PATH
+            | crate::controllers::artifact_initial_admission::PLATFORM_PREVIEW_PATH
             | "/metrics"
             | "/api/openapi.json"
             | "/api/openapi.yaml"
@@ -77,6 +79,20 @@ mod tests {
             "/api/modules/artifact-admission/preview",
         ] {
             assert_eq!(tenant_route_scope(path), TenantRouteScope::TenantBound);
+        }
+    }
+
+    #[test]
+    fn artifact_initial_admission_platform_is_exact_global_route() {
+        for path in [
+            crate::controllers::artifact_initial_admission::PLATFORM_PATH,
+            crate::controllers::artifact_initial_admission::PLATFORM_PREVIEW_PATH,
+        ] {
+            assert_eq!(tenant_route_scope(path), TenantRouteScope::GlobalOperator);
+            assert_eq!(
+                tenant_route_scope(&format!("{path}/extra")),
+                TenantRouteScope::TenantBound
+            );
         }
     }
 

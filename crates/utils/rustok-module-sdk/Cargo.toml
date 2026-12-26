@@ -4,10 +4,11 @@ version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
+license-file = "../../../LICENSE"
 readme = "README.md"
 repository.workspace = true
 description = "Generated Rust guest bindings for the RusToK module component ABI"
-include = ["src/**", "wit/**", "README.md", "docs/**", "Cargo.toml"]
+include = ["src/**", "wit/**", "tests/**", "README.md", "CRATE_API.md", "docs/**", "Cargo.toml"]
 
 [package.metadata.docs.rs]
 all-features = true
@@ -16,8 +17,5 @@ rustdoc-args = ["--cfg", "docsrs"]
 [lints]
 workspace = true
 
-[dependencies]
-wit-bindgen.workspace = true
-
 [target.'cfg(all(target_arch = "wasm32", target_os = "wasi", target_env = "p2"))'.dependencies]
-dlmalloc.workspace = true
+talc.workspace = true

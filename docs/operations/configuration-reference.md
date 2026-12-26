@@ -152,7 +152,7 @@ for initial fill and replay requirements.
 
 ### 5.2 Initial artifact admission
 
-Optional tenant-scoped artifact admission uses a deployment-owned policy,
+Optional scoped artifact admission uses a deployment-owned policy,
 not operator-supplied network addresses or grants. The application host
 validates and caches this configuration before mounting the application
 router; changes require a process restart on all replicas. Unset configuration
@@ -168,7 +168,7 @@ host with admission disabled.
 | `RUSTOK_MODULE_INITIAL_ADMISSION_VERIFICATION_CLIENT_KEY_PEM` | Client private key file path. |
 | `RUSTOK_MODULE_INITIAL_ADMISSION_VERIFICATION_SERVER_CA_PEM` | Trusted verifier CA file path. |
 | `RUSTOK_MODULE_INITIAL_ADMISSION_VERIFICATION_SERVER_DOMAIN` | Expected verifier TLS server identity. |
-| `RUSTOK_MODULE_INITIAL_ADMISSION_POLICY_JSON` | Bounded strict JSON: trust/capability revisions, approved registry IDs/hosts and exact per-tenant release policies. |
+| `RUSTOK_MODULE_INITIAL_ADMISSION_POLICY_JSON` | Bounded strict JSON: trust/capability revisions, approved registry IDs/hosts and exact tenant or explicitly platform-scoped release policies. |
 
 The policy shape is:
 
@@ -197,8 +197,22 @@ The policy shape is:
 }
 ```
 
-Replace placeholders with the exact owner-published identities. An empty
-grant list explicitly denies all host capabilities; nonempty grants must
+Replace placeholders with the exact owner-published identities. The `tenant_id`
+field is mandatory: a nonnil UUID approves only that tenant and explicit
+JSON `null` approves only platform scope. Omission is invalid; the same
+slug/version can have distinct scope approvals. Platform entries cannot set
+`allow_platform_fallback` to true. They are consumed exclusively through
+`POST /api/operator/modules/artifact-admission/preview` and
+`POST /api/operator/modules/artifact-admission` with a separately configured
+`X-RusTok-Host-Token` of `manage` authority (see host authority credentials
+above). Never expose this credential in a browser, tenant token or request
+body. The confirmation digest and durable receipt bind platform scope; the
+platform actor comes solely from the host credential. The tenant endpoints
+and tenant session privileges cannot admit a platform artifact. Both paths
+share the same two concurrent external-I/O slots per application host.
+Platform admission does not activate the artifact or grant tenant access.
+
+An empty grant list explicitly denies all host capabilities; nonempty grants must
 name declared capabilities with their concrete constraints. Neither
 descriptor capability claims nor registry metadata create permissions.
 Advance policy/grant revisions when the corresponding authority changes.
@@ -207,8 +221,8 @@ For a previously admitted, active Optional platform artifact, set
 entry that is approved to select this inherited provider. Its exact digests,
 trust/capability/grant revisions and tenant-effective sandbox grants and limits
 must still match; every dependency requires its own applicable approval.
-Omitted/false is default deny. This is not permission to admit, activate,
-roll back or uninstall platform-scope installations. Configuration is loaded
+Omitted/false is default deny. This tenant-effect opt-in is not permission to
+admit, activate, roll back or uninstall platform-scope installations. Configuration is loaded
 at host initialization; distribute the same reviewed revision across all
 replicas and restart them before treating policy changes as fleet-wide.
 The server compares the exact actual policy/graph confirmation digest on
