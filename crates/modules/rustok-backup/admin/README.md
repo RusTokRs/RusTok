@@ -16,6 +16,8 @@ does not include privileged data in pre-rendered HTML.
 
 The scriptless standalone SSR document does not yet provide the catalog;
 interactive embedded/CSR and Next routes are the target of this increment.
+The targeted browser profile uses the existing compiled Core CSR host with
+a real isolated catalog; it separately probes the mounted native endpoint.
 No create, configure, delete, restore or cutover actions are admitted by this
 read-only page. Real browser parity and deployment ingress admission remain
 open until verified. See the [owner plan](../docs/implementation-plan.md) and

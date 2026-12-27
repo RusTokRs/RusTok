@@ -112,6 +112,35 @@ privileged data is introduced. The scriptless standalone document still
 needs a supported operator workspace and actual browser acceptance remains
 open. Do not substitute tenant roles for host authority.
 
+Evidence on `31ee68c4618d47c0dbc4ab618c33dc9d5461f458`:
+[Platform Backup Core 52101222017](https://github.com/RusTokRs/RusTok/actions/runs/52101222017)
+and [Roundtrip 52101222035](https://github.com/RusTokRs/RusTok/actions/runs/52101222035)
+passed both Core jobs and all 29 exact PostgreSQL/CLI invocations. In
+[Admin 52101222136](https://github.com/RusTokRs/RusTok/actions/runs/52101222136),
+Next passed the owner API tests, localized shared table rendering, host type
+check and lint. Leptos passed all five targeted invocations (owner cursor,
+localized error/columns, native refusal, actual shared-grid render and Core
+registration), both WASM compile profiles and the CSR dependency guard.
+The final scoped formatting step could not execute because the minimal
+runner toolchain lacked rustfmt; the workflow now explicitly installs it.
+This was a CI provisioning failure, not a failed functional test.
+
+The next acceptance check reuses the existing Core browser host composition.
+Before serving, the CI fixture creates a second physical PostgreSQL control
+cluster, captures the migrated disposable application's PostgreSQL dump and
+journal, packs 26 real archives with distinct synthetic object bytes and
+registers each exact digest via the archive utility. Both actual browser
+clients (embedded Leptos **CSR**, external Next Admin) must reject the same
+authenticated tenant administrator without host scope, traverse 25 + 1
+catalog records and return to the first page using platform cursor controls,
+then remove observed rows after the independent Read ingress credential is
+withheld. The same Leptos-authenticated session also exercises the mounted
+native server function independently, so the CSR browser result is not
+misrepresented as native hydration evidence. No simulated API response,
+production data, credential artifacts or write authority; catalog before/after
+must be identical. Browser CI is pending; standalone scriptless/hydrated
+document acceptance is separate.
+
 After connected CLI/Admin parity, join existing scheduled-vault publication
 and offline restore evidence: transfer the exact scheduler-published archive
 digest to an independent scratch root; verify/preview without the old app or

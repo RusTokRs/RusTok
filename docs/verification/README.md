@@ -32,7 +32,18 @@ with denied credentials/redirects. See the [Backup owner plan](../../crates/modu
 The [Platform Backup Admin workflow](../../.github/workflows/platform-backup-admin.yml)
 targets owner UI cursor/locale/authority behavior, actual compiled Core Admin
 registry, portable Leptos compilation and Next catalog contract/shared grid
-rendering. This is not a browser or production-ingress acceptance result.
+rendering. On `31ee68c`, [Admin 52101222136](https://github.com/RusTokRs/RusTok/actions/runs/52101222136)
+passed the Next job, all five exact Leptos invocations and the two portable
+WASM profiles; the final format gate could not run because rustfmt was
+missing. [Core 52101222017](https://github.com/RusTokRs/RusTok/actions/runs/52101222017)
+and [Roundtrip 52101222035](https://github.com/RusTokRs/RusTok/actions/runs/52101222035)
+passed both jobs and 29 exact invocations. The Admin run now installs rustfmt
+and calls the reviewed Core browser fixture for two real UI scenarios with
+an independently pinned control cluster and 26 verified archive objects
+in its catalog. It also exercises the real mounted native function. The
+browser test uses CI-only request-scoped host Read ingress; no production
+operator credential provisioning or hydrated/standalone document acceptance
+is inferred.
 
 The [Platform Backup Roundtrip workflow](../../.github/workflows/platform-backup-roundtrip.yml)
 runs exact archive/refusal and module composition preview controls and the real isolated PostgreSQL +
