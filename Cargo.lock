@@ -13174,7 +13174,10 @@ dependencies = [
 name = "rustok-backup"
 version = "0.1.0"
 dependencies = [
+ "async-graphql",
  "async-trait",
+ "rustok-api",
+ "rustok-backup-ports",
  "rustok-core",
  "sea-orm",
  "sea-orm-migration",
@@ -13209,6 +13212,16 @@ dependencies = [
  "tar",
  "tempfile",
  "tokio",
+]
+
+[[package]]
+name = "rustok-backup-ports"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "serde",
+ "thiserror 2.0.21",
+ "uuid",
 ]
 
 [[package]]
@@ -18180,6 +18193,7 @@ dependencies = [
  "rustok-auth-ports",
  "rustok-auth-ui",
  "rustok-automation",
+ "rustok-backup",
  "rustok-billing",
  "rustok-blog",
  "rustok-brand",

@@ -290,6 +290,12 @@ jobs:
           set -euo pipefail
           cargo test --locked -p rustok-backup --test schedule schedule_revisions_and_claims_survive_restart_without_replay -- --ignored --exact | tee "$RUNNER_TEMP/backup-schedule.log"
           grep -Fq 'test result: ok. 1 passed; 0 failed;' "$RUNNER_TEMP/backup-schedule.log"
+      - name: Verify authenticated Backup operator overview through real GraphQL and native owner port
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --locked -p rustok-backup --features graphql --test operator_read operator_graphql_reads_catalog_and_schedule_without_tenant_or_execution_authority -- --ignored --exact | tee "$RUNNER_TEMP/backup-operator-read.log"
+          grep -Fq 'test result: ok. 1 passed; 0 failed;' "$RUNNER_TEMP/backup-operator-read.log"
       - name: Prepare real disposable Docker writer roster
         shell: bash
         run: |

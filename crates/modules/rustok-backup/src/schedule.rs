@@ -185,6 +185,29 @@ async fn latest_due(
     Ok((!last.is_some_and(|last| last >= due)).then_some(due))
 }
 
+pub(super) async fn read_schedule_status(tx: &impl ConnectionTrait) -> Result<ScheduleStatus> {
+    let schedule = current(tx).await?;
+    let observed_epoch = now(tx).await?;
+    let outstanding = outstanding(tx).await?;
+    let due_epoch = if outstanding.is_none() {
+        if let Some(schedule) = &schedule {
+            latest_due(tx, schedule, observed_epoch).await?
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+    let status = ScheduleStatus {
+        schedule,
+        observed_epoch,
+        outstanding,
+        due_epoch,
+        capture_authorized: false,
+    };
+    Ok(status)
+}
+
 pub(super) async fn finish_tx<T>(tx: DatabaseTransaction, result: Result<T>) -> Result<T> {
     match result {
         Ok(value) => {
@@ -274,26 +297,7 @@ impl RecoveryLedger {
             )
             .await?;
             tx.execute_unprepared(LOCK).await?;
-            let schedule = current(&tx).await?;
-            let observed_epoch = now(&tx).await?;
-            let outstanding = outstanding(&tx).await?;
-            let due_epoch = if outstanding.is_none() {
-                if let Some(schedule) = &schedule {
-                    latest_due(&tx, schedule, observed_epoch).await?
-                } else {
-                    None
-                }
-            } else {
-                None
-            };
-            let status = ScheduleStatus {
-                schedule,
-                observed_epoch,
-                outstanding,
-                due_epoch,
-                capture_authorized: false,
-            };
-            Ok(status)
+            read_schedule_status(&tx).await
         }
         .await;
         finish_tx(tx, outcome).await
