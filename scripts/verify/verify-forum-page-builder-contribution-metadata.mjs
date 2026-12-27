@@ -10,8 +10,10 @@ const read = (relativePath) => fs.readFileSync(path.join(repoRoot, relativePath)
 const moduleManifest = read("crates/modules/rustok-forum/rustok-module.toml");
 const widgetContract = read("crates/modules/rustok-forum/src/services/widget_contract.rs");
 const widgetPreview = read("crates/modules/rustok-forum/src/services/widget_preview.rs");
-const topicWidgetPreview = read("crates/modules/rustok-forum/src/services/topic_widget_preview.rs");
+const topicSource = read("crates/modules/rustok-forum/src/services/topic.rs");
+const topicWidgetPreview = topicSource.slice(topicSource.indexOf("fn widget_topic_candidates("));
 const widgetController = read("crates/modules/rustok-forum/src/controllers/widgets.rs");
+const forumRuntime = read("crates/modules/rustok-forum/src/controllers/mod.rs");
 const forumAdminCargo = read("crates/modules/rustok-forum/admin/Cargo.toml");
 const forumAdminBuild = read("crates/modules/rustok-forum/admin/build.rs");
 const forumAdminAdapter = read("crates/modules/rustok-forum/admin/src/page_builder.rs");
@@ -70,9 +72,7 @@ for (const marker of [
 
 for (const marker of [
   "ForumWidgetContractService::validate_props",
-  "ForumTopicVisibilityService::new",
-  "hidden_category_ids_for_viewer",
-  "list_widget_preview_with_locale_fallback_and_hidden_categories",
+  "list_widget_preview_owner_visible",
   "PermissionScope::None",
   "Action::Moderate",
   "MODERATOR_PREVIEW_REPLY_STATUSES",
@@ -85,20 +85,27 @@ for (const marker of [
   '"activity" =>',
   '"newest" =>',
   '"top" =>',
-  "forum_topic_votes.value",
+  "vote::Column::Value.sum()",
+  "same_partition::<",
   "IsPinned.eq(false)",
   "paginate(&self.db",
-  "hidden_category_ids",
+  ".is_topic_visible(tenant_id, topic.id, channel_slug.as_deref(), &viewer)",
 ]) requireMarker(topicWidgetPreview, marker, "Forum widget topic-list owner query");
+
+if (!/same_partition::<\s*vote::Entity,\s*forum_topic::Entity,?\s*>\(\)/.test(topicWidgetPreview)) {
+  failures.push("Forum widget score must correlate votes and topics by partition");
+}
 
 for (const marker of [
   'path = "/api/forum/widgets/catalog"',
   'path = "/api/forum/widgets/validate"',
   'path = "/api/forum/widgets/preview"',
-  "ForumWidgetPreviewService::new",
+  ".widget_preview_service()",
   "Permission::FORUM_TOPICS_READ",
   '"Permission denied: forum_topics:read required"',
 ]) requireMarker(widgetController, marker, "Forum widget HTTP authorization boundary");
+
+requireMarker(forumRuntime, "ForumWidgetPreviewService::new", "Forum widget runtime");
 
 for (const marker of [
   "pub fn normalize_module_contribution_manifest(",
@@ -108,8 +115,8 @@ for (const marker of [
 ]) requireMarker(sharedTooling, marker, "shared contribution metadata tooling");
 
 for (const marker of [
-  'fly = { path = "../../fly" }',
-  'fly-ui = { path = "../../fly-ui" }',
+  'fly = { path = "../../../ui/fly" }',
+  'fly-ui = { path = "../../../ui/fly/ui" }',
   "[build-dependencies]",
   "toml.workspace = true",
 ]) requireMarker(forumAdminCargo, marker, "Forum admin Fly dependency boundary");
@@ -117,7 +124,7 @@ for (const forbidden of ["rustok-page-builder-admin", "rustok-page-builder ="])
   forbidMarker(forumAdminCargo, forbidden, "Forum owner-local adapter dependency boundary");
 
 for (const marker of [
-  '#[path = "../../rustok-build/src/module_manifest_contribution.rs"]',
+  '#[path = "../../../utils/rustok-build/src/module_manifest_contribution.rs"]',
   "normalize_module_contribution_manifest",
   "WIDGET_CATALOG_ROLE",
   "WIDGET_PREVIEW_ROLE",
@@ -227,7 +234,7 @@ for (const marker of [
 for (const marker of [
   "PageBuilderContributionScope",
   'page.module_slug == "pages"',
-  "enabled_modules.modules.get()",
+  "enabled_modules.modules()",
 ]) requireMarker(moduleAdmin, marker, "Pages host contribution mount");
 
 

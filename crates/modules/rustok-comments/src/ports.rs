@@ -92,14 +92,14 @@ mod in_process {
                     "parent_comment_id cannot be nil",
                 ));
             }
-            let tenant_id = parse_tenant_id(&context)?;
+            let storage = storage_scope(&context)?;
             let security = SecurityContext::try_from_port_context(&context)?;
             let idempotency_key = required_idempotency_key(&context)?;
             let receipt_request = bind_idempotency_actor(&context, &request);
 
             let lease = match idempotency::admit(
                 &self.db,
-                OwnerOperationScope::Tenant(tenant_id),
+                OwnerOperationScope::from(storage),
                 "comments",
                 idempotency_key,
                 "create_comment",
@@ -138,7 +138,7 @@ mod in_process {
             }
             let result = self
                 .service
-                .create_comment_record_in_tx(&txn, tenant_id, security, request)
+                .create_comment_record_in_tx(&txn, storage, security, request)
                 .await
                 .map_err(comments_error_to_port_error);
 
@@ -191,10 +191,10 @@ mod in_process {
                     "comment_id cannot be nil",
                 ));
             }
-            let tenant_id = parse_tenant_id(&context)?;
+            let storage = storage_scope(&context)?;
             self.service
                 .get_comment(
-                    tenant_id,
+                    storage,
                     SecurityContext::try_from_port_context(&context)?,
                     comment_id,
                     &context.locale,
@@ -225,10 +225,10 @@ mod in_process {
                     "target_id cannot be nil",
                 ));
             }
-            let tenant_id = parse_tenant_id(&context)?;
+            let storage = storage_scope(&context)?;
             self.service
                 .list_comments_for_target(
-                    tenant_id,
+                    storage,
                     SecurityContext::try_from_port_context(&context)?,
                     &target_type,
                     target_id,
@@ -260,10 +260,10 @@ mod in_process {
                     "target_id cannot be nil",
                 ));
             }
-            let tenant_id = parse_tenant_id(&context)?;
+            let storage = storage_scope(&context)?;
             crate::public_read::list_public_comments_for_target(
                 &self.db,
-                tenant_id,
+                storage,
                 &target_type,
                 target_id,
                 filter,
@@ -286,7 +286,7 @@ mod in_process {
                     "comment_id cannot be nil",
                 ));
             }
-            let tenant_id = parse_tenant_id(&context)?;
+            let storage = storage_scope(&context)?;
             let security = SecurityContext::try_from_port_context(&context)?;
             require_action_scope(&security, Action::Update)?;
             let idempotency_key = required_idempotency_key(&context)?;
@@ -295,7 +295,7 @@ mod in_process {
 
             let lease = match idempotency::admit(
                 &self.db,
-                OwnerOperationScope::Tenant(tenant_id),
+                OwnerOperationScope::from(storage),
                 "comments",
                 idempotency_key,
                 "update_comment",
@@ -337,7 +337,7 @@ mod in_process {
             }
             let result = self
                 .service
-                .update_comment_in_tx(&txn, tenant_id, security, comment_id, request)
+                .update_comment_in_tx(&txn, storage, security, comment_id, request)
                 .await
                 .map_err(comments_error_to_port_error);
 
@@ -390,7 +390,7 @@ mod in_process {
                     "comment_id cannot be nil",
                 ));
             }
-            let tenant_id = parse_tenant_id(&context)?;
+            let storage = storage_scope(&context)?;
             let security = SecurityContext::try_from_port_context(&context)?;
             require_action_scope(&security, Action::Delete)?;
             let idempotency_key = required_idempotency_key(&context)?;
@@ -399,7 +399,7 @@ mod in_process {
             let receipt_request = bind_idempotency_actor(&context, &target_request);
             let lease = match idempotency::admit(
                 &self.db,
-                OwnerOperationScope::Tenant(tenant_id),
+                OwnerOperationScope::from(storage),
                 "comments",
                 idempotency_key,
                 "delete_comment",
@@ -414,7 +414,7 @@ mod in_process {
                             != PermissionScope::All
                     {
                         let identity = self
-                            .deletion_receipt_identity(tenant_id, comment_id, value)
+                            .deletion_receipt_identity(storage, comment_id, value)
                             .await?;
                         self.service
                             .enforce_owned_scope(&security, Action::Delete, identity.author_id)
@@ -443,13 +443,7 @@ mod in_process {
             }
             let result = self
                 .service
-                .delete_comment_record_in_tx(
-                    &txn,
-                    tenant_id,
-                    security,
-                    comment_id,
-                    expected_revision,
-                )
+                .delete_comment_record_in_tx(&txn, storage, security, comment_id, expected_revision)
                 .await
                 .map_err(comments_error_to_port_error);
 
@@ -502,7 +496,7 @@ mod in_process {
                     "comment_id cannot be nil",
                 ));
             }
-            let tenant_id = parse_tenant_id(&context)?;
+            let storage = storage_scope(&context)?;
             let security = SecurityContext::try_from_port_context(&context)?;
             self.service
                 .enforce_moderation_scope(&security)
@@ -513,7 +507,7 @@ mod in_process {
 
             let lease = match idempotency::admit(
                 &self.db,
-                OwnerOperationScope::Tenant(tenant_id),
+                OwnerOperationScope::from(storage),
                 "comments",
                 idempotency_key,
                 "set_comment_status",
@@ -554,7 +548,7 @@ mod in_process {
                 .service
                 .set_comment_status_in_tx(
                     &txn,
-                    tenant_id,
+                    storage,
                     security,
                     comment_id,
                     request.status,
@@ -613,7 +607,7 @@ mod in_process {
                     "thread_id cannot be nil",
                 ));
             }
-            let tenant_id = parse_tenant_id(&context)?;
+            let storage = storage_scope(&context)?;
             let security = SecurityContext::try_from_port_context(&context)?;
             self.service
                 .enforce_moderation_scope(&security)
@@ -624,7 +618,7 @@ mod in_process {
 
             let lease = match idempotency::admit(
                 &self.db,
-                OwnerOperationScope::Tenant(tenant_id),
+                OwnerOperationScope::from(storage),
                 "comments",
                 idempotency_key,
                 "set_thread_status",
@@ -666,7 +660,7 @@ mod in_process {
                 .service
                 .set_thread_status_in_tx(
                     &txn,
-                    tenant_id,
+                    storage,
                     security,
                     thread_id,
                     request.status,
@@ -724,10 +718,10 @@ mod in_process {
                     "Invalid comment recovery target",
                 ));
             }
-            let tenant_id = parse_tenant_id(&context)?;
+            let storage = storage_scope(&context)?;
             let security = SecurityContext::try_from_port_context(&context)?;
             let key = required_idempotency_key(&context)?;
-            let scope = OwnerOperationScope::Tenant(tenant_id);
+            let scope = OwnerOperationScope::from(storage);
             // Match the original write fingerprint exactly. No admission call
             // is allowed on this recovery path.
             let observed = match &command {
@@ -785,7 +779,7 @@ mod in_process {
                 ReceiptObservation::Completed(value) => match command {
                     CommentRecoveryCommand::Delete(_) => {
                         let identity = self
-                            .deletion_receipt_identity(tenant_id, comment_id, value)
+                            .deletion_receipt_identity(storage, comment_id, value)
                             .await?;
                         require_recovery_target(&identity.target_type, &target_type)?;
                         self.service
@@ -818,7 +812,7 @@ mod in_process {
     impl InProcessCommentsThreadProvider {
         async fn deletion_receipt_identity(
             &self,
-            tenant_id: Uuid,
+            storage: rustok_api::StorageScope,
             comment_id: Uuid,
             value: serde_json::Value,
         ) -> Result<DeletedCommentReceipt, PortError> {
@@ -826,7 +820,7 @@ mod in_process {
             // tenant-scoped tombstone can still prove their target and author.
             let identity = if value.is_null() {
                 self.service
-                    .deleted_comment_identity(tenant_id, comment_id)
+                    .deleted_comment_identity(storage, comment_id)
                     .await
                     .map_err(comments_error_to_port_error)?
                     .ok_or_else(|| {
@@ -1005,20 +999,13 @@ mod in_process {
         }
     }
 
-    fn parse_tenant_id(context: &PortContext) -> Result<Uuid, PortError> {
-        let tenant_id = Uuid::parse_str(&context.tenant_id).map_err(|_| {
+    fn storage_scope(context: &PortContext) -> Result<rustok_api::StorageScope, PortError> {
+        rustok_api::StorageScope::from_port(context).map_err(|_| {
             PortError::validation(
                 "comments.invalid_tenant_id",
-                "comments port context must carry a UUID tenant_id",
+                "Comments port context must carry a valid storage binding",
             )
-        })?;
-        if tenant_id.is_nil() {
-            return Err(PortError::validation(
-                "comments.invalid_tenant_id",
-                "comments port context tenant_id cannot be nil",
-            ));
-        }
-        Ok(tenant_id)
+        })
     }
 
     fn comments_error_to_port_error(error: CommentsError) -> PortError {
@@ -1212,7 +1199,7 @@ mod in_process {
         async fn thread_status_receipt_replays_original_result_after_opposite_decision() {
             use crate::{CommentThreadStatus, entities::comment_thread};
             use rustok_outbox::SysEventsMigration;
-            use sea_orm::{ActiveModelTrait, Database, Set};
+            use sea_orm::Database;
             use sea_orm_migration::{MigrationTrait, SchemaManager};
 
             let db = Database::connect("sqlite::memory:").await.unwrap();
@@ -1222,24 +1209,15 @@ mod in_process {
                 migration.up(&manager).await.unwrap();
             }
             let tenant_id = Uuid::new_v4();
-            let thread_id = Uuid::new_v4();
             let actor = Uuid::new_v4();
-            let now = chrono::Utc::now();
-            comment_thread::ActiveModel {
-                id: Set(thread_id),
-                tenant_id: Set(tenant_id),
-                target_type: Set("blog_post".into()),
-                target_id: Set(Uuid::new_v4()),
-                status: Set(CommentThreadStatus::Open.into()),
-                status_revision: Set(1),
-                comment_count: Set(0),
-                last_commented_at: Set(None),
-                created_at: Set(now.into()),
-                updated_at: Set(now.into()),
-            }
-            .insert(&db)
-            .await
-            .unwrap();
+            let storage = rustok_api::StorageScope::try_from(tenant_id).unwrap();
+            let txn = db.begin().await.unwrap();
+            let thread_id =
+                comment_thread::find_or_create_in_tx(&txn, storage, "blog_post", Uuid::new_v4())
+                    .await
+                    .unwrap()
+                    .id;
+            txn.commit().await.unwrap();
             let provider = InProcessCommentsThreadProvider {
                 service: CommentsService::new(db.clone()),
                 db: db.clone(),

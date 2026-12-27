@@ -185,8 +185,12 @@ impl ForumTopicMoveService {
         for category_id in categories {
             lock_category_in_tx(&txn, tenant_id, category_id).await?;
         }
-        super::topic_solution_lock::lock_topic_solution_scopes_in_tx(&txn, tenant_id, &[topic_id])
-            .await?;
+        super::topic_solution_lock::lock_topic_solution_scopes_in_tx(
+            &txn,
+            crate::services::storage_scope(tenant_id)?,
+            &[topic_id],
+        )
+        .await?;
         ensure_category_active_in_tx(
             self.taxonomy_port.as_ref(),
             &txn,
@@ -244,19 +248,21 @@ impl ForumTopicMoveService {
             moved_topic.reply_count,
             &reason,
         );
-        forum_domain_event::ActiveModel {
-            sequence_no: NotSet,
-            event_id: Set(input.operation_id),
-            tenant_id: Set(tenant_id),
-            aggregate_type: Set(FORUM_TOPIC_MOVED_AGGREGATE_TYPE.to_string()),
-            aggregate_id: Set(topic_id),
-            event_type: Set(FORUM_TOPIC_MOVED_EVENT_TYPE.to_string()),
-            schema_version: Set(1),
-            actor_id: Set(Some(actor_id)),
-            payload: Set(event_payload),
-            created_at: Set(now.into()),
-        }
-        .insert(&txn)
+        crate::services::event::append_event(
+            &txn,
+            crate::services::storage_scope(tenant_id)?,
+            forum_domain_event::ActiveModel {
+                sequence_no: NotSet,
+                event_id: Set(input.operation_id),
+                aggregate_type: Set(FORUM_TOPIC_MOVED_AGGREGATE_TYPE.to_string()),
+                aggregate_id: Set(topic_id),
+                event_type: Set(FORUM_TOPIC_MOVED_EVENT_TYPE.to_string()),
+                schema_version: Set(1),
+                actor_id: Set(Some(actor_id)),
+                payload: Set(event_payload),
+                created_at: Set(now.into()),
+            },
+        )
         .await?;
 
         let operation = forum_topic_move_operation::ActiveModel {
@@ -277,7 +283,7 @@ impl ForumTopicMoveService {
         publish_forum_topic_projection_in_tx(
             &self.event_bus,
             &txn,
-            tenant_id,
+            crate::services::storage_scope(tenant_id)?,
             Some(actor_id),
             topic_id,
         )
@@ -285,7 +291,7 @@ impl ForumTopicMoveService {
         publish_forum_category_projection_in_tx(
             &self.event_bus,
             &txn,
-            tenant_id,
+            crate::services::storage_scope(tenant_id)?,
             Some(actor_id),
             source_category_id,
         )
@@ -293,7 +299,7 @@ impl ForumTopicMoveService {
         publish_forum_category_projection_in_tx(
             &self.event_bus,
             &txn,
-            tenant_id,
+            crate::services::storage_scope(tenant_id)?,
             Some(actor_id),
             input.target_category_id,
         )
@@ -447,8 +453,8 @@ async fn validate_solution_in_tx(
     tenant_id: Uuid,
     topic_id: Uuid,
 ) -> ForumResult<()> {
-    let Some(solution) = forum_solution::Entity::find()
-        .filter(forum_solution::Column::TenantId.eq(tenant_id))
+    let Some(solution) = crate::services::storage_scope(tenant_id)?
+        .rows::<forum_solution::Entity>()
         .filter(forum_solution::Column::TopicId.eq(topic_id))
         .one(txn)
         .await?
@@ -559,8 +565,8 @@ async fn validate_existing_semantic_event_in_tx(
     txn: &DatabaseTransaction,
     operation: &forum_topic_move_operation::Model,
 ) -> ForumResult<()> {
-    let event = forum_domain_event::Entity::find()
-        .filter(forum_domain_event::Column::TenantId.eq(operation.tenant_id))
+    let event = crate::services::storage_scope(operation.tenant_id)?
+        .rows::<forum_domain_event::Entity>()
         .filter(forum_domain_event::Column::EventId.eq(operation.event_id))
         .one(txn)
         .await?

@@ -122,7 +122,7 @@ async fn category_and_topic_subscriptions_round_trip_through_read_paths() {
 
     subscription_service
         .set_category_subscription(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             category.id,
             viewer.clone(),
             write_context(tenant_id, &viewer),
@@ -131,7 +131,7 @@ async fn category_and_topic_subscriptions_round_trip_through_read_paths() {
         .expect("category subscription should be set");
     subscription_service
         .set_topic_subscription(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             topic.id,
             viewer.clone(),
             write_context(tenant_id, &viewer),
@@ -194,7 +194,7 @@ async fn category_and_topic_subscriptions_round_trip_through_read_paths() {
 
     subscription_service
         .clear_category_subscription(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             category.id,
             viewer.clone(),
             write_context(tenant_id, &viewer),
@@ -202,7 +202,11 @@ async fn category_and_topic_subscriptions_round_trip_through_read_paths() {
         .await
         .expect("category subscription should clear");
     subscription_service
-        .clear_topic_subscription(tenant_id, topic.id, viewer.clone())
+        .clear_topic_subscription(
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            topic.id,
+            viewer.clone(),
+        )
         .await
         .expect("topic subscription should clear");
 
@@ -266,7 +270,7 @@ async fn subscriptions_require_authenticated_user_context() {
 
     let category_err = subscription_service
         .set_category_subscription(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             category.id,
             SecurityContext::system(),
             write_context(tenant_id, &SecurityContext::system()),
@@ -277,7 +281,7 @@ async fn subscriptions_require_authenticated_user_context() {
 
     let topic_err = subscription_service
         .set_topic_subscription(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             topic.id,
             SecurityContext::system(),
             write_context(tenant_id, &SecurityContext::system()),
@@ -314,7 +318,7 @@ async fn category_subscription_reads_and_writes_do_not_disclose_or_change_hidden
     let policies = ForumCategoryAudiencePolicyService::new(db);
     subscriptions
         .set_category_subscription(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             category.id,
             viewer.clone(),
             write_context(tenant_id, &viewer),
@@ -340,12 +344,12 @@ async fn category_subscription_reads_and_writes_do_not_disclose_or_change_hidden
     let absent_id = Uuid::new_v4();
     for id in [category.id, absent_id] {
         assert!(matches!(
-            subscriptions.get_category_subscription(tenant_id, id, viewer.clone(), write_context(tenant_id, &viewer)).await,
+            subscriptions.get_category_subscription(rustok_api::StorageScope::try_from(tenant_id).unwrap(), id, viewer.clone(), write_context(tenant_id, &viewer)).await,
             Err(ForumError::CategoryNotFound(not_found)) if not_found == id
         ));
         assert!(matches!(
             subscriptions.update_category_subscription(
-                tenant_id,
+                rustok_api::StorageScope::try_from(tenant_id).unwrap(),
                 id,
                 viewer.clone(),
                 write_context(tenant_id, &viewer),
@@ -354,14 +358,14 @@ async fn category_subscription_reads_and_writes_do_not_disclose_or_change_hidden
             Err(ForumError::CategoryNotFound(not_found)) if not_found == id
         ));
         assert!(matches!(
-            subscriptions.clear_category_subscription(tenant_id, id, viewer.clone(), write_context(tenant_id, &viewer)).await,
+            subscriptions.clear_category_subscription(rustok_api::StorageScope::try_from(tenant_id).unwrap(), id, viewer.clone(), write_context(tenant_id, &viewer)).await,
             Err(ForumError::CategoryNotFound(not_found)) if not_found == id
         ));
     }
     assert!(matches!(
         subscriptions
             .get_category_subscription(
-                Uuid::new_v4(),
+                rustok_api::StorageScope::try_from(Uuid::new_v4()).unwrap(),
                 category.id,
                 viewer.clone(),
                 write_context(tenant_id, &viewer)
@@ -383,7 +387,7 @@ async fn category_subscription_reads_and_writes_do_not_disclose_or_change_hidden
         .expect("category audience should widen again");
     let unchanged = subscriptions
         .get_category_subscription(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             category.id,
             viewer.clone(),
             write_context(tenant_id, &viewer),
@@ -442,7 +446,7 @@ async fn topic_subscription_get_hides_denied_and_absent_topics_equally() {
     assert!(
         subscriptions
             .get_topic_subscription(
-                tenant_id,
+                rustok_api::StorageScope::try_from(tenant_id).unwrap(),
                 topic.id,
                 viewer.clone(),
                 write_context(tenant_id, &viewer)
@@ -452,7 +456,7 @@ async fn topic_subscription_get_hides_denied_and_absent_topics_equally() {
     );
     subscriptions
         .set_topic_subscription(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             topic.id,
             viewer.clone(),
             write_context(tenant_id, &viewer),
@@ -475,7 +479,7 @@ async fn topic_subscription_get_hides_denied_and_absent_topics_equally() {
         .expect("topic audience should narrow");
     for id in [topic.id, Uuid::new_v4()] {
         assert!(matches!(
-            subscriptions.get_topic_subscription(tenant_id, id, viewer.clone(), write_context(tenant_id, &viewer)).await,
+            subscriptions.get_topic_subscription(rustok_api::StorageScope::try_from(tenant_id).unwrap(), id, viewer.clone(), write_context(tenant_id, &viewer)).await,
             Err(ForumError::TopicNotFound(not_found)) if not_found == id
         ));
     }
@@ -545,7 +549,7 @@ async fn topic_subscription_get_hides_denied_and_absent_topics_equally() {
         .expect("restore topic audience to inspect state");
     let cleared = subscriptions
         .get_topic_subscription(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             topic.id,
             viewer.clone(),
             write_context(tenant_id, &viewer),
@@ -684,7 +688,7 @@ async fn graphql_category_subscription_returns_post_write_flag_and_denies_hidden
     let viewer = SecurityContext::new(UserRole::Customer, Some(viewer_id));
     let stored = SubscriptionService::new(db)
         .get_category_subscription(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             category.id,
             viewer.clone(),
             write_context(tenant_id, &viewer),

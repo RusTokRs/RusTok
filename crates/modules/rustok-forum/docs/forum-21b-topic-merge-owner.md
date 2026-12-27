@@ -6,6 +6,10 @@ This owner note records the source boundary checked by `verify-forum-topic-merge
 
 ## Source contract
 
+Both require the `forum` module and the routed management permission.
+`mergeForumTopicResolvingSolution` records the chosen reply in the resolution
+audit and emits the existing schema-version-1 event.
+
 - Owner note for `forum 21b topic merge owner`.
 - Verifier: `scripts/verify/verify-forum-topic-merge-cross-category.mjs`.
 

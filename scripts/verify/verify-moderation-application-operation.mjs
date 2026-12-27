@@ -12,7 +12,7 @@ const migrations = fs.readFileSync(
   "crates/modules/rustok-moderation/src/migrations/mod.rs",
   "utf8",
 );
-const domain = fs.readFileSync("crates/modules/rustok-moderation/src/domain.rs", "utf8");
+const domain = fs.readFileSync("crates/modules/rustok-moderation/ports/src/domain.rs", "utf8");
 const application = fs.readFileSync(
   "crates/modules/rustok-moderation/src/application.rs",
   "utf8",

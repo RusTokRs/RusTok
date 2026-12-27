@@ -10,7 +10,7 @@ pub enum StarterError {
     #[error("Serialization error: {0}")]
     Json(#[from] serde_json::Error),
 
-    #[cfg(feature = "mod-pages")]
+    #[cfg(any(feature = "mod-pages", feature = "mod-navigation"))]
     #[error("Channel domain error: {0}")]
     Channel(#[from] rustok_channel::ChannelError),
 

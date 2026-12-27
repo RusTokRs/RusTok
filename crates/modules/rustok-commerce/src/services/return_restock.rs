@@ -359,8 +359,35 @@ impl PreparedReturnRestock {
     }
 }
 
+fn missing_restock_owner() -> PostOrderOrchestrationError {
+    owner_error(
+        "rustok_inventory",
+        PortError::unavailable(
+            "return_completion.inventory_transaction_unavailable",
+            "Return Inventory transaction capability is unavailable",
+        ),
+    )
+}
+
+/// Refuse new effects before refund, exchange or completion when the selected
+/// stock authority is absent or cannot admit tracked goods. SKU-less requests
+/// still need the authority to report their exact untracked outcomes.
+pub(crate) fn admit_fresh_restock(
+    port: Option<&dyn InventoryReturnRestockPort>,
+    plan: &PreparedReturnRestock,
+) -> PostOrderOrchestrationResult<()> {
+    if plan.lines.is_empty() {
+        return Ok(());
+    }
+    let port = port.ok_or_else(missing_restock_owner)?;
+    if plan.requires_variant_reference() && !port.supports_tracked_restock() {
+        return Err(missing_restock_owner());
+    }
+    Ok(())
+}
+
 pub(crate) async fn apply_restock_plan(
-    port: &dyn InventoryReturnRestockPort,
+    port: Option<&dyn InventoryReturnRestockPort>,
     mut context: PortContext,
     completed: &OrderReturnResponse,
     plan: &PreparedReturnRestock,
@@ -372,6 +399,9 @@ pub(crate) async fn apply_restock_plan(
     if plan.lines.is_empty() {
         return Ok(ReturnRestockOutcome::default());
     }
+    // Recovery must call the selected owner even when its fresh admission
+    // capability is absent; the owner decides exact receipt replay.
+    let port = port.ok_or_else(missing_restock_owner)?;
     let budget = call_budget(&context, PortCallPolicy::write())
         .map_err(|error| owner_error("rustok_inventory", error))?;
     context.deadline_ms = Some(budget.as_millis() as u64);
@@ -1005,6 +1035,10 @@ mod tests {
 
         #[async_trait::async_trait]
         impl InventoryReturnRestockPort for SelectedStock {
+            fn supports_tracked_restock(&self) -> bool {
+                false
+            }
+
             async fn restock(
                 &self,
                 context: PortContext,
@@ -1031,26 +1065,48 @@ mod tests {
         let mut foreign = context.clone();
         foreign.tenant_id = Uuid::new_v4().to_string();
         assert!(
-            apply_restock_plan(&port, foreign, &ret, &prepared)
+            apply_restock_plan(Some(&port), foreign, &ret, &prepared)
                 .await
                 .is_err()
         );
         let mut missing_key = context.clone();
         missing_key.idempotency_key = None;
         assert!(
-            apply_restock_plan(&port, missing_key, &ret, &prepared)
+            apply_restock_plan(Some(&port), missing_key, &ret, &prepared)
                 .await
                 .is_err()
         );
         assert_eq!(
-            apply_restock_plan(&port, context.clone(), &ret, &no_goods)
+            apply_restock_plan(Some(&port), context.clone(), &ret, &no_goods)
                 .await
                 .unwrap(),
             ReturnRestockOutcome::default()
         );
+        assert!(admit_fresh_restock(None, &no_goods).is_ok());
+        assert!(admit_fresh_restock(None, &prepared).is_err());
+        assert!(admit_fresh_restock(Some(&port), &prepared).is_err());
+        let mut sku_less = prepared.clone();
+        sku_less.lines[0].variant_id = None;
+        assert!(admit_fresh_restock(None, &sku_less).is_err());
+        assert!(admit_fresh_restock(Some(&port), &sku_less).is_ok());
+        assert_eq!(
+            apply_restock_plan(None, context.clone(), &ret, &no_goods)
+                .await
+                .unwrap(),
+            ReturnRestockOutcome::default()
+        );
+        for plan in [&prepared, &sku_less] {
+            assert!(matches!(
+                apply_restock_plan(None, context.clone(), &ret, plan).await,
+                Err(PostOrderOrchestrationError::OwnerPort { error, .. })
+                    if error.code == "return_completion.inventory_transaction_unavailable"
+            ));
+        }
         assert!(port.calls.lock().unwrap().is_empty());
 
-        let error = apply_restock_plan(&port, context.clone(), &ret, &prepared)
+        // Recovery still calls the selected provider despite its false fresh
+        // admission flag. Its exact outcome/refusal is authoritative.
+        let error = apply_restock_plan(Some(&port), context.clone(), &ret, &prepared)
             .await
             .expect_err("bound owner refusal must not trigger a local write");
         match error {

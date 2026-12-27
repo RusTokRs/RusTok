@@ -63,7 +63,7 @@ async fn notification_source_rechecks_category_and_topic_richer_visibility() {
 
     SubscriptionService::new(db.clone())
         .set_category_subscription(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             category.id,
             SecurityContext::new(UserRole::Customer, Some(recipient_id)),
             PortContext::new(
@@ -97,8 +97,8 @@ async fn notification_source_rechecks_category_and_topic_richer_visibility() {
 
     let topic_event = topic_created_event(&db, tenant_id, topic_narrowed.id).await;
     let category_event = topic_created_event(&db, tenant_id, category_narrowed.id).await;
-    let topic_source_event = source_event_ref(&topic_event);
-    let category_source_event = source_event_ref(&category_event);
+    let topic_source_event = source_event_ref(tenant_id, &topic_event);
+    let category_source_event = source_event_ref(tenant_id, &category_event);
 
     let registry = ModuleRegistry::new()
         .register(NotificationsModule)
@@ -272,7 +272,7 @@ async fn notification_public_description_and_stale_audience_obey_private_tenant_
         .expect("category");
     SubscriptionService::new(db.clone())
         .set_category_subscription(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             category.id,
             SecurityContext::new(UserRole::Customer, Some(recipient_id)),
             PortContext::new(
@@ -293,7 +293,10 @@ async fn notification_public_description_and_stale_audience_obey_private_tenant_
         )
         .await
         .expect("topic");
-    let event_ref = source_event_ref(&topic_created_event(&db, tenant_id, topic.id).await);
+    let event_ref = source_event_ref(
+        tenant_id,
+        &topic_created_event(&db, tenant_id, topic.id).await,
+    );
 
     let registry = ModuleRegistry::new()
         .register(NotificationsModule)
@@ -395,8 +398,9 @@ async fn topic_created_event(
     tenant_id: Uuid,
     topic_id: Uuid,
 ) -> forum_domain_event::Model {
-    forum_domain_event::Entity::find()
-        .filter(forum_domain_event::Column::TenantId.eq(tenant_id))
+    rustok_api::StorageScope::try_from(tenant_id)
+        .unwrap()
+        .rows::<forum_domain_event::Entity>()
         .filter(forum_domain_event::Column::AggregateType.eq("topic"))
         .filter(forum_domain_event::Column::AggregateId.eq(topic_id))
         .filter(forum_domain_event::Column::EventType.eq("forum.topic.created"))
@@ -406,9 +410,12 @@ async fn topic_created_event(
         .expect("topic-created event should be journaled")
 }
 
-fn source_event_ref(event: &forum_domain_event::Model) -> NotificationSourceEventRef {
+fn source_event_ref(
+    tenant_id: Uuid,
+    event: &forum_domain_event::Model,
+) -> NotificationSourceEventRef {
     NotificationSourceEventRef::new(
-        event.tenant_id,
+        tenant_id,
         event.event_id,
         "forum".try_into().expect("source slug"),
         event.event_type.clone().try_into().expect("event type"),

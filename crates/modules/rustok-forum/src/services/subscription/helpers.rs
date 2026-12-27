@@ -1,4 +1,4 @@
-use rustok_api::{Action, Resource};
+use rustok_api::{Action, Resource, StorageScope};
 use rustok_core::{PermissionScope, SecurityContext};
 use uuid::Uuid;
 
@@ -104,13 +104,14 @@ pub(super) fn enforce_policy_scope(security: &SecurityContext) -> ForumResult<()
 }
 
 pub(super) fn require_authenticated_user(security: &SecurityContext) -> ForumResult<Uuid> {
-    security.user_id.ok_or_else(|| {
+    security.user_id.filter(|id| !id.is_nil()).ok_or_else(|| {
         ForumError::forbidden("Authenticated user context is required for subscriptions")
     })
 }
 
+/// Preserve the published REST identity on explicit and implicit responses.
 pub(super) fn implicit_response(
-    tenant_id: Uuid,
+    storage: StorageScope,
     target_type: ForumSubscriptionTargetType,
     target_id: Uuid,
     user_id: Uuid,
@@ -118,7 +119,7 @@ pub(super) fn implicit_response(
     let level = ForumSubscriptionLevel::Normal;
     let preferences = level.default_preferences();
     ForumSubscriptionResponse {
-        tenant_id,
+        tenant_id: storage.for_adapter(),
         target_type,
         target_id,
         user_id,
@@ -136,10 +137,11 @@ pub(super) fn implicit_response(
 }
 
 pub(super) fn category_response(
+    storage: StorageScope,
     model: forum_category_subscription::Model,
 ) -> ForumSubscriptionResponse {
     ForumSubscriptionResponse {
-        tenant_id: model.tenant_id,
+        tenant_id: storage.for_adapter(),
         target_type: ForumSubscriptionTargetType::Category,
         target_id: model.category_id,
         user_id: model.user_id,
@@ -156,9 +158,12 @@ pub(super) fn category_response(
     }
 }
 
-pub(super) fn topic_response(model: forum_topic_subscription::Model) -> ForumSubscriptionResponse {
+pub(super) fn topic_response(
+    storage: StorageScope,
+    model: forum_topic_subscription::Model,
+) -> ForumSubscriptionResponse {
     ForumSubscriptionResponse {
-        tenant_id: model.tenant_id,
+        tenant_id: storage.for_adapter(),
         target_type: ForumSubscriptionTargetType::Topic,
         target_id: model.topic_id,
         user_id: model.user_id,
@@ -175,9 +180,9 @@ pub(super) fn topic_response(model: forum_topic_subscription::Model) -> ForumSub
     }
 }
 
-pub(super) fn default_policy(tenant_id: Uuid) -> ForumSubscriptionPolicyResponse {
+pub(super) fn default_policy(storage: StorageScope) -> ForumSubscriptionPolicyResponse {
     ForumSubscriptionPolicyResponse {
-        tenant_id,
+        tenant_id: storage.for_adapter(),
         auto_subscribe_topic_authors: true,
         topic_author_level: ForumSubscriptionLevel::Watching,
         auto_subscribe_reply_participants: true,
@@ -190,10 +195,11 @@ pub(super) fn default_policy(tenant_id: Uuid) -> ForumSubscriptionPolicyResponse
 }
 
 pub(super) fn policy_response(
+    storage: StorageScope,
     model: forum_subscription_policy::Model,
 ) -> ForumSubscriptionPolicyResponse {
     ForumSubscriptionPolicyResponse {
-        tenant_id: model.tenant_id,
+        tenant_id: storage.for_adapter(),
         auto_subscribe_topic_authors: model.auto_subscribe_topic_authors,
         topic_author_level: model.topic_author_level,
         auto_subscribe_reply_participants: model.auto_subscribe_reply_participants,

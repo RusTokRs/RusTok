@@ -56,6 +56,7 @@
     "the source tag set is bounded to at most 500 rows and ordered by term identity then row identity",
     "source-only rows move by topic identity replacement while preserving row id term id tenant and creation time",
     "when both topics contain the same term the target row remains authoritative and only the source duplicate is deleted",
+    "moves and deletions are bound to StorageScope and source topic with affected counts checked before recording the receipt",
     "the source has zero topic tag rows before semantic event receipt and projection invalidation insertion",
     "source count equals moved source-only plus deduplicated existing counts",
     "semantic event receipt row moves deletions and source and target projection invalidations commit in one transaction",
@@ -79,7 +80,7 @@
   ],
   "test": "crates/modules/rustok-forum/tests/topic_merge_tag_reconciliation_sqlite.rs",
   "verifier": "scripts/verify/verify-forum-topic-merge-tag-reconciliation.mjs",
-  "documentation": "crates/modules/rustok-forum/docs/forum-21e-topic-merge-tag-reconciliation.md",
+  "documentation": "crates/modules/rustok-forum/docs/README.md",
   "maintainer_commands": [
     "node scripts/verify/verify-forum-topic-merge-tag-reconciliation.mjs",
     "cargo test -p rustok-forum --test topic_merge_tag_reconciliation_sqlite -- --nocapture"

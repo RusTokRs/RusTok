@@ -1,23 +1,35 @@
-use rustok_api::{Action, Resource};
+use rustok_api::{Action, Resource, StorageScope, bound_table::PARTITION};
 use rustok_core::SecurityContext;
 use sea_orm::{
-    ColumnTrait, ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbBackend, EntityTrait,
-    QueryFilter, QueryOrder, QuerySelect, Statement,
+    ColumnTrait, ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbBackend, QueryFilter,
+    QueryOrder, QuerySelect, Statement,
 };
 use uuid::Uuid;
 
 use crate::dto::{
-    ForumDomainEventQuery, ForumDomainEventResponse, ForumProjectionOwnerRevisionImpact,
-    ForumProjectionOwnerRevisionResponse, ForumProjectionOwnerTenantHeadResponse,
+    ForumDomainEventQuery, ForumDomainEventResponse, ForumProjectionOwnerHeadResponse,
+    ForumProjectionOwnerRevisionImpact, ForumProjectionOwnerRevisionResponse,
 };
 use crate::entities::forum_domain_event;
 use crate::error::{ForumError, ForumResult};
 use crate::services::rbac::enforce_scope;
 
+/// Append to the shared sequence in the caller's owner transaction.
+pub(super) async fn append_event(
+    txn: &DatabaseTransaction,
+    storage: StorageScope,
+    event: forum_domain_event::ActiveModel,
+) -> ForumResult<()> {
+    storage
+        .insert_generated_on::<forum_domain_event::Entity>(txn, event)
+        .await?;
+    Ok(())
+}
+
 const DEFAULT_EVENT_LIMIT: u64 = 50;
 const MAX_EVENT_LIMIT: u64 = 100;
 pub const MAX_FORUM_PROJECTION_OWNER_REVISION_PAGE: usize = 100;
-pub const MAX_FORUM_PROJECTION_OWNER_TENANT_PAGE: usize = 256;
+pub const MAX_FORUM_PROJECTION_OWNER_HEAD_PAGE: usize = 256;
 const FORUM_PROJECTION_INVALIDATION_EVENT_TYPE: &str = "index.reindex_requested";
 
 #[derive(Clone)]
@@ -32,7 +44,7 @@ impl ForumEventService {
 
     pub async fn list(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         security: SecurityContext,
         query: ForumDomainEventQuery,
     ) -> ForumResult<Vec<ForumDomainEventResponse>> {
@@ -50,8 +62,8 @@ impl ForumEventService {
             .unwrap_or(DEFAULT_EVENT_LIMIT)
             .clamp(1, MAX_EVENT_LIMIT);
 
-        let mut select = forum_domain_event::Entity::find()
-            .filter(forum_domain_event::Column::TenantId.eq(tenant_id))
+        let mut select = storage
+            .rows::<forum_domain_event::Entity>()
             .filter(forum_domain_event::Column::SequenceNo.gt(after_sequence));
 
         if let Some(aggregate_type) = normalize_filter(query.aggregate_type, "aggregate_type")? {
@@ -75,7 +87,6 @@ impl ForumEventService {
             .map(|event| ForumDomainEventResponse {
                 sequence_no: event.sequence_no,
                 event_id: event.event_id,
-                tenant_id: event.tenant_id,
                 aggregate_type: event.aggregate_type,
                 aggregate_id: event.aggregate_id,
                 event_type: event.event_type,
@@ -93,15 +104,10 @@ impl ForumEventService {
     /// Forum-private.
     pub async fn list_projection_owner_revisions(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         after_owner_revision: i64,
         limit: usize,
     ) -> ForumResult<Vec<ForumProjectionOwnerRevisionResponse>> {
-        if tenant_id.is_nil() {
-            return Err(ForumError::Validation(
-                "projection owner revision tenant must not be nil".to_string(),
-            ));
-        }
         if after_owner_revision < 0 {
             return Err(ForumError::Validation(
                 "after_owner_revision must not be negative".to_string(),
@@ -118,16 +124,18 @@ impl ForumEventService {
             .db
             .query_all_raw(Statement::from_sql_and_values(
                 DbBackend::Postgres,
-                r#"
+                format!(
+                    r#"
                 SELECT revision, event_id
                 FROM forum_projection_revision_ledger
-                WHERE tenant_id = $1
+                WHERE {PARTITION} = $1
                   AND revision > $2
                 ORDER BY revision ASC
                 LIMIT $3
-                "#,
+                "#
+                ),
                 vec![
-                    tenant_id.into(),
+                    storage.for_adapter().into(),
                     after_owner_revision.into(),
                     (limit as i64).into(),
                 ],
@@ -146,46 +154,45 @@ impl ForumEventService {
             .collect()
     }
 
-    /// Pages tenant heads from the same owner ledger so Search can discover a
-    /// tenant whose first durable invalidation delivery was lost. The stable UUID
+    /// Pages owner heads so Search can discover a binding whose first durable
+    /// invalidation delivery was lost. The stable storage
     /// cursor exposes no ledger target or event payload.
-    pub async fn list_projection_owner_revision_tenants(
+    pub async fn list_projection_owner_revision_heads(
         &self,
-        after_tenant_id: Option<Uuid>,
+        after: Option<StorageScope>,
         limit: usize,
-    ) -> ForumResult<Vec<ForumProjectionOwnerTenantHeadResponse>> {
-        if after_tenant_id.is_some_and(|tenant_id| tenant_id.is_nil()) {
-            return Err(ForumError::Validation(
-                "projection owner tenant cursor must not be nil".to_string(),
-            ));
-        }
-        if !(1..=MAX_FORUM_PROJECTION_OWNER_TENANT_PAGE).contains(&limit) {
+    ) -> ForumResult<Vec<ForumProjectionOwnerHeadResponse>> {
+        if !(1..=MAX_FORUM_PROJECTION_OWNER_HEAD_PAGE).contains(&limit) {
             return Err(ForumError::Validation(format!(
-                "projection owner tenant limit must be between 1 and {MAX_FORUM_PROJECTION_OWNER_TENANT_PAGE}"
+                "projection owner head limit must be between 1 and {MAX_FORUM_PROJECTION_OWNER_HEAD_PAGE}"
             )));
         }
         self.ensure_projection_revision_source_available()?;
 
-        let (sql, values) = match after_tenant_id {
-            Some(after_tenant_id) => (
-                r#"
-                SELECT tenant_id, MAX(revision) AS latest_owner_revision
+        let (sql, values) = match after {
+            Some(after) => (
+                format!(
+                    r#"
+                SELECT {PARTITION} AS binding, MAX(revision) AS latest_owner_revision
                 FROM forum_projection_revision_ledger
-                WHERE tenant_id > $1
-                GROUP BY tenant_id
-                ORDER BY tenant_id ASC
+                WHERE {PARTITION} > $1
+                GROUP BY {PARTITION}
+                ORDER BY {PARTITION} ASC
                 LIMIT $2
-                "#,
-                vec![after_tenant_id.into(), (limit as i64).into()],
+                "#
+                ),
+                vec![after.for_adapter().into(), (limit as i64).into()],
             ),
             None => (
-                r#"
-                SELECT tenant_id, MAX(revision) AS latest_owner_revision
+                format!(
+                    r#"
+                SELECT {PARTITION} AS binding, MAX(revision) AS latest_owner_revision
                 FROM forum_projection_revision_ledger
-                GROUP BY tenant_id
-                ORDER BY tenant_id ASC
+                GROUP BY {PARTITION}
+                ORDER BY {PARTITION} ASC
                 LIMIT $1
-                "#,
+                "#
+                ),
                 vec![(limit as i64).into()],
             ),
         };
@@ -200,8 +207,8 @@ impl ForumEventService {
 
         rows.into_iter()
             .map(|row| {
-                Ok(ForumProjectionOwnerTenantHeadResponse {
-                    tenant_id: row.try_get("", "tenant_id")?,
+                Ok(ForumProjectionOwnerHeadResponse {
+                    storage: super::storage_scope(row.try_get("", "binding")?)?,
                     latest_owner_revision: row.try_get("", "latest_owner_revision")?,
                 })
             })
@@ -236,16 +243,16 @@ impl ForumEventService {
         ).await?;
         let inconsistent = txn.query_one_raw(Statement::from_string(
             DbBackend::Postgres,
-            "SELECT 1 FROM (
-                SELECT c.tenant_id FROM forum_projection_revision_counters c
-                LEFT JOIN forum_projection_revision_ledger l ON l.tenant_id = c.tenant_id
-                GROUP BY c.tenant_id, c.revision
+            format!("SELECT 1 FROM (
+                SELECT c.{PARTITION} FROM forum_projection_revision_counters c
+                LEFT JOIN forum_projection_revision_ledger l ON l.{PARTITION} = c.{PARTITION}
+                GROUP BY c.{PARTITION}, c.revision
                 HAVING COUNT(l.revision) <> c.revision OR MIN(l.revision) IS DISTINCT FROM 1 OR MAX(l.revision) IS DISTINCT FROM c.revision
                 UNION ALL
-                SELECT l.tenant_id FROM forum_projection_revision_ledger l
-                LEFT JOIN forum_projection_revision_counters c ON c.tenant_id = l.tenant_id
-                WHERE c.tenant_id IS NULL
-             ) inconsistent LIMIT 1".to_owned(),
+                SELECT l.{PARTITION} FROM forum_projection_revision_ledger l
+                LEFT JOIN forum_projection_revision_counters c ON c.{PARTITION} = l.{PARTITION}
+                WHERE c.{PARTITION} IS NULL
+             ) inconsistent LIMIT 1"),
         )).await?.is_some();
         if inconsistent {
             return Err(ForumError::Validation(
@@ -255,12 +262,12 @@ impl ForumEventService {
         Ok(())
     }
 
-    /// Exact immutable head identities, in bounded tenant order. Call only
+    /// Exact immutable head identities, in bounded storage order. Call only
     /// after lock_offline_projection_revision_source_on on this transaction.
     pub async fn offline_projection_heads_page_on(
         txn: &DatabaseTransaction,
-        after: Option<Uuid>,
-    ) -> ForumResult<Vec<(Uuid, i64, Uuid)>> {
+        after: Option<StorageScope>,
+    ) -> ForumResult<Vec<(StorageScope, i64, Uuid)>> {
         if txn.get_database_backend() != DbBackend::Postgres {
             return Err(ForumError::Validation(
                 "Offline Forum revision coverage requires PostgreSQL".into(),
@@ -268,17 +275,17 @@ impl ForumEventService {
         }
         let rows = txn.query_all_raw(Statement::from_sql_and_values(
             DbBackend::Postgres,
-            "SELECT c.tenant_id, c.revision, l.event_id
+            format!("SELECT c.{PARTITION} AS binding, c.revision, l.event_id
              FROM forum_projection_revision_counters c
-             JOIN forum_projection_revision_ledger l ON l.tenant_id = c.tenant_id AND l.revision = c.revision
-             WHERE ($1::uuid IS NULL OR c.tenant_id > $1::uuid)
-             ORDER BY c.tenant_id LIMIT $2",
-            vec![after.into(), (MAX_FORUM_PROJECTION_OWNER_TENANT_PAGE as i64).into()],
+             JOIN forum_projection_revision_ledger l ON l.{PARTITION} = c.{PARTITION} AND l.revision = c.revision
+             WHERE ($1::uuid IS NULL OR c.{PARTITION} > $1::uuid)
+             ORDER BY c.{PARTITION} LIMIT $2"),
+            vec![after.map(StorageScope::for_adapter).into(), (MAX_FORUM_PROJECTION_OWNER_HEAD_PAGE as i64).into()],
         )).await?;
         rows.into_iter()
             .map(|row| {
                 Ok((
-                    row.try_get("", "tenant_id")?,
+                    super::storage_scope(row.try_get("", "binding")?)?,
                     row.try_get("", "revision")?,
                     row.try_get("", "event_id")?,
                 ))

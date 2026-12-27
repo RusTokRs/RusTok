@@ -19,7 +19,8 @@
   "verifier": "scripts/verify/verify-forum-search-owner-revision-checkpoint.mjs",
   "owner_discovery": {
     "source_table": "forum_projection_revision_ledger",
-    "owner_api": "ForumEventService::list_projection_owner_revision_tenants",
+    "owner_api": "ForumEventService::list_projection_owner_revision_heads",
+    "owner_cursor": "exclusive Option<StorageScope>",
     "neutral_port_method": "ForumProjectionOwnerRevisionSourcePort::list_owner_revision_tenants",
     "cursor": "exclusive tenant UUID",
     "ordering": "tenant_id ASC",

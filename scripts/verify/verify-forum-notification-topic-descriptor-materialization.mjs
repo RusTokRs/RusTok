@@ -83,11 +83,11 @@ for (const key of ["migration_changed", "dependency_changed"]) {
 for (const marker of [
   "async fn load_topic_for_description(",
   "if self.recipient_context_port.is_some()",
-  "self.load_active_topic(tenant_id, topic_id).await?",
+  "self.load_active_topic(storage, topic_id).await?",
   "topic.status != TopicStatus::Open",
-  "self.load_public_topic(tenant_id, topic_id).await",
-  "load_topic_for_description(event.tenant_id, event.aggregate_id)",
-  "load_topic_for_subscription_audience(event.tenant_id, event.aggregate_id)",
+  "self.load_public_topic(storage, topic_id).await",
+  "load_topic_for_description(storage, event.aggregate_id)",
+  "load_topic_for_subscription_audience(storage, event.aggregate_id)",
   "topic_subscription_recipient_visible(",
   ".limit((limit + 1) as u64)",
   "subscriptions.truncate(limit);",
@@ -109,7 +109,7 @@ const topicDescribe = between(
   "topic-created describe branch",
 );
 for (const marker of [
-  "load_topic_for_description(event.tenant_id, event.aggregate_id)",
+  "load_topic_for_description(storage, event.aggregate_id)",
   '("topic_id".to_string(), topic.id.to_string())',
   '("category_id".to_string(), topic.category_id.to_string())',
   "actor_id: event.actor_id.or(topic.author_id)",

@@ -62,9 +62,9 @@
   ],
   "ordinary_write_hardening": [
     "topic vote set locks the active non-deleted topic row before the per-topic vote scope",
-    "topic vote clear uses the same active-topic and vote-scope ordering",
-    "service set and clear reject archived source topics",
-    "PostgreSQL service and database vote mutations share deterministic advisory scopes while SQLite uses durable lock rows plus writer serialization"
+    "topic vote clear serializes on the PostgreSQL vote scope without probing the topic",
+    "set rejects archived source topics and clear removes only the caller vote",
+    "PostgreSQL uses deterministic advisory scopes and SQLite uses writer serialization with durable scope rows for set"
   ],
   "database_guards": [
     "tenant-composite foreign keys bind reconciliation to merge receipt source target and actor",
@@ -78,7 +78,7 @@
   ],
   "test": "crates/modules/rustok-forum/tests/topic_merge_vote_reconciliation_sqlite.rs",
   "verifier": "scripts/verify/verify-forum-topic-merge-vote-reconciliation.mjs",
-  "documentation": "crates/modules/rustok-forum/docs/forum-21f-topic-merge-vote-reconciliation.md",
+  "documentation": "crates/modules/rustok-forum/docs/README.md",
   "maintainer_commands": [
     "node scripts/verify/verify-forum-topic-merge-vote-reconciliation.mjs",
     "cargo test -p rustok-forum --test topic_merge_vote_reconciliation_sqlite -- --nocapture"

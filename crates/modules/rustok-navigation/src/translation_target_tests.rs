@@ -102,7 +102,7 @@ async fn translation_target_schema_supports_up_down_up() {
     let service = MenuService::new(database);
     service
         .create(
-            Uuid::new_v4(),
+            rustok_api::StorageScope::try_from(Uuid::new_v4()).unwrap(),
             SecurityContext::system(),
             "en",
             source_menu_input(),

@@ -149,7 +149,7 @@ async fn demotion_rejects_posts_with_comments_and_preserves_the_source() {
         .unwrap();
     let (_, count) = CommentsService::new(db)
         .list_comments_for_target(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             security,
             "blog_post",
             post_id,

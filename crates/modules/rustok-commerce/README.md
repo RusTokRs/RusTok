@@ -271,7 +271,10 @@ records 58 focused Rust and 30 Node definitions, all uncompiled/unrun; it does n
   reconciliation) and never moves an order status backwards on reopen/reship.
 - Stock moves on shipment through the fulfillment-owned `ShipmentStockPort`, composed here as
   `InventoryShipmentStockPort`; every ship-capable fulfillment service in this crate must be built
-  with `fulfillment_service(db)` / `fulfillment_admin_command_runtime(db, registry)`. A bare
+  with `fulfillment_service(db, order_reads, inventory)` /
+  `fulfillment_admin_command_runtime(db, registry, order_reads, inventory)`.
+  The host-selected Inventory binding includes preparation and native transaction
+  movement together; missing Inventory fails closed. A bare
   `FulfillmentService::new` fails ship / cancel-shipped / reopen-cancelled on purpose. Migration
   `m20261021_000001` drops the former trigger and must run before the new binary takes traffic. See
   `DECISIONS/2026-10-21-shipment-stock-port-and-return-restock.md`. Provider reconciliation that

@@ -93,6 +93,10 @@ members = [
     "crates/modules/rustok-iggy-connector/admin",
     "crates/modules/rustok-messenger/admin",
     "crates/modules/rustok-messenger/storefront",
+    "crates/modules/rustok-moderation/ports",
+    "crates/modules/rustok-moderation/embedded",
+    "crates/modules/rustok-notifications/ports",
+    "crates/modules/rustok-notifications/embedded",
     "crates/modules/rustok-notifications/admin",
     "crates/modules/rustok-notifications/storefront",
     "crates/modules/rustok-forum/admin",
@@ -434,6 +438,8 @@ rustok-marketplace-payout = { path = "crates/modules/rustok-marketplace-payout",
 rustok-accounting = { path = "crates/modules/rustok-accounting" }
 rustok-accounting-ports = { path = "crates/modules/rustok-accounting/ports" }
 rustok-moderation = { path = "crates/modules/rustok-moderation", default-features = false }
+rustok-moderation-ports = { path = "crates/modules/rustok-moderation/ports" }
+rustok-moderation-embedded = { path = "crates/modules/rustok-moderation/embedded" }
 rustok-cart = { path = "crates/modules/rustok-cart" }
 rustok-cart-ports = { path = "crates/modules/rustok-cart/ports" }
 rustok-cart-storefront = { path = "crates/modules/rustok-cart/storefront", default-features = false }
@@ -558,6 +564,8 @@ rustok-email-ports = { path = "crates/modules/rustok-email/ports" }
 rustok-outbox = { path = "crates/modules/rustok-outbox" }
 rustok-outbox-storage = { path = "crates/libs/rustok-outbox-storage" }
 rustok-notifications = { path = "crates/modules/rustok-notifications", default-features = false }
+rustok-notifications-ports = { path = "crates/modules/rustok-notifications/ports" }
+rustok-notifications-embedded = { path = "crates/modules/rustok-notifications/embedded" }
 rustok-newsletter = { path = "crates/modules/rustok-newsletter", default-features = false }
 rustok-newsletter-ports = { path = "crates/modules/rustok-newsletter/ports" }
 rustok-newsletter-embedded = { path = "crates/modules/rustok-newsletter/embedded" }

@@ -10,7 +10,6 @@ use uuid::Uuid;
 pub struct Model {
     #[sea_orm(primary_key, auto_increment = false)]
     pub id: Uuid,
-    pub tenant_id: Uuid,
     pub subscriber_id: Uuid,
     pub segment_id: Uuid,
     pub subscribed_at: DateTimeWithTimeZone,

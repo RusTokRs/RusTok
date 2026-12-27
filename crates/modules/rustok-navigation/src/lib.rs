@@ -24,7 +24,7 @@ pub mod controllers;
 #[cfg(feature = "server")]
 pub mod dto;
 #[cfg(feature = "server")]
-pub mod entities;
+mod entities;
 #[cfg(feature = "server")]
 pub mod error;
 #[cfg(feature = "server")]
@@ -58,8 +58,6 @@ pub use dto::{
     MenuItemResponse, MenuItemTranslationInput, MenuLocation, MenuResponse, MenuTranslationInput,
 };
 
-#[cfg(feature = "server")]
-pub use entities::{Menu, MenuBinding, MenuItem};
 #[cfg(feature = "server")]
 pub use error::{NavigationError, NavigationResult};
 #[cfg(feature = "server")]

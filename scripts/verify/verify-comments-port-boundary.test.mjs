@@ -160,7 +160,7 @@ ${storageInContract ? "sea-orm.workspace = true" : ""}`);
           )
           .join("\n")}
       }
-      fn parse_tenant_id(context: &PortContext) {}
+      fn storage_scope(context: &PortContext) {}
       fn comments_error_to_port_error(error: CommentsError) {
         CommentsError::Database(source);
         ${missingErrorMapping ? "" : 'PortError::unavailable("comments.database", source.to_string());'}
@@ -177,10 +177,10 @@ ${storageInContract ? "sea-orm.workspace = true" : ""}`);
     root,
     publicReadPath,
     `
-      comment_thread::Column::TenantId.eq(tenant_id);
+      rows::<comment_thread::Entity>();
       comment_thread::Column::TargetType.eq(target_type);
       comment_thread::Column::TargetId.eq(target_id);
-      comment::Column::TenantId.eq(tenant_id);
+      rows::<comment::Entity>();
       comment::Column::DeletedAt.is_null();
       ${missingApprovedFilter ? "" : "comment::Column::Status.eq(StoredCommentStatus::Approved);"}
       filter.per_page.clamp(1, MAX_PUBLIC_COMMENTS_PER_PAGE);

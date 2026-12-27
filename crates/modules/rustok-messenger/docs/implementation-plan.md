@@ -7,6 +7,18 @@ status: active
 
 # Messenger implementation plan
 
+
+## Notifications source boundary
+
+The source contributes through the Notifications-owned
+[portable source contract](../../rustok-notifications/ports/README.md) and
+[trusted native registration adapter](../../rustok-notifications/embedded/README.md).
+The production owner package no longer declares Notifications runtime.
+Source-specific event identity, audience/visibility and target admission remain
+local to this owner. Neither a remote delivery transport nor a new
+Notifications authorization grant is implied. Actual selected registration and
+producer/notification regressions remain the local verification gate. The selected native factory and eight SQLite source regressions passed, including encrypted preview and target admission; 14 Messenger unit cases passed.
+
 ## Scope and decision gate
 
 Deliver a reliable private messenger first. A user can open a direct or private group conversation, send and retry a text message, reconnect without losing committed changes, and read the same history on a second device. Edits, deletions, membership changes and read markers have defined behavior. Admins can inspect tenant-scoped operational health and perform authorized channel or membership actions without browsing private conversations by default.

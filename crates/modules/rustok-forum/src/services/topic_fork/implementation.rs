@@ -1,3 +1,4 @@
+use rustok_api::{StorageScope, bound_table::{PARTITION, begin_storage_write}};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use chrono::{DateTime, Utc};
@@ -130,7 +131,6 @@ struct ForkRevisionAudit {
 }
 
 struct StoredForkOperation {
-    tenant_id: Uuid,
     operation_id: Uuid,
     source_topic_id: Uuid,
     target_topic_id: Uuid,
@@ -231,7 +231,7 @@ impl ForumTopicForkService {
     #[instrument(skip(self, security, input))]
     pub async fn fork_reply_branch(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         source_topic_id: Uuid,
         security: SecurityContext,
         input: ForkForumReplyBranchInput,
@@ -240,33 +240,33 @@ impl ForumTopicForkService {
         let actor_id = security.user_id.ok_or_else(|| {
             ForumError::Validation("Forum topic fork requires a human actor".to_string())
         })?;
-        let prepared = prepare_fork_input(tenant_id, source_topic_id, actor_id, input)?;
+        let prepared = prepare_fork_input( source_topic_id, actor_id, input)?;
 
-        let txn = self.db.begin().await?;
-        lock_topic_fork_tenant_in_tx(&txn, tenant_id).await?;
+        let txn = begin_storage_write(&self.db).await?;
+        lock_topic_fork_in_tx(&txn, storage).await?;
         if let Some(existing) =
-            load_fork_operation_in_tx(&txn, tenant_id, prepared.operation_id).await?
+            load_fork_operation_in_tx(&txn, storage, prepared.operation_id).await?
         {
-            validate_replay_in_tx(&txn, &existing, source_topic_id, actor_id, &prepared).await?;
+            validate_replay_in_tx(&txn, storage, &existing, source_topic_id, actor_id, &prepared).await?;
             txn.commit().await?;
             return Ok(operation_to_result(existing));
         }
 
-        let preliminary_source = find_topic_in_tx(&txn, tenant_id, source_topic_id).await?;
+        let preliminary_source = find_topic_in_tx(&txn, storage, source_topic_id).await?;
         // Keep the category-tree lock ahead of topic-row locks. Topic delete/restore uses the same
         // order; taking the source topic first could deadlock against a concurrent lifecycle
         // mutation that already holds the category tree and waits for this topic row.
-        lock_category_tree_in_tx(&txn, tenant_id).await?;
+        lock_category_tree_in_tx(&txn, storage).await?;
         lock_fork_counter_scopes_in_tx(
             &txn,
-            tenant_id,
+            storage.for_adapter(),
             preliminary_source.category_id,
             source_topic_id,
             prepared.target_topic_id,
         )
         .await?;
-        lock_source_topic_in_tx(&txn, tenant_id, source_topic_id).await?;
-        let source = find_topic_in_tx(&txn, tenant_id, source_topic_id).await?;
+        lock_source_topic_in_tx(&txn, storage, source_topic_id).await?;
+        let source = find_topic_in_tx(&txn, storage, source_topic_id).await?;
         if source.category_id != preliminary_source.category_id {
             return Err(ForumError::Validation(
                 "Forum topic fork source category changed concurrently".to_string(),
@@ -283,24 +283,34 @@ impl ForumTopicForkService {
         ensure_category_active_in_tx(
             self.taxonomy_port.as_ref(),
             &txn,
-            tenant_id,
+            storage,
             source.category_id,
         )
         .await?;
-        ensure_target_topic_absent_in_tx(&txn, tenant_id, prepared.target_topic_id).await?;
+        ensure_target_topic_absent_in_tx(&txn, storage, prepared.target_topic_id).await?;
 
         let topic_pair = [source_topic_id, prepared.target_topic_id];
-        lock_topic_audience_scopes_in_tx(&txn, tenant_id, &topic_pair).await?;
-        lock_topic_reply_create_scopes_in_tx(&txn, tenant_id, &topic_pair).await?;
-        lock_topic_solution_scopes_in_tx(&txn, tenant_id, &topic_pair).await?;
-        lock_topic_tag_scopes_in_tx(&txn, tenant_id, &topic_pair).await?;
+        lock_topic_audience_scopes_in_tx(&txn, storage.for_adapter(), &topic_pair).await?;
+        lock_topic_reply_create_scopes_in_tx(&txn, storage, &topic_pair).await?;
+        lock_topic_solution_scopes_in_tx(
+            &txn,
+            storage,
+            &topic_pair,
+        )
+        .await?;
+        lock_topic_tag_scopes_in_tx(
+            &txn,
+            storage,
+            &topic_pair,
+        )
+        .await?;
 
         let first_branch_ids =
-            load_reply_branch_ids_in_tx(&txn, tenant_id, source_topic_id, prepared.root_reply_id)
+            load_reply_branch_ids_in_tx(&txn, storage, source_topic_id, prepared.root_reply_id)
                 .await?;
-        lock_reply_rows_in_tx(&txn, tenant_id, &first_branch_ids).await?;
+        lock_reply_rows_in_tx(&txn, storage, &first_branch_ids).await?;
         let branch_ids =
-            load_reply_branch_ids_in_tx(&txn, tenant_id, source_topic_id, prepared.root_reply_id)
+            load_reply_branch_ids_in_tx(&txn, storage, source_topic_id, prepared.root_reply_id)
                 .await?;
         if first_branch_ids != branch_ids {
             return Err(ForumError::Validation(
@@ -310,17 +320,17 @@ impl ForumTopicForkService {
 
         let snapshot = load_fork_snapshot_in_tx(
             &txn,
-            tenant_id,
+            storage,
             source_topic_id,
             prepared.root_reply_id,
             &branch_ids,
         )
         .await?;
-        lock_fork_author_scopes_in_tx(&txn, tenant_id, &snapshot.replies).await?;
+        lock_fork_author_scopes_in_tx(&txn, storage, &snapshot.replies).await?;
         let source_solution =
-            load_valid_source_solution_in_tx(&txn, tenant_id, source_topic_id).await?;
+            load_valid_source_solution_in_tx(&txn, storage, source_topic_id).await?;
         let reply_id_map = derive_reply_id_map(prepared.operation_id, &snapshot.replies)?;
-        ensure_target_reply_ids_absent_in_tx(&txn, tenant_id, &reply_id_map).await?;
+        ensure_target_reply_ids_absent_in_tx(&txn, storage, &reply_id_map).await?;
 
         let copied_reply_count = checked_i32(snapshot.replies.len(), "copied reply")?;
         let copied_published_reply_count = checked_i32(
@@ -352,11 +362,11 @@ impl ForumTopicForkService {
             crate::services::topic::TopicService::new(self.db.clone(), self.event_bus.clone())
                 .with_flex_runtime(self.flex_runtime.clone());
         let fields = topic_service
-            .prepare_topic_custom_fields_for_create(&txn, tenant_id, &prepared.locale, json!({}))
+            .prepare_topic_custom_fields_for_create(&txn, storage.for_adapter(), &prepared.locale, json!({}))
             .await?;
         let target = create_target_topic_in_tx(
             &txn,
-            tenant_id,
+            storage,
             &source,
             actor_id,
             &prepared,
@@ -370,18 +380,18 @@ impl ForumTopicForkService {
             topic_service
                 .persist_topic_localized_in_tx(
                     &txn,
-                    tenant_id,
+                    storage.for_adapter(),
                     prepared.target_topic_id,
                     locale,
                     values,
                 )
                 .await?;
         }
-        clone_topic_access_in_tx(&txn, tenant_id, source_topic_id, prepared.target_topic_id)
+        clone_topic_access_in_tx(&txn, storage, source_topic_id, prepared.target_topic_id)
             .await?;
         clone_topic_tags_in_tx(
             &txn,
-            tenant_id,
+            storage,
             source_topic_id,
             prepared.target_topic_id,
             now,
@@ -390,7 +400,7 @@ impl ForumTopicForkService {
         validate_cloned_topic_shape_in_tx(
             self.taxonomy_port.as_ref(),
             &txn,
-            tenant_id,
+            storage,
             &source,
             &target,
         )
@@ -398,20 +408,20 @@ impl ForumTopicForkService {
 
         let reply_audit = copy_reply_rows_in_tx(
             &txn,
-            tenant_id,
+            storage,
             prepared.target_topic_id,
             prepared.root_reply_id,
             &snapshot.replies,
             &reply_id_map,
         )
         .await?;
-        copy_reply_bodies_in_tx(&txn, tenant_id, &snapshot.bodies, &reply_id_map).await?;
+        copy_reply_bodies_in_tx(&txn, storage, &snapshot.bodies, &reply_id_map).await?;
         let mut revision_audit =
-            copy_reply_revisions_in_tx(&txn, tenant_id, &snapshot.reply_revisions, &reply_id_map)
+            copy_reply_revisions_in_tx(&txn, storage, &snapshot.reply_revisions, &reply_id_map)
                 .await?;
         let (relation_revision_map, relation_audit) = copy_relation_revisions_in_tx(
             &txn,
-            tenant_id,
+            storage,
             &snapshot.relation_revisions,
             &reply_id_map,
         )
@@ -419,7 +429,7 @@ impl ForumTopicForkService {
         revision_audit.extend(relation_audit);
         copy_relation_children_in_tx(
             &txn,
-            tenant_id,
+            storage,
             &snapshot,
             &reply_id_map,
             &relation_revision_map,
@@ -442,16 +452,16 @@ impl ForumTopicForkService {
         .await?;
         increment_category_counters_in_tx(
             &txn,
-            tenant_id,
+            storage,
             target.category_id,
             copied_published_reply_count,
             now,
         )
         .await?;
-        UserStatsService::adjust_topic_count_in_tx(&txn, tenant_id, Some(actor_id), 1).await?;
-        adjust_copied_reply_author_stats_in_tx(&txn, tenant_id, &snapshot.replies).await?;
-        validate_source_unchanged_in_tx(&txn, tenant_id, &source, source_solution.as_ref()).await?;
-        validate_target_solution_absent_in_tx(&txn, tenant_id, prepared.target_topic_id).await?;
+        UserStatsService::adjust_topic_count_in_tx(&txn, storage.for_adapter(), Some(actor_id), 1).await?;
+        adjust_copied_reply_author_stats_in_tx(&txn, storage, &snapshot.replies).await?;
+        validate_source_unchanged_in_tx(&txn, storage, &source, source_solution.as_ref()).await?;
+        validate_target_solution_absent_in_tx(&txn, storage, prepared.target_topic_id).await?;
 
         let fork_params = TopicForkOperationParams {
             operation_id: prepared.operation_id,
@@ -471,27 +481,29 @@ impl ForumTopicForkService {
             copied_quote_count,
         };
         let payload = topic_fork_payload(&fork_params);
-        forum_domain_event::ActiveModel {
-            sequence_no: NotSet,
-            event_id: Set(prepared.operation_id),
-            tenant_id: Set(tenant_id),
-            aggregate_type: Set(FORUM_TOPIC_FORK_AGGREGATE_TYPE.to_string()),
-            aggregate_id: Set(prepared.target_topic_id),
-            event_type: Set(FORUM_TOPIC_FORK_EVENT_TYPE.to_string()),
-            schema_version: Set(FORUM_TOPIC_FORK_SCHEMA_VERSION),
-            actor_id: Set(Some(actor_id)),
-            payload: Set(payload),
-            created_at: Set(now.into()),
-        }
-        .insert(&txn)
+        crate::services::event::append_event(
+            &txn,
+            storage,
+            storage.insert_legacy_on::<forum_domain_event::Entity>(txn, forum_domain_event::ActiveModel {
+                sequence_no: NotSet,
+                event_id: Set(prepared.operation_id),
+                aggregate_type: Set(FORUM_TOPIC_FORK_AGGREGATE_TYPE.to_string()),
+                aggregate_id: Set(prepared.target_topic_id),
+                event_type: Set(FORUM_TOPIC_FORK_EVENT_TYPE.to_string()),
+                schema_version: Set(FORUM_TOPIC_FORK_SCHEMA_VERSION),
+                actor_id: Set(Some(actor_id)),
+                payload: Set(payload),
+                created_at: Set(now.into()),
+            },
+        )
         .await?;
 
-        insert_fork_operation_in_tx(&txn, tenant_id, &fork_params, now).await?;
-        insert_fork_reply_audit_in_tx(&txn, tenant_id, prepared.operation_id, &reply_audit, now)
+        insert_fork_operation_in_tx(&txn, storage, &fork_params, now).await?;
+        insert_fork_reply_audit_in_tx(&txn, storage, prepared.operation_id, &reply_audit, now)
             .await?;
         insert_fork_revision_audit_in_tx(
             &txn,
-            tenant_id,
+            storage,
             prepared.operation_id,
             &revision_audit,
             now,
@@ -500,7 +512,7 @@ impl ForumTopicForkService {
         publish_forum_topic_projection_in_tx(
             &self.event_bus,
             &txn,
-            tenant_id,
+            storage,
             Some(actor_id),
             prepared.target_topic_id,
         )
@@ -508,7 +520,7 @@ impl ForumTopicForkService {
         publish_forum_category_projection_in_tx(
             &self.event_bus,
             &txn,
-            tenant_id,
+            storage,
             Some(actor_id),
             target.category_id,
         )
@@ -538,13 +550,11 @@ impl ForumTopicForkService {
 }
 
 fn prepare_fork_input(
-    tenant_id: Uuid,
     source_topic_id: Uuid,
     actor_id: Uuid,
     input: ForkForumReplyBranchInput,
 ) -> ForumResult<PreparedForkInput> {
     for (label, value) in [
-        ("tenant", tenant_id),
         ("source topic", source_topic_id),
         ("operation", input.operation_id),
         ("target topic", input.target_topic_id),
@@ -711,7 +721,7 @@ fn checked_i32(value: usize, label: &str) -> ForumResult<i32> {
 
 async fn load_reply_branch_ids_in_tx(
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: StorageScope,
     source_topic_id: Uuid,
     root_reply_id: Uuid,
 ) -> ForumResult<Vec<Uuid>> {
@@ -721,19 +731,19 @@ async fn load_reply_branch_ids_in_tx(
     let (backend, sql, values) = match txn.get_database_backend() {
         DatabaseBackend::Postgres => (
             DatabaseBackend::Postgres,
-            r#"
+            format!(r#"
             WITH RECURSIVE branch(id) AS (
                 SELECT id FROM forum_replies
-                WHERE tenant_id = $1 AND topic_id = $2 AND id = $3
+                WHERE {PARTITION} = $1 AND topic_id = $2 AND id = $3
                 UNION
                 SELECT child.id FROM forum_replies child
                 JOIN branch parent ON child.parent_reply_id = parent.id
-                WHERE child.tenant_id = $1 AND child.topic_id = $2
+                WHERE child.{PARTITION} = $1 AND child.topic_id = $2
             )
             SELECT id FROM branch ORDER BY id LIMIT $4
-            "#,
+            "#),
             vec![
-                tenant_id.into(),
+                storage.for_adapter().into(),
                 source_topic_id.into(),
                 root_reply_id.into(),
                 limit.into(),
@@ -741,22 +751,22 @@ async fn load_reply_branch_ids_in_tx(
         ),
         DatabaseBackend::Sqlite => (
             DatabaseBackend::Sqlite,
-            r#"
+            format!(r#"
             WITH RECURSIVE branch(id) AS (
                 SELECT id FROM forum_replies
-                WHERE tenant_id = ? AND topic_id = ? AND id = ?
+                WHERE {PARTITION} = ? AND topic_id = ? AND id = ?
                 UNION
                 SELECT child.id FROM forum_replies child
                 JOIN branch parent ON child.parent_reply_id = parent.id
-                WHERE child.tenant_id = ? AND child.topic_id = ?
+                WHERE child.{PARTITION} = ? AND child.topic_id = ?
             )
             SELECT id FROM branch ORDER BY id LIMIT ?
-            "#,
+            "#),
             vec![
-                tenant_id.into(),
+                storage.for_adapter().into(),
                 source_topic_id.into(),
                 root_reply_id.into(),
-                tenant_id.into(),
+                storage.for_adapter().into(),
                 source_topic_id.into(),
                 limit.into(),
             ],
@@ -785,13 +795,12 @@ async fn load_reply_branch_ids_in_tx(
 
 async fn load_fork_snapshot_in_tx(
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: StorageScope,
     source_topic_id: Uuid,
     root_reply_id: Uuid,
     reply_ids: &[Uuid],
 ) -> ForumResult<ForkSnapshot> {
-    let replies = forum_reply::Entity::find()
-        .filter(forum_reply::Column::TenantId.eq(tenant_id))
+    let replies = storage.rows::<forum_reply::Entity>()
         .filter(forum_reply::Column::TopicId.eq(source_topic_id))
         .filter(forum_reply::Column::Id.is_in(reply_ids.to_vec()))
         .order_by_asc(forum_reply::Column::Position)
@@ -842,8 +851,7 @@ async fn load_fork_snapshot_in_tx(
         }
     }
 
-    let bodies = forum_reply_body::Entity::find()
-        .filter(forum_reply_body::Column::TenantId.eq(tenant_id))
+    let bodies = storage.rows::<forum_reply_body::Entity>()
         .filter(forum_reply_body::Column::ReplyId.is_in(reply_ids.to_vec()))
         .limit((MAX_FORUM_TOPIC_FORK_BODY_ROWS + 1) as u64)
         .all(txn)
@@ -863,8 +871,7 @@ async fn load_fork_snapshot_in_tx(
         ));
     }
 
-    let reply_revisions = forum_reply_revision::Entity::find()
-        .filter(forum_reply_revision::Column::TenantId.eq(tenant_id))
+    let reply_revisions = storage.rows::<forum_reply_revision::Entity>()
         .filter(forum_reply_revision::Column::ReplyId.is_in(reply_ids.to_vec()))
         .order_by_asc(forum_reply_revision::Column::Id)
         .limit((MAX_FORUM_TOPIC_FORK_REPLY_REVISIONS + 1) as u64)
@@ -876,8 +883,7 @@ async fn load_fork_snapshot_in_tx(
         "reply revisions",
     )?;
 
-    let mut relation_revisions = forum_relation_revision::Entity::find()
-        .filter(forum_relation_revision::Column::TenantId.eq(tenant_id))
+    let mut relation_revisions = storage.rows::<forum_relation_revision::Entity>()
         .filter(forum_relation_revision::Column::TargetKind.eq("reply"))
         .filter(forum_relation_revision::Column::TargetId.is_in(reply_ids.to_vec()))
         .order_by_asc(forum_relation_revision::Column::RevisionId)
@@ -912,14 +918,12 @@ async fn load_fork_snapshot_in_tx(
     let (user_mentions, audience_mentions, quotes) = if relation_ids.is_empty() {
         (Vec::new(), Vec::new(), Vec::new())
     } else {
-        let user_mentions = forum_user_mention::Entity::find()
-            .filter(forum_user_mention::Column::TenantId.eq(tenant_id))
+        let user_mentions = storage.rows::<forum_user_mention::Entity>()
             .filter(forum_user_mention::Column::SourceRevisionId.is_in(relation_ids.clone()))
             .limit((MAX_FORUM_TOPIC_FORK_MENTIONS + 1) as u64)
             .all(txn)
             .await?;
-        let audience_mentions = forum_audience_mention::Entity::find()
-            .filter(forum_audience_mention::Column::TenantId.eq(tenant_id))
+        let audience_mentions = storage.rows::<forum_audience_mention::Entity>()
             .filter(forum_audience_mention::Column::SourceRevisionId.is_in(relation_ids.clone()))
             .limit((MAX_FORUM_TOPIC_FORK_MENTIONS + 1) as u64)
             .all(txn)
@@ -929,8 +933,7 @@ async fn load_fork_snapshot_in_tx(
             MAX_FORUM_TOPIC_FORK_MENTIONS,
             "mention projections",
         )?;
-        let quotes = forum_quote::Entity::find()
-            .filter(forum_quote::Column::TenantId.eq(tenant_id))
+        let quotes = storage.rows::<forum_quote::Entity>()
             .filter(forum_quote::Column::SourceRevisionId.is_in(relation_ids))
             .limit((MAX_FORUM_TOPIC_FORK_QUOTES + 1) as u64)
             .all(txn)
@@ -965,14 +968,9 @@ fn ensure_bound(actual: usize, maximum: usize, label: &str) -> ForumResult<()> {
 
 async fn ensure_target_reply_ids_absent_in_tx(
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: StorageScope,
     reply_id_map: &HashMap<Uuid, Uuid>,
 ) -> ForumResult<()> {
-    if tenant_id.is_nil() {
-        return Err(ForumError::Validation(
-            "Forum topic fork tenant ID must not be nil".to_string(),
-        ));
-    }
     for &id in reply_id_map.values() {
         if id.is_nil() {
             return Err(ForumError::Validation(
@@ -984,8 +982,7 @@ async fn ensure_target_reply_ids_absent_in_tx(
     if target_ids.is_empty() {
         return Ok(());
     }
-    let existing = forum_reply::Entity::find()
-        .filter(forum_reply::Column::TenantId.eq(tenant_id))
+    let existing = storage.rows::<forum_reply::Entity>()
         .filter(forum_reply::Column::Id.is_in(target_ids))
         .count(txn)
         .await?;
@@ -999,7 +996,7 @@ async fn ensure_target_reply_ids_absent_in_tx(
 
 async fn copy_reply_rows_in_tx(
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: StorageScope,
     target_topic_id: Uuid,
     root_reply_id: Uuid,
     replies: &[forum_reply::Model],
@@ -1027,7 +1024,6 @@ async fn copy_reply_rows_in_tx(
         })?;
         let inserted = forum_reply::ActiveModel {
             id: Set(target_reply_id),
-            tenant_id: Set(tenant_id),
             topic_id: Set(target_topic_id),
             author_id: Set(reply.author_id),
             parent_reply_id: Set(target_parent_reply_id),
@@ -1035,9 +1031,8 @@ async fn copy_reply_rows_in_tx(
             position: Set(target_position),
             created_at: Set(reply.created_at),
             updated_at: Set(reply.updated_at),
-        }
-        .insert(txn)
-        .await?;
+                ..Default::default()
+            }).await?;
         if inserted.position != target_position
             || inserted.parent_reply_id != target_parent_reply_id
             || inserted.status != reply.status
@@ -1062,46 +1057,42 @@ async fn copy_reply_rows_in_tx(
 
 async fn copy_reply_bodies_in_tx(
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: StorageScope,
     bodies: &[forum_reply_body::Model],
     reply_id_map: &HashMap<Uuid, Uuid>,
 ) -> ForumResult<()> {
     for body in bodies {
-        forum_reply_body::ActiveModel {
+        storage.insert_legacy_on::<forum_reply_body::Entity>(txn, forum_reply_body::ActiveModel {
             id: Set(Uuid::new_v4()),
             reply_id: Set(mapped_reply_id(reply_id_map, body.reply_id)?),
-            tenant_id: Set(tenant_id),
             locale: Set(body.locale.clone()),
             body: Set(body.body.clone()),
             created_at: Set(body.created_at),
             updated_at: Set(body.updated_at),
-        }
-        .insert(txn)
-        .await?;
+                ..Default::default()
+            }).await?;
     }
     Ok(())
 }
 
 async fn copy_reply_revisions_in_tx(
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: StorageScope,
     revisions: &[forum_reply_revision::Model],
     reply_id_map: &HashMap<Uuid, Uuid>,
 ) -> ForumResult<Vec<ForkRevisionAudit>> {
     let mut audit = Vec::with_capacity(revisions.len());
     for revision in revisions {
         let target_reply_id = mapped_reply_id(reply_id_map, revision.reply_id)?;
-        let inserted = forum_reply_revision::ActiveModel {
+        let inserted = storage.insert_legacy_on::<forum_reply_revision::Entity>(txn, forum_reply_revision::ActiveModel {
             id: NotSet,
-            tenant_id: Set(tenant_id),
             reply_id: Set(target_reply_id),
             locale: Set(revision.locale.clone()),
             body: Set(revision.body.clone()),
             revision_reason: Set(revision.revision_reason.clone()),
             created_at: Set(revision.created_at),
-        }
-        .insert(txn)
-        .await?;
+                ..Default::default()
+            }).await?;
         audit.push(ForkRevisionAudit {
             revision_kind: "reply",
             source_revision_id: revision.id,
@@ -1116,7 +1107,7 @@ async fn copy_reply_revisions_in_tx(
 
 async fn copy_relation_revisions_in_tx(
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: StorageScope,
     revisions: &[forum_relation_revision::Model],
     reply_id_map: &HashMap<Uuid, Uuid>,
 ) -> ForumResult<(HashMap<i64, i64>, Vec<ForkRevisionAudit>)> {
@@ -1128,8 +1119,7 @@ async fn copy_relation_revisions_in_tx(
         // baseline. Reuse it for an inherited projection; only a genuinely
         // materialized source projection gets a new fingerprinted revision.
         let inserted = if revision.projection_fingerprint == "unmaterialized" {
-            forum_relation_revision::Entity::find()
-                .filter(forum_relation_revision::Column::TenantId.eq(tenant_id))
+            storage.rows::<forum_relation_revision::Entity>()
                 .filter(forum_relation_revision::Column::TargetKind.eq("reply"))
                 .filter(forum_relation_revision::Column::TargetId.eq(target_reply_id))
                 .filter(forum_relation_revision::Column::Locale.eq(revision.locale.as_str()))
@@ -1143,17 +1133,15 @@ async fn copy_relation_revisions_in_tx(
                     )
                 })?
         } else {
-            forum_relation_revision::ActiveModel {
+            storage.insert_legacy_on::<forum_relation_revision::Entity>(txn, forum_relation_revision::ActiveModel {
                 revision_id: NotSet,
-                tenant_id: Set(tenant_id),
                 target_kind: Set("reply".to_string()),
                 target_id: Set(target_reply_id),
                 locale: Set(revision.locale.clone()),
                 projection_fingerprint: Set(revision.projection_fingerprint.clone()),
                 created_at: Set(Utc::now().into()),
-            }
-            .insert(txn)
-            .await?
+                ..Default::default()
+            }).await?
         };
         if revision_map
             .insert(revision.revision_id, inserted.revision_id)
@@ -1177,14 +1165,13 @@ async fn copy_relation_revisions_in_tx(
 
 async fn copy_relation_children_in_tx(
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: StorageScope,
     snapshot: &ForkSnapshot,
     reply_id_map: &HashMap<Uuid, Uuid>,
     revision_map: &HashMap<i64, i64>,
 ) -> ForumResult<()> {
     for mention in &snapshot.user_mentions {
-        forum_user_mention::ActiveModel {
-            tenant_id: Set(tenant_id),
+        storage.insert_legacy_on::<forum_user_mention::Entity>(txn, forum_user_mention::ActiveModel {
             source_kind: Set("reply".to_string()),
             source_id: Set(mapped_reply_id(reply_id_map, mention.source_id)?),
             source_locale: Set(mention.source_locale.clone()),
@@ -1195,13 +1182,11 @@ async fn copy_relation_children_in_tx(
             mentioned_user_id: Set(mention.mentioned_user_id),
             handle_snapshot: Set(mention.handle_snapshot.clone()),
             created_at: Set(mention.created_at),
-        }
-        .insert(txn)
-        .await?;
+                ..Default::default()
+            }).await?;
     }
     for mention in &snapshot.audience_mentions {
-        forum_audience_mention::ActiveModel {
-            tenant_id: Set(tenant_id),
+        storage.insert_legacy_on::<forum_audience_mention::Entity>(txn, forum_audience_mention::ActiveModel {
             source_kind: Set("reply".to_string()),
             source_id: Set(mapped_reply_id(reply_id_map, mention.source_id)?),
             source_locale: Set(mention.source_locale.clone()),
@@ -1211,13 +1196,11 @@ async fn copy_relation_children_in_tx(
             )?),
             audience: Set(mention.audience.clone()),
             created_at: Set(mention.created_at),
-        }
-        .insert(txn)
-        .await?;
+                ..Default::default()
+            }).await?;
     }
     for quote in &snapshot.quotes {
-        forum_quote::ActiveModel {
-            tenant_id: Set(tenant_id),
+        storage.insert_legacy_on::<forum_quote::Entity>(txn, forum_quote::ActiveModel {
             source_kind: Set("reply".to_string()),
             source_id: Set(mapped_reply_id(reply_id_map, quote.source_id)?),
             source_locale: Set(quote.source_locale.clone()),
@@ -1226,9 +1209,8 @@ async fn copy_relation_children_in_tx(
             quoted_id: Set(quote.quoted_id),
             quoted_revision_id: Set(quote.quoted_revision_id),
             created_at: Set(quote.created_at),
-        }
-        .insert(txn)
-        .await?;
+                ..Default::default()
+            }).await?;
     }
     Ok(())
 }
@@ -1255,7 +1237,7 @@ fn mapped_revision_id(
 
 async fn adjust_copied_reply_author_stats_in_tx(
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: StorageScope,
     replies: &[forum_reply::Model],
 ) -> ForumResult<()> {
     let mut deltas = BTreeMap::<Uuid, i32>::new();
@@ -1271,14 +1253,14 @@ async fn adjust_copied_reply_author_stats_in_tx(
         }
     }
     for (author_id, delta) in deltas {
-        UserStatsService::adjust_reply_count_in_tx(txn, tenant_id, Some(author_id), delta).await?;
+        UserStatsService::adjust_reply_count_in_tx(txn, storage.for_adapter(), Some(author_id), delta).await?;
     }
     Ok(())
 }
 
-async fn lock_topic_fork_tenant_in_tx(
+async fn lock_topic_fork_in_tx(
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: StorageScope,
 ) -> ForumResult<()> {
     match txn.get_database_backend() {
         DatabaseBackend::Postgres => {
@@ -1287,7 +1269,7 @@ async fn lock_topic_fork_tenant_in_tx(
             txn.execute_raw(Statement::from_sql_and_values(
                 DatabaseBackend::Postgres,
                 "SELECT pg_advisory_xact_lock(hashtextextended($1, 22))",
-                vec![format!("forum-topic-fork:{tenant_id}").into()],
+                vec![format!("forum-topic-fork:{}", storage.for_adapter()).into()],
             ))
             .await?;
             Ok(())
@@ -1295,12 +1277,12 @@ async fn lock_topic_fork_tenant_in_tx(
         DatabaseBackend::Sqlite => {
             txn.execute_raw(Statement::from_sql_and_values(
                 DatabaseBackend::Sqlite,
-                r#"
-                INSERT INTO forum_topic_fork_locks (tenant_id, touched_at)
+                format!(r#"
+                INSERT INTO forum_topic_fork_locks ({PARTITION}, touched_at)
                 VALUES (?, CURRENT_TIMESTAMP)
-                ON CONFLICT(tenant_id) DO UPDATE SET touched_at = CURRENT_TIMESTAMP
-                "#,
-                vec![tenant_id.into()],
+                ON CONFLICT({PARTITION}) DO UPDATE SET touched_at = CURRENT_TIMESTAMP
+                "#),
+                vec![storage.for_adapter().into()],
             ))
             .await?;
             Ok(())
@@ -1313,7 +1295,7 @@ async fn lock_topic_fork_tenant_in_tx(
 
 async fn lock_fork_counter_scopes_in_tx(
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: StorageScope,
     category_id: Uuid,
     source_topic_id: Uuid,
     target_topic_id: Uuid,
@@ -1323,9 +1305,9 @@ async fn lock_fork_counter_scopes_in_tx(
             let mut topic_ids = [source_topic_id, target_topic_id];
             topic_ids.sort();
             for scope in [
-                format!("forum:category:{tenant_id}:{category_id}"),
-                format!("forum:topic:{tenant_id}:{}", topic_ids[0]),
-                format!("forum:topic:{tenant_id}:{}", topic_ids[1]),
+                format!("forum:category:{}:{category_id}", storage.for_adapter()),
+                format!("forum:topic:{}:{}", storage.for_adapter(), topic_ids[0]),
+                format!("forum:topic:{}:{}", storage.for_adapter(), topic_ids[1]),
             ] {
                 txn.execute_raw(Statement::from_sql_and_values(
                     DatabaseBackend::Postgres,
@@ -1345,7 +1327,7 @@ async fn lock_fork_counter_scopes_in_tx(
 
 async fn lock_fork_author_scopes_in_tx(
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: StorageScope,
     replies: &[forum_reply::Model],
 ) -> ForumResult<()> {
     match txn.get_database_backend() {
@@ -1360,7 +1342,7 @@ async fn lock_fork_author_scopes_in_tx(
                 txn.execute_raw(Statement::from_sql_and_values(
                     DatabaseBackend::Postgres,
                     "SELECT forum_counter_lock($1)",
-                    vec![format!("forum:user:{tenant_id}:{author_id}").into()],
+                    vec![format!("forum:user:{}:{author_id}", storage.for_adapter()).into()],
                 ))
                 .await?;
             }
@@ -1375,19 +1357,19 @@ async fn lock_fork_author_scopes_in_tx(
 
 async fn lock_source_topic_in_tx(
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: StorageScope,
     source_topic_id: Uuid,
 ) -> ForumResult<()> {
     let statement = match txn.get_database_backend() {
         DatabaseBackend::Postgres => Statement::from_sql_and_values(
             DatabaseBackend::Postgres,
-            "SELECT id FROM forum_topics WHERE tenant_id = $1 AND id = $2 AND deleted_at IS NULL FOR UPDATE",
-            vec![tenant_id.into(), source_topic_id.into()],
+            format!("SELECT id FROM forum_topics WHERE {PARTITION} = $1 AND id = $2 AND deleted_at IS NULL FOR UPDATE"),
+            vec![storage.for_adapter().into(), source_topic_id.into()],
         ),
         DatabaseBackend::Sqlite => Statement::from_sql_and_values(
             DatabaseBackend::Sqlite,
-            "SELECT id FROM forum_topics WHERE tenant_id = ? AND id = ? AND deleted_at IS NULL",
-            vec![tenant_id.into(), source_topic_id.into()],
+            format!("SELECT id FROM forum_topics WHERE {PARTITION} = ? AND id = ? AND deleted_at IS NULL"),
+            vec![storage.for_adapter().into(), source_topic_id.into()],
         ),
         backend => {
             return Err(ForumError::Validation(format!(
@@ -1403,7 +1385,7 @@ async fn lock_source_topic_in_tx(
 
 async fn lock_reply_rows_in_tx(
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: StorageScope,
     reply_ids: &[Uuid],
 ) -> ForumResult<()> {
     let mut ids = reply_ids.to_vec();
@@ -1413,13 +1395,13 @@ async fn lock_reply_rows_in_tx(
         let statement = match txn.get_database_backend() {
             DatabaseBackend::Postgres => Statement::from_sql_and_values(
                 DatabaseBackend::Postgres,
-                "SELECT id FROM forum_replies WHERE tenant_id = $1 AND id = $2 FOR UPDATE",
-                vec![tenant_id.into(), reply_id.into()],
+                format!("SELECT id FROM forum_replies WHERE {PARTITION} = $1 AND id = $2 FOR UPDATE"),
+                vec![storage.for_adapter().into(), reply_id.into()],
             ),
             DatabaseBackend::Sqlite => Statement::from_sql_and_values(
                 DatabaseBackend::Sqlite,
-                "SELECT id FROM forum_replies WHERE tenant_id = ? AND id = ?",
-                vec![tenant_id.into(), reply_id.into()],
+                format!("SELECT id FROM forum_replies WHERE {PARTITION} = ? AND id = ?"),
+                vec![storage.for_adapter().into(), reply_id.into()],
             ),
             backend => {
                 return Err(ForumError::Validation(format!(
@@ -1436,7 +1418,7 @@ async fn lock_reply_rows_in_tx(
 
 async fn lock_topic_reply_create_scopes_in_tx(
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: StorageScope,
     topic_ids: &[Uuid],
 ) -> ForumResult<()> {
     match txn.get_database_backend() {
@@ -1448,7 +1430,7 @@ async fn lock_topic_reply_create_scopes_in_tx(
                 txn.execute_raw(Statement::from_sql_and_values(
                     DatabaseBackend::Postgres,
                     "SELECT pg_advisory_xact_lock(hashtextextended($1, 5))",
-                    vec![format!("{tenant_id}:{topic_id}:reply-create").into()],
+                    vec![format!("{}:{topic_id}:reply-create", storage.for_adapter()).into()],
                 ))
                 .await?;
             }
@@ -1463,11 +1445,10 @@ async fn lock_topic_reply_create_scopes_in_tx(
 
 async fn find_topic_in_tx(
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: StorageScope,
     topic_id: Uuid,
 ) -> ForumResult<forum_topic::Model> {
-    forum_topic::Entity::find_by_id(topic_id)
-        .filter(forum_topic::Column::TenantId.eq(tenant_id))
+    storage.rows::<forum_topic::Entity>().filter(forum_topic::Column::Id.eq(topic_id))
         .one(txn)
         .await?
         .ok_or(ForumError::TopicNotFound(topic_id))
@@ -1475,21 +1456,15 @@ async fn find_topic_in_tx(
 
 async fn ensure_target_topic_absent_in_tx(
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: StorageScope,
     target_topic_id: Uuid,
 ) -> ForumResult<()> {
-    if tenant_id.is_nil() {
-        return Err(ForumError::Validation(
-            "Forum topic fork tenant ID must not be nil".to_string(),
-        ));
-    }
     if target_topic_id.is_nil() {
         return Err(ForumError::Validation(
             "Forum topic fork target topic ID must not be nil".to_string(),
         ));
     }
-    if forum_topic::Entity::find_by_id(target_topic_id)
-        .filter(forum_topic::Column::TenantId.eq(tenant_id))
+    if storage.rows::<forum_topic::Entity>().filter(forum_topic::Column::Id.eq(target_topic_id))
         .one(txn)
         .await?
         .is_some()
@@ -1504,13 +1479,13 @@ async fn ensure_target_topic_absent_in_tx(
 async fn ensure_category_active_in_tx(
     port: &dyn crate::ForumTaxonomyPort,
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: StorageScope,
     category_id: Uuid,
 ) -> ForumResult<()> {
     super::super::category_lifecycle::ensure_category_tree_target_is_active_in_tx(
         port,
         txn,
-        tenant_id,
+        storage.for_adapter(),
         category_id,
     )
     .await
@@ -1518,19 +1493,18 @@ async fn ensure_category_active_in_tx(
 
 async fn load_valid_source_solution_in_tx(
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: StorageScope,
     source_topic_id: Uuid,
 ) -> ForumResult<Option<forum_solution::Model>> {
-    let Some(solution) = forum_solution::Entity::find()
-        .filter(forum_solution::Column::TenantId.eq(tenant_id))
+    let Some(solution) = storage
+        .rows::<forum_solution::Entity>()
         .filter(forum_solution::Column::TopicId.eq(source_topic_id))
         .one(txn)
         .await?
     else {
         return Ok(None);
     };
-    let valid = forum_reply::Entity::find_by_id(solution.reply_id)
-        .filter(forum_reply::Column::TenantId.eq(tenant_id))
+    let valid = storage.rows::<forum_reply::Entity>().filter(forum_reply::Column::Id.eq(solution.reply_id))
         .filter(forum_reply::Column::TopicId.eq(source_topic_id))
         .filter(forum_reply::Column::Status.eq(ReplyStatus::Approved))
         .one(txn)
@@ -1546,15 +1520,14 @@ async fn load_valid_source_solution_in_tx(
 
 async fn create_target_topic_in_tx(
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: StorageScope,
     source: &forum_topic::Model,
     actor_id: Uuid,
     prepared: &PreparedForkInput,
     now: DateTime<Utc>,
     metadata: serde_json::Value,
 ) -> ForumResult<forum_topic::Model> {
-    let actual_source_published = forum_reply::Entity::find()
-        .filter(forum_reply::Column::TenantId.eq(tenant_id))
+    let actual_source_published = storage.rows::<forum_reply::Entity>()
         .filter(forum_reply::Column::TopicId.eq(source.id))
         .filter(forum_reply::Column::Status.eq(ReplyStatus::Approved))
         .count(txn)
@@ -1570,9 +1543,8 @@ async fn create_target_topic_in_tx(
         ));
     }
 
-    let topic = forum_topic::ActiveModel {
+    let topic = storage.insert_legacy_on::<forum_topic::Entity>(txn, forum_topic::ActiveModel {
         id: Set(prepared.target_topic_id),
-        tenant_id: Set(tenant_id),
         category_id: Set(source.category_id),
         author_id: Set(Some(actor_id)),
         status: Set(TopicStatus::Open),
@@ -1583,85 +1555,82 @@ async fn create_target_topic_in_tx(
         created_at: Set(now.into()),
         updated_at: Set(now.into()),
         last_reply_at: Set(None),
-    }
-    .insert(txn)
-    .await?;
-    forum_topic_translation::ActiveModel {
+                ..Default::default()
+            }).await?;
+    storage.insert_legacy_on::<forum_topic_translation::Entity>(txn, forum_topic_translation::ActiveModel {
         id: Set(Uuid::new_v4()),
         topic_id: Set(prepared.target_topic_id),
-        tenant_id: Set(tenant_id),
         locale: Set(prepared.locale.clone()),
         title: Set(prepared.title.clone()),
         slug: Set(prepared.slug.clone()),
         body: Set(prepared.stored_body.clone()),
         created_at: Set(now.into()),
         updated_at: Set(now.into()),
-    }
-    .insert(txn)
-    .await?;
+                ..Default::default()
+            }).await?;
     Ok(topic)
 }
 
 async fn clone_topic_access_in_tx(
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: StorageScope,
     source_topic_id: Uuid,
     target_topic_id: Uuid,
 ) -> ForumResult<()> {
     let specifications = [
         (
             "forum_topic_channel_access",
-            "tenant_id, topic_id, channel_slug",
+            "channel_slug",
             "channel_slug",
         ),
         (
             "forum_topic_audience_policies",
-            "tenant_id, topic_id, minimum_trust_level, updated_at",
+            "minimum_trust_level, updated_at",
             "minimum_trust_level, CURRENT_TIMESTAMP",
         ),
         (
             "forum_topic_audience_roles",
-            "tenant_id, topic_id, role",
+            "role",
             "role",
         ),
         (
             "forum_topic_audience_channels",
-            "tenant_id, topic_id, channel_slug",
+            "channel_slug",
             "channel_slug",
         ),
         (
             "forum_topic_audience_groups",
-            "tenant_id, topic_id, group_id",
+            "group_id",
             "group_id",
         ),
         (
             "forum_topic_audience_users",
-            "tenant_id, topic_id, user_id, effect",
+            "user_id, effect",
             "user_id, effect",
         ),
         (
             "forum_topic_reply_create_audience_policies",
-            "tenant_id, topic_id, minimum_trust_level, updated_at",
+            "minimum_trust_level, updated_at",
             "minimum_trust_level, CURRENT_TIMESTAMP",
         ),
         (
             "forum_topic_reply_create_audience_roles",
-            "tenant_id, topic_id, role",
+            "role",
             "role",
         ),
         (
             "forum_topic_reply_create_audience_channels",
-            "tenant_id, topic_id, channel_slug",
+            "channel_slug",
             "channel_slug",
         ),
         (
             "forum_topic_reply_create_audience_groups",
-            "tenant_id, topic_id, group_id",
+            "group_id",
             "group_id",
         ),
         (
             "forum_topic_reply_create_audience_users",
-            "tenant_id, topic_id, user_id, effect",
+            "user_id, effect",
             "user_id, effect",
         ),
     ];
@@ -1677,7 +1646,7 @@ async fn clone_topic_access_in_tx(
     };
     for (table, insert_columns, selected_columns) in specifications {
         let sql = format!(
-            "INSERT INTO {table} ({insert_columns}) SELECT tenant_id, {}, {selected_columns} FROM {table} WHERE tenant_id = {} AND topic_id = {}",
+            "INSERT INTO {table} ({PARTITION}, topic_id, {insert_columns}) SELECT {PARTITION}, {}, {selected_columns} FROM {table} WHERE {PARTITION} = {} AND topic_id = {}",
             placeholders.0, placeholders.1, placeholders.2
         );
         txn.execute_raw(Statement::from_sql_and_values(
@@ -1685,7 +1654,7 @@ async fn clone_topic_access_in_tx(
             sql,
             vec![
                 target_topic_id.into(),
-                tenant_id.into(),
+                storage.for_adapter().into(),
                 source_topic_id.into(),
             ],
         ))
@@ -1696,43 +1665,33 @@ async fn clone_topic_access_in_tx(
 
 async fn clone_topic_tags_in_tx(
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: rustok_api::StorageScope,
     source_topic_id: Uuid,
     target_topic_id: Uuid,
     now: DateTime<Utc>,
 ) -> ForumResult<()> {
-    let tags = forum_topic_tag::Entity::find()
-        .filter(forum_topic_tag::Column::TenantId.eq(tenant_id))
-        .filter(forum_topic_tag::Column::TopicId.eq(source_topic_id))
-        .limit((MAX_FORUM_TOPIC_TAGS + 1) as u64)
-        .all(txn)
-        .await?;
-    ensure_bound(tags.len(), MAX_FORUM_TOPIC_TAGS, "topic tags")?;
-    for tag in tags {
-        forum_topic_tag::ActiveModel {
-            id: Set(Uuid::new_v4()),
-            topic_id: Set(target_topic_id),
-            term_id: Set(tag.term_id),
-            tenant_id: Set(tenant_id),
-            created_at: Set(now.into()),
-        }
-        .insert(txn)
-        .await?;
-    }
-    Ok(())
+    let tags = load_topic_tag_ids_in_tx(txn, storage, source_topic_id).await?;
+    crate::services::topic::TopicService::insert_topic_tag_terms_in_tx(
+        txn,
+        storage,
+        target_topic_id,
+        tags,
+        now.into(),
+    )
+    .await
 }
 
 async fn validate_cloned_topic_shape_in_tx(
     port: &dyn crate::ForumTaxonomyPort,
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: StorageScope,
     source: &forum_topic::Model,
     target: &forum_topic::Model,
 ) -> ForumResult<()> {
     let source_visibility =
-        load_policy_for_topic_with_port(port, txn, txn.into(), tenant_id, source).await?;
+        load_policy_for_topic_with_port(port, txn, txn.into(), storage.for_adapter(), source).await?;
     let target_visibility =
-        load_policy_for_topic_with_port(port, txn, txn.into(), tenant_id, target).await?;
+        load_policy_for_topic_with_port(port, txn, txn.into(), storage.for_adapter(), target).await?;
     if source_visibility.inherited_category_layers != target_visibility.inherited_category_layers
         || source_visibility.configured_constraints != target_visibility.configured_constraints
     {
@@ -1741,9 +1700,9 @@ async fn validate_cloned_topic_shape_in_tx(
         ));
     }
     let source_reply_create =
-        load_topic_reply_create_audience_policy_for_topic(port, txn, tenant_id, source).await?;
+        load_topic_reply_create_audience_policy_for_topic(port, txn, storage.for_adapter(), source).await?;
     let target_reply_create =
-        load_topic_reply_create_audience_policy_for_topic(port, txn, tenant_id, target).await?;
+        load_topic_reply_create_audience_policy_for_topic(port, txn, storage.for_adapter(), target).await?;
     if source_reply_create.inherited_category_layers
         != target_reply_create.inherited_category_layers
         || source_reply_create.configured_constraints != target_reply_create.configured_constraints
@@ -1752,15 +1711,15 @@ async fn validate_cloned_topic_shape_in_tx(
             "Forum topic fork reply-create policy clone is inconsistent".to_string(),
         ));
     }
-    if load_topic_channels_in_tx(txn, tenant_id, source.id).await?
-        != load_topic_channels_in_tx(txn, tenant_id, target.id).await?
+    if load_topic_channels_in_tx(txn, storage, source.id).await?
+        != load_topic_channels_in_tx(txn, storage, target.id).await?
     {
         return Err(ForumError::Validation(
             "Forum topic fork channel access clone is inconsistent".to_string(),
         ));
     }
-    if load_topic_tag_ids_in_tx(txn, tenant_id, source.id).await?
-        != load_topic_tag_ids_in_tx(txn, tenant_id, target.id).await?
+    if load_topic_tag_ids_in_tx(txn, storage, source.id).await?
+        != load_topic_tag_ids_in_tx(txn, storage, target.id).await?
     {
         return Err(ForumError::Validation(
             "Forum topic fork tag clone is inconsistent".to_string(),
@@ -1771,11 +1730,10 @@ async fn validate_cloned_topic_shape_in_tx(
 
 async fn load_topic_channels_in_tx(
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: StorageScope,
     topic_id: Uuid,
 ) -> ForumResult<Vec<String>> {
-    let mut channels = forum_topic_channel_access::Entity::find()
-        .filter(forum_topic_channel_access::Column::TenantId.eq(tenant_id))
+    let mut channels = storage.rows::<forum_topic_channel_access::Entity>()
         .filter(forum_topic_channel_access::Column::TopicId.eq(topic_id))
         .all(txn)
         .await?
@@ -1788,18 +1746,18 @@ async fn load_topic_channels_in_tx(
 
 async fn load_topic_tag_ids_in_tx(
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: rustok_api::StorageScope,
     topic_id: Uuid,
 ) -> ForumResult<Vec<Uuid>> {
-    let mut term_ids = forum_topic_tag::Entity::find()
-        .filter(forum_topic_tag::Column::TenantId.eq(tenant_id))
+    let mut term_ids = storage
+        .rows::<forum_topic_tag::Entity>()
         .filter(forum_topic_tag::Column::TopicId.eq(topic_id))
         .limit((MAX_FORUM_TOPIC_TAGS + 1) as u64)
+        .select_only()
+        .column(forum_topic_tag::Column::TermId)
+        .into_tuple::<Uuid>()
         .all(txn)
-        .await?
-        .into_iter()
-        .map(|row| row.term_id)
-        .collect::<Vec<_>>();
+        .await?;
     ensure_bound(term_ids.len(), MAX_FORUM_TOPIC_TAGS, "topic tags")?;
     term_ids.sort();
     Ok(term_ids)
@@ -1829,13 +1787,12 @@ async fn reconcile_target_topic_in_tx(
 
 async fn increment_category_counters_in_tx(
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: StorageScope,
     category_id: Uuid,
     copied_published_reply_count: i32,
     now: DateTime<Utc>,
 ) -> ForumResult<()> {
-    let category = forum_category::Entity::find_by_id(category_id)
-        .filter(forum_category::Column::TenantId.eq(tenant_id))
+    let category = storage.rows::<forum_category::Entity>().filter(forum_category::Column::Id.eq(category_id))
         .one(txn)
         .await?
         .ok_or(ForumError::CategoryNotFound(category_id))?;
@@ -1868,17 +1825,19 @@ async fn increment_category_counters_in_tx(
 
 async fn validate_source_unchanged_in_tx(
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: StorageScope,
     source_before: &forum_topic::Model,
     solution_before: Option<&forum_solution::Model>,
 ) -> ForumResult<()> {
-    let source_after = find_topic_in_tx(txn, tenant_id, source_before.id).await?;
+    let source_after = find_topic_in_tx(txn, storage, source_before.id).await?;
     if &source_after != source_before {
         return Err(ForumError::Validation(
             "Forum topic fork changed source topic state".to_string(),
         ));
     }
-    let solution_after = forum_solution::Entity::find_by_id((source_before.id, tenant_id))
+    let solution_after = storage
+        .rows::<forum_solution::Entity>()
+        .filter(forum_solution::Column::TopicId.eq(source_before.id))
         .one(txn)
         .await?;
     if solution_after.as_ref() != solution_before {
@@ -1891,10 +1850,12 @@ async fn validate_source_unchanged_in_tx(
 
 async fn validate_target_solution_absent_in_tx(
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: StorageScope,
     target_topic_id: Uuid,
 ) -> ForumResult<()> {
-    if forum_solution::Entity::find_by_id((target_topic_id, tenant_id))
+    if storage
+        .rows::<forum_solution::Entity>()
+        .filter(forum_solution::Column::TopicId.eq(target_topic_id))
         .one(txn)
         .await?
         .is_some()
@@ -1908,16 +1869,16 @@ async fn validate_target_solution_absent_in_tx(
 
 async fn insert_fork_operation_in_tx(
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: StorageScope,
     params: &TopicForkOperationParams<'_>,
     now: DateTime<Utc>,
 ) -> ForumResult<()> {
     let (backend, sql) = match txn.get_database_backend() {
         DatabaseBackend::Postgres => (
             DatabaseBackend::Postgres,
-            r#"
+            format!(r#"
             INSERT INTO forum_topic_fork_operations (
-                tenant_id, operation_id, source_topic_id, target_topic_id,
+                {PARTITION}, operation_id, source_topic_id, target_topic_id,
                 root_reply_id, category_id, actor_id, reason,
                 command_fingerprint, copied_reply_count,
                 copied_published_reply_count, copied_body_count,
@@ -1927,20 +1888,20 @@ async fn insert_fork_operation_in_tx(
                 $1, $2, $3, $4, $5, $6, $7, $8, $9,
                 $10, $11, $12, $13, $14, $15, $16, $17, $18
             )
-            "#,
+            "#),
         ),
         DatabaseBackend::Sqlite => (
             DatabaseBackend::Sqlite,
-            r#"
+            format!(r#"
             INSERT INTO forum_topic_fork_operations (
-                tenant_id, operation_id, source_topic_id, target_topic_id,
+                {PARTITION}, operation_id, source_topic_id, target_topic_id,
                 root_reply_id, category_id, actor_id, reason,
                 command_fingerprint, copied_reply_count,
                 copied_published_reply_count, copied_body_count,
                 copied_reply_revision_count, copied_relation_revision_count,
                 copied_mention_count, copied_quote_count, event_id, forked_at
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            "#,
+            "#),
         ),
         backend => {
             return Err(ForumError::Validation(format!(
@@ -1952,7 +1913,7 @@ async fn insert_fork_operation_in_tx(
         backend,
         sql,
         vec![
-            tenant_id.into(),
+            storage.for_adapter().into(),
             params.operation_id.into(),
             params.source_topic_id.into(),
             params.target_topic_id.into(),
@@ -1978,7 +1939,7 @@ async fn insert_fork_operation_in_tx(
 
 async fn insert_fork_reply_audit_in_tx(
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: StorageScope,
     operation_id: Uuid,
     audit: &[ForkReplyAudit],
     now: DateTime<Utc>,
@@ -1986,11 +1947,11 @@ async fn insert_fork_reply_audit_in_tx(
     let (backend, sql) = match txn.get_database_backend() {
         DatabaseBackend::Postgres => (
             DatabaseBackend::Postgres,
-            "INSERT INTO forum_topic_fork_reply_items (tenant_id, operation_id, source_reply_id, target_reply_id, source_parent_reply_id, target_parent_reply_id, source_position, target_position, was_published, copied_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
+            format!("INSERT INTO forum_topic_fork_reply_items ({PARTITION}, operation_id, source_reply_id, target_reply_id, source_parent_reply_id, target_parent_reply_id, source_position, target_position, was_published, copied_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)"),
         ),
         DatabaseBackend::Sqlite => (
             DatabaseBackend::Sqlite,
-            "INSERT INTO forum_topic_fork_reply_items (tenant_id, operation_id, source_reply_id, target_reply_id, source_parent_reply_id, target_parent_reply_id, source_position, target_position, was_published, copied_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            format!("INSERT INTO forum_topic_fork_reply_items ({PARTITION}, operation_id, source_reply_id, target_reply_id, source_parent_reply_id, target_parent_reply_id, source_position, target_position, was_published, copied_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"),
         ),
         backend => {
             return Err(ForumError::Validation(format!(
@@ -2003,7 +1964,7 @@ async fn insert_fork_reply_audit_in_tx(
             backend,
             sql,
             vec![
-                tenant_id.into(),
+                storage.for_adapter().into(),
                 operation_id.into(),
                 item.source_reply_id.into(),
                 item.target_reply_id.into(),
@@ -2022,7 +1983,7 @@ async fn insert_fork_reply_audit_in_tx(
 
 async fn insert_fork_revision_audit_in_tx(
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: StorageScope,
     operation_id: Uuid,
     audit: &[ForkRevisionAudit],
     now: DateTime<Utc>,
@@ -2030,11 +1991,11 @@ async fn insert_fork_revision_audit_in_tx(
     let (backend, sql) = match txn.get_database_backend() {
         DatabaseBackend::Postgres => (
             DatabaseBackend::Postgres,
-            "INSERT INTO forum_topic_fork_revision_items (tenant_id, operation_id, revision_kind, source_revision_id, target_revision_id, source_reply_id, target_reply_id, locale, copied_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
+            format!("INSERT INTO forum_topic_fork_revision_items ({PARTITION}, operation_id, revision_kind, source_revision_id, target_revision_id, source_reply_id, target_reply_id, locale, copied_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)"),
         ),
         DatabaseBackend::Sqlite => (
             DatabaseBackend::Sqlite,
-            "INSERT INTO forum_topic_fork_revision_items (tenant_id, operation_id, revision_kind, source_revision_id, target_revision_id, source_reply_id, target_reply_id, locale, copied_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            format!("INSERT INTO forum_topic_fork_revision_items ({PARTITION}, operation_id, revision_kind, source_revision_id, target_revision_id, source_reply_id, target_reply_id, locale, copied_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"),
         ),
         backend => {
             return Err(ForumError::Validation(format!(
@@ -2047,7 +2008,7 @@ async fn insert_fork_revision_audit_in_tx(
             backend,
             sql,
             vec![
-                tenant_id.into(),
+                storage.for_adapter().into(),
                 operation_id.into(),
                 item.revision_kind.to_string().into(),
                 item.source_revision_id.into(),
@@ -2065,17 +2026,17 @@ async fn insert_fork_revision_audit_in_tx(
 
 async fn load_fork_operation_in_tx(
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: StorageScope,
     operation_id: Uuid,
 ) -> ForumResult<Option<StoredForkOperation>> {
     let (backend, sql) = match txn.get_database_backend() {
         DatabaseBackend::Postgres => (
             DatabaseBackend::Postgres,
-            "SELECT * FROM forum_topic_fork_operations WHERE tenant_id = $1 AND operation_id = $2",
+            format!("SELECT * FROM forum_topic_fork_operations WHERE {PARTITION} = $1 AND operation_id = $2"),
         ),
         DatabaseBackend::Sqlite => (
             DatabaseBackend::Sqlite,
-            "SELECT * FROM forum_topic_fork_operations WHERE tenant_id = ? AND operation_id = ?",
+            format!("SELECT * FROM forum_topic_fork_operations WHERE {PARTITION} = ? AND operation_id = ?"),
         ),
         backend => {
             return Err(ForumError::Validation(format!(
@@ -2086,7 +2047,7 @@ async fn load_fork_operation_in_tx(
     txn.query_one_raw(Statement::from_sql_and_values(
         backend,
         sql,
-        vec![tenant_id.into(), operation_id.into()],
+        vec![storage.for_adapter().into(), operation_id.into()],
     ))
     .await?
     .map(stored_operation_from_row)
@@ -2096,8 +2057,7 @@ async fn load_fork_operation_in_tx(
 
 fn stored_operation_from_row(row: QueryResult) -> Result<StoredForkOperation, sea_orm::DbErr> {
     Ok(StoredForkOperation {
-        tenant_id: row.try_get("", "tenant_id")?,
-        operation_id: row.try_get("", "operation_id")?,
+            operation_id: row.try_get("", "operation_id")?,
         source_topic_id: row.try_get("", "source_topic_id")?,
         target_topic_id: row.try_get("", "target_topic_id")?,
         root_reply_id: row.try_get("", "root_reply_id")?,
@@ -2119,6 +2079,7 @@ fn stored_operation_from_row(row: QueryResult) -> Result<StoredForkOperation, se
 
 async fn validate_replay_in_tx(
     txn: &DatabaseTransaction,
+    storage: StorageScope,
     existing: &StoredForkOperation,
     source_topic_id: Uuid,
     actor_id: Uuid,
@@ -2138,7 +2099,7 @@ async fn validate_replay_in_tx(
     let reply_count = fork_audit_count_in_tx(
         txn,
         "forum_topic_fork_reply_items",
-        existing.tenant_id,
+        storage,
         existing.operation_id,
     )
     .await?;
@@ -2150,7 +2111,7 @@ async fn validate_replay_in_tx(
     let revision_count = fork_audit_count_in_tx(
         txn,
         "forum_topic_fork_revision_items",
-        existing.tenant_id,
+        storage,
         existing.operation_id,
     )
     .await?;
@@ -2161,22 +2122,22 @@ async fn validate_replay_in_tx(
             "Forum topic fork immutable revision audit is inconsistent".to_string(),
         ));
     }
-    validate_existing_semantic_event_in_tx(txn, existing).await
+    validate_existing_semantic_event_in_tx(txn, storage, existing).await
 }
 
 async fn fork_audit_count_in_tx(
     txn: &DatabaseTransaction,
     table: &'static str,
-    tenant_id: Uuid,
+    storage: StorageScope,
     operation_id: Uuid,
 ) -> ForumResult<i64> {
     let backend = txn.get_database_backend();
     let sql = match backend {
         DatabaseBackend::Postgres => format!(
-            "SELECT COUNT(*) AS count FROM {table} WHERE tenant_id = $1 AND operation_id = $2"
+            "SELECT COUNT(*) AS count FROM {table} WHERE {PARTITION} = $1 AND operation_id = $2"
         ),
         DatabaseBackend::Sqlite => format!(
-            "SELECT COUNT(*) AS count FROM {table} WHERE tenant_id = ? AND operation_id = ?"
+            "SELECT COUNT(*) AS count FROM {table} WHERE {PARTITION} = ? AND operation_id = ?"
         ),
         backend => {
             return Err(ForumError::Validation(format!(
@@ -2188,7 +2149,7 @@ async fn fork_audit_count_in_tx(
         .query_one_raw(Statement::from_sql_and_values(
             backend,
             sql,
-            vec![tenant_id.into(), operation_id.into()],
+            vec![storage.for_adapter().into(), operation_id.into()],
         ))
         .await?
         .ok_or_else(|| {
@@ -2199,11 +2160,12 @@ async fn fork_audit_count_in_tx(
 
 async fn validate_existing_semantic_event_in_tx(
     txn: &DatabaseTransaction,
+    storage: StorageScope,
     operation: &StoredForkOperation,
 ) -> ForumResult<()> {
-    let event = forum_domain_event::Entity::find()
+    let event = storage
+        .rows::<forum_domain_event::Entity>()
         .filter(forum_domain_event::Column::EventId.eq(operation.event_id))
-        .filter(forum_domain_event::Column::TenantId.eq(operation.tenant_id))
         .one(txn)
         .await?
         .ok_or_else(|| {

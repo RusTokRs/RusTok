@@ -204,13 +204,14 @@ impl SetCommentStatusCommand {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct ModerationScope {
-    pub tenant_id: Uuid,
+    #[serde(rename = "tenant_id")]
+    pub binding: Uuid,
     pub actor_id: Uuid,
 }
 
 impl ModerationScope {
     pub(crate) fn matches_actor(self, actor: Option<&str>) -> bool {
-        !self.tenant_id.is_nil()
+        !self.binding.is_nil()
             && !self.actor_id.is_nil()
             && actor.and_then(|id| Uuid::parse_str(id).ok()) == Some(self.actor_id)
     }
@@ -300,7 +301,7 @@ impl RetainedModeration {
 
     pub(crate) fn valid_for(&self, scope: ModerationScope) -> bool {
         self.scope == scope
-            && !scope.tenant_id.is_nil()
+            && !scope.binding.is_nil()
             && !scope.actor_id.is_nil()
             && !self.command_id.is_nil()
             && self.command.valid()
@@ -812,7 +813,7 @@ mod tests {
     ) -> CommentThreadSummary {
         CommentThreadSummary {
             id: Uuid::parse_str("11111111-1111-1111-1111-111111111111").unwrap(),
-            tenant_id: Uuid::parse_str("22222222-2222-2222-2222-222222222222").unwrap(),
+            binding: Uuid::parse_str("22222222-2222-2222-2222-222222222222").unwrap(),
             target_type: "blog_post".to_string(),
             target_id,
             status,

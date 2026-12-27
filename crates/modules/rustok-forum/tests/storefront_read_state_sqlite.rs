@@ -159,7 +159,7 @@ async fn visible_topic_summary_and_current_mark_share_owner_policy() {
     let service = ForumStorefrontReadStateService::new(db, event_bus);
     let unseen = service
         .list_topics_with_unread(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             reader.clone(),
             topic_filter(Some(category.id), 20),
             Some("en"),
@@ -174,7 +174,7 @@ async fn visible_topic_summary_and_current_mark_share_owner_policy() {
 
     let state = service
         .mark_topic_read_current_visible(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             topic.id,
             reader.clone(),
             "en",
@@ -187,7 +187,7 @@ async fn visible_topic_summary_and_current_mark_share_owner_policy() {
 
     let read = service
         .list_topics_with_unread(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             reader,
             topic_filter(Some(category.id), 20),
             Some("en"),
@@ -203,7 +203,7 @@ async fn visible_topic_summary_and_current_mark_share_owner_policy() {
     assert!(
         service
             .list_topics_with_unread(
-                tenant_id,
+                rustok_api::StorageScope::try_from(tenant_id).unwrap(),
                 anonymous.clone(),
                 topic_filter(Some(category.id), 20),
                 Some("en"),
@@ -215,7 +215,7 @@ async fn visible_topic_summary_and_current_mark_share_owner_policy() {
     assert!(
         service
             .mark_topic_read_current_visible(
-                tenant_id,
+                rustok_api::StorageScope::try_from(tenant_id).unwrap(),
                 topic.id,
                 anonymous,
                 "en",
@@ -255,7 +255,7 @@ async fn channel_restricted_topic_cannot_be_enriched_or_marked_outside_its_chann
 
     let public_page = service
         .list_topics_with_unread(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             reader.clone(),
             topic_filter(Some(category.id), 20),
             Some("en"),
@@ -267,7 +267,7 @@ async fn channel_restricted_topic_cannot_be_enriched_or_marked_outside_its_chann
     assert!(
         service
             .mark_topic_read_current_visible(
-                tenant_id,
+                rustok_api::StorageScope::try_from(tenant_id).unwrap(),
                 topic.id,
                 reader.clone(),
                 "en",
@@ -280,7 +280,7 @@ async fn channel_restricted_topic_cannot_be_enriched_or_marked_outside_its_chann
 
     let mobile_page = service
         .list_topics_with_unread(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             reader.clone(),
             topic_filter(Some(category.id), 20),
             Some("en"),
@@ -292,7 +292,7 @@ async fn channel_restricted_topic_cannot_be_enriched_or_marked_outside_its_chann
     assert_eq!(mobile_page.items[0].topic.id, topic.id);
     service
         .mark_topic_read_current_visible(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             topic.id,
             reader,
             "en",
@@ -310,7 +310,7 @@ async fn storefront_unread_page_rejects_unbounded_requests_before_querying() {
     let service = ForumStorefrontReadStateService::new(db, event_bus);
     let error = service
         .list_topics_with_unread(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             reader.clone(),
             topic_filter(None, 101),
             Some("en"),
@@ -322,7 +322,7 @@ async fn storefront_unread_page_rejects_unbounded_requests_before_querying() {
     let reader_id = reader.user_id.expect("reader id");
     let error = service
         .list_topics_with_unread_audience_visible(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             reader,
             read_context(tenant_id, reader_id),
             topic_filter(None, 101),
@@ -384,7 +384,7 @@ async fn unread_only_skips_read_and_hidden_topics_without_sparse_pages_or_raw_cu
     let service = ForumStorefrontReadStateService::new(db, event_bus);
     let all = service
         .list_topics_with_unread_audience_visible(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             reader.clone(),
             read_context(tenant_id, reader_id),
             topic_filter(Some(category.id), 20),
@@ -405,7 +405,7 @@ async fn unread_only_skips_read_and_hidden_topics_without_sparse_pages_or_raw_cu
     for item in &all.items[..2] {
         service
             .mark_topic_read_current_audience_visible(
-                tenant_id,
+                rustok_api::StorageScope::try_from(tenant_id).unwrap(),
                 item.topic.id,
                 reader.clone(),
                 read_context(tenant_id, reader_id),
@@ -416,7 +416,7 @@ async fn unread_only_skips_read_and_hidden_topics_without_sparse_pages_or_raw_cu
     }
     let after_mark = service
         .list_topics_with_unread_audience_visible(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             reader.clone(),
             read_context(tenant_id, reader_id),
             topic_filter(Some(category.id), 20),
@@ -446,7 +446,7 @@ async fn unread_only_skips_read_and_hidden_topics_without_sparse_pages_or_raw_cu
     ] {
         let selected = service
             .list_topics_with_unread_audience_visible(
-                tenant_id,
+                rustok_api::StorageScope::try_from(tenant_id).unwrap(),
                 reader.clone(),
                 read_context(tenant_id, reader_id),
                 ListTopicsFilter {
@@ -465,7 +465,7 @@ async fn unread_only_skips_read_and_hidden_topics_without_sparse_pages_or_raw_cu
 
     let first = service
         .list_topics_with_unread_audience_visible(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             reader.clone(),
             read_context(tenant_id, reader_id),
             topic_filter(Some(category.id), 1),
@@ -487,7 +487,7 @@ async fn unread_only_skips_read_and_hidden_topics_without_sparse_pages_or_raw_cu
 
     let second = service
         .list_topics_with_unread_audience_visible(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             reader,
             read_context(tenant_id, reader_id),
             ListTopicsFilter {

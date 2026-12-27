@@ -10,11 +10,12 @@ use rustok_forum::{
     ApplyExactForumReplyTranslationInput, ForumError, ForumModerationSubjectAdapterFactory,
     ForumUgcTranslationApplyError, ReplyService,
 };
-use rustok_moderation::{
+use rustok_moderation_embedded::ModerationSubjectAdapterFactory;
+use rustok_moderation_ports::{
     ApplyModerationDecisionCommand, ModerationDecisionApplication, ModerationDecisionEffect,
     ModerationDecisionEffectAction, ModerationDecisionKind, ModerationReasonCode,
-    ModerationSubjectAdapterFactory, ModerationSubjectCommandPort, ModerationSubjectKind,
-    ModerationSubjectRef, ModerationVisibilityState,
+    ModerationSubjectCommandPort, ModerationSubjectKind, ModerationSubjectRef,
+    ModerationVisibilityState,
 };
 use rustok_outbox::{OutboxTransport, TransactionalEventBus};
 use sea_orm::{

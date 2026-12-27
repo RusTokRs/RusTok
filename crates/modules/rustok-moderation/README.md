@@ -33,7 +33,7 @@ the independent chain without changing any DDL or published migration name.
 
 ## Neutral contract
 
-`rustok-moderation-api` owns the cross-domain contract so domain modules do not depend on the
+`rustok-moderation-ports` owns the cross-domain contract so domain modules do not depend on the
 moderation persistence owner. It contains:
 
 - subject and scope identity;
@@ -41,11 +41,13 @@ moderation persistence owner. It contains:
 - typed/versioned decision effects, including expiry and bounded canonical capability sets;
 - `ApplyModerationDecisionCommand` and `ModerationDecisionApplication`;
 - `ModerationSubjectCommandPort`;
-- host-composed subject-adapter and factory registries.
+- existing report/case command, read and operator recovery contracts.
 
-The neutral crate contains no SeaORM entities, migrations, owner services, queues, or
-transports. `rustok-moderation` temporarily re-exports moved contracts for Rust source
-compatibility. New domain adapters depend only on `rustok-moderation-api`.
+The [portable package](ports/README.md) contains no SeaORM entities, migrations, owner
+services, queues, or transports. Trusted native hosts use the separate
+[embedded package](embedded/README.md) for factories and selected registration.
+The owner facade serves the same contract identities; domain adapters depend directly
+on the defining portable and native packages, never owner runtime.
 
 Duplicate `(subject_module, subject_kind)` registrations and factory/adapter key mismatches
 fail startup. Missing adapters remain unavailable/retryable and never imply successful
@@ -78,7 +80,7 @@ forum/blog/comments/groups/reviews/marketplace/media/messages
                               |
                durable application operation
                               v
-             rustok-moderation-api registry
+             rustok-moderation-embedded registry
                               |
                               v
                     authoritative owner
@@ -135,6 +137,13 @@ Forum effects remain fail-closed until exact owner semantics are accepted. Deplo
 promotion and release evidence belong to the final production-validation phase rather than
 keeping completed implementation slices open. See `docs/implementation-plan.md` for canonical
 order and evidence gates.
+
+## Known Limitations / Pending Implementation
+
+Public application events, unsupported owner effects and independent/deployed
+transport acceptance remain open. The portable/native split does not introduce
+a remote provider or advance those product gates. See the live implementation
+plan for verified scope.
 
 ## Docs
 

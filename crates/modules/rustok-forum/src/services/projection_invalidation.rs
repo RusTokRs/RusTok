@@ -1,3 +1,4 @@
+use rustok_api::{StorageScope, bound_table::PARTITION};
 use rustok_core::events::TransactionalEventBus;
 use rustok_events::{DomainEvent, ForumSearchProjectionEvent, ValidateEvent};
 use sea_orm::{ConnectionTrait, DatabaseBackend, DatabaseTransaction, DbBackend, Statement};
@@ -14,13 +15,13 @@ pub(crate) const FORUM_TOPIC_PROJECTION_TARGET: &str = "forum_topic";
 pub(crate) async fn publish_forum_projection_scope_on_postgres_in_tx(
     event_bus: Option<&TransactionalEventBus>,
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: StorageScope,
     actor_id: Option<Uuid>,
 ) -> ForumResult<()> {
     publish_postgres_projection_invalidation_in_tx(
         event_bus,
         txn,
-        tenant_id,
+        storage,
         actor_id,
         FORUM_PROJECTION_SCOPE,
         None,
@@ -32,14 +33,14 @@ pub(crate) async fn publish_forum_projection_scope_on_postgres_in_tx(
 pub(crate) async fn publish_forum_category_projection_on_postgres_in_tx(
     event_bus: Option<&TransactionalEventBus>,
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: StorageScope,
     actor_id: Option<Uuid>,
     category_id: Uuid,
 ) -> ForumResult<()> {
     publish_postgres_projection_invalidation_in_tx(
         event_bus,
         txn,
-        tenant_id,
+        storage,
         actor_id,
         FORUM_CATEGORY_PROJECTION_TARGET,
         Some(category_id),
@@ -51,14 +52,14 @@ pub(crate) async fn publish_forum_category_projection_on_postgres_in_tx(
 pub(crate) async fn publish_forum_topic_projection_on_postgres_in_tx(
     event_bus: Option<&TransactionalEventBus>,
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: StorageScope,
     actor_id: Option<Uuid>,
     topic_id: Uuid,
 ) -> ForumResult<()> {
     publish_postgres_projection_invalidation_in_tx(
         event_bus,
         txn,
-        tenant_id,
+        storage,
         actor_id,
         FORUM_TOPIC_PROJECTION_TARGET,
         Some(topic_id),
@@ -70,14 +71,14 @@ pub(crate) async fn publish_forum_topic_projection_on_postgres_in_tx(
 pub(crate) async fn publish_forum_category_projection_in_tx(
     event_bus: &TransactionalEventBus,
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: StorageScope,
     actor_id: Option<Uuid>,
     category_id: Uuid,
 ) -> ForumResult<()> {
     publish_projection_invalidation_in_tx(
         event_bus,
         txn,
-        tenant_id,
+        storage,
         actor_id,
         FORUM_CATEGORY_PROJECTION_TARGET,
         Some(category_id),
@@ -89,14 +90,14 @@ pub(crate) async fn publish_forum_category_projection_in_tx(
 pub(crate) async fn publish_forum_topic_projection_in_tx(
     event_bus: &TransactionalEventBus,
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: StorageScope,
     actor_id: Option<Uuid>,
     topic_id: Uuid,
 ) -> ForumResult<()> {
     publish_projection_invalidation_in_tx(
         event_bus,
         txn,
-        tenant_id,
+        storage,
         actor_id,
         FORUM_TOPIC_PROJECTION_TARGET,
         Some(topic_id),
@@ -107,7 +108,7 @@ pub(crate) async fn publish_forum_topic_projection_in_tx(
 async fn publish_postgres_projection_invalidation_in_tx(
     event_bus: Option<&TransactionalEventBus>,
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: StorageScope,
     actor_id: Option<Uuid>,
     target_type: &'static str,
     target_id: Option<Uuid>,
@@ -126,21 +127,14 @@ async fn publish_postgres_projection_invalidation_in_tx(
             "Forum projection publication requires the host event publisher".to_owned(),
         ))
     })?;
-    publish_projection_invalidation_in_tx(
-        event_bus,
-        txn,
-        tenant_id,
-        actor_id,
-        target_type,
-        target_id,
-    )
-    .await
+    publish_projection_invalidation_in_tx(event_bus, txn, storage, actor_id, target_type, target_id)
+        .await
 }
 
 async fn publish_projection_invalidation_in_tx(
     event_bus: &TransactionalEventBus,
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: StorageScope,
     actor_id: Option<Uuid>,
     target_type: &'static str,
     target_id: Option<Uuid>,
@@ -148,19 +142,19 @@ async fn publish_projection_invalidation_in_tx(
     let root_event = projection_invalidation_event(target_type, target_id);
     if txn.get_database_backend() != DatabaseBackend::Postgres {
         event_bus
-            .publish_in_tx(txn, tenant_id, actor_id, root_event)
+            .publish_bound_in_tx(txn, storage, actor_id, root_event)
             .await?;
         return Ok(());
     }
 
-    let revision = allocate_projection_revision_in_tx(txn, tenant_id).await?;
+    let revision = allocate_projection_revision_in_tx(txn, storage).await?;
     let root_event_id = event_bus
-        .publish_in_tx_with_envelope_id(txn, tenant_id, actor_id, root_event)
+        .publish_in_tx_with_envelope_id(txn, storage.for_adapter(), actor_id, root_event)
         .await?;
     event_bus
         .publish_contract_in_tx_with_causation(
             txn,
-            tenant_id,
+            storage.for_adapter(),
             actor_id,
             root_event_id,
             projection_invalidation_contract(revision, target_type, target_id),
@@ -168,7 +162,7 @@ async fn publish_projection_invalidation_in_tx(
         .await?;
     record_projection_revision_in_tx(
         txn,
-        tenant_id,
+        storage,
         revision,
         root_event_id,
         target_type,
@@ -201,22 +195,24 @@ fn projection_invalidation_contract(
 
 async fn allocate_projection_revision_in_tx(
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: StorageScope,
 ) -> ForumResult<i64> {
     let row = txn
         .query_one_raw(Statement::from_sql_and_values(
             DbBackend::Postgres,
-            r#"
+            format!(
+                r#"
             INSERT INTO forum_projection_revision_counters (
-                tenant_id, revision, updated_at
+                {PARTITION}, revision, updated_at
             ) VALUES ($1, 1, CURRENT_TIMESTAMP)
-            ON CONFLICT (tenant_id)
+            ON CONFLICT ({PARTITION})
             DO UPDATE SET
                 revision = forum_projection_revision_counters.revision + 1,
                 updated_at = CURRENT_TIMESTAMP
             RETURNING revision
-            "#,
-            vec![tenant_id.into()],
+            "#
+            ),
+            vec![storage.for_adapter().into()],
         ))
         .await?
         .ok_or_else(|| {
@@ -235,7 +231,7 @@ async fn allocate_projection_revision_in_tx(
 
 async fn record_projection_revision_in_tx(
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: StorageScope,
     revision: i64,
     event_id: Uuid,
     target_type: &'static str,
@@ -244,13 +240,15 @@ async fn record_projection_revision_in_tx(
     let inserted = txn
         .execute_raw(Statement::from_sql_and_values(
             DbBackend::Postgres,
-            r#"
+            format!(
+                r#"
         INSERT INTO forum_projection_revision_ledger (
-            tenant_id, revision, event_id, target_type, target_id, created_at
+            {PARTITION}, revision, event_id, target_type, target_id, created_at
         ) VALUES ($1, $2, $3, $4, $5, CURRENT_TIMESTAMP)
-        "#,
+        "#
+            ),
             vec![
-                tenant_id.into(),
+                storage.for_adapter().into(),
                 revision.into(),
                 event_id.into(),
                 target_type.to_string().into(),
@@ -351,11 +349,11 @@ mod tests {
         .unwrap();
 
         let events = TransactionalEventBus::new(Arc::new(TransactionRecorder));
-        let tenant_id = Uuid::new_v4();
+        let storage = StorageScope::try_from(Uuid::new_v4()).unwrap();
         let topic_id = Uuid::new_v4();
         let txn = db.begin().await.unwrap();
         let result =
-            publish_forum_topic_projection_on_postgres_in_tx(None, &txn, tenant_id, None, topic_id)
+            publish_forum_topic_projection_on_postgres_in_tx(None, &txn, storage, None, topic_id)
                 .await;
         assert!(result.is_err());
         txn.rollback().await.unwrap();
@@ -364,7 +362,7 @@ mod tests {
         let result = publish_forum_topic_projection_on_postgres_in_tx(
             Some(&events),
             &txn,
-            tenant_id,
+            storage,
             None,
             topic_id,
         )
@@ -396,7 +394,7 @@ mod tests {
         publish_forum_topic_projection_on_postgres_in_tx(
             Some(&events),
             &txn,
-            tenant_id,
+            storage,
             None,
             topic_id,
         )
@@ -416,5 +414,48 @@ mod tests {
             .unwrap();
         assert_eq!(linked.try_get::<i64>("", "revision").unwrap(), 1);
         assert_eq!(linked.try_get::<Uuid>("", "target_id").unwrap(), topic_id);
+
+        let other = StorageScope::try_from(Uuid::new_v4()).unwrap();
+        let txn = db.begin().await.unwrap();
+        publish_forum_topic_projection_on_postgres_in_tx(
+            Some(&events),
+            &txn,
+            other,
+            None,
+            topic_id,
+        )
+        .await
+        .unwrap();
+        txn.commit().await.unwrap();
+
+        let journal = crate::services::ForumEventService::new(db.clone());
+        let first = journal
+            .list_projection_owner_revisions(storage, 0, 100)
+            .await
+            .unwrap();
+        let second = journal
+            .list_projection_owner_revisions(other, 0, 100)
+            .await
+            .unwrap();
+        assert_eq!(first.len(), 1);
+        assert_eq!(second.len(), 1);
+        assert_eq!(first[0].owner_revision, 1);
+        assert_eq!(second[0].owner_revision, 1);
+        assert_eq!(first[0].event_id, linked.try_get::<Uuid>("", "id").unwrap());
+        assert_ne!(first[0].event_id, second[0].event_id);
+
+        let page = journal
+            .list_projection_owner_revision_heads(None, 1)
+            .await
+            .unwrap();
+        let next = journal
+            .list_projection_owner_revision_heads(Some(page[0].storage), 1)
+            .await
+            .unwrap();
+        let mut expected = [storage, other];
+        expected.sort_by_key(|scope| scope.for_adapter());
+        assert_eq!([page[0].storage, next[0].storage], expected);
+        assert_eq!(page[0].latest_owner_revision, 1);
+        assert_eq!(next[0].latest_owner_revision, 1);
     }
 }

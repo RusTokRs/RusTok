@@ -82,7 +82,7 @@ const doc = read(paths.doc);
 for (const marker of [
   'mod reservation_port_context;',
   'pub use crate::reservation_port_context::{',
-  'InventoryCheckoutRuntime,',
+  'in_process_inventory_checkout_ports,',
   'PersistentInventoryReservationIdentityPort,',
   'in_process_inventory_reservation_identity_port,',
 ]) requireText(lib, marker, `${paths.lib}: canonical exports`);
@@ -215,7 +215,7 @@ for (const forbidden of [
 for (const [source, marker, label] of [
   [
     journaled,
-    'rustok_inventory::InventoryCheckoutRuntime::in_process(',
+    'rustok_inventory::in_process_inventory_checkout_ports(',
     'journaled checkout canonical Inventory checkout binding',
   ],
   [
@@ -263,7 +263,16 @@ requireOrder(availabilityRead, ['self.product_availability.read(', 'load_stock_f
 for (const forbidden of ['find_variant_info_from_conn(', 'load_available_inventory_for_variant_in_public_channel(', 'rustok_product::']) forbidText(availabilityRead, forbidden, 'selected availability has no native Product fallback');
 requireText(inventoryPortImpl, '.check_variant_availability_for_channel_in_context(', 'public availability forwards the admitted context');
 requireText(composition, 'runtime.variant_inventory_reference_read_port()', 'same selected Product authority');
-requireText(composition, 'InventoryCheckoutRuntime::with_product_availability(', 'mounted Inventory checkout binding');
+requireText(composition, 'rustok_inventory::in_process_inventory_checkout_ports(', 'mounted Inventory checkout binding');
+const checkoutContract = read('crates/modules/rustok-inventory/ports/src/lib.rs');
+const checkoutConsumer = read('crates/modules/rustok-commerce/src/graphql_runtime.rs');
+const checkoutVisibility = read('crates/modules/rustok-inventory/ports/src/public_channel.rs');
+for (const marker of ['pub struct InventoryCheckoutPorts', 'Arc<dyn InventoryReservationPort>', 'Arc<dyn InventoryReservationIdentityPort>', 'pub fn reservation_port', 'pub fn availability_port']) requireText(checkoutContract, marker, 'portable selected checkout pair');
+requireText(checkoutConsumer, 'shared_get::<Option<Checkout>>()', 'checkout withdrawal precedes bare binding');
+requireText(composition, '.shared_get::<Option<Checkout>>()', 'explicit host pair selection');
+requireText(composition, 'host.with_shared_value(inventory)', 'selected optional pair is published');
+for (const marker of ['normalize_public_channel_slug', 'is_metadata_visible_for_public_channel', '!seen.insert(raw)']) requireText(checkoutVisibility, marker, 'portable exact channel visibility');
+for (const forbidden of ['sea_orm', 'rustok_core', 'HostRuntimeContext']) forbidText(checkoutVisibility, forbidden, 'portable visibility excludes runtime');
 const reverseLifecycle = read('crates/modules/rustok-inventory/src/product_inventory_port.rs');
 const productNativeAdapter = read('crates/modules/rustok-product/src/variant_inventory_reference_read_port.rs');
 requireOrder(functionBody(reverseLifecycle, 'read_quantities_in_tx'), ['require_owned_variants_in_tx(', 'load_stock_for_verified_skus('], 'selected Product proof before reverse stock reads');

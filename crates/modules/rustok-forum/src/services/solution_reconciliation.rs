@@ -1,3 +1,4 @@
+use rustok_api::StorageScope;
 use std::collections::HashSet;
 
 use rustok_core::SecurityContext;
@@ -96,7 +97,7 @@ impl ForumSolutionReconciliationService {
 
     pub async fn report_page(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         security: &SecurityContext,
         requested_limit: Option<u64>,
         solution_after: Option<Uuid>,
@@ -105,7 +106,7 @@ impl ForumSolutionReconciliationService {
         EXECUTOR
             .execute(security, || async {
                 self.report_inner(
-                    tenant_id,
+                    storage,
                     requested_limit,
                     solution_after,
                     solution_stat_after,
@@ -117,7 +118,7 @@ impl ForumSolutionReconciliationService {
 
     async fn report_inner(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         requested_limit: Option<u64>,
         solution_after: Option<Uuid>,
         solution_stat_after: Option<Uuid>,
@@ -144,7 +145,7 @@ impl ForumSolutionReconciliationService {
             .report_in_transaction(
                 &transaction,
                 backend,
-                tenant_id,
+                storage,
                 requested_limit,
                 solution_after,
                 solution_stat_after,
@@ -171,7 +172,7 @@ impl ForumSolutionReconciliationService {
         &self,
         transaction: &DatabaseTransaction,
         backend: DatabaseBackend,
-        tenant_id: Uuid,
+        storage: StorageScope,
         requested_limit: Option<u64>,
         solution_after: Option<Uuid>,
         solution_stat_after: Option<Uuid>,
@@ -182,7 +183,7 @@ impl ForumSolutionReconciliationService {
         let solution_rows = transaction
             .query_all_raw(solution_statement(
                 backend,
-                tenant_id,
+                storage,
                 solution_after,
                 fetch_limit,
             )?)
@@ -190,7 +191,7 @@ impl ForumSolutionReconciliationService {
         let stat_rows = transaction
             .query_all_raw(solution_stat_statement(
                 backend,
-                tenant_id,
+                storage,
                 solution_stat_after,
                 fetch_limit,
             )?)
@@ -262,7 +263,7 @@ impl ForumSolutionReconciliationService {
 
 fn solution_statement(
     backend: DatabaseBackend,
-    tenant_id: Uuid,
+    storage: StorageScope,
     after: Option<Uuid>,
     limit: u64,
 ) -> ForumResult<Statement> {
@@ -270,22 +271,30 @@ fn solution_statement(
         (DatabaseBackend::Sqlite, None) => Ok(Statement::from_sql_and_values(
             DatabaseBackend::Sqlite,
             SOLUTION_SQLITE,
-            vec![tenant_id.into(), (limit as i64).into()],
+            vec![storage.for_adapter().into(), (limit as i64).into()],
         )),
         (DatabaseBackend::Sqlite, Some(after)) => Ok(Statement::from_sql_and_values(
             DatabaseBackend::Sqlite,
             SOLUTION_AFTER_SQLITE,
-            vec![tenant_id.into(), after.into(), (limit as i64).into()],
+            vec![
+                storage.for_adapter().into(),
+                after.into(),
+                (limit as i64).into(),
+            ],
         )),
         (DatabaseBackend::Postgres, None) => Ok(Statement::from_sql_and_values(
             DatabaseBackend::Postgres,
             SOLUTION_POSTGRES,
-            vec![tenant_id.into(), (limit as i64).into()],
+            vec![storage.for_adapter().into(), (limit as i64).into()],
         )),
         (DatabaseBackend::Postgres, Some(after)) => Ok(Statement::from_sql_and_values(
             DatabaseBackend::Postgres,
             SOLUTION_AFTER_POSTGRES,
-            vec![tenant_id.into(), after.into(), (limit as i64).into()],
+            vec![
+                storage.for_adapter().into(),
+                after.into(),
+                (limit as i64).into(),
+            ],
         )),
         (other, _) => Err(ForumError::Validation(format!(
             "Forum solution reconciliation does not support database backend {other:?}"
@@ -295,7 +304,7 @@ fn solution_statement(
 
 fn solution_stat_statement(
     backend: DatabaseBackend,
-    tenant_id: Uuid,
+    storage: StorageScope,
     after: Option<Uuid>,
     limit: u64,
 ) -> ForumResult<Statement> {
@@ -303,22 +312,30 @@ fn solution_stat_statement(
         (DatabaseBackend::Sqlite, None) => Ok(Statement::from_sql_and_values(
             DatabaseBackend::Sqlite,
             SOLUTION_STAT_SQLITE,
-            vec![tenant_id.into(), (limit as i64).into()],
+            vec![storage.for_adapter().into(), (limit as i64).into()],
         )),
         (DatabaseBackend::Sqlite, Some(after)) => Ok(Statement::from_sql_and_values(
             DatabaseBackend::Sqlite,
             SOLUTION_STAT_AFTER_SQLITE,
-            vec![tenant_id.into(), after.into(), (limit as i64).into()],
+            vec![
+                storage.for_adapter().into(),
+                after.into(),
+                (limit as i64).into(),
+            ],
         )),
         (DatabaseBackend::Postgres, None) => Ok(Statement::from_sql_and_values(
             DatabaseBackend::Postgres,
             SOLUTION_STAT_POSTGRES,
-            vec![tenant_id.into(), (limit as i64).into()],
+            vec![storage.for_adapter().into(), (limit as i64).into()],
         )),
         (DatabaseBackend::Postgres, Some(after)) => Ok(Statement::from_sql_and_values(
             DatabaseBackend::Postgres,
             SOLUTION_STAT_AFTER_POSTGRES,
-            vec![tenant_id.into(), after.into(), (limit as i64).into()],
+            vec![
+                storage.for_adapter().into(),
+                after.into(),
+                (limit as i64).into(),
+            ],
         )),
         (other, _) => Err(ForumError::Validation(format!(
             "Forum solution reconciliation does not support database backend {other:?}"

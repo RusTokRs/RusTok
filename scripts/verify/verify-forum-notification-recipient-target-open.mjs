@@ -137,7 +137,7 @@ for (const marker of [
   "facts_port: Option<SharedForumAudienceFactsPort>",
   "async fn load_topic_for_viewer(",
   "ForumTopicAudienceVisibilityService::new(self.db.clone(), self.facts_port.clone())",
-  ".is_topic_visible(tenant_id, topic_id, None, viewer)",
+  ".is_topic_visible(storage.for_adapter(), topic_id, None, viewer)",
   "async fn load_target_for_viewer(",
   "reply.status == ReplyStatus::Pending",
   "reply.status != ReplyStatus::Approved",
@@ -146,10 +146,10 @@ for (const marker of [
   "ForumNotificationRecipientContextResolver::new(Some(port))",
   "recipient.into_topic_viewer()",
   "recipient_operation_context(",
-  "target_open_context(&request)",
+  "target_open_context(storage, &request)",
   "Err(ForumError::CapabilityFailure {",
   "retryable: false, ..",
-  "self.load_public_target(request.tenant_id, source_kind, request.target.id)",
+  "self.load_public_target(storage, source_kind, request.target.id)",
   "ForumError::CapabilityUnavailable { .. }",
   "NotificationProviderError::CapabilityUnavailable { retryable: true }",
   "async fn load_mention_target_for_recipient(",
@@ -189,16 +189,16 @@ const descriptionBlock = between(
 for (const [block, marker, label] of [
   // A description states what the event is about; the audience and open steps re-check visibility,
   // so the description path reads through the description-scoped loader.
-  [describeBlock, "load_topic_for_description(event.tenant_id, event.aggregate_id)", "topic-created description"],
-  [audienceBlock, "load_public_topic(event.tenant_id, event.aggregate_id)", "topic-created public source recheck"],
+  [describeBlock, "load_topic_for_description(storage, event.aggregate_id)", "topic-created description"],
+  [audienceBlock, "load_public_topic(storage, event.aggregate_id)", "topic-created public source recheck"],
   [
     descriptionBlock,
-    "return self.load_public_topic(tenant_id, topic_id).await;",
+    "return self.load_public_topic(storage, topic_id).await;",
     "description loader must defer to the public path without a recipient context",
   ],
   [audienceBlock, "topic_subscription_recipient_visible(", "exact topic subscription audience"],
-  [describeBlock, "load_mention_target_for_recipient(&event, &payload, MENTION_DESCRIBE_ACTOR)", "exact mention description"],
-  [audienceBlock, "load_mention_target_for_recipient(&event, &payload, MENTION_AUDIENCE_ACTOR)", "exact mention audience"],
+  [describeBlock, "load_mention_target_for_recipient(storage, &payload, MENTION_DESCRIBE_ACTOR)", "exact mention description"],
+  [audienceBlock, "load_mention_target_for_recipient(storage, &payload, MENTION_AUDIENCE_ACTOR)", "exact mention audience"],
   [targetOpenBlock, "resolve_recipient_viewer(", "exact target-open authorization"],
 ]) {
   requireProse(failures, block, marker, label);

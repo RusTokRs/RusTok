@@ -44,7 +44,7 @@ requirePattern(
 );
 requirePattern(
   blogEdit,
-  /self\.event_bus\s*\.publish_in_tx\(\s*txn,\s*tenant_id,\s*security\.user_id,\s*event,?\s*\)\s*\.await\s*\.map_err\(BlogError::from\)\?/,
+  /self\.event_bus\s*\.publish_bound_in_tx\(\s*txn,\s*storage,\s*security\.user_id,\s*event,?\s*\)\s*\.await\s*\.map_err\(BlogError::from\)\?/,
   "CC-08.01: rustok-blog edit must publish its content event on the caller-owned transaction and propagate failure",
 );
 
@@ -54,13 +54,18 @@ const commentsServices = fs.readFileSync(
   "utf8",
 );
 requirePattern(
-  commentsServices,
-  /let txn = self\.db\.begin\(\)\.await\?;[\s\S]*?publish_comment_created_in_tx[\s\S]*?txn\.commit\(\)\.await\?/,
-  "CC-08.01: rustok-comments must couple comment creation, counter updates, and outbox event in single transaction",
+  rustMethod(commentsServices, "create_comment"),
+  /let txn = self\.db\.begin\(\)\.await\?;[\s\S]*?\.create_comment_record_in_tx\(&txn,[\s\S]*?txn\.commit\(\)\.await\?/,
+  "CC-08.01: rustok-comments create wrapper must pass its transaction to the owner command",
 );
 requirePattern(
-  commentsServices,
-  /event_bus\s*\.publish_in_tx\(\s*txn,\s*event\.tenant_id/,
+  rustMethod(commentsServices, "create_comment_in_tx"),
+  /\.insert_on::<comment::Entity>\(\s*txn,[\s\S]*?comment_thread::refresh_counters_on_locked_thread\(txn,\s*storage,[\s\S]*?\.publish_comment_created_in_tx\(\s*txn,/,
+  "CC-08.01: rustok-comments create command must use the same transaction for the comment, counters, and event",
+);
+requirePattern(
+  rustMethod(commentsServices, "publish_comment_created_in_tx"),
+  /event_bus\s*\.publish_bound_in_tx\(\s*txn,\s*event\.storage/,
   "CC-08.01: rustok-comments event bus must publish inside transaction",
 );
 
@@ -106,19 +111,19 @@ requirePattern(
 for (const method of ["set_comment_status_in_tx", "delete_comment_record_in_tx"]) {
   requirePattern(
     rustMethod(commentsServices, method),
-    /self\.lock_live_comment_in_tx\(\s*txn,\s*tenant_id,\s*candidate\s*\)\.await\?[\s\S]*?active\.update\(txn\)\.await\?/,
+    /\.lock_live_comment_in_tx\(\s*txn,\s*storage,\s*candidate\s*\)\s*\.await\?[\s\S]*?write_locked_comment\(txn,\s*storage,\s*&existing,\s*active\)\.await\?/,
     `CC-08.02: rustok-comments ${method} must use the shared thread/comment fence before writing`,
   );
 }
 const liveCommentFence = rustMethod(commentsServices, "lock_live_comment_in_tx");
 requirePattern(
   liveCommentFence,
-  /comment_thread::Entity::update_many\(\)\s*\.col_expr\(\s*comment_thread::Column::UpdatedAt,\s*sea_orm::sea_query::Expr::col\(comment_thread::Column::UpdatedAt\),\s*\)\s*\.filter\(comment_thread::Column::TenantId\.eq\(tenant_id\)\)\s*\.filter\(comment_thread::Column::Id\.eq\(candidate\.thread_id\)\)\s*\.exec\(txn\)\s*\.await\?;\s*if fence\.rows_affected != 1/,
+  /comment_thread::Entity::update_many\(\)\s*\.col_expr\(\s*comment_thread::Column::UpdatedAt,\s*sea_orm::sea_query::Expr::col\(comment_thread::Column::UpdatedAt\),\s*\)\s*\.filter\(storage\.predicate::<comment_thread::Entity>\(\)\)\s*\.filter\(comment_thread::Column::Id\.eq\(candidate\.thread_id\)\)\s*\.exec\(txn\)\s*\.await\?;\s*if fence\.rows_affected != 1/,
   "CC-08.02: rustok-comments must obtain a tenant-scoped SQLite thread writer fence and verify its row count",
 );
 requirePattern(
   liveCommentFence,
-  /comment_thread::Entity::find_by_id\(candidate\.thread_id\)\s*\.filter\(comment_thread::Column::TenantId\.eq\(tenant_id\)\)\s*\.lock_exclusive\(\)\s*\.one\(txn\)[\s\S]*?comment::Entity::find_by_id\(comment_id\)\s*\.filter\(comment::Column::TenantId\.eq\(tenant_id\)\)\s*\.filter\(comment::Column::ThreadId\.eq\(thread\.id\)\)\s*\.filter\(comment::Column::DeletedAt\.is_null\(\)\)\s*\.lock_exclusive\(\)\s*\.one\(txn\)/,
+  /comment_thread::Entity::find_by_id\(candidate\.thread_id\)\s*\.filter\(storage\.predicate::<comment_thread::Entity>\(\)\)\s*\.lock_exclusive\(\)\s*\.one\(txn\)[\s\S]*?comment::Entity::find_by_id\(comment_id\)\s*\.filter\(storage\.predicate::<comment::Entity>\(\)\)\s*\.filter\(comment::Column::ThreadId\.eq\(thread\.id\)\)\s*\.filter\(comment::Column::DeletedAt\.is_null\(\)\)\s*\.lock_exclusive\(\)\s*\.one\(txn\)/,
   "CC-08.02: rustok-comments must lock the tenant thread before the live comment on the same transaction",
 );
 
@@ -140,8 +145,18 @@ const flexGuard = fs.readFileSync(
 );
 requirePattern(
   flexGuard,
-  /lock_attached_translation_schema_in_tx[\s\S]*?FOR UPDATE/,
+  /lock_attached_translation_schema_in_tx[\s\S]*?lock_field_definition_generation_in_tx\(txn\)\.await\?[\s\S]*?rustok_core::field_schema::generation::lock_exclusive_in_tx\(txn\)/,
   "CC-08.02: flex attached translation guard must acquire FOR UPDATE lock on cache generation row",
+);
+
+const fieldSchemaGeneration = fs.readFileSync(
+  "crates/libs/rustok-core/src/field_schema/generation.rs",
+  "utf8",
+);
+requirePattern(
+  fieldSchemaGeneration,
+  /Lock::Exclusive[\s\S]*?FOR UPDATE/,
+  "CC-08.02: the shared generation adapter must take the PostgreSQL exclusive lock",
 );
 
 // 5. rustok-forum: reply exclusive locking
@@ -167,9 +182,9 @@ requirePattern(
 );
 // 2. rustok-comments: atomic delete comment and counter decrement in tx
 requirePattern(
-  commentsServices,
-  /active\.deleted_at\s*=\s*Set\(Some\(Utc::now\(\)\.into\(\)\)\);[\s\S]*?self\.update_thread_counters_in_tx\(txn,\s*&thread,\s*-1,\s*None\)/,
-  "CC-08.03: rustok-comments soft delete must atomically mark deleted_at and decrement thread counter in transaction",
+  rustMethod(commentsServices, "delete_comment_record_in_tx"),
+  /active\.deleted_at\s*=\s*Set\(Some\(Utc::now\(\)\.into\(\)\)\);[\s\S]*?comment_thread::refresh_counters_on_locked_thread\(txn,\s*storage,\s*thread\.id\)/,
+  "CC-08.03: rustok-comments soft delete must atomically mark deleted_at and refresh the thread counter in transaction",
 );
 
 // ---------------------------------------------------------------------------
@@ -213,7 +228,7 @@ requirePattern(
 // must happen before the update, not on an unlocked preflight snapshot.
 requirePattern(
   blogEdit,
-  /Self::lock_post_in_tx\(txn, tenant_id, post_id\)\.await\?[\s\S]*?let now = chrono::Utc::now\(\);[\s\S]*?validate_schedule_for_update\(&scheduled_at, storage_to_status\(&post\.status\)\?, now\)\?[\s\S]*?update\.exec\(txn\)\.await/,
+  /Self::lock_post_in_tx\(txn, storage, post_id\)\.await\?[\s\S]*?let now = chrono::Utc::now\(\);[\s\S]*?validate_schedule_for_update\(&scheduled_at, storage_to_status\(&post\.status\)\?, now\)\?[\s\S]*?update\.exec\(txn\)\.await/,
   "CC-08.04: rustok-blog must validate schedule against locked post state before writing",
 );
 

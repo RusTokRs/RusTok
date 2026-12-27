@@ -11,7 +11,7 @@ const root = process.env.RUSTOK_VERIFY_REPO_ROOT
 const failures = [];
 const paths = {
   contract: "crates/modules/rustok-forum/contracts/forum-search-owner-revision-checkpoint.json",
-  note: "crates/modules/rustok-forum/docs/forum-23b2g2b2-search-owner-revision-checkpoint.md",
+  note: "crates/modules/rustok-forum/docs/README.md",
   sourceContract: "crates/modules/rustok-forum/contracts/forum-search-owner-revision-source.json",
   ledgerContract: "crates/modules/rustok-forum/contracts/forum-search-owner-revision-ledger.json",
   hardeningContract: "crates/modules/rustok-forum/contracts/forum-search-owner-revision-counter-hardening.json",
@@ -78,6 +78,7 @@ const migration = read(paths.migration);
 const migrationRegistry = read(paths.migrationRegistry);
 const predecessorMigration = read(paths.predecessorMigration);
 const lookupMigration = read(paths.lookupMigration);
+const ownerContracts = read("crates/modules/rustok-search/src/forum_owner_contracts.rs");
 const checkpointOwner = read(paths.checkpointOwner);
 const reconciler = read(paths.reconciler);
 const inbox = read(paths.inbox);
@@ -128,18 +129,18 @@ rejectAll(lookupMigration, [
 ], `${paths.lookupMigration} immutable predecessor`);
 
 requireAll(forumDto, [
-  "pub struct ForumProjectionOwnerTenantHeadResponse",
-  "pub tenant_id: Uuid",
+  "pub struct ForumProjectionOwnerHeadResponse",
+  "pub storage: rustok_api::StorageScope,",
   "pub latest_owner_revision: i64",
 ], paths.forumDto);
 requireAll(forumOwner, [
-  "MAX_FORUM_PROJECTION_OWNER_TENANT_PAGE: usize = 256",
-  "pub async fn list_projection_owner_revision_tenants",
+  "MAX_FORUM_PROJECTION_OWNER_HEAD_PAGE: usize = 256",
+  "pub async fn list_projection_owner_revision_heads",
   "FROM forum_projection_revision_ledger",
   "MAX(revision) AS latest_owner_revision",
-  "GROUP BY tenant_id",
-  "ORDER BY tenant_id ASC",
-  "projection owner tenant cursor must not be nil",
+  "GROUP BY {PARTITION}",
+  "ORDER BY {PARTITION} ASC",
+  "after: Option<StorageScope>",
 ], paths.forumOwner);
 rejectAll(forumOwner, [
   "search_projection_owner_checkpoints",
@@ -147,9 +148,11 @@ rejectAll(forumOwner, [
   "search_projection_inbox",
 ], paths.forumOwner);
 
-requireAll(reconciler, [
+requireAll(ownerContracts, [
   "async fn list_owner_revision_tenants",
   "ForumProjectionOwnerTenantPageRequest",
+], "Search owner revision port");
+requireAll(reconciler, [
   "pub fn with_owner_revision_source",
   "owner_checkpoint: Option<ForumOwnerCheckpointReconciler>",
   "self.inbox.claim_next(tenant_id).await?",
@@ -164,8 +167,9 @@ requireAll(searchLib, [
 ], paths.searchLib);
 requireAll(hostAdapter, [
   "async fn list_owner_revision_tenants",
-  "list_projection_owner_revision_tenants",
+  "list_projection_owner_revision_heads",
   "ForumProjectionOwnerTenantHead",
+  "tenant_id: head.storage.for_adapter()",
   "latest_owner_revision: head.latest_owner_revision",
 ], paths.hostAdapter);
 requireAll(worker, [
@@ -182,10 +186,12 @@ rejectAll(worker, [
   "forum_projection_revision_ledger",
 ], paths.worker);
 
-requireAll(checkpointOwner, [
+requireAll(ownerContracts, [
   "MAX_FORUM_OWNER_TENANT_PAGE_LIMIT: usize = 256",
   "pub async fn resolve_forum_projection_owner_tenant_heads",
   "owner tenant heads must be strictly ordered",
+], "Search owner revision port");
+requireAll(checkpointOwner, [
   "recover_abandoned_processing(tenant_limit, revision_limit)",
   "SELECT DISTINCT tenant_id",
   "WITH abandoned AS (",
@@ -196,10 +202,11 @@ requireAll(checkpointOwner, [
   "pg_try_advisory_xact_lock",
   "search:{FORUM_SOURCE_MODULE}:{tenant_id}:{FULL_SCOPE_KEY}",
   "status IN ('pending', 'processing', 'retryable_error')",
-  "WHERE event_id = $1",
+  "WHERE tenant_id = $1",
+  "AND event_id IN ({placeholders})",
   '"completed" | "skipped"',
-  '"dead_letter" => Ok(DeliveryCoverage::Missing)',
-  "self.projection_driver.rebuild_tenant(head.tenant_id).await?",
+  '"dead_letter" => DeliveryCoverage::Missing',
+  ".rebuild_tenant(head.tenant_id)",
   "advance_checkpoint(",
   "VALUES ($1, 'forum', $2, $3, $4, CURRENT_TIMESTAMP)",
   "search_projection_owner_checkpoints.owner_revision = $5",
@@ -214,7 +221,7 @@ rejectAll(checkpointOwner, [
 ], paths.checkpointOwner);
 
 const rebuildPosition = checkpointOwner.indexOf(
-  "self.projection_driver.rebuild_tenant(head.tenant_id).await?"
+  ".rebuild_tenant(head.tenant_id)"
 );
 const checkpointPosition = checkpointOwner.indexOf("advance_checkpoint(", rebuildPosition);
 if (rebuildPosition < 0 || checkpointPosition < 0 || checkpointPosition < rebuildPosition) {
@@ -252,13 +259,12 @@ rejectAll(eventContracts, [
 ], `${paths.eventContracts} sealed event boundary`);
 
 requireAll(note, [
-  "# FORUM-23B2G2B2 Search owner-revision checkpoint",
-  "first Forum invalidation was committed by the owner but never reached Search",
-  "bounded by both the tenant and event page limits",
+  "### FORUM-23B2G2B2 Search owner-revision checkpoint",
+  "first delivery was lost",
+  "256 bindings and 100 revisions",
   "pending`, `processing` or `retryable_error",
-  "The projection transaction commits before Search attempts to advance the checkpoint",
-  "versioned owner-revision wire contract",
-  "did not run these commands",
+  "commits before checkpoint advancement",
+  "../contracts/forum-search-owner-revision-checkpoint.json",
 ], paths.note);
 requireAll(forumPlan, [
   "| `FORUM-23` | `in_progress` |",
@@ -275,6 +281,10 @@ if (contract) {
   }
   if (contract.status !== "source_complete_runtime_evidence_pending") {
     failures.push(`${paths.contract}: unexpected status`);
+  }
+  if (contract.owner_discovery?.owner_api !== "ForumEventService::list_projection_owner_revision_heads"
+      || contract.owner_discovery?.owner_cursor !== "exclusive Option<StorageScope>") {
+    failures.push(`${paths.contract}: Forum head discovery must use the bound cursor`);
   }
   if (contract.owner_discovery?.first_lost_delivery_tenant_discoverable !== true) {
     failures.push(`${paths.contract}: first lost delivery must be discoverable`);

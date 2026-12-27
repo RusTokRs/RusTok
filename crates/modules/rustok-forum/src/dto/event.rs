@@ -16,7 +16,6 @@ pub struct ForumDomainEventQuery {
 pub struct ForumDomainEventResponse {
     pub sequence_no: i64,
     pub event_id: Uuid,
-    pub tenant_id: Uuid,
     pub aggregate_type: String,
     pub aggregate_id: Uuid,
     pub event_type: String,
@@ -40,7 +39,7 @@ pub struct ForumProjectionOwnerRevisionResponse {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ForumProjectionOwnerTenantHeadResponse {
-    pub tenant_id: Uuid,
+pub struct ForumProjectionOwnerHeadResponse {
+    pub storage: rustok_api::StorageScope,
     pub latest_owner_revision: i64,
 }

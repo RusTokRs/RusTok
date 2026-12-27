@@ -175,6 +175,7 @@ impl ForumTopicMergeService {
         input: MergeForumTopicInput,
     ) -> ForumResult<ForumTopicMergeResult> {
         enforce_scope(&security, Resource::ForumTopics, Action::Manage)?;
+        let storage = super::storage_scope(tenant_id)?;
         let actor_id = security.user_id.ok_or_else(|| {
             ForumError::Validation("Forum topic merge requires a human actor".to_string())
         })?;
@@ -196,12 +197,8 @@ impl ForumTopicMergeService {
                 return Err(ForumError::TopicMergeOperationConflict(input.operation_id));
             }
             validate_existing_semantic_event_in_tx(&txn, &existing).await?;
-            let stored_resolution = load_solution_resolution_audit_in_tx(
-                &txn,
-                existing.tenant_id,
-                existing.operation_id,
-            )
-            .await?;
+            let stored_resolution =
+                load_solution_resolution_audit_in_tx(&txn, storage, existing.operation_id).await?;
             if stored_resolution
                 .as_ref()
                 .map(|audit| audit.selected_solution_reply_id)
@@ -257,11 +254,11 @@ impl ForumTopicMergeService {
         )
         .await?;
 
-        lock_topic_solution_scopes_in_tx(&txn, tenant_id, &[source.id, target.id]).await?;
-        let source_solution =
-            load_valid_solution_in_tx(&txn, tenant_id, source.id, "source").await?;
-        let target_solution =
-            load_valid_solution_in_tx(&txn, tenant_id, target.id, "target").await?;
+        let solution_topics = vec![source.id, target.id];
+        super::topic_solution_lock::lock_solution_keys_in_tx(&txn, storage, solution_topics)
+            .await?;
+        let source_solution = load_valid_solution_in_tx(&txn, storage, source.id, "source").await?;
+        let target_solution = load_valid_solution_in_tx(&txn, storage, target.id, "target").await?;
         let solution_plan = plan_solution_merge(
             input.operation_id,
             selected_solution_reply_id,
@@ -330,10 +327,10 @@ impl ForumTopicMergeService {
         }
 
         if solution_plan.delete_source_solution {
-            delete_solution_in_tx(&txn, tenant_id, source.id, "source").await?;
+            delete_solution_in_tx(&txn, storage, source.id, "source").await?;
         }
         if solution_plan.delete_target_solution {
-            delete_solution_in_tx(&txn, tenant_id, target.id, "target").await?;
+            delete_solution_in_tx(&txn, storage, target.id, "target").await?;
         }
 
         move_replies_in_tx(
@@ -346,9 +343,9 @@ impl ForumTopicMergeService {
         )
         .await?;
         if let Some(solution) = solution_plan.source_solution_transfer.as_ref() {
-            insert_transferred_solution_in_tx(&txn, tenant_id, target.id, solution).await?;
+            insert_transferred_solution_in_tx(&txn, storage, target.id, solution).await?;
             let transferred =
-                load_valid_solution_in_tx(&txn, tenant_id, target.id, "transferred target")
+                load_valid_solution_in_tx(&txn, storage, target.id, "transferred target")
                     .await?
                     .ok_or_else(|| {
                         ForumError::Validation(
@@ -460,19 +457,21 @@ impl ForumTopicMergeService {
             position_offset,
             &reason,
         );
-        forum_domain_event::ActiveModel {
-            sequence_no: NotSet,
-            event_id: Set(input.operation_id),
-            tenant_id: Set(tenant_id),
-            aggregate_type: Set(FORUM_TOPIC_MERGED_AGGREGATE_TYPE.to_string()),
-            aggregate_id: Set(target_topic_id),
-            event_type: Set(FORUM_TOPIC_MERGED_EVENT_TYPE.to_string()),
-            schema_version: Set(FORUM_TOPIC_MERGED_SCHEMA_VERSION),
-            actor_id: Set(Some(actor_id)),
-            payload: Set(payload),
-            created_at: Set(now.into()),
-        }
-        .insert(&txn)
+        crate::services::event::append_event(
+            &txn,
+            crate::services::storage_scope(tenant_id)?,
+            forum_domain_event::ActiveModel {
+                sequence_no: NotSet,
+                event_id: Set(input.operation_id),
+                aggregate_type: Set(FORUM_TOPIC_MERGED_AGGREGATE_TYPE.to_string()),
+                aggregate_id: Set(target_topic_id),
+                event_type: Set(FORUM_TOPIC_MERGED_EVENT_TYPE.to_string()),
+                schema_version: Set(FORUM_TOPIC_MERGED_SCHEMA_VERSION),
+                actor_id: Set(Some(actor_id)),
+                payload: Set(payload),
+                created_at: Set(now.into()),
+            },
+        )
         .await?;
 
         let operation = forum_topic_merge_operation::ActiveModel {
@@ -494,18 +493,20 @@ impl ForumTopicMergeService {
         .await?;
 
         if let Some(audit) = solution_plan.audit.as_ref() {
-            forum_topic_merge_solution_resolution::ActiveModel {
-                tenant_id: Set(tenant_id),
-                operation_id: Set(input.operation_id),
-                source_solution_reply_id: Set(audit.source_solution_reply_id),
-                target_solution_reply_id: Set(audit.target_solution_reply_id),
-                selected_solution_reply_id: Set(audit.selected_solution_reply_id),
-                rejected_solution_reply_id: Set(audit.rejected_solution_reply_id),
-                rejected_solution_author_id: Set(audit.rejected_solution_author_id),
-                resolved_at: Set(now.into()),
-            }
-            .insert(&txn)
-            .await?;
+            storage
+                .insert_on::<forum_topic_merge_solution_resolution::Entity>(
+                    &txn,
+                    [forum_topic_merge_solution_resolution::Model {
+                        operation_id: input.operation_id,
+                        source_solution_reply_id: audit.source_solution_reply_id,
+                        target_solution_reply_id: audit.target_solution_reply_id,
+                        selected_solution_reply_id: audit.selected_solution_reply_id,
+                        rejected_solution_reply_id: audit.rejected_solution_reply_id,
+                        rejected_solution_author_id: audit.rejected_solution_author_id,
+                        resolved_at: now.into(),
+                    }],
+                )
+                .await?;
         }
 
         // Reconcile per-user and per-topic relations that would otherwise stay
@@ -529,7 +530,7 @@ impl ForumTopicMergeService {
         publish_forum_topic_projection_in_tx(
             &self.event_bus,
             &txn,
-            tenant_id,
+            crate::services::storage_scope(tenant_id)?,
             Some(actor_id),
             input.source_topic_id,
         )
@@ -537,7 +538,7 @@ impl ForumTopicMergeService {
         publish_forum_topic_projection_in_tx(
             &self.event_bus,
             &txn,
-            tenant_id,
+            crate::services::storage_scope(tenant_id)?,
             Some(actor_id),
             target_topic_id,
         )
@@ -545,7 +546,7 @@ impl ForumTopicMergeService {
         publish_forum_category_projection_in_tx(
             &self.event_bus,
             &txn,
-            tenant_id,
+            crate::services::storage_scope(tenant_id)?,
             Some(actor_id),
             source_category_id,
         )
@@ -554,7 +555,7 @@ impl ForumTopicMergeService {
             publish_forum_category_projection_in_tx(
                 &self.event_bus,
                 &txn,
-                tenant_id,
+                crate::services::storage_scope(tenant_id)?,
                 Some(actor_id),
                 target_category_id,
             )
@@ -750,49 +751,6 @@ async fn lock_topics_in_tx(
     Ok(())
 }
 
-async fn lock_topic_solution_scopes_in_tx(
-    txn: &DatabaseTransaction,
-    tenant_id: Uuid,
-    topic_ids: &[Uuid],
-) -> ForumResult<()> {
-    let mut ids = topic_ids.to_vec();
-    ids.sort();
-    ids.dedup();
-    match txn.get_database_backend() {
-        DatabaseBackend::Postgres => {
-            for topic_id in ids {
-                txn.execute_raw(Statement::from_sql_and_values(
-                    DatabaseBackend::Postgres,
-                    "SELECT pg_advisory_xact_lock(hashtextextended($1, 31))",
-                    vec![format!("{tenant_id}:{topic_id}").into()],
-                ))
-                .await?;
-            }
-        }
-        DatabaseBackend::Sqlite => {
-            for topic_id in ids {
-                txn.execute_raw(Statement::from_sql_and_values(
-                    DatabaseBackend::Sqlite,
-                    r#"
-                    INSERT INTO forum_topic_solution_locks (tenant_id, topic_id, touched_at)
-                    VALUES (?, ?, CURRENT_TIMESTAMP)
-                    ON CONFLICT(tenant_id, topic_id)
-                    DO UPDATE SET touched_at = CURRENT_TIMESTAMP
-                    "#,
-                    vec![tenant_id.into(), topic_id.into()],
-                ))
-                .await?;
-            }
-        }
-        backend => {
-            return Err(ForumError::Validation(format!(
-                "Forum topic merge solution policy does not support database backend {backend:?}"
-            )));
-        }
-    }
-    Ok(())
-}
-
 async fn find_topic_in_tx(
     txn: &DatabaseTransaction,
     tenant_id: Uuid,
@@ -908,20 +866,21 @@ async fn transfer_cross_category_reply_counters_in_tx(
 
 async fn load_valid_solution_in_tx(
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: rustok_api::StorageScope,
     topic_id: Uuid,
     label: &str,
 ) -> ForumResult<Option<ForumTopicMergeSolutionCandidate>> {
-    let solution = forum_solution::Entity::find()
-        .filter(forum_solution::Column::TenantId.eq(tenant_id))
+    let solution = storage
+        .rows::<forum_solution::Entity>()
         .filter(forum_solution::Column::TopicId.eq(topic_id))
         .one(txn)
         .await?;
     let Some(solution) = solution else {
         return Ok(None);
     };
-    let reply = forum_reply::Entity::find_by_id(solution.reply_id)
-        .filter(forum_reply::Column::TenantId.eq(tenant_id))
+    let reply = storage
+        .rows::<forum_reply::Entity>()
+        .filter(forum_reply::Column::Id.eq(solution.reply_id))
         .filter(forum_reply::Column::TopicId.eq(topic_id))
         .filter(forum_reply::Column::Status.eq(ReplyStatus::Approved))
         .one(txn)
@@ -941,12 +900,12 @@ async fn load_valid_solution_in_tx(
 
 async fn delete_solution_in_tx(
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: rustok_api::StorageScope,
     topic_id: Uuid,
     label: &str,
 ) -> ForumResult<()> {
     let result = forum_solution::Entity::delete_many()
-        .filter(forum_solution::Column::TenantId.eq(tenant_id))
+        .filter(storage.predicate::<forum_solution::Entity>())
         .filter(forum_solution::Column::TopicId.eq(topic_id))
         .exec(txn)
         .await?;
@@ -960,19 +919,21 @@ async fn delete_solution_in_tx(
 
 async fn insert_transferred_solution_in_tx(
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: rustok_api::StorageScope,
     target_topic_id: Uuid,
     solution: &ForumTopicMergeSolutionCandidate,
 ) -> ForumResult<()> {
-    forum_solution::ActiveModel {
-        topic_id: Set(target_topic_id),
-        tenant_id: Set(tenant_id),
-        reply_id: Set(solution.reply_id),
-        marked_by_user_id: Set(solution.marked_by_user_id),
-        marked_at: Set(solution.marked_at),
-    }
-    .insert(txn)
-    .await?;
+    storage
+        .insert_on::<forum_solution::Entity>(
+            txn,
+            [forum_solution::Model {
+                topic_id: target_topic_id,
+                reply_id: solution.reply_id,
+                marked_by_user_id: solution.marked_by_user_id,
+                marked_at: solution.marked_at,
+            }],
+        )
+        .await?;
     Ok(())
 }
 
@@ -1092,8 +1053,8 @@ async fn validate_existing_semantic_event_in_tx(
     txn: &DatabaseTransaction,
     operation: &forum_topic_merge_operation::Model,
 ) -> ForumResult<()> {
-    let event = forum_domain_event::Entity::find()
-        .filter(forum_domain_event::Column::TenantId.eq(operation.tenant_id))
+    let event = crate::services::storage_scope(operation.tenant_id)?
+        .rows::<forum_domain_event::Entity>()
         .filter(forum_domain_event::Column::EventId.eq(operation.event_id))
         .one(txn)
         .await?
@@ -1129,10 +1090,12 @@ async fn validate_existing_semantic_event_in_tx(
 
 async fn load_solution_resolution_audit_in_tx(
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: rustok_api::StorageScope,
     operation_id: Uuid,
 ) -> ForumResult<Option<ForumTopicMergeSolutionResolutionAudit>> {
-    let row = forum_topic_merge_solution_resolution::Entity::find_by_id((tenant_id, operation_id))
+    let row = storage
+        .rows::<forum_topic_merge_solution_resolution::Entity>()
+        .filter(forum_topic_merge_solution_resolution::Column::OperationId.eq(operation_id))
         .one(txn)
         .await?;
     row.map(|row| {

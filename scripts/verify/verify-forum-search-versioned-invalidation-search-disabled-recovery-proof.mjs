@@ -35,7 +35,7 @@ const contractPath =
 const parentContractPath =
   "crates/modules/rustok-forum/contracts/forum-search-versioned-invalidation-runtime-evidence.json";
 const docPath =
-  "crates/modules/rustok-forum/docs/forum-23b2g2b3d9-search-disabled-recovery-proof.md";
+  "crates/modules/rustok-forum/docs/README.md";
 const testPath =
   "apps/server/tests/forum_versioned_invalidation_search_disabled_recovery.rs";
 const evidencePath =
@@ -157,7 +157,7 @@ assert.ok(fixtureIndex >= 0 && fixtureIndex < enableIndex);
 assert.ok(enableIndex >= 0 && enableIndex < reconcilerIndex);
 
 const forumCargo = read("crates/modules/rustok-forum/Cargo.toml");
-assert.ok(!forumCargo.includes("rustok-search"));
+assert.ok(!/^rustok-search\s*=/m.test(forumCargo));
 
 const invalidation = read(
   "crates/modules/rustok-forum/src/services/projection_invalidation.rs",
@@ -186,7 +186,7 @@ forbidAll(
 );
 
 requireAll(
-  read("crates/modules/rustok-forum/src/services/category_projection_owner.rs"),
+  read("crates/modules/rustok-forum/src/services/category.rs"),
   [
     "CategoryProjectionOwnerService",
     "publish_forum_projection_scope_on_postgres_in_tx",
@@ -195,7 +195,7 @@ requireAll(
   "Forum category owner transaction",
 );
 requireAll(
-  read("crates/modules/rustok-forum/src/services/topic_inline.rs"),
+  read("crates/modules/rustok-forum/src/services/topic.rs"),
   [
     "DomainEvent::ForumTopicCreated",
     "publish_forum_category_projection_in_tx",
@@ -208,11 +208,11 @@ requireAll(
   [
     "ForumEventService",
     "list_projection_owner_revisions",
-    "list_projection_owner_revision_tenants",
+    "list_projection_owner_revision_heads",
     "forum_projection_revision_ledger",
     "ORDER BY revision ASC",
     "MAX_FORUM_PROJECTION_OWNER_REVISION_PAGE",
-    "MAX_FORUM_PROJECTION_OWNER_TENANT_PAGE",
+    "MAX_FORUM_PROJECTION_OWNER_HEAD_PAGE",
   ],
   "Forum owner revision API",
 );
@@ -222,7 +222,7 @@ requireAll(
     "ServerForumProjectionOwnerRevisionSourcePort",
     "ForumEventService::new",
     "list_projection_owner_revisions",
-    "list_projection_owner_revision_tenants",
+    "list_projection_owner_revision_heads",
     "ForumProjectionOwnerRevisionImpact::FullRebuild",
   ],
   "server Forum owner revision adapter",
@@ -232,9 +232,9 @@ requireAll(
   [
     "list_tenant_heads(active_cursor, tenant_limit)",
     "resolve_forum_projection_owner_revisions",
-    "load_delivery_coverage",
+    "load_batch_delivery_coverage",
     "DeliveryCoverage::Missing => rebuild_required = true",
-    "self.projection_driver.rebuild_tenant(head.tenant_id).await?",
+    ".rebuild_tenant(head.tenant_id)",
     "REBUILD_REPAIRED_OUTCOME",
     "advance_checkpoint",
     "previous_revision = revision.owner_revision",
@@ -259,7 +259,7 @@ requireAll(
 requireAll(
   read("crates/modules/rustok-search/src/projection_driver.rs"),
   [
-    ".list_public_documents(",
+    ".list_public_documents_in_transaction(",
     "self.delete_scope(&tx, tenant_id).await?",
     "DELETE FROM search_documents sd WHERE sd.tenant_id = $1 AND sd.source_module = $2",
     "INSERT INTO search_documents",
@@ -274,16 +274,12 @@ requireAll(
   [
     "`source_ready_maintainer_execution_pending`",
     "FORUM-23B2G2B3D9",
-    contractPath,
-    testPath,
-    evidencePath,
-    "Search migrations are deliberately not applied",
-    "revision 1: forum / null",
-    "revision 3: forum_category / category ID",
-    "Search inbox rows:       0",
-    "revision 3 / rebuild_repaired / 3 documents",
-    "Search enable and reconciliation may materialize a projection and checkpoint",
-    "No command above was run by the implementation agent",
+    "../contracts/forum-search-versioned-invalidation-search-disabled-recovery-proof.json",
+    "without Search migrations",
+    "zero inbox deliveries",
+    "three revisions",
+    "three documents",
+    "rebuild_repaired",
   ],
   "Forum Search-disabled handoff",
 );

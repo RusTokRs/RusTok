@@ -3,8 +3,7 @@ use rustok_comments::migrations;
 use rustok_comments::{CommentStatus, CommentsService, CreateCommentInput};
 use rustok_core::{SecurityContext, UserRole};
 use sea_orm::{
-    ColumnTrait, ConnectOptions, ConnectionTrait, Database, DatabaseConnection, EntityTrait,
-    QueryFilter,
+    ColumnTrait, ConnectOptions, ConnectionTrait, Database, DatabaseConnection, QueryFilter,
 };
 use sea_orm_migration::SchemaManager;
 use std::{collections::HashSet, error::Error};
@@ -94,6 +93,7 @@ async fn postgres_concurrent_first_comments_share_one_thread() -> TestResult<()>
     };
 
     let tenant_id = Uuid::new_v4();
+    let storage = rustok_api::StorageScope::try_from(tenant_id).unwrap();
     let target_id = Uuid::new_v4();
     let service_a = CommentsService::new(test_db.db_a.clone());
     let service_b = CommentsService::new(test_db.db_b.clone());
@@ -102,12 +102,12 @@ async fn postgres_concurrent_first_comments_share_one_thread() -> TestResult<()>
 
     let (first, second) = tokio::join!(
         service_a.create_comment(
-            tenant_id,
+            storage,
             security_a,
             comment_input(target_id, "first concurrent comment"),
         ),
         service_b.create_comment(
-            tenant_id,
+            storage,
             security_b,
             comment_input(target_id, "second concurrent comment"),
         ),
@@ -119,8 +119,8 @@ async fn postgres_concurrent_first_comments_share_one_thread() -> TestResult<()>
     let positions: HashSet<i64> = [first.position, second.position].into_iter().collect();
     assert_eq!(positions, HashSet::from([1, 2]));
 
-    let threads = comment_thread::Entity::find()
-        .filter(comment_thread::Column::TenantId.eq(tenant_id))
+    let threads = storage
+        .rows::<comment_thread::Entity>()
         .filter(comment_thread::Column::TargetType.eq("blog_post"))
         .filter(comment_thread::Column::TargetId.eq(target_id))
         .all(&test_db.db_a)

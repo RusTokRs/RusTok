@@ -76,7 +76,7 @@
     "thread_write_invariants": "crates/modules/rustok-comments/contracts/evidence/comments-thread-write-invariants.json",
     "thread_write_invariants_runner": "scripts/verify/verify-comments-thread-write-invariants.mjs",
     "thread_write_invariants_self_test": "scripts/verify/verify-comments-thread-write-invariants.test.mjs",
-    "thread_insert_error_classifier_test": "crates/modules/rustok-comments/src/entities/thread_insert_error_tests.rs",
+    "thread_storage_unit_test": "crates/modules/rustok-comments/src/entities/thread_storage_tests.rs",
     "thread_write_invariants_test": "crates/modules/rustok-comments/tests/thread_write_invariants.rs",
     "thread_creation_concurrency_test": "crates/modules/rustok-comments/tests/thread_creation_concurrency.rs"
   },
@@ -107,7 +107,7 @@
         "test_package_script": "test:verify:comments:thread-write-invariants",
         "verifier": "scripts/verify/verify-comments-thread-write-invariants.mjs",
         "self_test": "scripts/verify/verify-comments-thread-write-invariants.test.mjs",
-        "unit_test": "crates/modules/rustok-comments/src/entities/thread_insert_error_tests.rs",
+        "unit_test": "crates/modules/rustok-comments/src/entities/thread_storage_tests.rs",
         "evidence": "crates/modules/rustok-comments/contracts/evidence/comments-thread-write-invariants.json"
       }
     }
@@ -122,28 +122,28 @@
     {
       "type": "comment.created",
       "owner": "comments",
-      "publication": "rustok_core::events::TransactionalEventBus::publish_in_tx",
+      "publication": "rustok_core::events::TransactionalEventBus::publish_bound_in_tx",
       "consumer": "blog",
       "projection_status": "implemented_static_only"
     },
     {
       "type": "comment.updated",
       "owner": "comments",
-      "publication": "rustok_core::events::TransactionalEventBus::publish_in_tx",
+      "publication": "rustok_core::events::TransactionalEventBus::publish_bound_in_tx",
       "consumer": "blog",
       "projection_status": "implemented_static_only"
     },
     {
       "type": "comment.status_changed",
       "owner": "comments",
-      "publication": "rustok_core::events::TransactionalEventBus::publish_in_tx",
+      "publication": "rustok_core::events::TransactionalEventBus::publish_bound_in_tx",
       "consumer": "blog",
       "projection_status": "implemented_static_only"
     },
     {
       "type": "comment.deleted",
       "owner": "comments",
-      "publication": "rustok_core::events::TransactionalEventBus::publish_in_tx",
+      "publication": "rustok_core::events::TransactionalEventBus::publish_bound_in_tx",
       "consumer": "blog",
       "projection_status": "implemented_static_only"
     }

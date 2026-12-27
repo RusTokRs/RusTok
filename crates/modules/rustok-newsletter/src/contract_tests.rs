@@ -1,4 +1,49 @@
+use rustok_api::{
+    HostRuntimeContext, StorageScope,
+    graphql::GraphqlRuntimeInputs,
+    module_policy::{
+        ModuleEffectivePolicyDecisionView, ModuleEffectivePolicyReader,
+        ModuleEffectivePolicyReaderError, ModuleEffectivePolicySelectionSource,
+        ModuleEffectivePolicyView, SharedModuleEffectivePolicyReader,
+    },
+};
 use rustok_core::module::{ModuleKind, RusToKModule};
+use std::sync::{Arc, Mutex};
+
+#[derive(Default)]
+struct FixtureModulePolicy {
+    blocked: Mutex<Option<uuid::Uuid>>,
+}
+
+#[async_trait::async_trait]
+impl ModuleEffectivePolicyReader for FixtureModulePolicy {
+    async fn resolve(
+        &self,
+        binding: uuid::Uuid,
+    ) -> Result<ModuleEffectivePolicyView, ModuleEffectivePolicyReaderError> {
+        let blocked = self.blocked.lock().unwrap();
+        Ok(ModuleEffectivePolicyView {
+            policy_revision: "fixture".into(),
+            decisions: vec![ModuleEffectivePolicyDecisionView {
+                module_slug: "newsletter".into(),
+                enabled: *blocked != Some(binding),
+                selection_source: ModuleEffectivePolicySelectionSource::ManifestDefault,
+                policy_revision: "fixture".into(),
+                denial_reasons: vec![],
+            }],
+        })
+    }
+}
+
+fn runtime_inputs(
+    db: &sea_orm::DatabaseConnection,
+    policy: Arc<FixtureModulePolicy>,
+) -> GraphqlRuntimeInputs {
+    GraphqlRuntimeInputs::new(
+        HostRuntimeContext::new(db.clone())
+            .with_shared_value(SharedModuleEffectivePolicyReader(policy)),
+    )
+}
 
 #[test]
 fn crate_api_defines_minimal_contract_sections() {
@@ -31,32 +76,21 @@ fn module_metadata_matches_contract() {
 }
 
 #[tokio::test]
-async fn newsletter_service_nil_uuid_guards() {
+async fn newsletter_service_rejects_invalid_input_before_storage() {
     use crate::dto::{CreateCampaignInput, SubscribeInput};
     use crate::services::{CampaignService, SubscriberService};
     use sea_orm::Database;
     use uuid::Uuid;
 
+    assert!(StorageScope::try_from(Uuid::nil()).is_err());
+    let storage = StorageScope::try_from(Uuid::new_v4()).unwrap();
     let db = Database::connect("sqlite::memory:").await.unwrap();
     let subscriber_service = SubscriberService::new(db.clone());
     let campaign_service = CampaignService::new(db);
 
     let err = subscriber_service
         .subscribe(
-            Uuid::nil(),
-            SubscribeInput {
-                email: "test@example.com".to_string(),
-                name: None,
-                locale: None,
-            },
-        )
-        .await
-        .unwrap_err();
-    assert!(err.to_string().contains("Tenant ID must not be nil"));
-
-    let err = subscriber_service
-        .subscribe(
-            Uuid::new_v4(),
+            storage,
             SubscribeInput {
                 email: "invalid-email".to_string(),
                 name: None,
@@ -68,13 +102,7 @@ async fn newsletter_service_nil_uuid_guards() {
     assert!(err.to_string().contains("Invalid email address"));
 
     let err = subscriber_service
-        .confirm(Uuid::nil(), Uuid::new_v4(), "not-a-token")
-        .await
-        .unwrap_err();
-    assert!(err.to_string().contains("Tenant ID must not be nil"));
-
-    let err = subscriber_service
-        .confirm(Uuid::new_v4(), Uuid::nil(), "not-a-token")
+        .confirm(storage, Uuid::nil(), "not-a-token")
         .await
         .unwrap_err();
     assert!(
@@ -84,22 +112,7 @@ async fn newsletter_service_nil_uuid_guards() {
 
     let err = campaign_service
         .create(
-            Uuid::nil(),
-            CreateCampaignInput {
-                title: "Title".to_string(),
-                subject: "Subject".to_string(),
-                preheader: None,
-                content_sources: vec![],
-                segment_id: None,
-            },
-        )
-        .await
-        .unwrap_err();
-    assert!(err.to_string().contains("Tenant ID must not be nil"));
-
-    let err = campaign_service
-        .create(
-            Uuid::new_v4(),
+            storage,
             CreateCampaignInput {
                 title: "   ".to_string(),
                 subject: "Subject".to_string(),
@@ -112,17 +125,33 @@ async fn newsletter_service_nil_uuid_guards() {
         .unwrap_err();
     assert!(err.to_string().contains("Title cannot be empty"));
 
-    let err = campaign_service
-        .schedule(
-            Uuid::nil(),
+    let err = subscriber_service
+        .update(
+            storage,
             Uuid::new_v4(),
-            crate::dto::ScheduleCampaignInput {
-                scheduled_at: chrono::Utc::now(),
+            crate::dto::UpdateSubscriberInput {
+                name: None,
+                locale: Some("x".repeat(17)),
             },
         )
         .await
         .unwrap_err();
-    assert!(err.to_string().contains("Tenant ID must not be nil"));
+    assert!(err.to_string().contains("Locale exceeds 16 characters"));
+
+    let err = campaign_service
+        .create(
+            storage,
+            CreateCampaignInput {
+                title: "Title".into(),
+                subject: "Subject".into(),
+                preheader: Some("é".repeat(256)),
+                content_sources: vec![],
+                segment_id: None,
+            },
+        )
+        .await
+        .unwrap_err();
+    assert!(err.to_string().contains("Preheader exceeds 255 characters"));
 }
 
 #[tokio::test]
@@ -134,7 +163,6 @@ async fn editor_campaign_mutations_enforce_the_owner_source_list_rules() {
     use sea_orm::Database;
     use sea_orm_migration::{MigrationTrait, SchemaManager};
     use serde_json::json;
-    use std::sync::Arc;
     use uuid::Uuid;
 
     let db = Database::connect("sqlite::memory:").await.unwrap();
@@ -143,8 +171,13 @@ async fn editor_campaign_mutations_enforce_the_owner_source_list_rules() {
         .await
         .unwrap();
     let tenant_id = Uuid::new_v4();
+    let storage = StorageScope::try_from(tenant_id).unwrap();
     let schema = Schema::build(NewsletterQuery, NewsletterMutation, EmptySubscription)
         .data(Arc::new(NewsletterGraphqlRuntimeData::new(db.clone())))
+        .data(runtime_inputs(
+            &db,
+            Arc::new(FixtureModulePolicy::default()),
+        ))
         .data(TenantContext {
             id: tenant_id,
             name: "Test".into(),
@@ -216,11 +249,11 @@ async fn editor_campaign_mutations_enforce_the_owner_source_list_rules() {
     }
 
     let service = CampaignService::new(db.clone());
-    let saved = service.get(tenant_id, id).await.unwrap();
+    let saved = service.get(storage, id).await.unwrap();
     assert_eq!(saved.title, "Original");
     assert_eq!(saved.content_sources, ["fixture-new", "blog"]);
 
-    use sea_orm::{ActiveModelTrait, EntityTrait, Set};
+    use sea_orm::{ActiveModelTrait, EntityTrait, Set, TransactionTrait};
     let saved_row = crate::entities::campaign::Entity::find_by_id(id)
         .one(&db)
         .await
@@ -242,7 +275,7 @@ async fn editor_campaign_mutations_enforce_the_owner_source_list_rules() {
     assert_eq!(rejected.errors.len(), 1);
     assert!(rejected.errors[0].message.contains("listed more than once"));
     assert_eq!(
-        service.get(tenant_id, id).await.unwrap().status,
+        service.get(storage, id).await.unwrap().status,
         crate::CampaignStatus::Draft
     );
 
@@ -254,7 +287,7 @@ async fn editor_campaign_mutations_enforce_the_owner_source_list_rules() {
     assert!(cleared.errors.is_empty(), "{:?}", cleared.errors);
     assert!(
         service
-            .get(tenant_id, id)
+            .get(storage, id)
             .await
             .unwrap()
             .content_sources
@@ -263,7 +296,7 @@ async fn editor_campaign_mutations_enforce_the_owner_source_list_rules() {
     let scheduled = schema.execute(schedule_once()).await;
     assert!(scheduled.errors.is_empty(), "{:?}", scheduled.errors);
     assert_eq!(
-        service.get(tenant_id, id).await.unwrap().status,
+        service.get(storage, id).await.unwrap().status,
         crate::CampaignStatus::Scheduled
     );
 }
@@ -294,7 +327,6 @@ async fn verify_subscriber_graphql_tenant_boundary(db: sea_orm::DatabaseConnecti
     use rustok_api::{AuthContext, Permission, TenantContext};
     use sea_orm_migration::{MigrationTrait, SchemaManager};
     use serde_json::json;
-    use std::sync::Arc;
     use uuid::Uuid;
 
     crate::migrations::CreateNewsletterTables
@@ -304,6 +336,8 @@ async fn verify_subscriber_graphql_tenant_boundary(db: sea_orm::DatabaseConnecti
     let service = SubscriberService::new(db.clone());
     let current = Uuid::new_v4();
     let foreign = Uuid::new_v4();
+    let local_storage = StorageScope::try_from(current).unwrap();
+    let foreign_storage = StorageScope::try_from(foreign).unwrap();
     let tenant = |id, is_active| TenantContext {
         id,
         name: "Fixture".into(),
@@ -317,7 +351,7 @@ async fn verify_subscriber_graphql_tenant_boundary(db: sea_orm::DatabaseConnecti
     let foreign_email = "unrelated@example.test";
     let (own, own_token) = service
         .start_subscription(
-            current,
+            local_storage,
             SubscribeInput {
                 email: owner_email.into(),
                 name: None,
@@ -328,7 +362,7 @@ async fn verify_subscriber_graphql_tenant_boundary(db: sea_orm::DatabaseConnecti
         .unwrap();
     let (other, foreign_token) = service
         .start_subscription(
-            foreign,
+            foreign_storage,
             SubscribeInput {
                 email: foreign_email.into(),
                 name: None,
@@ -338,8 +372,10 @@ async fn verify_subscriber_graphql_tenant_boundary(db: sea_orm::DatabaseConnecti
         .await
         .unwrap();
 
+    let policy = Arc::new(FixtureModulePolicy::default());
     let schema = Schema::build(NewsletterQuery, NewsletterMutation, EmptySubscription)
         .data(Arc::new(NewsletterGraphqlRuntimeData::new(db.clone())))
+        .data(runtime_inputs(&db, policy.clone()))
         .finish();
 
     let confirm = r#"mutation Confirm($id: UUID!, $token: String!, $tenant: UUID) {
@@ -359,18 +395,16 @@ async fn verify_subscriber_graphql_tenant_boundary(db: sea_orm::DatabaseConnecti
         let result = schema.execute(request).await;
         assert_eq!(result.errors.len(), 1, "{result:?}");
     }
-    let unsubscribe = Request::new(
-        r#"mutation Unsubscribe($id: UUID!) {
-        newsletterUnsubscribe(id: $id)
-    }"#,
-    )
-    .variables(Variables::from_json(json!({"id": other.id})))
-    .data(tenant(current, true));
-    assert_eq!(schema.execute(unsubscribe).await.errors.len(), 1);
-    assert_eq!(
-        service.get(foreign, other.id).await.unwrap().status,
-        SubscriberStatus::Pending
-    );
+    let unsubscribe = |id| {
+        Request::new(
+            r#"mutation Unsubscribe($id: UUID!) {
+                newsletterUnsubscribe(id: $id)
+            }"#,
+        )
+        .variables(Variables::from_json(json!({"id": id})))
+        .data(tenant(current, true))
+    };
+    assert_eq!(schema.execute(unsubscribe(own.id)).await.errors.len(), 1);
 
     let auth = AuthContext {
         user_id: Uuid::new_v4(),
@@ -381,6 +415,20 @@ async fn verify_subscriber_graphql_tenant_boundary(db: sea_orm::DatabaseConnecti
         scopes: vec![],
         grant_type: "session".into(),
     };
+    let mut operator = auth.clone();
+    operator.permissions.push(Permission::NEWSLETTER_UPDATE);
+    assert_eq!(
+        schema
+            .execute(unsubscribe(other.id).data(operator.clone()))
+            .await
+            .errors
+            .len(),
+        1
+    );
+    assert_eq!(
+        service.get(foreign_storage, other.id).await.unwrap().status,
+        SubscriberStatus::Pending
+    );
     let read = |id, requested| {
         Request::new(
             r#"query Read($id: UUID!, $tenant: UUID) {
@@ -407,7 +455,7 @@ async fn verify_subscriber_graphql_tenant_boundary(db: sea_orm::DatabaseConnecti
         .execute(
             Request::new("{ newsletterSubscribers { total items { email } } }")
                 .data(tenant(current, true))
-                .data(auth),
+                .data(auth.clone()),
         )
         .await;
     assert!(listing.errors.is_empty(), "{:?}", listing.errors);
@@ -433,7 +481,7 @@ async fn verify_subscriber_graphql_tenant_boundary(db: sea_orm::DatabaseConnecti
     // confirm the requested ID, and an expired token never changes state.
     let (expired, expired_token) = service
         .start_subscription(
-            current,
+            local_storage,
             SubscribeInput {
                 email: "expired@example.test".into(),
                 name: None,
@@ -484,11 +532,143 @@ async fn verify_subscriber_graphql_tenant_boundary(db: sea_orm::DatabaseConnecti
         .unwrap();
     assert!(used.confirm_token.is_none());
     assert_eq!(
-        service.get(current, own.id).await.unwrap().status,
+        service.get(local_storage, own.id).await.unwrap().status,
         SubscriberStatus::Active
     );
     assert_eq!(
-        service.get(current, expired.id).await.unwrap().status,
+        service.get(local_storage, expired.id).await.unwrap().status,
+        SubscriberStatus::Pending
+    );
+
+    let local_duplicate = service
+        .subscribe(
+            local_storage,
+            SubscribeInput {
+                email: owner_email.to_ascii_uppercase(),
+                name: None,
+                locale: None,
+            },
+        )
+        .await;
+    assert!(matches!(
+        local_duplicate,
+        Err(crate::NewsletterError::DuplicateSubscriber(_))
+    ));
+
+    let mut foreign_auth = auth.clone();
+    foreign_auth.tenant_id = foreign;
+    foreign_auth.user_id = Uuid::new_v4();
+    let foreign_listing = || {
+        Request::new("{ newsletterSubscribers { total items { email } } }")
+            .data(tenant(foreign, true))
+            .data(foreign_auth.clone())
+    };
+    let before = schema.execute(foreign_listing()).await;
+    assert!(before.errors.is_empty());
+
+    *policy.blocked.lock().unwrap() = Some(current);
+    let denied = schema.execute(read(own.id, None)).await;
+    assert_eq!(denied.errors.len(), 1);
+    assert!(
+        denied.errors[0]
+            .message
+            .contains("Module 'newsletter' is not enabled")
+    );
+    assert_eq!(
+        schema
+            .execute(unsubscribe(own.id).data(operator.clone()))
+            .await
+            .errors
+            .len(),
+        1
+    );
+    let after = schema.execute(foreign_listing()).await;
+    assert!(after.errors.is_empty(), "{:?}", after.errors);
+    assert_eq!(before.data, after.data);
+
+    *policy.blocked.lock().unwrap() = None;
+    let unsubscribed = schema.execute(unsubscribe(own.id).data(operator)).await;
+    assert!(unsubscribed.errors.is_empty(), "{:?}", unsubscribed.errors);
+    assert_eq!(
+        service.get(local_storage, own.id).await.unwrap().status,
+        SubscriberStatus::Unsubscribed
+    );
+    assert_eq!(
+        service.get(foreign_storage, other.id).await.unwrap().status,
+        SubscriberStatus::Pending
+    );
+
+    use crate::dto::SubscriberListQuery;
+    let search = service
+        .list(
+            local_storage,
+            SubscriberListQuery {
+                search: Some(format!("{}🦀", "a".repeat(254))),
+                status: None,
+                page: Some(1),
+                per_page: Some(25),
+            },
+        )
+        .await
+        .unwrap();
+    assert!(search.items.is_empty());
+    let overflow = service
+        .list(
+            local_storage,
+            SubscriberListQuery {
+                search: None,
+                status: None,
+                page: Some(u64::MAX),
+                per_page: Some(100),
+            },
+        )
+        .await;
+    assert!(matches!(
+        overflow,
+        Err(crate::NewsletterError::Validation(_))
+    ));
+
+    use crate::entities::subscription;
+    let tx = db.begin().await.unwrap();
+    let segment = Uuid::new_v4();
+    for (storage, subscriber_id) in [(local_storage, own.id), (foreign_storage, other.id)] {
+        storage
+            .insert_on::<subscription::Entity>(
+                &tx,
+                [subscription::Model {
+                    id: Uuid::now_v7(),
+                    subscriber_id,
+                    segment_id: segment,
+                    subscribed_at: chrono::Utc::now().into(),
+                    unsubscribed_at: None,
+                }],
+            )
+            .await
+            .unwrap();
+    }
+    tx.commit().await.unwrap();
+    assert!(matches!(
+        service.delete(local_storage, other.id).await,
+        Err(crate::NewsletterError::NotFound(_))
+    ));
+    service.delete(local_storage, own.id).await.unwrap();
+    assert!(
+        local_storage
+            .rows::<subscription::Entity>()
+            .one(&db)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    let surviving_link = foreign_storage
+        .rows::<subscription::Entity>()
+        .one(&db)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(surviving_link.subscriber_id, other.id);
+    assert_eq!(
+        service.get(foreign_storage, other.id).await.unwrap().status,
         SubscriberStatus::Pending
     );
 }

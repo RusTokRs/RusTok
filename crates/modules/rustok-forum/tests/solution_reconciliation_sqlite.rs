@@ -156,7 +156,13 @@ async fn solution_reconciliation_requires_manage_permissions() {
     // 1. Customer fails
     let customer = SecurityContext::new(UserRole::Customer, Some(Uuid::new_v4()));
     let err = service
-        .report_page(tenant_id, &customer, None, None, None)
+        .report_page(
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            &customer,
+            None,
+            None,
+            None,
+        )
         .await
         .expect_err("customer must not run solution reconciliation");
     assert!(
@@ -167,7 +173,13 @@ async fn solution_reconciliation_requires_manage_permissions() {
     // 2. Anonymous / without permissions fails
     let anonymous = SecurityContext::new(UserRole::Customer, None);
     let err = service
-        .report_page(tenant_id, &anonymous, None, None, None)
+        .report_page(
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            &anonymous,
+            None,
+            None,
+            None,
+        )
         .await
         .expect_err("anonymous must not run solution reconciliation");
     assert!(
@@ -178,7 +190,13 @@ async fn solution_reconciliation_requires_manage_permissions() {
     // 3. Admin / System succeeds
     let admin = SecurityContext::system();
     let report = service
-        .report_page(tenant_id, &admin, None, None, None)
+        .report_page(
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            &admin,
+            None,
+            None,
+            None,
+        )
         .await
         .expect("system admin should succeed");
     assert!(report.is_clean());
@@ -204,13 +222,32 @@ async fn solution_reconciliation_detects_clean_state_and_all_drifts_sqlite() {
 
     // 1. Clean verification
     let clean = service
-        .report_page(tenant_id, &admin, None, None, None)
+        .report_page(
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            &admin,
+            None,
+            None,
+            None,
+        )
         .await
         .expect("clean report");
     assert!(clean.is_clean());
     assert_eq!(clean.drift_count(), 0);
     assert_eq!(clean.inspected_solutions, 1);
     assert_eq!(clean.inspected_solution_stats, 1);
+
+    let foreign = service
+        .report_page(
+            rustok_api::StorageScope::try_from(Uuid::new_v4()).unwrap(),
+            &admin,
+            None,
+            None,
+            None,
+        )
+        .await
+        .expect("foreign storage report");
+    assert_eq!(foreign.inspected_solutions, 0);
+    assert_eq!(foreign.inspected_solution_stats, 0);
 
     // 2. Introduce AcceptedReplyEligibility drift: reply status changed from 'approved' to 'hidden'
     db.execute_unprepared(&format!(
@@ -221,7 +258,13 @@ async fn solution_reconciliation_detects_clean_state_and_all_drifts_sqlite() {
     .expect("update reply status to hidden");
 
     let drift1 = service
-        .report_page(tenant_id, &admin, None, None, None)
+        .report_page(
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            &admin,
+            None,
+            None,
+            None,
+        )
         .await
         .expect("drift report 1");
     assert!(!drift1.is_clean());
@@ -252,7 +295,13 @@ async fn solution_reconciliation_detects_clean_state_and_all_drifts_sqlite() {
     .expect("delete author stat");
 
     let drift2 = service
-        .report_page(tenant_id, &admin, None, None, None)
+        .report_page(
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            &admin,
+            None,
+            None,
+            None,
+        )
         .await
         .expect("drift report 2");
     let d2 = drift2
@@ -282,7 +331,13 @@ async fn solution_reconciliation_detects_clean_state_and_all_drifts_sqlite() {
     .expect("update stat to 99");
 
     let drift3 = service
-        .report_page(tenant_id, &admin, None, None, None)
+        .report_page(
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            &admin,
+            None,
+            None,
+            None,
+        )
         .await
         .expect("drift report 3");
     let d3 = drift3
@@ -323,7 +378,13 @@ async fn solution_reconciliation_pagination_and_independent_cursors_sqlite() {
 
     // Page 1 with limit = 2
     let page1 = service
-        .report_page(tenant_id, &admin, Some(2), None, None)
+        .report_page(
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            &admin,
+            Some(2),
+            None,
+            None,
+        )
         .await
         .expect("page 1 should succeed");
     assert_eq!(page1.effective_limit, 2);
@@ -337,7 +398,7 @@ async fn solution_reconciliation_pagination_and_independent_cursors_sqlite() {
     // Page 2: advance both cursors
     let page2 = service
         .report_page(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             &admin,
             Some(2),
             page1.solution_cursor,
@@ -354,7 +415,7 @@ async fn solution_reconciliation_pagination_and_independent_cursors_sqlite() {
     // If solution cursor is exhausted, repeating it should return 0 inspected solutions
     let page3 = service
         .report_page(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             &admin,
             Some(2),
             page2.solution_cursor,

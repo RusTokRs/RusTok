@@ -324,7 +324,8 @@ async fn administrative_binding_uses_only_exact_active_channel_capability() {
         channel_id,
         calls: 0.into(),
     });
-    let binding = MenuBindingService::new(db).with_active_channel_reader(Some(channels.clone()));
+    let binding =
+        MenuBindingService::new(db.clone()).with_active_channel_reader(Some(channels.clone()));
     assert!(matches!(
         binding
             .bind(
@@ -393,4 +394,74 @@ async fn administrative_binding_uses_only_exact_active_channel_capability() {
         .unwrap()
         .unwrap();
     assert_eq!((read.id, read.menu_id), (saved.id, menu.id));
+
+    let second_id = Uuid::new_v4();
+    let second = rustok_api::StorageScope::try_from(second_id).unwrap();
+    let second_request = RequestContext {
+        tenant_id: second_id,
+        ..request.clone()
+    };
+    let second_menu = service
+        .create(second, SecurityContext::system(), "en", localized_menu())
+        .await
+        .unwrap();
+    let second_binding =
+        MenuBindingService::new(db).with_active_channel_reader(Some(Arc::new(ActiveChannel {
+            tenant_id: second_id,
+            channel_id,
+            calls: 0.into(),
+        })));
+    assert!(matches!(
+        second_binding
+            .bind(
+                second,
+                SecurityContext::system(),
+                &second_request,
+                location,
+                menu.id
+            )
+            .await,
+        Err(NavigationError::MenuNotFound(_))
+    ));
+    let second_saved = second_binding
+        .bind(
+            second,
+            SecurityContext::system(),
+            &second_request,
+            location,
+            second_menu.id,
+        )
+        .await
+        .unwrap();
+    assert_ne!(second_saved.id, saved.id);
+    let replaced = service
+        .create(storage, SecurityContext::system(), "en", localized_menu())
+        .await
+        .unwrap();
+    let first_changed = binding
+        .bind(
+            storage,
+            SecurityContext::system(),
+            &request,
+            location,
+            replaced.id,
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        (first_changed.id, first_changed.menu_id),
+        (saved.id, replaced.id)
+    );
+    let other_active = second_binding
+        .get_active(
+            second,
+            SecurityContext::public_read(),
+            channel_id,
+            location,
+            "en",
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(other_active.id, second_menu.id);
 }

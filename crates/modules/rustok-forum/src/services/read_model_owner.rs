@@ -187,7 +187,11 @@ impl ForumReadModelService {
             .map(|row| row.owner.id)
             .collect::<Vec<_>>();
         let subscriptions = SubscriptionService::new(self.db.clone())
-            .category_subscription_flags(tenant_id, &page_ids, security.user_id)
+            .category_subscription_flags(
+                super::storage_scope(tenant_id)?,
+                &page_ids,
+                security.user_id,
+            )
             .await?;
         let next_cursor = if has_more {
             admitted
@@ -307,7 +311,7 @@ impl ForumReadModelService {
 
     pub async fn list_topics_with_unread(
         &self,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         security: SecurityContext,
         query: TopicUnreadCursorQuery,
     ) -> ForumResult<TopicUnreadCursorPage> {
@@ -325,7 +329,12 @@ impl ForumReadModelService {
             .then(|| unread_topic_condition(self.db.get_database_backend(), user_id))
             .transpose()?;
         let selection = self
-            .load_topic_rows(tenant_id, &security, &topic_query, unread_filter)
+            .load_topic_rows(
+                storage.for_adapter(),
+                &security,
+                &topic_query,
+                unread_filter,
+            )
             .await?;
         let AdmittedTopicRows {
             topics,
@@ -336,14 +345,14 @@ impl ForumReadModelService {
         let topic_ids = topics.iter().map(|topic| topic.id).collect::<Vec<_>>();
         let topic_models = self
             .materialize_topic_read_models(
-                tenant_id,
+                storage.for_adapter(),
                 topics,
                 &locale,
                 fallback_locale.as_deref(),
                 Some(user_id),
             )
             .await?;
-        let unread = topic_unread_summaries(&self.db, tenant_id, user_id, &topic_ids).await?;
+        let unread = topic_unread_summaries(&self.db, storage, user_id, &topic_ids).await?;
         let items = topic_models
             .into_iter()
             .map(|topic| {
@@ -364,7 +373,7 @@ impl ForumReadModelService {
             })
             .collect::<ForumResult<Vec<_>>>()?;
 
-        self.recheck_topic_admissions(tenant_id, &security, &admissions)
+        self.recheck_topic_admissions(storage.for_adapter(), &security, &admissions)
             .await?;
         Ok(TopicUnreadCursorPage {
             items,
@@ -377,7 +386,7 @@ impl ForumReadModelService {
     /// even when only aggregate metadata rather than a body is requested.
     pub async fn summarize_topic_ids(
         &self,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         security: SecurityContext,
         topic_ids: Vec<Uuid>,
     ) -> ForumResult<Vec<TopicUnreadSummaryReadModel>> {
@@ -393,15 +402,15 @@ impl ForumReadModelService {
         let mut admissions = Vec::with_capacity(topic_ids.len());
         for id in topic_ids.iter().copied().filter(|id| seen.insert(*id)) {
             let admission = visibility
-                .admit_exact_read(tenant_id, id, scope.as_ref(), &viewer)
+                .admit_exact_read(storage.for_adapter(), id, scope.as_ref(), &viewer)
                 .await?
                 .ok_or(ForumError::TopicNotFound(id))?;
             admissions.push(admission);
         }
         let summaries = self
-            .summarize_admitted_topic_ids(tenant_id, security.clone(), topic_ids)
+            .summarize_admitted_topic_ids(storage, security.clone(), topic_ids)
             .await?;
-        self.recheck_topic_admissions(tenant_id, &security, &admissions)
+        self.recheck_topic_admissions(storage.for_adapter(), &security, &admissions)
             .await?;
         Ok(summaries)
     }
@@ -410,7 +419,7 @@ impl ForumReadModelService {
     /// list owner. Never expose this as an arbitrary-ID transport endpoint.
     pub(super) async fn summarize_admitted_topic_ids(
         &self,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         security: SecurityContext,
         topic_ids: Vec<Uuid>,
     ) -> ForumResult<Vec<TopicUnreadSummaryReadModel>> {
@@ -423,7 +432,7 @@ impl ForumReadModelService {
             .into_iter()
             .filter(|topic_id| seen.insert(*topic_id))
             .collect::<Vec<_>>();
-        let summaries = topic_unread_summaries(&self.db, tenant_id, user_id, &topic_ids).await?;
+        let summaries = topic_unread_summaries(&self.db, storage, user_id, &topic_ids).await?;
         topic_ids
             .into_iter()
             .map(|topic_id| {
@@ -594,10 +603,10 @@ impl ForumReadModelService {
         txn.commit().await?;
         let votes = VoteService::new(self.db.clone())
             .with_settings_providers(self.settings.clone())
-            .reply_vote_summaries(tenant_id, &ids, security.user_id)
+            .reply_vote_summaries(super::storage_scope(tenant_id)?, &ids, security.user_id)
             .await?;
-        let solution_reply_id = forum_solution::Entity::find()
-            .filter(forum_solution::Column::TenantId.eq(tenant_id))
+        let solution_reply_id = crate::services::storage_scope(tenant_id)?
+            .rows::<forum_solution::Entity>()
             .filter(forum_solution::Column::TopicId.eq(topic_id))
             .one(&self.db)
             .await?
@@ -843,10 +852,10 @@ impl ForumReadModelService {
         let translations = topic_translations_by_id(&self.db, tenant_id, &ids).await?;
         let votes = VoteService::new(self.db.clone())
             .with_settings_providers(self.settings.clone())
-            .topic_vote_summaries(tenant_id, &ids, user_id)
+            .topic_vote_summaries(super::storage_scope(tenant_id)?, &ids, user_id)
             .await?;
         let subscriptions = SubscriptionService::new(self.db.clone())
-            .topic_subscription_flags(tenant_id, &ids, user_id)
+            .topic_subscription_flags(super::storage_scope(tenant_id)?, &ids, user_id)
             .await?;
         let solutions = solution_ids_by_topic(&self.db, tenant_id, &ids).await?;
 
@@ -1107,12 +1116,12 @@ OR EXISTS (
 // to be rewritten by the PostgreSQL driver.
 fn unread_summary_statement(
     backend: DatabaseBackend,
-    tenant_id: Uuid,
+    storage: rustok_api::StorageScope,
     user_id: Uuid,
     topic_ids: &[Uuid],
 ) -> ForumResult<Statement> {
     let user_parameter = unread_parameter(backend, 1)?;
-    let tenant_parameter = unread_parameter(backend, 2)?;
+    let binding_parameter = unread_parameter(backend, 2)?;
     let placeholders = (3..topic_ids.len() + 3)
         .map(|index| unread_parameter(backend, index))
         .collect::<ForumResult<Vec<_>>>()?
@@ -1143,7 +1152,7 @@ LEFT JOIN forum_topic_revisions unread_revision
   ON unread_revision.tenant_id = topic.tenant_id
  AND unread_revision.topic_id = topic.id
  AND unread_revision.id > COALESCE(state.last_read_revision, 0)
-WHERE topic.tenant_id = {tenant_parameter}
+WHERE topic.tenant_id = {binding_parameter}
   AND topic.deleted_at IS NULL
   AND topic.id IN ({placeholders})
 GROUP BY
@@ -1155,7 +1164,7 @@ GROUP BY
     );
     let mut values = Vec::<Value>::with_capacity(topic_ids.len() + 2);
     values.push(user_id.into());
-    values.push(tenant_id.into());
+    values.push(storage.for_adapter().into());
     for topic_id in topic_ids {
         values.push((*topic_id).into());
     }
@@ -1165,7 +1174,7 @@ GROUP BY
 
 async fn topic_unread_summaries(
     db: &DatabaseConnection,
-    tenant_id: Uuid,
+    storage: rustok_api::StorageScope,
     user_id: Uuid,
     topic_ids: &[Uuid],
 ) -> ForumResult<HashMap<Uuid, TopicUnreadSummaryReadModel>> {
@@ -1176,7 +1185,7 @@ async fn topic_unread_summaries(
     let rows = db
         .query_all_raw(unread_summary_statement(
             db.get_database_backend(),
-            tenant_id,
+            storage,
             user_id,
             topic_ids,
         )?)
@@ -1246,8 +1255,8 @@ async fn solution_ids_by_topic(
     if ids.is_empty() {
         return Ok(HashMap::new());
     }
-    Ok(forum_solution::Entity::find()
-        .filter(forum_solution::Column::TenantId.eq(tenant_id))
+    Ok(crate::services::storage_scope(tenant_id)?
+        .rows::<forum_solution::Entity>()
         .filter(forum_solution::Column::TopicId.is_in(ids.to_vec()))
         .all(db)
         .await?
@@ -1283,15 +1292,25 @@ mod unread_sql_tests {
             Value::from(topics[0]),
             Value::from(topics[1]),
         ];
-        let pg =
-            unread_summary_statement(DatabaseBackend::Postgres, tenant, user, &topics).unwrap();
+        let pg = unread_summary_statement(
+            DatabaseBackend::Postgres,
+            rustok_api::StorageScope::try_from(tenant).unwrap(),
+            user,
+            &topics,
+        )
+        .unwrap();
         assert!(pg.sql.contains("state.user_id = $1"));
         assert!(pg.sql.contains("topic.tenant_id = $2"));
         assert!(pg.sql.contains("topic.id IN ($3, $4)"));
         assert!(!pg.sql.contains('?'));
         assert_eq!(pg.values.unwrap().0, expected);
-        let sqlite =
-            unread_summary_statement(DatabaseBackend::Sqlite, tenant, user, &topics).unwrap();
+        let sqlite = unread_summary_statement(
+            DatabaseBackend::Sqlite,
+            rustok_api::StorageScope::try_from(tenant).unwrap(),
+            user,
+            &topics,
+        )
+        .unwrap();
         assert!(sqlite.sql.contains("state.user_id = ?"));
         assert!(sqlite.sql.contains("topic.tenant_id = ?"));
         assert!(sqlite.sql.contains("topic.id IN (?, ?)"));

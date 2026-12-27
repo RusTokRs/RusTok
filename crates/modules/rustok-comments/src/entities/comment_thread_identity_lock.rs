@@ -6,8 +6,6 @@ use uuid::Uuid;
 #[sea_orm(table_name = "comment_thread_identity_locks")]
 pub struct Model {
     #[sea_orm(primary_key, auto_increment = false)]
-    pub tenant_id: Uuid,
-    #[sea_orm(primary_key, auto_increment = false)]
     pub target_type: String,
     #[sea_orm(primary_key, auto_increment = false)]
     pub target_id: Uuid,

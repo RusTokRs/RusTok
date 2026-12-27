@@ -20,6 +20,7 @@ workspace = true
 default = ["server"]
 migrations = ["dep:rustok-core", "dep:sea-orm-migration"]
 server = [
+  "rustok-api/server",
   "migrations",
   "ports",
   "dep:chrono",

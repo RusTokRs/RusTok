@@ -14,7 +14,7 @@ const module = read("crates/modules/rustok-groups/src/module.rs");
 const adapter = read("crates/modules/rustok-groups/src/moderation_subject.rs");
 const ownerMutation = read("crates/modules/rustok-groups/src/membership_enforcement_command.rs");
 const ownerLock = read("crates/modules/rustok-groups/src/membership_enforcement_transaction.rs");
-const neutralModel = read("crates/modules/rustok-moderation/src/model.rs");
+const neutralModel = read("crates/modules/rustok-moderation/ports/src/model.rs");
 const dispatcher = read("crates/modules/rustok-moderation/src/application_dispatch.rs");
 const plan = read("crates/modules/rustok-groups/docs/implementation-plan.md");
 const moderationPlan = read("crates/modules/rustok-moderation/docs/implementation-plan.md");
@@ -23,12 +23,14 @@ const contract = JSON.parse(
 );
 
 for (const marker of [
-  "rustok-moderation.workspace = true",
+  "rustok-moderation-ports",
+  "rustok-moderation-embedded",
   "rustok-outbox.workspace = true",
 ]) {
   requireText(cargo, marker, `Groups moderation adapter dependency missing: ${marker}`);
 }
 
+if (/rustok-moderation(?:\.workspace)?\s*=/.test(cargo.split("[dev-dependencies]")[0])) throw new Error("Groups must not depend on Moderation owner runtime");
 for (const marker of [
   "mod moderation_subject;",
   "pub use moderation_subject::GroupsModerationSubjectAdapterFactory;",

@@ -143,8 +143,8 @@ for (const marker of [
   "Err(ForumError::CapabilityFailure {",
   "retryable: false, ..",
   "ForumTopicAudienceVisibilityService::new(self.db.clone(), self.facts_port.clone())",
-  ".is_topic_visible(tenant_id, topic_id, None, viewer)",
-  "load_public_target(event.tenant_id, &payload.source_kind, payload.source_id)",
+  ".is_topic_visible(storage.for_adapter(), topic_id, None, viewer)",
+  "load_public_target(storage, &payload.source_kind, payload.source_id)",
 ]) {
   requireText(source, marker, `forum notification recipient mention source is missing ${marker}`);
 }
@@ -189,11 +189,11 @@ const targetOpenBlock = between(
   "forum notification authorize_target_open",
 );
 for (const [block, marker, label] of [
-  [describeBlock, "load_topic_for_description(event.tenant_id, event.aggregate_id)", "topic-created audience-safe description"],
-  [audienceBlock, "load_public_topic(event.tenant_id, event.aggregate_id)", "topic-created public source recheck"],
+  [describeBlock, "load_topic_for_description(storage, event.aggregate_id)", "topic-created audience-safe description"],
+  [audienceBlock, "load_public_topic(storage, event.aggregate_id)", "topic-created public source recheck"],
   [audienceBlock, "topic_subscription_recipient_visible(", "topic-created exact subscription audience"],
-  [describeBlock, "load_mention_target_for_recipient(&event, &payload, MENTION_DESCRIBE_ACTOR)", "exact mention description"],
-  [audienceBlock, "load_mention_target_for_recipient(&event, &payload, MENTION_AUDIENCE_ACTOR)", "exact mention audience"],
+  [describeBlock, "load_mention_target_for_recipient(storage, &payload, MENTION_DESCRIBE_ACTOR)", "exact mention description"],
+  [audienceBlock, "load_mention_target_for_recipient(storage, &payload, MENTION_AUDIENCE_ACTOR)", "exact mention audience"],
   [targetOpenBlock, "resolve_recipient_viewer(", "shared target-open recipient resolution"],
 ]) {
   requireText(block, marker, `${label} is missing ${marker}`);

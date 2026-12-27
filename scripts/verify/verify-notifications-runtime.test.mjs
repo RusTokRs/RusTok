@@ -24,12 +24,13 @@ function run() {
 }
 
 const validForumSource = `
-  use rustok_notifications_api::NotificationOpenAuthorization;
+  use rustok_notifications_ports::NotificationOpenAuthorization;
   fn source(request: Request, event: Event, sequence_no: i64, limit: usize) {
     let _ = "forum.topic.created";
-    forum_domain_event::Entity::find();
+    let storage = StorageScope::try_from(event.tenant_id());
+    storage.rows::<forum_domain_event::Entity>();
+    forum_domain_event::Column::EventId.eq(event.event_id());
     SequenceNo.eq(sequence_no);
-    TenantId.eq(event.tenant_id());
     TopicStatus::Open;
     forum_topic_channel_access::Entity::find();
     NotifyNewTopics.eq(true);
@@ -45,7 +46,7 @@ const validForumSource = `
     }
     let _ = requested_revision != semantic_revision;
     let visible = .visibility_service()
-        .is_topic_visible(tenant_id, topic_id, None, viewer);
+        .is_topic_visible(storage.for_adapter(), topic_id, None, viewer);
     let _ = visible;
   }
 `;
@@ -74,18 +75,19 @@ const files = {
   `,
   "apps/admin/Cargo.toml": `rustok-notifications-admin = { path = "../../crates/modules/rustok-notifications/admin" }`,
   "apps/storefront/Cargo.toml": `rustok-notifications-storefront = { path = "../../crates/modules/rustok-notifications/storefront" }`,
-  "crates/modules/rustok-notifications/Cargo.toml": `rustok-api = { path = "../../libs/rustok-api" }`,
-  "crates/modules/rustok-notifications/src/provider.rs": `
+  "crates/modules/rustok-notifications/embedded/Cargo.toml": `rustok-api = { path = "../../libs/rustok-api" }`,
+  "crates/modules/rustok-notifications/embedded/src/provider.rs": `
     trait NotificationSourceProviderFactory {}
     struct NotificationSourceFactoryRegistry;
     fn register_notification_source_provider_factory() {}
     fn materialize_notification_source_registry() {}
     enum Error { FactorySourceMismatch, FactoryBuild }
   `,
-  "crates/modules/rustok-notifications/src/keys.rs": `fn safe_route_query() {}`,
+  "crates/modules/rustok-notifications/ports/src/keys.rs": `fn safe_route_query() {}`,
   "crates/modules/rustok-forum/Cargo.toml": `
     [dependencies]
-    rustok-notifications.workspace = true
+    rustok-notifications-ports.workspace = true
+    rustok-notifications-embedded.workspace = true
     [dev-dependencies]
     rustok-notifications.workspace = true
   `,
@@ -97,7 +99,8 @@ const files = {
     materialize_notification_source_registry();
     let request = Request { limit: 1 };
     // cross-tenant authorization should fail closed
-    db.execute_unprepared("DROP TABLE forum_domain_events");
+    let missing_journal_db = Database::connect("sqlite::memory:");
+    HostRuntimeContext::new(missing_journal_db);
     let error = Internal { retryable: true };
   `,
   "crates/modules/rustok-notifications/docs/implementation-plan.md": `
@@ -113,6 +116,14 @@ try {
   if (baseline.status !== 0) {
     throw new Error(`valid fixture failed:\n${baseline.stdout}\n${baseline.stderr}`);
   }
+
+  const forumCargoPath = "crates/modules/rustok-forum/Cargo.toml";
+  write(forumCargoPath, files[forumCargoPath].replace("[dev-dependencies]", "rustok-notifications.workspace = true\n[dev-dependencies]"));
+  const rootLeak = run();
+  if (rootLeak.status === 0 || !rootLeak.stderr.includes("must not depend on Notifications owner root")) {
+    throw new Error(`owner-root fixture did not fail correctly:\n${rootLeak.stdout}\n${rootLeak.stderr}`);
+  }
+  write(forumCargoPath, files[forumCargoPath]);
 
   write(
     "modules.toml",

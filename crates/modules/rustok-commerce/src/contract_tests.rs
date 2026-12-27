@@ -41,9 +41,7 @@ fn commerce_module_metadata_contract() {
     assert_eq!(
         module.dependencies(),
         [
-            "tenant",
             "cart",
-            "customer",
             "product",
             "region",
             "pricing",

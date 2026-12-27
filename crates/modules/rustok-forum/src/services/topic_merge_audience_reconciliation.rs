@@ -117,7 +117,7 @@ impl ForumTopicMergeAudienceReconciliationService {
             publish_forum_topic_projection_in_tx(
                 &self.event_bus,
                 &txn,
-                tenant_id,
+                crate::services::storage_scope(tenant_id)?,
                 Some(actor_id),
                 operation.source_topic_id,
             )
@@ -125,7 +125,7 @@ impl ForumTopicMergeAudienceReconciliationService {
             publish_forum_topic_projection_in_tx(
                 &self.event_bus,
                 &txn,
-                tenant_id,
+                crate::services::storage_scope(tenant_id)?,
                 Some(actor_id),
                 operation.target_topic_id,
             )
@@ -335,19 +335,21 @@ impl ForumTopicMergeAudienceReconciliationService {
             outcome,
             reason,
         );
-        forum_domain_event::ActiveModel {
-            sequence_no: NotSet,
-            event_id: Set(operation_id),
-            tenant_id: Set(tenant_id),
-            aggregate_type: Set(FORUM_TOPIC_MERGE_AUDIENCE_AGGREGATE_TYPE.to_string()),
-            aggregate_id: Set(merge.target_topic_id),
-            event_type: Set(FORUM_TOPIC_MERGE_AUDIENCE_RECONCILED_EVENT_TYPE.to_string()),
-            schema_version: Set(1),
-            actor_id: Set(Some(actor_id)),
-            payload: Set(payload),
-            created_at: Set(now.into()),
-        }
-        .insert(txn)
+        crate::services::event::append_event(
+            txn,
+            crate::services::storage_scope(tenant_id)?,
+            forum_domain_event::ActiveModel {
+                sequence_no: NotSet,
+                event_id: Set(operation_id),
+                aggregate_type: Set(FORUM_TOPIC_MERGE_AUDIENCE_AGGREGATE_TYPE.to_string()),
+                aggregate_id: Set(merge.target_topic_id),
+                event_type: Set(FORUM_TOPIC_MERGE_AUDIENCE_RECONCILED_EVENT_TYPE.to_string()),
+                schema_version: Set(1),
+                actor_id: Set(Some(actor_id)),
+                payload: Set(payload),
+                created_at: Set(now.into()),
+            },
+        )
         .await?;
 
         let operation = forum_topic_merge_audience_reconciliation::ActiveModel {
@@ -737,8 +739,8 @@ async fn validate_merge_event_in_tx(
     txn: &DatabaseTransaction,
     merge: &forum_topic_merge_operation::Model,
 ) -> ForumResult<()> {
-    let event = forum_domain_event::Entity::find()
-        .filter(forum_domain_event::Column::TenantId.eq(merge.tenant_id))
+    let event = crate::services::storage_scope(merge.tenant_id)?
+        .rows::<forum_domain_event::Entity>()
         .filter(forum_domain_event::Column::EventId.eq(merge.event_id))
         .one(txn)
         .await?
@@ -776,8 +778,8 @@ async fn validate_reconciliation_event_in_tx(
     txn: &DatabaseTransaction,
     operation: &forum_topic_merge_audience_reconciliation::Model,
 ) -> ForumResult<()> {
-    let event = forum_domain_event::Entity::find()
-        .filter(forum_domain_event::Column::TenantId.eq(operation.tenant_id))
+    let event = crate::services::storage_scope(operation.tenant_id)?
+        .rows::<forum_domain_event::Entity>()
         .filter(forum_domain_event::Column::EventId.eq(operation.event_id))
         .one(txn)
         .await?

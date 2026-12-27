@@ -122,16 +122,24 @@ async fn subscription_levels_policy_auto_subscribe_and_events_are_consistent() {
     // A clear on a missing target and a clear with no explicit subscription
     // must both succeed without inserting a subscription or a broken FK lock.
     subscriptions
-        .clear_topic_subscription(tenant_id, Uuid::new_v4(), participant.clone())
+        .clear_topic_subscription(
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            Uuid::new_v4(),
+            participant.clone(),
+        )
         .await
         .expect("missing topic clear must be a blind no-op");
     subscriptions
-        .clear_topic_subscription(tenant_id, topic.id, participant.clone())
+        .clear_topic_subscription(
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            topic.id,
+            participant.clone(),
+        )
         .await
         .expect("implicit subscription clear must be a no-op");
     let implicit = subscriptions
         .get_topic_subscription(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             topic.id,
             participant.clone(),
             write_context(tenant_id, &participant),
@@ -143,7 +151,7 @@ async fn subscription_levels_policy_auto_subscribe_and_events_are_consistent() {
 
     let author_settings = subscriptions
         .get_topic_subscription(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             topic.id,
             admin.clone(),
             write_context(tenant_id, &admin),
@@ -156,7 +164,7 @@ async fn subscription_levels_policy_auto_subscribe_and_events_are_consistent() {
 
     let muted = subscriptions
         .update_topic_subscription(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             topic.id,
             admin.clone(),
             write_context(tenant_id, &admin),
@@ -180,7 +188,7 @@ async fn subscription_levels_policy_auto_subscribe_and_events_are_consistent() {
 
     let stale = subscriptions
         .update_topic_subscription(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             topic.id,
             admin.clone(),
             write_context(tenant_id, &admin),
@@ -212,7 +220,7 @@ async fn subscription_levels_policy_auto_subscribe_and_events_are_consistent() {
 
     let participant_settings = subscriptions
         .get_topic_subscription(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             topic.id,
             participant.clone(),
             write_context(tenant_id, &participant),
@@ -237,7 +245,7 @@ async fn subscription_levels_policy_auto_subscribe_and_events_are_consistent() {
         .expect("muted author reply should be created");
     let still_muted = subscriptions
         .get_topic_subscription(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             topic.id,
             admin.clone(),
             write_context(tenant_id, &admin),
@@ -248,7 +256,10 @@ async fn subscription_levels_policy_auto_subscribe_and_events_are_consistent() {
     assert_eq!(still_muted.revision, 2);
 
     let default_policy = subscriptions
-        .get_policy(tenant_id, admin.clone())
+        .get_policy(
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            admin.clone(),
+        )
         .await
         .expect("default policy should load");
     assert!(!default_policy.explicit);
@@ -260,7 +271,7 @@ async fn subscription_levels_policy_auto_subscribe_and_events_are_consistent() {
 
     let policy = subscriptions
         .update_policy(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             admin.clone(),
             UpdateForumSubscriptionPolicyInput {
                 auto_subscribe_topic_authors: true,
@@ -277,12 +288,16 @@ async fn subscription_levels_policy_auto_subscribe_and_events_are_consistent() {
     assert!(!policy.auto_subscribe_reply_participants);
 
     subscriptions
-        .clear_topic_subscription(tenant_id, topic.id, participant.clone())
+        .clear_topic_subscription(
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            topic.id,
+            participant.clone(),
+        )
         .await
         .expect("clear should restore normal");
     let normal = subscriptions
         .get_topic_subscription(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             topic.id,
             participant.clone(),
             write_context(tenant_id, &participant),
@@ -293,8 +308,9 @@ async fn subscription_levels_policy_auto_subscribe_and_events_are_consistent() {
     assert_eq!(normal.revision, 2);
     assert!(normal.explicit);
 
-    let events = forum_domain_event::Entity::find()
-        .filter(forum_domain_event::Column::TenantId.eq(tenant_id))
+    let events = rustok_api::StorageScope::try_from(tenant_id)
+        .unwrap()
+        .rows::<forum_domain_event::Entity>()
         .filter(forum_domain_event::Column::EventType.eq("forum.subscription.changed"))
         .order_by_asc(forum_domain_event::Column::SequenceNo)
         .all(&db)
@@ -389,7 +405,7 @@ async fn blind_clear_of_deleted_topic_preserves_explicit_normal_after_restore() 
     let subscriptions = SubscriptionService::new(db.clone());
     let before = subscriptions
         .get_topic_subscription(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             topic.id,
             admin.clone(),
             write_context(tenant_id, &admin),
@@ -425,14 +441,18 @@ async fn blind_clear_of_deleted_topic_preserves_explicit_normal_after_restore() 
     }
     subscriptions
         .clear_topic_subscription(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             topic.id,
             SecurityContext::new(UserRole::Customer, Some(other_id)),
         )
         .await
         .expect("absent row clear is a no-op");
     subscriptions
-        .clear_topic_subscription(tenant_id, topic.id, admin.clone())
+        .clear_topic_subscription(
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            topic.id,
+            admin.clone(),
+        )
         .await
         .expect("existing archived subscription must clear without reading the topic");
     topics
@@ -442,7 +462,7 @@ async fn blind_clear_of_deleted_topic_preserves_explicit_normal_after_restore() 
 
     let restored = subscriptions
         .get_topic_subscription(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             topic.id,
             admin.clone(),
             write_context(tenant_id, &admin),
@@ -461,7 +481,7 @@ async fn blind_clear_of_deleted_topic_preserves_explicit_normal_after_restore() 
     let other = SecurityContext::new(UserRole::Customer, Some(other_id));
     let missing = subscriptions
         .get_topic_subscription(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             topic.id,
             other.clone(),
             write_context(tenant_id, &other),

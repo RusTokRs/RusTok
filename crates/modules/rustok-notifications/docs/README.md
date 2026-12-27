@@ -39,7 +39,8 @@ recipient privacy. Delivery modules own channel transports.
 
 ## Integration boundary
 
-`rustok-notifications-api` is the neutral source contract. Producers register
+[`rustok-notifications-ports`](../ports/README.md) is the portable source and
+reconciliation contract. Native producers use [`rustok-notifications-embedded`](../embedded/README.md) to register
 `NotificationSourceProviderFactory` values through `ModuleRuntimeExtensions`; the
 server materializes them with `HostRuntimeContext` only when Notifications is selected.
 The native registration helpers bind the source slug to
@@ -413,7 +414,7 @@ worker composition and fresh PostgreSQL evidence are open. The owner exposes hos
 ```bash
 cargo fmt --all -- --check
 RUSTFLAGS="-Dwarnings" cargo check -p rustok-modules --all-targets
-RUSTFLAGS="-Dwarnings" cargo check -p rustok-notifications-api --all-targets --all-features
+RUSTFLAGS="-Dwarnings" cargo check -p rustok-notifications-ports -p rustok-notifications-embedded --all-targets --all-features
 RUSTFLAGS="-Dwarnings" cargo check -p rustok-notifications --all-targets
 cargo test -p rustok-modules --test policy_commit_guard_sqlite -- --nocapture
 cargo test -p rustok-notifications --test persistence_sqlite -- --nocapture

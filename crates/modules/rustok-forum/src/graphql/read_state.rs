@@ -6,7 +6,7 @@ use std::sync::{
 use async_graphql::{Context, Enum, FieldError, InputObject, Object, Result, SimpleObject};
 use prometheus::{IntCounterVec, Opts};
 use rustok_api::{
-    AuthContext, Permission, RequestContext, TenantContext,
+    AuthContext, Permission, RequestContext,
     graphql::{GraphQLError, require_module_enabled, resolve_graphql_locale},
 };
 use rustok_core::events::TransactionalEventBus;
@@ -136,7 +136,7 @@ impl ForumReadStateQuery {
     async fn forum_unread_topics(
         &self,
         ctx: &Context<'_>,
-        tenant_id: Option<Uuid>,
+        #[graphql(name = "tenantId")] binding_hint: Option<Uuid>,
         cursor: Option<String>,
         limit: Option<i32>,
         category_id: Option<Uuid>,
@@ -153,16 +153,15 @@ impl ForumReadStateQuery {
             &[Permission::FORUM_TOPICS_LIST],
             "Permission denied: forum_topics:list required",
         )?;
-        let tenant = ctx.data::<TenantContext>()?;
-        let tenant_id = super::resolve_tenant_scope(tenant, tenant_id)?;
+        let (storage, default_locale) = super::request_storage(ctx, binding_hint)?;
         let limit = graphql_limit(limit)?;
         let locale = resolve_graphql_locale(ctx, locale.as_deref());
-        let fallback_locale = fallback_locale.or_else(|| Some(tenant.default_locale.clone()));
+        let fallback_locale = fallback_locale.or_else(|| Some(default_locale.to_owned()));
 
         let audience_context = topic_read_audience_port_context(
             ForumTopicReadTransport::Graphql,
             ForumTopicReadOperation::TopicList,
-            tenant_id,
+            storage.for_adapter(),
             auth,
             ctx.data_opt::<RequestContext>(),
             locale.as_str(),
@@ -170,7 +169,7 @@ impl ForumReadStateQuery {
         let page = super::forum_graphql_runtime(ctx)
             .topic_audience_list_service(db.clone(), event_bus.clone())
             .list_authenticated_owner_visible_with_unread_audience_context(
-                tenant_id,
+                storage,
                 forum_security(auth),
                 audience_context,
                 TopicUnreadCursorQuery {
@@ -198,7 +197,7 @@ impl ForumReadStateQuery {
     async fn forum_topic_read_state(
         &self,
         ctx: &Context<'_>,
-        tenant_id: Option<Uuid>,
+        #[graphql(name = "tenantId")] binding_hint: Option<Uuid>,
         topic_id: Uuid,
     ) -> Result<GqlForumTopicReadState> {
         require_module_enabled(ctx, MODULE_SLUG).await?;
@@ -208,13 +207,12 @@ impl ForumReadStateQuery {
             &[Permission::FORUM_TOPICS_READ],
             "Permission denied: forum_topics:read required",
         )?;
-        let tenant = ctx.data::<TenantContext>()?;
-        let tenant_id = super::resolve_tenant_scope(tenant, tenant_id)?;
+        let (storage, _) = super::request_storage(ctx, binding_hint)?;
         let locale = resolve_graphql_locale(ctx, None);
         let audience_context = topic_read_audience_port_context(
             ForumTopicReadTransport::Graphql,
             ForumTopicReadOperation::SelectedTopic,
-            tenant_id,
+            storage.for_adapter(),
             auth,
             ctx.data_opt::<RequestContext>(),
             locale.as_str(),
@@ -227,13 +225,13 @@ impl ForumReadStateQuery {
         let state = runtime
             .visibility_scoped_read_state_service(db.clone())
             .get_topic_read_state_with_audience_context(
-                tenant_id,
+                storage,
                 topic_id,
                 forum_security(auth),
                 audience_context,
             )
             .await?;
-        Ok(map_read_state(state))
+        Ok(map_read_state(storage, state))
     }
 }
 
@@ -245,7 +243,7 @@ impl ForumReadStateMutation {
     async fn mark_forum_topic_read(
         &self,
         ctx: &Context<'_>,
-        tenant_id: Option<Uuid>,
+        #[graphql(name = "tenantId")] binding_hint: Option<Uuid>,
         topic_id: Uuid,
         input: MarkForumTopicReadGraphqlInput,
     ) -> Result<GqlForumTopicReadState> {
@@ -256,13 +254,12 @@ impl ForumReadStateMutation {
             &[Permission::FORUM_TOPICS_READ],
             "Permission denied: forum_topics:read required",
         )?;
-        let tenant = ctx.data::<TenantContext>()?;
-        let tenant_id = super::resolve_tenant_scope(tenant, tenant_id)?;
+        let (storage, _) = super::request_storage(ctx, binding_hint)?;
         let locale = resolve_graphql_locale(ctx, None);
         let audience_context = topic_read_audience_port_context(
             ForumTopicReadTransport::Graphql,
             ForumTopicReadOperation::MarkRead,
-            tenant_id,
+            storage.for_adapter(),
             auth,
             ctx.data_opt::<RequestContext>(),
             locale.as_str(),
@@ -275,7 +272,7 @@ impl ForumReadStateMutation {
         let state = runtime
             .visibility_scoped_read_state_service(db.clone())
             .mark_topic_read_with_audience_context(
-                tenant_id,
+                storage,
                 topic_id,
                 forum_security(auth),
                 audience_context,
@@ -285,13 +282,13 @@ impl ForumReadStateMutation {
                 },
             )
             .await?;
-        Ok(map_read_state(state))
+        Ok(map_read_state(storage, state))
     }
 
     async fn mark_forum_category_read(
         &self,
         ctx: &Context<'_>,
-        tenant_id: Option<Uuid>,
+        #[graphql(name = "tenantId")] binding_hint: Option<Uuid>,
         category_id: Uuid,
         input: Option<MarkForumTopicsReadBatchGraphqlInput>,
     ) -> Result<GqlForumTopicsReadBatchResult> {
@@ -302,13 +299,12 @@ impl ForumReadStateMutation {
             &[Permission::FORUM_TOPICS_READ],
             "Permission denied: forum_topics:read required",
         )?;
-        let tenant = ctx.data::<TenantContext>()?;
-        let tenant_id = super::resolve_tenant_scope(tenant, tenant_id)?;
+        let (storage, _) = super::request_storage(ctx, binding_hint)?;
         let locale = resolve_graphql_locale(ctx, None);
         let audience_context = topic_read_audience_port_context(
             ForumTopicReadTransport::Graphql,
             ForumTopicReadOperation::MarkCategoryRead,
-            tenant_id,
+            storage.for_adapter(),
             auth,
             ctx.data_opt::<RequestContext>(),
             locale.as_str(),
@@ -321,7 +317,7 @@ impl ForumReadStateMutation {
         let result = runtime
             .visibility_scoped_read_state_service(db.clone())
             .mark_category_read_with_audience_context(
-                tenant_id,
+                storage,
                 category_id,
                 forum_security(auth),
                 audience_context,
@@ -334,7 +330,7 @@ impl ForumReadStateMutation {
     async fn mark_all_forum_topics_read(
         &self,
         ctx: &Context<'_>,
-        tenant_id: Option<Uuid>,
+        #[graphql(name = "tenantId")] binding_hint: Option<Uuid>,
         input: Option<MarkForumTopicsReadBatchGraphqlInput>,
     ) -> Result<GqlForumTopicsReadBatchResult> {
         require_module_enabled(ctx, MODULE_SLUG).await?;
@@ -344,13 +340,12 @@ impl ForumReadStateMutation {
             &[Permission::FORUM_TOPICS_READ],
             "Permission denied: forum_topics:read required",
         )?;
-        let tenant = ctx.data::<TenantContext>()?;
-        let tenant_id = super::resolve_tenant_scope(tenant, tenant_id)?;
+        let (storage, _) = super::request_storage(ctx, binding_hint)?;
         let locale = resolve_graphql_locale(ctx, None);
         let audience_context = topic_read_audience_port_context(
             ForumTopicReadTransport::Graphql,
             ForumTopicReadOperation::MarkAllRead,
-            tenant_id,
+            storage.for_adapter(),
             auth,
             ctx.data_opt::<RequestContext>(),
             locale.as_str(),
@@ -363,7 +358,7 @@ impl ForumReadStateMutation {
         let result = runtime
             .visibility_scoped_read_state_service(db.clone())
             .mark_all_read_with_audience_context(
-                tenant_id,
+                storage,
                 forum_security(auth),
                 audience_context,
                 batch_input(input.unwrap_or_default())?,
@@ -548,9 +543,12 @@ fn map_unread_item(item: TopicUnreadReadModel) -> GqlForumTopicUnreadItem {
     }
 }
 
-fn map_read_state(state: ForumTopicReadState) -> GqlForumTopicReadState {
+fn map_read_state(
+    storage: rustok_api::StorageScope,
+    state: ForumTopicReadState,
+) -> GqlForumTopicReadState {
     GqlForumTopicReadState {
-        tenant_id: state.tenant_id,
+        tenant_id: storage.for_adapter(),
         topic_id: state.topic_id,
         user_id: state.user_id,
         last_read_position: state.last_read_position,

@@ -13,6 +13,9 @@ Extract the navigation owner from Pages and complete an independent admin/storef
   target CAS, shared durable receipt replay, and a content-free owner cursor.
 - Navigation has no generic menu-change outbox event. Its translation journal is
   repair evidence only and is committed atomically with the owner locale apply.
+- Native repositories use the platform [storage binding](README.md#storage-binding)
+  for reads, writes and Translation receipts. The same published queries and
+  mutation response shapes serve both client transports.
 - Admin authoring UI remains the next slice.
 
 ## Milestones
@@ -25,7 +28,9 @@ Extract the navigation owner from Pages and complete an independent admin/storef
 
 ## Verification
 
-Run focused build, migration, GraphQL, HTTP, native storefront and browser checks.
+Run focused build, migration, GraphQL, HTTP, native storefront and browser
+checks. Verification of binding replacement across two projects, withdrawal
+during serving, and Translation replay against retained rows remains deferred.
 
 ## Update Rules
 

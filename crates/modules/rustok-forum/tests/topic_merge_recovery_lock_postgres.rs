@@ -51,7 +51,7 @@ async fn exercise_recovery_lock(database: &PostgresForumTestDb) -> TestResult<()
             match kind {
                 0 => ForumTopicMergeSubscriptionReconciliationService::new(peer)
                     .reconcile_merge_subscriptions(
-                        tenant,
+                        rustok_api::StorageScope::try_from(tenant).unwrap(),
                         merge,
                         actor,
                         ReconcileForumTopicMergeSubscriptionsInput {
@@ -63,7 +63,7 @@ async fn exercise_recovery_lock(database: &PostgresForumTestDb) -> TestResult<()
                     .map(|_| ()),
                 1 => ForumTopicMergeReadStateReconciliationService::new(peer)
                     .reconcile_merge_read_states(
-                        tenant,
+                        rustok_api::StorageScope::try_from(tenant).unwrap(),
                         merge,
                         actor,
                         ReconcileForumTopicMergeReadStatesInput {
@@ -75,7 +75,7 @@ async fn exercise_recovery_lock(database: &PostgresForumTestDb) -> TestResult<()
                     .map(|_| ()),
                 2 => ForumTopicMergeVoteReconciliationService::new(peer)
                     .reconcile_merge_votes(
-                        tenant,
+                        rustok_api::StorageScope::try_from(tenant).unwrap(),
                         merge,
                         actor,
                         ReconcileForumTopicMergeVotesInput {
@@ -87,7 +87,7 @@ async fn exercise_recovery_lock(database: &PostgresForumTestDb) -> TestResult<()
                     .map(|_| ()),
                 3 => ForumTopicMergeTagReconciliationService::new(peer, bus)
                     .reconcile_merge_tags(
-                        tenant,
+                        rustok_api::StorageScope::try_from(tenant).unwrap(),
                         merge,
                         actor,
                         ReconcileForumTopicMergeTagsInput {

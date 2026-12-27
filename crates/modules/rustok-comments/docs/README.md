@@ -27,6 +27,9 @@
 
 - the module is registered in the workspace, `modules.toml` and optional server wiring;
 - module-owned schema `comment_threads`, `comments`, `comment_bodies` is implemented;
+- `CommentsService::remove_empty_thread_for_conversion_in_tx` accepts an
+  admitted storage binding and the caller's transaction. The owner locks the
+  source thread and checks for comment history before deleting an empty row.
 - `comments.revision` persists the positive owner mutation revision. Create,
   changed body/status and soft deletion update it transactionally; the
   [revision authority decision](../../../../DECISIONS/2026-12-04-comment-revision-authority.md)
@@ -80,6 +83,27 @@ publication serving stays available. See the canonical state matrix in
 - Fast boundary guardrail: `npm run verify:comments:admin-boundary` checks the FFA split and documented native-only transport exception.
 - A separate GraphQL/REST fallback for this UI is not added: `rustok-comments` did not have its own legacy transport surface, and this is a documented exception from the general dual-path rule.
 - The owner port and integration remain; they do not imply a Blog lifecycle dependency.
+
+## Storage binding
+
+The native admin extracts the admitted request binding and asks the host's
+effective policy reader whether Comments is available. The embedded owner
+port validates its `PortContext` and passes the platform `StorageScope` to
+the service. The TCP adapter keeps its existing identity and grants before
+dispatching through the same port. Target deletion recovers the binding
+from the event envelope.
+
+Reads, comment mutations, thread status updates and counter refresh bind
+their queries to the same store. Localized bodies inherit ownership through
+their comment foreign key. The mutation transaction retains the
+thread-before-comment lock order, checks the reviewed revision and repeats
+the storage predicate in the write. Owner storage operations acquire the thread or identity lock, allocate a
+position and recompute the counters. The SeaORM models contain business
+columns. The platform inserts the partition value defined by the existing
+migrations.
+
+Port DTOs, receipt identity and lifecycle event payloads stay compatible.
+The admin journal's serialized binding key is also stable.
 
 ## Durable port idempotency
 

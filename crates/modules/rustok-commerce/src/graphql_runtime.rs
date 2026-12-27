@@ -728,13 +728,65 @@ pub(crate) fn selected_order_compensation_from_host(
         .unwrap_or_else(|| host.shared_get::<OrderCompensation>())
 }
 
+pub(crate) fn selected_inventory_shipment_from_host(
+    host: &rustok_api::HostRuntimeContext,
+) -> Option<rustok_inventory_ports::InventoryShipmentNativePort<sea_orm::DatabaseTransaction>> {
+    type Shipment =
+        rustok_inventory_ports::InventoryShipmentNativePort<sea_orm::DatabaseTransaction>;
+    host.shared_get::<Option<Shipment>>()
+        .unwrap_or_else(|| host.shared_get::<Shipment>())
+}
+
+fn selected_inventory_shipment_from_context(
+    ctx: &Context<'_>,
+) -> Option<rustok_inventory_ports::InventoryShipmentNativePort<sea_orm::DatabaseTransaction>> {
+    type Shipment =
+        rustok_inventory_ports::InventoryShipmentNativePort<sea_orm::DatabaseTransaction>;
+    if let Some(inputs) = ctx.data_opt::<GraphqlRuntimeInputs>() {
+        return selected_inventory_shipment_from_host(inputs.host());
+    }
+    ctx.data_opt::<Option<Shipment>>()
+        .cloned()
+        .unwrap_or_else(|| ctx.data_opt::<Shipment>().cloned())
+}
+
+pub(crate) fn selected_return_restock_from_host(
+    host: &rustok_api::HostRuntimeContext,
+) -> Option<Arc<dyn rustok_inventory_ports::InventoryReturnRestockPort>> {
+    type Restock = Arc<dyn rustok_inventory_ports::InventoryReturnRestockPort>;
+    host.shared_get::<Option<Restock>>()
+        .unwrap_or_else(|| host.shared_get::<Restock>())
+}
+
+fn selected_return_restock_from_context(
+    ctx: &Context<'_>,
+) -> Option<Arc<dyn rustok_inventory_ports::InventoryReturnRestockPort>> {
+    type Restock = Arc<dyn rustok_inventory_ports::InventoryReturnRestockPort>;
+    if let Some(data) = ctx.data_opt::<CommerceGraphqlRuntimeData>() {
+        return data.return_restock_port.clone();
+    }
+    if let Some(inputs) = ctx.data_opt::<rustok_api::graphql::GraphqlRuntimeInputs>() {
+        return selected_return_restock_from_host(inputs.host());
+    }
+    ctx.data_opt::<Option<Restock>>()
+        .cloned()
+        .unwrap_or_else(|| ctx.data_opt::<Restock>().cloned())
+}
+
+pub(crate) fn selected_checkout_inventory_from_host(
+    host: &rustok_api::HostRuntimeContext,
+) -> Option<rustok_inventory_ports::InventoryCheckoutPorts> {
+    type Checkout = rustok_inventory_ports::InventoryCheckoutPorts;
+    host.shared_get::<Option<Checkout>>()
+        .unwrap_or_else(|| host.shared_get::<Checkout>())
+}
+
 pub(crate) fn selected_inventory_availability_from_host(
     host: &rustok_api::HostRuntimeContext,
 ) -> Option<Arc<dyn rustok_inventory_ports::InventoryReservationPort>> {
     host.shared_get::<Option<Arc<dyn rustok_inventory_ports::InventoryReservationPort>>>()
         .unwrap_or_else(|| {
-            host.shared_get::<rustok_inventory::InventoryCheckoutRuntime>()
-                .map(|owner| owner.availability_port())
+            selected_checkout_inventory_from_host(host).map(|owner| owner.availability_port())
         })
 }
 type ChannelAdmission = Arc<dyn rustok_channel_ports::ActiveChannelSelectionPort>;
@@ -863,6 +915,7 @@ pub struct CommerceGraphqlRuntimeData {
     pricing_read_port: Option<Arc<dyn rustok_pricing_ports::PricingReadPort>>,
     inventory_availability_port: Option<Arc<dyn rustok_inventory_ports::InventoryReservationPort>>,
     inventory_reference: rustok_inventory::InventoryProductAvailabilityRuntime,
+    return_restock_port: Option<Arc<dyn rustok_inventory_ports::InventoryReturnRestockPort>>,
 }
 
 impl CommerceGraphqlRuntimeData {
@@ -1034,6 +1087,7 @@ pub fn attach_schema_data(
         pricing_read_port: selected_pricing_read_from_host(inputs.host()),
         inventory_availability_port: selected_inventory_availability_from_host(inputs.host()),
         inventory_reference: selected_inventory_reference_from_host(inputs.host()),
+        return_restock_port: selected_return_restock_from_host(inputs.host()),
     })
 }
 
@@ -1161,16 +1215,12 @@ pub(crate) fn fulfillment_command_runtime_from_context(
                     provider_registry,
                     port.clone(),
                 ),
-                None => match (
-                    ctx.data_opt::<CommerceOrderReadRuntime>(),
-                    ctx.data_opt::<rustok_core::events::TransactionalEventBus>(),
-                ) {
-                    (Some(reads), Some(events)) => CommerceFulfillmentCommandRuntime::in_process(
+                None => match ctx.data_opt::<CommerceOrderReadRuntime>() {
+                    Some(reads) => CommerceFulfillmentCommandRuntime::in_process(
                         db.clone(),
-                        events.clone(),
                         provider_registry,
                         reads.order_read_port(),
-                        selected_inventory_reference_from_context(ctx),
+                        selected_inventory_shipment_from_context(ctx),
                     ),
                     _ => CommerceFulfillmentCommandRuntime::in_process_with_shipment_stock(
                         db.clone(),
@@ -1423,12 +1473,11 @@ pub(crate) fn return_completion_orchestration_from_context(
     match ctx.data_opt::<CommerceGraphqlRuntimeData>() {
         Some(runtime) => crate::ReturnCompletionOrchestrationService::new(
             db,
-            event_bus,
             runtime.order_read_runtime().order_read_port(),
             runtime.order_post_order_command_runtime().command_port(),
             runtime.payment_read_runtime().admin_read_port(),
             runtime.payment_command_runtime().refund_command_port(),
-            selected_inventory_reference_from_context(ctx),
+            selected_return_restock_from_context(ctx),
         ),
         None => {
             let order_read_runtime = CommerceOrderReadRuntime::in_process_with_runtime(
@@ -1445,12 +1494,11 @@ pub(crate) fn return_completion_orchestration_from_context(
             let payment_command_runtime = payment_command_runtime_from_context(ctx, db.clone());
             crate::ReturnCompletionOrchestrationService::new(
                 db,
-                event_bus,
                 order_read_runtime.order_read_port(),
                 order_command_runtime.command_port(),
                 payment_read_runtime.admin_read_port(),
                 payment_command_runtime.refund_command_port(),
-                selected_inventory_reference_from_context(ctx),
+                selected_return_restock_from_context(ctx),
             )
         }
     }
@@ -1463,6 +1511,118 @@ mod product_port_selection_tests {
         ProductCatalogCommandPort, ProductCatalogReadPort, ProductCatalogSchemaReadPort,
         ProductCatalogSchemaWritePort,
     };
+
+    #[tokio::test]
+    async fn checkout_inventory_pair_is_selected_or_withdrawn_as_one_binding() {
+        use rustok_inventory_ports::{InventoryCheckoutPorts, InventoryReservationPort};
+        let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
+        let events = rustok_test_utils::mock_non_durable_event_bus();
+        let inventory = rustok_inventory::in_process_inventory_checkout_ports(
+            crate::services::context::embedded_inventory_product_reference(&db),
+            db.clone(),
+            events.clone(),
+        );
+        let host =
+            rustok_api::HostRuntimeContext::new(db.clone()).with_shared_value(inventory.clone());
+        let selected = selected_checkout_inventory_from_host(&host).unwrap();
+        assert!(Arc::ptr_eq(
+            &selected.availability_port(),
+            &inventory.availability_port()
+        ));
+        assert!(Arc::ptr_eq(
+            &selected.reservation_port(),
+            &inventory.reservation_port()
+        ));
+        let withheld = host.with_shared_value(None::<InventoryCheckoutPorts>);
+        assert!(selected_checkout_inventory_from_host(&withheld).is_none());
+        assert!(selected_inventory_availability_from_host(&withheld).is_none());
+        let storefront = crate::storefront_checkout_runtime::StorefrontCheckoutRuntime::from_host_shipping_option_reader(
+            &withheld, events.clone(),
+        ).with_host_checkout_inventory(&withheld);
+        assert!(storefront.selected_checkout_inventory().is_none());
+        let read_only = withheld.with_shared_value(Some(inventory.availability_port()));
+        assert!(selected_checkout_inventory_from_host(&read_only).is_none());
+        assert!(Arc::ptr_eq(
+            &selected_inventory_availability_from_host(&read_only).unwrap(),
+            &inventory.availability_port(),
+        ));
+        let explicit = rustok_api::HostRuntimeContext::new(db)
+            .with_shared_value(Some(inventory.clone()))
+            .with_shared_value(None::<Arc<dyn InventoryReservationPort>>);
+        assert!(selected_checkout_inventory_from_host(&explicit).is_some());
+        assert!(selected_inventory_availability_from_host(&explicit).is_none());
+    }
+
+    #[tokio::test]
+    async fn shipment_selection_requires_one_native_preparation_and_movement_binding() {
+        type Shipment =
+            rustok_inventory_ports::InventoryShipmentNativePort<sea_orm::DatabaseTransaction>;
+        type Preparation = Arc<dyn rustok_inventory_ports::InventoryShipmentPreparationPort>;
+        let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
+        let events = rustok_test_utils::mock_non_durable_event_bus();
+        let reference = crate::services::context::embedded_inventory_transaction_reference();
+        let reader: Preparation = Arc::new(
+            rustok_inventory::shipment_stock::InventoryShipmentRuntime::in_process(
+                reference.clone(),
+                db.clone(),
+                events.clone(),
+            ),
+        );
+        let host = rustok_api::HostRuntimeContext::new(db.clone())
+            .with_shared_value(reference.clone())
+            .with_shared_value(reader);
+        assert!(selected_inventory_shipment_from_host(&host).is_none());
+        let selected = rustok_inventory::shipment_stock::in_process_inventory_shipment_port(
+            reference, db, events,
+        );
+        let host = host.with_shared_value(selected.clone());
+        assert!(Arc::ptr_eq(
+            &selected_inventory_shipment_from_host(&host).unwrap(),
+            &selected
+        ));
+        let host = host.with_shared_value(None::<Shipment>);
+        assert!(selected_inventory_shipment_from_host(&host).is_none());
+        let host = host.with_shared_value(Some(selected.clone()));
+        assert!(Arc::ptr_eq(
+            &selected_inventory_shipment_from_host(&host).unwrap(),
+            &selected
+        ));
+    }
+
+    #[tokio::test]
+    async fn return_restock_selection_never_reconstructs_inventory_from_product_reference() {
+        type Restock = Arc<dyn rustok_inventory_ports::InventoryReturnRestockPort>;
+        let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
+        let events = rustok_test_utils::mock_non_durable_event_bus();
+        let reference = crate::services::context::embedded_inventory_transaction_reference();
+        let host =
+            rustok_api::HostRuntimeContext::new(db.clone()).with_shared_value(reference.clone());
+        assert!(selected_return_restock_from_host(&host).is_none());
+        let restock = rustok_inventory::return_restock::in_process_return_restock_port(
+            reference,
+            db.clone(),
+            events.clone(),
+        );
+        assert!(restock.supports_tracked_restock());
+        let host = host.with_shared_value(restock.clone());
+        assert!(Arc::ptr_eq(
+            &selected_return_restock_from_host(&host).unwrap(),
+            &restock
+        ));
+        let host = host.with_shared_value(None::<Restock>);
+        assert!(selected_return_restock_from_host(&host).is_none());
+        let limited = rustok_inventory::return_restock::in_process_return_restock_port(
+            rustok_inventory::InventoryProductAvailabilityRuntime::default(),
+            db,
+            events,
+        );
+        assert!(!limited.supports_tracked_restock());
+        let host = host.with_shared_value(Some(limited.clone()));
+        assert!(Arc::ptr_eq(
+            &selected_return_restock_from_host(&host).unwrap(),
+            &limited
+        ));
+    }
 
     #[tokio::test]
     async fn inventory_native_reference_is_selected_and_explicit_withdrawal_is_authoritative() {
@@ -1497,7 +1657,7 @@ mod product_port_selection_tests {
             read.clone(),
             native_pricing_channel_runtime(db.clone()),
         );
-        let inventory = rustok_inventory::InventoryCheckoutRuntime::in_process(
+        let inventory = rustok_inventory::in_process_inventory_checkout_ports(
             crate::services::context::embedded_inventory_product_reference(&db),
             db.clone(),
             events.clone(),

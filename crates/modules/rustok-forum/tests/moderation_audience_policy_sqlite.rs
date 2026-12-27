@@ -1,3 +1,6 @@
+#[path = "support/taxonomy_reads.rs"]
+mod taxonomy_reads;
+use rustok_forum as forum_under_test;
 #[path = "support/posting_cooldown.rs"]
 mod posting_cooldown;
 
@@ -17,8 +20,8 @@ use rustok_forum::{
 use rustok_outbox::{OutboxModule, OutboxTransport, TransactionalEventBus};
 use rustok_taxonomy::TaxonomyModule;
 use sea_orm::{
-    ActiveModelTrait, ActiveValue::Set, ConnectOptions, ConnectionTrait, Database,
-    DatabaseConnection, EntityTrait, IntoActiveModel,
+    ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectOptions, ConnectionTrait, Database,
+    DatabaseConnection, EntityTrait, IntoActiveModel, QueryFilter,
 };
 use sea_orm_migration::SchemaManager;
 use uuid::Uuid;
@@ -490,7 +493,10 @@ async fn moderation_audience_gates_topic_reply_and_solution_owner_paths() {
         Err(ForumError::Forbidden(_))
     ));
     assert!(
-        rustok_forum::entities::forum_solution::Entity::find_by_id((solution_topic, tenant_id,))
+        rustok_api::StorageScope::try_from(tenant_id)
+            .unwrap()
+            .rows::<rustok_forum::entities::forum_solution::Entity>()
+            .filter(rustok_forum::entities::forum_solution::Column::TopicId.eq(solution_topic))
             .one(&db)
             .await
             .expect("solution lookup should succeed")
@@ -503,7 +509,10 @@ async fn moderation_audience_gates_topic_reply_and_solution_owner_paths() {
         .await
         .expect("topic author owner scope should not be narrowed by moderator audience");
     assert!(
-        rustok_forum::entities::forum_solution::Entity::find_by_id((solution_topic, tenant_id,))
+        rustok_api::StorageScope::try_from(tenant_id)
+            .unwrap()
+            .rows::<rustok_forum::entities::forum_solution::Entity>()
+            .filter(rustok_forum::entities::forum_solution::Column::TopicId.eq(solution_topic))
             .one(&db)
             .await
             .expect("solution lookup should succeed")
@@ -535,7 +544,17 @@ async fn moderation_audience_inherits_clears_and_enforces_database_bounds() {
     )
     .await;
 
-    let policies = ForumCategoryModerationAudiencePolicyService::new(db.clone());
+    // Hierarchy is owned by the selected Taxonomy port, not the Forum-local
+    // row. Use the shared read-only provider with the exact fixture ancestry.
+    let taxonomy = taxonomy_reads::TestTaxonomy {
+        tenant: tenant_id,
+        category: child,
+        parent: root,
+        require_transaction: true,
+        ..taxonomy_reads::TestTaxonomy::new()
+    };
+    let policies = ForumCategoryModerationAudiencePolicyService::new(db.clone())
+        .with_taxonomy_port(std::sync::Arc::new(taxonomy));
     policies
         .set(
             tenant_id,
@@ -567,7 +586,14 @@ async fn moderation_audience_inherits_clears_and_enforces_database_bounds() {
         )
         .await
         .expect("bounded child moderation layer should persist");
-    assert_eq!(child_policy.effective_layers.len(), 2);
+    assert_eq!(
+        child_policy
+            .effective_layers
+            .iter()
+            .map(|layer| layer.category_id)
+            .collect::<Vec<_>>(),
+        vec![root, child]
+    );
     assert_eq!(
         child_policy
             .configured_constraints
@@ -616,5 +642,12 @@ async fn moderation_audience_inherits_clears_and_enforces_database_bounds() {
         .await
         .expect("empty moderation constraints should clear only the child layer");
     assert!(cleared.configured_constraints.is_none());
-    assert_eq!(cleared.effective_layers.len(), 1);
+    assert_eq!(
+        cleared
+            .effective_layers
+            .iter()
+            .map(|layer| layer.category_id)
+            .collect::<Vec<_>>(),
+        vec![root]
+    );
 }

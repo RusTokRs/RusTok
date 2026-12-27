@@ -33,7 +33,7 @@ pub struct StorefrontCheckoutRuntime {
     pricing_read_port: Option<Arc<dyn PricingReadPort>>,
     storefront_languages: Option<rustok_api::StorefrontLanguages>,
     region_read_port: Option<Arc<dyn RegionReadPort>>,
-    checkout_inventory: Option<rustok_inventory::InventoryCheckoutRuntime>,
+    checkout_inventory: Option<rustok_inventory_ports::InventoryCheckoutPorts>,
     order_compensation_port: Option<Arc<dyn CheckoutOrderCompensationPort>>,
     payment_compensation_port: Option<Arc<dyn CheckoutPaymentCompensationPort>>,
     payment_collection_port: Option<Arc<dyn PaymentCollectionPort>>,
@@ -257,13 +257,13 @@ impl StorefrontCheckoutRuntime {
 
     pub fn with_host_checkout_inventory(self, host: &rustok_api::HostRuntimeContext) -> Self {
         self.with_checkout_inventory(
-            host.shared_get::<rustok_inventory::InventoryCheckoutRuntime>(),
+            crate::graphql_runtime::selected_checkout_inventory_from_host(host),
         )
     }
 
     pub(crate) fn with_checkout_inventory(
         mut self,
-        inventory: Option<rustok_inventory::InventoryCheckoutRuntime>,
+        inventory: Option<rustok_inventory_ports::InventoryCheckoutPorts>,
     ) -> Self {
         self.checkout_inventory = inventory;
         self
@@ -271,7 +271,7 @@ impl StorefrontCheckoutRuntime {
 
     pub(crate) fn selected_checkout_inventory(
         &self,
-    ) -> Option<&rustok_inventory::InventoryCheckoutRuntime> {
+    ) -> Option<&rustok_inventory_ports::InventoryCheckoutPorts> {
         self.checkout_inventory.as_ref()
     }
 

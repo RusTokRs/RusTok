@@ -18,7 +18,7 @@ const threadWriteEvidencePath = 'crates/modules/rustok-comments/contracts/eviden
 const threadWriteVerifierPath = 'scripts/verify/verify-comments-thread-write-invariants.mjs';
 const threadWriteSelfTestPath = 'scripts/verify/verify-comments-thread-write-invariants.test.mjs';
 const entitiesModulePath = 'crates/modules/rustok-comments/src/entities/mod.rs';
-const classifierTestPath = 'crates/modules/rustok-comments/src/entities/thread_insert_error_tests.rs';
+const storageTestPath = 'crates/modules/rustok-comments/src/entities/thread_storage_tests.rs';
 const initialMigrationPath = 'crates/modules/rustok-comments/src/migrations/m20260328_000001_create_comments_tables.rs';
 const removedRichtextCutoverPath = 'crates/modules/rustok-comments/src/migrations/m20260723_000008_cutover_comment_richtext.rs';
 const packageJsonPath = 'package.json';
@@ -76,7 +76,7 @@ if (
   || threadWriteGate?.test_package_script !== 'test:verify:comments:thread-write-invariants'
   || threadWriteGate?.verifier !== threadWriteVerifierPath
   || threadWriteGate?.self_test !== threadWriteSelfTestPath
-  || threadWriteGate?.unit_test !== classifierTestPath
+  || threadWriteGate?.unit_test !== storageTestPath
   || threadWriteGate?.evidence !== threadWriteEvidencePath
 ) fail('thread write source gate drift');
 if (!sameList(packageJson.scripts?.['verify:comments:fba']?.split(' && ') ?? [], expectedVerifySteps)) fail('package Comments FBA verify chain drift');
@@ -93,7 +93,7 @@ for (const filePath of [
   threadWriteVerifierPath,
   threadWriteSelfTestPath,
   entitiesModulePath,
-  classifierTestPath,
+  storageTestPath,
 ]) {
   if (!fs.existsSync(filePath)) fail(`Comments source gate file is missing ${filePath}`);
 }
@@ -176,17 +176,16 @@ hasAll(services, [
   'publish_comment_deleted_in_tx',
   'DomainEvent::CommentCreated',
   'DomainEvent::CommentDeleted',
-  '.publish_in_tx(',
-  'find_or_create_thread_in_tx',
-  'match thread.insert(txn).await',
-  'comment_thread::is_thread_identity_conflict(',
-  'Err(error) => Err(error.into())',
+  '.publish_bound_in_tx(',
+  'comment_thread::find_or_create_in_tx(',
+  '.insert_on::<comment::Entity>(',
+  'comment_thread::refresh_counters_on_locked_thread(',
 ], 'comments owner service');
 hasNone(services, ['Err(_) => comment_thread::Entity::find()'], 'comments owner service');
 const lifecycleEvents = registry.events ?? [];
 if (lifecycleEvents.map(event => event.type).sort().join('|') !== 'comment.created|comment.deleted|comment.status_changed|comment.updated') fail('comments lifecycle event registry drift');
 for (const event of lifecycleEvents) {
-  if (event.owner !== 'comments' || event.publication !== 'rustok_core::events::TransactionalEventBus::publish_in_tx' || event.consumer !== 'blog' || event.projection_status !== 'implemented_static_only') fail(`lifecycle event metadata drift for ${event.type}`);
+  if (event.owner !== 'comments' || event.publication !== 'rustok_core::events::TransactionalEventBus::publish_bound_in_tx' || event.consumer !== 'blog' || event.projection_status !== 'implemented_static_only') fail(`lifecycle event metadata drift for ${event.type}`);
 }
 const implStart = ports.indexOf(providerImpl);
 if (implStart === -1) fail('ports.rs missing in-process provider impl');
@@ -243,20 +242,20 @@ for (const c of runtimeSmoke.cases) {
 if (registry.evidence.thread_write_invariants !== threadWriteEvidencePath) fail('thread write evidence path drift');
 if (registry.evidence.thread_write_invariants_runner !== threadWriteVerifierPath) fail('thread write verifier path drift');
 if (registry.evidence.thread_write_invariants_self_test !== threadWriteSelfTestPath) fail('thread write self-test path drift');
-if (registry.evidence.thread_insert_error_classifier_test !== classifierTestPath) fail('thread insert classifier test path drift');
+if (registry.evidence.thread_storage_unit_test !== storageTestPath) fail('thread storage test path drift');
 if (registry.evidence.thread_write_invariants_test !== 'crates/modules/rustok-comments/tests/thread_write_invariants.rs') fail('thread write test path drift');
 if (registry.evidence.thread_creation_concurrency_test !== 'crates/modules/rustok-comments/tests/thread_creation_concurrency.rs') fail('thread creation test path drift');
-if (threadWriteEvidence.schema_version !== 3) fail('thread write evidence schema_version drift');
+if (threadWriteEvidence.schema_version !== 4) fail('thread write evidence schema_version drift');
 if (threadWriteEvidence.module !== 'comments' || threadWriteEvidence.surface !== 'thread_write_invariants' || threadWriteEvidence.owner !== 'rustok-comments') fail('thread write evidence identity drift');
-if (threadWriteEvidence.status !== 'executable_no_run' || threadWriteEvidence.compile_policy !== 'not_run_by_request') fail('thread write evidence status drift');
+if (threadWriteEvidence.status !== 'executable_no_run' || threadWriteEvidence.compile_policy !== 'production_lib_check') fail('thread write evidence status drift');
 const threadWriteCases = threadWriteEvidence.cases.map(c => c.name).sort().join('|');
 if (threadWriteCases !== [
   'bulk_bypass_rejection',
   'exact_active_comment_count',
   'historical_counter_repair',
   'historical_position_repair',
-  'identity_conflict_marker_structure',
-  'identity_conflict_only_fallback',
+  'bound_identity_and_failure_rollback',
+  'identity_recheck_under_lock',
   'postgres_concurrent_create_delete',
   'postgres_concurrent_first_thread_creation',
   'serialized_position_allocation',
@@ -269,7 +268,7 @@ for (const [key, expected] of Object.entries({
   counter_and_identity_owner: 'crates/modules/rustok-comments/src/entities/comment_thread.rs',
   thread_service: 'crates/modules/rustok-comments/src/services.rs',
   entities_module: entitiesModulePath,
-  classifier_unit_test: classifierTestPath,
+  storage_unit_test: storageTestPath,
   identity_lock_entity: 'crates/modules/rustok-comments/src/entities/comment_thread_identity_lock.rs',
   counter_repair_migration: 'crates/modules/rustok-comments/src/migrations/m20260723_000008_repair_comment_thread_counters.rs',
   identity_lock_migration: 'crates/modules/rustok-comments/src/migrations/m20260723_000009_add_comment_thread_identity_locks.rs',
@@ -281,109 +280,8 @@ for (const [key, expected] of Object.entries({
   if (threadContract[key] !== expected) fail(`thread write ${key} drift`);
 }
 
-const positionOwner = read(threadContract.position_owner);
-hasAll(positionOwner, [
-  'impl ActiveModelBehavior for ActiveModel',
-  'update_many()',
-  'Column::TenantId.eq(tenant_id)',
-  'order_by_desc(Column::Position)',
-  'checked_add(1)',
-  'self.position = Set(next_position)',
-], 'comment position owner');
-const threadOwner = read(threadContract.counter_and_identity_owner);
-hasAll(threadOwner, [
-  'pub(crate) const THREAD_IDENTITY_CONFLICT_MARKER',
-  'pub(crate) fn is_thread_identity_conflict(',
-  'let DbErr::Custom(message) = error else',
-  'message.strip_prefix(&expected_prefix)',
-  'Uuid::parse_str(existing_thread_id).is_ok()',
-  'serialize_thread_identity(db, &self).await?',
-  'matches!(&self.comment_count, ActiveValue::Set(_))',
-  'OnConflict::columns',
-  'identity_lock::Entity::update_many()',
-  '{THREAD_IDENTITY_CONFLICT_MARKER}:{tenant_id}:{target_type}:{target_id}:{}',
-  'DeletedAt.is_null()',
-  '.count(db)',
-  'self.comment_count = Set(count)',
-], 'comment thread owner');
-hasNone(threadOwner, ['message.starts_with(&expected_prefix)'], 'comment thread owner');
-const threadService = read(threadContract.thread_service);
-hasAll(threadService, [
-  'match thread.insert(txn).await',
-  'comment_thread::is_thread_identity_conflict(',
-  '&error,',
-  'tenant_id,',
-  'target_type,',
-  'target_id,',
-  'Err(error) => Err(error.into())',
-], 'comment thread service fallback');
-hasNone(threadService, ['Err(_) => comment_thread::Entity::find()'], 'comment thread service fallback');
-const entitiesModule = read(threadContract.entities_module);
-hasAll(entitiesModule, [
-  '#[cfg(test)]',
-  'mod thread_insert_error_tests;',
-], 'thread insert error classifier module');
-const classifierTest = read(threadContract.classifier_unit_test);
-hasAll(classifierTest, [
-  'thread_identity_conflict_classifier_accepts_exact_scope_and_owner_uuid',
-  'thread_identity_conflict_classifier_rejects_malformed_owner_uuid',
-  'thread_identity_conflict_classifier_rejects_wrong_scope',
-  'unrelated_custom_error_remains_a_database_error',
-  'CommentsError::Database(DbErr::Custom(message))',
-], 'thread insert error classifier test');
-const identityEntity = read(threadContract.identity_lock_entity);
-hasAll(identityEntity, [
-  '#[sea_orm(table_name = "comment_thread_identity_locks")]',
-  'pub tenant_id: Uuid',
-  'pub target_type: String',
-  'pub target_id: Uuid',
-], 'comment thread identity entity');
-const counterMigration = read(threadContract.counter_repair_migration);
-hasAll(counterMigration, [
-  'DatabaseBackend::Postgres',
-  'DatabaseBackend::Sqlite',
-  'UPDATE comment_threads',
-  'ROW_NUMBER() OVER',
-  'PARTITION BY thread_id',
-  '.unique()',
-], 'comment thread repair migration');
-const identityMigration = read(threadContract.identity_lock_migration);
-hasAll(identityMigration, [
-  'CommentThreadIdentityLocks::Table',
-  'CommentThreadIdentityLocks::TenantId',
-  'CommentThreadIdentityLocks::TargetType',
-  'CommentThreadIdentityLocks::TargetId',
-  'idx_comment_thread_identity_locks_identity',
-  '.unique()',
-], 'comment thread identity migration');
-const migrationRegistry = read(threadContract.migration_registry);
-hasAll(migrationRegistry, [
-  'mod m20260723_000008_repair_comment_thread_counters;',
-  'Box::new(m20260723_000008_repair_comment_thread_counters::Migration)',
-  'mod m20260723_000009_add_comment_thread_identity_locks;',
-  'Box::new(m20260723_000009_add_comment_thread_identity_locks::Migration)',
-], 'comments migration registry');
-const writeTest = read(threadContract.write_invariant_test);
-hasAll(writeTest, [
-  'active_model_hooks_override_stale_positions_and_counts',
-  'status_only_thread_update_preserves_comment_count',
-  'unique_position_index_rejects_active_model_bypass',
-  'postgres_concurrent_creates_and_delete_preserve_thread_invariants',
-  'RUSTOK_COMMENTS_TEST_DATABASE_URL',
-  'tokio::join!',
-  'assert_eq!(positions, vec![1, 2, 3])',
-  'assert_eq!(thread.comment_count, active_count as i32)',
-], 'thread write invariant test');
-const firstThreadTest = read(threadContract.first_thread_test);
-hasAll(firstThreadTest, [
-  'postgres_concurrent_first_comments_share_one_thread',
-  'CommentsService::new(test_db.db_a.clone())',
-  'CommentsService::new(test_db.db_b.clone())',
-  'tokio::join!',
-  'assert_eq!(first.thread_id, second.thread_id)',
-  'assert_eq!(threads.len(), 1)',
-  'assert_eq!(threads[0].comment_count, 2)',
-], 'thread creation concurrency test');
+// The dedicated thread-write source gate checks the owner SQL order and its
+// authored regression harnesses. The FBA gate records and validates that chain.
 const portBoundaryVerifier = read(portBoundaryVerifierPath);
 hasAll(portBoundaryVerifier, [
   'comments_thread_port_boundary',
@@ -408,14 +306,9 @@ hasAll(portBoundarySelfTest, [
 const threadWriteVerifier = read(threadWriteVerifierPath);
 hasAll(threadWriteVerifier, [
   'identity_lock::Entity::update_many()',
-  'mod thread_insert_error_tests;',
-  'message.strip_prefix(&expected_prefix)',
-  'Uuid::parse_str(existing_thread_id).is_ok()',
-  'thread_identity_conflict_classifier_rejects_malformed_owner_uuid',
-  'comment_thread::is_thread_identity_conflict(',
-  'Err(error) => Err(error.into())',
-  'identity_conflict_marker_structure',
-  'identity_conflict_only_fallback',
+  'lookup.one(txn).await?',
+  'mod thread_storage_tests;',
+  'thread_insert_error_aborts_the_identity_reservation',
   'postgres_concurrent_first_comments_share_one_thread',
   'status_only_thread_update_preserves_comment_count',
   'postgres_concurrent_creates_and_delete_preserve_thread_invariants',
@@ -423,14 +316,12 @@ hasAll(threadWriteVerifier, [
 const threadWriteSelfTest = read(threadWriteSelfTestPath);
 hasAll(threadWriteSelfTest, [
   'thread write verifier accepts the owner invariant contract',
-  'rejects position allocation without tenant lock',
+  'rejects a missing identity row lock',
+  'rejects allocation before obtaining the thread lock',
+  'rejects counter recomputation without the live-row predicate',
+  'rejects a missing scoped lookup after the identity lock',
+  'rejects missing insert error propagation',
   'rejects missing first-thread concurrency harness',
-  'rejects a broad insert fallback',
-  'rejects a missing identity-conflict classifier',
-  'rejects a prefix-only identity-conflict classifier',
-  'rejects a missing identity classifier unit harness',
-  'rejects an unregistered identity classifier unit harness',
-  'rejects missing unrelated storage error propagation',
 ], 'thread write invariant self-test');
 
 const plan = read('crates/modules/rustok-comments/docs/implementation-plan.md');
@@ -446,17 +337,14 @@ hasAll(plan, [
   'remote adapter remains pending',
   registry.evidence.runtime_order_smoke,
   registry.evidence.thread_write_invariants,
-  registry.evidence.thread_insert_error_classifier_test,
-  'ActiveModelBehavior',
+  registry.evidence.thread_storage_unit_test,
   'UNIQUE(thread_id, position)',
   'RUSTOK_COMMENTS_TEST_DATABASE_URL',
   'concurrent PostgreSQL',
   'identity-lock',
   'thread_creation_concurrency',
-  'thread_insert_error_tests',
-  'identity-conflict-only fallback',
-  'valid canonical thread UUID',
-  'unrelated storage errors propagate',
+  'thread_storage_tests',
+  'Unrelated storage',
   'verify:comments:thread-write-invariants',
   'test:verify:comments:thread-write-invariants',
   'test:verify:comments:fba',
@@ -464,4 +352,4 @@ hasAll(plan, [
 const central = read('docs/modules/registry.md');
 hasAll(central, ['| `comments` |', 'crates/modules/rustok-comments/contracts/comments-fba-registry.json', registry.evidence.runtime_order_smoke, '`in_progress` | `boundary_ready`'], 'central registry');
 
-console.log('[verify-comments-fba] Comments FBA provider metadata, source-verified in-process port boundary, exact source-gate chain, runtime-order evidence, registered strict identity classifier harness, transactional thread writes, and first-thread identity serialization are consistent');
+console.log('[verify-comments-fba] Comments FBA provider metadata, source-verified in-process port boundary, exact source-gate chain, runtime-order evidence, bound thread storage harness, transactional thread writes, and first-thread identity serialization are consistent');

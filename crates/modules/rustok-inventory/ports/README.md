@@ -6,13 +6,32 @@ and request/response types from `rustok_inventory_ports`; no Inventory runtime,
 database, or event transport is required to compile a consumer.
 
 `InventoryReturnRestockPort` handles operator-approved returns against saved Order
-allocations, with exact replay per return item. Commerce uses an embedded binding
-to the same stock ledger as shipment. The port does not enable external wiring.
+allocations, with exact replay per return item. Host composition selects the
+embedded binding to the same stock ledger as shipment; Commerce receives only
+the optional public port, not the Product reference or an owner factory.
+`supports_tracked_restock` describes the selected owner's fresh-admission
+capability, not a stock promise or tenant proof. A fresh tracked return requires
+that capability before resolution effects; a SKU-less restock still requires
+the selected owner to report exact untracked identities. An explicit no-goods
+decision requires no restock port. Recovery of an already completed return
+calls the selected owner irrespective of fresh-admission capability; only the
+owner can resolve its original ledger identity. An absent owner is a typed
+refusal, not an empty stock outcome. The port does not enable external wiring
+or a separate stock authority from native shipment.
 
 `InventoryShipmentPreparationPort` checks a saved Order/Fulfillment batch before a
 carrier operation. The embedded adapter rolls back its proof probe and persists
 no stock, receipt, or events. The port neither reserves stock nor replaces the
 subsequent embedded movement in Fulfillment's transaction.
+`InventoryShipmentTransactionPort` extends that preparation interface with
+a host-supplied associated transaction type; `InventoryShipmentNativePort<T>`
+is one selected shared binding. The native owner rechecks the exact prepared
+batch and applies stock, provenance and Events in the borrowed Fulfillment
+transaction, never opening or committing a separate transaction. A standalone
+preparation capability does not authorize movement; explicit withdrawal must
+fail closed. The host, not Commerce, constructs the native adapter over one
+database and selected Product/Events collaborators. No wire transport or
+cross-database atomicity is implied.
 
 New reservation integrations must use `InventoryReservationIdentityPort`.
 The quantity-only commands are not idempotent and cannot operate on keyed checkout
@@ -28,3 +47,19 @@ requested SKU in order. A genuine zero requires a known Inventory item and
 no available units in visible locations. An incomplete identity or stock
 projection is unavailable, not zero. This capability does not reserve
 stock or determine backorders and does not by itself install a transport.
+
+
+## Selected checkout pair and public channel policy
+
+`InventoryCheckoutPorts` carries the selected availability and durable
+reservation identity capabilities as one trusted composition binding. Creating
+a pair does not create a durable reservation, prove remote placement or grant
+write authority; the host binds both to the same owner. The native owner factory
+`in_process_inventory_checkout_ports` builds both over one stock authority,
+selected Product reference and event publisher. An explicit withdrawal cannot
+be reconstructed from an availability-only reader.
+
+The pure stock-location visibility helpers are defined here. A malformed,
+duplicate or noncanonical allowlist denies visibility; a valid omitted/empty
+allowlist remains unrestricted. Querying actual location metadata and stock
+quantities remains the Inventory owner's responsibility.

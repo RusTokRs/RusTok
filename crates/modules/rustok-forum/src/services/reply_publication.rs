@@ -52,7 +52,9 @@ pub(crate) async fn apply_publication_change_in_tx(
 ) -> ForumResult<Uuid> {
     let solution_delta = if !became_public {
         let removed = forum_solution::Entity::delete_many()
-            .filter(forum_solution::Column::TenantId.eq(tenant_id))
+            .filter(
+                crate::services::storage_scope(tenant_id)?.predicate::<forum_solution::Entity>(),
+            )
             .filter(forum_solution::Column::TopicId.eq(reply.topic_id))
             .filter(forum_solution::Column::ReplyId.eq(reply.id))
             .exec(txn)

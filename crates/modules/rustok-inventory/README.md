@@ -142,6 +142,7 @@ its own stricter metadata contract.
 - Treat the backorder policy value `continue` case-insensitively across service write results,
   set/adjust/reserve/check-availability guardrails, admin read-side stock state, and
   commerce checkout/storefront compatibility paths through the exported policy helper.
+- Define portable public-channel metadata visibility; retain owner-only stock projections.
 - Own public-channel inventory visibility/projection helpers (`normalize_public_channel_slug`,
   channel-visibility metadata parsing, channel-visible available quantity loaders, and
   `PublicChannelInventoryProjection` / `PublicChannelInventoryVariantProjectionInput`) consumed

@@ -81,7 +81,7 @@ async fn forum_topic_and_user_mention_sources_support_notifications_profiles() {
     for recipient_id in [first_recipient, second_recipient] {
         subscriptions
             .set_category_subscription(
-                tenant_id,
+                rustok_api::StorageScope::try_from(tenant_id).unwrap(),
                 category.id,
                 SecurityContext::new(UserRole::Customer, Some(recipient_id)),
                 topic_subscription_context(
@@ -114,15 +114,16 @@ async fn forum_topic_and_user_mention_sources_support_notifications_profiles() {
         .await
         .expect("topic creation must succeed in notifications-off profile");
 
-    let topic_event = forum_domain_event::Entity::find()
-        .filter(forum_domain_event::Column::TenantId.eq(tenant_id))
+    let topic_event = rustok_api::StorageScope::try_from(tenant_id)
+        .unwrap()
+        .rows::<forum_domain_event::Entity>()
         .filter(forum_domain_event::Column::EventType.eq("forum.topic.created"))
         .order_by_desc(forum_domain_event::Column::SequenceNo)
         .one(&db)
         .await
         .expect("forum event query should succeed")
         .expect("topic-created event should be journaled");
-    let topic_source_event = source_event_ref(&topic_event);
+    let topic_source_event = source_event_ref(tenant_id, &topic_event);
 
     let on_registry = ModuleRegistry::new()
         .register(NotificationsModule)
@@ -251,7 +252,7 @@ async fn forum_topic_and_user_mention_sources_support_notifications_profiles() {
     let suppressed_security = SecurityContext::new(UserRole::Customer, Some(suppressed_watcher));
     subscriptions
         .set_category_subscription(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             category.id,
             suppressed_security.clone(),
             topic_subscription_context(tenant_id, &suppressed_security),
@@ -260,7 +261,7 @@ async fn forum_topic_and_user_mention_sources_support_notifications_profiles() {
         .expect("category subscription should be stored");
     subscriptions
         .set_topic_subscription(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             topic.id,
             topic_watcher_security.clone(),
             topic_subscription_context(tenant_id, &topic_watcher_security),
@@ -269,7 +270,7 @@ async fn forum_topic_and_user_mention_sources_support_notifications_profiles() {
         .expect("topic-level watching subscription should be stored");
     subscriptions
         .update_topic_subscription(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             topic.id,
             suppressed_security.clone(),
             topic_subscription_context(tenant_id, &suppressed_security),
@@ -327,11 +328,15 @@ async fn forum_topic_and_user_mention_sources_support_notifications_profiles() {
             .iter()
             .map(|candidate| candidate.recipient_id)
             .collect::<BTreeSet<_>>(),
-        BTreeSet::from([topic_watcher]),
-        "topic-level subscriptions resolve before the owning category"
+        BTreeSet::from([author_id, topic_watcher]),
+        "the auto-subscribed topic author and explicit topic watcher resolve before the owning category"
     );
 
-    let mut reply_recipients = BTreeSet::from([topic_watcher]);
+    let mut reply_recipients: BTreeSet<_> = reply_audience
+        .recipients()
+        .iter()
+        .map(|candidate| candidate.recipient_id)
+        .collect();
     let mut cursor = reply_audience
         .next_cursor()
         .cloned()
@@ -376,7 +381,7 @@ async fn forum_topic_and_user_mention_sources_support_notifications_profiles() {
     );
     assert_eq!(
         reply_recipients,
-        BTreeSet::from([first_recipient, topic_watcher])
+        BTreeSet::from([first_recipient, author_id, topic_watcher])
     );
     assert!(
         !reply_recipients.contains(&suppressed_watcher),
@@ -447,12 +452,11 @@ async fn forum_topic_and_user_mention_sources_support_notifications_profiles() {
         kind: NotificationTargetKind::new("forum.topic").expect("topic target kind"),
         id: deleted_topic.id,
     };
-    db.execute_unprepared(&format!(
-        "UPDATE forum_topics SET deleted_at = CURRENT_TIMESTAMP WHERE lower(hex(tenant_id)) = replace('{}', '-', '') AND lower(hex(id)) = replace('{}', '-', '')",
-        tenant_id, deleted_topic.id
-    ))
-    .await
-    .expect("soft-delete marker should be writable in regression setup");
+    TopicService::new(db.clone(), event_bus.clone())
+        .with_settings_providers(posting_cooldown::zero_cooldown_providers())
+        .delete(tenant_id, deleted_topic.id, admin.clone())
+        .await
+        .expect("owner soft-delete should atomically archive the topic");
     let deleted_authorization = provider
         .authorize_target_open(AuthorizeNotificationTargetRequest {
             tenant_id,
@@ -486,8 +490,9 @@ async fn forum_topic_and_user_mention_sources_support_notifications_profiles() {
         )
         .await
         .expect("channel-restricted topic should be created");
-    let restricted_event = forum_domain_event::Entity::find()
-        .filter(forum_domain_event::Column::TenantId.eq(tenant_id))
+    let restricted_event = rustok_api::StorageScope::try_from(tenant_id)
+        .unwrap()
+        .rows::<forum_domain_event::Entity>()
         .filter(forum_domain_event::Column::AggregateType.eq("topic"))
         .filter(forum_domain_event::Column::AggregateId.eq(restricted_topic.id))
         .filter(forum_domain_event::Column::EventType.eq("forum.topic.created"))
@@ -498,7 +503,7 @@ async fn forum_topic_and_user_mention_sources_support_notifications_profiles() {
     assert!(
         provider
             .describe_event(DescribeNotificationRequest {
-                event: source_event_ref(&restricted_event),
+                event: source_event_ref(tenant_id, &restricted_event),
             })
             .await
             .expect("restricted topic description should fail closed")
@@ -528,7 +533,7 @@ async fn forum_topic_and_user_mention_sources_support_notifications_profiles() {
     assert!(
         provider
             .describe_event(DescribeNotificationRequest {
-                event: source_event_ref(&restricted_mention_event),
+                event: source_event_ref(tenant_id, &restricted_mention_event),
             })
             .await
             .expect("restricted mention description should fail closed")
@@ -537,7 +542,7 @@ async fn forum_topic_and_user_mention_sources_support_notifications_profiles() {
 
     let mention_event =
         seed_user_mention_event(&db, tenant_id, author_id, topic.id, first_recipient).await;
-    let mention_source_event = source_event_ref(&mention_event);
+    let mention_source_event = source_event_ref(tenant_id, &mention_event);
     let mention_descriptor = provider
         .describe_event(DescribeNotificationRequest {
             event: mention_source_event.clone(),
@@ -602,10 +607,28 @@ async fn forum_topic_and_user_mention_sources_support_notifications_profiles() {
     assert!(closed_mention_page.recipients().is_empty());
     assert!(closed_mention_page.is_complete());
 
-    db.execute_unprepared("DROP TABLE forum_domain_events")
+    // A separate empty SQLite database exercises the real query failure
+    // without disabling or destroying the owner's journal foreign keys.
+    let missing_journal_db = Database::connect("sqlite::memory:")
         .await
-        .expect("test should remove the source journal");
-    let error = provider
+        .expect("empty fault fixture database should connect");
+    let mut missing_journal_extensions = ModuleRegistry::new()
+        .register(NotificationsModule)
+        .register(ForumModule)
+        .build_runtime_extensions()
+        .expect("fault fixture selects the same source factory");
+    let missing_journal_host = missing_journal_extensions.apply_to_host_runtime(
+        HostRuntimeContext::new(missing_journal_db)
+            .with_shared_value(forum_public_settings::default_settings_reader()),
+    );
+    let missing_journal_sources = materialize_notification_source_registry(
+        &mut missing_journal_extensions,
+        &missing_journal_host,
+    )
+    .expect("fault fixture source should materialize");
+    let error = missing_journal_sources
+        .get_by_str("forum")
+        .unwrap()
         .describe_event(DescribeNotificationRequest {
             event: topic_source_event,
         })
@@ -626,9 +649,12 @@ fn topic_subscription_context(tenant_id: Uuid, security: &SecurityContext) -> Po
     )
 }
 
-fn source_event_ref(event: &forum_domain_event::Model) -> NotificationSourceEventRef {
+fn source_event_ref(
+    tenant_id: Uuid,
+    event: &forum_domain_event::Model,
+) -> NotificationSourceEventRef {
     NotificationSourceEventRef::new(
-        event.tenant_id,
+        tenant_id,
         event.event_id,
         NotificationSourceSlug::new("forum").expect("source slug"),
         NotificationTypeKey::new(event.event_type.clone()).expect("event type"),
@@ -669,27 +695,41 @@ async fn seed_user_mention_event(
     .await
     .expect("user mention relation should persist");
 
-    forum_domain_event::ActiveModel {
-        sequence_no: NotSet,
-        event_id: Set(Uuid::new_v4()),
-        tenant_id: Set(tenant_id),
-        aggregate_type: Set("topic".to_string()),
-        aggregate_id: Set(topic_id),
-        event_type: Set("forum.mention.user_added".to_string()),
-        schema_version: Set(1),
-        actor_id: Set(Some(actor_id)),
-        payload: Set(serde_json::json!({
-            "source_kind": "topic",
-            "source_id": topic_id,
-            "source_revision_id": revision.revision_id,
-            "source_locale": "en",
-            "mentioned_user_id": mentioned_user_id,
-        })),
-        created_at: Set(Utc::now().into()),
-    }
-    .insert(db)
-    .await
-    .expect("user mention event should persist")
+    use sea_orm::TransactionTrait;
+    let storage = rustok_api::StorageScope::try_from(tenant_id).unwrap();
+    let txn = db.begin().await.expect("journal transaction");
+    let event_id = Uuid::new_v4();
+    storage
+        .insert_generated_on::<forum_domain_event::Entity>(
+            &txn,
+            forum_domain_event::ActiveModel {
+                sequence_no: NotSet,
+                event_id: Set(event_id),
+                aggregate_type: Set("topic".to_string()),
+                aggregate_id: Set(topic_id),
+                event_type: Set("forum.mention.user_added".to_string()),
+                schema_version: Set(1),
+                actor_id: Set(Some(actor_id)),
+                payload: Set(serde_json::json!({
+                    "source_kind": "topic",
+                    "source_id": topic_id,
+                    "source_revision_id": revision.revision_id,
+                    "source_locale": "en",
+                    "mentioned_user_id": mentioned_user_id,
+                })),
+                created_at: Set(Utc::now().into()),
+            },
+        )
+        .await
+        .expect("user mention event should persist");
+    txn.commit().await.expect("commit journal event");
+    storage
+        .rows::<forum_domain_event::Entity>()
+        .filter(forum_domain_event::Column::EventId.eq(event_id))
+        .one(db)
+        .await
+        .expect("read journal event")
+        .expect("user mention event should exist")
 }
 
 async fn setup() -> (DatabaseConnection, TransactionalEventBus) {

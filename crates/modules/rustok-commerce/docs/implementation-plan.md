@@ -1,5 +1,103 @@
 # RusToK ecommerce implementation plan
 
+
+## Selected native shipment transaction owner
+
+On base `6327825630`, Commerce receives the host-selected
+`InventoryShipmentNativePort<DatabaseTransaction>`, one public capability
+combining preparation and movement. The generic transaction trait extends
+the preparation trait and the host supplies the transaction handle type.
+The Inventory owner (not the Commerce adapter) binds the database, selected
+Product transaction proof and Events. HTTP mounted composition, mounted
+GraphQL and raw GraphQL use this capability; the orchestration and explicit
+fixture helpers receive it rather than constructing Inventory. Missing or
+withdrawn selection uses the existing Fulfillment closed stock port, not a
+Noop; a separate preparation-only provider cannot synthesize movement.
+An explicitly selected complete binding retains its identity on both the
+preflight and the later prepared batch. The latter calls the same owner in
+Fulfillment's borrowed transaction, with the same deadline, exact request
+matching, physical/allocation locks, progress provenance and Events.
+Preparation remains a rollback-only proof before carrier effects. No new
+stock storage, event protocol, independent remote transaction or provider
+journal is introduced. Checkout cancellation/compensation still retain the
+Inventory root dependency; no declaration count change.
+
+Verification: 55 source regressions and both relevant source guards pass,
+along with Inventory strict FBA and architecture/table checks. The selected
+real host regression is authored; scoped grouped Rust test packet is
+running. Full server/PG/deployed acceptance separate.
+
+## Selected return-restock owner
+
+Commerce's durable return completion and recovery consume the optional
+`InventoryReturnRestockPort` from the host, not the concrete Inventory
+runtime or Product transaction reference. Mounted HTTP/GraphQL and detached
+GraphQL select the same capability; explicit absence supersedes bare bindings.
+The native factory is only called by host composition (or an explicit test
+fixture) with selected Inventory/Product authority and Events; it shares the
+existing native shipment ledger, not an independent deployment stock owner.
+Fresh tracked admission uses the selected port's
+`supports_tracked_restock` before refund, order-change and completion effects.
+SKU-less selected goods still require a port; empty/no-goods plans do not.
+When an owner return is already completed but the Commerce journal has not
+completed, recovery invokes the same selected port and exact saved return-item
+identities before the journal checkpoint, irrespective of fresh admission.
+Completed Commerce journal replay remains read-only. Both a missing binding
+and unsupported tracked admission produce typed unavailable rather than
+fabricating untracked/zero stock. The persisted receipt, tx, idempotency,
+allocation, events and response validation are unchanged. Native shipment
+and checkout cancellation/compensation remain root dependencies. No
+declaration count changes.
+
+Verification: 814 scoped Rust successes (393 Commerce unit, 48 mounted
+owner failure, 91 GraphQL parity, 80 Inventory integration, 43 Order/Inventory
+reservation, 8 returns bridge, 144 Inventory owner and 7 portable), five
+ignored and the same previously reproduced Order ship/deliver state conflict.
+The selected-binding test and the focused fresh/recovery admission regression
+passed. Both source boundary verifiers, 47 source cases, strict Inventory
+layout, dependency/table/remediation checks passed. CodeGraph traced the
+existing owner constructor and both actual transports; new declarations
+are indexed, but unresolved graph references leave caller edges incomplete,
+so current source references were checked directly. Selected real host
+test authored, not executed: the selected server `cargo check --tests`
+was interrupted before completion while two concurrent Forum builds and
+the CodeGraph resolver occupied almost all RAM. Full server/PG/deployed
+acceptance remains separate. Next: selected shipment preparation and
+borrowed Fulfillment-transaction movement together, then checkout
+cancellation/compensation; retain actual native locks and Events in both.
+
+## Selected Inventory checkout pair
+
+The host binds the Inventory-owned `InventoryCheckoutPorts` pair directly,
+rather than passing a concrete owner runtime into Commerce. HTTP, GraphQL and
+staged checkout select both availability and durable identity reservations
+from the same composition binding; explicit absence or excluded Inventory or
+Product does not synthesize a local checkout owner. Independent selected
+availability is read-only and never creates a reservation binding. Public
+location metadata visibility now comes directly from the Inventory ports package.
+The compensation shim retains its error-safe adapter around the same portable identity port. Existing Order/checkout journals, receipt
+and adoption semantics are unchanged. The remaining direct Inventory root
+imports at that checkpoint were the explicitly native transaction and
+restock/shipment adapters; the subsequent restock cut is recorded above.
+This is a sub-operation cut, not an owner-root inventory reduction. Scoped
+tests passed 797 distinct cases after targeted fixture reruns: 392 Commerce
+unit, 35 checkout, 48 owner-failure cases, 91 GraphQL parity (one pre-existing
+Order state conflict remains), 80 Inventory integration, 144 Inventory unit,
+and 7 portable cases. Three pre-existing cases were ignored. The initial
+compilation exposed the error-safe compensation shim: its local
+`rustok_inventory` alias must continue to map the portable port errors rather
+than bypass the wrapper. No actual compensation owner-root edge was present
+in that import. The former metadata fixture now matches the manifest
+(Tenant/Customer are not required package dependencies), foreign-tenant
+fixtures use distinct deterministic slugs, and shipping-profile rejection
+asserts the existing static safe error messages and typed codes. Those six
+stale fixture cases pass in the scoped reruns; the known Order lifecycle
+ship/deliver conflict remains outside this Inventory checkout cut. The
+isolated portable suite passed 7/7. Strict Inventory FBA, architecture,
+table and selected availability/quantity guards passed. The exact selected
+server host test is authored but its cold build was interrupted; live
+PostgreSQL and deployment are not verified. The old storefront line-item error-safety guard (retired test-only resolver markers) and Inventory finite quantity error-mapping guard already fail at the recorded HEAD; isolated baseline source checks reproduced those same findings. They are not promoted to green by this cut.
+
 ## Region consumer verification (2026-11-05)
 
 Region mappings are private to their owner. Shared Commerce fixtures apply the

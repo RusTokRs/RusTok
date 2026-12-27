@@ -28,6 +28,16 @@ pub enum NavigationError {
 pub type NavigationResult<T> = Result<T, NavigationError>;
 
 impl NavigationError {
+    /// Public transports share the same redaction for infrastructure errors.
+    pub fn public_message(&self) -> String {
+        match self {
+            Self::Database(_) | Self::Core(_) => {
+                tracing::warn!(error = %self, "Navigation storage operation failed");
+                "Unable to access navigation data".into()
+            }
+            _ => self.to_string(),
+        }
+    }
     pub fn menu_not_found(menu_id: Uuid) -> Self {
         Self::MenuNotFound(menu_id)
     }

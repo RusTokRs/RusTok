@@ -304,7 +304,7 @@ impl CommerceCheckoutMutation {
         )
         .with_checkout_inventory(
             ctx.data_opt::<rustok_api::graphql::GraphqlRuntimeInputs>()
-                .and_then(|inputs| inputs.shared_get::<rustok_inventory::InventoryCheckoutRuntime>()),
+                .and_then(|inputs| crate::graphql_runtime::selected_checkout_inventory_from_host(inputs.host())),
         )
         .with_order_compensation_port(
             ctx.data_opt::<rustok_api::graphql::GraphqlRuntimeInputs>()

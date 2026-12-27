@@ -358,3 +358,9 @@ mod create_audience_authorization_tests;
 
 #[cfg(test)]
 mod structural_taxonomy_tests;
+
+/// Bridge for existing owner callers that have already admitted the request.
+pub(crate) fn storage_scope(id: uuid::Uuid) -> crate::error::ForumResult<rustok_api::StorageScope> {
+    rustok_api::StorageScope::try_from(id)
+        .map_err(|_| crate::error::ForumError::Validation("Missing Forum storage binding".into()))
+}

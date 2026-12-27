@@ -2,8 +2,8 @@ use std::collections::HashMap;
 
 use rustok_api::locale::{normalize_locale_code, resolve_by_locale_with_fallback};
 use sea_orm::{
-    AccessMode, ColumnTrait, DatabaseConnection, DatabaseTransaction, DbBackend, EntityTrait,
-    IsolationLevel, PaginatorTrait, QueryFilter, QueryOrder, TransactionTrait,
+    AccessMode, ColumnTrait, DatabaseConnection, DatabaseTransaction, DbBackend, IsolationLevel,
+    PaginatorTrait, QueryFilter, QueryOrder, TransactionTrait,
 };
 use uuid::Uuid;
 
@@ -60,17 +60,12 @@ pub(crate) async fn begin_comment_read_snapshot(
 /// non-deleted comments can leave the Comments bounded context.
 pub(crate) async fn list_public_comments_for_target(
     db: &DatabaseConnection,
-    tenant_id: Uuid,
+    storage: rustok_api::StorageScope,
     target_type: &str,
     target_id: Uuid,
     filter: ListCommentsFilter,
     fallback_locale: Option<&str>,
 ) -> CommentsResult<(Vec<CommentListItem>, u64)> {
-    if tenant_id.is_nil() {
-        return Err(CommentsError::Validation(
-            "tenant_id cannot be nil".to_string(),
-        ));
-    }
     if target_type.trim().is_empty() {
         return Err(CommentsError::Validation(
             "target_type cannot be empty".to_string(),
@@ -93,8 +88,8 @@ pub(crate) async fn list_public_comments_for_target(
     // SQLite's ordinary read transaction already provides a stable snapshot.
     let txn = begin_comment_read_snapshot(db).await?;
 
-    let Some(thread) = comment_thread::Entity::find()
-        .filter(comment_thread::Column::TenantId.eq(tenant_id))
+    let Some(thread) = storage
+        .rows::<comment_thread::Entity>()
         .filter(comment_thread::Column::TargetType.eq(target_type))
         .filter(comment_thread::Column::TargetId.eq(target_id))
         .one(&txn)
@@ -104,8 +99,8 @@ pub(crate) async fn list_public_comments_for_target(
         return Ok((Vec::new(), 0));
     };
 
-    let paginator = comment::Entity::find()
-        .filter(comment::Column::TenantId.eq(tenant_id))
+    let paginator = storage
+        .rows::<comment::Entity>()
         .filter(comment::Column::ThreadId.eq(thread.id))
         .filter(comment::Column::DeletedAt.is_null())
         .filter(comment::Column::Status.eq(StoredCommentStatus::Approved))
@@ -125,7 +120,8 @@ pub(crate) async fn list_public_comments_for_target(
 
     let mut bodies_by_comment: HashMap<Uuid, Vec<comment_body::Model>> = HashMap::new();
     if !comment_ids.is_empty() {
-        for body in comment_body::Entity::find()
+        for body in storage
+            .children::<comment::Entity, comment_body::Entity>()
             .filter(comment_body::Column::CommentId.is_in(comment_ids))
             .all(&txn)
             .await?

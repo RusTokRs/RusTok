@@ -4,12 +4,13 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use chrono::Utc;
 use rustok_api::HostRuntimeContext;
-use rustok_notifications::{
+use rustok_notifications_embedded::NotificationSourceProviderFactory;
+use rustok_notifications_ports::{
     AuthorizeNotificationTargetRequest, DescribeNotificationRequest, NotificationAudienceCandidate,
     NotificationAudiencePage, NotificationOpenAuthorization, NotificationPriority,
     NotificationProviderError, NotificationProviderResult, NotificationSemanticDescriptor,
-    NotificationSourceEventRef, NotificationSourceProvider, NotificationSourceProviderFactory,
-    NotificationSourceSlug, NotificationTargetKind, NotificationTargetRef, NotificationTargetRoute,
+    NotificationSourceEventRef, NotificationSourceProvider, NotificationSourceSlug,
+    NotificationTargetKind, NotificationTargetRef, NotificationTargetRoute,
     NotificationTemplateData, NotificationTemplateKey, NotificationTypeKey,
     ResolveNotificationAudienceRequest,
 };

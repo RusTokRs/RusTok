@@ -70,7 +70,10 @@ Key architectural challenges:
 
 ## Context dimensions
 
-- **Tenant Isolation:** Every query and write enforces `tenant_id` filtering; cross-tenant campaigns or list sharing are strictly prohibited.
+- **Storage isolation.** The host admits operations against the active binding
+  and effective module policy. Newsletter services use the platform storage
+  binding for owner reads and writes. The platform supplies the physical
+  partition key, consistent with the [core Tenant isolation decision](./2026-12-26-core-tenant-isolation.md).
 - **Locale Awareness:** Subscriber language preference is recorded at subscription time and used to query localized content variants from providers.
 
 ## Events and projections

@@ -422,3 +422,19 @@ test("shipment movement cannot escape the caller's transaction", () => {
     rejected(root, "Inventory does not open or commit a separate movement transaction");
   });
 });
+
+test("a withheld Inventory movement must not become a no-op", () => {
+  fixture((root) => {
+    replace(root, "adapter",
+      "None => Arc::new(rustok_fulfillment::UnconfiguredShipmentStockPort)",
+      "None => Arc::new(rustok_fulfillment::NoopShipmentStockPort)");
+    rejected(root, "withdrawn movement fails closed");
+  });
+});
+
+test("an isolated preparation reader cannot grant movement", () => {
+  fixture((root) => {
+    replace(root, "host", "if preparation_only {", "if false {");
+    rejected(root, "preparation alone cannot manufacture movement");
+  });
+});

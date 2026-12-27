@@ -1,5 +1,5 @@
 use chrono::{Duration as ChronoDuration, Utc};
-use rustok_core::{ModuleRuntimeExtensions, RusToKModule};
+use rustok_core::{ModuleRegistry, ModuleRuntimeExtensions, RusToKModule};
 use rustok_events::messenger_message_source_id;
 use rustok_messenger::entities::{conversation, member, message};
 use rustok_messenger::module::MessengerModule;
@@ -8,12 +8,15 @@ use rustok_messenger::notification_source::{
     MessengerNotificationSourceProvider, message_dispatched_type,
     messenger_conversation_target_kind, messenger_source_slug,
 };
-use rustok_notifications::{
+use rustok_notifications_embedded::{
+    ensure_notification_source_factory_registry, materialize_notification_source_registry,
+};
+use rustok_notifications_ports::{
     AuthorizeNotificationTargetRequest, DescribeNotificationRequest, NotificationOpenAuthorization,
     NotificationPriority, NotificationSemanticDescriptor, NotificationSourceEventRef,
     NotificationSourceProvider, NotificationSourceSlug, NotificationTargetKind,
     NotificationTargetRef, NotificationTemplateData, NotificationTemplateKey,
-    ResolveNotificationAudienceRequest, ensure_notification_source_factory_registry,
+    ResolveNotificationAudienceRequest,
 };
 use sea_orm::ActiveValue::Set;
 use sea_orm::{ActiveModelTrait, Database, DatabaseConnection};
@@ -45,12 +48,26 @@ fn test_notification_semantic_keys_and_registration() {
         MESSENGER_CONVERSATION_TARGET
     );
 
-    let mut extensions = ModuleRuntimeExtensions::default();
-    let module = MessengerModule;
-    assert!(module.register_runtime_extensions(&mut extensions).is_ok());
+    let mut detached = ModuleRuntimeExtensions::default();
+    assert!(
+        MessengerModule
+            .register_runtime_extensions(&mut detached)
+            .is_err()
+    );
+    let mut extensions = ModuleRegistry::new()
+        .register(MessengerModule)
+        .build_runtime_extensions()
+        .unwrap();
 
     let registry = ensure_notification_source_factory_registry(&mut extensions);
     assert_eq!(registry.len(), 1);
+    let host = rustok_api::HostRuntimeContext::new(DatabaseConnection::default());
+    let sources = materialize_notification_source_registry(&mut extensions, &host).unwrap();
+    assert_eq!(
+        sources.get_by_str("messenger").unwrap().supported_types(),
+        vec![message_dispatched_type()]
+    );
+    assert!(sources.get_by_str("groups").is_none());
 }
 
 #[tokio::test]

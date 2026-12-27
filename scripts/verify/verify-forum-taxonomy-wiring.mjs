@@ -22,7 +22,7 @@ export const WIRING_RULES = [
   ["crates/modules/rustok-forum/src/services/topic_move.rs", "move target selected category audience", "validate_solution_in_tx(&txn, tenant_id, topic_id).await?;", "let now = Utc::now();", "load_category_audience_policy_with_port( self.taxonomy_port.as_ref(), &txn, (&txn).into(),"],
   ["crates/modules/rustok-forum/src/services/topic_move.rs", "move source lifecycle selection", "lock_topic_in_tx(&txn, tenant_id, topic_id).await?;", "validate_solution_in_tx(&txn", "ensure_category_active_in_tx( self.taxonomy_port.as_ref(), &txn, tenant_id, topic.category_id, )"],
   ["crates/modules/rustok-forum/src/services/topic_move.rs", "move target lifecycle selection", "lock_topic_in_tx(&txn, tenant_id, topic_id).await?;", "validate_solution_in_tx(&txn", "ensure_category_active_in_tx( self.taxonomy_port.as_ref(), &txn, tenant_id, input.target_category_id, )"],
-  ["crates/modules/rustok-forum/src/services/topic_merge.rs", "merge lifecycle selection", "let source_category_id = source.category_id;", "lock_topic_solution_scopes_in_tx(", "ensure_categories_active_in_tx( self.taxonomy_port.as_ref(), &txn, tenant_id, &[source_category_id, target_category_id], )"],
+  ["crates/modules/rustok-forum/src/services/topic_merge.rs", "merge lifecycle selection", "let source_category_id = source.category_id;", "lock_solution_keys_in_tx(", "ensure_categories_active_in_tx( self.taxonomy_port.as_ref(), &txn, tenant_id, &[source_category_id, target_category_id], )"],
   ["crates/modules/rustok-forum/src/services/topic_merge.rs", "merge lifecycle wrapper forwarding", "async fn ensure_categories_active_in_tx(", "async fn ensure_category_active_in_tx(", "ensure_category_active_in_tx(port, txn, tenant_id, category_id)"],
   ["crates/modules/rustok-forum/src/services/topic_split.rs", "topic_split lifecycle selection", "pub async fn split_selected_replies(", "async fn validate_cloned_access_in_tx(", "ensure_category_active_in_tx( self.taxonomy_port.as_ref(), &txn, tenant_id, source.category_id, )"],
   ["crates/modules/rustok-forum/src/services/topic_split.rs", "topic_split lifecycle wrapper forwarding", "async fn ensure_category_active_in_tx(", "async fn ", "ensure_category_tree_target_is_active_in_tx(port, txn, tenant_id, category_id)"],
@@ -142,7 +142,7 @@ export const WIRING_RULES = [
   [`${forum}/src/services/storefront_read_state.rs`, 'unread summary provider', 'async fn enrich_topics_with_unread(', 'pub async fn mark_topic_read_current_audience_visible(', '.with_taxonomy_port(self.taxonomy_port.clone())'],
   [`${forum}/src/services/storefront_read_state.rs`, 'storefront category mark provider', 'pub async fn mark_category_read_audience_visible(', 'pub async fn mark_all_read_audience_visible(', '.with_taxonomy_port(self.taxonomy_port.clone())'],
   [`${forum}/src/services/storefront_read_state.rs`, 'storefront tenant mark provider', 'pub async fn mark_all_read_audience_visible(', null, '.with_taxonomy_port(self.taxonomy_port.clone())'],
-  [`${forum}/src/services/read_tracking.rs`, 'bulk category audience provider', 'if let BulkReadScope::Category(category_id) = scope {', 'let candidate_txn =', '.with_taxonomy_port(self.taxonomy_port.clone())'],
+  [`${forum}/src/services/read_tracking.rs`, 'bulk category audience provider', 'async fn mark_scope_read_with_audience_context(', 'let mut select =', '.with_taxonomy_port(self.taxonomy_port.clone())'],
   [`${forum}/src/services/read_tracking.rs`, 'bulk topic audience provider', 'let has_more = candidates.len() > limit as usize;', 'let mut visible_topic_ids =', '.with_taxonomy_port(self.taxonomy_port.clone())'],
   [`${forum}/src/services/topic_write_audience.rs`, 'engagement preflight provider', 'async fn topic_write_audience_allows(', 'async fn topic_write_audience_allows_in_tx(', '.with_taxonomy_port(taxonomy_port)'],
   [`${forum}/src/services/topic_write_audience.rs`, 'engagement transaction evaluator provider', 'async fn topic_write_audience_allows_in_tx(', null, '.with_taxonomy_port(taxonomy_port)'],
@@ -161,7 +161,7 @@ export const WIRING_RULES = [
   [`${forum}/src/services/storefront_read_state.rs`, 'unread topic list provider', 'pub async fn list_topics_with_unread_audience_visible(', 'async fn', '.with_taxonomy_port(self.taxonomy_port.clone())'],
   [`${forum}/src/services/storefront_read_state.rs`, 'mark read selected topic provider', 'pub async fn mark_topic_read_current_audience_visible(', 'pub async fn', '.with_taxonomy_port(self.taxonomy_port.clone())'],
   [`${forum}/src/services/read_tracking.rs`, 'read-state selected owner provider', 'async fn require_topic_owner_visible(', 'async fn mark_scope_read_with_audience_context(', '.with_taxonomy_port(self.taxonomy_port.clone())'],
-  [`${forum}/src/services/read_tracking.rs`, 'read-state subtree provider transaction', 'let candidate_txn = self.db.begin().await?;', 'let mut select =', 'category_subtree_ids_with_port_in_tx( self.taxonomy_port.as_ref(), &candidate_txn, tenant_id, category_id, )'],
+  [`${forum}/src/services/read_tracking.rs`, 'read-state subtree provider transaction', 'async fn mark_scope_read_with_audience_context(', 'let mut select =', 'category_subtree_ids_with_port_in_tx( self.taxonomy_port.as_ref(), &txn, storage, category_id, )'],
   [`${forum}/src/graphql/runtime_data.rs`, 'GraphQL storefront read-state provider', 'fn storefront_read_state_service(', 'fn visibility_scoped_read_state_service(', 'Some(port) => service.with_taxonomy_port(port)'],
   [`${forum}/src/graphql/runtime_data.rs`, 'GraphQL owner read-state provider', 'fn visibility_scoped_read_state_service(', '#[cfg(test)]', 'Some(port) => service.with_taxonomy_port(port)'],
   [`${forum}/src/controllers/read_state.rs`, 'REST read-state provider', 'fn visibility_scoped_read_service(', 'fn ensure_forum_permission(', '.with_taxonomy_port(runtime.taxonomy_port.clone())'],
@@ -291,7 +291,7 @@ export const STRUCTURAL_LOCK_RULES = [
     [
       "return Ok(operation_to_result(existing));",
       "lock_category_tree_in_tx(&txn, tenant_id).await?;",
-      "lock_merge_counter_scopes_in_tx(",
+      "lock_counter_scopes_in_tx(",
       "ensure_categories_active_in_tx("
     ]
   ],

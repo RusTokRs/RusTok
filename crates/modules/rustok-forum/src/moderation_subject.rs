@@ -5,9 +5,11 @@ use chrono::Utc;
 use rustok_api::{HostRuntimeContext, PortActorKind, PortCallPolicy, PortContext, PortError};
 use rustok_core::events::TransactionalEventBus;
 use rustok_events::DomainEvent;
-use rustok_moderation::{
-    ApplyModerationDecisionCommand, ModerationDecisionApplication, ModerationDecisionEffectAction,
+use rustok_moderation_embedded::{
     ModerationSubjectAdapterBuildError, ModerationSubjectAdapterFactory,
+};
+use rustok_moderation_ports::{
+    ApplyModerationDecisionCommand, ModerationDecisionApplication, ModerationDecisionEffectAction,
     ModerationSubjectAdapterKey, ModerationSubjectCommandPort, ModerationSubjectKind,
     ModerationVisibilityState,
 };
@@ -223,7 +225,7 @@ async fn apply_inside_transaction(
                 publish_forum_topic_projection_on_postgres_in_tx(
                     Some(event_bus),
                     transaction,
-                    tenant_id,
+                    rustok_api::StorageScope::try_from(tenant_id)?,
                     actor_id,
                     command.subject.id,
                 )
@@ -392,7 +394,7 @@ async fn apply_reply_non_public_status_effect_in_tx(
         publish_forum_category_projection_on_postgres_in_tx(
             Some(event_bus),
             transaction,
-            tenant_id,
+            crate::services::storage_scope(tenant_id)?,
             actor_id,
             category_id,
         )
@@ -401,7 +403,7 @@ async fn apply_reply_non_public_status_effect_in_tx(
     publish_forum_topic_projection_on_postgres_in_tx(
         Some(event_bus),
         transaction,
-        tenant_id,
+        crate::services::storage_scope(tenant_id)?,
         actor_id,
         topic_id,
     )
@@ -444,7 +446,7 @@ async fn apply_reply_removed_effect_in_tx(
         publish_forum_category_projection_on_postgres_in_tx(
             Some(event_bus),
             transaction,
-            tenant_id,
+            crate::services::storage_scope(tenant_id)?,
             actor_id,
             outcome.category_id,
         )
@@ -454,7 +456,7 @@ async fn apply_reply_removed_effect_in_tx(
         publish_forum_topic_projection_on_postgres_in_tx(
             Some(event_bus),
             transaction,
-            tenant_id,
+            crate::services::storage_scope(tenant_id)?,
             actor_id,
             outcome.topic_id,
         )
@@ -646,9 +648,13 @@ async fn lock_subject_parent_scopes_in_tx(
         return Err(subject_unavailable());
     }
     if kind == ModerationSubjectKind::ForumPost {
-        lock_topic_solution_scopes_in_tx(transaction, tenant_id, &[topic_id])
-            .await
-            .map_err(forum_error)?;
+        lock_topic_solution_scopes_in_tx(
+            transaction,
+            rustok_api::StorageScope::try_from(tenant_id)?,
+            &[topic_id],
+        )
+        .await
+        .map_err(forum_error)?;
     }
     Ok(topic_id)
 }
@@ -852,7 +858,7 @@ fn subject_mismatch() -> PortError {
 mod tests {
     use super::*;
     use rustok_api::PortActor;
-    use rustok_moderation::{
+    use rustok_moderation_ports::{
         ModerationDecisionEffect, ModerationDecisionKind, ModerationReasonCode,
         ModerationSubjectRef,
     };

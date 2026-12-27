@@ -29,9 +29,19 @@ count and split large batches within the caller's transaction. The caller
 must roll back on any failure. Native query builders are for trusted adapters
 only. Application commands should receive a bound store with domain operations.
 
+`insert_generated_on` appends one bound row through the caller's transaction.
+The generated primary key must be unset. Other unset fields use database
+defaults. The adapter supplies the partition and checks that one row was
+inserted. Forum uses this operation for its shared journal sequence and
+database timestamps.
+
 For multi-table writes, `predicate` and `same_partition` qualify the bound
 rows and joins. `upsert_on` includes the physical binding in the conflict
-target. `lookup_credential` returns the matched row and scope together.
+target. `upsert_if_changed_on` uses that same target for one row and compares
+a non-null business column inside the write. It returns true for an insert or
+a changed value and false when the existing value matches. Forum uses this
+result to publish only actual vote changes. `lookup_credential` returns the
+matched row and scope together.
 The caller still checks expiry and current access. Use `work_partitions` for
 an ordered operator sweep and `next_work_partition` for a rotating worker.
 `ModuleWorkItem::for_partition` and `partition_scope` bind discovery to the

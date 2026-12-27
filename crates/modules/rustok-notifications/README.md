@@ -85,7 +85,8 @@ bounded exact-group state commands. Channel delivery remains a later workflow.
 - feature-gated Notifications GraphQL query root and host schema-data composition;
 - neutral `NotificationInboxReconciliationInspectPort` implementation and deferred factory for bounded cross-module diagnostics;
 - module-owned native/GraphQL storefront transport and grouped Leptos UI packages;
-- `rustok_notifications::api`, `entities`, `model`, and `migrations`.
+- [Portable source and reconciliation contracts](ports/README.md) and [native provider registration](embedded/README.md), independently of owner persistence;
+- `rustok_notifications::api`, `entities`, `model`, and `migrations` for native owner execution/composition.
 
 ## Persistence
 

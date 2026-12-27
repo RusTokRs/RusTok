@@ -1,11 +1,11 @@
 use std::sync::Arc;
 
-use rustok_core::events::TransactionalEventBus;
 use rustok_fulfillment::{
     FulfillmentAdminCommandPort, FulfillmentAdminCommandRuntime, FulfillmentAdminCreateCommandPort,
     FulfillmentAdminCreateCommandRuntime, providers::FulfillmentProviderRegistry,
 };
-use sea_orm::DatabaseConnection;
+use rustok_inventory_ports::InventoryShipmentNativePort;
+use sea_orm::{DatabaseConnection, DatabaseTransaction};
 
 /// Host-selected Fulfillment owner commands consumed by mounted Commerce GraphQL mutations.
 ///
@@ -32,17 +32,11 @@ impl CommerceFulfillmentCommandRuntime {
 
     pub fn in_process(
         db: DatabaseConnection,
-        events: TransactionalEventBus,
         provider_registry: FulfillmentProviderRegistry,
         order_reads: Arc<dyn rustok_order::OrderReadPort>,
-        inventory_reference: rustok_inventory::InventoryProductAvailabilityRuntime,
+        inventory: Option<InventoryShipmentNativePort<DatabaseTransaction>>,
     ) -> Self {
-        let stock = crate::inventory_shipment_stock_port(
-            db.clone(),
-            events,
-            order_reads,
-            inventory_reference,
-        );
+        let stock = crate::inventory_shipment_stock_port(order_reads, inventory);
         Self::in_process_with_shipment_stock(db, provider_registry, stock)
     }
 
@@ -71,20 +65,12 @@ impl CommerceFulfillmentCommandRuntime {
             .unwrap_or_else(FulfillmentProviderRegistry::with_manual_provider);
         let lifecycle_commands = match inputs.shared_get::<FulfillmentAdminCommandRuntime>() {
             Some(runtime) => runtime,
-            None => {
-                let events = inputs.shared_get::<TransactionalEventBus>().ok_or(
-                    super::CommerceGraphqlRuntimeError::MissingHostDependency(
-                        "TransactionalEventBus",
-                    ),
-                )?;
-                crate::fulfillment_admin_command_runtime(
-                    inputs.db_clone(),
-                    events,
-                    provider_registry.clone(),
-                    order_reads,
-                    super::selected_inventory_reference_from_host(inputs.host()),
-                )
-            }
+            None => crate::fulfillment_admin_command_runtime(
+                inputs.db_clone(),
+                provider_registry.clone(),
+                order_reads,
+                super::selected_inventory_shipment_from_host(inputs.host()),
+            ),
         };
         let create_commands = inputs
             .shared_get::<FulfillmentAdminCreateCommandRuntime>()

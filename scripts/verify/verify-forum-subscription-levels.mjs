@@ -160,7 +160,7 @@ function verifyStatic() {
   requireTokens("forum auto-subscribe owner service", autoSubscribeService, [
     "auto_subscribe_topic_author_in_tx",
     "auto_subscribe_reply_participant_in_tx",
-    "do_nothing",
+    "upsert_on::<forum_topic_subscription::Entity>",
   ]);
   for (const forbidden of [
     "CREATE TRIGGER forum_70_auto_subscribe",
@@ -213,7 +213,7 @@ function verifyStatic() {
     graphqlMutation.indexOf("async fn create_forum_reply("),
   );
   if (!blindClear.includes(".clear_topic_subscription(") ||
-      !blindClear.includes("resolve_tenant_scope(") ||
+      !blindClear.includes("engagement_storage(") ||
       !blindClear.includes("-> Result<bool>") ||
       !blindClear.includes("Ok(true)") ||
       graphqlMutation.includes("async fn clear_forum_topic_subscription_by_id(") ||

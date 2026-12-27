@@ -74,7 +74,7 @@
   ],
   "test": "crates/modules/rustok-forum/tests/topic_merge_read_state_reconciliation_sqlite.rs",
   "verifier": "scripts/verify/verify-forum-topic-merge-read-state-reconciliation.mjs",
-  "documentation": "crates/modules/rustok-forum/docs/forum-21d-topic-merge-read-state-reconciliation.md",
+  "documentation": "crates/modules/rustok-forum/docs/README.md",
   "maintainer_commands": [
     "node scripts/verify/verify-forum-topic-merge-read-state-reconciliation.mjs",
     "cargo test -p rustok-forum --test topic_merge_read_state_reconciliation_sqlite -- --nocapture"

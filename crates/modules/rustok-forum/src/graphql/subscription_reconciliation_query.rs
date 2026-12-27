@@ -1,6 +1,6 @@
 use async_graphql::{Context, FieldError, InputObject, Object, Result, SimpleObject};
 use rustok_api::{
-    AuthContext, Permission, TenantContext,
+    AuthContext, Permission,
     graphql::{GraphQLError, require_module_enabled},
     has_any_effective_permission,
 };
@@ -72,11 +72,11 @@ impl ForumSubscriptionReconciliationQuery {
         limit: Option<i32>,
         cursors: Option<ForumSubscriptionReconciliationCursorsInput>,
     ) -> Result<GqlForumSubscriptionReconciliationReport> {
-        let (tenant_id, security, requested_limit, db) = reconciliation_context(ctx, limit).await?;
+        let (storage, security, requested_limit, db) = reconciliation_context(ctx, limit).await?;
         let cursors = cursors.unwrap_or_default();
         let report = ForumSubscriptionReconciliationService::new(db)
             .report_page(
-                tenant_id,
+                storage,
                 &security,
                 requested_limit,
                 ForumSubscriptionReconciliationCursors {
@@ -94,22 +94,22 @@ impl ForumSubscriptionReconciliationQuery {
 async fn reconciliation_context(
     ctx: &Context<'_>,
     limit: Option<i32>,
-) -> Result<(Uuid, SecurityContext, Option<u64>, DatabaseConnection)> {
+) -> Result<(
+    rustok_api::StorageScope,
+    SecurityContext,
+    Option<u64>,
+    DatabaseConnection,
+)> {
     require_module_enabled(ctx, MODULE_SLUG).await?;
     let auth = ctx
         .data::<AuthContext>()
         .map_err(|_| <FieldError as GraphQLError>::unauthenticated())?;
     require_operations_permissions(auth)?;
-    let tenant = ctx.data::<TenantContext>()?;
-    if auth.tenant_id != tenant.id {
-        return Err(<FieldError as GraphQLError>::permission_denied(
-            "Permission denied: tenant scope mismatch",
-        ));
-    }
+    let (storage, _) = rustok_api::StorageScope::graphql(ctx, None)?;
     let requested_limit = normalize_limit(limit)?;
     let db = ctx.data::<DatabaseConnection>()?.clone();
     let security = SecurityContext::from_permission_snapshot(Some(auth.user_id), &auth.permissions);
-    Ok((tenant.id, security, requested_limit, db))
+    Ok((storage, security, requested_limit, db))
 }
 
 fn require_operations_permissions(auth: &AuthContext) -> Result<()> {

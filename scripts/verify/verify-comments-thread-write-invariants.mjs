@@ -32,8 +32,8 @@ function requireNoMarker(source, marker, label) {
 const commentPath = "crates/modules/rustok-comments/src/entities/comment.rs";
 const threadPath = "crates/modules/rustok-comments/src/entities/comment_thread.rs";
 const entitiesModulePath = "crates/modules/rustok-comments/src/entities/mod.rs";
-const classifierTestPath =
-  "crates/modules/rustok-comments/src/entities/thread_insert_error_tests.rs";
+const storageTestPath =
+  "crates/modules/rustok-comments/src/entities/thread_storage_tests.rs";
 const identityEntityPath =
   "crates/modules/rustok-comments/src/entities/comment_thread_identity_lock.rs";
 const servicesPath = "crates/modules/rustok-comments/src/services.rs";
@@ -52,7 +52,7 @@ const planPath = "crates/modules/rustok-comments/docs/implementation-plan.md";
 const comment = read(commentPath);
 const thread = read(threadPath);
 const entitiesModule = read(entitiesModulePath);
-const classifierTest = read(classifierTestPath);
+const storageTest = read(storageTestPath);
 const identityEntity = read(identityEntityPath);
 const services = read(servicesPath);
 const counterMigration = read(counterMigrationPath);
@@ -68,110 +68,94 @@ try {
   failures.push(`${evidencePath}: invalid JSON: ${error.message}`);
 }
 
-for (const marker of [
-  "impl ActiveModelBehavior for ActiveModel",
-  "if !insert",
-  "comment thread {thread_id} is missing while allocating a position",
-  "update_many()",
-  "Column::TenantId.eq(tenant_id)",
-  "order_by_desc(Column::Position)",
-  "checked_add(1)",
-  "self.position = Set(next_position)",
-]) {
-  requireMarker(comment, marker, commentPath);
+function requireOrder(source, markers, label) {
+  let cursor = 0;
+  for (const marker of markers) {
+    const found = source.indexOf(marker, cursor);
+    if (found < 0) {
+      failures.push(`${label}: missing or out of order ${marker}`);
+      return;
+    }
+    cursor = found + marker.length;
+  }
 }
 
-for (const marker of [
-  "pub(crate) const THREAD_IDENTITY_CONFLICT_MARKER",
-  "pub(crate) fn is_thread_identity_conflict(",
-  "let DbErr::Custom(message) = error else",
-  "message.strip_prefix(&expected_prefix)",
-  "Uuid::parse_str(existing_thread_id).is_ok()",
-  "impl ActiveModelBehavior for ActiveModel",
-  "serialize_thread_identity(db, &self).await?",
-  "matches!(&self.comment_count, ActiveValue::Set(_))",
-  "comment thread {thread_id} is missing while refreshing counters",
-  "update_many()",
-  "Column::TenantId.eq(tenant_id)",
-  "DeletedAt.is_null()",
-  ".count(db)",
-  "self.comment_count = Set(count)",
-  "OnConflict::columns",
+for (const [source, label] of [
+  [comment, commentPath],
+  [thread, threadPath],
+  [identityEntity, identityEntityPath],
+]) {
+  requireNoMarker(source, "pub tenant_id:", label);
+  requireNoMarker(source, "async fn before_save(", label);
+}
+
+requireOrder(comment, [
+  "async fn next_position_on_locked_thread(",
+  ".rows::<Entity>()",
+  "Column::ThreadId.eq(thread_id)",
+  ".order_by_desc(Column::Position)",
+  ".checked_add(1)",
+], commentPath);
+
+const counterStart = thread.indexOf("async fn refresh_counters_on_locked_thread(");
+const identityWrite = thread.slice(0, counterStart);
+requireOrder(identityWrite, [
+  "async fn find_or_create_in_tx(",
+  "if txn.get_database_backend() == DbBackend::Sqlite",
+  "Entity::update_many()",
+  "storage.predicate::<Entity>()",
+  "let lookup = storage",
+  ".lock_exclusive()",
+  "lookup.clone().one(txn).await?",
+  ".upsert_on::<identity_lock::Entity>(",
   "identity_lock::Entity::update_many()",
-  "{THREAD_IDENTITY_CONFLICT_MARKER}:{tenant_id}:{target_type}:{target_id}:{}",
-]) {
-  requireMarker(thread, marker, threadPath);
-}
-requireNoMarker(
-  thread,
-  "message.starts_with(&expected_prefix)",
-  `${threadPath}: identity classifier`,
-);
+  "storage.predicate::<identity_lock::Entity>()",
+  "locked.rows_affected != 1",
+  "lookup.one(txn).await?",
+  "storage.insert_on::<Entity>(txn, [thread.clone()]).await?",
+], `${threadPath}: serialized first-thread creation`);
 
-for (const marker of [
-  "#[cfg(test)]",
-  "mod thread_insert_error_tests;",
-]) {
+requireOrder(thread.slice(counterStart), [
+  "async fn refresh_counters_on_locked_thread(",
+  ".rows::<comment::Entity>()",
+  "comment::Column::ThreadId.eq(thread_id)",
+  "comment::Column::DeletedAt.is_null()",
+  "Func::count(",
+  "Func::max(",
+  "i32::try_from(count)",
+  "comment_count: Set(count)",
+  "last_commented_at: Set(latest)",
+  "storage.predicate::<Entity>()",
+  "updated.rows_affected != 1",
+], `${threadPath}: counter recomputation`);
+
+const createStart = services.indexOf("async fn create_comment_in_tx(");
+const createEnd = services.indexOf("async fn get_comment(", createStart);
+requireOrder(services.slice(createStart, createEnd), [
+  "comment_thread::find_or_create_in_tx(txn, storage",
+  "comment::next_position_on_locked_thread(txn, storage, thread.id)",
+  ".insert_on::<comment::Entity>(",
+  "comment_thread::refresh_counters_on_locked_thread(txn, storage, thread.id)",
+  "self.publish_comment_created_in_tx(",
+], `${servicesPath}: owner create command`);
+requireNoMarker(identityWrite, "Err(_) =>", `${threadPath}: storage errors`);
+requireNoMarker(identityWrite, "THREAD_IDENTITY_CONFLICT_MARKER", `${threadPath}: storage errors`);
+
+for (const marker of ["#[cfg(test)]", "mod thread_storage_tests;"]) {
   requireMarker(entitiesModule, marker, entitiesModulePath);
 }
-
 for (const marker of [
-  "thread_identity_conflict_classifier_accepts_exact_scope_and_owner_uuid",
-  "thread_identity_conflict_classifier_rejects_malformed_owner_uuid",
-  "thread_identity_conflict_classifier_rejects_wrong_scope",
-  "unrelated_custom_error_remains_a_database_error",
-  "THREAD_IDENTITY_CONFLICT_MARKER",
-  "is_thread_identity_conflict(",
-  "CommentsError::Database(DbErr::Custom(message))",
-]) {
-  requireMarker(classifierTest, marker, classifierTestPath);
-}
+  "canonical_thread_reuses_only_the_bound_identity",
+  "thread_insert_error_aborts_the_identity_reservation",
+  "fixture thread insert failed",
+  "txn.rollback().await.unwrap()",
+]) requireMarker(storageTest, marker, storageTestPath);
 
 for (const marker of [
   '#[sea_orm(table_name = "comment_thread_identity_locks")]',
-  "pub tenant_id: Uuid",
   "pub target_type: String",
   "pub target_id: Uuid",
-  "impl ActiveModelBehavior for ActiveModel",
-]) {
-  requireMarker(identityEntity, marker, identityEntityPath);
-}
-
-const counterHelperStart = services.indexOf("async fn update_thread_counters_in_tx");
-if (counterHelperStart === -1) {
-  failures.push(`${servicesPath}: missing update_thread_counters_in_tx`);
-} else {
-  const helperEnd = services.indexOf("\n    fn ", counterHelperStart);
-  const counterHelper = services.slice(
-    counterHelperStart,
-    helperEnd === -1 ? services.length : helperEnd,
-  );
-  requireMarker(counterHelper, "active.update(txn).await?", `${servicesPath}: counter helper`);
-}
-
-const findOrCreateStart = services.indexOf("async fn find_or_create_thread_in_tx");
-if (findOrCreateStart === -1) {
-  failures.push(`${servicesPath}: missing find_or_create_thread_in_tx`);
-} else {
-  const findOrCreateEnd = services.indexOf("\n    async fn next_position_in_tx", findOrCreateStart);
-  const findOrCreate = services.slice(
-    findOrCreateStart,
-    findOrCreateEnd === -1 ? services.length : findOrCreateEnd,
-  );
-  for (const marker of [
-    "match thread.insert(txn).await",
-    "Err(error)",
-    "comment_thread::is_thread_identity_conflict(",
-    "&error,",
-    "tenant_id,",
-    "target_type,",
-    "target_id,",
-    "Err(error) => Err(error.into())",
-  ]) {
-    requireMarker(findOrCreate, marker, `${servicesPath}: thread fallback`);
-  }
-  requireNoMarker(findOrCreate, "Err(_) =>", `${servicesPath}: thread fallback`);
-}
+]) requireMarker(identityEntity, marker, identityEntityPath);
 
 for (const marker of [
   "DatabaseBackend::Postgres",
@@ -208,9 +192,9 @@ for (const marker of [
 }
 
 for (const marker of [
-  "active_model_hooks_override_stale_positions_and_counts",
+  "owner_writes_allocate_positions_and_repair_stale_counts",
   "status_only_thread_update_preserves_comment_count",
-  "unique_position_index_rejects_active_model_bypass",
+  "unique_position_index_rejects_direct_duplicate",
   "postgres_concurrent_creates_and_delete_preserve_thread_invariants",
   "RUSTOK_COMMENTS_TEST_DATABASE_URL",
   "tokio::join!",
@@ -237,7 +221,7 @@ for (const marker of [
 }
 
 if (evidence) {
-  if (evidence.schema_version !== 3) failures.push(`${evidencePath}: schema_version drift`);
+  if (evidence.schema_version !== 4) failures.push(`${evidencePath}: schema_version drift`);
   if (
     evidence.module !== "comments" ||
     evidence.surface !== "thread_write_invariants" ||
@@ -246,7 +230,7 @@ if (evidence) {
     failures.push(`${evidencePath}: identity drift`);
   }
   if (evidence.status !== "executable_no_run") failures.push(`${evidencePath}: status drift`);
-  if (evidence.compile_policy !== "not_run_by_request") {
+  if (evidence.compile_policy !== "production_lib_check") {
     failures.push(`${evidencePath}: compile policy drift`);
   }
   const contract = evidence.production_contract ?? {};
@@ -255,7 +239,7 @@ if (evidence) {
     counter_and_identity_owner: threadPath,
     thread_service: servicesPath,
     entities_module: entitiesModulePath,
-    classifier_unit_test: classifierTestPath,
+    storage_unit_test: storageTestPath,
     identity_lock_entity: identityEntityPath,
     counter_repair_migration: counterMigrationPath,
     identity_lock_migration: identityMigrationPath,
@@ -274,8 +258,8 @@ if (evidence) {
     "historical_counter_repair",
     "historical_position_repair",
     "bulk_bypass_rejection",
-    "identity_conflict_only_fallback",
-    "identity_conflict_marker_structure",
+    "identity_recheck_under_lock",
+    "bound_identity_and_failure_rollback",
     "postgres_concurrent_create_delete",
     "postgres_concurrent_first_thread_creation",
   ]) {
@@ -286,16 +270,14 @@ if (evidence) {
 for (const marker of [
   "comments-thread-write-invariants.json",
   "thread_write_invariants",
-  "ActiveModelBehavior",
   "UNIQUE(thread_id, position)",
   "RUSTOK_COMMENTS_TEST_DATABASE_URL",
   "concurrent PostgreSQL",
   "identity-lock",
   "thread_creation_concurrency",
-  "thread_insert_error_tests",
-  "identity-conflict-only fallback",
-  "valid canonical thread UUID",
-  "unrelated storage errors propagate",
+  "thread_storage_tests",
+  "stable identity lock",
+  "after acquiring the lock",
 ]) {
   requireMarker(plan, marker, planPath);
 }

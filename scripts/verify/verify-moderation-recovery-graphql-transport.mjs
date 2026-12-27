@@ -7,6 +7,7 @@ const transport = fs.readFileSync(
 const graphqlMod = fs.readFileSync("apps/server/src/graphql/mod.rs", "utf8");
 const schema = fs.readFileSync("apps/server/src/graphql/schema.rs", "utf8");
 const serverCargo = fs.readFileSync("apps/server/Cargo.toml", "utf8");
+const portableOperations = fs.readFileSync("crates/modules/rustok-moderation/ports/src/operations.rs", "utf8");
 const ports = fs.readFileSync("crates/modules/rustok-moderation/src/ports.rs", "utf8");
 const caseOpen = fs.readFileSync(
   "crates/modules/rustok-moderation/src/commands/case_open.rs",
@@ -147,11 +148,11 @@ requireText(
 );
 requireText(
   serverCargo,
-  'mod-moderation = ["dep:rustok-moderation", "rustok-distribution/mod-moderation"]',
+  'mod-moderation = ["dep:rustok-moderation", "rustok-distribution/mod-moderation", "rustok-migrations/moderation-schema"]',
   "Server mod-moderation feature must retain the Moderation owner dependency",
 );
 requireText(
-  ports,
+  portableOperations,
   "pub trait ModerationRecoveryCommandPort",
   "Moderation owner must retain the dedicated recovery command port",
 );

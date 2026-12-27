@@ -70,7 +70,10 @@ const ledgerMigration = read(paths.ledgerMigration);
 const hardeningMigration = read(paths.hardeningMigration);
 const forumDto = read(paths.forumDto);
 const forumOwner = read(paths.forumOwner);
-const searchOwner = read(paths.searchOwner);
+const searchOwner = [
+  read("crates/modules/rustok-search/src/forum_owner_contracts.rs"),
+  read(paths.searchOwner),
+].join("\n");
 const searchLib = read(paths.searchLib);
 const searchInbox = read(paths.searchInbox);
 const searchMigrations = read(paths.searchMigrations);
@@ -123,8 +126,10 @@ requireAll(
     "MAX_FORUM_PROJECTION_OWNER_REVISION_PAGE: usize = 100",
     'FORUM_PROJECTION_INVALIDATION_EVENT_TYPE: &str = "index.reindex_requested"',
     "pub async fn list_projection_owner_revisions",
+    "storage: StorageScope",
     "forum_projection_revision_ledger",
-    "WHERE tenant_id = $1",
+    "WHERE {PARTITION} = $1",
+    "storage.for_adapter().into()",
     "AND revision > $2",
     "ORDER BY revision ASC",
     "LIMIT $3",
@@ -190,6 +195,7 @@ requireAll(
     "ServerForumProjectionOwnerRevisionSourcePort",
     "ForumEventService::new",
     "list_projection_owner_revisions",
+    "StorageScope::try_from(request.tenant_id)?",
     "ForumOwnerRevisionImpact::FullRebuild",
     "ForumProjectionOwnerRevisionImpact::FullRebuild",
   ],

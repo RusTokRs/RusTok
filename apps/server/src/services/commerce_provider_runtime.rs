@@ -954,6 +954,77 @@ pub fn attach_commerce_provider_registries(
         host.with_shared_value(selected).with_shared_value(legacy)
     };
 
+    #[cfg(all(feature = "mod-commerce", feature = "mod-inventory"))]
+    let host = {
+        type Shipment =
+            rustok_inventory_ports::InventoryShipmentNativePort<sea_orm::DatabaseTransaction>;
+        type Preparation = Arc<dyn rustok_inventory_ports::InventoryShipmentPreparationPort>;
+        let enabled = host
+            .shared_get::<rustok_core::ModuleRegistry>()
+            .or_else(|| server.shared_get::<rustok_core::ModuleRegistry>())
+            .is_none_or(|registry| registry.contains("inventory") && registry.contains("product"));
+        let preparation_only = host
+            .shared_get::<Option<Preparation>>()
+            .or_else(|| host.shared_get::<Preparation>().map(Some))
+            .or_else(|| server.shared_get::<Option<Preparation>>())
+            .or_else(|| server.shared_get::<Preparation>().map(Some))
+            .is_some();
+        let selected = if enabled {
+            host.shared_get::<Option<Shipment>>()
+                .or_else(|| host.shared_get::<Shipment>().map(Some))
+                .or_else(|| server.shared_get::<Option<Shipment>>())
+                .or_else(|| server.shared_get::<Shipment>().map(Some))
+                .unwrap_or_else(|| {
+                    // Preparation alone (including explicit withdrawal) cannot
+                    // authorize a native movement owner.
+                    if preparation_only {
+                        return None;
+                    }
+                    let reference = host
+                        .shared_get::<Option<rustok_inventory::InventoryProductAvailabilityRuntime>>()
+                        .flatten()?;
+                    let events = host.shared_get::<rustok_core::events::TransactionalEventBus>()
+                        .or_else(|| server.shared_get::<rustok_core::events::TransactionalEventBus>())?;
+                    Some(rustok_inventory::shipment_stock::in_process_inventory_shipment_port(
+                        reference, server.db_clone(), events,
+                    ))
+                })
+        } else {
+            None
+        };
+        host.with_shared_value(selected)
+    };
+
+    #[cfg(all(feature = "mod-commerce", feature = "mod-inventory"))]
+    let host = {
+        type Restock = Arc<dyn rustok_inventory_ports::InventoryReturnRestockPort>;
+        let enabled = host
+            .shared_get::<rustok_core::ModuleRegistry>()
+            .or_else(|| server.shared_get::<rustok_core::ModuleRegistry>())
+            .is_none_or(|registry| registry.contains("inventory") && registry.contains("product"));
+        let selected = if enabled {
+            host.shared_get::<Option<Restock>>()
+                .or_else(|| host.shared_get::<Restock>().map(Some))
+                .or_else(|| server.shared_get::<Option<Restock>>())
+                .or_else(|| server.shared_get::<Restock>().map(Some))
+                .unwrap_or_else(|| {
+                    // Only the host may construct the embedded owner, and only
+                    // from the selected Product proof and Events binding.
+                    let reference = host
+                        .shared_get::<Option<rustok_inventory::InventoryProductAvailabilityRuntime>>()
+                        .flatten()?;
+                    let events = host.shared_get::<rustok_core::events::TransactionalEventBus>()
+                        .or_else(|| server.shared_get::<rustok_core::events::TransactionalEventBus>())?;
+                    Some(rustok_inventory::return_restock::in_process_return_restock_port(
+                        reference, server.db_clone(), events,
+                    ))
+                })
+        } else {
+            None
+        };
+        host.with_shared_value(selected)
+    };
+
     #[cfg(all(feature = "mod-commerce", feature = "mod-order"))]
     let host = {
         type Compensation = std::sync::Arc<dyn rustok_order::CheckoutOrderCompensationPort>;
@@ -983,31 +1054,61 @@ pub fn attach_commerce_provider_registries(
 
     #[cfg(all(feature = "mod-commerce", feature = "mod-inventory"))]
     let host = {
-        // Both capabilities still use the same durable Inventory storage and
-        // event bus. Do not cache a synthesized runtime with a previous host's
-        // Product proof. An explicitly registered server-owned runtime retains
-        // precedence for checkout identity and compensation.
-        let events = host
-            .shared_get::<rustok_core::events::TransactionalEventBus>()
-            .or_else(|| server.shared_get::<rustok_core::events::TransactionalEventBus>())
-            .ok_or_else(|| {
-                composition_unavailable("TransactionalEventBus", "InventoryCheckoutRuntime")
-            })?;
-        let inventory = server
-            .shared_get::<rustok_inventory::InventoryCheckoutRuntime>()
-            .unwrap_or_else(|| {
-                rustok_inventory::InventoryCheckoutRuntime::with_product_availability(
-                    server.db_clone(),
-                    events,
-                    host.shared_get::<rustok_inventory::InventoryProductAvailabilityRuntime>()
-                        .unwrap_or_default(),
-                )
-            });
+        type Checkout = rustok_inventory_ports::InventoryCheckoutPorts;
+        type Availability = std::sync::Arc<dyn rustok_inventory_ports::InventoryReservationPort>;
         let enabled = host
             .shared_get::<rustok_core::ModuleRegistry>()
             .or_else(|| server.shared_get::<rustok_core::ModuleRegistry>())
             .is_none_or(|registry| registry.contains("inventory") && registry.contains("product"));
-        let availability = enabled.then(|| inventory.availability_port());
+        let explicit_availability = host
+            .shared_get::<Option<Availability>>()
+            .or_else(|| host.shared_get::<Availability>().map(Some))
+            .or_else(|| server.shared_get::<Option<Availability>>())
+            .or_else(|| server.shared_get::<Availability>().map(Some));
+        // Select a complete pair only at composition. A host or server's explicit
+        // withdrawal is terminal; the owner is not reconstructed on refusal.
+        let inventory = if enabled {
+            match host
+                .shared_get::<Option<Checkout>>()
+                .or_else(|| host.shared_get::<Checkout>().map(Some))
+                .or_else(|| server.shared_get::<Option<Checkout>>())
+                .or_else(|| server.shared_get::<Checkout>().map(Some))
+            {
+                Some(selected) => selected,
+                // An independently selected availability reader (including
+                // withdrawal) alone does not select an identity-write owner.
+                None if explicit_availability.is_some() => None,
+                None => {
+                    let events = host
+                        .shared_get::<rustok_core::events::TransactionalEventBus>()
+                        .or_else(|| {
+                            server.shared_get::<rustok_core::events::TransactionalEventBus>()
+                        })
+                        .ok_or_else(|| {
+                            composition_unavailable(
+                                "TransactionalEventBus",
+                                "InventoryCheckoutPorts",
+                            )
+                        })?;
+                    Some(rustok_inventory::in_process_inventory_checkout_ports(
+                        host.shared_get::<rustok_inventory::InventoryProductAvailabilityRuntime>()
+                            .unwrap_or_default(),
+                        server.db_clone(),
+                        events,
+                    ))
+                }
+            }
+        } else {
+            None
+        };
+        // Read-only availability may be independently selected. Never overwrite
+        // an explicit denial or manufacture a reservation authority from it.
+        let availability = if enabled {
+            explicit_availability
+                .unwrap_or_else(|| inventory.as_ref().map(Checkout::availability_port))
+        } else {
+            None
+        };
         host.with_shared_value(inventory)
             .with_shared_value(availability)
     };
@@ -2077,6 +2178,221 @@ mod product_catalog_read_port_tests {
 
     #[cfg(all(feature = "mod-commerce", feature = "mod-inventory"))]
     #[tokio::test]
+    async fn shipment_transaction_binding_is_selected_and_withdrawn_at_host_composition() {
+        type Shipment =
+            rustok_inventory_ports::InventoryShipmentNativePort<sea_orm::DatabaseTransaction>;
+        type Reference = rustok_inventory::InventoryProductAvailabilityRuntime;
+        type Preparation = Arc<dyn rustok_inventory_ports::InventoryShipmentPreparationPort>;
+        let db = Database::connect("sqlite::memory:").await.unwrap();
+        let server = ServerRuntimeContext::new(db.clone(), RustokSettings::default());
+        let events = TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone())));
+        server.shared_insert(events.clone());
+        let shipment = rustok_inventory::shipment_stock::in_process_inventory_shipment_port(
+            Reference::default(),
+            db.clone(),
+            events.clone(),
+        );
+        let base =
+            rustok_api::HostRuntimeContext::new(db.clone()).with_shared_value(shipment.clone());
+        let attached = attach_commerce_provider_registries(base.clone(), &server).unwrap();
+        assert!(Arc::ptr_eq(
+            &attached.shared_get::<Option<Shipment>>().flatten().unwrap(),
+            &shipment
+        ));
+        let withheld = attach_commerce_provider_registries(
+            base.clone().with_shared_value(None::<Shipment>),
+            &server,
+        )
+        .unwrap();
+        assert!(withheld.shared_get::<Option<Shipment>>().unwrap().is_none());
+        let disabled = attach_commerce_provider_registries(
+            base.with_shared_value(rustok_core::ModuleRegistry::new()),
+            &server,
+        )
+        .unwrap();
+        assert!(disabled.shared_get::<Option<Shipment>>().unwrap().is_none());
+        let preparation: Preparation = Arc::new(
+            rustok_inventory::shipment_stock::InventoryShipmentRuntime::in_process(
+                Reference::default(),
+                db.clone(),
+                events,
+            ),
+        );
+        let preparation_only = attach_commerce_provider_registries(
+            rustok_api::HostRuntimeContext::new(db.clone()).with_shared_value(preparation.clone()),
+            &server,
+        )
+        .unwrap();
+        assert!(
+            preparation_only
+                .shared_get::<Option<Shipment>>()
+                .unwrap()
+                .is_none()
+        );
+        let no_reference = attach_commerce_provider_registries(
+            rustok_api::HostRuntimeContext::new(db.clone()).with_shared_value(None::<Reference>()),
+            &server,
+        )
+        .unwrap();
+        assert!(
+            no_reference
+                .shared_get::<Option<Shipment>>()
+                .unwrap()
+                .is_none()
+        );
+        let native_default =
+            attach_commerce_provider_registries(rustok_api::HostRuntimeContext::new(db), &server)
+                .unwrap();
+        assert!(
+            native_default
+                .shared_get::<Option<Shipment>>()
+                .unwrap()
+                .is_some()
+        );
+    }
+
+    #[cfg(all(feature = "mod-commerce", feature = "mod-inventory"))]
+    #[tokio::test]
+    async fn return_restock_binding_is_selected_and_withdrawn_at_host_composition() {
+        type Restock = Arc<dyn rustok_inventory_ports::InventoryReturnRestockPort>;
+        type Reference = rustok_inventory::InventoryProductAvailabilityRuntime;
+        let db = Database::connect("sqlite::memory:").await.unwrap();
+        let server = ServerRuntimeContext::new(db.clone(), RustokSettings::default());
+        let events = TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone())));
+        server.shared_insert(events.clone());
+        let restock = rustok_inventory::return_restock::in_process_return_restock_port(
+            Reference::default(),
+            db.clone(),
+            events,
+        );
+        let base =
+            rustok_api::HostRuntimeContext::new(db.clone()).with_shared_value(restock.clone());
+        let selected = attach_commerce_provider_registries(base.clone(), &server).unwrap();
+        assert!(Arc::ptr_eq(
+            &selected.shared_get::<Option<Restock>>().flatten().unwrap(),
+            &restock,
+        ));
+        let withheld = attach_commerce_provider_registries(
+            base.clone().with_shared_value(None::<Restock>),
+            &server,
+        )
+        .unwrap();
+        assert!(withheld.shared_get::<Option<Restock>>().unwrap().is_none());
+        let disabled = attach_commerce_provider_registries(
+            base.with_shared_value(rustok_core::ModuleRegistry::new()),
+            &server,
+        )
+        .unwrap();
+        assert!(disabled.shared_get::<Option<Restock>>().unwrap().is_none());
+        let no_reference = attach_commerce_provider_registries(
+            rustok_api::HostRuntimeContext::new(db.clone()).with_shared_value(None::<Reference>),
+            &server,
+        )
+        .unwrap();
+        assert!(
+            no_reference
+                .shared_get::<Option<Restock>>()
+                .unwrap()
+                .is_none()
+        );
+        let native_default =
+            attach_commerce_provider_registries(rustok_api::HostRuntimeContext::new(db), &server)
+                .unwrap();
+        assert!(
+            native_default
+                .shared_get::<Option<Restock>>()
+                .unwrap()
+                .is_some()
+        );
+    }
+
+    #[cfg(all(feature = "mod-commerce", feature = "mod-inventory"))]
+    #[tokio::test]
+    async fn checkout_inventory_binding_is_withdrawn_without_synthesizing_legacy_owner() {
+        use rustok_inventory_ports::{InventoryCheckoutPorts, InventoryReservationPort};
+        let db = Database::connect("sqlite::memory:").await.unwrap();
+        let server = ServerRuntimeContext::new(db.clone(), RustokSettings::default());
+        let events = TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone())));
+        server.shared_insert(events.clone());
+        let inventory = rustok_inventory::in_process_inventory_checkout_ports(
+            rustok_inventory::InventoryProductAvailabilityRuntime::default(),
+            db.clone(),
+            events,
+        );
+        let base = rustok_api::HostRuntimeContext::new(db.clone())
+            .with_shared_value(inventory.clone())
+            .with_shared_value(Some(inventory.clone()));
+        let selected = attach_commerce_provider_registries(base.clone(), &server).unwrap();
+        let pair = selected
+            .shared_get::<Option<InventoryCheckoutPorts>>()
+            .flatten()
+            .unwrap();
+        assert!(Arc::ptr_eq(
+            &pair.reservation_port(),
+            &inventory.reservation_port()
+        ));
+        assert!(Arc::ptr_eq(
+            &pair.availability_port(),
+            &inventory.availability_port()
+        ));
+        let withheld = attach_commerce_provider_registries(
+            base.clone()
+                .with_shared_value(None::<InventoryCheckoutPorts>),
+            &server,
+        )
+        .unwrap();
+        assert!(
+            withheld
+                .shared_get::<Option<InventoryCheckoutPorts>>()
+                .flatten()
+                .is_none()
+        );
+        assert!(
+            withheld
+                .shared_get::<Option<Arc<dyn InventoryReservationPort>>>()
+                .flatten()
+                .is_none()
+        );
+        let read_only = attach_commerce_provider_registries(
+            rustok_api::HostRuntimeContext::new(db.clone())
+                .with_shared_value(Some(inventory.availability_port())),
+            &server,
+        )
+        .unwrap();
+        assert!(
+            read_only
+                .shared_get::<Option<InventoryCheckoutPorts>>()
+                .flatten()
+                .is_none()
+        );
+        assert!(Arc::ptr_eq(
+            &read_only
+                .shared_get::<Option<Arc<dyn InventoryReservationPort>>>()
+                .flatten()
+                .unwrap(),
+            &inventory.availability_port(),
+        ));
+        let disabled = attach_commerce_provider_registries(
+            base.with_shared_value(rustok_core::ModuleRegistry::new()),
+            &server,
+        )
+        .unwrap();
+        assert!(
+            disabled
+                .shared_get::<Option<InventoryCheckoutPorts>>()
+                .flatten()
+                .is_none()
+        );
+        assert!(
+            disabled
+                .shared_get::<Option<Arc<dyn InventoryReservationPort>>>()
+                .flatten()
+                .is_none()
+        );
+    }
+
+    #[cfg(all(feature = "mod-commerce", feature = "mod-inventory"))]
+    #[tokio::test]
     async fn synthesized_inventory_availability_is_not_cached_across_product_selections() {
         type Inventory = Arc<dyn rustok_inventory_ports::InventoryReservationPort>;
         let db = Database::connect("sqlite::memory:").await.unwrap();
@@ -2092,7 +2408,7 @@ mod product_catalog_read_port_tests {
         let first = first.shared_get::<Option<Inventory>>().flatten().unwrap();
         assert!(
             server
-                .shared_get::<rustok_inventory::InventoryCheckoutRuntime>()
+                .shared_get::<rustok_inventory_ports::InventoryCheckoutPorts>()
                 .is_none()
         );
         let external = rustok_product::ProductCatalogReadRuntime::external(Arc::new(

@@ -1,3 +1,4 @@
+use rustok_api::{StorageScope, bound_table::{PARTITION, begin_storage_write}};
 use std::collections::HashSet;
 
 use chrono::{DateTime, Utc};
@@ -101,7 +102,6 @@ struct SplitReplyAudit {
 }
 
 struct StoredSplitOperation {
-    tenant_id: Uuid,
     operation_id: Uuid,
     source_topic_id: Uuid,
     target_topic_id: Uuid,
@@ -162,7 +162,7 @@ impl ForumTopicSplitService {
     #[instrument(skip(self, security, input))]
     pub async fn split_selected_replies(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         source_topic_id: Uuid,
         security: SecurityContext,
         input: SplitForumTopicRepliesInput,
@@ -171,33 +171,33 @@ impl ForumTopicSplitService {
         let actor_id = security.user_id.ok_or_else(|| {
             ForumError::Validation("Forum topic split requires a human actor".to_string())
         })?;
-        let prepared = prepare_split_input(tenant_id, source_topic_id, actor_id, input)?;
+        let prepared = prepare_split_input( source_topic_id, actor_id, input)?;
 
-        let txn = self.db.begin().await?;
-        lock_topic_split_tenant_in_tx(&txn, tenant_id).await?;
+        let txn = begin_storage_write(&self.db).await?;
+        lock_topic_split_in_tx(&txn, storage).await?;
 
         if let Some(existing) =
-            load_split_operation_in_tx(&txn, tenant_id, prepared.operation_id).await?
+            load_split_operation_in_tx(&txn, storage, prepared.operation_id).await?
         {
-            validate_replay_in_tx(&txn, &existing, source_topic_id, actor_id, &prepared).await?;
+            validate_replay_in_tx(&txn, storage, &existing, source_topic_id, actor_id, &prepared).await?;
             txn.commit().await?;
             return Ok(operation_to_result(existing));
         }
 
         // Match delete/restore: lock the hierarchy before any topic/counter row.
         // Exact receipt replay above intentionally does not consult current policy.
-        lock_category_tree_in_tx(&txn, tenant_id).await?;
-        let preliminary_source = find_topic_in_tx(&txn, tenant_id, source_topic_id).await?;
+        lock_category_tree_in_tx(&txn, storage).await?;
+        let preliminary_source = find_topic_in_tx(&txn, storage.for_adapter(), source_topic_id).await?;
         lock_split_counter_scopes_in_tx(
             &txn,
-            tenant_id,
+            storage,
             preliminary_source.category_id,
             source_topic_id,
             prepared.target_topic_id,
         )
         .await?;
-        lock_source_topic_in_tx(&txn, tenant_id, source_topic_id).await?;
-        let source = find_topic_in_tx(&txn, tenant_id, source_topic_id).await?;
+        lock_source_topic_in_tx(&txn, storage, source_topic_id).await?;
+        let source = find_topic_in_tx(&txn, storage, source_topic_id).await?;
         if source.category_id != preliminary_source.category_id {
             return Err(ForumError::Validation(
                 "Forum topic split source category changed concurrently".to_string(),
@@ -214,39 +214,38 @@ impl ForumTopicSplitService {
         ensure_category_active_in_tx(
             self.taxonomy_port.as_ref(),
             &txn,
-            tenant_id,
+            storage,
             source.category_id,
         )
         .await?;
-        ensure_target_topic_absent_in_tx(&txn, tenant_id, prepared.target_topic_id).await?;
+        ensure_target_topic_absent_in_tx(&txn, storage, prepared.target_topic_id).await?;
 
         lock_topic_audience_scopes_in_tx(
             &txn,
-            tenant_id,
+            storage.for_adapter(),
             &[source_topic_id, prepared.target_topic_id],
         )
         .await?;
         lock_topic_reply_create_scopes_in_tx(
             &txn,
-            tenant_id,
+            storage,
             &[source_topic_id, prepared.target_topic_id],
         )
         .await?;
 
         let selected =
-            load_selected_replies_in_tx(&txn, tenant_id, source_topic_id, &prepared.reply_ids)
+            load_selected_replies_in_tx(&txn, storage, source_topic_id, &prepared.reply_ids)
                 .await?;
         validate_split_boundary_in_tx(
             &txn,
-            tenant_id,
+            storage,
             source_topic_id,
             &prepared.reply_ids,
             &selected,
         )
         .await?;
 
-        let total_source_reply_count = forum_reply::Entity::find()
-            .filter(forum_reply::Column::TenantId.eq(tenant_id))
+        let total_source_reply_count = storage.rows::<forum_reply::Entity>()
             .filter(forum_reply::Column::TopicId.eq(source_topic_id))
             .count(&txn)
             .await?;
@@ -257,7 +256,7 @@ impl ForumTopicSplitService {
         }
 
         let source_published_reply_count =
-            approved_reply_count_in_tx(&txn, tenant_id, source_topic_id).await?;
+            approved_reply_count_in_tx(&txn, storage, source_topic_id).await?;
         if source_published_reply_count != source.reply_count {
             return Err(ForumError::Validation(
                 "Forum topic split source published reply counter is inconsistent".to_string(),
@@ -288,7 +287,7 @@ impl ForumTopicSplitService {
             )
         })?;
 
-        let solution = load_valid_solution_in_tx(&txn, tenant_id, source_topic_id).await?;
+        let solution = load_valid_solution_in_tx(&txn, storage, source_topic_id).await?;
         let selected_ids = prepared.reply_ids.iter().copied().collect::<HashSet<_>>();
         let moved_solution = solution
             .as_ref()
@@ -308,11 +307,10 @@ impl ForumTopicSplitService {
             crate::services::topic::TopicService::new(self.db.clone(), self.event_bus.clone())
                 .with_flex_runtime(self.flex_runtime.clone());
         let fields = topic_service
-            .prepare_topic_custom_fields_for_create(&txn, tenant_id, &prepared.locale, json!({}))
+            .prepare_topic_custom_fields_for_create(&txn, storage.for_adapter(), &prepared.locale, json!({}))
             .await?;
-        let target = forum_topic::ActiveModel {
+        let target = storage.insert_legacy_on::<forum_topic::Entity>(&txn, forum_topic::ActiveModel {
             id: Set(prepared.target_topic_id),
-            tenant_id: Set(tenant_id),
             category_id: Set(source.category_id),
             author_id: Set(Some(actor_id)),
             status: Set(TopicStatus::Open),
@@ -323,69 +321,71 @@ impl ForumTopicSplitService {
             created_at: Set(now.into()),
             updated_at: Set(now.into()),
             last_reply_at: Set(target_last_reply_at),
-        }
-        .insert(&txn)
-        .await?;
+                ..Default::default()
+            }).await?;
         if let (Some(locale), Some(values)) =
             (fields.locale.as_deref(), fields.localized_values.as_ref())
         {
             topic_service
                 .persist_topic_localized_in_tx(
                     &txn,
-                    tenant_id,
+                    storage.for_adapter(),
                     prepared.target_topic_id,
                     locale,
                     values,
                 )
                 .await?;
         }
-        forum_topic_translation::ActiveModel {
+        storage.insert_legacy_on::<forum_topic_translation::Entity>(&txn, forum_topic_translation::ActiveModel {
             id: Set(Uuid::new_v4()),
             topic_id: Set(prepared.target_topic_id),
-            tenant_id: Set(tenant_id),
             locale: Set(prepared.locale.clone()),
             title: Set(prepared.title.clone()),
             slug: Set(prepared.slug.clone()),
             body: Set(prepared.stored_body.clone()),
             created_at: Set(now.into()),
             updated_at: Set(now.into()),
-        }
-        .insert(&txn)
-        .await?;
+                ..Default::default()
+            }).await?;
 
-        clone_topic_access_in_tx(&txn, tenant_id, source_topic_id, prepared.target_topic_id)
+        clone_topic_access_in_tx(&txn, storage, source_topic_id, prepared.target_topic_id)
             .await?;
         validate_cloned_access_in_tx(
             self.taxonomy_port.as_ref(),
             &txn,
-            tenant_id,
+            storage,
             &source,
             &target,
         )
         .await?;
 
         let reply_audit =
-            move_selected_replies_in_tx(&txn, tenant_id, prepared.target_topic_id, selected, now)
+            move_selected_replies_in_tx(&txn, storage, prepared.target_topic_id, selected, now)
                 .await?;
         if let Some(solution) = moved_solution.as_ref() {
             forum_solution::Entity::delete_many()
-                .filter(forum_solution::Column::TenantId.eq(tenant_id))
+                .filter(
+                    storage
+                        .predicate::<forum_solution::Entity>(),
+                )
                 .filter(forum_solution::Column::TopicId.eq(source_topic_id))
                 .exec(&txn)
                 .await?;
-            forum_solution::ActiveModel {
-                topic_id: Set(prepared.target_topic_id),
-                tenant_id: Set(tenant_id),
-                reply_id: Set(solution.reply_id),
-                marked_by_user_id: Set(solution.marked_by_user_id),
-                marked_at: Set(solution.marked_at),
-            }
-            .insert(&txn)
-            .await?;
+            storage
+                .insert_on::<forum_solution::Entity>(
+                    &txn,
+                    [forum_solution::Model {
+                        topic_id: prepared.target_topic_id,
+                        reply_id: solution.reply_id,
+                        marked_by_user_id: solution.marked_by_user_id,
+                        marked_at: solution.marked_at,
+                    }],
+                )
+                .await?;
 
             validate_cascaded_solution_transfer_in_tx(
                 &txn,
-                tenant_id,
+                storage,
                 source_topic_id,
                 prepared.target_topic_id,
                 solution,
@@ -394,9 +394,9 @@ impl ForumTopicSplitService {
         }
 
         let actual_source_published =
-            approved_reply_count_in_tx(&txn, tenant_id, source_topic_id).await?;
+            approved_reply_count_in_tx(&txn, storage, source_topic_id).await?;
         let actual_target_published =
-            approved_reply_count_in_tx(&txn, tenant_id, prepared.target_topic_id).await?;
+            approved_reply_count_in_tx(&txn, storage, prepared.target_topic_id).await?;
         if actual_source_published != source_resulting_published_reply_count
             || actual_target_published != moved_published_reply_count
         {
@@ -406,7 +406,7 @@ impl ForumTopicSplitService {
         }
         validate_solution_after_split_in_tx(
             &txn,
-            tenant_id,
+            storage,
             source_topic_id,
             prepared.target_topic_id,
             solution.as_ref(),
@@ -414,8 +414,7 @@ impl ForumTopicSplitService {
         )
         .await?;
 
-        let source_last_reply_at = forum_reply::Entity::find()
-            .filter(forum_reply::Column::TenantId.eq(tenant_id))
+        let source_last_reply_at = storage.rows::<forum_reply::Entity>()
             .filter(forum_reply::Column::TopicId.eq(source_topic_id))
             .filter(forum_reply::Column::Status.eq(ReplyStatus::Approved))
             .order_by_desc(forum_reply::Column::CreatedAt)
@@ -428,8 +427,8 @@ impl ForumTopicSplitService {
         source_active.updated_at = Set(now.into());
         source_active.update(&txn).await?;
 
-        increment_category_topic_count_in_tx(&txn, tenant_id, target.category_id, now).await?;
-        UserStatsService::adjust_topic_count_in_tx(&txn, tenant_id, Some(actor_id), 1).await?;
+        increment_category_topic_count_in_tx(&txn, storage, target.category_id, now).await?;
+        UserStatsService::adjust_topic_count_in_tx(&txn, storage.for_adapter(), Some(actor_id), 1).await?;
 
         let solution_reply_id = moved_solution.as_ref().map(|solution| solution.reply_id);
         let payload = topic_split_payload(
@@ -445,24 +444,26 @@ impl ForumTopicSplitService {
             source_resulting_published_reply_count,
             solution_reply_id,
         );
-        forum_domain_event::ActiveModel {
-            sequence_no: NotSet,
-            event_id: Set(prepared.operation_id),
-            tenant_id: Set(tenant_id),
-            aggregate_type: Set(FORUM_TOPIC_SPLIT_AGGREGATE_TYPE.to_string()),
-            aggregate_id: Set(prepared.target_topic_id),
-            event_type: Set(FORUM_TOPIC_SPLIT_EVENT_TYPE.to_string()),
-            schema_version: Set(FORUM_TOPIC_SPLIT_SCHEMA_VERSION),
-            actor_id: Set(Some(actor_id)),
-            payload: Set(payload),
-            created_at: Set(now.into()),
-        }
-        .insert(&txn)
+        crate::services::event::append_event(
+            &txn,
+            storage,
+            forum_domain_event::ActiveModel {
+                sequence_no: NotSet,
+                event_id: Set(prepared.operation_id),
+                aggregate_type: Set(FORUM_TOPIC_SPLIT_AGGREGATE_TYPE.to_string()),
+                aggregate_id: Set(prepared.target_topic_id),
+                event_type: Set(FORUM_TOPIC_SPLIT_EVENT_TYPE.to_string()),
+                schema_version: Set(FORUM_TOPIC_SPLIT_SCHEMA_VERSION),
+                actor_id: Set(Some(actor_id)),
+                payload: Set(payload),
+                created_at: Set(now.into()),
+            },
+        )
         .await?;
 
         insert_split_operation_in_tx(
             &txn,
-            tenant_id,
+            storage,
             prepared.operation_id,
             source_topic_id,
             prepared.target_topic_id,
@@ -477,13 +478,13 @@ impl ForumTopicSplitService {
             now,
         )
         .await?;
-        insert_split_reply_audit_in_tx(&txn, tenant_id, prepared.operation_id, &reply_audit)
+        insert_split_reply_audit_in_tx(&txn, storage, prepared.operation_id, &reply_audit)
             .await?;
 
         publish_forum_topic_projection_in_tx(
             &self.event_bus,
             &txn,
-            tenant_id,
+            storage,
             Some(actor_id),
             source_topic_id,
         )
@@ -491,7 +492,7 @@ impl ForumTopicSplitService {
         publish_forum_topic_projection_in_tx(
             &self.event_bus,
             &txn,
-            tenant_id,
+            storage,
             Some(actor_id),
             prepared.target_topic_id,
         )
@@ -499,7 +500,7 @@ impl ForumTopicSplitService {
         publish_forum_category_projection_in_tx(
             &self.event_bus,
             &txn,
-            tenant_id,
+            storage,
             Some(actor_id),
             target.category_id,
         )
@@ -526,13 +527,11 @@ impl ForumTopicSplitService {
 }
 
 fn prepare_split_input(
-    tenant_id: Uuid,
     source_topic_id: Uuid,
     actor_id: Uuid,
     input: SplitForumTopicRepliesInput,
 ) -> ForumResult<PreparedSplitInput> {
     for (label, value) in [
-        ("tenant", tenant_id),
         ("source topic", source_topic_id),
         ("operation", input.operation_id),
         ("target topic", input.target_topic_id),
@@ -685,9 +684,9 @@ fn normalize_slug(value: &str) -> String {
     normalized.trim_matches('-').to_string()
 }
 
-async fn lock_topic_split_tenant_in_tx(
+async fn lock_topic_split_in_tx(
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: StorageScope,
 ) -> ForumResult<()> {
     match txn.get_database_backend() {
         DatabaseBackend::Postgres => {
@@ -696,7 +695,7 @@ async fn lock_topic_split_tenant_in_tx(
             txn.execute_raw(Statement::from_sql_and_values(
                 DatabaseBackend::Postgres,
                 "SELECT pg_advisory_xact_lock(hashtextextended($1, 21))",
-                vec![format!("forum-topic-split:{tenant_id}").into()],
+                vec![format!("forum-topic-split:{}", storage.for_adapter()).into()],
             ))
             .await?;
             Ok(())
@@ -704,12 +703,12 @@ async fn lock_topic_split_tenant_in_tx(
         DatabaseBackend::Sqlite => {
             txn.execute_raw(Statement::from_sql_and_values(
                 DatabaseBackend::Sqlite,
-                r#"
-                INSERT INTO forum_topic_split_locks (tenant_id, touched_at)
+                format!(r#"
+                INSERT INTO forum_topic_split_locks ({PARTITION}, touched_at)
                 VALUES (?, CURRENT_TIMESTAMP)
-                ON CONFLICT(tenant_id) DO UPDATE SET touched_at = CURRENT_TIMESTAMP
-                "#,
-                vec![tenant_id.into()],
+                ON CONFLICT({PARTITION}) DO UPDATE SET touched_at = CURRENT_TIMESTAMP
+                "#),
+                vec![storage.for_adapter().into()],
             ))
             .await?;
             Ok(())
@@ -722,7 +721,7 @@ async fn lock_topic_split_tenant_in_tx(
 
 async fn lock_split_counter_scopes_in_tx(
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: StorageScope,
     category_id: Uuid,
     source_topic_id: Uuid,
     target_topic_id: Uuid,
@@ -732,9 +731,9 @@ async fn lock_split_counter_scopes_in_tx(
             let mut topic_ids = [source_topic_id, target_topic_id];
             topic_ids.sort();
             for scope in [
-                format!("forum:category:{tenant_id}:{category_id}"),
-                format!("forum:topic:{tenant_id}:{}", topic_ids[0]),
-                format!("forum:topic:{tenant_id}:{}", topic_ids[1]),
+                format!("forum:category:{}:{category_id}", storage.for_adapter()),
+                format!("forum:topic:{}:{}", storage.for_adapter(), topic_ids[0]),
+                format!("forum:topic:{}:{}", storage.for_adapter(), topic_ids[1]),
             ] {
                 txn.execute_raw(Statement::from_sql_and_values(
                     DatabaseBackend::Postgres,
@@ -754,19 +753,19 @@ async fn lock_split_counter_scopes_in_tx(
 
 async fn lock_source_topic_in_tx(
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: StorageScope,
     source_topic_id: Uuid,
 ) -> ForumResult<()> {
     let statement = match txn.get_database_backend() {
         DatabaseBackend::Postgres => Statement::from_sql_and_values(
             DatabaseBackend::Postgres,
-            "SELECT id FROM forum_topics WHERE tenant_id = $1 AND id = $2 AND deleted_at IS NULL FOR UPDATE",
-            vec![tenant_id.into(), source_topic_id.into()],
+            format!("SELECT id FROM forum_topics WHERE {PARTITION} = $1 AND id = $2 AND deleted_at IS NULL FOR UPDATE"),
+            vec![storage.for_adapter().into(), source_topic_id.into()],
         ),
         DatabaseBackend::Sqlite => Statement::from_sql_and_values(
             DatabaseBackend::Sqlite,
-            "SELECT id FROM forum_topics WHERE tenant_id = ? AND id = ? AND deleted_at IS NULL",
-            vec![tenant_id.into(), source_topic_id.into()],
+            format!("SELECT id FROM forum_topics WHERE {PARTITION} = ? AND id = ? AND deleted_at IS NULL"),
+            vec![storage.for_adapter().into(), source_topic_id.into()],
         ),
         backend => {
             return Err(ForumError::Validation(format!(
@@ -782,11 +781,10 @@ async fn lock_source_topic_in_tx(
 
 async fn find_topic_in_tx(
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: StorageScope,
     topic_id: Uuid,
 ) -> ForumResult<forum_topic::Model> {
-    forum_topic::Entity::find_by_id(topic_id)
-        .filter(forum_topic::Column::TenantId.eq(tenant_id))
+    storage.rows::<forum_topic::Entity>().filter(forum_topic::Column::Id.eq(topic_id))
         .one(txn)
         .await?
         .ok_or(ForumError::TopicNotFound(topic_id))
@@ -794,21 +792,15 @@ async fn find_topic_in_tx(
 
 async fn ensure_target_topic_absent_in_tx(
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: StorageScope,
     target_topic_id: Uuid,
 ) -> ForumResult<()> {
-    if tenant_id.is_nil() {
-        return Err(ForumError::Validation(
-            "Forum topic split tenant ID must not be nil".to_string(),
-        ));
-    }
     if target_topic_id.is_nil() {
         return Err(ForumError::Validation(
             "Forum topic split target topic ID must not be nil".to_string(),
         ));
     }
-    if forum_topic::Entity::find_by_id(target_topic_id)
-        .filter(forum_topic::Column::TenantId.eq(tenant_id))
+    if storage.rows::<forum_topic::Entity>().filter(forum_topic::Column::Id.eq(target_topic_id))
         .one(txn)
         .await?
         .is_some()
@@ -823,15 +815,15 @@ async fn ensure_target_topic_absent_in_tx(
 async fn ensure_category_active_in_tx(
     port: &dyn crate::ForumTaxonomyPort,
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: StorageScope,
     category_id: Uuid,
 ) -> ForumResult<()> {
-    ensure_category_tree_target_is_active_in_tx(port, txn, tenant_id, category_id).await
+    ensure_category_tree_target_is_active_in_tx(port, txn, storage.for_adapter(), category_id).await
 }
 
 async fn lock_topic_reply_create_scopes_in_tx(
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: StorageScope,
     topic_ids: &[Uuid],
 ) -> ForumResult<()> {
     match txn.get_database_backend() {
@@ -843,7 +835,7 @@ async fn lock_topic_reply_create_scopes_in_tx(
                 txn.execute_raw(Statement::from_sql_and_values(
                     DatabaseBackend::Postgres,
                     "SELECT pg_advisory_xact_lock(hashtextextended($1, 5))",
-                    vec![format!("{tenant_id}:{topic_id}:reply-create").into()],
+                    vec![format!("{}:{topic_id}:reply-create", storage.for_adapter()).into()],
                 ))
                 .await?;
             }
@@ -858,12 +850,11 @@ async fn lock_topic_reply_create_scopes_in_tx(
 
 async fn load_selected_replies_in_tx(
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: StorageScope,
     source_topic_id: Uuid,
     reply_ids: &[Uuid],
 ) -> ForumResult<Vec<forum_reply::Model>> {
-    let replies = forum_reply::Entity::find()
-        .filter(forum_reply::Column::TenantId.eq(tenant_id))
+    let replies = storage.rows::<forum_reply::Entity>()
         .filter(forum_reply::Column::TopicId.eq(source_topic_id))
         .filter(forum_reply::Column::Id.is_in(reply_ids.to_vec()))
         .order_by_asc(forum_reply::Column::Position)
@@ -880,7 +871,7 @@ async fn load_selected_replies_in_tx(
 
 async fn validate_split_boundary_in_tx(
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: StorageScope,
     source_topic_id: Uuid,
     reply_ids: &[Uuid],
     selected: &[forum_reply::Model],
@@ -895,8 +886,7 @@ async fn validate_split_boundary_in_tx(
             "Forum topic split cannot detach a selected reply from its parent".to_string(),
         ));
     }
-    let crossing_child = forum_reply::Entity::find()
-        .filter(forum_reply::Column::TenantId.eq(tenant_id))
+    let crossing_child = storage.rows::<forum_reply::Entity>()
         .filter(forum_reply::Column::TopicId.eq(source_topic_id))
         .filter(forum_reply::Column::ParentReplyId.is_in(reply_ids.to_vec()))
         .filter(forum_reply::Column::Id.is_not_in(reply_ids.to_vec()))
@@ -912,19 +902,18 @@ async fn validate_split_boundary_in_tx(
 
 async fn load_valid_solution_in_tx(
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: StorageScope,
     source_topic_id: Uuid,
 ) -> ForumResult<Option<SplitSolutionCandidate>> {
-    let Some(solution) = forum_solution::Entity::find()
-        .filter(forum_solution::Column::TenantId.eq(tenant_id))
+    let Some(solution) = storage
+        .rows::<forum_solution::Entity>()
         .filter(forum_solution::Column::TopicId.eq(source_topic_id))
         .one(txn)
         .await?
     else {
         return Ok(None);
     };
-    let reply = forum_reply::Entity::find_by_id(solution.reply_id)
-        .filter(forum_reply::Column::TenantId.eq(tenant_id))
+    let reply = storage.rows::<forum_reply::Entity>().filter(forum_reply::Column::Id.eq(solution.reply_id))
         .filter(forum_reply::Column::TopicId.eq(source_topic_id))
         .filter(forum_reply::Column::Status.eq(ReplyStatus::Approved))
         .one(txn)
@@ -943,15 +932,19 @@ async fn load_valid_solution_in_tx(
 
 async fn validate_cascaded_solution_transfer_in_tx(
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: StorageScope,
     source_topic_id: Uuid,
     target_topic_id: Uuid,
     expected: &SplitSolutionCandidate,
 ) -> ForumResult<()> {
-    let source = forum_solution::Entity::find_by_id((source_topic_id, tenant_id))
+    let source = storage
+        .rows::<forum_solution::Entity>()
+        .filter(forum_solution::Column::TopicId.eq(source_topic_id))
         .one(txn)
         .await?;
-    let target = forum_solution::Entity::find_by_id((target_topic_id, tenant_id))
+    let target = storage
+        .rows::<forum_solution::Entity>()
+        .filter(forum_solution::Column::TopicId.eq(target_topic_id))
         .one(txn)
         .await?;
     if source.is_none()
@@ -971,16 +964,20 @@ async fn validate_cascaded_solution_transfer_in_tx(
 
 async fn validate_solution_after_split_in_tx(
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: StorageScope,
     source_topic_id: Uuid,
     target_topic_id: Uuid,
     original: Option<&SplitSolutionCandidate>,
     moved: bool,
 ) -> ForumResult<()> {
-    let source = forum_solution::Entity::find_by_id((source_topic_id, tenant_id))
+    let source = storage
+        .rows::<forum_solution::Entity>()
+        .filter(forum_solution::Column::TopicId.eq(source_topic_id))
         .one(txn)
         .await?;
-    let target = forum_solution::Entity::find_by_id((target_topic_id, tenant_id))
+    let target = storage
+        .rows::<forum_solution::Entity>()
+        .filter(forum_solution::Column::TopicId.eq(target_topic_id))
         .one(txn)
         .await?;
     match (original, moved, source, target) {
@@ -1007,7 +1004,7 @@ async fn validate_solution_after_split_in_tx(
 
 async fn move_selected_replies_in_tx(
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: StorageScope,
     target_topic_id: Uuid,
     selected: Vec<forum_reply::Model>,
     now: DateTime<Utc>,
@@ -1031,8 +1028,7 @@ async fn move_selected_replies_in_tx(
         active.updated_at = Set(now.into());
         active.update(txn).await?;
     }
-    let moved_count = forum_reply::Entity::find()
-        .filter(forum_reply::Column::TenantId.eq(tenant_id))
+    let moved_count = storage.rows::<forum_reply::Entity>()
         .filter(forum_reply::Column::TopicId.eq(target_topic_id))
         .count(txn)
         .await?;
@@ -1046,11 +1042,10 @@ async fn move_selected_replies_in_tx(
 
 async fn approved_reply_count_in_tx(
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: StorageScope,
     topic_id: Uuid,
 ) -> ForumResult<i32> {
-    let count = forum_reply::Entity::find()
-        .filter(forum_reply::Column::TenantId.eq(tenant_id))
+    let count = storage.rows::<forum_reply::Entity>()
         .filter(forum_reply::Column::TopicId.eq(topic_id))
         .filter(forum_reply::Column::Status.eq(ReplyStatus::Approved))
         .count(txn)
@@ -1062,64 +1057,64 @@ async fn approved_reply_count_in_tx(
 
 async fn clone_topic_access_in_tx(
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: StorageScope,
     source_topic_id: Uuid,
     target_topic_id: Uuid,
 ) -> ForumResult<()> {
     let specifications = [
         (
             "forum_topic_channel_access",
-            "tenant_id, topic_id, channel_slug",
+            "channel_slug",
             "channel_slug",
         ),
         (
             "forum_topic_audience_policies",
-            "tenant_id, topic_id, minimum_trust_level, updated_at",
+            "minimum_trust_level, updated_at",
             "minimum_trust_level, CURRENT_TIMESTAMP",
         ),
         (
             "forum_topic_audience_roles",
-            "tenant_id, topic_id, role",
+            "role",
             "role",
         ),
         (
             "forum_topic_audience_channels",
-            "tenant_id, topic_id, channel_slug",
+            "channel_slug",
             "channel_slug",
         ),
         (
             "forum_topic_audience_groups",
-            "tenant_id, topic_id, group_id",
+            "group_id",
             "group_id",
         ),
         (
             "forum_topic_audience_users",
-            "tenant_id, topic_id, user_id, effect",
+            "user_id, effect",
             "user_id, effect",
         ),
         (
             "forum_topic_reply_create_audience_policies",
-            "tenant_id, topic_id, minimum_trust_level, updated_at",
+            "minimum_trust_level, updated_at",
             "minimum_trust_level, CURRENT_TIMESTAMP",
         ),
         (
             "forum_topic_reply_create_audience_roles",
-            "tenant_id, topic_id, role",
+            "role",
             "role",
         ),
         (
             "forum_topic_reply_create_audience_channels",
-            "tenant_id, topic_id, channel_slug",
+            "channel_slug",
             "channel_slug",
         ),
         (
             "forum_topic_reply_create_audience_groups",
-            "tenant_id, topic_id, group_id",
+            "group_id",
             "group_id",
         ),
         (
             "forum_topic_reply_create_audience_users",
-            "tenant_id, topic_id, user_id, effect",
+            "user_id, effect",
             "user_id, effect",
         ),
     ];
@@ -1135,7 +1130,7 @@ async fn clone_topic_access_in_tx(
     };
     for (table, insert_columns, selected_columns) in specifications {
         let sql = format!(
-            "INSERT INTO {table} ({insert_columns}) SELECT tenant_id, {}, {selected_columns} FROM {table} WHERE tenant_id = {} AND topic_id = {}",
+            "INSERT INTO {table} ({PARTITION}, topic_id, {insert_columns}) SELECT {PARTITION}, {}, {selected_columns} FROM {table} WHERE {PARTITION} = {} AND topic_id = {}",
             placeholders.0, placeholders.1, placeholders.2
         );
         txn.execute_raw(Statement::from_sql_and_values(
@@ -1143,7 +1138,7 @@ async fn clone_topic_access_in_tx(
             sql,
             vec![
                 target_topic_id.into(),
-                tenant_id.into(),
+                storage.for_adapter().into(),
                 source_topic_id.into(),
             ],
         ))
@@ -1155,14 +1150,14 @@ async fn clone_topic_access_in_tx(
 async fn validate_cloned_access_in_tx(
     port: &dyn crate::ForumTaxonomyPort,
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: StorageScope,
     source: &forum_topic::Model,
     target: &forum_topic::Model,
 ) -> ForumResult<()> {
     let source_visibility =
-        load_policy_for_topic_with_port(port, txn, txn.into(), tenant_id, source).await?;
+        load_policy_for_topic_with_port(port, txn, txn.into(), storage.for_adapter(), source).await?;
     let target_visibility =
-        load_policy_for_topic_with_port(port, txn, txn.into(), tenant_id, target).await?;
+        load_policy_for_topic_with_port(port, txn, txn.into(), storage.for_adapter(), target).await?;
     if source_visibility.inherited_category_layers != target_visibility.inherited_category_layers
         || source_visibility.configured_constraints != target_visibility.configured_constraints
     {
@@ -1171,9 +1166,9 @@ async fn validate_cloned_access_in_tx(
         ));
     }
     let source_reply_create =
-        load_topic_reply_create_audience_policy_for_topic(port, txn, tenant_id, source).await?;
+        load_topic_reply_create_audience_policy_for_topic(port, txn, storage.for_adapter(), source).await?;
     let target_reply_create =
-        load_topic_reply_create_audience_policy_for_topic(port, txn, tenant_id, target).await?;
+        load_topic_reply_create_audience_policy_for_topic(port, txn, storage.for_adapter(), target).await?;
     if source_reply_create.inherited_category_layers
         != target_reply_create.inherited_category_layers
         || source_reply_create.configured_constraints != target_reply_create.configured_constraints
@@ -1182,8 +1177,8 @@ async fn validate_cloned_access_in_tx(
             "Forum topic split reply-create policy clone is inconsistent".to_string(),
         ));
     }
-    let source_channels = load_topic_channels_in_tx(txn, tenant_id, source.id).await?;
-    let target_channels = load_topic_channels_in_tx(txn, tenant_id, target.id).await?;
+    let source_channels = load_topic_channels_in_tx(txn, storage, source.id).await?;
+    let target_channels = load_topic_channels_in_tx(txn, storage, target.id).await?;
     if source_channels != target_channels {
         return Err(ForumError::Validation(
             "Forum topic split channel access clone is inconsistent".to_string(),
@@ -1194,11 +1189,10 @@ async fn validate_cloned_access_in_tx(
 
 async fn load_topic_channels_in_tx(
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: StorageScope,
     topic_id: Uuid,
 ) -> ForumResult<Vec<String>> {
-    let mut channels = forum_topic_channel_access::Entity::find()
-        .filter(forum_topic_channel_access::Column::TenantId.eq(tenant_id))
+    let mut channels = storage.rows::<forum_topic_channel_access::Entity>()
         .filter(forum_topic_channel_access::Column::TopicId.eq(topic_id))
         .all(txn)
         .await?
@@ -1211,12 +1205,11 @@ async fn load_topic_channels_in_tx(
 
 async fn increment_category_topic_count_in_tx(
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: StorageScope,
     category_id: Uuid,
     now: DateTime<Utc>,
 ) -> ForumResult<()> {
-    let category = forum_category::Entity::find_by_id(category_id)
-        .filter(forum_category::Column::TenantId.eq(tenant_id))
+    let category = storage.rows::<forum_category::Entity>().filter(forum_category::Column::Id.eq(category_id))
         .one(txn)
         .await?
         .ok_or(ForumError::CategoryNotFound(category_id))?;
@@ -1237,7 +1230,7 @@ async fn increment_category_topic_count_in_tx(
 
 async fn insert_split_operation_in_tx(
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: StorageScope,
     operation_id: Uuid,
     source_topic_id: Uuid,
     target_topic_id: Uuid,
@@ -1253,25 +1246,25 @@ async fn insert_split_operation_in_tx(
 ) -> ForumResult<()> {
     let (sql, backend) = match txn.get_database_backend() {
         DatabaseBackend::Postgres => (
-            r#"
+            format!(r#"
             INSERT INTO forum_topic_split_operations (
-                tenant_id, operation_id, source_topic_id, target_topic_id, category_id,
+                {PARTITION}, operation_id, source_topic_id, target_topic_id, category_id,
                 actor_id, reason, command_fingerprint, moved_reply_count,
                 moved_published_reply_count, source_resulting_published_reply_count,
                 target_resulting_published_reply_count, solution_reply_id, event_id, split_at
             ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
-            "#,
+            "#),
             DatabaseBackend::Postgres,
         ),
         DatabaseBackend::Sqlite => (
-            r#"
+            format!(r#"
             INSERT INTO forum_topic_split_operations (
-                tenant_id, operation_id, source_topic_id, target_topic_id, category_id,
+                {PARTITION}, operation_id, source_topic_id, target_topic_id, category_id,
                 actor_id, reason, command_fingerprint, moved_reply_count,
                 moved_published_reply_count, source_resulting_published_reply_count,
                 target_resulting_published_reply_count, solution_reply_id, event_id, split_at
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            "#,
+            "#),
             DatabaseBackend::Sqlite,
         ),
         backend => {
@@ -1284,7 +1277,7 @@ async fn insert_split_operation_in_tx(
         backend,
         sql,
         vec![
-            tenant_id.into(),
+            storage.for_adapter().into(),
             operation_id.into(),
             source_topic_id.into(),
             target_topic_id.into(),
@@ -1307,17 +1300,17 @@ async fn insert_split_operation_in_tx(
 
 async fn insert_split_reply_audit_in_tx(
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: StorageScope,
     operation_id: Uuid,
     audit: &[SplitReplyAudit],
 ) -> ForumResult<()> {
     let (sql, backend) = match txn.get_database_backend() {
         DatabaseBackend::Postgres => (
-            "INSERT INTO forum_topic_split_reply_items (tenant_id, operation_id, reply_id, source_position, target_position, was_published) VALUES ($1, $2, $3, $4, $5, $6)",
+            format!("INSERT INTO forum_topic_split_reply_items ({PARTITION}, operation_id, reply_id, source_position, target_position, was_published) VALUES ($1, $2, $3, $4, $5, $6)"),
             DatabaseBackend::Postgres,
         ),
         DatabaseBackend::Sqlite => (
-            "INSERT INTO forum_topic_split_reply_items (tenant_id, operation_id, reply_id, source_position, target_position, was_published) VALUES (?, ?, ?, ?, ?, ?)",
+            format!("INSERT INTO forum_topic_split_reply_items ({PARTITION}, operation_id, reply_id, source_position, target_position, was_published) VALUES (?, ?, ?, ?, ?, ?)"),
             DatabaseBackend::Sqlite,
         ),
         backend => {
@@ -1331,7 +1324,7 @@ async fn insert_split_reply_audit_in_tx(
             backend,
             sql,
             vec![
-                tenant_id.into(),
+                storage.for_adapter().into(),
                 operation_id.into(),
                 item.reply_id.into(),
                 item.source_position.into(),
@@ -1346,16 +1339,16 @@ async fn insert_split_reply_audit_in_tx(
 
 async fn load_split_operation_in_tx(
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: StorageScope,
     operation_id: Uuid,
 ) -> ForumResult<Option<StoredSplitOperation>> {
     let (sql, backend) = match txn.get_database_backend() {
         DatabaseBackend::Postgres => (
-            "SELECT * FROM forum_topic_split_operations WHERE tenant_id = $1 AND operation_id = $2",
+            format!("SELECT * FROM forum_topic_split_operations WHERE {PARTITION} = $1 AND operation_id = $2"),
             DatabaseBackend::Postgres,
         ),
         DatabaseBackend::Sqlite => (
-            "SELECT * FROM forum_topic_split_operations WHERE tenant_id = ? AND operation_id = ?",
+            format!("SELECT * FROM forum_topic_split_operations WHERE {PARTITION} = ? AND operation_id = ?"),
             DatabaseBackend::Sqlite,
         ),
         backend => {
@@ -1368,7 +1361,7 @@ async fn load_split_operation_in_tx(
         .query_one_raw(Statement::from_sql_and_values(
             backend,
             sql,
-            vec![tenant_id.into(), operation_id.into()],
+            vec![storage.for_adapter().into(), operation_id.into()],
         ))
         .await?
         .map(stored_operation_from_row)
@@ -1377,8 +1370,7 @@ async fn load_split_operation_in_tx(
 
 fn stored_operation_from_row(row: QueryResult) -> Result<StoredSplitOperation, sea_orm::DbErr> {
     Ok(StoredSplitOperation {
-        tenant_id: row.try_get("", "tenant_id")?,
-        operation_id: row.try_get("", "operation_id")?,
+            operation_id: row.try_get("", "operation_id")?,
         source_topic_id: row.try_get("", "source_topic_id")?,
         target_topic_id: row.try_get("", "target_topic_id")?,
         category_id: row.try_get("", "category_id")?,
@@ -1399,6 +1391,7 @@ fn stored_operation_from_row(row: QueryResult) -> Result<StoredSplitOperation, s
 
 async fn validate_replay_in_tx(
     txn: &DatabaseTransaction,
+    storage: StorageScope,
     existing: &StoredSplitOperation,
     source_topic_id: Uuid,
     actor_id: Uuid,
@@ -1416,27 +1409,27 @@ async fn validate_replay_in_tx(
         )));
     }
     let audit_count =
-        split_reply_audit_count_in_tx(txn, existing.tenant_id, existing.operation_id).await?;
+        split_reply_audit_count_in_tx(txn, storage, existing.operation_id).await?;
     if audit_count != i64::from(existing.moved_reply_count) {
         return Err(ForumError::Validation(
             "Forum topic split immutable reply audit is inconsistent".to_string(),
         ));
     }
-    validate_existing_semantic_event_in_tx(txn, existing).await
+    validate_existing_semantic_event_in_tx(txn, storage, existing).await
 }
 
 async fn split_reply_audit_count_in_tx(
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: StorageScope,
     operation_id: Uuid,
 ) -> ForumResult<i64> {
     let (sql, backend) = match txn.get_database_backend() {
         DatabaseBackend::Postgres => (
-            "SELECT COUNT(*) AS count FROM forum_topic_split_reply_items WHERE tenant_id = $1 AND operation_id = $2",
+            format!("SELECT COUNT(*) AS count FROM forum_topic_split_reply_items WHERE {PARTITION} = $1 AND operation_id = $2"),
             DatabaseBackend::Postgres,
         ),
         DatabaseBackend::Sqlite => (
-            "SELECT COUNT(*) AS count FROM forum_topic_split_reply_items WHERE tenant_id = ? AND operation_id = ?",
+            format!("SELECT COUNT(*) AS count FROM forum_topic_split_reply_items WHERE {PARTITION} = ? AND operation_id = ?"),
             DatabaseBackend::Sqlite,
         ),
         backend => {
@@ -1449,7 +1442,7 @@ async fn split_reply_audit_count_in_tx(
         .query_one_raw(Statement::from_sql_and_values(
             backend,
             sql,
-            vec![tenant_id.into(), operation_id.into()],
+            vec![storage.for_adapter().into(), operation_id.into()],
         ))
         .await?
         .ok_or_else(|| {
@@ -1460,11 +1453,12 @@ async fn split_reply_audit_count_in_tx(
 
 async fn validate_existing_semantic_event_in_tx(
     txn: &DatabaseTransaction,
+    storage: StorageScope,
     operation: &StoredSplitOperation,
 ) -> ForumResult<()> {
-    let event = forum_domain_event::Entity::find()
+    let event = storage
+        .rows::<forum_domain_event::Entity>()
         .filter(forum_domain_event::Column::EventId.eq(operation.event_id))
-        .filter(forum_domain_event::Column::TenantId.eq(operation.tenant_id))
         .one(txn)
         .await?
         .ok_or_else(|| {

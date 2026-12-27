@@ -692,8 +692,9 @@ impl SearchProjectionSource for ForumSearchProjectionSource {
         after: Option<Uuid>,
         limit: u64,
     ) -> Result<Vec<Uuid>> {
-        let mut links = forum_topic_tag::Entity::find()
-            .filter(forum_topic_tag::Column::TenantId.eq(tenant_id))
+        let mut links = crate::services::storage_scope(tenant_id)
+            .map_err(map_forum_error)?
+            .rows::<forum_topic_tag::Entity>()
             .filter(forum_topic_tag::Column::TermId.eq(term_id));
         if let Some(after) = after {
             links = links.filter(forum_topic_tag::Column::TopicId.gt(after));
@@ -919,7 +920,7 @@ fn map_forum_error(error: crate::ForumError) -> Error {
 /// Keeps Search ingestion bounded for the tenant-wide reindex path (Finding 9.2).
 pub async fn load_topic_tags_for_topics(
     db: &DatabaseConnection,
-    tenant_id: Uuid,
+    storage: rustok_api::StorageScope,
     topic_ids: &[Uuid],
     locale: &str,
     fallback_locale: Option<&str>,
@@ -927,7 +928,7 @@ pub async fn load_topic_tags_for_topics(
     load_topic_tags_for_topics_with_port(
         &NoopForumTaxonomyPort,
         db,
-        tenant_id,
+        storage,
         topic_ids,
         locale,
         fallback_locale,
@@ -938,7 +939,7 @@ pub async fn load_topic_tags_for_topics(
 pub async fn load_topic_tags_for_topics_with_port(
     port: &dyn ForumTaxonomyPort,
     db: &DatabaseConnection,
-    tenant_id: Uuid,
+    storage: rustok_api::StorageScope,
     topic_ids: &[Uuid],
     locale: &str,
     fallback_locale: Option<&str>,
@@ -949,8 +950,8 @@ pub async fn load_topic_tags_for_topics_with_port(
     if topic_ids.is_empty() {
         return Ok(HashMap::new());
     }
-    let rows = forum_topic_tag::Entity::find()
-        .filter(forum_topic_tag::Column::TenantId.eq(tenant_id))
+    let rows = storage
+        .rows::<forum_topic_tag::Entity>()
         .filter(forum_topic_tag::Column::TopicId.is_in(topic_ids.to_vec()))
         .order_by_asc(forum_topic_tag::Column::TopicId)
         .order_by_asc(forum_topic_tag::Column::CreatedAt)
@@ -973,7 +974,7 @@ pub async fn load_topic_tags_for_topics_with_port(
     let resolved = port
         .resolve_term_names(
             (db).into(),
-            tenant_id,
+            storage.for_adapter(),
             &all_term_ids,
             locale,
             fallback_locale,

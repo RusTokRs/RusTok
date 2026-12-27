@@ -1,8 +1,10 @@
-use sea_orm::{DatabaseConnection, DatabaseTransaction};
+use sea_orm::{
+    ColumnTrait, DatabaseConnection, DatabaseTransaction, QueryFilter, QueryOrder, QuerySelect,
+};
 use tracing::instrument;
 use uuid::Uuid;
 
-use rustok_api::{Action, PortContext, Resource};
+use rustok_api::{Action, PortContext, Resource, StorageScope};
 use rustok_core::SecurityContext;
 use rustok_core::events::TransactionalEventBus;
 
@@ -11,7 +13,7 @@ use crate::dto::{
     CreateTopicCommandInput, CreateTopicInput, ListTopicsFilter, TopicListItem, TopicPage,
     TopicResponse, UpdateTopicCommandInput, UpdateTopicInput,
 };
-use crate::entities::forum_topic;
+use crate::entities::{forum_topic, forum_topic_tag};
 use crate::error::{ForumError, ForumResult};
 use crate::state_machine::TopicStatus;
 
@@ -38,6 +40,57 @@ pub struct TopicService {
 }
 
 impl TopicService {
+    /// Read Forum-owned assignments for an already-admitted content conversion.
+    pub async fn load_conversion_tag_terms_in_tx(
+        txn: &DatabaseTransaction,
+        storage: StorageScope,
+        topic_id: Uuid,
+    ) -> ForumResult<Vec<Uuid>> {
+        Ok(storage
+            .rows::<forum_topic_tag::Entity>()
+            .filter(forum_topic_tag::Column::TopicId.eq(topic_id))
+            .select_only()
+            .column(forum_topic_tag::Column::TermId)
+            .order_by_asc(forum_topic_tag::Column::CreatedAt)
+            .into_tuple()
+            .all(txn)
+            .await?)
+    }
+
+    /// Initialize assignments on a topic inserted by the converting command.
+    /// Taxonomy owns the supplied term identities. The caller owns commit.
+    pub async fn initialize_conversion_tag_terms_in_tx(
+        txn: &DatabaseTransaction,
+        storage: StorageScope,
+        topic_id: Uuid,
+        term_ids: Vec<Uuid>,
+    ) -> ForumResult<()> {
+        super::topic::lock_live_topic_rows_in_tx(txn, storage, &[topic_id]).await?;
+        super::topic_tag_lock::lock_topic_tag_scopes_in_tx(txn, storage, &[topic_id]).await?;
+        if storage
+            .rows::<forum_topic_tag::Entity>()
+            .filter(forum_topic_tag::Column::TopicId.eq(topic_id))
+            .select_only()
+            .column(forum_topic_tag::Column::Id)
+            .into_tuple::<Uuid>()
+            .one(txn)
+            .await?
+            .is_some()
+        {
+            return Err(ForumError::Validation(
+                "Forum conversion tags are already initialized".to_owned(),
+            ));
+        }
+        super::topic::TopicService::insert_topic_tag_terms_in_tx(
+            txn,
+            storage,
+            topic_id,
+            term_ids,
+            chrono::Utc::now().into(),
+        )
+        .await
+    }
+
     pub fn with_flex_runtime(mut self, runtime: Option<crate::ForumTopicFlexRuntime>) -> Self {
         self.inner = self.inner.with_flex_runtime(runtime);
         self

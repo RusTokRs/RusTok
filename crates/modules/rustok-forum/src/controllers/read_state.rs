@@ -15,6 +15,16 @@ use crate::{
     TopicUnreadCursorQuery, topic_read_audience_port_context,
 };
 
+/// The REST response retains the published identity alongside the local state.
+#[derive(serde::Serialize, utoipa::ToSchema)]
+#[schema(as = ForumTopicReadState)]
+pub struct TopicReadStateResponse {
+    tenant_id: Uuid,
+    #[serde(flatten)]
+    #[schema(inline)]
+    state: ForumTopicReadState,
+}
+
 fn forum_security(auth: &AuthContext) -> rustok_core::SecurityContext {
     rustok_core::SecurityContext::from_permission_snapshot(Some(auth.user_id), &auth.permissions)
 }
@@ -93,9 +103,10 @@ pub async fn list_unread_topics(
         locale.as_str(),
     )
     .map_err(crate::controllers::map_forum_error)?;
+    let storage = super::engagement_storage(&tenant, &auth)?;
     let page = topic_audience_list_service(&runtime)
         .list_authenticated_owner_visible_with_unread_audience_context(
-            tenant.id,
+            storage,
             forum_security(&auth),
             audience_context,
             query,
@@ -112,7 +123,7 @@ pub async fn list_unread_topics(
     tag = "forum",
     params(("id" = Uuid, Path, description = "Topic ID")),
     responses(
-        (status = 200, description = "Current authenticated topic read state", body = ForumTopicReadState),
+        (status = 200, description = "Current authenticated topic read state", body = TopicReadStateResponse),
         (status = 401, description = "Unauthorized"),
         (status = 403, description = "Forbidden"),
         (status = 404, description = "Topic not found")
@@ -124,7 +135,7 @@ pub async fn get_topic_read_state(
     auth: AuthContext,
     request_context: RequestContext,
     Path(topic_id): Path<Uuid>,
-) -> HttpResult<Json<ForumTopicReadState>> {
+) -> HttpResult<Json<TopicReadStateResponse>> {
     tracing::debug!(
         tenant_id = %tenant.id,
         user_id = %auth.user_id,
@@ -158,16 +169,20 @@ pub async fn get_topic_read_state(
         request_context.locale.as_str(),
     )
     .map_err(crate::controllers::map_forum_error)?;
+    let storage = super::engagement_storage(&tenant, &auth)?;
     let state = visibility_scoped_read_service(&runtime)
         .get_topic_read_state_with_audience_context(
-            tenant.id,
+            storage,
             topic_id,
             forum_security(&auth),
             context,
         )
         .await
         .map_err(crate::controllers::map_forum_error)?;
-    Ok(Json(state))
+    Ok(Json(TopicReadStateResponse {
+        tenant_id: storage.for_adapter(),
+        state,
+    }))
 }
 
 #[utoipa::path(
@@ -177,7 +192,7 @@ pub async fn get_topic_read_state(
     params(("id" = Uuid, Path, description = "Topic ID")),
     request_body = MarkForumTopicReadInput,
     responses(
-        (status = 200, description = "Monotonic topic read state", body = ForumTopicReadState),
+        (status = 200, description = "Monotonic topic read state", body = TopicReadStateResponse),
         (status = 400, description = "Invalid read high-water mark"),
         (status = 401, description = "Unauthorized"),
         (status = 403, description = "Forbidden"),
@@ -191,7 +206,7 @@ pub async fn mark_topic_read(
     request_context: RequestContext,
     Path(topic_id): Path<Uuid>,
     Json(input): Json<MarkForumTopicReadInput>,
-) -> HttpResult<Json<ForumTopicReadState>> {
+) -> HttpResult<Json<TopicReadStateResponse>> {
     tracing::debug!(
         tenant_id = %tenant.id,
         user_id = %auth.user_id,
@@ -227,9 +242,10 @@ pub async fn mark_topic_read(
         request_context.locale.as_str(),
     )
     .map_err(crate::controllers::map_forum_error)?;
+    let storage = super::engagement_storage(&tenant, &auth)?;
     let state = visibility_scoped_read_service(&runtime)
         .mark_topic_read_with_audience_context(
-            tenant.id,
+            storage,
             topic_id,
             forum_security(&auth),
             context,
@@ -237,7 +253,10 @@ pub async fn mark_topic_read(
         )
         .await
         .map_err(crate::controllers::map_forum_error)?;
-    Ok(Json(state))
+    Ok(Json(TopicReadStateResponse {
+        tenant_id: storage.for_adapter(),
+        state,
+    }))
 }
 
 #[utoipa::path(
@@ -296,9 +315,10 @@ pub async fn mark_category_read(
         request_context.locale.as_str(),
     )
     .map_err(crate::controllers::map_forum_error)?;
+    let storage = super::engagement_storage(&tenant, &auth)?;
     let result = visibility_scoped_read_service(&runtime)
         .mark_category_read_with_audience_context(
-            tenant.id,
+            storage,
             category_id,
             forum_security(&auth),
             context,
@@ -355,8 +375,9 @@ pub async fn mark_all_topics_read(
         request_context.locale.as_str(),
     )
     .map_err(crate::controllers::map_forum_error)?;
+    let storage = super::engagement_storage(&tenant, &auth)?;
     let result = visibility_scoped_read_service(&runtime)
-        .mark_all_read_with_audience_context(tenant.id, forum_security(&auth), context, input)
+        .mark_all_read_with_audience_context(storage, forum_security(&auth), context, input)
         .await
         .map_err(crate::controllers::map_forum_error)?;
     Ok(Json(result))

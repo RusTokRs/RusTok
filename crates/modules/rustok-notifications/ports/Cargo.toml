@@ -1,0 +1,22 @@
+[package]
+name = "rustok-notifications-ports"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Storage-neutral Notifications source and reconciliation contracts"
+readme = "README.md"
+
+[dependencies]
+async-trait.workspace = true
+rustok-api.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+
+[lints]
+workspace = true

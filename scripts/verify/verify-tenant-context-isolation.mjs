@@ -48,8 +48,9 @@ requireText(flexAttached, '.filter(Column::TenantId.eq(tenant_id))', 'flex attac
 
 const commentsService = read('crates/modules/rustok-comments/src/services.rs');
 requireText(commentsService, 'pub async fn create_comment_in_tx(', 'comments create_comment_in_tx');
-requireText(commentsService, 'if tenant_id.is_nil() {', 'comments reject nil tenant_id');
-requireText(commentsService, 'tenant_id: Set(tenant_id),', 'comments insert tenant_id');
+requireText(commentsService, 'storage: StorageScope', 'comments receive the admitted binding');
+requireText(commentsService, '.insert_on::<comment::Entity>(', 'comments insert through bound storage');
+requireText(commentsService, 'storage.predicate::<comment::Entity>()', 'comments fence writes to the admitted project');
 
 // ── 2. CC-07.02: Request Host Smuggling & Boundary Defense ──────────────────
 const tenantResolution = read('apps/server/src/middleware/tenant_resolution.rs');
@@ -57,7 +58,7 @@ requirePattern(tenantResolution, /\.get_all\(axum::http::header::HOST\)[\s\S]*?\
 requireText(tenantResolution, 'TenantResolutionError::ConflictingHeaderValues', 'conflicting host header error');
 requireText(tenantResolution, 'peer_ip_from_extensions(req.extensions())', 'peer ip extraction for request trust');
 requireText(tenantResolution, 'extract_effective_host(req.headers(), peer_ip, &settings.runtime.request_trust)', 'trusted proxy effective host extraction');
-requireText(tenantResolution, 'TenantIdentifierValidator::validate_host(canonical_host)', 'canonical host validation');
+requireText(tenantResolution, 'TenantIdentifierValidator::validate_host(authority.host())', 'canonical host validation');
 requireText(tenantResolution, 'pub(crate) fn subdomain_identifier(', 'subdomain_identifier function');
 requireText(tenantResolution, 'TenantResolutionError::BaseDomainRequiresTenantSlug', 'base domain requires slug error');
 requireText(tenantResolution, 'TenantResolutionError::NestedSubdomain', 'nested subdomain rejected');
@@ -81,7 +82,7 @@ requirePattern(channelResolution, /\.lookup_channel_detail_on\(\s*db,\s*facts\.t
 requirePattern(channelResolution, /\.lookup_channel_detail_on\(\s*db,\s*facts\.tenant_id,\s*ChannelLookupSelector::Id\(rule\.action_channel_id\),\s*false/, 'policy result lookup tenant scoped');
 
 requireText(commentsService, 'if let Some(parent_comment_id) = input.parent_comment_id {', 'parent comment check');
-requirePattern(commentsService, /\.find_comment_in_tx\(txn,\s*tenant_id,\s*parent_comment_id,\s*true\)/, 'parent comment lookup tenant scoped');
+requirePattern(commentsService, /\.find_comment_in_tx\(txn,\s*storage,\s*parent_comment_id,\s*true\)/, 'parent comment lookup tenant scoped');
 requireText(commentsService, 'if parent.thread_id != thread.id {', 'parent comment same thread check');
 
 // ── 4. CC-07.04: Context Propagation ────────────────────────────────────────

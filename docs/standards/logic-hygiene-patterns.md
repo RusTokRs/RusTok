@@ -29,14 +29,73 @@ predicate. Deleting tag links by user alone has the same defect. In
 repeat the partition and primary key under lock. Association deletes match
 both the partition and parent. Prefer a bound operation in the command.
 
+For multiple monotonic values, [Forum read tracking](../../crates/modules/rustok-forum/src/services/read_tracking.rs)
+uses one scoped update. Each value advances independently. The timestamp
+condition compares the command with both previous values in that statement.
+
+Forum tag reconciliation previously issued one mutation per selected link.
+Classify the bounded snapshot under the existing parent and relation locks.
+Use one scoped mutation per outcome and verify each affected count before
+writing the receipt. Detect per-row writes with `rg 'move_source_row_in_tx|delete_source_row_in_tx' crates/modules/rustok-forum/src/services`.
+See [tag reconciliation](../../crates/modules/rustok-forum/src/services/topic_merge_tag_reconciliation.rs).
+
 ```rust
 let write = write.update(changes).await?;
 let event = profile_updated(write.root());
 write.commit_with_event(event).await?;
 ```
 
-Review remaining native writes with
-`rg -n '\.update\(&?tx|::delete_many\(' crates/modules/rustok-profiles/src`.
+Navigation slot replacement and translated item writes also repeat the
+binding in the SQL update. A slot replacement compares the observed menu and
+modification time so a competing replacement reports a conflict. Comments
+includes the admitted scope, comment ID, live state and observed revision
+in the mutation after taking the thread and comment locks. It checks the
+affected-row count before completing a receipt or publishing an event.
+
+```rust
+.filter(storage.predicate::<comment::Entity>())
+.filter(comment::Column::Id.eq(current.id))
+.filter(comment::Column::Revision.eq(current.revision))
+.filter(comment::Column::DeletedAt.is_null())
+```
+
+SeaORM's SQLite fallback for `UpdateOne::exec` reads the returned row by
+primary key. [Newsletter](../../crates/modules/rustok-newsletter/src/services/subscriber.rs)
+uses `exec_without_returning` for updates that do not need a response model.
+When the driver lacks `RETURNING`, updates that return a model perform the
+write and the bound lookup in the same transaction.
+
+Forum votes use an atomic conditional upsert. A duplicate value must leave
+the stored timestamp unchanged and skip invalidation. A separate comparison
+before the write can race with a concurrent clear. Include the physical
+partition and local key in the conflict target and use the affected row
+count from the same statement.
+
+```rust
+let changed = storage.upsert_if_changed_on::<forum_topic_vote::Entity>(
+    txn, row, &[Column::Value, Column::UpdatedAt], Column::Value,
+).await?;
+```
+
+Review native writes with
+`rg -n '\.update\(&?tx|::update_many\(|::delete_many\(|support_returning\(' crates/modules/rustok-{profiles,navigation,newsletter}/src`.
+
+### P-TEXT-STORAGE-BOUNDS — Match input bounds to the stored representation
+
+**Category:** Storage portability. **Dimensions:** Input bounds and error behavior.
+
+Newsletter accepted locale and preheader values longer than their PostgreSQL
+columns. SQLite accepted those inputs, so its fixtures could miss the production
+failure. Validate the persisted value against the column with the same unit on
+both backends. For a byte-capped search, truncating at the raw byte limit can
+panic when the limit falls inside a UTF-8 character.
+
+```rust
+let exceeds_locale_column = locale.chars().nth(16).is_some();
+let search_prefix = &search[..search.floor_char_boundary(255)];
+```
+
+Review with `rg -n 'string_len|\.chars\(\)\.nth|\.len\(\)\.min' crates/modules/rustok-newsletter/src`.
 
 ### P-CACHE-SNAPSHOT-LIFECYCLE — Bind decoded snapshots to the runtime service
 
@@ -526,6 +585,11 @@ pause the same service after warmup in both profiles and check recovery.
   locking, return success for the already-selected reply or absent clear.
   Transfer statistics only between different authors and retain transactional
   journal and invalidation effects for real relation changes.
+  On a competing merge, install the winning relation before adjusting the
+  losing author's count. The database checks the count against the current
+  owner rows, so adjustment while the winning relation is absent can reject
+  a valid merge. Detect ordering drift with
+  `rg -n 'insert_transferred_solution_in_tx|adjust_solution_count_in_tx' crates/modules/rustok-forum/src/services/topic_merge.rs`.
 - **Evidence:** [moderation owner](../../crates/modules/rustok-forum/src/services/moderation_owner.rs),
   [SQLite and PostgreSQL regressions](../../crates/modules/rustok-forum/tests/logic_review_remediation_sqlite.rs).
   Regression tests authored, not executed.
@@ -3092,6 +3156,12 @@ let category = self.taxonomy()?
   1. Ensure transactions in SQLite are opened with immediate write locks (`BEGIN IMMEDIATE`) or serialized via an application mutex.
   2. Document the concurrency contract explicitly: `// INVARIANT: SQLite transaction uses BEGIN IMMEDIATE isolation`.
 * **Detection:** Doctor rule `P-SQLITE-UNLOCKED-RACE`: flags SQLite dialect arms that discard `.lock_exclusive()` without an invariant comment.
+
+  Comments receives a caller-owned transaction. Its SQLite branch executes a
+  scoped no-op thread update before the first lookup, including for a missing
+  target. This acquires the SQLite writer slot before the transaction can
+  take a read snapshot that a competing commit would invalidate. See
+  [thread storage](../../crates/modules/rustok-comments/src/entities/comment_thread.rs).
 
   **Pages examples:** the shared admission helper lives in
   [page persistence](../../crates/modules/rustok-pages/src/services/page/persistence.rs);
@@ -6086,6 +6156,19 @@ runtime behavior. These patterns are not blanket bans.
 
 - **Category:** Local numeric and business arithmetic review. **Review:** Offset-shaped binding divides conventional page by page size or adds size to page minus one. Page numbering and offset contracts are unresolved.
 - **Correction:** Verify the numeric representation, units, sign, rounding, error and owner contracts before changing behavior. This is an advisory source candidate, not proof.
+
+Newsletter's one-based page offsets also need checked multiplication even
+when the operator is correct. Reject any offset beyond the common signed
+database range before constructing the statement.
+
+```rust
+page.checked_sub(1)
+    .and_then(|index| index.checked_mul(per_page))
+    .filter(|offset| *offset <= i64::MAX as u64)
+```
+
+Detect direct page arithmetic with
+`rg -n 'offset\(|page\s*-\s*1' crates/modules/rustok-newsletter/src/services`.
 
 ### P-RUST-REVERSED-ELAPSED-SUBTRACTION — Elapsed duration subtracts end from start
 

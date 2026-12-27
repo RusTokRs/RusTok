@@ -520,12 +520,9 @@ mod tests {
                     foreign: false,
                     stall: false,
                 })));
-            let service = crate::InventoryCheckoutRuntime::with_product_availability(
-                db.clone(),
-                events(&db),
-                selected,
-            )
-            .availability_port();
+            let service =
+                crate::in_process_inventory_checkout_ports(selected, db.clone(), events(&db))
+                    .availability_port();
             let result = service
                 .check_availability(
                     scope(tenant),
@@ -573,10 +570,10 @@ mod tests {
                 "inventory.product_reference_timeout",
             ),
         ] {
-            let runtime = crate::InventoryCheckoutRuntime::with_product_availability(
+            let runtime = crate::in_process_inventory_checkout_ports(
+                InventoryProductAvailabilityRuntime::new(provider),
                 db.clone(),
                 events(&db),
-                InventoryProductAvailabilityRuntime::new(provider),
             );
             let error = runtime
                 .availability_port()
@@ -620,11 +617,7 @@ mod tests {
             matches!(error, crate::QuantityWriteError::Database(DbErr::Custom(ref message))
             if message == "Inventory Product transaction provider is unavailable")
         );
-        let runtime = crate::InventoryCheckoutRuntime::with_product_availability(
-            db.clone(),
-            events(&db),
-            selected,
-        );
+        let runtime = crate::in_process_inventory_checkout_ports(selected, db.clone(), events(&db));
         let error = runtime
             .reservation_port()
             .reserve_inventory_by_identity(

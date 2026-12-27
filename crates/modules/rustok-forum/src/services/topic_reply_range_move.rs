@@ -234,7 +234,12 @@ impl ForumReplyRangeMoveService {
         let topic_ids = [source_topic_id, prepared.target_topic_id];
         lock_topic_audience_scopes_in_tx(&txn, tenant_id, &topic_ids).await?;
         lock_topic_reply_create_scopes_in_tx(&txn, tenant_id, &topic_ids).await?;
-        lock_topic_solution_scopes_in_tx(&txn, tenant_id, &topic_ids).await?;
+        lock_topic_solution_scopes_in_tx(
+            &txn,
+            crate::services::storage_scope(tenant_id)?,
+            &topic_ids,
+        )
+        .await?;
         validate_equal_access_in_tx(
             self.taxonomy_port.as_ref(),
             &txn,
@@ -350,7 +355,10 @@ impl ForumReplyRangeMoveService {
         // when we try to insert it; SQLite has no equivalent cascade.
         if let Some(solution) = moved_solution.as_ref() {
             let removed = forum_solution::Entity::delete_many()
-                .filter(forum_solution::Column::TenantId.eq(tenant_id))
+                .filter(
+                    crate::services::storage_scope(tenant_id)?
+                        .predicate::<forum_solution::Entity>(),
+                )
                 .filter(forum_solution::Column::TopicId.eq(source_topic_id))
                 .filter(forum_solution::Column::ReplyId.eq(solution.reply_id))
                 .exec(&txn)
@@ -403,15 +411,17 @@ impl ForumReplyRangeMoveService {
             .or_else(|| target_solution.as_ref().map(|solution| solution.reply_id));
 
         if let Some(solution) = moved_solution.as_ref() {
-            forum_solution::ActiveModel {
-                topic_id: Set(prepared.target_topic_id),
-                tenant_id: Set(tenant_id),
-                reply_id: Set(solution.reply_id),
-                marked_by_user_id: Set(solution.marked_by_user_id),
-                marked_at: Set(solution.marked_at),
-            }
-            .insert(&txn)
-            .await?;
+            crate::services::storage_scope(tenant_id)?
+                .insert_on::<forum_solution::Entity>(
+                    &txn,
+                    [forum_solution::Model {
+                        topic_id: prepared.target_topic_id,
+                        reply_id: solution.reply_id,
+                        marked_by_user_id: solution.marked_by_user_id,
+                        marked_at: solution.marked_at,
+                    }],
+                )
+                .await?;
         }
 
         validate_solution_state_in_tx(
@@ -469,19 +479,21 @@ impl ForumReplyRangeMoveService {
         };
 
         let payload = event_payload(&move_params);
-        forum_domain_event::ActiveModel {
-            sequence_no: NotSet,
-            event_id: Set(prepared.operation_id),
-            tenant_id: Set(tenant_id),
-            aggregate_type: Set(FORUM_REPLY_RANGE_MOVE_AGGREGATE_TYPE.to_string()),
-            aggregate_id: Set(prepared.target_topic_id),
-            event_type: Set(FORUM_REPLY_RANGE_MOVE_EVENT_TYPE.to_string()),
-            schema_version: Set(FORUM_REPLY_RANGE_MOVE_SCHEMA_VERSION),
-            actor_id: Set(Some(actor_id)),
-            payload: Set(payload),
-            created_at: Set(now.into()),
-        }
-        .insert(&txn)
+        crate::services::event::append_event(
+            &txn,
+            crate::services::storage_scope(tenant_id)?,
+            forum_domain_event::ActiveModel {
+                sequence_no: NotSet,
+                event_id: Set(prepared.operation_id),
+                aggregate_type: Set(FORUM_REPLY_RANGE_MOVE_AGGREGATE_TYPE.to_string()),
+                aggregate_id: Set(prepared.target_topic_id),
+                event_type: Set(FORUM_REPLY_RANGE_MOVE_EVENT_TYPE.to_string()),
+                schema_version: Set(FORUM_REPLY_RANGE_MOVE_SCHEMA_VERSION),
+                actor_id: Set(Some(actor_id)),
+                payload: Set(payload),
+                created_at: Set(now.into()),
+            },
+        )
         .await?;
 
         insert_operation_in_tx(&txn, tenant_id, &move_params, now).await?;
@@ -490,7 +502,7 @@ impl ForumReplyRangeMoveService {
         publish_forum_topic_projection_in_tx(
             &self.event_bus,
             &txn,
-            tenant_id,
+            crate::services::storage_scope(tenant_id)?,
             Some(actor_id),
             source_topic_id,
         )
@@ -498,7 +510,7 @@ impl ForumReplyRangeMoveService {
         publish_forum_topic_projection_in_tx(
             &self.event_bus,
             &txn,
-            tenant_id,
+            crate::services::storage_scope(tenant_id)?,
             Some(actor_id),
             prepared.target_topic_id,
         )
@@ -506,7 +518,7 @@ impl ForumReplyRangeMoveService {
         publish_forum_category_projection_in_tx(
             &self.event_bus,
             &txn,
-            tenant_id,
+            crate::services::storage_scope(tenant_id)?,
             Some(actor_id),
             preliminary_source.category_id,
         )
@@ -515,7 +527,7 @@ impl ForumReplyRangeMoveService {
             publish_forum_category_projection_in_tx(
                 &self.event_bus,
                 &txn,
-                tenant_id,
+                crate::services::storage_scope(tenant_id)?,
                 Some(actor_id),
                 preliminary_target.category_id,
             )
@@ -951,8 +963,8 @@ async fn load_valid_solution_in_tx(
     tenant_id: Uuid,
     topic_id: Uuid,
 ) -> ForumResult<Option<SolutionCandidate>> {
-    let Some(solution) = forum_solution::Entity::find()
-        .filter(forum_solution::Column::TenantId.eq(tenant_id))
+    let Some(solution) = crate::services::storage_scope(tenant_id)?
+        .rows::<forum_solution::Entity>()
         .filter(forum_solution::Column::TopicId.eq(topic_id))
         .one(txn)
         .await?
@@ -1079,10 +1091,14 @@ async fn validate_solution_state_in_tx(
     target_before: Option<&SolutionCandidate>,
     moved: Option<&SolutionCandidate>,
 ) -> ForumResult<()> {
-    let source_after = forum_solution::Entity::find_by_id((source_topic_id, tenant_id))
+    let source_after = crate::services::storage_scope(tenant_id)?
+        .rows::<forum_solution::Entity>()
+        .filter(forum_solution::Column::TopicId.eq(source_topic_id))
         .one(txn)
         .await?;
-    let target_after = forum_solution::Entity::find_by_id((target_topic_id, tenant_id))
+    let target_after = crate::services::storage_scope(tenant_id)?
+        .rows::<forum_solution::Entity>()
+        .filter(forum_solution::Column::TopicId.eq(target_topic_id))
         .one(txn)
         .await?;
     let matches_candidate = |row: &forum_solution::Model, expected: &SolutionCandidate| {
@@ -1508,8 +1524,8 @@ async fn count_event_in_tx(
     tenant_id: Uuid,
     event_id: Uuid,
 ) -> ForumResult<i64> {
-    let count = forum_domain_event::Entity::find()
-        .filter(forum_domain_event::Column::TenantId.eq(tenant_id))
+    let count = crate::services::storage_scope(tenant_id)?
+        .rows::<forum_domain_event::Entity>()
         .filter(forum_domain_event::Column::EventId.eq(event_id))
         .filter(forum_domain_event::Column::EventType.eq(FORUM_REPLY_RANGE_MOVE_EVENT_TYPE))
         .count(txn)

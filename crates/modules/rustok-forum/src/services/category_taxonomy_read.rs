@@ -94,7 +94,11 @@ impl CategoryTaxonomyReadService {
         }
 
         let is_subscribed = SubscriptionService::new(self.db.clone())
-            .category_subscription_flags(tenant_id, &[category_id], security.user_id)
+            .category_subscription_flags(
+                crate::services::storage_scope(tenant_id)?,
+                &[category_id],
+                security.user_id,
+            )
             .await?
             .get(&category_id)
             .copied()
@@ -214,7 +218,11 @@ impl CategoryTaxonomyReadService {
             .collect::<HashMap<_, _>>();
 
         let subscription_flags = SubscriptionService::new(self.db.clone())
-            .category_subscription_flags(tenant_id, &category_ids, user_id)
+            .category_subscription_flags(
+                crate::services::storage_scope(tenant_id)?,
+                &category_ids,
+                user_id,
+            )
             .await?;
         let mut items = Vec::with_capacity(categories.len());
         for category in categories {

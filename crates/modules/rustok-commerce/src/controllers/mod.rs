@@ -33,8 +33,9 @@ pub struct CommerceHttpRuntime {
         Option<std::sync::Arc<dyn rustok_inventory_ports::InventoryReservationPort>>,
     storefront_languages: Option<rustok_api::StorefrontLanguages>,
     region_read_port: Option<std::sync::Arc<dyn rustok_region_ports::RegionReadPort>>,
-    checkout_inventory: Option<rustok_inventory::InventoryCheckoutRuntime>,
-    inventory_reference: rustok_inventory::InventoryProductAvailabilityRuntime,
+    checkout_inventory: Option<rustok_inventory_ports::InventoryCheckoutPorts>,
+    return_restock_port:
+        Option<std::sync::Arc<dyn rustok_inventory_ports::InventoryReturnRestockPort>>,
     order_compensation_port:
         Option<std::sync::Arc<dyn rustok_order::CheckoutOrderCompensationPort>>,
     payment_compensation_port:
@@ -102,10 +103,15 @@ impl CommerceHttpRuntime {
         let fulfillment_admin_command_runtime = crate::projecting_fulfillment_admin_command_runtime(
             crate::fulfillment_admin_command_runtime(
                 db.clone(),
-                event_bus.clone(),
                 fulfillment_provider_registry.clone(),
                 order_read_runtime.order_read_port(),
-                inventory_reference.clone(),
+                Some(
+                    rustok_inventory::shipment_stock::in_process_inventory_shipment_port(
+                        inventory_reference.clone(),
+                        db.clone(),
+                        event_bus.clone(),
+                    ),
+                ),
             ),
             shipment_projector.clone(),
         );
@@ -184,7 +190,7 @@ impl CommerceHttpRuntime {
             .cart_shipping_runtime()
             .with_region_tax_policy(crate::graphql_runtime::native_cart_region_tax_policy())
             .with_tax_calculation_port(rustok_tax::in_process_tax_calculation_port());
-        let inventory = rustok_inventory::InventoryCheckoutRuntime::in_process(
+        let inventory = rustok_inventory::in_process_inventory_checkout_ports(
             crate::services::context::inventory_product_reference_from_catalog(
                 &product_catalog_read_runtime,
             ),
@@ -200,7 +206,9 @@ impl CommerceHttpRuntime {
             region_read_port: Some(rustok_region::in_process_region_read_port(db.clone())),
             inventory_availability_port: Some(inventory.availability_port()),
             checkout_inventory: Some(inventory),
-            inventory_reference: inventory_reference.clone(),
+            return_restock_port: Some(rustok_inventory::return_restock::in_process_return_restock_port(
+                inventory_reference.clone(), db.clone(), event_bus.clone(),
+            )),
             order_compensation_port: Some(crate::services::checkout_inventory_order_cancellation::in_process_order_compensation_with_inventory(
                 db.clone(),
                 event_bus.clone(),
@@ -285,7 +293,7 @@ Some(rustok_region::in_process_region_read_port(db.clone())),
 
     fn checkout_inventory(
         &self,
-    ) -> rustok_web::HttpResult<&rustok_inventory::InventoryCheckoutRuntime> {
+    ) -> rustok_web::HttpResult<&rustok_inventory_ports::InventoryCheckoutPorts> {
         self.checkout_inventory.as_ref().ok_or_else(|| {
             rustok_web::HttpError::service_unavailable(
                 "commerce_inventory_unavailable",
@@ -400,12 +408,11 @@ Some(rustok_region::in_process_region_read_port(db.clone())),
     fn return_completion_orchestration(&self) -> crate::ReturnCompletionOrchestrationService {
         crate::ReturnCompletionOrchestrationService::new(
             self.db_clone(),
-            self.event_bus(),
             self.order_read_port(),
             self.order_post_order_command_port(),
             self.payment_admin_read_port(),
             self.payment_admin_refund_command_port(),
-            self.inventory_reference.clone(),
+            self.return_restock_port.clone(),
         )
     }
 
@@ -548,10 +555,9 @@ impl CommerceHttpRuntime {
             .unwrap_or_else(|| {
                 crate::fulfillment_admin_command_runtime(
                     runtime.db_clone(),
-                    event_bus.clone(),
                     fulfillment_provider_registry.clone(),
                     order_read_runtime.order_read_port(),
-                    inventory_reference.clone(),
+                    crate::graphql_runtime::selected_inventory_shipment_from_host(runtime),
                 )
             });
         let owner_order_commands = runtime
@@ -647,8 +653,10 @@ impl CommerceHttpRuntime {
             cart_shipping_runtime: crate::graphql_runtime::cart_shipping_runtime_from_host(runtime),
             customer_read_port: runtime
                 .shared_get::<std::sync::Arc<dyn rustok_customer_ports::CustomerReadPort>>(),
-            checkout_inventory: runtime.shared_get::<rustok_inventory::InventoryCheckoutRuntime>(),
-            inventory_reference,
+            checkout_inventory: crate::graphql_runtime::selected_checkout_inventory_from_host(
+                runtime,
+            ),
+            return_restock_port: crate::graphql_runtime::selected_return_restock_from_host(runtime),
             inventory_availability_port:
                 crate::graphql_runtime::selected_inventory_availability_from_host(runtime),
             order_compensation_port: crate::graphql_runtime::selected_order_compensation_from_host(

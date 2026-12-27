@@ -8,6 +8,137 @@ constructor uses a read-only Events handle. Forum commands use the writer
 selected by the host. A global Taxonomy tag refresh targets the linked topic
 and its public reply documents.
 
+## Storage binding
+
+The host admits the current project and caller before Forum votes and
+subscriptions. The GraphQL `tenantId` argument checks the admitted binding.
+REST subscription responses retain their published identity field.
+`VoteService`, `SubscriptionService`, both merge follow-up services and
+subscription reconciliation receive `rustok_api::StorageScope`.
+
+The platform binds the existing partition on vote and subscription rows,
+including automatic subscriptions, current-user summaries and merge receipts.
+The policy is a singleton keyed by the physical partition. Its business
+projection has no local primary key. First creation and revision-checked
+updates use the category-tree writer lock. Repeated votes use a conditional
+upsert that preserves the timestamp and skips projection publication when
+the value matches. Automatic subscriptions preserve existing preferences.
+
+The shared topic reader locks live rows in ID order on PostgreSQL. The
+existing SQLite writer scopes and PostgreSQL advisory keys are preserved.
+Clear operations retain the caller-only behavior for missing or hidden topics.
+See the [implementation plan](./implementation-plan.md#storage-isolation).
+
+Topic read state, unread counts, posting facts and merge receipts use the
+same binding. The platform supplies the partition for each read and write.
+One conditional update advances position and revision independently. The
+timestamp advances only when the command covers both stored values.
+
+Journal appends and reads receive the same `StorageScope` as the command.
+The database allocates the shared sequence and timestamps mention events.
+Command receipts, journal entries and outbox writes share the owner transaction.
+Notification delivery derives the binding once from the source reference and
+uses it for exact and legacy event lookups, visibility and subscription checks.
+
+Accepted solutions and merge resolution receipts carry the same binding as
+their owner command. Moderation locks the live topic before the solution key.
+Structural commands lock topic rows and solution keys in deterministic order.
+Restoring a topic or reply uses the original marker and timestamp from its
+snapshot. The database validates archived-topic replay.
+
+### FORUM-21K topic merge GraphQL transport
+
+The [merge transport contract](../contracts/forum-topic-merge-graphql-transport.json)
+covers `mergeForumTopic` and `mergeForumTopicResolvingSolution`.
+Both enter one private `merge_topic_internal` transaction. The second
+operation accepts `selectedSolutionReplyId` and records the decision in
+`forum_topic_merge_solution_resolutions`. The journal retains schema version 1.
+Incompatible replay returns `FORUM_TOPIC_MERGE_OPERATION_CONFLICT`.
+
+### FORUM-23B2G2B2 Search owner-revision checkpoint
+
+The [checkpoint contract](../contracts/forum-search-owner-revision-checkpoint.json)
+uses the Forum ledger to discover a binding even when its first delivery was lost.
+Forum exposes up to 256 bindings and 100 revisions per respective page.
+The host converts Search requests and cursors to `StorageScope` and maps the
+heads back to the Search port. Offline settlement retains its separate locked
+scan of counters and exact root event IDs.
+
+PostgreSQL allocates each revision and publishes the root and caused events
+in the same transaction as the ledger insert. The ledger records the root ID.
+Search checks delivery in a batch. A `pending`, `processing` or `retryable_error`
+entry blocks progress. For missing delivery, the rebuild commits before checkpoint advancement.
+
+### FORUM-23B2G2B3D9 Search-disabled recovery
+
+The [recovery scenario](../contracts/forum-search-versioned-invalidation-search-disabled-recovery-proof.json)
+has status `source_ready_maintainer_execution_pending`. Forum writes a category
+and two topics without Search migrations. After enabling Search with zero inbox
+deliveries, the expected result is one rebuild of three documents and a
+checkpoint covering three revisions. Its final identity is the third root event
+with outcome `rebuild_repaired`. A second sweep should perform no writes.
+
+### FORUM-20BL visibility-scoped bulk read
+
+The [bulk contract](../contracts/forum-visibility-scoped-bulk-read.json)
+uses the admitted scope and rechecks visibility on each page.
+The exact cursor version is `brv1` and includes the channel binding. A page with
+`processed = 0` may return `has_more = true` because the cursor advances
+over candidates. There is no native-to-GraphQL or GraphQL-to-native fallback.
+
+### FORUM-21D topic merge read-state reconciliation
+
+The [read-state contract](../contracts/forum-topic-merge-read-state-reconciliation.json)
+records `source_ready_maintainer_execution_pending`. At most 500 source read-state rows
+are discarded, including overlaps. Source positions and revisions belong to
+the original topic. Existing target rows remain unchanged. The journal event,
+receipt and deletion commit together. Exact replay checks the receipt, event
+and empty source. A conflicting operation returns
+`FORUM_TOPIC_MERGE_READ_STATE_RECONCILIATION_CONFLICT`.
+Bulk reads exclude deleted and archived candidates before pagination.
+
+### FORUM-21E topic merge tag reconciliation
+
+The [tag contract](../contracts/forum-topic-merge-tag-reconciliation.json)
+records `source_ready_maintainer_execution_pending`. The owner reads at most
+500 existing source rows. A source-only tag moves with the same row `id`.
+The target retains its row when both topics have the same term. The owner uses
+the same `StorageScope` for reading relations, moving source-only links, deleting
+overlaps, and recording the merge receipt. Each write checks the affected count
+under the ordered topic and tag locks. Tags are Forum Search facets, so the
+transaction also invalidates the affected projections.
+Conflicting replay returns `FORUM_TOPIC_MERGE_TAG_RECONCILIATION_CONFLICT`.
+
+Content Orchestration reads and initializes tag assignments through the
+Forum topic owner inside the existing conversion transaction. Taxonomy still
+resolves the terms. The Forum owner writes links in a bounded batch.
+
+### FORUM-21G topic merge audience reconciliation
+
+The [audience contract](../contracts/forum-topic-merge-audience-reconciliation.json)
+records `source_ready_maintainer_execution_pending`. Positive role, trust,
+Channel, Groups and explicit allow selectors are a union and explicit deny wins.
+The database checks local policy compatibility before the merge commits.
+Historical reconciliation moves a source-only layer while preserving the policy
+row's `updated_at` value. Equal layers keep the target. Incompatible layers
+return `FORUM_TOPIC_MERGE_AUDIENCE_POLICY_CONFLICT`.
+FORUM-21G uses the canonical Forum audience limits.
+
+- at most 4 role selectors
+- at most 100 explicit allow users
+- at most 100 explicit deny users
+
+### FORUM-21F topic merge vote reconciliation
+
+The [vote reconciliation contract](../contracts/forum-topic-merge-vote-reconciliation.json)
+records the bounded command. It reads at most 10,000 existing source rows.
+For the same `user_id`, the retained target vote wins. A source-only vote
+moves with its original value and timestamps. The journal event and receipt
+commit with the moves and deletions. An exact replay verifies the receipt,
+event and empty source. A different command using that operation ID returns
+`FORUM_TOPIC_MERGE_VOTE_RECONCILIATION_CONFLICT`. The reconciliation emits
+no Search invalidation because the projection excludes votes.
+
 ## Canonical roadmap
 
 [The implementation plan](./implementation-plan.md) is the single source of

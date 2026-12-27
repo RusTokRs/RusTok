@@ -402,7 +402,8 @@ async fn storefront_forum_native(
                 .map_err(server_error)?;
                 let page = read_state_service
                     .list_topics_with_unread_audience_visible(
-                        tenant.id,
+                        rustok_api::StorageScope::admitted(&tenant, Some(&auth), None)
+                            .map_err(|_| ServerFnError::new("Forum storage admission refused"))?,
                         security,
                         audience_context,
                         topic_filter,
@@ -767,7 +768,8 @@ async fn storefront_topic_mark_read_native(
         .with_taxonomy_port(forum_taxonomy_port(&runtime_ctx));
         match service
             .mark_topic_read_current_audience_visible(
-                tenant.id,
+                rustok_api::StorageScope::admitted(&tenant, Some(&auth), None)
+                    .map_err(|_| ServerFnError::new("Forum storage admission refused"))?,
                 topic_id,
                 security,
                 audience_context,
@@ -1277,7 +1279,8 @@ async fn storefront_category_mark_read_native(
         .with_taxonomy_port(forum_taxonomy_port(&runtime_ctx));
         let result = match service
             .mark_category_read_audience_visible(
-                tenant.id,
+                rustok_api::StorageScope::admitted(&tenant, Some(&auth), None)
+                    .map_err(|_| ServerFnError::new("Forum storage admission refused"))?,
                 category_id,
                 security,
                 audience_context,
@@ -1380,7 +1383,8 @@ async fn storefront_all_topics_mark_read_native(
         .with_taxonomy_port(forum_taxonomy_port(&runtime_ctx));
         let result = service
             .mark_all_read_audience_visible(
-                tenant.id,
+                rustok_api::StorageScope::admitted(&tenant, Some(&auth), None)
+                    .map_err(|_| ServerFnError::new("Forum storage admission refused"))?,
                 security,
                 audience_context,
                 MarkForumTopicsReadBatchInput {

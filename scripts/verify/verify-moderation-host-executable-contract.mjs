@@ -32,7 +32,7 @@ for (const marker of [
   "Moderation feature is selected but ModerationModule is missing from ModuleRegistry",
   "build_shared_runtime_extensions_with_host_providers",
 ]) {
-  requireText(profiles, marker, `Moderation composition profile evidence is missing ${marker}`);
+  requireText(profiles.replace(/\s+/g, ""), marker.replace(/\s+/g, ""), `Moderation composition profile evidence is missing ${marker}`);
 }
 
 for (const marker of [

@@ -8,10 +8,11 @@ use rustok_forum::{
     TopicService,
     entities::{forum_category, forum_reply, forum_solution, forum_topic, forum_user_stat},
 };
-use rustok_moderation::{
+use rustok_moderation_embedded::ModerationSubjectAdapterFactory;
+use rustok_moderation_ports::{
     ApplyModerationDecisionCommand, ModerationDecisionEffect, ModerationDecisionEffectAction,
-    ModerationDecisionKind, ModerationReasonCode, ModerationSubjectAdapterFactory,
-    ModerationSubjectKind, ModerationSubjectRef, ModerationVisibilityState,
+    ModerationDecisionKind, ModerationReasonCode, ModerationSubjectKind, ModerationSubjectRef,
+    ModerationVisibilityState,
 };
 use rustok_outbox::{OutboxTransport, TransactionalEventBus, entity as outbox};
 use sea_orm::{
@@ -253,7 +254,10 @@ async fn exercise(db: &DatabaseConnection, events: TransactionalEventBus) {
                     expected
                 );
                 assert!(
-                    forum_solution::Entity::find_by_id((topic, tenant))
+                    rustok_api::StorageScope::try_from(tenant)
+                        .unwrap()
+                        .rows::<forum_solution::Entity>()
+                        .filter(forum_solution::Column::TopicId.eq(topic))
                         .one(db)
                         .await
                         .unwrap()

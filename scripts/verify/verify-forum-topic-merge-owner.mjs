@@ -301,6 +301,11 @@ assert.ok(postgresUp.includes("target.category_id = NEW.category_id"));
 assert.ok(sqliteUp.includes("target.category_id = NEW.category_id"));
 
 includesAll(
+  read("crates/modules/rustok-forum/src/services/counter_lock.rs"),
+  ["categories.sort_unstable();", "categories.dedup();"],
+  "shared category locks",
+);
+includesAll(
   service,
   [
     "pub async fn merge_topic(",
@@ -310,9 +315,7 @@ includesAll(
     "lock_topic_merge_tenant_in_tx(&txn, tenant_id).await?;",
     "validate_existing_semantic_event_in_tx(&txn, &existing)",
     "load_solution_resolution_audit_in_tx(",
-    "lock_merge_counter_scopes_in_tx(",
-    "categories.sort();",
-    "categories.dedup();",
+    "lock_counter_scopes_in_tx(",
     "lock_topics_in_tx(&txn",
     "ensure_categories_active_in_tx(",
     "transfer_cross_category_reply_counters_in_tx(",
@@ -327,7 +330,7 @@ includesAll(
     "schema_version: Set(FORUM_TOPIC_MERGED_SCHEMA_VERSION)",
     "forum_domain_event::ActiveModel",
     "forum_topic_merge_operation::ActiveModel",
-    "forum_topic_merge_solution_resolution::ActiveModel",
+    "insert_on::<forum_topic_merge_solution_resolution::Entity>",
     "if target_category_id != source_category_id",
     "txn.commit().await?;",
   ],
@@ -350,7 +353,7 @@ const counterTransfer = service.indexOf(
 );
 const eventInsert = service.indexOf("forum_domain_event::ActiveModel", replyMove);
 const receiptInsert = service.indexOf("forum_topic_merge_operation::ActiveModel", eventInsert);
-const auditInsert = service.indexOf("forum_topic_merge_solution_resolution::ActiveModel", receiptInsert);
+const auditInsert = service.indexOf("insert_on::<forum_topic_merge_solution_resolution::Entity>", receiptInsert);
 const invalidation = service.indexOf("publish_forum_topic_projection_in_tx(", receiptInsert);
 const followUp = service.indexOf("reconcile_topic_merge_follow_up_relations_in_tx(", receiptInsert);
 assert.ok(receiptInsert < followUp && followUp < invalidation);
@@ -496,7 +499,7 @@ includesAll(
 );
 includesAll(
   nextUi,
-  ["mergeForumTopics", "commandShapeChanged", "router.refresh()"],
+  ["mergeForumTopics", "commandShapeChanged", "setReceipt(result)", "onChanged()"],
   "Next admin merge UI",
 );
 

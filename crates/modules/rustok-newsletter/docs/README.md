@@ -37,6 +37,18 @@ The server does not need to know the source's implementation.
 - `rustok-newsletter-ports` — portable cross-boundary contracts
 - `rustok-newsletter-embedded` — native-only factory registration
 
+### Storage binding
+
+The host resolves and authorizes the active storage binding. The GraphQL
+adapter checks effective Newsletter policy on each request. The embedded
+campaign adapter checks the caller and the same effective policy before
+running a command or replaying a receipt. Both use platform `StorageScope`
+for owner reads, inserts, updates and deletes. The SeaORM business models
+contain subscriber, campaign and segment-link fields. Existing database
+partitions and indexes stay in place, with the platform supplying the
+partition predicate and insert value. The content-provider request retains
+its published partition field.
+
 ## Database Schema
 
 ### Tables
@@ -58,6 +70,14 @@ The server does not need to know the source's implementation.
 
 ### GraphQL
 
+The optional `tenantId` must match the binding resolved by the host. Signup
+and token confirmation are public when Newsletter is enabled. The ID-based
+unsubscribe mutation requires the `NEWSLETTER_UPDATE` permission. Queries
+and other mutations require their respective Newsletter permissions.
+Updates and inserts validate the stored subscriber locale (16 characters)
+and campaign preheader (255 characters) consistently on SQLite and PostgreSQL.
+Existing values remain readable.
+
 **Queries:**
 - `newsletterSubscriber(id, tenantId)` — get subscriber by ID
 - `newsletterSubscribers(tenantId, page, perPage, status, search)` — list subscribers
@@ -67,7 +87,7 @@ The server does not need to know the source's implementation.
 **Mutations:**
 - `newsletterSubscribe(input, tenantId)` — subscribe new email
 - `newsletterConfirmSubscription(id, token, tenantId)` — consume a pending subscription’s one-time token
-- `newsletterUnsubscribe(id, tenantId)` — unsubscribe from newsletter
+- `newsletterUnsubscribe(id, tenantId)` — unsubscribe a subscriber as an operator
 - `newsletterUpdateSubscriber(id, input, tenantId)` — update metadata
 - `newsletterDeleteSubscriber(id, tenantId)` — delete subscriber
 - `newsletterCreateCampaign(input, tenantId)` — create draft campaign
@@ -85,9 +105,8 @@ Campaign and content-provider types are published by `rustok-newsletter-ports`.
 - `fetch_content(request)` — fetch recent content items
 - `has_content(tenant_id)` — check if content available
 
-Subscriber operations are owner-local services with a GraphQL adapter, not a
-published native port. Public mutations derive the tenant from the host's active
-tenant context; the optional tenant argument can only confirm that identity.
+The GraphQL adapter calls owner-local subscriber services. The native ports
+cover campaign operations and content sources.
 
 **`NewsletterCampaignPort`** — typed port for campaign operations:
 - `create_campaign()`, `schedule_campaign()`, `cancel_campaign()`, `fetch_campaign_content()`

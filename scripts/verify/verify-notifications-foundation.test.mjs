@@ -36,7 +36,8 @@ const validModel = `
 `;
 
 const files = {
-  "crates/modules/rustok-notifications/src/lib.rs": `
+  "crates/modules/rustok-notifications/src/lib.rs": "pub use rustok_notifications_ports::*;",
+  "crates/modules/rustok-notifications/ports/src/lib.rs": `
     pub struct NotificationSourceSlug;
     pub struct NotificationTypeKey;
     pub struct NotificationTemplateKey;
@@ -45,8 +46,9 @@ const files = {
   `,
   "crates/modules/rustok-notifications/src/module.rs": `
     fn dependencies() -> &'static [&'static str] { &[] }
+    fn register() { ensure_notification_source_registry(); }
   `,
-  "crates/modules/rustok-notifications/src/keys.rs": `
+  "crates/modules/rustok-notifications/ports/src/keys.rs": `
     const SOURCE_SLUG_MAX_BYTES: usize = 64;
     const SEMANTIC_KEY_MAX_BYTES: usize = 96;
     const AUDIENCE_CURSOR_MAX_BYTES: usize = 512;
@@ -54,13 +56,15 @@ const files = {
     enum NotificationKeyError { InvalidRoute }
     fn safe(segment: &str) -> bool { segment != "." && segment != ".." }
   `,
-  "crates/modules/rustok-notifications/src/model.rs": validModel,
-  "crates/modules/rustok-notifications/src/provider.rs": `
+  "crates/modules/rustok-notifications/ports/src/model.rs": validModel,
+  "crates/modules/rustok-notifications/ports/src/provider.rs": `
     trait NotificationSourceProvider {
       fn describe_event();
       fn resolve_audience();
       fn authorize_target_open();
     }
+  `,
+  "crates/modules/rustok-notifications/embedded/src/provider.rs": `
     struct NotificationSourceRegistry;
     fn register_notification_source_provider() {}
     fn notification_source_registry_from_extensions() {}
@@ -94,6 +98,14 @@ try {
     throw new Error(`valid fixture failed:\n${baseline.stdout}\n${baseline.stderr}`);
   }
 
+  const portableProviderPath = "crates/modules/rustok-notifications/ports/src/provider.rs";
+  write(portableProviderPath, files[portableProviderPath] + "\nuse rustok_api::HostRuntimeContext;");
+  const runtimeLeak = run();
+  if (runtimeLeak.status === 0 || !runtimeLeak.stderr.includes("must not expose persistence")) {
+    throw new Error(`portable-runtime leakage fixture did not fail correctly:\n${runtimeLeak.stdout}\n${runtimeLeak.stderr}`);
+  }
+  write(portableProviderPath, files[portableProviderPath]);
+
   const modulePath = "crates/modules/rustok-notifications/src/module.rs";
   write(modulePath, 'fn dependencies() -> &\'static [&\'static str] { &["outbox"] }');
   const outboxDependency = run();
@@ -126,7 +138,7 @@ try {
   );
 
   write(
-    "crates/modules/rustok-notifications/src/model.rs",
+    "crates/modules/rustok-notifications/ports/src/model.rs",
     `${validModel}\nstruct Event { pub source_revision: u64 }`,
   );
   const publicRevision = run();
@@ -135,7 +147,7 @@ try {
   }
 
   write(
-    "crates/modules/rustok-notifications/src/model.rs",
+    "crates/modules/rustok-notifications/ports/src/model.rs",
     `${validModel}\nstruct Page { pub recipients: Vec<u64> }`,
   );
   const publicRecipients = run();

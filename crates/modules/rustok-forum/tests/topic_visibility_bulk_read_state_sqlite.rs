@@ -187,7 +187,7 @@ async fn visible_bulk_read_advances_raw_cursor_without_marking_denied_topics() {
     let service = ForumVisibilityScopedReadStateService::new(db.clone());
     let first = service
         .mark_all_read_with_audience_context(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             reader.clone(),
             read_context(tenant_id, reader_id, "web"),
             MarkForumTopicsReadBatchInput {
@@ -203,7 +203,7 @@ async fn visible_bulk_read_advances_raw_cursor_without_marking_denied_topics() {
 
     let cross_channel = service
         .mark_all_read_with_audience_context(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             reader.clone(),
             read_context(tenant_id, reader_id, "members"),
             MarkForumTopicsReadBatchInput {
@@ -219,7 +219,7 @@ async fn visible_bulk_read_advances_raw_cursor_without_marking_denied_topics() {
 
     let second = service
         .mark_all_read_with_audience_context(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             reader.clone(),
             read_context(tenant_id, reader_id, "web"),
             MarkForumTopicsReadBatchInput {
@@ -234,7 +234,11 @@ async fn visible_bulk_read_advances_raw_cursor_without_marking_denied_topics() {
     assert_eq!(second.next_cursor, None);
 
     let states = forum_topic_read_state::Entity::find()
-        .filter(forum_topic_read_state::Column::TenantId.eq(tenant_id))
+        .filter(
+            rustok_api::StorageScope::try_from(tenant_id)
+                .unwrap()
+                .predicate::<forum_topic_read_state::Entity>(),
+        )
         .filter(forum_topic_read_state::Column::UserId.eq(reader_id))
         .all(&db)
         .await
@@ -261,7 +265,7 @@ async fn visible_bulk_read_advances_raw_cursor_without_marking_denied_topics() {
     assert!(matches!(
         service
             .mark_category_read_with_audience_context(
-                tenant_id,
+                rustok_api::StorageScope::try_from(tenant_id).unwrap(),
                 category,
                 reader,
                 read_context(tenant_id, reader_id, "web"),

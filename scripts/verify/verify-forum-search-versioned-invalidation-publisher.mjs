@@ -255,7 +255,7 @@ requireOrder(composed, [
 ], "composed PostgreSQL publication order");
 requireAll(composed, [
   "txn.get_database_backend() != DatabaseBackend::Postgres",
-  ".publish_in_tx(txn, tenant_id, actor_id, root_event)",
+  ".publish_bound_in_tx(txn, storage, actor_id, root_event)",
   "root_event_id",
   "record_projection_revision_in_tx(",
 ], "composed PostgreSQL boundary");

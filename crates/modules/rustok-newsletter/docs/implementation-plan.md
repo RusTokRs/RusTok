@@ -24,7 +24,7 @@ The `rustok-newsletter` module provides subscriber lists, preference management,
 | Canonical domain contract | ✅ Defined |
 | Request context | ✅ `PortContext` from `rustok-api` |
 | Data ownership | ✅ 3 tables owned |
-| Cross-module ports | ✅ ContentProvider, SubscriberPort, CampaignPort |
+| Cross-module ports | ✅ ContentProvider, CampaignPort |
 | Central board row | ⏳ Pending |
 | Transport adapters | ✅ GraphQL complete |
 | Module-owned UI | ⏳ Pending (admin package) |
@@ -66,6 +66,15 @@ migration for both startup migration and installer schema application.
 The migration uses the same name and SQL as the module registry. The server build job in CI verifies feature forwarding from the minimal `mod-newsletter`
 server build through installer persistence to the migrator and its
 migration-only Newsletter owner.
+
+## Storage isolation
+
+Owner services and entities use the platform binding for subscriber, segment
+membership and campaign data. GraphQL checks effective module policy as the
+embedded campaign port already does. The change reuses the existing database
+schema and campaign receipt format. Fixtures cover two bindings, single-binding
+operation, grant withdrawal, confirmation, command replay and scoped updates.
+Runtime verification of the updated fixtures is pending.
 
 ## Public contract response validation (pass 1)
 

@@ -108,7 +108,11 @@ impl CategoryTaxonomyTreeReadService {
         });
 
         let subscriptions = SubscriptionService::new(self.db.clone())
-            .category_subscription_flags(tenant_id, &category_ids, user_id)
+            .category_subscription_flags(
+                crate::services::storage_scope(tenant_id)?,
+                &category_ids,
+                user_id,
+            )
             .await?;
         let topic_policy_flags = CategoryTopicPolicyService::new(self.db.clone())
             .flags_for_categories(tenant_id, &category_ids)

@@ -152,7 +152,7 @@ requireAll(
   [
     "allocate_projection_revision_in_tx",
     "forum_projection_revision_counters",
-    "ON CONFLICT (tenant_id)",
+    "ON CONFLICT ({PARTITION})",
     "revision = forum_projection_revision_counters.revision + 1",
     "RETURNING revision",
     "publish_in_tx_with_envelope_id",
@@ -168,7 +168,7 @@ const injectedOwner = owner.slice(owner.indexOf("async fn publish_projection_inv
 requireOrdered(
   injectedOwner,
   [
-    "let revision = allocate_projection_revision_in_tx(txn, tenant_id).await?;",
+    "let revision = allocate_projection_revision_in_tx(txn, storage).await?;",
     "publish_in_tx_with_envelope_id",
     "record_projection_revision_in_tx(",
   ],

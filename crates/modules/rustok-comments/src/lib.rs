@@ -64,7 +64,7 @@ pub use dto::{
     ListThreadsFilter, SetCommentStatusRequest, SetThreadStatusRequest, UpdateCommentInput,
 };
 #[cfg(feature = "server")]
-pub use entities::{comment, comment_body, comment_thread, comment_thread_identity_lock};
+pub use entities::{comment, comment_body, comment_thread};
 #[cfg(feature = "server")]
 pub use error::{CommentsError, CommentsResult};
 #[cfg(feature = "ports")]

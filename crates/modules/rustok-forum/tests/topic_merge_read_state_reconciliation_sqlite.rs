@@ -323,7 +323,7 @@ async fn merge_read_state_reconciliation_is_conservative_atomic_and_idempotent()
 
     let service_write = ForumTopicReadStateService::new(db.clone())
         .mark_topic_read(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             source_topic_id,
             SecurityContext::new(UserRole::Customer, Some(source_only_user)),
             MarkForumTopicReadInput {
@@ -378,7 +378,12 @@ async fn merge_read_state_reconciliation_is_conservative_atomic_and_idempotent()
     };
     let service = ForumTopicMergeReadStateReconciliationService::new(db.clone());
     let reconciled = service
-        .reconcile_merge_read_states(tenant_id, merge_operation_id, admin.clone(), input.clone())
+        .reconcile_merge_read_states(
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            merge_operation_id,
+            admin.clone(),
+            input.clone(),
+        )
         .await?;
 
     assert_eq!(reconciled.operation_id, operation_id);
@@ -399,7 +404,12 @@ async fn merge_read_state_reconciliation_is_conservative_atomic_and_idempotent()
     assert_eq!(reconciliation_count(&db, tenant_id).await?, 1);
 
     let replay = service
-        .reconcile_merge_read_states(tenant_id, merge_operation_id, admin.clone(), input.clone())
+        .reconcile_merge_read_states(
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            merge_operation_id,
+            admin.clone(),
+            input.clone(),
+        )
         .await?;
     assert_eq!(replay, reconciled);
     assert_eq!(read_state_count(&db, tenant_id, source_topic_id).await?, 0);
@@ -411,7 +421,7 @@ async fn merge_read_state_reconciliation_is_conservative_atomic_and_idempotent()
 
     let bulk = ForumTopicReadStateService::new(db.clone())
         .mark_all_read(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             SecurityContext::new(UserRole::Customer, Some(bulk_user)),
             MarkForumTopicsReadBatchInput {
                 cursor: None,
@@ -426,7 +436,7 @@ async fn merge_read_state_reconciliation_is_conservative_atomic_and_idempotent()
 
     let drift = service
         .reconcile_merge_read_states(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             merge_operation_id,
             admin.clone(),
             ReconcileForumTopicMergeReadStatesInput {
@@ -442,7 +452,7 @@ async fn merge_read_state_reconciliation_is_conservative_atomic_and_idempotent()
 
     let second_operation = service
         .reconcile_merge_read_states(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             merge_operation_id,
             admin,
             ReconcileForumTopicMergeReadStatesInput {
@@ -485,7 +495,7 @@ async fn merge_read_state_reconciliation_requires_a_real_merge_receipt() -> Test
     insert_user(&db, tenant_id, actor_id).await?;
     let result = ForumTopicMergeReadStateReconciliationService::new(db)
         .reconcile_merge_read_states(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             Uuid::new_v4(),
             SecurityContext::new(UserRole::Admin, Some(actor_id)),
             ReconcileForumTopicMergeReadStatesInput {

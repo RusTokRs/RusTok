@@ -2,7 +2,8 @@ use rustok_api::PortContext;
 use rustok_core::events::TransactionalEventBus;
 use rustok_fulfillment::providers::FulfillmentProviderRegistry;
 use rustok_fulfillment::{FulfillmentAdminCommandPort, FulfillmentService, ShipmentStockPort};
-use sea_orm::DatabaseConnection;
+use rustok_inventory_ports::InventoryShipmentNativePort;
+use sea_orm::{DatabaseConnection, DatabaseTransaction};
 use std::sync::Arc;
 use tracing::instrument;
 use uuid::Uuid;
@@ -95,16 +96,10 @@ impl FulfillmentOrchestrationService {
     pub fn with_order_read_port(
         mut self,
         port: Arc<dyn rustok_order::OrderReadPort>,
-        events: TransactionalEventBus,
-        inventory_reference: rustok_inventory::InventoryProductAvailabilityRuntime,
+        inventory: Option<InventoryShipmentNativePort<DatabaseTransaction>>,
     ) -> Self {
         self.legacy = self.legacy.with_order_read_port(port.clone());
-        let stock = super::shipment_stock::inventory_shipment_stock_port(
-            self.db.clone(),
-            events,
-            port,
-            inventory_reference,
-        );
+        let stock = super::shipment_stock::inventory_shipment_stock_port(port, inventory);
         self.with_shipment_stock_port(stock)
     }
     pub fn with_fulfillment_admin_command_port(

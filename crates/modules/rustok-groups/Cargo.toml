@@ -22,8 +22,10 @@ async-trait.workspace = true
 chrono.workspace = true
 rustok-api = { workspace = true, features = ["runtime"] }
 rustok-core.workspace = true
-rustok-moderation.workspace = true
-rustok-notifications.workspace = true
+rustok-moderation-ports.workspace = true
+rustok-moderation-embedded.workspace = true
+rustok-notifications-ports.workspace = true
+rustok-notifications-embedded.workspace = true
 rustok-outbox-storage.workspace = true
 sea-orm.workspace = true
 sea-orm-migration.workspace = true

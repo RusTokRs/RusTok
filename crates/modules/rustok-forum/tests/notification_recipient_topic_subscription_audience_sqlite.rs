@@ -74,7 +74,7 @@ impl ForumNotificationRecipientContextPort for RecordingRecipientContextPort {
         if clear {
             SubscriptionService::new(self.db.clone())
                 .clear_category_subscription(
-                    request.tenant_id,
+                    rustok_api::StorageScope::try_from(request.tenant_id).unwrap(),
                     self.category_id,
                     SecurityContext::new(UserRole::Customer, Some(request.recipient_id)),
                     PortContext::new(
@@ -155,7 +155,7 @@ async fn topic_subscription_audience_filters_exact_recipients_before_cursor_prog
     ] {
         subscriptions
             .set_category_subscription(
-                tenant_id,
+                rustok_api::StorageScope::try_from(tenant_id).unwrap(),
                 category.id,
                 SecurityContext::new(UserRole::Customer, Some(recipient_id)),
                 PortContext::new(
@@ -189,8 +189,9 @@ async fn topic_subscription_audience_filters_exact_recipients_before_cursor_prog
         )
         .await
         .expect("topic should be created");
-    let event = forum_domain_event::Entity::find()
-        .filter(forum_domain_event::Column::TenantId.eq(tenant_id))
+    let event = rustok_api::StorageScope::try_from(tenant_id)
+        .unwrap()
+        .rows::<forum_domain_event::Entity>()
         .filter(forum_domain_event::Column::AggregateType.eq("topic"))
         .filter(forum_domain_event::Column::AggregateId.eq(topic.id))
         .filter(forum_domain_event::Column::EventType.eq("forum.topic.created"))
@@ -199,7 +200,7 @@ async fn topic_subscription_audience_filters_exact_recipients_before_cursor_prog
         .await
         .expect("topic event query should succeed")
         .expect("topic-created event should exist");
-    let event_ref = source_event_ref(&event);
+    let event_ref = source_event_ref(tenant_id, &event);
 
     let calls = Arc::new(Mutex::new(Vec::new()));
     let clear_on_resolve = Arc::new(Mutex::new(None));
@@ -388,9 +389,12 @@ fn recorded_calls(calls: &Arc<Mutex<Vec<Uuid>>>) -> Vec<Uuid> {
         .clone()
 }
 
-fn source_event_ref(event: &forum_domain_event::Model) -> NotificationSourceEventRef {
+fn source_event_ref(
+    tenant_id: Uuid,
+    event: &forum_domain_event::Model,
+) -> NotificationSourceEventRef {
     NotificationSourceEventRef::new(
-        event.tenant_id,
+        tenant_id,
         event.event_id,
         "forum".try_into().expect("source slug"),
         event.event_type.clone().try_into().expect("event type"),

@@ -121,7 +121,7 @@ async fn initially_non_public_topic_descriptor_requires_recipient_capability_and
     for recipient_id in [allowed_recipient, denied_recipient] {
         subscriptions
             .set_category_subscription(
-                tenant_id,
+                rustok_api::StorageScope::try_from(tenant_id).unwrap(),
                 category.id,
                 SecurityContext::new(UserRole::Customer, Some(recipient_id)),
                 PortContext::new(
@@ -156,7 +156,7 @@ async fn initially_non_public_topic_descriptor_requires_recipient_capability_and
         .await
         .expect("topic should be created");
     let event = topic_created_event(&db, tenant_id, topic.id).await;
-    let event_ref = source_event_ref(&event);
+    let event_ref = source_event_ref(tenant_id, &event);
 
     let registry = ModuleRegistry::new()
         .register(NotificationsModule)
@@ -275,8 +275,9 @@ async fn topic_created_event(
     tenant_id: Uuid,
     topic_id: Uuid,
 ) -> forum_domain_event::Model {
-    forum_domain_event::Entity::find()
-        .filter(forum_domain_event::Column::TenantId.eq(tenant_id))
+    rustok_api::StorageScope::try_from(tenant_id)
+        .unwrap()
+        .rows::<forum_domain_event::Entity>()
         .filter(forum_domain_event::Column::AggregateType.eq("topic"))
         .filter(forum_domain_event::Column::AggregateId.eq(topic_id))
         .filter(forum_domain_event::Column::EventType.eq("forum.topic.created"))
@@ -286,9 +287,12 @@ async fn topic_created_event(
         .expect("topic-created event should exist")
 }
 
-fn source_event_ref(event: &forum_domain_event::Model) -> NotificationSourceEventRef {
+fn source_event_ref(
+    tenant_id: Uuid,
+    event: &forum_domain_event::Model,
+) -> NotificationSourceEventRef {
     NotificationSourceEventRef::new(
-        event.tenant_id,
+        tenant_id,
         event.event_id,
         "forum".try_into().expect("source slug"),
         event.event_type.clone().try_into().expect("event type"),

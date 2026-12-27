@@ -235,7 +235,7 @@ impl TopicService {
             publish_forum_topic_projection_in_tx(
                 &self.event_bus,
                 &txn,
-                tenant_id,
+                crate::services::storage_scope(tenant_id)?,
                 security.user_id,
                 topic_id,
             )
@@ -306,8 +306,8 @@ impl TopicService {
             ForumError::Validation("Forum reply count exceeds supported range".to_string())
         })?;
 
-        let solution = forum_solution::Entity::find()
-            .filter(forum_solution::Column::TenantId.eq(tenant_id))
+        let solution = crate::services::storage_scope(tenant_id)?
+            .rows::<forum_solution::Entity>()
             .filter(forum_solution::Column::TopicId.eq(topic_id))
             .one(&txn)
             .await?;
@@ -345,7 +345,9 @@ impl TopicService {
         .await?;
 
         forum_solution::Entity::delete_many()
-            .filter(forum_solution::Column::TenantId.eq(tenant_id))
+            .filter(
+                crate::services::storage_scope(tenant_id)?.predicate::<forum_solution::Entity>(),
+            )
             .filter(forum_solution::Column::TopicId.eq(topic_id))
             .exec(&txn)
             .await?;
@@ -391,7 +393,7 @@ impl TopicService {
         publish_forum_topic_projection_in_tx(
             &self.event_bus,
             &txn,
-            tenant_id,
+            crate::services::storage_scope(tenant_id)?,
             security.user_id,
             topic_id,
         )
@@ -399,7 +401,7 @@ impl TopicService {
         publish_forum_category_projection_in_tx(
             &self.event_bus,
             &txn,
-            tenant_id,
+            crate::services::storage_scope(tenant_id)?,
             security.user_id,
             topic.category_id,
         )
@@ -511,8 +513,12 @@ impl TopicService {
         unarchive_topic_for_restore_in_tx(&txn, tenant_id, topic_id, &snapshot).await?;
         // The parent restoration write acquires its row before the solution
         // scope, which must precede child writes and historical solution replay.
-        super::topic_solution_lock::lock_topic_solution_scopes_in_tx(&txn, tenant_id, &[topic_id])
-            .await?;
+        super::topic_solution_lock::lock_topic_solution_scopes_in_tx(
+            &txn,
+            crate::services::storage_scope(tenant_id)?,
+            &[topic_id],
+        )
+        .await?;
 
         for reply_snapshot in &reply_snapshots {
             restore_reply_from_delete_snapshot_in_tx(&txn, tenant_id, topic_id, reply_snapshot)
@@ -539,15 +545,17 @@ impl TopicService {
                 .parse::<chrono::DateTime<chrono::FixedOffset>>()
                 .map_err(|_| ForumError::TopicRestoreUnavailable(topic_id))?;
 
-            restore_solution_in_tx(
-                &txn,
-                tenant_id,
-                topic_id,
-                solution_reply_id,
-                snapshot.solution_marked_by_user_id,
-                marked_at,
-            )
-            .await?;
+            crate::services::storage_scope(tenant_id)?
+                .insert_on::<forum_solution::Entity>(
+                    &txn,
+                    [forum_solution::Model {
+                        topic_id: topic_id,
+                        reply_id: solution_reply_id,
+                        marked_by_user_id: snapshot.solution_marked_by_user_id,
+                        marked_at,
+                    }],
+                )
+                .await?;
 
             if snapshot.previous_status != TopicStatus::Archived {
                 UserStatsService::adjust_solution_count_in_tx(
@@ -604,7 +612,7 @@ impl TopicService {
         publish_forum_topic_projection_in_tx(
             &self.event_bus,
             &txn,
-            tenant_id,
+            crate::services::storage_scope(tenant_id)?,
             security.user_id,
             topic_id,
         )
@@ -612,7 +620,7 @@ impl TopicService {
         publish_forum_category_projection_in_tx(
             &self.event_bus,
             &txn,
-            tenant_id,
+            crate::services::storage_scope(tenant_id)?,
             security.user_id,
             topic.category_id,
         )
@@ -954,59 +962,6 @@ async fn restore_reply_from_delete_snapshot_in_tx(
     if result.rows_affected() != 1 {
         return Err(ForumError::TopicRestoreUnavailable(topic_id));
     }
-    Ok(())
-}
-
-async fn restore_solution_in_tx(
-    txn: &DatabaseTransaction,
-    tenant_id: Uuid,
-    topic_id: Uuid,
-    reply_id: Uuid,
-    marked_by_user_id: Option<Uuid>,
-    marked_at: chrono::DateTime<chrono::FixedOffset>,
-) -> ForumResult<()> {
-    let statement = match txn.get_database_backend() {
-        DatabaseBackend::Postgres => Statement::from_sql_and_values(
-            DatabaseBackend::Postgres,
-            r#"
-            INSERT INTO forum_solutions (
-                tenant_id, topic_id, reply_id,
-                marked_by_user_id, marked_at
-            )
-            VALUES ($1, $2, $3, $4, $5)
-            "#,
-            vec![
-                tenant_id.into(),
-                topic_id.into(),
-                reply_id.into(),
-                marked_by_user_id.into(),
-                marked_at.into(),
-            ],
-        ),
-        DatabaseBackend::Sqlite => Statement::from_sql_and_values(
-            DatabaseBackend::Sqlite,
-            r#"
-            INSERT INTO forum_solutions (
-                tenant_id, topic_id, reply_id,
-                marked_by_user_id, marked_at
-            )
-            VALUES (?, ?, ?, ?, ?)
-            "#,
-            vec![
-                tenant_id.into(),
-                topic_id.into(),
-                reply_id.into(),
-                marked_by_user_id.into(),
-                marked_at.into(),
-            ],
-        ),
-        backend => {
-            return Err(ForumError::Validation(format!(
-                "Forum topic restore does not support database backend {backend:?}"
-            )));
-        }
-    };
-    txn.execute_raw(statement).await?;
     Ok(())
 }
 

@@ -29,7 +29,7 @@ mod topic_solution_lock {
 
     pub(super) async fn lock_topic_solution_scopes_in_tx(
         txn: &DatabaseTransaction,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         topic_ids: &[Uuid],
     ) -> ForumResult<()> {
         let source_topic_id = topic_ids.first().copied().ok_or_else(|| {
@@ -39,7 +39,7 @@ mod topic_solution_lock {
         })?;
         super::super::topic_solution_lock::lock_topic_solution_scopes_in_tx(
             txn,
-            tenant_id,
+            storage,
             &[source_topic_id],
         )
         .await
@@ -53,18 +53,14 @@ mod topic_tag_lock {
 
     pub(super) async fn lock_topic_tag_scopes_in_tx(
         txn: &DatabaseTransaction,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         topic_ids: &[Uuid],
     ) -> ForumResult<()> {
         let source_topic_id = topic_ids.first().copied().ok_or_else(|| {
             ForumError::Validation("Forum topic fork tag lock requires a source topic".to_string())
         })?;
-        super::super::topic_tag_lock::lock_topic_tag_scopes_in_tx(
-            txn,
-            tenant_id,
-            &[source_topic_id],
-        )
-        .await
+        super::super::topic_tag_lock::lock_topic_tag_scopes_in_tx(txn, storage, &[source_topic_id])
+            .await
     }
 }
 mod user_stats {

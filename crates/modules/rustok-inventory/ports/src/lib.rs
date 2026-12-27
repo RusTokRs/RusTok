@@ -6,6 +6,12 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use uuid::Uuid;
 
+mod public_channel;
+pub use public_channel::{
+    extract_allowed_channel_slugs, is_allowlist_visible_for_public_channel,
+    is_metadata_visible_for_public_channel, normalize_public_channel_slug,
+};
+
 /// Maximum real SKUs on one Product storefront detail.
 pub const MAX_STOREFRONT_STOCK_VARIANTS: usize = 256;
 /// Use only with a host-admitted tenant and public channel, never a browser-supplied override.
@@ -111,6 +117,36 @@ pub trait InventoryReservationIdentityPort: Send + Sync {
         context: PortContext,
         request: InventoryIdentityReservationAdoptionRequest,
     ) -> Result<InventoryIdentityReservationAdoptionSnapshot, PortError>;
+}
+
+/// Two capabilities admitted by a composition root for one checkout stock
+/// authority. The host selects the pair together; callers must not synthesize
+/// an identity write provider from an unrelated availability reader.
+/// This is a trusted composition carrier, not a remote transaction promise.
+#[derive(Clone)]
+pub struct InventoryCheckoutPorts {
+    availability: std::sync::Arc<dyn InventoryReservationPort>,
+    reservations: std::sync::Arc<dyn InventoryReservationIdentityPort>,
+}
+
+impl InventoryCheckoutPorts {
+    pub fn new(
+        availability: std::sync::Arc<dyn InventoryReservationPort>,
+        reservations: std::sync::Arc<dyn InventoryReservationIdentityPort>,
+    ) -> Self {
+        Self {
+            availability,
+            reservations,
+        }
+    }
+
+    pub fn availability_port(&self) -> std::sync::Arc<dyn InventoryReservationPort> {
+        self.availability.clone()
+    }
+
+    pub fn reservation_port(&self) -> std::sync::Arc<dyn InventoryReservationIdentityPort> {
+        self.reservations.clone()
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -285,6 +321,12 @@ pub struct ReturnRestockOutcome {
 /// After an uncertain response, reuse the original return-item identities and quantities.
 #[async_trait]
 pub trait InventoryReturnRestockPort: Send + Sync {
+    /// Composition-time ability to admit fresh tracked restock. This is not a
+    /// reservation, tenant proof, or guarantee of a successful stock mutation.
+    /// An already completed return may still need exact receipt recovery; callers
+    /// must not use this flag to suppress a recovery call to the selected owner.
+    fn supports_tracked_restock(&self) -> bool;
+
     async fn restock(
         &self,
         context: PortContext,
@@ -307,6 +349,29 @@ pub trait InventoryShipmentPreparationPort: Send + Sync {
         action: ShipmentStockAction,
     ) -> Result<(), PortError>;
 }
+
+/// Native shipment movement and its preparation belong to one selected
+/// Inventory authority. The host supplies the transaction handle type; this
+/// is not a remotely callable transaction or a new transaction boundary.
+#[async_trait]
+pub trait InventoryShipmentTransactionPort: InventoryShipmentPreparationPort {
+    type Transaction: Sync;
+
+    /// Recheck the exact batch and apply stock, provenance and Events through
+    /// the caller's existing transaction. Never open or commit a transaction.
+    /// The caller must roll back on any failure, including a later failure.
+    async fn apply_in_tx(
+        &self,
+        txn: &Self::Transaction,
+        context: &PortContext,
+        batch: &ShipmentStockBatch,
+        action: ShipmentStockAction,
+    ) -> Result<(), PortError>;
+}
+
+/// Preparation and movement cannot be independently selected by the consumer.
+pub type InventoryShipmentNativePort<T> =
+    std::sync::Arc<dyn InventoryShipmentTransactionPort<Transaction = T>>;
 
 pub const MAX_SHIPMENT_STOCK_ITEMS: usize = 1024;
 

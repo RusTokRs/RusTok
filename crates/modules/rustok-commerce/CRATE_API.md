@@ -379,9 +379,9 @@ mandatory; a nonempty stock decision must still freeze and correlate all require
 ## Shipment/cancel/reopen provenance (2026-11-01; source only)
 
 `InventoryShipmentStockPort` composes the already-selected `OrderReadPort` with Inventory's
-native transaction-sharing commands. `inventory_shipment_stock_port(db, order_reads)`,
-`fulfillment_service(db, order_reads)` and
-`fulfillment_admin_command_runtime(db, registry, order_reads)` require the actual selected
+native transaction-sharing commands. `inventory_shipment_stock_port(order_reads, inventory)`,
+`fulfillment_service(db, order_reads, inventory)` and
+`fulfillment_admin_command_runtime(db, registry, order_reads, inventory)` require the actual selected
 Order reader. No peer-table lookup, fresh Catalog/Pricing eligibility, missing-binding SKU-less
 fallback, warehouse relocation or unavailable-to-Noop conversion remains in this adapter.
 The batch uses saved nullable Variant UUIDs and exact Order/line quantities, with complete

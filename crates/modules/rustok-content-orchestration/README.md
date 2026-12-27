@@ -4,6 +4,11 @@
 
 `rustok-content-orchestration` owns the cross-module bridge implementation for content conversion workflows that span `rustok-content`, `rustok-blog`, `rustok-forum`, `rustok-comments`, and `rustok-taxonomy`.
 
+Forum tag assignments are read and initialized through the Forum topic owner
+using the conversion transaction and its `StorageScope`. Taxonomy resolves
+the shared terms. Comments locks and removes an empty source thread as part
+of the same transaction. A thread with comment history blocks demotion.
+
 ## Responsibilities
 
 - Implement the `rustok_content::ContentOrchestrationBridge` contract for blog/forum conversion flows and `rustok-docs` collaborative document orchestration (`promote_topic_to_doc`, `publish_doc_to_blog`, `transclude_wiki_to_doc`).

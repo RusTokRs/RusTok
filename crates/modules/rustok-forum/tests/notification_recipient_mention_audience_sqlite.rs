@@ -197,7 +197,7 @@ async fn mention_description_and_audience_use_the_exact_recipient_for_topics_and
         .get_by_str("forum")
         .expect("Forum source should be discoverable");
 
-    let topic_customer_ref = source_event_ref(&topic_customer_event);
+    let topic_customer_ref = source_event_ref(tenant_id, &topic_customer_event);
     assert_eq!(
         provider
             .visible_mention_occurred_at(topic_customer_ref.clone(), customer_id)
@@ -233,7 +233,7 @@ async fn mention_description_and_audience_use_the_exact_recipient_for_topics_and
     assert_eq!(topic_page.recipients()[0].recipient_id, customer_id);
     assert!(topic_page.is_complete());
 
-    let reply_customer_ref = source_event_ref(&reply_customer_event);
+    let reply_customer_ref = source_event_ref(tenant_id, &reply_customer_event);
     let reply_descriptor = provider
         .describe_event(DescribeNotificationRequest {
             event: reply_customer_ref.clone(),
@@ -275,7 +275,7 @@ async fn mention_description_and_audience_use_the_exact_recipient_for_topics_and
     };
     subscriptions
         .update_category_subscription(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             category.id,
             customer.clone(),
             context(),
@@ -314,7 +314,7 @@ async fn mention_description_and_audience_use_the_exact_recipient_for_topics_and
 
     let tracking = subscriptions
         .update_topic_subscription(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             topic.id,
             customer.clone(),
             context(),
@@ -332,7 +332,7 @@ async fn mention_description_and_audience_use_the_exact_recipient_for_topics_and
 
     let disabled = subscriptions
         .update_topic_subscription(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             topic.id,
             customer.clone(),
             context(),
@@ -370,7 +370,7 @@ async fn mention_description_and_audience_use_the_exact_recipient_for_topics_and
 
     subscriptions
         .update_topic_subscription(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             topic.id,
             customer,
             context(),
@@ -436,7 +436,7 @@ async fn mention_description_and_audience_use_the_exact_recipient_for_topics_and
     assert!(
         provider
             .describe_event(DescribeNotificationRequest {
-                event: source_event_ref(&topic_manager_event),
+                event: source_event_ref(tenant_id, &topic_manager_event),
             })
             .await
             .expect("manager topic mention description should fail closed")
@@ -551,7 +551,7 @@ async fn mention_description_and_audience_use_the_exact_recipient_for_topics_and
         seed_user_mention_event(&db, tenant_id, author_id, "topic", topic.id, customer_id).await;
     assert_eq!(
         provider
-            .visible_mention_occurred_at(source_event_ref(&readded), customer_id)
+            .visible_mention_occurred_at(source_event_ref(tenant_id, &readded), customer_id)
             .await
             .expect("new mention is independently eligible"),
         Some(readded.created_at.timestamp_micros()),
@@ -609,9 +609,12 @@ fn role_only(role: UserRole) -> ForumAudienceConstraints {
     }
 }
 
-fn source_event_ref(event: &forum_domain_event::Model) -> NotificationSourceEventRef {
+fn source_event_ref(
+    tenant_id: Uuid,
+    event: &forum_domain_event::Model,
+) -> NotificationSourceEventRef {
     NotificationSourceEventRef::new(
-        event.tenant_id,
+        tenant_id,
         event.event_id,
         "forum".try_into().expect("source slug"),
         event.event_type.clone().try_into().expect("event type"),
@@ -646,27 +649,41 @@ async fn seed_user_mention_event(
     .await
     .expect("user mention relation should persist");
 
-    forum_domain_event::ActiveModel {
-        sequence_no: NotSet,
-        event_id: Set(Uuid::new_v4()),
-        tenant_id: Set(tenant_id),
-        aggregate_type: Set(source_kind.to_string()),
-        aggregate_id: Set(source_id),
-        event_type: Set("forum.mention.user_added".to_string()),
-        schema_version: Set(1),
-        actor_id: Set(Some(actor_id)),
-        payload: Set(serde_json::json!({
-            "source_kind": source_kind,
-            "source_id": source_id,
-            "source_revision_id": revision.revision_id,
-            "source_locale": "en",
-            "mentioned_user_id": mentioned_user_id,
-        })),
-        created_at: Set(Utc::now().into()),
-    }
-    .insert(db)
-    .await
-    .expect("user mention event should persist")
+    use sea_orm::TransactionTrait;
+    let storage = rustok_api::StorageScope::try_from(tenant_id).unwrap();
+    let txn = db.begin().await.expect("journal transaction");
+    let event_id = Uuid::new_v4();
+    storage
+        .insert_generated_on::<forum_domain_event::Entity>(
+            &txn,
+            forum_domain_event::ActiveModel {
+                sequence_no: NotSet,
+                event_id: Set(event_id),
+                aggregate_type: Set(source_kind.to_string()),
+                aggregate_id: Set(source_id),
+                event_type: Set("forum.mention.user_added".to_string()),
+                schema_version: Set(1),
+                actor_id: Set(Some(actor_id)),
+                payload: Set(serde_json::json!({
+                    "source_kind": source_kind,
+                    "source_id": source_id,
+                    "source_revision_id": revision.revision_id,
+                    "source_locale": "en",
+                    "mentioned_user_id": mentioned_user_id,
+                })),
+                created_at: Set(Utc::now().into()),
+            },
+        )
+        .await
+        .expect("user mention event should persist");
+    txn.commit().await.expect("commit journal event");
+    storage
+        .rows::<forum_domain_event::Entity>()
+        .filter(forum_domain_event::Column::EventId.eq(event_id))
+        .one(db)
+        .await
+        .expect("read journal event")
+        .expect("user mention event should exist")
 }
 
 async fn ensure_relation_revision(

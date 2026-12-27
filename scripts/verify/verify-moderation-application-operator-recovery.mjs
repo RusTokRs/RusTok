@@ -4,7 +4,8 @@ const recovery = fs.readFileSync(
   "crates/modules/rustok-moderation/src/application_recovery.rs",
   "utf8",
 );
-const domain = fs.readFileSync("crates/modules/rustok-moderation/src/domain.rs", "utf8");
+const domain = fs.readFileSync("crates/modules/rustok-moderation/ports/src/domain.rs", "utf8");
+const moderationModule = fs.readFileSync("crates/modules/rustok-moderation/src/module.rs", "utf8");
 const moderationLib = fs.readFileSync("crates/modules/rustok-moderation/src/lib.rs", "utf8");
 const ports = fs.readFileSync("crates/modules/rustok-moderation/src/ports.rs", "utf8");
 const dispatcher = fs.readFileSync(
@@ -88,7 +89,7 @@ requireText(
   "Operator recovery must not change immutable decision UUID domain idempotency",
 );
 requireText(
-  moderationLib,
+  moderationModule,
   "assert_eq!(module.migrations().len(), 4);",
   "Operator recovery must not add a schema migration",
 );

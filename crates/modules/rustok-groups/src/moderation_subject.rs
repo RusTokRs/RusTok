@@ -3,11 +3,13 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use chrono::Utc;
 use rustok_api::{HostRuntimeContext, PortActorKind, PortCallPolicy, PortContext, PortError};
-use rustok_moderation::{
+use rustok_moderation_embedded::{
+    ModerationSubjectAdapterBuildError, ModerationSubjectAdapterFactory,
+};
+use rustok_moderation_ports::{
     ApplyModerationDecisionCommand, ModerationDecisionApplication, ModerationDecisionEffectAction,
-    ModerationScopeKind, ModerationScopeRef, ModerationSubjectAdapterBuildError,
-    ModerationSubjectAdapterFactory, ModerationSubjectAdapterKey, ModerationSubjectCommandPort,
-    ModerationSubjectKind, moderation_scope_from_claims,
+    ModerationScopeKind, ModerationScopeRef, ModerationSubjectAdapterKey,
+    ModerationSubjectCommandPort, ModerationSubjectKind, moderation_scope_from_claims,
 };
 use rustok_outbox_storage::idempotency;
 use sea_orm::{DatabaseConnection, DatabaseTransaction, TransactionTrait};
@@ -400,7 +402,7 @@ fn subject_mismatch() -> PortError {
 mod tests {
     use super::*;
     use rustok_api::PortActor;
-    use rustok_moderation::{
+    use rustok_moderation_ports::{
         ModerationDecisionEffect, ModerationDecisionKind, ModerationReasonCode,
         ModerationSubjectRef,
     };

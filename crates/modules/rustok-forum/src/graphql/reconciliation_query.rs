@@ -7,7 +7,7 @@ use rustok_api::{
     has_any_effective_permission,
 };
 use rustok_core::SecurityContext;
-use rustok_notifications::{
+use rustok_notifications_ports::{
     NotificationInboxReconciliationInspectPage, NotificationInboxReconciliationInspectRequest,
 };
 use sea_orm::DatabaseConnection;
@@ -310,7 +310,7 @@ impl ForumReconciliationQuery {
         let (tenant_id, security, requested_limit, db) = reconciliation_context(ctx, limit).await?;
         let report = ForumSolutionReconciliationService::new(db)
             .report_page(
-                tenant_id,
+                crate::services::storage_scope(tenant_id)?,
                 &security,
                 requested_limit,
                 solution_after,

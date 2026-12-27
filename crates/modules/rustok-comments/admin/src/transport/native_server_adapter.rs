@@ -65,7 +65,7 @@ async fn native_context() -> Result<
     (
         rustok_api::HostRuntimeContext,
         rustok_api::AuthContext,
-        rustok_api::TenantContext,
+        rustok_api::bound_table::RequestStorage,
     ),
     ServerFnError,
 > {
@@ -74,12 +74,10 @@ async fn native_context() -> Result<
     let auth = leptos_axum::extract::<rustok_api::AuthContext>()
         .await
         .map_err(|_| ServerFnError::new("Authentication required"))?;
-    let tenant = leptos_axum::extract::<rustok_api::TenantContext>()
+    let binding = leptos_axum::extract::<rustok_api::bound_table::RequestStorage>()
         .await
-        .map_err(|_| ServerFnError::new("Tenant context unavailable"))?;
-    if auth.tenant_id != tenant.id
-        || auth.user_id.is_nil()
-        || tenant.id.is_nil()
+        .map_err(|_| ServerFnError::new("Comments request binding unavailable"))?;
+    if !binding.scope.matches_actor(&auth)
         || security_context(&auth).actor_kind != rustok_core::SecurityActorKind::User
         || !rustok_api::has_any_effective_permission(
             &auth.permissions,
@@ -90,8 +88,14 @@ async fn native_context() -> Result<
             "Comments moderation permission required",
         ));
     }
-    match rustok_api::is_tenant_module_enabled(runtime.db(), tenant.id, "comments").await {
-        Ok(true) => Ok((runtime, auth, tenant)),
+    let policy = runtime
+        .shared_get::<rustok_api::module_policy::SharedModuleEffectivePolicyReader>()
+        .ok_or_else(|| ServerFnError::new("Comments runtime unavailable"))?;
+    match policy
+        .is_enabled(binding.scope.for_adapter(), "comments")
+        .await
+    {
+        Ok(true) => Ok((runtime, auth, binding)),
         Ok(false) => Err(ServerFnError::new("Comments module is not enabled")),
         Err(_) => Err(ServerFnError::new("Comments runtime unavailable")),
     }
@@ -101,13 +105,13 @@ async fn native_context() -> Result<
 async fn comments_moderation_session_native() -> Result<ModerationSession, ServerFnError> {
     #[cfg(feature = "ssr")]
     {
-        let (_, auth, tenant) = native_context().await?;
+        let (_, auth, binding) = native_context().await?;
         Ok(ModerationSession {
             scope: ModerationScope {
-                tenant_id: tenant.id,
+                binding: binding.scope.for_adapter(),
                 actor_id: auth.user_id,
             },
-            fallback_locale: tenant.default_locale,
+            fallback_locale: binding.default_locale,
         })
     }
     #[cfg(not(feature = "ssr"))]
@@ -126,11 +130,11 @@ async fn comments_threads_native(
 ) -> Result<CommentThreadsPayload, ServerFnError> {
     #[cfg(feature = "ssr")]
     {
-        let (runtime_ctx, auth, tenant) = native_context().await?;
+        let (runtime_ctx, auth, binding) = native_context().await?;
         let service = rustok_comments::CommentsService::new(runtime_ctx.db_clone());
         let (items, total) = service
             .list_threads(
-                tenant.id,
+                binding.scope,
                 security_context(&auth),
                 rustok_comments_ports::ListThreadsFilter {
                     page: page.max(1),
@@ -162,24 +166,24 @@ async fn comments_thread_detail_native(
 ) -> Result<CommentThreadDetail, ServerFnError> {
     #[cfg(feature = "ssr")]
     {
-        let (runtime_ctx, auth, tenant) = native_context().await?;
+        let (runtime_ctx, auth, binding) = native_context().await?;
         let request =
             crate::core::CommentThreadDetailRequest::new(thread_id, locale, page, per_page);
         let parsed_thread_id = request.validate().map_err(ServerFnError::new)?;
         let effective_locale = if request.locale.is_empty() {
-            tenant.default_locale.clone()
+            binding.default_locale.clone()
         } else {
             request.locale
         };
         let service = rustok_comments::CommentsService::new(runtime_ctx.db_clone());
         service
             .get_thread_detail(
-                tenant.id,
+                binding.scope,
                 security_context(&auth),
                 rustok_comments_ports::GetThreadDetailFilter {
                     thread_id: parsed_thread_id,
                     locale: effective_locale,
-                    fallback_locale: Some(tenant.default_locale),
+                    fallback_locale: Some(binding.default_locale),
                     page: request.page,
                     per_page: request.per_page.clamp(1, crate::core::MAX_PAGE_SIZE),
                 },
@@ -202,13 +206,13 @@ async fn comments_set_thread_status_native(
 ) -> Result<ModerationOutcome, ServerFnError> {
     #[cfg(feature = "ssr")]
     {
-        use rustok_api::{PortActor, PortContext};
+        use rustok_api::PortActor;
         use rustok_comments_ports::{CommentsThreadPort, SetThreadStatusRequest};
         use std::{sync::Arc, time::Duration};
 
-        let (runtime, auth, tenant) = native_context().await?;
+        let (runtime, auth, binding) = native_context().await?;
         let scope = ModerationScope {
-            tenant_id: tenant.id,
+            binding: binding.scope.for_adapter(),
             actor_id: auth.user_id,
         };
         if !request.valid_for(scope) {
@@ -225,15 +229,16 @@ async fn comments_set_thread_status_native(
             .ok_or_else(|| ServerFnError::new("Comments owner provider unavailable"))?;
         let security = security_context(&auth);
         let correlation = format!("comments-admin:thread-status:{thread_id}");
-        let mut context = PortContext::new(
-            tenant.id.to_string(),
-            PortActor::user(auth.user_id.to_string()),
-            &request.fallback_locale,
-            correlation.clone(),
-        )
-        .with_idempotency_key(format!("{correlation}:command:{}", request.command_id))
-        .with_deadline(Duration::from_secs(10))
-        .with_role(security.role.to_string());
+        let mut context = binding
+            .scope
+            .port_context(
+                PortActor::user(auth.user_id.to_string()),
+                &request.fallback_locale,
+                correlation.clone(),
+            )
+            .with_idempotency_key(format!("{correlation}:command:{}", request.command_id))
+            .with_deadline(Duration::from_secs(10))
+            .with_role(security.role.to_string());
         for permission in security.permissions() {
             context = context.with_claim(permission.to_string());
         }
@@ -250,7 +255,7 @@ async fn comments_set_thread_status_native(
         match result {
             Ok(record)
                 if record.id == thread_id
-                    && record.tenant_id == tenant.id
+                    && binding.scope.matches(record.tenant_id)
                     && record.status == command.status
                     && (record.status_revision == command.expected_revision
                         || command.expected_revision.checked_add(1)
@@ -289,13 +294,13 @@ async fn comments_set_comment_status_native(
 ) -> Result<ModerationOutcome, ServerFnError> {
     #[cfg(feature = "ssr")]
     {
-        use rustok_api::{PortActor, PortContext};
+        use rustok_api::PortActor;
         use rustok_comments_ports::{CommentsThreadPort, SetCommentStatusRequest};
         use std::{sync::Arc, time::Duration};
 
-        let (runtime, auth, tenant) = native_context().await?;
+        let (runtime, auth, binding) = native_context().await?;
         let scope = ModerationScope {
-            tenant_id: tenant.id,
+            binding: binding.scope.for_adapter(),
             actor_id: auth.user_id,
         };
         if !request.valid_for(scope) {
@@ -314,15 +319,16 @@ async fn comments_set_comment_status_native(
             .ok_or_else(|| ServerFnError::new("Comments owner provider unavailable"))?;
         let security = security_context(&auth);
         let correlation = format!("comments-admin:moderate:{comment_id}");
-        let mut context = PortContext::new(
-            tenant.id.to_string(),
-            PortActor::user(auth.user_id.to_string()),
-            &command.locale,
-            correlation.clone(),
-        )
-        .with_idempotency_key(format!("{correlation}:command:{}", request.command_id))
-        .with_deadline(Duration::from_secs(10))
-        .with_role(security.role.to_string());
+        let mut context = binding
+            .scope
+            .port_context(
+                PortActor::user(auth.user_id.to_string()),
+                &command.locale,
+                correlation.clone(),
+            )
+            .with_idempotency_key(format!("{correlation}:command:{}", request.command_id))
+            .with_deadline(Duration::from_secs(10))
+            .with_role(security.role.to_string());
         for permission in security.permissions() {
             context = context.with_claim(permission.to_string());
         }

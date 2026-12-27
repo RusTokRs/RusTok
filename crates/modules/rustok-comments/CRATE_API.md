@@ -12,6 +12,10 @@ Deliberate public modules and exports:
 - `services`: `CommentsService`
 - `tcp_auth`, `tcp_channel`, `tcp_delegation`, `tcp_server`, `tcp_transport`: TCP transport and delegation adapters (optional feature)
 
+Native `CommentsService` callers supply the admitted `rustok_api::StorageScope`.
+The public owner contract uses the existing `PortContext` and DTO schemas.
+The storage adapter supplies the physical partition key during inserts.
+
 ## Platform Capability Bindings
 - `CommentsModule` implements `rustok_core::module::RusToKModule` and `MigrationSource`.
 - Declared as `ModuleKind::Optional`.
@@ -40,7 +44,7 @@ Deliberate public modules and exports:
 
 ### Domain Invariants
 - Comments owns a positive `comments.revision` BIGINT: creation starts at 1; body changes, moderation transitions and soft deletion advance it under the owner mutation lock. Identical body/status requests are no-ops only after revision admission. Live reads expose the owner revision. Status and update commands require the exact positive expected revision, and reviewed deletion requires it too. Only a trusted system compensation may omit the delete revision; a user cannot bypass CAS. All three operations use thread-before-comment locking with a SQLite write fence, and exact terminal replay bypasses new CAS.
-- Comment position allocation is strictly transactional: `comment::ActiveModelBehavior` serializes on the tenant thread row and allocates the next monotonic position.
+- Comment position allocation is strictly transactional: the bound create command serializes on the thread and allocates the next monotonic position.
 - Unique constraint on `(thread_id, position)` prevents gap/race duplications.
 - Thread identity uniqueness: `(tenant_id, target_type, target_id)` has persistent identity locks preventing duplicate threads.
 - Rich text validation: accepts only `RichTextDocument` within the comment profile (`comment` schema).

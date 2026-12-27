@@ -130,7 +130,9 @@ async fn topic_tags_are_synced_into_forum_topic_tags_without_legacy_json() {
 
     assert_eq!(topic.tags, vec!["backend".to_string(), "rust".to_string()]);
 
-    let topic_tags = forum_topic_tag::Entity::find()
+    let topic_tags = rustok_api::StorageScope::try_from(tenant_id)
+        .unwrap()
+        .rows::<forum_topic_tag::Entity>()
         .filter(forum_topic_tag::Column::TopicId.eq(topic.id))
         .all(&db)
         .await
@@ -208,7 +210,9 @@ async fn topic_tag_sync_reuses_existing_global_taxonomy_term() {
 
     assert_eq!(topic.tags, vec!["backend".to_string(), "rust".to_string()]);
 
-    let topic_tag_term_ids = forum_topic_tag::Entity::find()
+    let topic_tag_term_ids = rustok_api::StorageScope::try_from(tenant_id)
+        .unwrap()
+        .rows::<forum_topic_tag::Entity>()
         .filter(forum_topic_tag::Column::TopicId.eq(topic.id))
         .all(&db)
         .await

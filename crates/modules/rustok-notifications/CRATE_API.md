@@ -230,7 +230,8 @@ candidate, and all loops share shutdown state.
 
 ## Cross-module contract
 
-Producer modules import `rustok-notifications-api`, register neutral source
+Producer modules import `rustok-notifications-ports` and the separate
+`rustok-notifications-embedded` native registry, register neutral source
 factories, and never call this owner synchronously. Envelope decoding and
 cross-owner policy composition belong to the executable server. Forum supports
 `forum.topic.created` and `forum.mention.user_added`, preserving legacy journal
@@ -259,7 +260,8 @@ source, type, and revision. New sources are stored under the current identity.
 ## Domain Collaborations
 - **Core Platform**: Integrates with `rustok-core` module system and `rustok-api` port context, permissions, and actor identities.
 - **Events** supplies published domain events. Notifications owns the accepted or rejected outcome. The Outbox adapter also acknowledges in the Outbox consumer ledger.
-- **`rustok-notifications-api`**: Discovers neutral source providers and defines cross-boundary contracts.
+- **`rustok-notifications-ports`**: Defines portable cross-boundary source and reconciliation contracts.
+- **`rustok-notifications-embedded`**: Owns trusted native factory registration and selected registry composition.
 
 ## Minimum Contract Set
 

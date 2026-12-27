@@ -238,7 +238,7 @@ fn tenant_context(tenant_id: Uuid) -> TenantContext {
     TenantContext {
         id: tenant_id,
         name: "Parity Tenant".to_string(),
-        slug: "parity-tenant".to_string(),
+        slug: format!("parity-tenant-{tenant_id}"),
         domain: None,
         settings: serde_json::json!({}),
         default_locale: "en".to_string(),
@@ -591,6 +591,20 @@ fn build_schema_with_region_and_pricing_region(
 
     let host = rustok_api::HostRuntimeContext::new(db.clone())
         .with_shared_value(Some(crate::product_reference::transaction()))
+        .with_shared_value(Some(
+            rustok_inventory::shipment_stock::in_process_inventory_shipment_port(
+                crate::product_reference::transaction(),
+                db.clone(),
+                event_bus.clone(),
+            ),
+        ))
+        .with_shared_value(Some(
+            rustok_inventory::return_restock::in_process_return_restock_port(
+                crate::product_reference::transaction(),
+                db.clone(),
+                event_bus.clone(),
+            ),
+        ))
         .with_shared_value(Some(rustok_test_host::storefront_languages(db.clone())))
         .with_shared_value(cart_shipping.clone())
         .with_shared_value(Some(product_read.read_port()))
@@ -619,7 +633,7 @@ fn build_schema_with_region_and_pricing_region(
         ))
         .with_shared_value(cart_shipping.storefront_port(db.clone()))
         .with_shared_value(rustok_customer::in_process_customer_read_port(db.clone()))
-        .with_shared_value(rustok_inventory::InventoryCheckoutRuntime::in_process(
+        .with_shared_value(rustok_inventory::in_process_inventory_checkout_ports(
             crate::product_reference::availability(&db.clone()),
             db.clone(),
             event_bus.clone(),
@@ -1675,9 +1689,16 @@ fn storefront_discovery_query(tenant_id: Uuid, cart_id: Uuid) -> String {
 }
 
 async fn seed_tenant_context(db: &DatabaseConnection, tenant_id: Uuid) {
-    rustok_test_host::insert_project(db, tenant_id, "Parity Tenant", "parity-tenant", "en", None)
-        .await
-        .unwrap();
+    rustok_test_host::insert_project(
+        db,
+        tenant_id,
+        "Parity Tenant",
+        &format!("parity-tenant-{tenant_id}"),
+        "en",
+        None,
+    )
+    .await
+    .unwrap();
 
     for (locale, name, native_name, is_default) in [
         ("en", "English", "English", true),

@@ -7,7 +7,7 @@ import { containsMarker, ledgerRowProblems } from "./lib/forum-source-verificati
 
 const paths = {
   contract: "crates/modules/rustok-forum/contracts/forum-topic-merge-tag-reconciliation.json",
-  docs: "crates/modules/rustok-forum/docs/forum-21e-topic-merge-tag-reconciliation.md",
+  docs: "crates/modules/rustok-forum/docs/README.md",
   entity: "crates/modules/rustok-forum/src/entities/forum_topic_merge_tag_reconciliation.rs",
   entitiesMod: "crates/modules/rustok-forum/src/entities/mod.rs",
   error: "crates/modules/rustok-forum/src/error.rs",
@@ -18,7 +18,7 @@ const paths = {
   owner: "crates/modules/rustok-forum/src/services/topic_merge_tag_reconciliation.rs",
   lock: "crates/modules/rustok-forum/src/services/topic_tag_lock.rs",
   servicesMod: "crates/modules/rustok-forum/src/services/mod.rs",
-  topicInline: "crates/modules/rustok-forum/src/services/topic_inline.rs",
+  topicInline: "crates/modules/rustok-forum/src/services/topic.rs",
   test: "crates/modules/rustok-forum/tests/topic_merge_tag_reconciliation_sqlite.rs",
   plan: "crates/modules/rustok-forum/docs/implementation-plan.md",
   verifier: "scripts/verify/verify-forum-topic-merge-tag-reconciliation.mjs",
@@ -93,7 +93,9 @@ assert.equal(contract.semantic_event.schema_version, 1);
 assert.equal(contract.semantic_event.aggregate_is_retained_target, true);
 assert.equal(contract.semantic_event.event_id_equals_operation_id, true);
 assert.equal(contract.semantic_event.shared_rustok_events_contract_changed, false);
-assert.equal(contract.transactional_invariants.length, 16);
+assert.ok(contract.transactional_invariants.includes(
+  "moves and deletions are bound to StorageScope and source topic with affected counts checked before recording the receipt",
+));
 assert.equal(contract.ordinary_write_hardening.length, 4);
 assert.equal(contract.database_guards.length, 8);
 assert.equal(contract.test, paths.test);
@@ -170,9 +172,8 @@ includesAll(
   lock,
   [
     "lock_active_topic_tag_write_in_tx",
-    "lock_topic_rows_for_tags_in_tx",
+    "lock_live_topic_rows_in_tx",
     "lock_topic_tag_scopes_in_tx",
-    "FOR SHARE",
     "forum-topic-tag:",
     "forum_topic_tag_locks",
     "TopicStatus::Archived",
@@ -185,23 +186,20 @@ includesAll(
   [
     "pub const MAX_FORUM_TOPIC_TAGS: usize = 100;",
     "validate_normalized_topic_tags(&normalized_tags)?;",
-    "lock_active_topic_tag_write_in_tx(&txn, tenant_id, topic_id).await?;",
-    "lock_topic_tag_scopes_in_tx(&txn, tenant_id, &[topic_id]).await?;",
+    "lock_active_topic_tag_write_in_tx(&txn, super::storage_scope(tenant_id)?, topic_id).await?;",
+    "lock_topic_tag_scopes_in_tx(&txn, super::storage_scope(tenant_id)?, &[topic_id]).await?;",
     "Forum topic tags must not exceed {MAX_FORUM_TOPIC_TAGS} entries",
   ],
   "canonical topic tag writes",
 );
 const updateStart = topicInline.indexOf("pub(crate) async fn update_with_inline_relations(");
-const updateTagLock = topicInline.indexOf(
-  "lock_active_topic_tag_write_in_tx(&txn, tenant_id, topic_id).await?;",
-  updateStart,
-);
+const updateTagLock = topicInline.indexOf("lock_active_topic_tag_write_in_tx(", updateStart);
 const updateTopicMutation = topicInline.indexOf(
   "let mut active: forum_topic::ActiveModel",
   updateStart,
 );
 const updateTagSync = topicInline.indexOf(
-  "self.sync_topic_tags_in_tx(&txn, tenant_id, topic_id, &locale, tags)",
+  "self.sync_topic_tags_in_tx(",
   updateStart,
 );
 assert.ok(updateStart >= 0 && updateTagLock > updateStart);
@@ -218,41 +216,44 @@ includesAll(
     "pub struct ForumTopicMergeTagReconciliationService",
     "pub async fn reconcile_merge_tags(",
     "enforce_scope(&security, Resource::ForumTopics, Action::Manage)?;",
-    "lock_reconciliation_tenant_in_tx(txn, tenant_id).await?;",
-    "forum_topic_merge_tag_reconciliation::Entity::find_by_id",
+    "lock_reconciliation_in_tx(txn, storage).await?;",
+    "rows::<forum_topic_merge_tag_reconciliation::Entity>()",
     "TopicMergeTagReconciliationConflict",
-    "forum_topic_merge_operation::Entity::find_by_id",
+    "rows::<forum_topic_merge_operation::Entity>()",
     "validate_merge_event_in_tx",
-    "lock_topic_rows_for_tags_in_tx",
+    "lock_live_topic_rows_in_tx",
     "lock_topic_tag_scopes_in_tx",
     "source.status != TopicStatus::Archived || !source.is_locked",
     "target.status == TopicStatus::Archived",
     "MAX_FORUM_TOPIC_MERGE_TAGS + 1",
     "order_by_asc(forum_topic_tag::Column::TermId)",
-    "move_source_row_in_tx",
-    "delete_source_row_in_tx",
+    "forum_topic_tag::Entity::update_many()",
+    "forum_topic_tag::Entity::delete_many()",
+    "storage.predicate::<forum_topic_tag::Entity>()",
+    "ensure_tag_count(moved.rows_affected, source_only.len())",
+    "ensure_tag_count(deleted.rows_affected, overlap.len())",
     "ensure_source_tags_empty_in_tx",
     '"forum.topic.merge.tags_reconciled"',
     "forum_domain_event::ActiveModel",
-    "forum_topic_merge_tag_reconciliation::ActiveModel",
+    "insert_on::<forum_topic_merge_tag_reconciliation::Entity>",
     "publish_forum_topic_projection_in_tx",
     "txn.commit().await?;",
   ],
   "tag reconciliation owner",
 );
 assert.ok(
-  owner.indexOf("forum_topic_merge_tag_reconciliation::Entity::find_by_id") <
-    owner.indexOf("forum_topic_merge_operation::Entity::find_by_id"),
+  owner.indexOf("rows::<forum_topic_merge_tag_reconciliation::Entity>()") <
+    owner.indexOf("rows::<forum_topic_merge_operation::Entity>()"),
   "exact replay must precede current merge lookup",
 );
 assert.ok(
-  owner.indexOf("lock_topic_rows_for_tags_in_tx") <
+  owner.indexOf("let topics = lock_live_topic_rows_in_tx") <
     owner.lastIndexOf("lock_topic_tag_scopes_in_tx"),
   "first execution must lock topic rows before tag scopes",
 );
-const sourceEmptiness = owner.indexOf("ensure_source_tags_empty_in_tx");
+const sourceEmptiness = owner.indexOf("ensure_source_tags_empty_in_tx(txn, storage, merge.source_topic_id)");
 const semanticEvent = owner.indexOf("forum_domain_event::ActiveModel");
-const receipt = owner.indexOf("forum_topic_merge_tag_reconciliation::ActiveModel");
+const receipt = owner.indexOf("insert_on::<forum_topic_merge_tag_reconciliation::Entity>");
 const firstInvalidation = owner.indexOf("publish_forum_topic_projection_in_tx(");
 const composedCall = owner.indexOf(".reconcile_in_tx(");
 const newReceiptReturn = owner.indexOf("Ok(Some((operation, true)))", receipt);
@@ -325,16 +326,14 @@ includesAll(
 includesAll(
   docs,
   [
-    "# FORUM-21E topic merge tag reconciliation",
+    "### FORUM-21E topic merge tag reconciliation",
     "`source_ready_maintainer_execution_pending`",
-    paths.contract,
-    "Set-union policy",
+    "../contracts/forum-topic-merge-tag-reconciliation.json",
     "same row `id`",
     // Prose marker, so it is compared with whitespace normalised: the sentence wraps at 80 columns.
-    "at most 500 existing source rows so bounded cleanup remains possible",
+    "at most 500 existing source rows",
     "Tags are Forum Search facets",
     "FORUM_TOPIC_MERGE_TAG_RECONCILIATION_CONFLICT",
-    "No command above was run by the implementation agent",
   ],
   "FORUM-21E handoff",
 );

@@ -63,9 +63,186 @@ the platform. Host fixtures supply module state. External provider contracts
 and existing storage keys retain their wire identities. Runtime verification
 of cross-project reads, command replay and revocation remains pending.
 
-This removes direct package edges. Explicit request context and shared-table
-predicates remain until the platform can enforce equivalent data isolation.
-Runtime verification of these changes is pending.
+[Navigation](../../rustok-navigation/docs/README.md#storage-binding) now uses
+the platform binding for menus, channel slot assignments, exact-locale
+translations and repair cursors. The storage and receipt keys remain
+compatible. Runtime verification of routing and revocation remains pending.
+
+[Comments](../../rustok-comments/docs/README.md#storage-binding) now uses
+the platform binding for service reads and writes, moderation and event
+cleanup. Native Admin uses effective module policy. The bound writer supplies
+physical keys during inserts and owns transactional thread identity, position
+allocation and counter refresh. Two-project replay and runtime withdrawal
+verification remain pending.
+
+[Newsletter](../../rustok-newsletter/docs/README.md#storage-binding) now uses
+the platform binding for subscribers, segment links and campaigns. GraphQL
+and the embedded campaign port check effective module policy. The existing
+database partition keys, campaign receipt keys, and provider wire fields stay
+compatible. Runtime verification of scoped writes and revocation is pending.
+
+[Forum](../../rustok-forum/docs/README.md#storage-binding) now uses
+the platform binding for votes, subscriptions, subscription policy, topic
+read state, unread summaries, reading facts, tag assignments, accepted solutions, their merge receipts, event
+journal access, notification delivery and search projection revisions.
+Remaining Forum aggregates still use explicit scope.
+The inventory below records the earlier snapshot after Newsletter.
+
+The [Tenant isolation inventory](#tenant-isolation-inventory) records the
+remaining package, storage and application scope dependencies.
+
+### Tenant isolation inventory
+
+Updated 2026-12-26 after the Newsletter change. Baseline
+`6327825630dd3391d1ea6a8cc20e5576ccc52f92` and the current working-tree
+changes are included. This is source evidence.
+
+#### Direct package dependencies and private storage
+
+- **Application packages have zero direct Cargo edges** to `rustok-tenant`,
+  `rustok-tenant-ports` or another Tenant package. Locked Cargo metadata
+  includes normal, build, development, optional and target-specific
+  dependencies. The Tenant owner and Distribution retain their platform
+  edges. The host applications, installer, migration tooling, CLI platform
+  and test host also retain their composition dependencies.
+- The Next Admin Tenant package is mounted by the host. The checked Next
+  Admin and Next Frontend module packages declare no direct dependency on it.
+- **Auth and RBAC still query `tenants` directly in platform code.** Auth
+  locks and checks active tenant rows in the authentication transaction.
+  Its native Admin user detail also joins the table for a display name.
+  RBAC observes tenant activity together with account and grant state and
+  uses tenant-row fences in grant operations. Those call sites need a
+  transaction-capable platform binding before their SQL can be retired.
+  [Auth admission](../../rustok-auth/src/tenant_admission.rs),
+  [Auth Admin](../../rustok-auth/admin/src/transport/native_server_adapter.rs),
+  [RBAC decision](../../rustok-rbac/src/ports.rs),
+  [RBAC grant assignment](../../rustok-rbac/src/artifact_permission_assignment.rs).
+- **Modules** owns the lifecycle and uses the existing `tenant_modules`
+  storage with the `tenant_identity_keys` projection for SQLite identity
+  checks. The inventory found no direct runtime reads or writes of these
+  private tables in ordinary application packages. Historical migrations
+  and test fixture SQL remain in several owners.
+  [Modules settings reader](../../rustok-modules/src/static_settings_reader.rs),
+  [Modules lifecycle writer](../../rustok-modules/src/lifecycle_writer.rs).
+
+#### Remaining application and support code
+
+Each count is a count of **files**, including nested ports and module-owned
+clients. The scan covered the current Rust sources under `crates/modules`
+and the Next module packages in `apps/next-admin/packages` and
+`apps/next-frontend/packages`. It excluded migrations, fixture directories,
+and identifiable test files and blocks. Backend UUID markers are Rust
+`tenant_id` and `TenantId` identifiers. Backend context markers are
+`TenantContext` references. The client columns also include `tenantId`
+and explicit serialized names. The counts can include a port or event DTO,
+a context comparison, or a storage predicate in the same file. The examples
+point to the remaining surfaces. SQL strings and identifiers carried under
+different names require source inspection.
+
+| Owner or support package | Backend ID files | Backend context files | Rust UI and CLI files | Next client files | Source example |
+|---|---:|---:|---:|---:|---|
+| `alloy` | 38 | 2 | 0 | 0 | [src/storage/sea_orm/candidates.rs](../../alloy/src/storage/sea_orm/candidates.rs) |
+| `flex` | 40 | 1 | 0 | 0 | [src/attached_definitions.rs](../../flex/src/attached_definitions.rs) |
+| `rustok-accounting` | 12 | 2 | 0 | 0 | [src/services/journal.rs](../../rustok-accounting/src/services/journal.rs) |
+| `rustok-ai` | 21 | 0 | 1 | 2 | [src/service/workflow.rs](../../rustok-ai/src/service/workflow.rs) |
+| `rustok-ai-athanor` | 2 | 0 | 0 | 0 | [src/adapter.rs](../../rustok-ai-athanor/src/adapter.rs) |
+| `rustok-billing` | 3 | 0 | 0 | 0 | [src/events/mod.rs](../../rustok-billing/src/events/mod.rs) |
+| `rustok-brand` | 11 | 0 | 3 | 2 | [src/services/brand/queries.rs](../../rustok-brand/src/services/brand/queries.rs) |
+| `rustok-calendar` | 2 | 0 | 0 | 0 | [src/events/mod.rs](../../rustok-calendar/src/events/mod.rs) |
+| `rustok-calls` | 2 | 0 | 0 | 0 | [src/events/mod.rs](../../rustok-calls/src/events/mod.rs) |
+| `rustok-cart` | 19 | 0 | 2 | 2 | [src/services/cart/checkout.rs](../../rustok-cart/src/services/cart/checkout.rs) |
+| `rustok-channel` | 26 | 0 | 3 | 0 | [src/services/channel_service.rs](../../rustok-channel/src/services/channel_service.rs) |
+| `rustok-commerce` | 151 | 39 | 10 | 3 | [src/services/checkout_operation.rs](../../rustok-commerce/src/services/checkout_operation.rs) |
+| `rustok-commerce-foundation` | 4 | 0 | 0 | 0 | [src/entities/product.rs](../../rustok-commerce-foundation/src/entities/product.rs) |
+| `rustok-content` | 9 | 1 | 0 | 0 | [src/services/content_orchestration_service.rs](../../rustok-content/src/services/content_orchestration_service.rs) |
+| `rustok-content-orchestration` | 9 | 1 | 0 | 0 | [src/bridge/helpers.rs](../../rustok-content-orchestration/src/bridge/helpers.rs) |
+| `rustok-customer` | 5 | 0 | 2 | 0 | [src/services/customer.rs](../../rustok-customer/src/services/customer.rs) |
+| `rustok-deal` | 2 | 0 | 0 | 0 | [src/events/mod.rs](../../rustok-deal/src/events/mod.rs) |
+| `rustok-digiseller-connector` | 0 | 2 | 0 | 0 | [src/standalone.rs](../../rustok-digiseller-connector/src/standalone.rs) |
+| `rustok-digital-key` | 2 | 2 | 0 | 2 | [src/services/posting_queue.rs](../../rustok-digital-key/src/services/posting_queue.rs) |
+| `rustok-docs` | 11 | 2 | 0 | 0 | [src/services/document_service.rs](../../rustok-docs/src/services/document_service.rs) |
+| `rustok-finance` | 2 | 0 | 0 | 0 | [src/events/mod.rs](../../rustok-finance/src/events/mod.rs) |
+| `rustok-forum` | 254 | 45 | 14 | 21 | [src/services/topic.rs](../../rustok-forum/src/services/topic.rs) |
+| `rustok-fulfillment` | 26 | 0 | 5 | 0 | [src/services/fulfillment.rs](../../rustok-fulfillment/src/services/fulfillment.rs) |
+| `rustok-groups` | 43 | 11 | 11 | 0 | [src/service.rs](../../rustok-groups/src/service.rs) |
+| `rustok-inventory` | 34 | 0 | 5 | 0 | [src/services/bootstrap.rs](../../rustok-inventory/src/services/bootstrap.rs) |
+| `rustok-marketplace` | 3 | 0 | 0 | 0 | [src/financial_orchestration.rs](../../rustok-marketplace/src/financial_orchestration.rs) |
+| `rustok-marketplace-allocation` | 6 | 0 | 0 | 0 | [src/service.rs](../../rustok-marketplace-allocation/src/service.rs) |
+| `rustok-marketplace-balance` | 18 | 0 | 0 | 0 | [src/service.rs](../../rustok-marketplace-balance/src/service.rs) |
+| `rustok-marketplace-commission` | 9 | 0 | 0 | 0 | [src/service.rs](../../rustok-marketplace-commission/src/service.rs) |
+| `rustok-marketplace-listing` | 16 | 1 | 3 | 0 | [src/service.rs](../../rustok-marketplace-listing/src/service.rs) |
+| `rustok-marketplace-payout` | 8 | 0 | 0 | 0 | [src/service.rs](../../rustok-marketplace-payout/src/service.rs) |
+| `rustok-marketplace-seller` | 22 | 2 | 4 | 0 | [src/service.rs](../../rustok-marketplace-seller/src/service.rs) |
+| `rustok-mcp` | 16 | 0 | 1 | 2 | [src/persistence/service.rs](../../rustok-mcp/src/persistence/service.rs) |
+| `rustok-media` | 25 | 3 | 6 | 5 | [src/service.rs](../../rustok-media/src/service.rs) |
+| `rustok-messenger` | 15 | 3 | 2 | 0 | [src/services/messenger_service.rs](../../rustok-messenger/src/services/messenger_service.rs) |
+| `rustok-moderation` | 20 | 0 | 0 | 0 | [src/service.rs](../../rustok-moderation/src/service.rs) |
+| `rustok-notifications` | 23 | 1 | 1 | 0 | [src/mention_email_delivery.rs](../../rustok-notifications/src/mention_email_delivery.rs) |
+| `rustok-order` | 24 | 0 | 6 | 0 | [src/services/order.rs](../../rustok-order/src/services/order.rs) |
+| `rustok-page-builder` | 2 | 0 | 2 | 0 | [src/runtime_telemetry.rs](../../rustok-page-builder/src/runtime_telemetry.rs) |
+| `rustok-pages` | 78 | 15 | 5 | 7 | [src/services/page/read.rs](../../rustok-pages/src/services/page/read.rs) |
+| `rustok-party` | 4 | 0 | 0 | 0 | [src/events/mod.rs](../../rustok-party/src/events/mod.rs) |
+| `rustok-payment` | 34 | 2 | 1 | 0 | [src/services/payment.rs](../../rustok-payment/src/services/payment.rs) |
+| `rustok-pricing` | 24 | 0 | 8 | 1 | [src/services/translation.rs](../../rustok-pricing/src/services/translation.rs) |
+| `rustok-product` | 112 | 0 | 44 | 21 | [src/services/catalog/commands.rs](../../rustok-product/src/services/catalog/commands.rs) |
+| `rustok-product-bundles` | 8 | 0 | 3 | 2 | [src/services/bundle_service.rs](../../rustok-product-bundles/src/services/bundle_service.rs) |
+| `rustok-product-relations` | 9 | 0 | 1 | 1 | [src/services/relation_service.rs](../../rustok-product-relations/src/services/relation_service.rs) |
+| `rustok-reactions` | 6 | 1 | 0 | 0 | [src/service.rs](../../rustok-reactions/src/service.rs) |
+| `rustok-region` | 10 | 0 | 3 | 0 | [src/services/translation/mod.rs](../../rustok-region/src/services/translation/mod.rs) |
+| `rustok-security` | 9 | 0 | 0 | 0 | [src/services/mod.rs](../../rustok-security/src/services/mod.rs) |
+| `rustok-seo` | 16 | 13 | 1 | 2 | [src/services/events.rs](../../rustok-seo/src/services/events.rs) |
+| `rustok-social-graph` | 14 | 1 | 1 | 0 | [src/service.rs](../../rustok-social-graph/src/service.rs) |
+| `rustok-tasks` | 2 | 0 | 0 | 0 | [src/events/mod.rs](../../rustok-tasks/src/events/mod.rs) |
+| `rustok-tax` | 2 | 0 | 0 | 0 | [src/ports/calculation.rs](../../rustok-tax/src/ports/calculation.rs) |
+| `rustok-taxonomy` | 34 | 0 | 0 | 0 | [src/services.rs](../../rustok-taxonomy/src/services.rs) |
+| `rustok-translation` | 41 | 0 | 2 | 3 | [src/workflow.rs](../../rustok-translation/src/workflow.rs) |
+| `rustok-workflow` | 25 | 4 | 2 | 2 | [src/services/cron_durable.rs](../../rustok-workflow/src/services/cron_durable.rs) |
+
+This still reaches business services and storage. For example, Forum's topic
+service, Product's catalog commands, Pages' reader and Inventory's service
+construct partition predicates. Commerce still carries the UUID through
+checkout commands and journals. Cart, Order, Workflow and SEO still use
+explicit bindings in their runtime despite removal of the direct Tenant
+package edges.
+
+#### Converted backend paths with remaining boundary fields
+
+| Owner | Remaining representation |
+|---|---|
+| Automation | Leptos Admin compares the admitted actor and project. Next Workflow responses still include `tenantId`. [Native adapter](../../rustok-automation/admin/src/transport/native_server_adapter.rs), [Next adapter](../../../../apps/next-admin/packages/automation/src/api/workflows.ts). |
+| Blog | GraphQL compatibility hints, browser journal and CLI options still carry project identifiers. Source adapters and the search projection translate external contract fields to or from the platform binding. [Blog integrations](../../rustok-blog/src/integrations/newsletter.rs), [Search projection](../../rustok-blog/src/services/search_projection.rs), [CLI](../../rustok-blog/cli/src/commands/publish_scheduled.rs). |
+| Comments | The public thread summary and Admin and TCP admission paths still carry or validate the published field. The business entities and main storage operations use the platform binding. [Port DTO](../../rustok-comments/ports/src/dto.rs), [TCP admission](../../rustok-comments/src/tcp_server.rs), [Moderation client](../../rustok-comments/admin/src/transport/native_server_adapter.rs). |
+| Email | The native Admin adapter still extracts the platform `TenantContext`. The Next adapter accepts a session-bound tenant hint. The delivery backend uses the platform binding. [Native adapter](../../rustok-email/admin/src/transport/native_server_adapter.rs), [Next adapter](../../../../apps/next-admin/packages/email/src/api/email.ts). |
+| Forms | The Next Admin adapter accepts a session-bound tenant hint. The form service uses bound storage. [Next adapter](../../../../apps/next-admin/packages/forms/src/api/forms.ts). |
+| Navigation | The REST response preserves the serialized key and GraphQL preserves the published response field. [REST adapter](../../rustok-navigation/src/controllers.rs), [GraphQL types](../../rustok-navigation/src/graphql/types.rs). |
+| Newsletter | Subscriber, campaign and membership storage use `StorageScope`. GraphQL keeps the optional `tenantId` hint. The content-source port still exposes the UUID via `ContentFetchRequest` and `has_content`. Existing database columns and command receipts remain compatible. [GraphQL entry](../../rustok-newsletter/src/graphql/mod.rs), [Content port](../../rustok-newsletter/ports/src/lib.rs), [Provider adapter](../../rustok-newsletter/src/provider.rs). |
+| Profiles | Readers and writers use the platform binding. GraphQL and the Next storefront keep the published hint and response field. [GraphQL adapter](../../rustok-profiles/src/graphql/query.rs), [Next adapter](../../../../apps/next-frontend/packages/rustok-profiles/src/api.ts). |
+
+#### Platform and infrastructure scope markers
+
+These packages serve platform identity, policy, composition or shared data
+delivery. The source markers include authority and infrastructure boundaries
+that must remain scoped across single-tenant and multi-tenant operation.
+
+| Owner or support package | Backend ID files | Backend context files | Rust UI and CLI files | Next client files | Source example |
+|---|---:|---:|---:|---:|---|
+| `rustok-auth` | 21 | 2 | 4 | 6 | [src/jwt.rs](../../rustok-auth/src/jwt.rs) |
+| `rustok-cache` | 7 | 0 | 1 | 1 | [src/durable_invalidation.rs](../../rustok-cache/src/durable_invalidation.rs) |
+| `rustok-distribution` | 43 | 0 | 0 | 0 | [src/product_taxonomy_port.rs](../../rustok-distribution/src/product_taxonomy_port.rs) |
+| `rustok-events-module` | 2 | 0 | 0 | 1 | [src/connector_settings.rs](../../rustok-events-module/src/connector_settings.rs) |
+| `rustok-iggy` | 5 | 0 | 0 | 0 | [src/contract_decode_failure.rs](../../rustok-iggy/src/contract_decode_failure.rs) |
+| `rustok-iggy-connector` | 0 | 0 | 1 | 1 | [admin/src/transport/native_server_adapter.rs](../../rustok-iggy-connector/admin/src/transport/native_server_adapter.rs) |
+| `rustok-index` | 66 | 0 | 1 | 0 | [src/infrastructure/postgres/schema_registration.rs](../../rustok-index/src/infrastructure/postgres/schema_registration.rs) |
+| `rustok-modules` | 117 | 0 | 1 | 0 | [src/transition_store.rs](../../rustok-modules/src/transition_store.rs) |
+| `rustok-outbox` | 3 | 0 | 1 | 0 | [src/dlq.rs](../../rustok-outbox/src/dlq.rs) |
+| `rustok-rbac` | 20 | 3 | 3 | 9 | [src/presentation.rs](../../rustok-rbac/src/presentation.rs) |
+| `rustok-search` | 37 | 6 | 14 | 1 | [src/search_settings.rs](../../rustok-search/src/search_settings.rs) |
+| `rustok-tenant` | 7 | 1 | 3 | 2 | [src/services/tenant_service.rs](../src/services/tenant_service.rs) |
+
+The inventory does not establish runtime isolation or grant withdrawal.
+Preserve the existing predicates, indexes and wire fields as each replacement
+is verified. No test suite or application runtime was started for this
+inventory.
 
 ## Current state
 

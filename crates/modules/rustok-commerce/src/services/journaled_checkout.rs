@@ -185,7 +185,7 @@ mod tests {
         let events = rustok_test_utils::mock_non_durable_event_bus();
         let product =
             rustok_product::ProductCatalogReadRuntime::in_process(db.clone(), events.clone());
-        let inventory = rustok_inventory::InventoryCheckoutRuntime::in_process(
+        let inventory = rustok_inventory::in_process_inventory_checkout_ports(
             crate::services::context::inventory_product_reference_from_catalog(&product),
             db.clone(),
             events.clone(),

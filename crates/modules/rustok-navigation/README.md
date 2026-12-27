@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Own localized navigation menus and deterministic tenant/channel/slot bindings.
+Own localized navigation menus and deterministic channel and slot bindings. The platform binds storage for each request or owner operation.
 
 ## Responsibilities
 

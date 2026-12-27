@@ -45,7 +45,7 @@ const contract = JSON.parse(read(contractPath) || "{}");
 const migration = read(contract.migration ?? "");
 const service = read(contract.service ?? "");
 const entities = read("crates/modules/rustok-notifications/src/entities.rs");
-const model = read("crates/modules/rustok-notifications/src/model.rs");
+const model = read("crates/modules/rustok-notifications/src/domain.rs");
 const library = read("crates/modules/rustok-notifications/src/lib.rs");
 const ownerTest = read("crates/modules/rustok-notifications/tests/fanout_sqlite.rs");
 const sparseTest = read(contract.sparse_page_test ?? "");
@@ -236,7 +236,7 @@ for (const marker of [
   "forum.mention.user_added",
   "ForumUserMentionPayload",
   "user_mention_relation_exists",
-  "forum_user_mention::Entity::find",
+  "rows::<forum_user_mention::Entity>",
   "load_public_target",
   "ReplyStatus::Pending",
   "NotificationProviderError::Internal { retryable: true }",

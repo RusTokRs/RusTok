@@ -18,16 +18,16 @@ impl NewsletterMutation {
         &self,
         ctx: &Context<'_>,
         input: GqlSubscribeInput,
-        tenant_id: Option<Uuid>,
+        #[graphql(name = "tenantId")] binding_hint: Option<Uuid>,
     ) -> Result<GqlSubscriber> {
         let runtime = ctx.data::<std::sync::Arc<NewsletterGraphqlRuntimeData>>()?;
-        let tenant_id = super::public_tenant_id(ctx, tenant_id)?;
+        let storage = super::public_storage(ctx, binding_hint).await?;
 
         let service = SubscriberService::new(runtime.db.clone());
         let response = service
-            .subscribe(tenant_id, input.into())
+            .subscribe(storage, input.into())
             .await
-            .map_err(|e| Error::new(e.to_string()))?;
+            .map_err(super::public_error)?;
 
         Ok(response.into())
     }
@@ -38,13 +38,13 @@ impl NewsletterMutation {
         ctx: &Context<'_>,
         id: Uuid,
         token: String,
-        tenant_id: Option<Uuid>,
+        #[graphql(name = "tenantId")] binding_hint: Option<Uuid>,
     ) -> Result<bool> {
         let runtime = ctx.data::<std::sync::Arc<NewsletterGraphqlRuntimeData>>()?;
-        let tenant_id = super::public_tenant_id(ctx, tenant_id)?;
+        let storage = super::public_storage(ctx, binding_hint).await?;
         let service = SubscriberService::new(runtime.db.clone());
         service
-            .confirm(tenant_id, id, &token)
+            .confirm(storage, id, &token)
             .await
             .map_err(|error| match error {
                 crate::NewsletterError::InvalidConfirmation => Error::new(error.to_string()),
@@ -57,24 +57,29 @@ impl NewsletterMutation {
         Ok(true)
     }
 
-    /// Unsubscribe from the newsletter.
+    /// Unsubscribe a subscriber as an authorized operator.
     async fn newsletter_unsubscribe(
         &self,
         ctx: &Context<'_>,
         id: Uuid,
-        tenant_id: Option<Uuid>,
+        #[graphql(name = "tenantId")] binding_hint: Option<Uuid>,
     ) -> Result<bool> {
         let runtime = ctx.data::<std::sync::Arc<NewsletterGraphqlRuntimeData>>()?;
-        let tenant_id = super::public_tenant_id(ctx, tenant_id)?;
+        let storage = super::require_newsletter_admin(
+            ctx,
+            binding_hint,
+            &[rustok_api::Permission::NEWSLETTER_UPDATE],
+        )
+        .await?;
         if id.is_nil() {
             return Err(Error::new("id must not be nil"));
         }
 
         let service = SubscriberService::new(runtime.db.clone());
         service
-            .unsubscribe(tenant_id, id)
+            .unsubscribe(storage, id)
             .await
-            .map_err(|e| Error::new(e.to_string()))?;
+            .map_err(super::public_error)?;
 
         Ok(true)
     }
@@ -85,23 +90,24 @@ impl NewsletterMutation {
         ctx: &Context<'_>,
         id: Uuid,
         input: GqlUpdateSubscriberInput,
-        tenant_id: Option<Uuid>,
+        #[graphql(name = "tenantId")] binding_hint: Option<Uuid>,
     ) -> Result<GqlSubscriber> {
         let runtime = ctx.data::<std::sync::Arc<NewsletterGraphqlRuntimeData>>()?;
-        let tenant_id = super::require_newsletter_admin(
+        let storage = super::require_newsletter_admin(
             ctx,
-            tenant_id,
+            binding_hint,
             &[rustok_api::Permission::NEWSLETTER_UPDATE],
-        )?;
+        )
+        .await?;
         if id.is_nil() {
             return Err(Error::new("id must not be nil"));
         }
 
         let service = SubscriberService::new(runtime.db.clone());
         let response = service
-            .update(tenant_id, id, input.into())
+            .update(storage, id, input.into())
             .await
-            .map_err(|e| Error::new(e.to_string()))?;
+            .map_err(super::public_error)?;
 
         Ok(response.into())
     }
@@ -111,23 +117,24 @@ impl NewsletterMutation {
         &self,
         ctx: &Context<'_>,
         id: Uuid,
-        tenant_id: Option<Uuid>,
+        #[graphql(name = "tenantId")] binding_hint: Option<Uuid>,
     ) -> Result<bool> {
         let runtime = ctx.data::<std::sync::Arc<NewsletterGraphqlRuntimeData>>()?;
-        let tenant_id = super::require_newsletter_admin(
+        let storage = super::require_newsletter_admin(
             ctx,
-            tenant_id,
+            binding_hint,
             &[rustok_api::Permission::NEWSLETTER_DELETE],
-        )?;
+        )
+        .await?;
         if id.is_nil() {
             return Err(Error::new("id must not be nil"));
         }
 
         let service = SubscriberService::new(runtime.db.clone());
         service
-            .delete(tenant_id, id)
+            .delete(storage, id)
             .await
-            .map_err(|e| Error::new(e.to_string()))?;
+            .map_err(super::public_error)?;
 
         Ok(true)
     }
@@ -137,20 +144,21 @@ impl NewsletterMutation {
         &self,
         ctx: &Context<'_>,
         input: GqlCreateCampaignInput,
-        tenant_id: Option<Uuid>,
+        #[graphql(name = "tenantId")] binding_hint: Option<Uuid>,
     ) -> Result<GqlCampaign> {
         let runtime = ctx.data::<std::sync::Arc<NewsletterGraphqlRuntimeData>>()?;
-        let tenant_id = super::require_newsletter_admin(
+        let storage = super::require_newsletter_admin(
             ctx,
-            tenant_id,
+            binding_hint,
             &[rustok_api::Permission::NEWSLETTER_CREATE],
-        )?;
+        )
+        .await?;
 
         let service = CampaignService::new(runtime.db.clone());
         let response = service
-            .create(tenant_id, input.into())
+            .create(storage, input.into())
             .await
-            .map_err(|e| Error::new(e.to_string()))?;
+            .map_err(super::public_error)?;
 
         Ok(response.into())
     }
@@ -161,23 +169,24 @@ impl NewsletterMutation {
         ctx: &Context<'_>,
         id: Uuid,
         input: GqlUpdateCampaignInput,
-        tenant_id: Option<Uuid>,
+        #[graphql(name = "tenantId")] binding_hint: Option<Uuid>,
     ) -> Result<GqlCampaign> {
         let runtime = ctx.data::<std::sync::Arc<NewsletterGraphqlRuntimeData>>()?;
-        let tenant_id = super::require_newsletter_admin(
+        let storage = super::require_newsletter_admin(
             ctx,
-            tenant_id,
+            binding_hint,
             &[rustok_api::Permission::NEWSLETTER_UPDATE],
-        )?;
+        )
+        .await?;
         if id.is_nil() {
             return Err(Error::new("id must not be nil"));
         }
 
         let service = CampaignService::new(runtime.db.clone());
         let response = service
-            .update(tenant_id, id, input.into())
+            .update(storage, id, input.into())
             .await
-            .map_err(|e| Error::new(e.to_string()))?;
+            .map_err(super::public_error)?;
 
         Ok(response.into())
     }
@@ -188,14 +197,15 @@ impl NewsletterMutation {
         ctx: &Context<'_>,
         id: Uuid,
         input: GqlScheduleCampaignInput,
-        tenant_id: Option<Uuid>,
+        #[graphql(name = "tenantId")] binding_hint: Option<Uuid>,
     ) -> Result<GqlCampaign> {
         let runtime = ctx.data::<std::sync::Arc<NewsletterGraphqlRuntimeData>>()?;
-        let tenant_id = super::require_newsletter_admin(
+        let storage = super::require_newsletter_admin(
             ctx,
-            tenant_id,
+            binding_hint,
             &[rustok_api::Permission::NEWSLETTER_UPDATE],
-        )?;
+        )
+        .await?;
         if id.is_nil() {
             return Err(Error::new("id must not be nil"));
         }
@@ -206,9 +216,9 @@ impl NewsletterMutation {
 
         let service = CampaignService::new(runtime.db.clone());
         let response = service
-            .schedule(tenant_id, id, ScheduleCampaignInput { scheduled_at })
+            .schedule(storage, id, ScheduleCampaignInput { scheduled_at })
             .await
-            .map_err(|e| Error::new(e.to_string()))?;
+            .map_err(super::public_error)?;
 
         Ok(response.into())
     }
@@ -218,23 +228,24 @@ impl NewsletterMutation {
         &self,
         ctx: &Context<'_>,
         id: Uuid,
-        tenant_id: Option<Uuid>,
+        #[graphql(name = "tenantId")] binding_hint: Option<Uuid>,
     ) -> Result<GqlCampaign> {
         let runtime = ctx.data::<std::sync::Arc<NewsletterGraphqlRuntimeData>>()?;
-        let tenant_id = super::require_newsletter_admin(
+        let storage = super::require_newsletter_admin(
             ctx,
-            tenant_id,
+            binding_hint,
             &[rustok_api::Permission::NEWSLETTER_UPDATE],
-        )?;
+        )
+        .await?;
         if id.is_nil() {
             return Err(Error::new("id must not be nil"));
         }
 
         let service = CampaignService::new(runtime.db.clone());
         let response = service
-            .cancel(tenant_id, id)
+            .cancel(storage, id)
             .await
-            .map_err(|e| Error::new(e.to_string()))?;
+            .map_err(super::public_error)?;
 
         Ok(response.into())
     }
@@ -244,23 +255,24 @@ impl NewsletterMutation {
         &self,
         ctx: &Context<'_>,
         id: Uuid,
-        tenant_id: Option<Uuid>,
+        #[graphql(name = "tenantId")] binding_hint: Option<Uuid>,
     ) -> Result<bool> {
         let runtime = ctx.data::<std::sync::Arc<NewsletterGraphqlRuntimeData>>()?;
-        let tenant_id = super::require_newsletter_admin(
+        let storage = super::require_newsletter_admin(
             ctx,
-            tenant_id,
+            binding_hint,
             &[rustok_api::Permission::NEWSLETTER_DELETE],
-        )?;
+        )
+        .await?;
         if id.is_nil() {
             return Err(Error::new("id must not be nil"));
         }
 
         let service = CampaignService::new(runtime.db.clone());
         service
-            .delete(tenant_id, id)
+            .delete(storage, id)
             .await
-            .map_err(|e| Error::new(e.to_string()))?;
+            .map_err(super::public_error)?;
 
         Ok(true)
     }

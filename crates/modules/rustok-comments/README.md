@@ -36,6 +36,10 @@ status representations and persistence. The existing TCP wire contract is unchan
 - Keep status-only and metadata-only thread updates out of the counter write path.
 - Repair historical counters and positions through append-only PostgreSQL/SQLite migrations and enforce unique `(thread_id, position)` storage.
 
+The native service takes a platform [storage binding](docs/README.md#storage-binding)
+for reads, mutations and cleanup. The same Comments port is available in
+embedded and TCP compositions.
+
 ## Durable port idempotency
 
 All write operations exposed through CommentsThreadPort use a durable owner-operation receipt. The receipt remains scoped to the tenant, Comments owner, operation and caller idempotency key, and its request identity additionally includes the authenticated PortContext.actor plus the exact request payload. A terminal replay therefore cannot cross users or service actors inside the same tenant, while retries from the same principal replay the original committed result. Every port mutation fences the active receipt lease inside its transaction before owner-row writes. Only a domain failure with a confirmed rollback may become a terminal error receipt. Receipt completion errors remain retryable; an unconfirmed rollback leaves the lease fenced for recovery. Moderation checks current authority before replay. User moderation through Blog and TCP retains the authenticated user and permission ceiling; signed delegation covers status changes and the owner records that actor in the receipt and transactional event. System moderation remains an explicit service-authority path. For retryable failures (including temporary unavailability and an uncertain commit), the Comments port uses Outbox's lease- and status-fenced `release_retryable` command: a command can be retried with the original key, and no already-completed receipt may be removed.
@@ -103,23 +107,16 @@ tracks the consumer work.
 
 ## Thread write invariants
 
-`comment::ActiveModelBehavior` is the position owner for transactional insert
-paths. It ignores a supplied position, serializes on the tenant thread row, and
-allocates the next checked position. Direct/bulk bypasses remain protected by the
-unique thread-position index.
+The bound create command locks the thread and allocates the next checked
+position. On SQLite the writer is acquired before the first read. On PostgreSQL
+an existing thread uses a row lock. A first creator reserves and locks the
+existing identity key `(tenant_id, target_type, target_id)` and checks for the
+canonical thread again before inserting. Both creators can use the same
+thread without an insert-error fallback.
 
-`comment_thread::ActiveModelBehavior` has two owner responsibilities:
-
-- on insert, it upserts and locks a persistent
-  `comment_thread_identity_locks` row keyed by
-  `(tenant_id, target_type, target_id)`, then checks for an existing canonical
-  thread before the SQL INSERT;
-- on an update that explicitly sets `comment_count`, it locks the thread row and
-  recomputes the counter from comments with `deleted_at IS NULL`.
-
-A concurrent first-thread creator therefore returns through the existing service
-lookup fallback without aborting its PostgreSQL transaction on a unique violation.
-Status and metadata updates leave the counter field unchanged.
+Creation and soft deletion refresh the exact count and most recent comment time
+from live rows under that lock. Thread status updates leave those values intact.
+The physical unique position index also rejects direct duplicates.
 
 `m20260723_000008_repair_comment_thread_counters` backfills counts, renumbers
 positions, and creates the unique thread-position index.
@@ -129,8 +126,7 @@ identity-lock registry. Contract evidence lives in
 
 Executable targets contain SQLite coverage, a two-connection PostgreSQL
 create/delete harness, and a separate two-service first-thread harness selected by
-`RUSTOK_COMMENTS_TEST_DATABASE_URL`. Tests and source verifiers are written but
-are not claimed as executed.
+`RUSTOK_COMMENTS_TEST_DATABASE_URL`. The source verifiers check wiring and lock order. Runtime evidence is pending.
 
 ## Interactions
 

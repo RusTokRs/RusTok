@@ -166,7 +166,7 @@ impl TopicService {
             super::projection_invalidation::publish_forum_topic_projection_on_postgres_in_tx(
                 Some(self.event_bus()),
                 txn,
-                tenant_id,
+                crate::services::storage_scope(tenant_id)?,
                 None,
                 topic_id,
             )
@@ -278,7 +278,7 @@ impl ReplyService {
             super::projection_invalidation::publish_forum_topic_projection_on_postgres_in_tx(
                 Some(self.event_bus()),
                 txn,
-                tenant_id,
+                crate::services::storage_scope(tenant_id)?,
                 None,
                 reply.topic_id,
             )
@@ -420,7 +420,7 @@ async fn lock_subject_and_revision_in_tx(
         TopicService::find_topic_for_update_in_tx(txn, tenant_id, reply.topic_id).await?;
         super::topic_solution_lock::lock_topic_solution_scopes_in_tx(
             txn,
-            tenant_id,
+            crate::services::storage_scope(tenant_id)?,
             &[reply.topic_id],
         )
         .await?;

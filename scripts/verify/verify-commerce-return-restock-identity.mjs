@@ -21,6 +21,9 @@ export const sourceFiles = {
   orchestration:
     "crates/modules/rustok-commerce/src/services/return_completion_orchestration.rs",
   recovery: "crates/modules/rustok-commerce/src/services/return_completion_recovery.rs",
+  host: "apps/server/src/services/commerce_provider_runtime.rs",
+  graphql: "crates/modules/rustok-commerce/src/graphql_runtime.rs",
+  http: "crates/modules/rustok-commerce/src/controllers/mod.rs",
   order: "crates/modules/rustok-order/src/order_read.rs",
   orderContract: "crates/modules/rustok-order/ports/src/order_read.rs",
   query: "crates/modules/rustok-order/src/order_line_inventory.rs",
@@ -41,7 +44,7 @@ export function verifyCommerceReturnRestockIdentity({
   const sources = Object.fromEntries(
     Object.entries(sourceFiles).map(([key, file]) => [
       key,
-      key === "exports"
+      ["exports", "http", "graphql"].includes(key)
         ? fs.readFileSync(path.join(root, file), "utf8")
         : fs
             .readFileSync(path.join(root, file), "utf8")
@@ -74,10 +77,16 @@ export function verifyCommerceReturnRestockIdentity({
   require(sources.contract.split("pub struct ReturnRestockLine {")[1]?.split("}")[0] ?? "", "pub variant_id: Option<Uuid>", "explicit saved SKU binding");
   require(sources.contract, "pub const MAX_RETURN_RESTOCK_ITEMS: usize = 1024", "bounded port batch");
   require(sources.contract, "pub trait InventoryReturnRestockPort: Send + Sync", "storage-independent owner contract");
-  require(sources.recovery, "in_process_return_restock_port(inventory_reference, db.clone(), events)", "embedded binding stays pinned");
+  forbid(sources.recovery, "in_process_return_restock_port", "recovery must not construct Inventory");
+  require(sources.contract, "fn supports_tracked_restock(&self) -> bool;", "owner describes fresh tracked admission");
+  require(sources.inventory, "self.product.has_native_reference()", "embedded admission depends on selected proof");
+  require(sources.host, "host.shared_get::<Option<Restock>>()", "selected host withdrawal is authoritative");
+  require(sources.host, "rustok_inventory::return_restock::in_process_return_restock_port(", "embedded binding is composed by host");
+  require(sources.graphql, "selected_return_restock_from_context(ctx)", "GraphQL consumes selected owner");
+  require(sources.http, "return_restock_port: crate::graphql_runtime::selected_return_restock_from_host(runtime)", "HTTP consumes selected owner");
   require(body(sources.recovery, "core_service"), "self.return_restock_port.clone()", "initial and recovery paths pass the same Inventory port");
   forbid(sources.orchestration, "in_process_return_restock_port", "return orchestration does not construct Inventory");
-  require(sources.orchestration, "return_restock_port: std::sync::Arc<dyn InventoryReturnRestockPort>", "orchestration requires the Inventory owner contract");
+  require(sources.orchestration, "return_restock_port: Option<std::sync::Arc<dyn InventoryReturnRestockPort>>", "orchestration requires the Inventory owner contract");
   before(
     owner,
     "context.require_policy(PortCallPolicy::write())?",
@@ -419,6 +428,11 @@ export function verifyCommerceReturnRestockIdentity({
     "write admission before stock future",
   );
   require(apply, "validate_restock_outcome(&plan.lines, &outcome)?", "complete Inventory outcome correlation");
+  before(apply, "if plan.lines.is_empty()", "port.ok_or_else(missing_restock_owner)?", "no-goods needs no provider, selected goods require one");
+  forbid(apply, "supports_tracked_restock", "receipt recovery must not use fresh admission");
+  const admit = body(sources.commerce, "admit_fresh_restock");
+  require(admit, "port.ok_or_else(missing_restock_owner)?", "selected goods fail closed with no owner");
+  require(admit, "!port.supports_tracked_restock()", "fresh tracked admission belongs to owner");
   const outcome = body(sources.commerce, "validate_restock_outcome");
   for (const marker of [
     "total != lines.len()",
@@ -435,6 +449,8 @@ export function verifyCommerceReturnRestockIdentity({
   require(budget, ".min(MAX_RESTOCK_BUDGET)", "bounded selected-call budget");
   const execute = body(sources.orchestration, "execute_claimed");
   require(execute, "self.order_read_port.as_ref()", "reuse the selected Arc");
+  before(execute, 'if current_return.status == "completed"', "admit_fresh_restock(", "receipt recovery precedes fresh restock admission");
+  before(execute, "admit_fresh_restock(", ".resolve_refund(", "fresh admission before refund effects");
   before(
     execute,
     "prepare_restock_plan(",

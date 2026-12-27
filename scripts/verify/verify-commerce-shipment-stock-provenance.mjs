@@ -34,6 +34,9 @@ export const sourceFiles = {
   httpMount: "crates/modules/rustok-commerce/src/controllers/admin/mod.rs",
   package: "package.json",
   inventory: "crates/modules/rustok-inventory/src/shipment_stock.rs",
+  inventoryContract: "crates/modules/rustok-inventory/ports/src/lib.rs",
+  host: "apps/server/src/services/commerce_provider_runtime.rs",
+  commandComposition: "crates/modules/rustok-commerce/src/graphql_runtime/fulfillment_commands.rs",
   scope: "crates/modules/rustok-inventory/src/shipment_stock/scope.rs",
   proof: "crates/modules/rustok-inventory/src/shipment_stock/proof.rs",
   migration:
@@ -403,7 +406,15 @@ export function verifyCommerceShipmentStockProvenance({
     "no embedded selected O fallback",
   );
   require(sources.adapter, "scope.items.is_empty()", "native adapter refuses missing typed shipment facts");
-  require(sources.adapter, "inventory: InventoryShipmentRuntime::in_process(inventory_reference, db, events)", "single embedded Inventory binding");
+  require(sources.inventoryContract, "pub trait InventoryShipmentTransactionPort: InventoryShipmentPreparationPort", "native movement and preparation share one contract");
+  require(sources.inventoryContract, "txn: &Self::Transaction", "borrowed caller transaction handle");
+  require(sources.adapter, "inventory: InventoryShipmentNativePort<DatabaseTransaction>", "single selected Inventory binding");
+  forbid(sources.adapter, "InventoryShipmentRuntime::in_process", "consumer cannot build native stock owner");
+  require(sources.adapter, "None => Arc::new(rustok_fulfillment::UnconfiguredShipmentStockPort)", "withdrawn movement fails closed");
+  require(sources.host, "host.shared_get::<Option<Shipment>>()", "explicit native host selection");
+  require(sources.host, "if preparation_only { return None; }", "preparation alone cannot manufacture movement");
+  require(sources.host, "rustok_inventory::shipment_stock::in_process_inventory_shipment_port(", "host composes native owner");
+  require(sources.commandComposition, "super::selected_inventory_shipment_from_host(inputs.host())", "mounted GraphQL selects the same native contract");
   require(sources.adapter, "inventory: self.inventory.clone()", "preparation and movement use the same Inventory binding");
   require(sources.adapter, ".apply_in_tx(txn, &context, &self.batch, self.action)", "movement uses Fulfillment's existing transaction");
   const ownerMovement = body(sources.inventory, "apply_in_tx");

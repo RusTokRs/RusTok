@@ -9,9 +9,8 @@ use rustok_core::events::TransactionalEventBus;
 use rustok_media_ports::{
     MediaAssetPorts, MediaAssetReadPort, MediaOwnReadyImageProvider, MediaPublicImageProvider,
 };
-use rustok_notifications::{
-    NotificationInboxReconciliationInspectPort, NotificationInboxReconciliationInspectPortFactory,
-};
+use rustok_notifications_embedded::NotificationInboxReconciliationInspectPortFactory;
+use rustok_notifications_ports::NotificationInboxReconciliationInspectPort;
 use rustok_profiles_ports::ProfileSummaryReader;
 use sea_orm::DatabaseConnection;
 

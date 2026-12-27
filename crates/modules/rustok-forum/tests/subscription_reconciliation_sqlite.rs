@@ -172,7 +172,7 @@ async fn subscription_reconciliation_requires_manage_permissions() {
     let customer = SecurityContext::new(UserRole::Customer, Some(Uuid::new_v4()));
     let err = service
         .report_page(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             &customer,
             None,
             ForumSubscriptionReconciliationCursors::default(),
@@ -185,7 +185,7 @@ async fn subscription_reconciliation_requires_manage_permissions() {
     let anonymous = SecurityContext::new(UserRole::Customer, None);
     let err = service
         .report_page(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             &anonymous,
             None,
             ForumSubscriptionReconciliationCursors::default(),
@@ -198,7 +198,7 @@ async fn subscription_reconciliation_requires_manage_permissions() {
     let admin = SecurityContext::system();
     let report = service
         .report_page(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             &admin,
             None,
             ForumSubscriptionReconciliationCursors::default(),
@@ -245,7 +245,7 @@ async fn subscription_reconciliation_detects_clean_state_and_all_drifts_sqlite()
     // 1. Clean check
     let clean = service
         .report_page(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             &admin,
             None,
             ForumSubscriptionReconciliationCursors::default(),
@@ -281,7 +281,7 @@ async fn subscription_reconciliation_detects_clean_state_and_all_drifts_sqlite()
 
     let drift1 = service
         .report_page(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             &admin,
             None,
             ForumSubscriptionReconciliationCursors::default(),
@@ -328,7 +328,7 @@ async fn subscription_reconciliation_detects_clean_state_and_all_drifts_sqlite()
 
     let drift2 = service
         .report_page(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             &admin,
             None,
             ForumSubscriptionReconciliationCursors::default(),
@@ -370,7 +370,7 @@ async fn subscription_reconciliation_detects_clean_state_and_all_drifts_sqlite()
 
     let drift3 = service
         .report_page(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             &admin,
             None,
             ForumSubscriptionReconciliationCursors::default(),
@@ -410,7 +410,7 @@ async fn subscription_reconciliation_detects_clean_state_and_all_drifts_sqlite()
 
     let drift4 = service
         .report_page(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             &admin,
             None,
             ForumSubscriptionReconciliationCursors::default(),
@@ -461,7 +461,7 @@ async fn subscription_reconciliation_pagination_and_composite_cursors_sqlite() {
     // Page 1: limit 2
     let page1 = service
         .report_page(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             &admin,
             Some(2),
             ForumSubscriptionReconciliationCursors::default(),
@@ -479,7 +479,7 @@ async fn subscription_reconciliation_pagination_and_composite_cursors_sqlite() {
     // Page 2: continue with cursors
     let page2 = service
         .report_page(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             &admin,
             Some(2),
             ForumSubscriptionReconciliationCursors::new(page1.topic_cursor, page1.category_cursor),

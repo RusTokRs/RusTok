@@ -105,7 +105,9 @@ decision. Write paths did not:
 
 ## Context dimensions
 
-- Tenant: every call takes `tenant_id`, and the gate reads only that tenant's rows.
+- Storage: vote and subscription services take the admitted `StorageScope`.
+  The gate reads only the bound rows. The GraphQL identity argument checks
+  this binding under the [core isolation decision](./2026-12-26-core-tenant-isolation.md).
 - Locale: post-write reads use the request locale through `PortContext` and the fallback chain.
 - Channel: not used by the write gate (see Non-goals).
 - Principal and auth: writes require a user actor. `ForumTopicAudienceViewer::authenticated` checks

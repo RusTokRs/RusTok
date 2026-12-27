@@ -1,8 +1,8 @@
 use crate::model::CampaignStatus;
 use chrono::Utc;
+use rustok_api::{StorageScope, bound_table::begin_storage_write};
 use rustok_newsletter_ports::{ContentSourceSlug, NewsletterApiError};
 use sea_orm::{
-    ActiveModelTrait,
     ActiveValue::Set,
     ColumnTrait, ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbBackend, DbErr,
     EntityTrait, QueryFilter, QueryOrder, QuerySelect, TransactionTrait,
@@ -31,32 +31,26 @@ impl CampaignService {
     }
 
     /// Create a new draft campaign.
-    #[instrument(skip(self, input), fields(tenant_id = %tenant_id, campaign_id))]
+    #[instrument(skip(self, input), fields(storage = ?storage, campaign_id))]
     pub async fn create(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         input: CreateCampaignInput,
     ) -> NewsletterResult<CampaignResponse> {
-        let model = Self::prepare_draft(tenant_id, input)?;
-        let result = model.insert(&self.db).await?;
-        tracing::Span::current().record("campaign_id", tracing::field::display(result.id));
-        self.to_response(result)
+        let draft = Self::prepare_draft(input)?;
+        let id = draft.id;
+        let tx = self.db.begin().await?;
+        storage.insert_on::<Campaign>(&tx, [draft]).await?;
+        let response = self.to_response(Self::find_campaign_on(&tx, storage, id).await?)?;
+        tx.commit().await?;
+        tracing::Span::current().record("campaign_id", tracing::field::display(id));
+        Ok(response)
     }
 
-    pub(crate) fn prepare_draft(
-        tenant_id: Uuid,
-        input: CreateCampaignInput,
-    ) -> NewsletterResult<campaign::ActiveModel> {
-        if tenant_id.is_nil() {
-            return Err(NewsletterError::validation("Tenant ID must not be nil"));
-        }
+    pub(crate) fn prepare_draft(input: CreateCampaignInput) -> NewsletterResult<campaign::Model> {
         validate_campaign_input(&input.title, &input.subject)?;
         Self::parse_content_sources(&input.content_sources)?;
-        if input.preheader.as_ref().is_some_and(|p| p.len() > 512) {
-            return Err(NewsletterError::validation(
-                "Preheader exceeds 512 characters",
-            ));
-        }
+        validate_preheader(input.preheader.as_deref())?;
         if input
             .segment_id
             .is_some_and(|segment_id| segment_id.is_nil())
@@ -67,40 +61,36 @@ impl CampaignService {
         let now = Utc::now();
         let content_sources: Vec<String> = input.content_sources;
 
-        Ok(campaign::ActiveModel {
-            id: Set(Uuid::now_v7()),
-            tenant_id: Set(tenant_id),
-            title: Set(input.title),
-            subject: Set(input.subject),
-            preheader: Set(input.preheader),
-            status: Set("draft".to_string()),
-            content_sources: Set(serde_json::to_value(&content_sources).map_err(|e| {
+        Ok(campaign::Model {
+            id: Uuid::now_v7(),
+            title: input.title,
+            subject: input.subject,
+            preheader: input.preheader,
+            status: "draft".to_string(),
+            content_sources: serde_json::to_value(&content_sources).map_err(|e| {
                 NewsletterError::validation(format!("failed to serialize content sources: {e}"))
-            })?),
-            segment_id: Set(input.segment_id),
-            scheduled_at: Set(None),
-            sent_at: Set(None),
-            created_by: Set(None),
-            created_at: Set(now.into()),
-            updated_at: Set(now.into()),
+            })?,
+            segment_id: input.segment_id,
+            scheduled_at: None,
+            sent_at: None,
+            created_by: None,
+            created_at: now.into(),
+            updated_at: now.into(),
         })
     }
 
     /// Update a draft campaign.
-    #[instrument(skip(self, input), fields(tenant_id = %tenant_id, campaign_id = %campaign_id))]
+    #[instrument(skip(self, input), fields(storage = ?storage, campaign_id = %campaign_id))]
     pub async fn update(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         campaign_id: Uuid,
         input: UpdateCampaignInput,
     ) -> NewsletterResult<CampaignResponse> {
-        if tenant_id.is_nil() {
-            return Err(NewsletterError::validation("Tenant ID must not be nil"));
-        }
         if campaign_id.is_nil() {
             return Err(NewsletterError::validation("Campaign ID must not be nil"));
         }
-        let campaign = self.find_campaign(tenant_id, campaign_id).await?;
+        let campaign = self.find_campaign(storage, campaign_id).await?;
         let status = parse_status(&campaign.status)?;
 
         if !CampaignLifecycle::is_editable(status) {
@@ -135,11 +125,7 @@ impl CampaignService {
             active_model.subject = Set(subject);
         }
         if let Some(preheader) = input.preheader {
-            if preheader.len() > 512 {
-                return Err(NewsletterError::validation(
-                    "Preheader exceeds 512 characters",
-                ));
-            }
+            validate_preheader(Some(&preheader))?;
             active_model.preheader = Set(Some(preheader));
         }
         if let Some(sources) = input.content_sources {
@@ -156,7 +142,7 @@ impl CampaignService {
         }
 
         active_model.updated_at = Set(now.into());
-        self.save_in_status(tenant_id, expected_status, active_model)
+        self.save_in_status(storage, expected_status, active_model)
             .await
     }
 
@@ -192,15 +178,15 @@ impl CampaignService {
     }
 
     /// Schedule a draft campaign for delivery.
-    #[instrument(skip(self, input), fields(tenant_id = %tenant_id, campaign_id = %campaign_id))]
+    #[instrument(skip(self, input), fields(storage = ?storage, campaign_id = %campaign_id))]
     pub async fn schedule(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         campaign_id: Uuid,
         input: ScheduleCampaignInput,
     ) -> NewsletterResult<CampaignResponse> {
-        let tx = self.db.begin().await?;
-        let response = self.schedule_in(&tx, tenant_id, campaign_id, input).await?;
+        let tx = begin_storage_write(&self.db).await?;
+        let response = self.schedule_in(&tx, storage, campaign_id, input).await?;
         tx.commit().await?;
         Ok(response)
     }
@@ -208,17 +194,14 @@ impl CampaignService {
     pub(crate) async fn schedule_in(
         &self,
         tx: &DatabaseTransaction,
-        tenant_id: Uuid,
+        storage: StorageScope,
         campaign_id: Uuid,
         input: ScheduleCampaignInput,
     ) -> NewsletterResult<CampaignResponse> {
-        if tenant_id.is_nil() {
-            return Err(NewsletterError::validation("Tenant ID must not be nil"));
-        }
         if campaign_id.is_nil() {
             return Err(NewsletterError::validation("Campaign ID must not be nil"));
         }
-        let campaign = Self::find_campaign_on(tx, tenant_id, campaign_id).await?;
+        let campaign = Self::find_campaign_on(tx, storage, campaign_id).await?;
         let status = parse_status(&campaign.status)?;
 
         if !CampaignLifecycle::can_transition(status, CampaignStatus::Scheduled) {
@@ -247,7 +230,7 @@ impl CampaignService {
         active_model.updated_at = Set(now.into());
         self.save_in_status_on(
             tx,
-            tenant_id,
+            storage,
             expected_status,
             active_model,
             Some(&expected_sources),
@@ -256,14 +239,14 @@ impl CampaignService {
     }
 
     /// Cancel a draft or scheduled campaign.
-    #[instrument(skip(self), fields(tenant_id = %tenant_id, campaign_id = %campaign_id))]
+    #[instrument(skip(self), fields(storage = ?storage, campaign_id = %campaign_id))]
     pub async fn cancel(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         campaign_id: Uuid,
     ) -> NewsletterResult<CampaignResponse> {
-        let tx = self.db.begin().await?;
-        let response = self.cancel_in(&tx, tenant_id, campaign_id).await?;
+        let tx = begin_storage_write(&self.db).await?;
+        let response = self.cancel_in(&tx, storage, campaign_id).await?;
         tx.commit().await?;
         Ok(response)
     }
@@ -271,16 +254,13 @@ impl CampaignService {
     pub(crate) async fn cancel_in(
         &self,
         tx: &DatabaseTransaction,
-        tenant_id: Uuid,
+        storage: StorageScope,
         campaign_id: Uuid,
     ) -> NewsletterResult<CampaignResponse> {
-        if tenant_id.is_nil() {
-            return Err(NewsletterError::validation("Tenant ID must not be nil"));
-        }
         if campaign_id.is_nil() {
             return Err(NewsletterError::validation("Campaign ID must not be nil"));
         }
-        let campaign = Self::find_campaign_on(tx, tenant_id, campaign_id).await?;
+        let campaign = Self::find_campaign_on(tx, storage, campaign_id).await?;
         let status = parse_status(&campaign.status)?;
 
         if !CampaignLifecycle::can_transition(status, CampaignStatus::Cancelled) {
@@ -295,26 +275,23 @@ impl CampaignService {
         let mut active_model: campaign::ActiveModel = campaign.into();
         active_model.status = Set("cancelled".to_string());
         active_model.updated_at = Set(now.into());
-        self.save_in_status_on(tx, tenant_id, expected_status, active_model, None)
+        self.save_in_status_on(tx, storage, expected_status, active_model, None)
             .await
     }
 
     /// List campaigns with pagination and filtering.
     pub async fn list(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         query: CampaignListQuery,
     ) -> NewsletterResult<CampaignListResponse> {
         use sea_orm::PaginatorTrait;
 
-        if tenant_id.is_nil() {
-            return Err(NewsletterError::validation("Tenant ID must not be nil"));
-        }
-
         let page = query.page.unwrap_or(1).max(1);
         let per_page = query.per_page.unwrap_or(25).clamp(1, 100);
 
-        let mut find = Campaign::find().filter(campaign::Column::TenantId.eq(tenant_id));
+        let offset = super::page_offset(page, per_page)?;
+        let mut find = storage.rows::<Campaign>();
 
         if let Some(status) = query.status {
             find = find.filter(campaign::Column::Status.eq(status_to_string(status)));
@@ -324,20 +301,23 @@ impl CampaignService {
 
         let items: Vec<CampaignSummary> = find
             .order_by_desc(campaign::Column::CreatedAt)
-            .offset(Some((page - 1) * per_page))
+            .order_by_desc(campaign::Column::Id)
+            .offset(Some(offset))
             .limit(Some(per_page))
             .all(&self.db)
             .await?
             .into_iter()
-            .map(|c| CampaignSummary {
-                id: c.id,
-                title: c.title,
-                status: parse_status(&c.status).unwrap_or(CampaignStatus::Draft),
-                scheduled_at: c.scheduled_at.map(Into::into),
-                sent_at: c.sent_at.map(Into::into),
-                created_at: c.created_at.into(),
+            .map(|c| {
+                Ok(CampaignSummary {
+                    id: c.id,
+                    title: c.title,
+                    status: parse_status(&c.status)?,
+                    scheduled_at: c.scheduled_at.map(Into::into),
+                    sent_at: c.sent_at.map(Into::into),
+                    created_at: c.created_at.into(),
+                })
             })
-            .collect();
+            .collect::<NewsletterResult<_>>()?;
 
         Ok(CampaignListResponse {
             items,
@@ -350,29 +330,23 @@ impl CampaignService {
     /// Get a single campaign by ID.
     pub async fn get(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         campaign_id: Uuid,
     ) -> NewsletterResult<CampaignResponse> {
-        if tenant_id.is_nil() {
-            return Err(NewsletterError::validation("Tenant ID must not be nil"));
-        }
         if campaign_id.is_nil() {
             return Err(NewsletterError::validation("Campaign ID must not be nil"));
         }
-        let campaign = self.find_campaign(tenant_id, campaign_id).await?;
+        let campaign = self.find_campaign(storage, campaign_id).await?;
         self.to_response(campaign)
     }
 
     /// Delete a draft or cancelled campaign.
-    #[instrument(skip(self), fields(tenant_id = %tenant_id, campaign_id = %campaign_id))]
-    pub async fn delete(&self, tenant_id: Uuid, campaign_id: Uuid) -> NewsletterResult<()> {
-        if tenant_id.is_nil() {
-            return Err(NewsletterError::validation("Tenant ID must not be nil"));
-        }
+    #[instrument(skip(self), fields(storage = ?storage, campaign_id = %campaign_id))]
+    pub async fn delete(&self, storage: StorageScope, campaign_id: Uuid) -> NewsletterResult<()> {
         if campaign_id.is_nil() {
             return Err(NewsletterError::validation("Campaign ID must not be nil"));
         }
-        let campaign = self.find_campaign(tenant_id, campaign_id).await?;
+        let campaign = self.find_campaign(storage, campaign_id).await?;
         let status = parse_status(&campaign.status)?;
 
         if !matches!(status, CampaignStatus::Draft | CampaignStatus::Cancelled) {
@@ -381,7 +355,7 @@ impl CampaignService {
             ));
         }
 
-        self.delete_in_status(tenant_id, campaign_id, campaign.status)
+        self.delete_in_status(storage, campaign_id, campaign.status)
             .await
     }
 
@@ -391,13 +365,13 @@ impl CampaignService {
     // updated row directly; the transaction also protects SQLite's readback.
     async fn save_in_status(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         expected_status: String,
         active_model: campaign::ActiveModel,
     ) -> NewsletterResult<CampaignResponse> {
         let transaction = self.db.begin().await?;
         let response = self
-            .save_in_status_on(&transaction, tenant_id, expected_status, active_model, None)
+            .save_in_status_on(&transaction, storage, expected_status, active_model, None)
             .await?;
         transaction.commit().await?;
         Ok(response)
@@ -406,14 +380,22 @@ impl CampaignService {
     async fn save_in_status_on(
         &self,
         transaction: &DatabaseTransaction,
-        tenant_id: Uuid,
+        storage: StorageScope,
         expected_status: String,
         active_model: campaign::ActiveModel,
         expected_sources: Option<&serde_json::Value>,
     ) -> NewsletterResult<CampaignResponse> {
+        let id = match active_model.id {
+            sea_orm::ActiveValue::Set(id) | sea_orm::ActiveValue::Unchanged(id) => id,
+            sea_orm::ActiveValue::NotSet => {
+                return Err(NewsletterError::validation(
+                    "Campaign update requires an ID",
+                ));
+            }
+        };
         let mut update = Campaign::update(active_model)
             .validate()?
-            .filter(campaign::Column::TenantId.eq(tenant_id))
+            .filter(storage.predicate::<Campaign>())
             .filter(campaign::Column::Status.eq(expected_status));
         if let Some(sources) = expected_sources {
             update = update.filter(source_snapshot_matches(
@@ -421,24 +403,30 @@ impl CampaignService {
                 sources,
             )?);
         }
-        let updated = update
-            .exec(transaction)
-            .await
-            .map_err(|error| match error {
-                DbErr::RecordNotUpdated => campaign_state_changed(),
-                other => NewsletterError::from(other),
-            })?;
+        let write_error = |error| match error {
+            DbErr::RecordNotUpdated => campaign_state_changed(),
+            other => NewsletterError::from(other),
+        };
+        let updated = if transaction.support_returning() {
+            update.exec(transaction).await.map_err(write_error)?
+        } else {
+            update
+                .exec_without_returning(transaction)
+                .await
+                .map_err(write_error)?;
+            Self::find_campaign_on(transaction, storage, id).await?
+        };
         self.to_response(updated)
     }
 
     async fn delete_in_status(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         campaign_id: Uuid,
         expected_status: String,
     ) -> NewsletterResult<()> {
         let result = Campaign::delete_by_id(campaign_id)
-            .filter(campaign::Column::TenantId.eq(tenant_id))
+            .filter(storage.predicate::<Campaign>())
             .filter(campaign::Column::Status.eq(expected_status))
             .exec(&self.db)
             .await?;
@@ -450,24 +438,22 @@ impl CampaignService {
 
     async fn find_campaign(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         campaign_id: Uuid,
     ) -> NewsletterResult<campaign::Model> {
-        Self::find_campaign_on(&self.db, tenant_id, campaign_id).await
+        Self::find_campaign_on(&self.db, storage, campaign_id).await
     }
 
     async fn find_campaign_on(
         db: &impl ConnectionTrait,
-        tenant_id: Uuid,
+        storage: StorageScope,
         campaign_id: Uuid,
     ) -> NewsletterResult<campaign::Model> {
-        if tenant_id.is_nil() || campaign_id.is_nil() {
-            return Err(NewsletterError::validation(
-                "Tenant ID and Campaign ID must not be nil",
-            ));
+        if campaign_id.is_nil() {
+            return Err(NewsletterError::validation("Campaign ID must not be nil"));
         }
         Campaign::find_by_id(campaign_id)
-            .filter(campaign::Column::TenantId.eq(tenant_id))
+            .filter(storage.predicate::<Campaign>())
             .one(db)
             .await?
             .ok_or_else(|| NewsletterError::not_found(format!("campaign {campaign_id}")))
@@ -560,10 +546,20 @@ fn validate_campaign_input(title: &str, subject: &str) -> NewsletterResult<()> {
     Ok(())
 }
 
+fn validate_preheader(preheader: Option<&str>) -> NewsletterResult<()> {
+    // PostgreSQL stores the preheader in VARCHAR(255).
+    if preheader.is_some_and(|value| value.chars().nth(255).is_some()) {
+        return Err(NewsletterError::validation(
+            "Preheader exceeds 255 characters",
+        ));
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sea_orm::{Database, DatabaseConnection};
+    use sea_orm::{ActiveModelTrait, Database, DatabaseConnection};
     use sea_orm_migration::{MigrationTrait, SchemaManager};
 
     async fn campaign_lifecycle_fixture(db: DatabaseConnection) {
@@ -572,10 +568,10 @@ mod tests {
             .await
             .unwrap();
         let service = CampaignService::new(db.clone());
-        let tenant = Uuid::new_v4();
+        let storage = StorageScope::try_from(Uuid::new_v4()).unwrap();
         let draft = service
             .create(
-                tenant,
+                storage,
                 CreateCampaignInput {
                     title: "Original".into(),
                     subject: "Subject".into(),
@@ -596,15 +592,15 @@ mod tests {
             None
         };
         let stale_draft = match &scheduling_tx {
-            Some(tx) => CampaignService::find_campaign_on(tx, tenant, draft.id)
+            Some(tx) => CampaignService::find_campaign_on(tx, storage, draft.id)
                 .await
                 .unwrap(),
-            None => service.find_campaign(tenant, draft.id).await.unwrap(),
+            None => service.find_campaign(storage, draft.id).await.unwrap(),
         };
         let scheduled_at = Utc::now() + chrono::Duration::hours(1);
         service
             .update(
-                tenant,
+                storage,
                 draft.id,
                 UpdateCampaignInput {
                     title: None,
@@ -630,7 +626,7 @@ mod tests {
         let stale = service
             .save_in_status_on(
                 &tx,
-                tenant,
+                storage,
                 stale_draft.status.clone(),
                 stale_schedule,
                 Some(&expected_sources),
@@ -641,13 +637,13 @@ mod tests {
             "{stale:?}"
         );
         tx.rollback().await.unwrap();
-        let draft_after_race = service.get(tenant, draft.id).await.unwrap();
+        let draft_after_race = service.get(storage, draft.id).await.unwrap();
         assert_eq!(draft_after_race.status, CampaignStatus::Draft);
         assert_eq!(draft_after_race.scheduled_at, None);
         assert_eq!(draft_after_race.content_sources, ["blog"]);
 
         let scheduled = service
-            .schedule(tenant, draft.id, ScheduleCampaignInput { scheduled_at })
+            .schedule(storage, draft.id, ScheduleCampaignInput { scheduled_at })
             .await
             .unwrap();
         assert_eq!(scheduled.status, CampaignStatus::Scheduled);
@@ -656,59 +652,67 @@ mod tests {
         stale_edit.title = Set("Stale edit".into());
         assert!(matches!(
             service
-                .save_in_status(tenant, stale_draft.status.clone(), stale_edit)
+                .save_in_status(storage, stale_draft.status.clone(), stale_edit)
                 .await,
             Err(NewsletterError::Conflict(_))
         ));
         assert!(matches!(
             service
-                .delete_in_status(tenant, draft.id, stale_draft.status.clone())
+                .delete_in_status(storage, draft.id, stale_draft.status.clone())
                 .await,
             Err(NewsletterError::Conflict(_))
         ));
 
-        let current = service.find_campaign(tenant, draft.id).await.unwrap();
+        let current = service.find_campaign(storage, draft.id).await.unwrap();
         let mut wrong_tenant: campaign::ActiveModel = current.clone().into();
         wrong_tenant.title = Set("Foreign write".into());
         assert!(matches!(
             service
-                .save_in_status(Uuid::new_v4(), current.status.clone(), wrong_tenant)
+                .save_in_status(
+                    StorageScope::try_from(Uuid::new_v4()).unwrap(),
+                    current.status.clone(),
+                    wrong_tenant
+                )
                 .await,
             Err(NewsletterError::Conflict(_))
         ));
         assert!(matches!(
             service
-                .delete_in_status(Uuid::new_v4(), draft.id, current.status)
+                .delete_in_status(
+                    StorageScope::try_from(Uuid::new_v4()).unwrap(),
+                    draft.id,
+                    current.status
+                )
                 .await,
             Err(NewsletterError::Conflict(_))
         ));
         assert_eq!(
-            service.get(tenant, draft.id).await.unwrap().title,
+            service.get(storage, draft.id).await.unwrap().title,
             "Original"
         );
 
-        service.cancel(tenant, draft.id).await.unwrap();
+        service.cancel(storage, draft.id).await.unwrap();
         let mut stale_schedule: campaign::ActiveModel = stale_draft.clone().into();
         stale_schedule.status = Set("scheduled".into());
         assert!(matches!(
             service
-                .save_in_status(tenant, stale_draft.status, stale_schedule)
+                .save_in_status(storage, stale_draft.status, stale_schedule)
                 .await,
             Err(NewsletterError::Conflict(_))
         ));
         assert_eq!(
-            service.get(tenant, draft.id).await.unwrap().status,
+            service.get(storage, draft.id).await.unwrap().status,
             CampaignStatus::Cancelled
         );
-        service.delete(tenant, draft.id).await.unwrap();
+        service.delete(storage, draft.id).await.unwrap();
         assert!(matches!(
-            service.get(tenant, draft.id).await,
+            service.get(storage, draft.id).await,
             Err(NewsletterError::NotFound(_))
         ));
 
         let sent = service
             .create(
-                tenant,
+                storage,
                 CreateCampaignInput {
                     title: "Sent history".into(),
                     subject: "Subject".into(),
@@ -719,16 +723,16 @@ mod tests {
             )
             .await
             .unwrap();
-        let row = service.find_campaign(tenant, sent.id).await.unwrap();
+        let row = service.find_campaign(storage, sent.id).await.unwrap();
         let mut model: campaign::ActiveModel = row.into();
         model.status = Set("sent".into());
         model.update(&db).await.unwrap();
         assert!(matches!(
-            service.delete(tenant, sent.id).await,
+            service.delete(storage, sent.id).await,
             Err(NewsletterError::Validation(_))
         ));
         assert_eq!(
-            service.get(tenant, sent.id).await.unwrap().status,
+            service.get(storage, sent.id).await.unwrap().status,
             CampaignStatus::Sent
         );
     }

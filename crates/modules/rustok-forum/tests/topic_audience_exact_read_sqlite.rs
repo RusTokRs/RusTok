@@ -1391,7 +1391,7 @@ async fn topic_audience_lists_reject_revocation_during_external_fact_resolution(
                 .expect_err("revoked storefront list must fail closed"),
             _ => service
                 .list_authenticated_owner_visible_with_unread_audience_context(
-                    tenant_id,
+                    rustok_api::StorageScope::try_from(tenant_id).unwrap(),
                     reader.clone(),
                     context,
                     TopicUnreadCursorQuery {
@@ -1498,7 +1498,7 @@ async fn storefront_unread_scan_rechecks_topics_selected_in_earlier_batches() {
     assert_eq!(ordered.len(), 3);
     ForumStorefrontReadStateService::new(db.clone(), event_bus.clone())
         .mark_topic_read_current_visible(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             ordered[1].id,
             reader.clone(),
             "en",
@@ -1535,7 +1535,7 @@ async fn storefront_unread_scan_rechecks_topics_selected_in_earlier_batches() {
         .with_settings_providers(default_public_settings());
     let result = service
         .list_topics_with_unread_audience_visible(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             reader,
             read_context(tenant_id, reader_id, None, "storefront-unread-scan-race")
                 .with_deadline(Duration::from_secs(30)),

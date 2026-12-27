@@ -2,6 +2,7 @@ import fs from "node:fs";
 
 const cargo = fs.readFileSync("crates/modules/rustok-moderation/Cargo.toml", "utf8");
 const moderationLib = fs.readFileSync("crates/modules/rustok-moderation/src/lib.rs", "utf8");
+const moderationModule = fs.readFileSync("crates/modules/rustok-moderation/src/module.rs", "utf8");
 const scheduler = fs.readFileSync(
   "crates/modules/rustok-moderation/src/application_scheduler.rs",
   "utf8",
@@ -22,7 +23,8 @@ function forbidText(source, needle, message) {
 }
 
 for (const marker of [
-  "rustok-runtime.workspace = true",
+  'rustok-runtime = { workspace = true, optional = true }',
+  '"dep:rustok-runtime"',
 ]) {
   requireText(cargo, marker, `Moderation runtime dependency is missing ${marker}`);
 }
@@ -33,7 +35,7 @@ for (const marker of [
   "ModerationApplicationWorkRegistration",
   "register_runtime_extensions",
 ]) {
-  requireText(moderationLib, marker, `Moderation module work registration is missing ${marker}`);
+  requireText(moderationLib + moderationModule, marker, `Moderation module work registration is missing ${marker}`);
 }
 
 for (const marker of [

@@ -390,7 +390,12 @@ pub async fn subscribe_category(
         .map_err(crate::controllers::map_forum_error)?;
     runtime
         .subscription_service()
-        .set_category_subscription(tenant.id, id, forum_security(&auth), context)
+        .set_category_subscription(
+            super::engagement_storage(&tenant, &auth)?,
+            id,
+            forum_security(&auth),
+            context,
+        )
         .await
         .map_err(crate::controllers::map_forum_error)?;
     category.is_subscribed = true;
@@ -456,7 +461,12 @@ pub async fn unsubscribe_category(
         .map_err(crate::controllers::map_forum_error)?;
     runtime
         .subscription_service()
-        .clear_category_subscription(tenant.id, id, forum_security(&auth), context)
+        .clear_category_subscription(
+            super::engagement_storage(&tenant, &auth)?,
+            id,
+            forum_security(&auth),
+            context,
+        )
         .await
         .map_err(crate::controllers::map_forum_error)?;
     category.is_subscribed = false;

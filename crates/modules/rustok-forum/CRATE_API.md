@@ -464,11 +464,61 @@ names are unchanged.
 - Migration 47 permits an archived solution INSERT only while matching tenant/topic/reply delete snapshots admit that exact previously approved target. Parent and reply must already be live; ordinary archived INSERTs and target UPDATEs remain rejected. Successful restore consumes the snapshots in the same transaction, closing this replay admission.
 - Archived restoration retains zero category/member contributions and emits no new publication event. An explicit later reopen restores those contributions once. Marker identity and time are replayed from the snapshot by the owner; no new API fields or client-specific restore paths are introduced. See [topic solution snapshot replay decision](../../../DECISIONS/2026-11-26-forum-topic-restore-solution-replay.md).
 ### VoteService
-- Added `set_topic_vote(tenant_id, topic_id, security, value)` and `clear_topic_vote(tenant_id, topic_id, security)`
-- Added `set_reply_vote(tenant_id, reply_id, security, value)` and `clear_reply_vote(tenant_id, reply_id, security)`
+
+- `set_topic_vote(storage, topic_id, security, context, value)` and `clear_topic_vote(storage, topic_id, security)`
+- `set_reply_vote(storage, reply_id, security, context, value)` and `clear_reply_vote(storage, reply_id, security)`
+- The first argument is an admitted `StorageScope`. Topic and reply summaries
+  use the same scope. An identical vote leaves timestamps and projections intact.
+
 ### SubscriptionService
-- Added `set_category_subscription(tenant_id, category_id, security)` and `clear_category_subscription(tenant_id, category_id, security)`
-- Added `set_topic_subscription(tenant_id, topic_id, security)` and `clear_topic_subscription(tenant_id, topic_id, security)`
+
+- `set_category_subscription(storage, category_id, security, context)` and `clear_category_subscription(storage, category_id, security, context)`
+- `set_topic_subscription(storage, topic_id, security, context)` and `clear_topic_subscription(storage, topic_id, security)`
+- Preference reads, revision-checked writes, policy and reconciliation use
+  the admitted `StorageScope`. The REST response retains the compatibility key.
+- Both merge reconciliation services accept the same binding as the merge
+  transaction. They validate receipt identity and the semantic event on replay.
+
+### Topic read state
+
+Pass the admitted `StorageScope` first to `ForumTopicReadStateService`,
+`ForumVisibilityScopedReadStateService` and the storefront read-state
+operations. This includes single and bulk marks, unread summaries and
+read-state merge reconciliation. The public REST response and GraphQL
+arguments retain their existing fields. Public bulk marks use `brv1`.
+The legacy owner commands continue to accept `br1`.
+
+### Topic tag assignments
+
+For an admitted content conversion, call
+`TopicService::load_conversion_tag_terms_in_tx` for the source topic or
+`TopicService::initialize_conversion_tag_terms_in_tx` for the new topic.
+Both take a `StorageScope` and use the caller's transaction. The initializer
+expects an empty assignment set. The caller resolves term identities through Taxonomy.
+`ForumTopicMergeTagReconciliationService::reconcile_merge_tags` and Search
+tag loaders also take the storage binding.
+
+### ForumEventService
+
+`list(storage, security, query)` reads the admitted journal in ascending
+sequence order. The response carries the event identity, aggregate, payload
+and timestamp. The caller retains the binding.
+
+`list_projection_owner_revisions(storage, after_owner_revision, limit)`
+reads one ordered PostgreSQL ledger. `list_projection_owner_revision_heads(after, limit)`
+uses an exclusive `Option<StorageScope>` cursor for host discovery. The offline
+scan requires the existing source lock in the same transaction. The server
+adapter converts the Search port's UUIDs at the boundary.
+
+### Accepted solutions
+
+Solution reads and writes bind the topic and reply to the command's storage
+scope. A repeated mark preserves its original marker and timestamp. The
+guarded clear checks the expected reply. The read-only
+`ForumSolutionReconciliationService::report_page` takes a `StorageScope` and
+resolves solution and counter drift in one snapshot. GraphQL fields stay
+compatible.
+
 ### UserStatsService
 - Added `get(tenant_id, security, user_id)` for tenant-scoped forum statistics read-path
 - Internal write-path helpers synchronize `topic_count`, `reply_count`, `solution_count`

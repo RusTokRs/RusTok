@@ -202,6 +202,8 @@ FFA, FBA, `GROUPS-06`, `GROUPS-07`, and `GROUPS-19` remain `in_progress`. Transa
 invitation/application authorization, direct enforcement, and the neutral membership Moderation
 adapter are source-complete, but runtime evidence and remaining provider/owner paths are open.
 
+The Notifications source contribution uses [portable contracts](../rustok-notifications/ports/README.md) and [native registration](../rustok-notifications/embedded/README.md), without a production dependency on Notifications persistence.
+
 ## Documentation
 
 - [Public Contract Reference (CRATE_API.md)](./CRATE_API.md)
@@ -298,3 +300,5 @@ negative use counts or admit an out-of-range use limit. Wrong-target/unavailable
 redaction and receipt-first replay remain unchanged. Delegated unavailable/timeout
 port failures preserve their original kind, code and retryability through the owner adapter;
 they must not become client validation errors. Added regression coverage remains unexecuted.
+
+Moderation subject contribution uses [portable contracts](../rustok-moderation/ports/README.md) and [native registry](../rustok-moderation/embedded/README.md), without a direct Moderation owner dependency.

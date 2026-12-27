@@ -1,3 +1,4 @@
+use rustok_api::StorageScope;
 use rustok_core::SecurityContext;
 use sea_orm::{
     AccessMode, ConnectionTrait, DatabaseBackend, DatabaseConnection, DatabaseTransaction,
@@ -145,21 +146,21 @@ impl ForumSubscriptionReconciliationService {
 
     pub async fn report_page(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         security: &SecurityContext,
         requested_limit: Option<u64>,
         cursors: ForumSubscriptionReconciliationCursors,
     ) -> ForumResult<ForumSubscriptionReconciliationReport> {
         EXECUTOR
             .execute(security, || async {
-                self.report_inner(tenant_id, requested_limit, cursors).await
+                self.report_inner(storage, requested_limit, cursors).await
             })
             .await
     }
 
     async fn report_inner(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         requested_limit: Option<u64>,
         cursors: ForumSubscriptionReconciliationCursors,
     ) -> ForumResult<ForumSubscriptionReconciliationReport> {
@@ -196,7 +197,7 @@ impl ForumSubscriptionReconciliationService {
             .report_in_transaction(
                 &transaction,
                 backend,
-                tenant_id,
+                storage,
                 requested_limit,
                 topic_after,
                 category_after,
@@ -223,7 +224,7 @@ impl ForumSubscriptionReconciliationService {
         &self,
         transaction: &DatabaseTransaction,
         backend: DatabaseBackend,
-        tenant_id: Uuid,
+        storage: StorageScope,
         requested_limit: Option<u64>,
         topic_after: Option<ForumSubscriptionCursor>,
         category_after: Option<ForumSubscriptionCursor>,
@@ -240,7 +241,7 @@ impl ForumSubscriptionReconciliationService {
                     initial_postgres: TOPIC_SUBSCRIPTIONS_POSTGRES,
                     after_postgres: TOPIC_SUBSCRIPTIONS_AFTER_POSTGRES,
                 },
-                tenant_id,
+                storage,
                 topic_after,
                 fetch_limit,
             )?)
@@ -254,7 +255,7 @@ impl ForumSubscriptionReconciliationService {
                     initial_postgres: CATEGORY_SUBSCRIPTIONS_POSTGRES,
                     after_postgres: CATEGORY_SUBSCRIPTIONS_AFTER_POSTGRES,
                 },
-                tenant_id,
+                storage,
                 category_after,
                 fetch_limit,
             )?)
@@ -389,7 +390,7 @@ struct SubscriptionQueryDialects<'a> {
 fn subscription_statement(
     backend: DatabaseBackend,
     dialects: SubscriptionQueryDialects<'_>,
-    tenant_id: Uuid,
+    storage: StorageScope,
     after: Option<ForumSubscriptionCursor>,
     limit: u64,
 ) -> ForumResult<Statement> {
@@ -397,13 +398,13 @@ fn subscription_statement(
         (DatabaseBackend::Sqlite, None) => Ok(Statement::from_sql_and_values(
             DatabaseBackend::Sqlite,
             dialects.initial_sqlite,
-            vec![tenant_id.into(), (limit as i64).into()],
+            vec![storage.for_adapter().into(), (limit as i64).into()],
         )),
         (DatabaseBackend::Sqlite, Some(after)) => Ok(Statement::from_sql_and_values(
             DatabaseBackend::Sqlite,
             dialects.after_sqlite,
             vec![
-                tenant_id.into(),
+                storage.for_adapter().into(),
                 after.target_id.into(),
                 after.user_id.into(),
                 (limit as i64).into(),
@@ -412,13 +413,13 @@ fn subscription_statement(
         (DatabaseBackend::Postgres, None) => Ok(Statement::from_sql_and_values(
             DatabaseBackend::Postgres,
             dialects.initial_postgres,
-            vec![tenant_id.into(), (limit as i64).into()],
+            vec![storage.for_adapter().into(), (limit as i64).into()],
         )),
         (DatabaseBackend::Postgres, Some(after)) => Ok(Statement::from_sql_and_values(
             DatabaseBackend::Postgres,
             dialects.after_postgres,
             vec![
-                tenant_id.into(),
+                storage.for_adapter().into(),
                 after.target_id.into(),
                 after.user_id.into(),
                 (limit as i64).into(),

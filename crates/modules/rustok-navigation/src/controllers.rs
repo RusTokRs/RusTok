@@ -325,7 +325,7 @@ fn require_permission(auth: &AuthContext, permission: Permission) -> HttpResult<
     }
 }
 fn map_error(error: NavigationError) -> HttpError {
-    let message = error.to_string();
+    let message = error.public_message();
     match error {
         NavigationError::Rich(rich)
             if rich.error_code.as_deref() == Some(MENU_LOCALE_NOT_FOUND_ERROR_CODE) =>
@@ -435,6 +435,91 @@ mod public_channel_tests {
                 ))
             }
         }
+    }
+
+    #[tokio::test]
+    async fn http_menu_creation_checks_current_module_grant_for_each_project() {
+        let db = rustok_test_utils::db::setup_test_db().await;
+        let schema = SchemaManager::new(&db);
+        for migration in crate::NavigationModule.migrations() {
+            migration.up(&schema).await.unwrap();
+        }
+        let first = Uuid::new_v4();
+        let second = Uuid::new_v4();
+        let create = |tenant_id, enabled| {
+            let db = db.clone();
+            async move {
+                let reader =
+                    SharedModuleEffectivePolicyReader(Arc::new(ModulePolicy(tenant_id, enabled)));
+                let host = HostRuntimeContext::new(db).with_shared_value(reader);
+                let user_id = Uuid::new_v4();
+                create_menu(
+                    State(NavigationHttpRuntime::from_host(&host)),
+                    RequestStorage {
+                        scope: StorageScope::try_from(tenant_id).unwrap(),
+                        slug: tenant_id.to_string(),
+                        default_locale: "en".into(),
+                    },
+                    AuthContext {
+                        tenant_id,
+                        user_id,
+                        session_id: Uuid::new_v4(),
+                        permissions: vec![Permission::NAVIGATION_CREATE],
+                        client_id: None,
+                        scopes: Vec::new(),
+                        grant_type: "direct".into(),
+                    },
+                    RequestContext {
+                        tenant_id,
+                        user_id: Some(user_id),
+                        locale: "en".into(),
+                        channel_id: None,
+                        channel_slug: None,
+                        channel_resolution_source: None,
+                        correlation_id: "menu-grant-fixture".into(),
+                    },
+                    Query(CreateMenuParams { locale: None }),
+                    Json(CreateMenuInput {
+                        translations: vec![crate::MenuTranslationInput {
+                            locale: "en".into(),
+                            name: "Main".into(),
+                        }],
+                        location: MenuLocation::Header,
+                        items: Vec::new(),
+                    }),
+                )
+                .await
+            }
+        };
+
+        let (_, Json(first_menu)) = create(first, true).await.unwrap();
+        let denied = create(first, false).await.unwrap_err().into_response();
+        assert_eq!(denied.status(), StatusCode::FORBIDDEN);
+        let (_, Json(second_menu)) = create(second, true).await.unwrap();
+
+        let service = MenuService::new(db);
+        let second_scope = StorageScope::try_from(second).unwrap();
+        assert!(matches!(
+            service
+                .get(
+                    second_scope,
+                    SecurityContext::public_read(),
+                    first_menu.id,
+                    "en"
+                )
+                .await,
+            Err(NavigationError::MenuNotFound(_))
+        ));
+        let visible = service
+            .get(
+                second_scope,
+                SecurityContext::public_read(),
+                second_menu.id,
+                "en",
+            )
+            .await
+            .unwrap();
+        assert_eq!(visible.name, "Main");
     }
 
     #[tokio::test]

@@ -17,6 +17,25 @@ Provide one owner for storefront navigation independent of page and commerce con
 
 The module owns `menus`, localized menu copies, nested items and active location bindings. A binding is identified by `(tenant_id, channel_id, location)`.
 
+## Storage binding
+
+The host selects the active project. HTTP and native storefront extract
+`RequestStorage`. GraphQL uses the same admission checks, and Translation
+validates its port context before binding storage. Services receive
+`StorageScope` and operate on menus, localized copies, items, channel slots
+and translation evidence. Starter uses an owner lookup for duplicate
+locations and reads Channel through its owner service.
+
+The existing schema keeps its partition columns, foreign keys, unique slot
+key and translation journal positions. Creation batches the menu tree and
+exact locale values in one transaction. Binding replacement checks the
+original menu, modification time and partition in the update. Translation
+apply retains the same receipt namespace and key.
+
+REST and GraphQL keep the binding identifiers in their published response
+shapes. The Rust service response contains slot and menu data. Navigation's
+persistence models are private.
+
 ## Integration
 
 GraphQL, HTTP and native storefront use tenant and channel contexts resolved
@@ -26,7 +45,8 @@ expose the menu, and a missing provider fails closed. Both the tenant-policy
 read and Channel identity read have a two-second deadline; an unavailable
 policy cannot be converted into an empty successful menu. Requests without a
 resolved channel retain tenant-scoped reads by menu ID. Navigation admits
-only its own public read scope; writes still require their existing grants.
+only its own public read scope. REST and GraphQL menu writes require current
+module admission and the caller's existing permissions.
 Administrative menu binding in HTTP and GraphQL requires Navigation update
 permission and an active Channel in the current tenant, checked through
 `ChannelActiveIdentityReadPort`. A public Navigation denial on that channel
