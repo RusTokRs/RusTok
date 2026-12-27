@@ -2164,9 +2164,8 @@ with `approve_install` / `revoke_install`, and a separately pinned
 `prepare-install` configuration referencing the existing strict public-key
 OCI/Cosign trust configuration and exact request. No worker RPC builds
 this selection or writes grants. This is a read-only installation
-preflight/descriptor for the existing installer adapter, not the actual
-native executable materializer, migration/seed, role rollout, health
-observation or serving activation. Native executable digests must not be
+preflight/descriptor for the existing installer adapter, not a migration/seed,
+role rollout, health observation or serving activation. Native executable digests must not be
 misrepresented as container-image digests in the existing distribution
 installer. No additional installer state machine or historical contract
 is introduced.
@@ -2260,6 +2259,44 @@ as the writer for native settings.
   separately under the [existing verification gates](#verification-and-evidence).
 
 ## Current implementation and review findings
+
+
+### Target-bound native executable cache staging
+
+The trusted `stage-install` operator action reuses the exact pinned installation
+request, strict OCI/Cosign verifier and sealed selection. It requires an existing
+committed instance marker matching the target UUID. For each signed inventory
+file it checks the independent grant and serving base, reuses only a rehashed
+exact cache entry or streams the pinned OCI blob into a private non-executable
+pending file. Length, size limit and SHA-256 must match; no new cache entry is
+published until all downloads verify. The owner rechecks authority before each
+publication and before returning. Atomic no-replace publication converges on
+an exact existing cache entry, rejects unexpected bytes/links, and never
+replaces them. On interruption, unfinished private bytes are not cache hits.
+The existing node-local role materializer remains the only role staging path.
+No worker RPC, serving state, new lifecycle, migration/seed or process launch
+is introduced. An immutable cache entry is never an installation grant.
+
+Focused verification on 2026-12-27: runtime staging **2/2 PASS**
+(`6d9d402879e4c227663d7cd721cac748734ce93d71c74d530d4fa9b78de8959d`),
+including short, oversized and substituted input, exact atomic replay, managed
+links and marker mismatch, invalid cache refusal and the existing role
+materializer consuming the digest cache entry. Actual owner/mTLS SQLite and
+real disposable PostgreSQL 16.16 **2/2 PASS**
+(`6688745082b7122a4f8174e380b273c55c2feedd228eb63f9951d95f4a5afc01`,
+`0cbb3d94186dfa926584c19f0b3dc041f6887996751a8249d9563bc36ecd95fe`):
+local Ed25519 signed fixture server and Iggy companion bytes, exact cache
+replay, wrong target, second-layer substitution with neither new file
+published, grant revocation during transfer and refusal to regrant. Existing
+mTLS claim/publication/admission contract **1/1 PASS**. Concrete host executable
+and real pinned public-key Cosign 3.0.2 process test **1/1 PASS**
+(`b94a286235552890d0726b6d992610fea83d5ef484adf0a1f1195aaed159603b`),
+including `stage-install` refused without a grant. Positive materialization
+uses the signed local fixture reader, not a production OCI registry or KMS;
+no serving activation has been proved. Native checks ran from main
+`461dccd2` plus the current PR; fresh-main Backup changes do not overlap the
+native owners. No general suite was run.
+
 
 ### Flex donor profile (opt-in, conformity gate)
 

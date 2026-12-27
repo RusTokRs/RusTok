@@ -14,6 +14,10 @@ on:
         description: Run only the reviewed Core embedded Admin authentication case
         type: boolean
         default: false
+      core_backup_catalog:
+        description: Run only the real Core Backup catalog in embedded Leptos and external Next Admin
+        type: boolean
+        default: false
       core_next_admin_auth:
         description: Run only the reviewed Core external Next Admin session-recovery case
         type: boolean
@@ -23,8 +27,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ inputs.core_next_admin_auth && 'core-next-admin-auth' || inputs.core_admin_auth && 'core-admin-auth' || inputs.tenant_only && 'tenant-isolation' || 'rust-host-browser-smoke' }}-${{ github.event_name }}-${{ github.head_ref || github.ref_name }}
-  cancel-in-progress: true
+  group: ${{ inputs.core_backup_catalog && format('core-backup-catalog-{0}', github.sha) || inputs.core_next_admin_auth && 'core-next-admin-auth' || inputs.core_admin_auth && 'core-admin-auth' || inputs.tenant_only && 'tenant-isolation' || 'rust-host-browser-smoke' }}-${{ github.event_name }}-${{ github.head_ref || github.ref_name }}
+  cancel-in-progress: ${{ !inputs.core_backup_catalog }}
 
 env:
   CARGO_INCREMENTAL: 0
@@ -37,7 +41,7 @@ env:
 
 jobs:
   embedded-hosts:
-    name: ${{ inputs.core_next_admin_auth && 'Core external Next Admin session recovery' || inputs.core_admin_auth && 'Core embedded Admin authentication' || 'Embedded admin and storefront' }}
+    name: ${{ inputs.core_backup_catalog && 'Core Backup browser catalog parity' || inputs.core_next_admin_auth && 'Core external Next Admin session recovery' || inputs.core_admin_auth && 'Core embedded Admin authentication' || 'Embedded admin and storefront' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     services:
@@ -58,6 +62,19 @@ jobs:
           POSTGRES_DB: postgres
         ports:
           - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+      backup-control:
+        image: ${{ inputs.core_backup_catalog && 'postgres:16-bookworm@sha256:05bb94c3949035f4da16815d91b389443f3dbc5db95d65e2cb9b1abbf8565974' || '' }}
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: backup-browser-fixture-only
+          POSTGRES_DB: postgres
+        ports:
+          - 5434:5432
         options: >-
           --health-cmd "pg_isready -U postgres -d postgres"
           --health-interval 5s
@@ -84,14 +101,15 @@ jobs:
           rustc --version --verbose
 
       - name: Prepare the reviewed Core Admin browser snapshot
-        if: ${{ inputs.core_admin_auth || inputs.core_next_admin_auth }}
+        if: ${{ inputs.core_admin_auth || inputs.core_next_admin_auth || inputs.core_backup_catalog }}
         env:
           TENANT_ONLY: ${{ inputs.tenant_only }}
           CORE_ADMIN_AUTH: ${{ inputs.core_admin_auth }}
           CORE_NEXT_ADMIN_AUTH: ${{ inputs.core_next_admin_auth }}
+          CORE_BACKUP_CATALOG: ${{ inputs.core_backup_catalog }}
         run: |
           set -euo pipefail
-          if [[ "$TENANT_ONLY" == true || ( "$CORE_ADMIN_AUTH" == true && "$CORE_NEXT_ADMIN_AUTH" == true ) ]]; then
+          if [[ "$TENANT_ONLY" == true || ( "$CORE_ADMIN_AUTH" == true && "$CORE_NEXT_ADMIN_AUTH" == true ) || ( "$CORE_BACKUP_CATALOG" == true && ( "$CORE_ADMIN_AUTH" == true || "$CORE_NEXT_ADMIN_AUTH" == true ) ) ]]; then
             echo "Select exactly one reviewed Core Admin or two-replica Tenant fixture" >&2
             exit 1
           fi
@@ -145,13 +163,14 @@ jobs:
         env:
           CORE_ADMIN_AUTH: ${{ inputs.core_admin_auth }}
           CORE_NEXT_ADMIN_AUTH: ${{ inputs.core_next_admin_auth }}
+          CORE_BACKUP_CATALOG: ${{ inputs.core_backup_catalog }}
         run: |
           set -euo pipefail
           repo_root="$GITHUB_WORKSPACE"
           source "$repo_root/scripts/build/release-composition-input.sh"
           resolve_release_composition_input
           server_features=$(release_composition_features server "$repo_root/apps/server/Cargo.toml")
-          if [[ "$CORE_ADMIN_AUTH" == true ]]; then
+          if [[ "$CORE_ADMIN_AUTH" == true || "$CORE_BACKUP_CATALOG" == true ]]; then
             admin_features=$(release_composition_features admin)
             ACTUAL_SERVER_FEATURES="$server_features" ACTUAL_ADMIN_FEATURES="$admin_features" python3 - <<'PY'
           import json, os
@@ -218,6 +237,13 @@ jobs:
           cargo build --locked -p rustok-server --bin rustok-server \
             --no-default-features --features "$RUSTOK_BROWSER_SERVER_FEATURES"
 
+      - name: Prepare independent Backup control and real fixture archives before host start
+        if: ${{ inputs.core_backup_catalog }}
+        env:
+          CARGO_TARGET_DIR: ${{ github.workspace }}/target/browser-server
+          RUSTOK_BACKUP_BROWSER_DISPOSABLE: "1"
+        run: bash scripts/verify/prepare-backup-browser-fixture.sh
+
       - name: Provision disposable browser login
         run: |
           set -euo pipefail
@@ -227,8 +253,10 @@ jobs:
           echo "SUPERADMIN_EMAIL=browser-smoke@example.invalid" >> "$GITHUB_ENV"
           echo "SUPERADMIN_PASSWORD=$password" >> "$GITHUB_ENV"
 
-      - name: Provision disposable Tenant operator credential
-        if: ${{ inputs.tenant_only }}
+      - name: Provision disposable host operator credential
+        if: ${{ inputs.tenant_only || inputs.core_backup_catalog }}
+        env:
+          BACKUP_BROWSER: ${{ inputs.core_backup_catalog }}
         run: |
           set -euo pipefail
           umask 077
@@ -237,12 +265,15 @@ jobs:
           printf '%s' "$operator_token" > "$RUNNER_TEMP/rustok-jwt/tenant-operator-token"
           tenant_operator_digest=$(printf '%s' "$operator_token" | sha256sum | cut -d ' ' -f 1)
           tenant_operator_actor=$(cat /proc/sys/kernel/random/uuid)
-          printf '[{"actor_id":"%s","authority":"manage","token_sha256":"%s"}]' \
-            "$tenant_operator_actor" "$tenant_operator_digest" > "$RUNNER_TEMP/rustok-jwt/tenant-operator-policy.json"
+          operator_authority=manage
+          if [[ "$BACKUP_BROWSER" == true ]]; then operator_authority=read; fi
+          printf '[{"actor_id":"%s","authority":"%s","token_sha256":"%s"}]' \
+            "$tenant_operator_actor" "$operator_authority" "$tenant_operator_digest" > "$RUNNER_TEMP/rustok-jwt/tenant-operator-policy.json"
 
       - name: Start monolith browser host
         env:
           TENANT_REPLICA_SMOKE: ${{ inputs.tenant_only && '1' || '0' }}
+          BACKUP_BROWSER: ${{ inputs.core_backup_catalog && '1' || '0' }}
           TENANT_REPLICA_REDIS_CONTAINER: ${{ job.services.redis.id }}
           CARGO_TARGET_DIR: ${{ github.workspace }}/target/browser-server
           DATABASE_URL: postgres://${{ env.RUSTOK_BROWSER_DATABASE_ROLE }}:${{ env.RUSTOK_BROWSER_DATABASE_PASSWORD }}@127.0.0.1:5432/${{ env.RUSTOK_BROWSER_DATABASE }}
@@ -255,8 +286,10 @@ jobs:
           RUST_LOG: rustok_server=info,tower_http=warn
         run: |
           set -euo pipefail
-          if [[ "$TENANT_REPLICA_SMOKE" == 1 ]]; then
+          if [[ "$TENANT_REPLICA_SMOKE" == 1 || "$BACKUP_BROWSER" == 1 ]]; then
             export RUSTOK_HOST_AUTHORITY_CREDENTIALS="$(<"$RUNNER_TEMP/rustok-jwt/tenant-operator-policy.json")"
+          fi
+          if [[ "$TENANT_REPLICA_SMOKE" == 1 ]]; then
             export RUSTOK_REDIS_URL=redis://127.0.0.1:6379/0
           fi
           wait_for_host() {
@@ -297,7 +330,7 @@ jobs:
           fi
 
       - name: Run Chromium smoke
-        if: ${{ !inputs.tenant_only && !inputs.core_admin_auth && !inputs.core_next_admin_auth }}
+        if: ${{ !inputs.tenant_only && !inputs.core_admin_auth && !inputs.core_next_admin_auth && !inputs.core_backup_catalog }}
         env:
           RUSTOK_BROWSER_BASE_URL: http://127.0.0.1:5150
           RUSTOK_BROWSER_TENANT_SLUG: default
@@ -329,6 +362,22 @@ jobs:
           cargo run --quiet --locked -p xtask -- module test auth --profile browser --client next-admin --case core_admin_session_recovery | tee "$RUNNER_TEMP/core-next-admin-auth.log"
           grep -Fxq 'Browser profile: 1 passed; 0 failed; 0 skipped' "$RUNNER_TEMP/core-next-admin-auth.log"
 
+      - name: Run exactly two Core Backup browser cases
+        if: ${{ inputs.core_backup_catalog }}
+        env:
+          RUSTOK_BACKUP_BROWSER_DISPOSABLE: "1"
+          RUSTOK_BROWSER_TENANT_SLUG: default
+        working-directory: apps/next-admin
+        run: |
+          set -euo pipefail
+          export RUSTOK_BACKUP_BROWSER_HOST_TOKEN="$(<"$RUNNER_TEMP/rustok-jwt/tenant-operator-token")"
+          export RUSTOK_BACKUP_BROWSER_EXPECTED="$RUNNER_TEMP/backup-browser-fixture/catalog-before.json"
+          npx --no-install playwright test --config playwright.backup-admin.config.ts | tee "$RUNNER_TEMP/backup-browser.log"
+          grep -Eq '2 passed' "$RUNNER_TEMP/backup-browser.log"
+          "$GITHUB_WORKSPACE/target/browser-server/debug/rustok-backup-control" archives > "$RUNNER_TEMP/backup-browser-fixture/catalog-after.json"
+          cmp "$RUSTOK_BACKUP_BROWSER_EXPECTED" "$RUNNER_TEMP/backup-browser-fixture/catalog-after.json"
+          printf '%s\n' '{"scope":"disposable-core-backup-browser","clients":2,"verified_archives":26,"read_only_catalog_unchanged":true}' > "$RUNNER_TEMP/backup-browser-result.json"
+
       - name: Run Tenant isolation on two disposable replicas
         if: ${{ inputs.tenant_only }}
         env:
@@ -358,10 +407,10 @@ jobs:
 
       - name: Remove disposable JWT and operator credentials
         if: always()
-        run: rm -rf "$RUNNER_TEMP/rustok-jwt"
+        run: rm -rf "$RUNNER_TEMP/rustok-jwt" "$RUNNER_TEMP/backup-browser-fixture"
 
       - name: Upload Rust-host browser evidence
-        if: ${{ always() && !inputs.core_next_admin_auth }}
+        if: ${{ always() && !inputs.core_next_admin_auth && !inputs.core_backup_catalog }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: rust-host-browser-${{ github.run_id }}
@@ -371,6 +420,15 @@ jobs:
             apps/next-admin/playwright-report-rust-hosts
             apps/next-admin/test-results-rust-hosts
           if-no-files-found: warn
+          retention-days: 14
+
+      - name: Upload redacted Backup browser outcome
+        if: ${{ success() && inputs.core_backup_catalog }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: backup-browser-outcome-${{ github.run_id }}
+          path: ${{ runner.temp }}/backup-browser-result.json
+          if-no-files-found: error
           retention-days: 14
 
       - name: Upload bounded Next Admin browser outcome

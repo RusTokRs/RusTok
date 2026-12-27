@@ -45,9 +45,10 @@ pub use worker_stop::{may_admit_next_worker_operation, wait_for_worker_retry_or_
 mod contract_tests;
 
 pub use deployment::{
-    MAX_DEPLOYMENT_ARTIFACT_BYTES, NATIVE_STARTUP_PROBE_COMMAND, NativeRoleProbeSnapshot,
-    NativeStartupProbeResponse, RoleMaterializationError, RoleMaterializationReceipt,
-    RoleMaterializationRequest, materialize_role, snapshot_native_role_for_probe,
+    MAX_DEPLOYMENT_ARTIFACT_BYTES, NATIVE_STARTUP_PROBE_COMMAND, NativeArtifactStage,
+    NativeRoleProbeSnapshot, NativeStartupProbeResponse, RoleMaterializationError,
+    RoleMaterializationReceipt, RoleMaterializationRequest, VerifiedNativeArtifactStage,
+    materialize_role, snapshot_native_role_for_probe, verified_native_cache_entry,
     verify_native_artifact_digest, verify_open_native_artifact,
 };
 

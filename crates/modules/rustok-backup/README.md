@@ -14,8 +14,9 @@ existing database and initialized control schemas in a bounded read-only probe.
 Absent configuration, unreachable database, wrong pin or absent schema reports
 degraded without refusing platform startup. Healthy means only the diagnostic
 probe succeeded, not that a scheduler is running or an archive is recoverable.
-The serving module provides a read-only host-authorized operator overview.
-It does not expose a mutation or archive-byte download endpoint.
+The serving module provides a host-authorized read-only operator overview
+and Manage-only schedule configuration. It does not expose archive-byte
+download, capture execution, abandonment or restore endpoints.
 
 ## Entry points
 
@@ -36,8 +37,35 @@ unavailable control store; active worker and physical archive availability
 are not inferred. No capture or restore authority is returned. Connected CLI has passed targeted CI. The [Leptos Backup workspace](admin/README.md)
 and [Next Backup workspace](../../../apps/next-admin/packages/backup/README.md)
 use the existing shared grids and cursor pagination. They only read the catalog
-and schedule via the independently authorized owner. UI runtime verification,
-scriptless standalone parity and privileged operator mutations remain pending.
+and schedule via the independently authorized owner. UI runtime verification and scriptless standalone parity remain pending.
+Schedule configuration is a separate Manage-only operation; connected
+CLI and UI mutation consumers remain pending.
+
+## Connected schedule management
+
+The portable `BackupSchedulePort` and canonical GraphQL documents
+[`BackupScheduleSettings`](contracts/graphql/schedule-settings.graphql) and
+[`BackupChangeSchedule`](contracts/graphql/change-schedule.graphql) require
+independent host Manage authority before reading deployment configuration.
+The read returns one snapshot of the current configuration and up to 100
+enrolled opaque vault UUIDs, without paths or physical pins; an oversized
+inventory is unavailable rather than partially displayed. Enrollment does
+not establish availability. The command accepts an exact request UUID,
+expected revision (zero for initialization), UTC first due epoch and interval
+hours (1–168), enabled flag and enrolled vault UUID. Integers crossing the
+JS boundary remain canonical decimal strings. Actor attribution is resolved
+by the canonical request scope; never accept it in the input. The owner
+uses the same immutable schedule transaction as the standalone CLI. Unknown
+vaults and retroactive enabled schedules refuse before insertion. Same-input
+same-actor retry returns the historical receipt, competing revision or
+changed request/actor conflicts; re-observe settings to discover the current
+configuration. A lost/failed response is not proof that no write occurred;
+retry only the exact request identity. The server never calls the capture
+executor; open claims are not abandoned or rewound. Both receipt and settings
+explicitly deny capture/restore authority. The real owner GraphQL/native
+port and compiled Core mount have targeted CI checks pending. Connected
+client forms, schedule deployment controls and create-now workflow remain
+outside this increment.
 
 ## Interactions
 
@@ -261,6 +289,15 @@ blocked polls never invoke capture. The worker does not cancel active
 capture on cooperative shutdown or replay a failed/ambiguous claim.
 See [independent managed schedule executor](../../utils/rustok-backup-archive/README.md#independent-managed-schedule-executor).
 [Run 52081093376](https://github.com/RusTokRs/RusTok/actions/runs/52081093376) on `73f3e978` passed all 26 exact targeted invocations and scoped formatting. The real standalone worker waited on the database clock, acquired the due claim, received SIGTERM while the claim was outstanding and completed archive publication and writer resumption before exiting successfully. Idle and blocked ticks accepted deliberately invalid source configuration without invoking capture. [Redacted roundtrip evidence](https://github.com/RusTokRs/RusTok/actions/runs/52081093376/artifacts/17965096807).
+
+The same exact scheduled capture CI fixture now also requires a cold restore
+of its byte-identical published archive into a newer synthetic composition,
+with the original vault copy absent and both disposable source and control
+databases refusing connections. The new target must preserve historical
+journal rows and object hashes, apply only the two reviewed new migrations,
+and exclude later source data and objects. The original source and control
+publication must survive unchanged. The new redacted evidence is pending CI;
+this does not authorize serving, cutover or production recovery.
 
 ## Known limitations / pending implementation
 

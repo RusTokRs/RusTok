@@ -11,7 +11,11 @@ checkpoints, not cutover or serving permission.
   and schedule observation, typed redacted errors; the embedded provider
   checks canonical request-scoped host authority before reading configuration.
   The GraphQL root and connected `rustok-backup-cli` use the same port; no tenant ID, actor ID, raw database
-  error, archive bytes, path, credential or mutation capability is exposed.
+  error, archive bytes, path or credential is exposed by the overview.
+- `rustok-backup-ports::BackupSchedulePort`: independent Manage-only settings
+  snapshot and exact revision command. Returns only enrolled vault UUIDs,
+  current configuration or immutable request receipt; no actor input,
+  physical pin or execution authority. Uses the same owner schedule CAS.
 - `ControlDatabaseConfig`: independently configured private control database
   URI and pinned physical identity.
 - `RecoveryLedger::initialize`: explicit initialization of a new empty

@@ -424,7 +424,7 @@ fn publication_status(error: NativeServerPublicationError) -> Status {
         | E::Source(_) => {
             Status::failed_precondition("native evidence or current candidate rejected")
         }
-        E::Store(_) | E::VerificationUnavailable => {
+        E::Store(_) | E::VerificationUnavailable | E::Materialization => {
             Status::unavailable("native owner verification unavailable")
         }
         E::Lease(error) => lease_status(error),

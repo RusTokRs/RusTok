@@ -32,7 +32,33 @@ with denied credentials/redirects. See the [Backup owner plan](../../crates/modu
 The [Platform Backup Admin workflow](../../.github/workflows/platform-backup-admin.yml)
 targets owner UI cursor/locale/authority behavior, actual compiled Core Admin
 registry, portable Leptos compilation and Next catalog contract/shared grid
-rendering. This is not a browser or production-ingress acceptance result.
+rendering. On `31ee68c`, [Admin 52101222136](https://github.com/RusTokRs/RusTok/actions/runs/52101222136)
+passed the Next job, all five exact Leptos invocations and the two portable
+WASM profiles; the final format gate could not run because rustfmt was
+missing. [Core 52101222017](https://github.com/RusTokRs/RusTok/actions/runs/52101222017)
+and [Roundtrip 52101222035](https://github.com/RusTokRs/RusTok/actions/runs/52101222035)
+passed both jobs and 29 exact invocations. The Admin run now installs rustfmt
+and calls the reviewed Core browser fixture for two real UI scenarios with
+an independently pinned control cluster and 26 verified archive objects
+in its catalog. It also exercises the real mounted native function. The
+browser test uses CI-only request-scoped host Read ingress; no production
+operator credential provisioning or hydrated/standalone document acceptance
+is inferred. On `078904d`, [Admin 52106522531](https://github.com/RusTokRs/RusTok/actions/runs/52106522531)
+passed both owner jobs including scoped formatting and the actual external
+Next browser case. The embedded Leptos case stopped at login before catalog
+access. The reviewed Core auth profile passed; the Backup fixture omitted
+its explicit tenant ingress header. The corrected fixture runs again in
+[Admin 52115344557](https://github.com/RusTokRs/RusTok/actions/runs/52115344557)
+on `dd44dfc`. Browser parity and the final catalog immutability assertion
+remain unverified. [Roundtrip 52106522489](https://github.com/RusTokRs/RusTok/actions/runs/52106522489)
+passed all 29 exact invocations.
+
+The connected schedule management increment adds targeted Manage-only
+configuration and revision-CAS verification through the owner GraphQL and
+native port, including competing writes, historical replay and actor
+substitution refusal. The actual Core schema must deny the mounted
+management query and mutation without host scope. Neither API grants
+capture/restore authority; connected forms remain pending. Evidence pending.
 
 The [Platform Backup Roundtrip workflow](../../.github/workflows/platform-backup-roundtrip.yml)
 runs exact archive/refusal and module composition preview controls and the real isolated PostgreSQL +
@@ -258,6 +284,15 @@ abandonment without successful publication. [Run 52078878572](https://github.com
 Standalone managed schedule worker now consumes the database due-slot
 contract and preserves the in-flight capture on cooperative shutdown.
 [Run 52081093376](https://github.com/RusTokRs/RusTok/actions/runs/52081093376) on `73f3e978` passed all 26 exact targeted invocations and scoped formatting. The real standalone worker waited on the database clock, acquired the due claim, received SIGTERM while the claim was outstanding and completed archive publication and writer resumption before exiting successfully. Idle and blocked ticks accepted deliberately invalid source configuration without invoking capture. [Redacted roundtrip evidence](https://github.com/RusTokRs/RusTok/actions/runs/52081093376/artifacts/17965096807).
+
+The same exact scheduled capture CI fixture now also requires a cold restore
+of its byte-identical published archive into a newer synthetic composition,
+with the original vault copy absent and both disposable source and control
+databases refusing connections. The new target must preserve historical
+journal rows and object hashes, apply only the two reviewed new migrations,
+and exclude later source data and objects. The original source and control
+publication must survive unchanged. The new redacted evidence is pending CI;
+this does not authorize serving, cutover or production recovery.
 
 Required Backup registration and independent health evidence:
 [Platform Backup Core run 52084753845](https://github.com/RusTokRs/RusTok/actions/runs/52084753845)

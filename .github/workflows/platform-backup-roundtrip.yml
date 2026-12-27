@@ -296,6 +296,12 @@ jobs:
           set -euo pipefail
           cargo test --locked -p rustok-backup --features graphql --test operator_read operator_graphql_reads_catalog_and_schedule_without_tenant_or_execution_authority -- --ignored --exact | tee "$RUNNER_TEMP/backup-operator-read.log"
           grep -Fq 'test result: ok. 1 passed; 0 failed;' "$RUNNER_TEMP/backup-operator-read.log"
+      - name: Verify Manage-only Backup schedule revision through actual GraphQL and native port
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --locked -p rustok-backup --features graphql --test operator_read operator_graphql_changes_only_reviewed_schedule_revision -- --ignored --exact | tee "$RUNNER_TEMP/backup-operator-schedule.log"
+          grep -Fq 'test result: ok. 1 passed; 0 failed;' "$RUNNER_TEMP/backup-operator-schedule.log"
       - name: Verify connected stock Core CLI against real Backup operator data
         shell: bash
         run: |
@@ -317,12 +323,34 @@ jobs:
           echo "RUSTOK_BACKUP_DOCKER_WRITERS=$(python3 -c 'import json,sys; print(json.dumps(dict(daemon_id=sys.argv[1],installation_id=sys.argv[2],writer_ids=[sys.argv[3],sys.argv[4]],stop_timeout_seconds=10)))' "$(docker info --format '{{.ID}}')" "$installation" "$running" "$stopped")" >> "$GITHUB_ENV"
           echo "BACKUP_WRITER_RUNNING=$running" >> "$GITHUB_ENV"
           echo "BACKUP_WRITER_STOPPED=$stopped" >> "$GITHUB_ENV"
-      - name: Execute one actual scheduled capture and verify durable vault receipt
+      - name: Execute scheduled capture and restore its exact published bytes offline
         shell: bash
         run: |
           set -euo pipefail
-          cargo test --locked -p rustok-backup-archive --features catalog-control --test forward_roundtrip scheduled_capture_publishes_actual_archive_once -- --ignored --exact | tee "$RUNNER_TEMP/backup-scheduled-capture.log"
+          cargo test --locked -p rustok-backup-archive --features catalog-control --test forward_roundtrip scheduled_capture_publishes_actual_archive_once -- --ignored --exact --nocapture | tee "$RUNNER_TEMP/backup-scheduled-capture.log"
           grep -Fq 'test result: ok. 1 passed; 0 failed;' "$RUNNER_TEMP/backup-scheduled-capture.log"
+          python3 - <<'PY_COLD'
+          import json, os
+          from pathlib import Path
+          temp = Path(os.environ["RUNNER_TEMP"])
+          rows = [line.removeprefix("backup-scheduled-cold: ") for line in
+                  (temp / "backup-scheduled-capture.log").read_text().splitlines()
+                  if line.startswith("backup-scheduled-cold: ")]
+          assert len(rows) == 1
+          result = json.loads(rows[0])
+          assert result["scope"] == "disposable-scheduler-vault-cold-restore"
+          assert result["captured_journal_rows"] == 2
+          assert result["restored_journal_rows"] == 4
+          assert result["restored_objects"] == 2
+          assert result["serving_authorized"] is False
+          for key in ("exact_publication_digest", "original_archive_absent",
+                      "source_and_control_connections_refused",
+                      "post_capture_row_and_object_excluded", "source_post_capture_data_preserved",
+                      "original_publication_preserved", "forward_phase_replay_noop"):
+              assert result[key] is True
+          result["revision"] = os.environ["GITHUB_SHA"]
+          (temp / "backup-scheduled-cold-evidence.json").write_text(json.dumps(result, indent=2) + "\n")
+          PY_COLD
       - name: Clean up disposable Docker writers
         if: always()
         shell: bash
@@ -452,5 +480,6 @@ jobs:
           path: |
             ${{ runner.temp }}/backup-roundtrip-evidence.json
             ${{ runner.temp }}/backup-forward-evidence.json
+            ${{ runner.temp }}/backup-scheduled-cold-evidence.json
           if-no-files-found: error
           retention-days: 7

@@ -44,6 +44,9 @@ tonic-prost.workspace = true
 prost.workspace = true
 
 [dev-dependencies]
+bytes = "1.0"
+futures-util.workspace = true
+rustok-runtime.workspace = true
 rustok-build.workspace = true
 rustok-api.workspace = true
 sea-orm-migration.workspace = true

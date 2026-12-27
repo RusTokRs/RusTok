@@ -1,6 +1,9 @@
 //! Actual owner installation preflight after the independent builder grant
 //! has been withdrawn. Local signed fixture only, no deployment mutation.
 use super::*;
+use rustok_runtime::{
+    InstanceLayout, InstancePlacement, prepare_instance_layout, verified_native_cache_entry,
+};
 use sea_orm::{DbBackend, Statement, TransactionTrait};
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -91,6 +94,120 @@ pub(super) async fn check_install(
         selection.binding().admission.payload_digest,
         admitted.payload_digest
     );
+    // Materialize only into the already prepared, exact target's existing
+    // cache. No release-role directories or process state may appear.
+    let local = tempfile::tempdir().unwrap();
+    let layout_for = |id| {
+        let layout = InstanceLayout::resolve(
+            InstancePlacement {
+                instance_id: id,
+                root: local.path().join(id.to_string()).display().to_string(),
+            },
+            local.path(),
+        )
+        .unwrap();
+        prepare_instance_layout(&layout).unwrap();
+        layout
+    };
+    let layout = layout_for(request.target_id);
+    let foreign = layout_for(Uuid::new_v4());
+    assert!(matches!(
+        service.stage_executables(&selection, foreign.root()).await,
+        Err(NativeServerPublicationError::Unauthorized)
+    ));
+    let file = &selection
+        .binding()
+        .admission
+        .bundle_payload
+        .publication
+        .inventory
+        .files[0];
+    let cache = layout.deployment_cache_entry(&file.digest).unwrap();
+    // Substitute bytes after preflight, i.e. during the distinct cache read.
+    let original = verifier.replace_server_file(b"wrong executable bytes".to_vec());
+    assert!(
+        service
+            .stage_executables(&selection, layout.root())
+            .await
+            .is_err()
+    );
+    assert!(!cache.exists());
+    verifier.replace_server_file(original);
+    let iggy = &selection
+        .binding()
+        .admission
+        .bundle_payload
+        .publication
+        .inventory
+        .files[1];
+    let iggy_cache = layout.deployment_cache_entry(&iggy.digest).unwrap();
+    // A corrupted companion prevents publication of either new layer.
+    let original_iggy = verifier.replace_iggy_file(b"wrong companion bytes".to_vec());
+    assert!(
+        service
+            .stage_executables(&selection, layout.root())
+            .await
+            .is_err()
+    );
+    assert!(!cache.exists());
+    assert!(!iggy_cache.exists());
+    verifier.replace_iggy_file(original_iggy);
+    service
+        .stage_executables(&selection, layout.root())
+        .await
+        .unwrap();
+    assert!(verified_native_cache_entry(&layout, &file.digest, file.bytes).unwrap());
+    assert_eq!(std::fs::read(&cache).unwrap(), b"fixture server bytes");
+    assert_eq!(std::fs::read(&iggy_cache).unwrap(), b"fixture iggy bytes");
+    assert!(verified_native_cache_entry(&layout, &iggy.digest, iggy.bytes).unwrap());
+    assert!(
+        !layout
+            .platform_bundle(&admitted.payload_digest)
+            .unwrap()
+            .exists()
+    );
+    // Same immutable coordinates resume without a new download.
+    let original = verifier.replace_server_file(b"no transfer on replay".to_vec());
+    service
+        .stage_executables(&selection, layout.root())
+        .await
+        .unwrap();
+    verifier.replace_server_file(original);
+
+    // A distinct target grant is revoked while its download is in flight.
+    let mut stage_grant = grant.clone();
+    stage_grant.request.context.idempotency_key = Uuid::new_v4();
+    stage_grant.request.target_id = Uuid::new_v4();
+    assert!(registry.approve(stage_grant.clone()).await.unwrap());
+    let stage_layout = layout_for(stage_grant.request.target_id);
+    let stage_cache = stage_layout.deployment_cache_entry(&file.digest).unwrap();
+    let stage_service = make_service();
+    let stage_selection = stage_service
+        .prepare(stage_grant.request.clone())
+        .await
+        .unwrap();
+    verifier.stall.store(true, Ordering::SeqCst);
+    let pending_stage = tokio::spawn(async move {
+        stage_service
+            .stage_executables(&stage_selection, stage_layout.root())
+            .await
+    });
+    tokio::time::timeout(Duration::from_secs(10), verifier.entered.notified())
+        .await
+        .unwrap();
+    registry.revoke(stage_grant).await.unwrap();
+    verifier.resume.notify_one();
+    assert!(matches!(
+        pending_stage.await.unwrap(),
+        Err(NativeServerPublicationError::Unauthorized)
+    ));
+    assert!(!stage_cache.exists());
+    assert_eq!(
+        std::fs::read_dir(stage_cache.parent().unwrap())
+            .unwrap()
+            .count(),
+        0
+    );
     let restarted = make_service();
     let replay = restarted.prepare(request.clone()).await.unwrap();
     assert_eq!(replay.binding(), selection.binding());
@@ -157,5 +274,5 @@ pub(super) async fn check_install(
         .unwrap()
         .try_get("", "count")
         .unwrap();
-    assert_eq!(count, 1);
+    assert_eq!(count, 2);
 }

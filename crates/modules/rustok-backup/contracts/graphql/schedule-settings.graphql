@@ -1,0 +1,15 @@
+query BackupScheduleSettings {
+  backupScheduleSettings {
+    schedule {
+      revision
+      enabled
+      firstDueEpoch
+      intervalHours
+      vaultId
+    }
+    observedEpoch
+    enrolledVaultIds
+    captureAuthorized
+    restoreAuthorized
+  }
+}

@@ -25,6 +25,8 @@ const RECEIPT_FILE: &str = "materialization.json";
 /// Shared upper bound for publishing and materializing one native role artifact.
 pub const MAX_DEPLOYMENT_ARTIFACT_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 
+mod staging;
+pub use staging::{NativeArtifactStage, VerifiedNativeArtifactStage, verified_native_cache_entry};
 mod startup_probe;
 pub use startup_probe::{
     NATIVE_STARTUP_PROBE_COMMAND, NativeRoleProbeSnapshot, NativeStartupProbeResponse,

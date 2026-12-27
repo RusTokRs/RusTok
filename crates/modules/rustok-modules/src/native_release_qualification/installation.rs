@@ -3,7 +3,13 @@
 //! separate, expiring target-bound grant. No serving or installer mutation.
 use super::*;
 use crate::native_candidate_lease::{database_time_ms, recorded_lease};
-use crate::{NativeServerPublicationVerifier, verify_native_server_inventory};
+use crate::{
+    NativeServerFile, NativeServerPublicationVerifier, OciArtifactReference,
+    verify_native_server_inventory,
+};
+use futures_util::{StreamExt, stream::BoxStream};
+use rustok_runtime::{NativeArtifactStage, inspect_instance_layout, verified_native_cache_entry};
+use std::{path::Path, time::Duration};
 
 const MAX_GRANT_BYTES: usize = 32 * 1024;
 const MAX_RECEIPT_BYTES: usize = 512 * 1024;
@@ -154,6 +160,36 @@ impl NativeReleaseInstallSelection {
     }
 }
 
+/// Exact immutable OCI layer reader. Its output is never trusted without
+/// independently checking the signed inventory's length and digest.
+#[async_trait]
+pub trait NativeReleaseExecutableReader: Send + Sync {
+    async fn read_executable(
+        &self,
+        artifact: &OciArtifactReference,
+        file: &NativeServerFile,
+    ) -> Result<
+        BoxStream<'static, Result<bytes::Bytes, NativeServerPublicationError>>,
+        NativeServerPublicationError,
+    >;
+}
+
+#[async_trait]
+impl<V: NativeReleaseExecutableReader + ?Sized> NativeReleaseExecutableReader
+    for std::sync::Arc<V>
+{
+    async fn read_executable(
+        &self,
+        artifact: &OciArtifactReference,
+        file: &NativeServerFile,
+    ) -> Result<
+        BoxStream<'static, Result<bytes::Bytes, NativeServerPublicationError>>,
+        NativeServerPublicationError,
+    > {
+        (**self).read_executable(artifact, file).await
+    }
+}
+
 pub struct NativeReleaseInstallService<V> {
     db: DatabaseConnection,
     verifier: V,
@@ -217,6 +253,79 @@ impl<
         ensure_unexpired(&tx, &current).await?;
         tx.commit().await?;
         Ok(())
+    }
+
+    /// Stage every signed executable (including an optional Iggy companion)
+    /// into the existing deployment cache of the exact prepared target. A
+    /// serialized binding cannot enter this method in place of the selection.
+    /// This writes only inert digest-addressed bytes, not a rollout or a role.
+    pub async fn stage_executables(
+        &self,
+        selection: &NativeReleaseInstallSelection,
+        instance_root: &Path,
+    ) -> Result<(), NativeServerPublicationError>
+    where
+        V: NativeReleaseExecutableReader,
+    {
+        self.check_current(selection).await?;
+        let root = instance_root
+            .to_str()
+            .filter(|_| instance_root.is_absolute())
+            .ok_or(NativeServerPublicationError::InvalidCommand)?;
+        let layout = inspect_instance_layout(root, instance_root)
+            .map_err(|_| NativeServerPublicationError::Materialization)?;
+        if layout.placement().instance_id != selection.binding.request.target_id {
+            return Err(NativeServerPublicationError::Unauthorized);
+        }
+        let server = &selection.binding.admission.bundle_payload.publication;
+        let mut verified = Vec::new();
+        // Every layer must be complete before any newly downloaded bytes are
+        // published. Reuse only verified cache entries, never partial files.
+        for file in &server.inventory.files {
+            self.check_current(selection).await?;
+            if verified_native_cache_entry(&layout, &file.digest, file.bytes)
+                .map_err(|_| NativeServerPublicationError::Materialization)?
+            {
+                continue;
+            }
+            let stage = tokio::time::timeout(Duration::from_secs(300), async {
+                let mut stage = NativeArtifactStage::begin(&layout, &file.digest, file.bytes)
+                    .map_err(|_| NativeServerPublicationError::Materialization)?;
+                let mut stream = self
+                    .verifier
+                    .read_executable(&server.command.artifact, file)
+                    .await?;
+                while let Some(chunk) = stream.next().await {
+                    stage
+                        .append(&chunk?)
+                        .await
+                        .map_err(|_| NativeServerPublicationError::Materialization)?;
+                }
+                stage
+                    .finish()
+                    .await
+                    .map_err(|_| NativeServerPublicationError::Materialization)
+            })
+            .await
+            .map_err(|_| NativeServerPublicationError::VerificationUnavailable)??;
+            verified.push(stage);
+        }
+        for stage in verified {
+            self.check_current(selection).await?;
+            stage
+                .publish()
+                .map_err(|_| NativeServerPublicationError::Materialization)?;
+        }
+        self.check_current(selection).await?;
+        // Check every exact cache entry again, including replayed entries.
+        for file in &server.inventory.files {
+            if !verified_native_cache_entry(&layout, &file.digest, file.bytes)
+                .map_err(|_| NativeServerPublicationError::Materialization)?
+            {
+                return Err(NativeServerPublicationError::Materialization);
+            }
+        }
+        self.check_current(selection).await
     }
 
     async fn verify_exact(

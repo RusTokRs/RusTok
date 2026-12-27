@@ -12,6 +12,9 @@ on:
       - 'apps/next-admin/packages/backup/**'
       - 'apps/next-admin/src/app/dashboard/backup/**'
       - 'apps/next-admin/tests/grid/backup.test.tsx'
+      - 'apps/next-admin/tests/backup-admin/**'
+      - 'apps/next-admin/playwright.backup-admin.config.ts'
+      - 'scripts/verify/prepare-backup-browser-fixture.sh'
   workflow_dispatch:
 
 permissions:
@@ -98,3 +101,8 @@ jobs:
       - name: Lint Backup package and route
         working-directory: apps/next-admin
         run: npx --no-install eslint packages/backup/src src/app/dashboard/backup/page.tsx
+
+  backup-browser:
+    uses: ./.github/workflows/rust-host-browser-smoke.yml
+    with:
+      core_backup_catalog: true

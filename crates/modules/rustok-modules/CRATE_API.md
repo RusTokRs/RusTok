@@ -59,7 +59,12 @@ and makes injected clock/ID/event-writer infrastructure request-dependent.
   exact signed server, executable layers, build/test evidence and complete
   manifest, then rechecks the independent grant. `check_current` takes only
   the sealed selection before additional consumer actions. The serializable
-  binding is descriptive; no installer, rollout or activation is performed.
+  binding is descriptive. `stage_executables` additionally requires the sealed
+  selection and an existing root matching the target UUID. It reads exact
+  digest-pinned server/companion bytes through `NativeReleaseExecutableReader`,
+  bounds and hashes every download, rechecks the grant before publishing into
+  the existing deployment cache, and revalidates exact cached bytes. No role
+  rollout or activation is performed.
 
 - `NativeServerPublicationService::reserve_publication` persists one exact
   `NativeServerPublicationIntent` with the independently authorized worker,

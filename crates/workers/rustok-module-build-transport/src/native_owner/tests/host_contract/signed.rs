@@ -55,6 +55,7 @@ struct ServerDoc {
     manifest: SignedDocument,
     config: Vec<u8>,
     file: Vec<u8>,
+    iggy: Option<Vec<u8>>,
 }
 pub(super) struct Verifier {
     pub(super) key: SigningKey,
@@ -81,10 +82,24 @@ impl Verifier {
             file,
         )
     }
+    pub(super) fn replace_iggy_file(&self, file: Vec<u8>) -> Vec<u8> {
+        std::mem::replace(
+            self.server
+                .lock()
+                .unwrap()
+                .as_mut()
+                .unwrap()
+                .iggy
+                .as_mut()
+                .unwrap(),
+            file,
+        )
+    }
     pub(super) fn create_server(
         &self,
         descriptor: &NativeCandidateWorkDescriptor,
         request: NativeCandidateLeaseRequest,
+        include_iggy: bool,
     ) -> (
         NativeServerPublicationCommand,
         NativeServerPublicationAuthority,
@@ -102,22 +117,29 @@ impl Verifier {
             publisher_config_digest: sha2_local::digest(b"publisher"),
             admin_assets_digest: None,
         };
-        let inventory = NativeServerInventory::new(
-            id.clone(),
-            vec![NativeServerFile {
-                name: "rustok-server".into(),
-                media_type: NATIVE_SERVER_LAYER_MEDIA_TYPE.into(),
-                digest: sha2_local::digest(&file),
-                bytes: file.len() as u64,
+        let iggy = include_iggy.then(|| b"fixture iggy bytes".to_vec());
+        let mut files = vec![NativeServerFile {
+            name: "rustok-server".into(),
+            media_type: NATIVE_SERVER_LAYER_MEDIA_TYPE.into(),
+            digest: sha2_local::digest(&file),
+            bytes: file.len() as u64,
+            mode: 0o755,
+        }];
+        if let Some(data) = &iggy {
+            files.push(NativeServerFile {
+                name: "iggy-server".into(),
+                media_type: NATIVE_IGGY_LAYER_MEDIA_TYPE.into(),
+                digest: sha2_local::digest(data),
+                bytes: data.len() as u64,
                 mode: 0o755,
-            }],
-        )
-        .unwrap();
+            });
+        }
+        let inventory = NativeServerInventory::new(id.clone(), files).unwrap();
         let config = inventory.encode().unwrap();
         let manifest=serde_json::to_vec(&json!({
             "schemaVersion":2,"mediaType":"application/vnd.oci.image.manifest.v1+json","artifactType":NATIVE_SERVER_LAYER_MEDIA_TYPE,
             "config":{"mediaType":NATIVE_SERVER_CONFIG_MEDIA_TYPE,"digest":sha2_local::digest(&config),"size":config.len()},
-            "layers":[{"mediaType":NATIVE_SERVER_LAYER_MEDIA_TYPE,"digest":inventory.files[0].digest,"size":file.len()}]
+            "layers":inventory.files.iter().map(|file| json!({"mediaType":file.media_type,"digest":file.digest,"size":file.bytes})).collect::<Vec<_>>()
         })).unwrap();
         let manifest = SignedDocument::new(manifest, &self.key);
         let command = NativeServerPublicationCommand {
@@ -139,12 +161,13 @@ impl Verifier {
             registry: command.artifact.registry.clone(),
             repository: command.artifact.repository.clone(),
             signer_identity: sha2_local::digest(self.key.verifying_key().as_bytes()),
-            include_iggy: false,
+            include_iggy,
         };
         *self.server.lock().unwrap() = Some(ServerDoc {
             manifest,
             config,
             file,
+            iggy,
         });
         (command, authority, inventory)
     }
@@ -188,7 +211,15 @@ impl NativeServerPublicationVerifier for Verifier {
         let inventory =
             verify_native_server_inventory(&command.artifact, &manifest, &server.config)
                 .map_err(|_| NativeServerPublicationError::VerificationRejected)?;
-        if inventory.files[0].digest != sha2_local::digest(&server.file) {
+        if inventory.files[0].digest != sha2_local::digest(&server.file)
+            || inventory.files[0].bytes != server.file.len() as u64
+            || server.iggy.as_ref().is_some_and(|bytes| {
+                inventory.files.get(1).is_none_or(|file| {
+                    file.digest != sha2_local::digest(bytes) || file.bytes != bytes.len() as u64
+                })
+            })
+            || inventory.files.len() != 1 + usize::from(server.iggy.is_some())
+        {
             return Err(NativeServerPublicationError::VerificationRejected);
         }
         Ok(NativeServerPublicationVerification {
@@ -201,6 +232,48 @@ impl NativeServerPublicationVerifier for Verifier {
             config_bytes: server.config.clone(),
             verified_files: inventory.files,
         })
+    }
+}
+#[async_trait]
+impl NativeReleaseExecutableReader for Verifier {
+    async fn read_executable(
+        &self,
+        artifact: &OciArtifactReference,
+        file: &NativeServerFile,
+    ) -> Result<
+        futures_util::stream::BoxStream<
+            'static,
+            Result<bytes::Bytes, NativeServerPublicationError>,
+        >,
+        NativeServerPublicationError,
+    > {
+        use futures_util::StreamExt;
+        let data = {
+            let server = self.server.lock().unwrap();
+            let server = server
+                .as_ref()
+                .ok_or(NativeServerPublicationError::VerificationRejected)?;
+            assert_eq!(&server.manifest.artifact(), artifact);
+            let inventory =
+                verify_native_server_inventory(artifact, &server.manifest.bytes, &server.config)
+                    .unwrap();
+            assert!(inventory.files.contains(file));
+            if file.name == "rustok-server" {
+                server.file.clone()
+            } else {
+                server.iggy.clone().unwrap()
+            }
+        };
+        if self.stall.swap(false, Ordering::SeqCst) {
+            self.entered.notify_one();
+            self.resume.notified().await;
+        }
+        // Split the actual fixture bytes to exercise bounded incremental I/O.
+        let chunks = data
+            .chunks(4)
+            .map(|chunk| Ok(bytes::Bytes::copy_from_slice(chunk)))
+            .collect::<Vec<_>>();
+        Ok(futures_util::stream::iter(chunks).boxed())
     }
 }
 #[async_trait]

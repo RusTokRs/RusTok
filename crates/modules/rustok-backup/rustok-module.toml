@@ -13,6 +13,7 @@ entry_type = "BackupModule"
 
 [provides.graphql]
 query = "graphql::BackupQuery"
+mutation = "graphql::BackupMutation"
 
 [provides.cli]
 namespace = "backup"

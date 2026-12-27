@@ -127,7 +127,8 @@ async fn native_owner_mtls_real_owner_claim_publish_ticket_and_admission() {
         tonic::Code::PermissionDenied
     );
 
-    let (server_command, publication, inventory) = verifier.create_server(&work, request.clone());
+    let (server_command, publication, inventory) =
+        verifier.create_server(&work, request.clone(), false);
     let entries = vec![
         input(
             "rustok-server",

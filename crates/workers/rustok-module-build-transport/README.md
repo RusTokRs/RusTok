@@ -161,3 +161,21 @@ only the trusted DB and read-only registry access, no listener or signing
 key. It re-verifies the admitted artifact, full executable inventory and
 all signed evidence, then checks the live grant again. The JSON it prints
 is a descriptive binding, not a credential or an installed/active release.
+
+On a prepared target, explicitly stage the admitted bytes (not start or
+install a process):
+
+```text
+rustok-native-owner-host stage-install --config /etc/rustok/install-check.json --config-digest sha256:<digest> --instance-root /srv/rustok/instance
+```
+
+This reuses the same pinned request and preflight. The existing committed
+instance marker must match the independently reviewed target UUID. The owner
+streams the exact signed server and optional Iggy blob from the digest-pinned
+registry reference into private bounded downloads, rejects substitutions and
+length mismatches, and rechecks grant/serving base before publishing any new
+verified cache entries. The runtime's existing deployment cache is the only
+output namespace; replay verifies existing bytes and never overwrites an
+unexpected entry. The binding printed on success is still descriptive.
+No role rollout, serving activation, executable launch, or migration is
+performed. Worker RPC has no staging or installation operation.

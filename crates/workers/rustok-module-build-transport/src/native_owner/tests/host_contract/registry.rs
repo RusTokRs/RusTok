@@ -29,7 +29,7 @@ fn assignment(
             registry: "registry.fixture.invalid".into(),
             repository: "native/transport".into(),
             signer_identity: sha2_local::digest(verifier.key.verifying_key().as_bytes()),
-            include_iggy: false,
+            include_iggy: true,
         },
         policy_revision: "fixture-release-review".into(),
         reviewer_identity: "fixture-independent-owner".into(),
@@ -280,7 +280,7 @@ async fn run_registry(db: DatabaseConnection) {
     }
     let work = primary.claim(request.clone()).await.unwrap();
     assert_eq!(work.lease.worker_id, peer.worker_id);
-    let (mut command, policy, inventory) = verifier.create_server(&work, request.clone());
+    let (mut command, policy, inventory) = verifier.create_server(&work, request.clone(), true);
     command.publication_id = assignment.identity.publication_id;
     assert_eq!(policy, assignment.identity.authority.publication);
     let mut wrong = command.clone();
@@ -875,6 +875,38 @@ async fn native_owner_registry_actual_owner_host_process_and_operator_revocation
     .unwrap();
     assert!(!denied.status.success());
     assert!(String::from_utf8_lossy(&denied.stderr).contains("native installation grant"));
+    // The concrete staging command cannot download without the independent grant.
+    let instance = temp.path().join("instance");
+    let target = rustok_runtime::InstanceLayout::resolve(
+        rustok_runtime::InstancePlacement {
+            instance_id: install_request.target_id,
+            root: instance.display().to_string(),
+        },
+        temp.path(),
+    )
+    .unwrap();
+    rustok_runtime::prepare_instance_layout(&target).unwrap();
+    let denied = tokio::time::timeout(
+        Duration::from_secs(10),
+        tokio::process::Command::new(&executable)
+            .arg("stage-install")
+            .arg("--config")
+            .arg(&install_path)
+            .arg("--config-digest")
+            .arg(sha2_local::digest(&install_bytes))
+            .arg("--instance-root")
+            .arg(&instance)
+            .env_clear()
+            .env("RUSTOK_NATIVE_OWNER_DATABASE_URL", &url)
+            .kill_on_drop(true)
+            .output(),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert!(!denied.status.success());
+    assert!(String::from_utf8_lossy(&denied.stderr).contains("native installation grant"));
+    assert!(!target.deployment_cache().join("sha256").exists());
     let log = temp.path().join("host.log");
     let mut child = tokio::process::Command::new(&executable);
     child
@@ -943,7 +975,7 @@ async fn native_owner_registry_actual_owner_host_process_and_operator_revocation
         .await
         .unwrap();
     assert_eq!(renewed.worker_id, peer.worker_id);
-    let (mut command, _, inventory) = verifier.create_server(&work, request.clone());
+    let (mut command, _, inventory) = verifier.create_server(&work, request.clone(), true);
     command.publication_id = assignment.identity.publication_id;
     let intent = server_intent(&command, inventory);
     client.reserve_server(intent.clone()).await.unwrap();

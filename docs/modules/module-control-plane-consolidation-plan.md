@@ -1997,18 +1997,18 @@ rollback without relying on workspace source composition.
   to the reviewed provenance; this is local mounted writer parity, not
   production author PKI, repository IAM, publicly logged signatures,
   reproducible-build service, live SDK release or fleet acceptance. Denial
-  before admission and authorized retry are exercised; loss after the
-  admission transaction but before job-result settlement, followed by claim
-  expiry/recovery, remains a separate crash-reconciliation gate. A new claim
-  must never inherit the prior claim's admission as its own result witness.
+  before admission and authorized retry were exercised at that checkpoint;
+  post-admission crash reconciliation is separately evidenced below. A new
+  claim must never inherit the prior claim's admission as its own result
+  witness.
   The owner now rejects requeueing a consumed external stage and projects
   fresh operator review after lease expiry. After authorized staging of the
   same attachment and OCI identity, a new job retires the expired attempt and
   obtains independent admission without external publication or signing.
   The old claim and admission are retained; neither can settle its successor.
-  Separate mounted process-loss and follow-on installation acceptance remain
-  required.
-- [x] Prove owner-level external-prebuilt recovery after admission commits and
+  The mounted process-loss path is exercised below; follow-on installation
+  acceptance remains required.
+- [x] Prove owner-level and mounted external-prebuilt recovery after admission commits and
   the validation worker loses its result. On base `1f5919fc` the new
   [recovery integration tests](../../crates/modules/rustok-modules/tests/external_publication_recovery_tests.rs)
   ran the registry migration chain and real owner upload, review, queue,
@@ -2029,11 +2029,75 @@ rollback without relying on workspace source composition.
   on combined base `31ee68c4`; the concurrent Backup Admin changes do not
   modify the external owner or validation-worker contracts. The strict
   remediation Gatekeeper passed both affected packages on that combined base;
-  the optional mounted test binary compiled with `platform-publication-fixture`.
-  The mounted external publication fixture now also contains deterministic terminal-transaction
-  fault injection, real worker process loss and restored claim guards; it
-  must separately be executed against the full provider stack to prove
-  unchanged external publication/signature counts and catalog readback.
+  the optional mounted test binary compiled and strict Clippy passed with
+  `platform-publication-fixture`.
+  The mounted external scenario was subsequently executed on committed
+  `5b68f389` with the independently compiled unpublished SDK candidate
+  `bd87593e060a9695ea8d91f048605e2b15a005765a23c76e26772880f4c8f414`,
+  Rust 1.100.1, wasm-tools 1.263.0, cargo-audit 0.23.0 against the RustSec
+  snapshot `3efcfee55d810116c8a14adfd04077b56cf006b0`, the real Wasmtime
+  scenario, linked Core migrations including Backup, PostgreSQL 17.12,
+  HTTPS Distribution 2.8.3, Cosign 3.1.7, TLS Vault Transit 1.20.4, and
+  independent mTLS pull and verification workers. The denied verifier leaves
+  no admission. A deterministic failed terminal transaction then permits
+  the authorized admission to commit but prevents approval; the validation
+  worker process is killed. The disposable database claim's age is advanced
+  under a test-only fault injection; the original claim guard rejects a raw
+  update before injection and is restored before any owner command. The
+  expired attempt cannot be reused, the authorized operator stages the same
+  attachment again, and a replacement process independently pulls and
+  verifies the same OCI artifact. The runner observed exactly one external
+  publication lease, three pull-only leases (denied, interrupted, recovered)
+  and exactly three remote KMS signature/attestation responses from the
+  independent author. Two immutable platform-admission facts remain, only
+  the recovered admission digest is selected by the one exact published
+  catalog release after independent approval, and both OCI manifests are
+  independently read by digest. The mounted test passed in 28.66 seconds,
+  bringing this slice to 74 distinct targeted checks (excluding source
+  preparation/scenario subprocesses); the full workspace suite was not run.
+  This is local mounted recovery with fault-injected claim age, not a real
+  physical 15-minute wait, production IAM/author PKI, public transparency,
+  other-origin post-admission process-loss parity or full installation and
+  governed activation acceptance.
+- [x] Connect the actual Alloy publication owner to the tenant installation and
+  governed lifecycle owner without a seeded release catalog. On base
+  `3faa18da` the extended [owner-publication fixture](../../scripts/verify/run-kms-publication-fixture.py)
+  published two different versions (1.0.0 and 2.0.0) of the same namespace
+  under its existing owner, including immutable parent lineage and a separate
+  authorized marketplace approval. The denied remote signing attempt left
+  the first release unchanged; the authorized retry published the successor.
+  The real linked Core migrations, PostgreSQL 17.12, HTTPS Distribution
+  2.8.3, Cosign 3.1.7, TLS Vault Transit 1.20.4, independent mTLS verification
+  and a separate mTLS pull-only worker participated. The
+  [fixture consumer](../../crates/workers/rustok-registry-validation-worker/tests/support/published_lifecycle.rs)
+  reviewed exact published catalog contracts, admitted both versions to the
+  same tenant's durable fsync CAS and real RBAC artifact-permission catalog,
+  verified admitted-but-not-active state and exact admission replay, and
+  rejected a receipt replay from another actor. The owner registered a real
+  local in-process Rhai readiness pool. Actual capability-free CAS smoke
+  calls yielded the exact version-specific output digests; the first governed
+  activation converged through explicit finalization and the second recorded
+  candidate and retained-predecessor readiness. Policy-denied rollback
+  preserved the active successor; authorized rollback and exact retry
+  restored the original installation ID and terminal recovery checkpoint.
+  Exactly two admission receipts, two RBAC installation projections,
+  two activation events and one rollback event remained in the migrated
+  owner/outbox. The runner observed two pull-only leases, five existing
+  publication-broker leases (including the denied signing attempt), and
+  six remote Transit responses for the two signatures and their attestations.
+  Admission replay, readiness, activation and rollback neither republished
+  nor fetched the OCI artifacts again. The mounted scenario passed in
+  39 seconds, all five worker contract tests passed, and the separate mounted
+  private-pull regression passed (authorization, exact repository, payload
+  limits, credential expiry and worker-loss cleanup): seven distinct targeted
+  tests. The worker's all-target strict remediation Gatekeeper passed; the
+  full workspace suite was not run.
+  This is a real owner-level tenant path with fixture host credential/policy
+  facts and one actual local Rhai pool. The stage's Alloy source review and
+  author signature are trusted fixture facts, not production author PKI;
+  no server-session/GraphQL transport or isolated production worker placement
+  is claimed, and the platform-built and external-prebuilt installed lifecycle
+  parity, full fleet and production IAM/transparency remain open.
 - [ ] Deliver private authenticated registry initial admission and mounted
   platform-specific verification. The 2026-12-25 expanded verification on `ccb5204c17` exercised
   71 PostgreSQL owner/integration cases (including real migration and lock

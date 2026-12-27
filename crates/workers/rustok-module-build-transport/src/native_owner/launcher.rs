@@ -38,6 +38,8 @@ pub enum NativeOwnerHostError {
     Authorization(&'static str),
     #[error("native owner trust verifier unavailable")]
     Verification,
+    #[error("native owner executable cache materialization failed")]
+    Materialization,
     #[error("native owner TLS listener unavailable")]
     Listener,
 }
@@ -225,6 +227,7 @@ fn install_error(error: NativeServerPublicationError) -> NativeOwnerHostError {
         NativeServerPublicationError::Store(_) | NativeServerPublicationError::Lease(_) => {
             NativeOwnerHostError::Database
         }
+        NativeServerPublicationError::Materialization => NativeOwnerHostError::Materialization,
         NativeServerPublicationError::VerificationRejected
         | NativeServerPublicationError::VerificationUnavailable => {
             NativeOwnerHostError::Verification
@@ -349,6 +352,22 @@ fn compose_native_verifier(
 pub async fn run_native_owner_install_preflight(
     config: NativeOwnerInstallConfig,
 ) -> Result<NativeReleaseInstallBinding, NativeOwnerHostError> {
+    run_native_owner_install(config, None).await
+}
+
+/// Trusted operator-only cache stage. The local target must carry its existing
+/// instance marker, and its identity must exactly match the approved target.
+pub async fn run_native_owner_install_stage(
+    config: NativeOwnerInstallConfig,
+    instance_root: &Path,
+) -> Result<NativeReleaseInstallBinding, NativeOwnerHostError> {
+    run_native_owner_install(config, Some(instance_root)).await
+}
+
+async fn run_native_owner_install(
+    config: NativeOwnerInstallConfig,
+    instance_root: Option<&Path>,
+) -> Result<NativeReleaseInstallBinding, NativeOwnerHostError> {
     let host = NativeOwnerHostConfig::load(&config.host_config_path, &config.host_config_digest)?;
     let db = connect_owner_db().await?;
     NativeOwnerAuthorityRegistry::new(db.clone())
@@ -361,6 +380,12 @@ pub async fn run_native_owner_install_preflight(
         .prepare(config.request)
         .await
         .map_err(install_error)?;
+    if let Some(root) = instance_root {
+        service
+            .stage_executables(&selection, root)
+            .await
+            .map_err(install_error)?;
+    }
     service
         .check_current(&selection)
         .await

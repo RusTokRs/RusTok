@@ -24,6 +24,7 @@ ACLs and pin the rehashed file against mutation until cleanup.
 - `pub fn inspect_instance_layout(path: &Path) -> Result<InstanceLayout, InstanceLayoutError>`
 - `pub fn bind_instance_placement(path: &Path, marker: InstancePlacement) -> Result<InstanceLayout, InstanceLayoutError>`
 - `pub fn prepare_instance_layout(path: &Path) -> Result<InstanceLayout, InstanceLayoutError>`
+- `NativeArtifactStage::begin` / `append` / `finish`, `VerifiedNativeArtifactStage::publish`, `verified_native_cache_entry`: bounded private incremental download and atomic no-replace publication into the existing deployment cache. Require exact prepared layout, byte length and digest; reject unexpected entries. No authority or role mutation is implied.
 - `pub fn materialize_role(req: &RoleMaterializationRequest) -> Result<RoleMaterializationReceipt, RoleMaterializationError>`
 - `pub fn materialize_module_payload(req: &ModulePayloadMaterializationRequest) -> Result<ModulePayloadMaterializationReceipt, ModulePayloadCacheError>`
 - `pub fn record_prepared_module(root: &Path, manifest: &ModuleManifest) -> Result<PreparedModuleCacheReceipt, ModulePayloadCacheError>`

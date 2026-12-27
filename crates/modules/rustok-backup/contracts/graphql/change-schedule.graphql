@@ -1,0 +1,14 @@
+mutation BackupChangeSchedule($input: BackupScheduleChangeInput!) {
+  backupChangeSchedule(input: $input) {
+    requestId
+    schedule {
+      revision
+      enabled
+      firstDueEpoch
+      intervalHours
+      vaultId
+    }
+    captureAuthorized
+    restoreAuthorized
+  }
+}

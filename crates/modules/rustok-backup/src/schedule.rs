@@ -273,6 +273,12 @@ impl RecoveryLedger {
         if change.enabled && change.first_due_epoch <= now(&tx).await? {
             return Err(LedgerError::Invalid);
         }
+        if tx.query_one_raw(stmt(
+            "SELECT 1 FROM backup_control.vaults WHERE vault_id=$1",
+            [change.vault_id.into()],
+        )).await?.is_none() {
+            return Err(LedgerError::Invalid);
+        }
         let revision = change
             .expected_revision
             .checked_add(1)

@@ -98,6 +98,39 @@ def build_test_binary(package, test_name="kms_publication_live", features=None):
     return executables[0]
 
 
+def start_pull_worker(args, root, env, registry_host):
+    pull_port = fixture.free_port()
+    pull_root = root / "pull-instance"
+    pull_root.mkdir()
+    (pull_root / "pull-broker").write_bytes((root / "pull-broker").read_bytes())
+    (pull_root / "pull-broker").chmod(0o700)
+    # The second CA-issued client is approved only on this
+    # pull endpoint; verifier calls retain the first identity.
+    client_fingerprint = fixture.digest(subprocess.check_output(["openssl", "x509", "-in", str(root / "denied.pem"), "-outform", "DER"]))
+    pull_env = {**env, "RUSTOK_INSTANCE_ROOT": str(pull_root),
+        "RUSTOK_REGISTRY_PULL_CREDENTIAL_BROKER": "pull-broker",
+        "RUSTOK_REGISTRY_PULL_CREDENTIAL_BROKER_DIGEST": fixture.digest((pull_root / "pull-broker").read_bytes()),
+        "RUSTOK_REGISTRY_PULL_LISTEN_ADDR": f"127.0.0.1:{pull_port}",
+        "RUSTOK_REGISTRY_PULL_SERVER_CERT_PEM": str(root / "worker.pem"),
+        "RUSTOK_REGISTRY_PULL_SERVER_KEY_PEM": str(root / "worker.key"),
+        "RUSTOK_REGISTRY_PULL_CLIENT_CA_PEM": str(root / "ca.pem"),
+        "RUSTOK_REGISTRY_PULL_MAX_MESSAGE_SIZE": "524288",
+        "RUSTOK_REGISTRY_PULL_CONCURRENCY_LIMIT": "2",
+        "RUSTOK_REGISTRY_PULL_REQUEST_TIMEOUT_MS": "360000",
+        "RUSTOK_REGISTRY_PULL_PEER_POLICY_JSON": json.dumps([{"peer_fingerprint":client_fingerprint,"repositories":[{"registry":registry_host,"repository":REPOSITORY}]}]),
+    }
+    with (root / "pull-worker.log").open("wb") as log:
+        pull_worker = subprocess.Popen([str(args.pull_worker)], env=pull_env, stdout=log, stderr=log)
+    def pull_probe():
+        with socket.create_connection(("127.0.0.1", pull_port), timeout=0.5):
+            return True
+    try:
+        wait_ready(pull_worker, pull_probe)
+    except BaseException:
+        stop(pull_worker)
+        raise
+    return pull_worker, f"https://127.0.0.1:{pull_port}"
+
 def run_owner_publication(args, root, env, registry_host, test_binary):
     """Mount the actual registry worker and verifier on one migrated database.
 
@@ -169,6 +202,10 @@ def run_owner_publication(args, root, env, registry_host, test_binary):
         test_env.pop("DOCKER_CONFIG", None)
         test_env.pop("RUSTOK_COSIGN_ENV_NAMES_JSON", None)
         test_args = [str(test_binary), "--ignored", "--nocapture"]
+        if not args.platform_publication:
+            pull_worker, pull_endpoint = start_pull_worker(args, root, env, registry_host)
+            if not args.external_publication:
+                test_env["RUSTOK_OWNER_LIFECYCLE_PULL_ENDPOINT"] = pull_endpoint
         if args.platform_publication or args.external_publication:
             denied_port = fixture.free_port()
             denied_policy = json.loads((root / "policy.json").read_bytes())
@@ -188,35 +225,9 @@ def run_owner_publication(args, root, env, registry_host, test_binary):
                     args, root, registry_host, REPOSITORY, KEY, fixture.free_port(), args.platform_image))
                 test_args += ["--exact", "platform_built_owner_publication_recovers_worker_reply_and_requires_separate_authority"]
             else:
-                pull_port = fixture.free_port()
-                pull_root = root / "pull-instance"
-                pull_root.mkdir()
-                (pull_root / "pull-broker").write_bytes((root / "pull-broker").read_bytes())
-                (pull_root / "pull-broker").chmod(0o700)
-                # The second CA-issued client is approved only on this
-                # pull endpoint; verifier calls retain the first identity.
-                client_fingerprint = fixture.digest(subprocess.check_output(["openssl", "x509", "-in", str(root / "denied.pem"), "-outform", "DER"]))
-                pull_env = {**env, "RUSTOK_INSTANCE_ROOT": str(pull_root),
-                    "RUSTOK_REGISTRY_PULL_CREDENTIAL_BROKER": "pull-broker",
-                    "RUSTOK_REGISTRY_PULL_CREDENTIAL_BROKER_DIGEST": fixture.digest((pull_root / "pull-broker").read_bytes()),
-                    "RUSTOK_REGISTRY_PULL_LISTEN_ADDR": f"127.0.0.1:{pull_port}",
-                    "RUSTOK_REGISTRY_PULL_SERVER_CERT_PEM": str(root / "worker.pem"),
-                    "RUSTOK_REGISTRY_PULL_SERVER_KEY_PEM": str(root / "worker.key"),
-                    "RUSTOK_REGISTRY_PULL_CLIENT_CA_PEM": str(root / "ca.pem"),
-                    "RUSTOK_REGISTRY_PULL_MAX_MESSAGE_SIZE": "524288",
-                    "RUSTOK_REGISTRY_PULL_CONCURRENCY_LIMIT": "2",
-                    "RUSTOK_REGISTRY_PULL_REQUEST_TIMEOUT_MS": "360000",
-                    "RUSTOK_REGISTRY_PULL_PEER_POLICY_JSON": json.dumps([{"peer_fingerprint":client_fingerprint,"repositories":[{"registry":registry_host,"repository":REPOSITORY}]}]),
-                }
-                with (root / "pull-worker.log").open("wb") as log:
-                    pull_worker = subprocess.Popen([str(args.pull_worker)], env=pull_env, stdout=log, stderr=log)
-                def pull_probe():
-                    with socket.create_connection(("127.0.0.1", pull_port), timeout=0.5):
-                        return True
-                wait_ready(pull_worker, pull_probe)
                 test_env.update({
                     "RUSTOK_PLATFORM_FIXTURE_SOURCE": str(root / "platform-source"),
-                    "RUSTOK_REGISTRY_VALIDATION_EXTERNAL_PULL_ENDPOINT": f"https://127.0.0.1:{pull_port}",
+                    "RUSTOK_REGISTRY_VALIDATION_EXTERNAL_PULL_ENDPOINT": pull_endpoint,
                     "RUSTOK_REGISTRY_VALIDATION_EXTERNAL_PULL_CLIENT_CERT_PEM": str(root / "denied.pem"),
                     "RUSTOK_REGISTRY_VALIDATION_EXTERNAL_PULL_CLIENT_KEY_PEM": str(root / "denied.key"),
                     "RUSTOK_REGISTRY_VALIDATION_EXTERNAL_PULL_SERVER_CA_PEM": str(root / "ca.pem"),
@@ -232,8 +243,10 @@ def run_owner_publication(args, root, env, registry_host, test_binary):
         result = subprocess.run(test_args, cwd=REPO, env=test_env)
         if result.returncode != 0:
             names = ["worker-authorized.log", "worker-denied.log", "verifier.log"]
+            if not args.platform_publication:
+                names += ["pull-worker.log"]
             if args.external_publication:
-                names += ["denied-verifier.log", "pull-worker.log", "worker-interrupted.log"]
+                names += ["denied-verifier.log", "worker-interrupted.log"]
             if args.platform_publication:
                 names += ["build-denied.log", "build-authorized.log", "denied-verifier.log"]
                 names += [path.name for path in root.glob("launcher-*.log")]
@@ -251,6 +264,7 @@ def run_owner_publication(args, root, env, registry_host, test_binary):
             assert (root / "pull.calls").read_text().splitlines() == ["pull", "pull", "pull"], "expected denial, interrupted admission, and recovered admission read leases"
         else:
             assert len((root / "broker.calls").read_text().splitlines()) == 5, "expected two publication/read leases per successful job and one denied signing lease"
+            assert (root / "pull.calls").read_text().splitlines() == ["pull", "pull"], "exact two installation reads; replay/activation/rollback must not pull again"
         return json.loads((root / "owner-published.json").read_bytes())
     finally:
         if pull_worker is not None:
@@ -285,6 +299,8 @@ def main():
             args.cargo_audit, args.advisory_db, args.sdk_package)):
         parser.error("external publication needs --pull-worker, --cargo, --rustc, --wasm-tools, --cargo-audit, --advisory-db and --sdk-package")
     args.owner_publication = args.owner_publication or args.platform_publication or args.external_publication
+    if args.owner_publication and not args.platform_publication and not args.pull_worker:
+        parser.error("owner lifecycle publication needs --pull-worker for independent installation")
     if args.owner_publication and not all((args.owner_worker, args.verification_worker, args.migrate, args.pg_bindir, args.pg_sharedir)):
         parser.error("owner publication needs --owner-worker, --verification-worker, --migrate, --pg-bindir and --pg-sharedir")
     # Compile before starting credential leases or services (or use exact
@@ -311,7 +327,7 @@ def main():
             with (root / "htpasswd").open("ab") as file:
                 file.write((root / "verify.htpasswd").read_bytes())
             verification_credential = "fixture-verifier:" + verifier_password
-        if args.external_publication:
+        if args.owner_publication and not args.platform_publication:
             pull_password = secrets.token_hex(24)
             fixture.make_htpasswd(root / "pull.htpasswd", "fixture-pull", pull_password)
             with (root / "htpasswd").open("ab") as file:
@@ -376,7 +392,7 @@ with open({str(root / "broker.calls")!r}, "a") as calls:
 json.dump({{"contract":"rustok.registry_credential.response", "registry":{registry_host!r}, "repository":{REPOSITORY!r}, "username":{username!r}, "password":{password!r}, "expires_at_unix_seconds":int(time.time())+{900 if args.owner_publication else 600}}}, sys.stdout)
 ''')
                     broker.chmod(0o700)
-                    if args.external_publication:
+                    if args.owner_publication and not args.platform_publication:
                         pull_broker = root / "pull-broker"
                         pull_broker.write_text(f'''#!{sys.executable}
 import json, sys, time
@@ -446,7 +462,8 @@ json.dump({{"contract":"rustok.registry_credential.pull.response","registry":{re
                             assert len(signed) == 3, "recovery must not sign a second time"
                             print("Live platform-built publication: one real PostgreSQL catalog release, two exact OCI manifests, three remote KMS signing responses; denied build, lost-response recovery and independent policy denial/retry proved.", flush=True)
                         else:
-                            print(f"Live owner publication: {len(identities)} real PostgreSQL catalog releases and {len(signed)} remote KMS signing responses; denied attempt recovered through owner retry.", flush=True)
+                            assert len(signed) == 6, "installation and rollback must not re-sign"
+                            print(f"Live owner lifecycle: {len(identities)} real published releases, {len(signed)} remote KMS signing responses, two independent pull leases, governed activation and exact rollback proved.", flush=True)
                     else:
                         print(f"Live HTTPS OCI + Vault Transit publication: {len(signed)} successful remote signing responses; independent verifier admitted only private policy.", flush=True)
                 finally:

@@ -144,3 +144,9 @@ The host-only operator `authorize` command supports `approve_install` and
 admission and current grant after verifying all evidence and layer bytes.
 The worker wire protocol exposes no installation grant or installation
 operation. Output is a read-only binding, not an activation or install receipt.
+
+`stage-install` composes the same independently sealed preflight with
+`NativeReleaseInstallService::stage_executables`, on an explicit existing
+instance root. Only the exact target UUID marker is accepted. It fetches the
+signed executable layers and installs inert verified cache entries with no
+role, lifecycle, or process mutation. The printed binding is not a grant.
