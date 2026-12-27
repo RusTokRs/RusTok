@@ -1200,7 +1200,6 @@ pub fn builtin_module_catalog() -> HashMap<&'static str, ManifestModuleSpec> {
                 false,
                 &[
                     "cart",
-                    "customer",
                     "product",
                     "region",
                     "pricing",

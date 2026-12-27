@@ -14,12 +14,24 @@ existing database and initialized control schemas in a bounded read-only probe.
 Absent configuration, unreachable database, wrong pin or absent schema reports
 degraded without refusing platform startup. Healthy means only the diagnostic
 probe succeeded, not that a scheduler is running or an archive is recoverable.
-The serving module provides no mutation or backup metadata endpoint yet.
+The serving module provides a read-only host-authorized operator overview.
+It does not expose a mutation or archive-byte download endpoint.
 
 ## Entry points
 
 The standalone control CLI and archive utility remain independent of the
-application server. Connected CLI and both Admin workspaces are pending.
+application server. The mandatory Core GraphQL root exposes
+[`BackupOverview`](contracts/graphql/overview.graphql) via the
+[`rustok-backup-ports`](ports/README.md) owner read contract. Host credentials
+are admitted by existing trusted host ingress; ordinary tenant sessions,
+including administrators, are denied. The caller cannot supply an actor,
+tenant, DSN or path. Page size defaults to 25 (maximum 100), with exclusive
+digest cursor; each page returns a single pinned read-only snapshot of catalog
+metadata and schedule state. Byte lengths, revisions and UTC epoch seconds
+are lossless decimal strings. A missing schedule is distinct from an
+unavailable control store; active worker and physical archive availability
+are not inferred. No capture or restore authority is returned. Connected CLI
+and both Admin workspaces are pending.
 
 ## Interactions
 

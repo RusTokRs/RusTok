@@ -549,7 +549,7 @@ impl TopicService {
                 .insert_on::<forum_solution::Entity>(
                     &txn,
                     [forum_solution::Model {
-                        topic_id: topic_id,
+                        topic_id,
                         reply_id: solution_reply_id,
                         marked_by_user_id: snapshot.solution_marked_by_user_id,
                         marked_at,

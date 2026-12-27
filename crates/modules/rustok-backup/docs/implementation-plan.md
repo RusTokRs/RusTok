@@ -7,7 +7,9 @@
   standalone owner initialize/status CLI plus immutable archive byte index and
   bounded lookup/list CLI backed by the optional typed archive adapter.
   Mandatory Core registration and the bounded independent control-schema health
-  diagnostic are implemented; targeted runtime evidence is pending. No
+  diagnostic are verified. Host-authorized read-only operator overview is
+  implemented through the published ports package and mandatory Core GraphQL
+  root; targeted runtime evidence for the new overview is pending. No
   application migrations, no module-owned UI yet.
 - Public operator entry through typed owner ledger and independent recovery
   adapter. The execution adapter must authenticate the signed reviewed
@@ -43,3 +45,24 @@ Explicit local Docker writer roster and immutable stop/resume checkpoints are in
 The explicit interrupted managed-writer reconciliation path records intent and observed restored running/stopped state, refuses concurrent claim operations, and allows abandonment only after verified reconciliation, never archive publication. [Run 52078878572](https://github.com/RusTokRs/RusTok/actions/runs/52078878572) on `24c87420` passed all 26 exact targeted invocations and scoped formatting. The real disposable Docker fixture interrupted after clean stop and before the drain checkpoint, refused concurrent reconciliation and premature abandonment, restored only the original running writer, retained the stopped writer, replayed the immutable observation without a second start and refused successful publication before explicit abandonment. [Redacted roundtrip evidence](https://github.com/RusTokRs/RusTok/actions/runs/52078878572/artifacts/17963579697).
 
 Standalone managed Backup schedule worker and one-poll timer entry point now consume the same due-slot authority and reject automatic replay. Cooperative SIGTERM waits for an in-flight attempt to finish. Runtime deployment admission, full external coverage, operator authorization and connected clients remain open; [Run 52081093376](https://github.com/RusTokRs/RusTok/actions/runs/52081093376) on `73f3e978` passed all 26 exact targeted invocations and scoped formatting. The real standalone worker waited on the database clock, acquired the due claim, received SIGTERM while the claim was outstanding and completed archive publication and writer resumption before exiting successfully. Idle and blocked ticks accepted deliberately invalid source configuration without invoking capture. [Redacted roundtrip evidence](https://github.com/RusTokRs/RusTok/actions/runs/52081093376/artifacts/17965096807).
+
+
+Core registration on `97c86f943128d078f4d5453bead7e1be233f8a77` passed
+[Platform Backup Core run 52084753845](https://github.com/RusTokRs/RusTok/actions/runs/52084753845)
+(3 exact invocations: no configuration, compiled mandatory membership and
+tenant-disable/manifest-withdrawal refusal, Core/Digital Case composition) and
+[Platform Backup Roundtrip run 52084753971](https://github.com/RusTokRs/RusTok/actions/runs/52084753971)
+(26 invocations, formatting, actual pinned PostgreSQL control-schema health
+and wrong-pin degradation). [Digital Case composition checks](https://github.com/RusTokRs/RusTok/actions/runs/52084754036)
+also passed. These results do not establish connected operator access or serving
+authority.
+
+The new read-only operator overview accepts only an independently authenticated
+host Read or Manage scope. It returns bounded archive catalog facts and current
+schedule/claim diagnostics from one pinned repeatable-read, read-only snapshot.
+The reusable GraphQL document queries the same owner read port; unknown or
+invalid control configuration fails closed with a redacted error. No tenant
+permission, supplied identity or GraphQL context injection grants host access.
+Connected CLI/Leptos/Next consumers, mutation admission and current credential
+provisioning remain separate steps; read evidence cannot approve capture,
+deletion or restore.

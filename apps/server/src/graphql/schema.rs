@@ -101,6 +101,7 @@ pub struct Query(
     RbacQuery,
     SettingsQuery,
     SystemQuery,
+    rustok_backup::graphql::BackupQuery,
     schema_codegen::OptionalModuleQuery,
 );
 
@@ -458,4 +459,29 @@ pub fn build_schema(dependencies: GraphqlSchemaDependencies) -> crate::error::Re
     };
 
     Ok(builder.finish())
+}
+
+#[cfg(test)]
+mod backup_contract_tests {
+    #[tokio::test]
+    async fn core_schema_mounts_backup_and_denies_without_host_scope() {
+        let schema = async_graphql::Schema::build(
+            super::Query::default(),
+            async_graphql::EmptyMutation,
+            async_graphql::EmptySubscription,
+        )
+        .finish();
+        let response = schema
+            .execute("{ backupOverview { captureAuthorized } }")
+            .await;
+        assert_eq!(response.errors.len(), 1, "{response:?}");
+        assert_eq!(
+            response.errors[0]
+                .extensions
+                .as_ref()
+                .and_then(|ext| ext.get("code")),
+            Some(&async_graphql::Value::String("PERMISSION_DENIED".into()))
+        );
+        assert_eq!(response.data, async_graphql::Value::Null);
+    }
 }

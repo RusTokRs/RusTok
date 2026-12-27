@@ -2,6 +2,14 @@
 //! The serving module never executes archive I/O or grants serving.
 #![doc = include_str!("../CRATE_API.md")]
 
+#[cfg(feature = "graphql")]
+pub mod graphql;
+#[cfg(feature = "operator-read")]
+mod operator;
+#[cfg(feature = "operator-read")]
+pub use operator::BackupReader;
+pub use rustok_backup_ports as ports;
+
 mod module;
 pub use module::BackupModule;
 mod catalog;

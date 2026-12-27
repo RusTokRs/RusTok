@@ -81,6 +81,7 @@ pub const fn module_preset_catalog() -> ModulePresetCatalog {
                 label: "Online store",
                 roots: &[
                     "commerce",
+                    "customer",
                     "brand",
                     "product_relations",
                     "product_bundles",
@@ -93,6 +94,7 @@ pub const fn module_preset_catalog() -> ModulePresetCatalog {
                 label: "Marketplace",
                 roots: &[
                     "commerce",
+                    "customer",
                     "brand",
                     "product_relations",
                     "product_bundles",
@@ -555,6 +557,9 @@ mod tests {
             .iter()
             .find(|preset| preset.id == ModulePresetId::Marketplace)
             .unwrap();
+        // These functional presets include the local buyer directory by choice;
+        // Commerce's Customer read port is not a hard native module dependency.
+        assert!(store.roots.contains(&"customer"));
         for &root in store.roots {
             assert!(marketplace.roots.contains(&root), "{root}");
         }

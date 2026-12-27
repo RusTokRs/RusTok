@@ -108,8 +108,9 @@ effects. Follow the [Core Backup boundary](../../DECISIONS/2026-12-26-core-backu
 keep the independently executable archive tool and shared library; add the
 required Core Backup control plane and both operator clients after verifying
 the offline workflow. Mandatory distribution registration and a bounded
-independent control-schema health diagnostic are implemented; authenticated
-connected CLI and both Admin clients remain ahead. Do not wait for broader e-commerce expansion or claim
+independent control-schema health diagnostic are verified. A host-authorized
+read-only overview is implemented; authenticated connected CLI and both
+Admin clients remain ahead. Do not wait for broader e-commerce expansion or claim
 update rollback as data restoration.
 
 The earlier [prepared CLI installs](../modules/module-presets-plan.md#first-end-to-end-scenario)

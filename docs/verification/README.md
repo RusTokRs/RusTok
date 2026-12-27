@@ -248,6 +248,16 @@ Standalone managed schedule worker now consumes the database due-slot
 contract and preserves the in-flight capture on cooperative shutdown.
 [Run 52081093376](https://github.com/RusTokRs/RusTok/actions/runs/52081093376) on `73f3e978` passed all 26 exact targeted invocations and scoped formatting. The real standalone worker waited on the database clock, acquired the due claim, received SIGTERM while the claim was outstanding and completed archive publication and writer resumption before exiting successfully. Idle and blocked ticks accepted deliberately invalid source configuration without invoking capture. [Redacted roundtrip evidence](https://github.com/RusTokRs/RusTok/actions/runs/52081093376/artifacts/17965096807).
 
+Required Backup registration and independent health evidence:
+[Platform Backup Core run 52084753845](https://github.com/RusTokRs/RusTok/actions/runs/52084753845)
+on `97c86f943` passed three exact invocations, including the compiled
+mandatory module, tenant toggle and manifest membership refusals and
+Core/Digital Case composition. [Platform Backup Roundtrip run 52084753971](https://github.com/RusTokRs/RusTok/actions/runs/52084753971)
+on the same commit passed all 26 exact invocations and scoped formatting;
+the real independent PostgreSQL health probe accepted initialized schema
+and rejected a substituted physical pin. This proves neither live worker
+availability nor actual recovery/serving authorization.
+
 ## Main Documents
 
 - [Summary Verification Plan](./PLATFORM_VERIFICATION_PLAN.md)

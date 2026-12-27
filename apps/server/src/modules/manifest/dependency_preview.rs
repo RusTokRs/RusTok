@@ -510,15 +510,38 @@ mod tests {
         );
         assert!(core.modules.values().all(|spec| spec.required));
 
+        let mut independent_commerce = selection.clone();
+        independent_commerce.include.insert("commerce".into());
+        independent_commerce.exclude.insert("customer".into());
+        let independent =
+            ManifestManager::preview_initial_presets(&template, &independent_commerce).unwrap();
+        assert!(independent.modules.contains_key("commerce"));
+        assert!(!independent.modules.contains_key("customer"));
+        assert!(
+            independent.build_blocker.is_none(),
+            "independent Commerce must be buildable: {:?}",
+            independent.build_blocker
+        );
+
         selection
             .presets
             .extend([ModulePresetId::Commerce, ModulePresetId::Marketplace]);
         let preview = ManifestManager::preview_initial_presets(&template, &selection).unwrap();
-        // Commerce includes Customer through the canonical catalog edge.
+        // Named functional presets explicitly include the local Customer owner.
+        // Independent Commerce composition may select a remote Customer read port.
         // Neither independent Automation nor Digital Case belongs to this union.
         assert_eq!(preview.modules.len(), 38);
         assert!(
-            preview.reasons["customer"]
+            !preview.modules["commerce"]
+                .depends_on
+                .iter()
+                .any(|slug| slug == "customer")
+        );
+        for preset in [ModulePresetId::Commerce, ModulePresetId::Marketplace] {
+            assert!(preview.reasons["customer"].contains(&ModulePresetReason::Preset(preset)));
+        }
+        assert!(
+            !preview.reasons["customer"]
                 .contains(&ModulePresetReason::Dependency("commerce".into()))
         );
         assert!(!preview.modules.contains_key("automation"));

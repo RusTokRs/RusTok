@@ -12,7 +12,7 @@ language: markdown
 - Decision: [Module presets and installation defaults](../../DECISIONS/2026-12-08-module-presets.md).
 - Original planning baseline (2026-12-08) was `412b3ef775e7d8968d226ff42b8869f5532c54d6`.
 - **Delivery order.** Finish [public contracts across all modules](../research/fluid-backend-architecture-unified-plan.md#public-contract-migration-by-module) first. Then [derive builds](../roadmaps/platform-delivery.md#2-derive-and-verify-builds) and verify installation and recovery before launch. Both manifests pass server feature selection and have [prepared CLI installation evidence](#first-end-to-end-scenario). Full preset acceptance remains open.
-- **Pilot and next target.** Follow [Core and Digital Case](#current-pilot-and-digital-case): Core (13) and Digital Case (18). DigiSeller is a tenant-toggleable Digital Case adapter, not a third build.
+- **Pilot and next target.** Follow [Core and Digital Case](#current-pilot-and-digital-case): Core (14) and Digital Case (19). DigiSeller is a tenant-toggleable Digital Case adapter, not a third build.
 - **Reducing modules and connectors.** Start with the [execution order](#83-execution-order). The target is zero separately installed first-party modules whose only job is to connect two owners. See the [AI Order worked example](#ai-order-worked-example) for the first source conversion. See also the [Blog, Product and Media conversions](#remaining-ai-pair-conversions).
 - **Distribution follow-up.** Use the [owner-port migration queue](#89-distribution-owner-port-migration) to move cross-module rules and data access to their owners after the connector conversions.
 - **Optional controls in owner editors.** Use the [UI integration acceptance](#810-optional-integrations-in-owner-editors) for AI actions, SEO fields and the Accounting example.
@@ -22,9 +22,9 @@ This is the separate feature plan for functional module sets, initial compositio
 
 ## Current pilot and Digital Case
 
-[Digital Case](../../modules.digital-case.toml) includes the thirteen Core
-owners plus Digital Keys, Accounting, Flex, Media and the DigiSeller adapter
-(18 registered modules). Shared `rustok-storage` is host infrastructure,
+[Digital Case](../../modules.digital-case.toml) includes the fourteen Core
+owners (including Backup) plus Digital Keys, Accounting, Flex, Media and the
+DigiSeller adapter (19 registered modules). Shared `rustok-storage` is host infrastructure,
 not an extra module. Attachments that contain redeemable keys must stay
 private and respect the owner's existing disclosure permissions.
 Selecting Media does not by itself implement attachment workflows.
@@ -35,6 +35,11 @@ An operator can disable and re-enable it for that tenant without rebuilding
 Digital Case. Keep the standalone launcher available until paid order retry
 and disclosure evidence have been verified across cutover. See the
 [connector owner plan](../../crates/modules/rustok-digiseller-connector/docs/implementation-plan.md).
+
+Online Store and Marketplace explicitly select the Customer owner as a
+functional preset root. Commerce itself uses a host-selected Customer read
+port; Customer is not a hard native dependency of Commerce. Custom
+compositions may connect an independent provider instead.
 
 The pilot runner uses [the browser smoke manifest](../../modules.browser-smoke.toml)
 for Core server selection. Both servers omit embedded clients. Digital Case
@@ -585,11 +590,11 @@ Prioritize [Core and Digital Case](#current-pilot-and-digital-case) within
 the [open preset work](#7-existing-blockers-to-carry-forward). Dated
 checkpoints below describe the state at the time of each change.
 
-- [ ] **MP-01 — Preset catalog and module taxonomy.** Canonical typed preset roots, defaults and advanced choices, stable IDs, catalog validation and owner review. Keep AI Optional and Iggy Connector Core without treating a runtime packaging mode as a third category. Audit Alloy and bridge metadata and document current-vs-target limitations. Confirm all 13 core modules are present in required compositions. Gate: catalog fixtures, unknown/duplicate root rejection, exact defaults and no hardcoded UI graph.
+- [ ] **MP-01 — Preset catalog and module taxonomy.** Canonical typed preset roots, defaults and advanced choices, stable IDs, catalog validation and owner review. Keep AI Optional and Iggy Connector Core without treating a runtime packaging mode as a third category. Audit Alloy and bridge metadata and document current-vs-target limitations. Confirm all 14 core modules are present in required compositions. Gate: catalog fixtures, unknown/duplicate root rejection, exact defaults and no hardcoded UI graph.
 - [ ] **MP-02 — Complete dependency closure and preview.** Resolve from catalog and manifests, include all mandatory roots, deduplicate, enforce explicit exclusions, detect cycles/missing dependencies/conflicts and provide reasons. Reuse existing native/artifact dependency preview. Gate: empty/core-only, default AI, Website+Blog+Community overlap, Commerce+Marketplace overlap, exclusion and version-conflict cases; no writes on preview.
 - [ ] **MP-03 — Core protection and optional lifecycle.** Enforce required membership and backend activation in native/GraphQL/CLI/installer and both admin surfaces. Complete AI optional build and lifecycle, conditional provider/domain bridges, and safe AI job admission/drain/cancellation/settlement. Complete Iggy opt-in and safe route protection, Alloy opt-in and sandbox-independent execution. Check hidden hard dependencies (including Social Graph and Flex) without declaring extra core. Gate: bypass tests, no mandatory AI, Alloy or Iggy broker dependency, safe disable/re-enable/uninstall, no lost accepted work or accidental provider egress.
 - [ ] **MP-04 — Installation composition and immutable preview binding.** Add functional selection to existing installer contracts and CLI/HTTP preview, bind exact reviewed graph and selected surfaces. Preserve backward compatibility only through an explicit owner-approved cutover. Gate: stale revision, tampered inputs, concurrent mutations, retries and deterministic plan/receipt evidence.
-- [ ] **MP-05 — Actual native/distribution composition.** Generate candidate manifest and feature/UI selection from reviewed closure, use existing build/admission and desired/observed deployment flow; prove absent optional modules are not compiled/registered/mounted where applicable. Do not claim physical schema deletion for globally composed migrations. Gate: exact 13-core build; default AI-only addition; Website with builder; headless CRM; optional Iggy broker and Alloy; matching registry, migration and admitted role artifacts. Resolve existing installer rollout blockers; unavailable build/deploy paths must fail closed.
+- [ ] **MP-05 — Actual native/distribution composition.** Generate candidate manifest and feature/UI selection from reviewed closure, use existing build/admission and desired/observed deployment flow; prove absent optional modules are not compiled/registered/mounted where applicable. Do not claim physical schema deletion for globally composed migrations. Gate: exact 14-core build; default AI-only addition; Website with builder; headless CRM; optional Iggy broker and Alloy; matching registry, migration and admitted role artifacts. Resolve existing installer rollout blockers; unavailable build/deploy paths must fail closed.
 - [ ] **MP-06 — First-run Leptos wizard.** Multi-select presets, editable defaults, advanced infrastructure, individual override, dependency explanation, surface choices, demo opt-in and real install status/recovery. Gate: localized accessible keyboard controls, empty selection, preview confirmation, rejected requests and resume/status behavior.
 - [ ] **MP-07 — Next.js and CLI/HTTP parity.** Share the same catalog/preview/confirmation semantics, enforce setup/auth boundaries, and support applicable external Next client selection without auto-provisioning Next. Gate: contract fixtures and mounted client/CLI tests for the same selected composition and error states.
 - [ ] **MP-08 — Post-install preset management.** Both admin module-management clients expose presets and derived statuses; install selected missing closure with one reviewed operation. Never remove shared modules implicitly. Gate: overlapping sets, partial installation, retry, stale preview, existing data preservation and rollback through owner flow.
@@ -1335,7 +1340,7 @@ zero additional module entries. Counts below are the final target.
 
 | Reviewed operation | Required observation after rollout and restart |
 | --- | --- |
-| Install Core with all optional choices cleared | Exactly thirteen Core owners serve. No domain UI, AI, Alloy or Iggy delivery is active. |
+| Install Core with all optional choices cleared | Exactly fourteen Core owners serve. No domain UI, AI, Alloy or Iggy delivery is active. |
 | Add AI alone | Core and AI boot without credentials. No domain connector or paid call appears. |
 | Add `blog` | 17 owners including AI, Content, Taxonomy and Blog. Draft creation becomes available under policy. Media remains absent. |
 | Add `media` | 18 owners. Verify authorized image storage, denial for a disabled integration and continued draft support. |
