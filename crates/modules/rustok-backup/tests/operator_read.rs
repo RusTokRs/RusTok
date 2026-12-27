@@ -2,8 +2,10 @@
 
 use async_graphql::{EmptyMutation, EmptySubscription, Request, Schema, Value};
 use rustok_api::{AuthContext, HostAuthorityContext, Permission, with_host_authority_scope};
-use rustok_backup::{BackupReader, ControlDatabaseConfig, RecoveryLedger, graphql::BackupQuery};
-use rustok_backup_ports::{BackupOverviewRequest, BackupReadPort};
+use rustok_backup::{
+    ArchiveRecord, BackupReader, ControlDatabaseConfig, RecoveryLedger, graphql::BackupQuery,
+};
+use rustok_backup_ports::{BackupArchiveSummary, BackupOverviewRequest, BackupReadPort};
 use sea_orm::{ConnectionTrait, Database, TransactionTrait};
 use serde_json::json;
 use uuid::Uuid;
@@ -41,6 +43,30 @@ fn page(after: Option<&str>) -> Request {
     })))
 }
 
+fn summary(record: &ArchiveRecord) -> BackupArchiveSummary {
+    BackupArchiveSummary {
+        archive_sha256: record.facts.archive_sha256.clone(),
+        archive_bytes: record.facts.archive_bytes.to_string(),
+        registered_at: record.registered_at.clone(),
+        format_version: record.facts.format_version,
+        postgres_major: record.facts.postgres_major,
+        module_count: record.facts.module_count,
+        object_count: record.facts.object_count,
+    }
+}
+
+fn graphql_summary(record: &ArchiveRecord) -> serde_json::Value {
+    json!({
+        "archiveSha256": record.facts.archive_sha256,
+        "archiveBytes": record.facts.archive_bytes.to_string(),
+        "registeredAt": record.registered_at,
+        "formatVersion": record.facts.format_version,
+        "postgresMajor": record.facts.postgres_major,
+        "moduleCount": record.facts.module_count,
+        "objectCount": record.facts.object_count,
+    })
+}
+
 #[tokio::test]
 #[ignore = "requires the disposable real independent control database and archive catalog CI fixture"]
 async fn operator_graphql_reads_catalog_and_schedule_without_tenant_or_execution_authority() {
@@ -53,8 +79,20 @@ async fn operator_graphql_reads_catalog_and_schedule_without_tenant_or_execution
         .await
         .unwrap();
     let expected = ledger.archives(None, 100).await.unwrap();
-    // Retention fixture registers three additional archive catalog facts.
+    // Roundtrip registers two real archives, then the retention rehearsal
+    // appends three immutable history-only rows. They remain catalog facts,
+    // not physical copies or execution authority. Do not delete them or
+    // assume the earlier two-row snapshot still describes this fixture.
+    assert!(expected.next_after.is_none());
     assert_eq!(expected.records.len(), 5);
+    for fixture in ["1".repeat(64), "2".repeat(64), "3".repeat(64)] {
+        assert!(
+            expected
+                .records
+                .iter()
+                .any(|record| record.facts.archive_sha256 == fixture)
+        );
+    }
     let schedule = ledger.schedule_status().await.unwrap();
     for request in [
         page(None),
@@ -81,18 +119,7 @@ async fn operator_graphql_reads_catalog_and_schedule_without_tenant_or_execution
     let first = first.data.into_json().unwrap();
     let first = &first["backupOverview"];
     let record = &expected.records[0];
-    assert_eq!(
-        first["records"],
-        json!([{
-            "archiveSha256": record.facts.archive_sha256,
-            "archiveBytes": record.facts.archive_bytes.to_string(),
-            "registeredAt": record.registered_at,
-            "formatVersion": record.facts.format_version,
-            "postgresMajor": record.facts.postgres_major,
-            "moduleCount": record.facts.module_count,
-            "objectCount": record.facts.object_count,
-        }])
-    );
+    assert_eq!(first["records"], json!([graphql_summary(record)]));
     assert_eq!(first["captureAuthorized"], false);
     assert_eq!(first["restoreAuthorized"], false);
     assert_eq!(first["nextAfter"], record.facts.archive_sha256);
@@ -106,44 +133,55 @@ async fn operator_graphql_reads_catalog_and_schedule_without_tenant_or_execution
             "intervalHours": configured.change.interval_hours,
         })
     );
+    // Traverse every page of the actual accumulated catalog, checking both
+    // public transports against the same stable ordered owner snapshot.
     let manage = HostAuthorityContext::manage(Uuid::new_v4()).unwrap();
-    let mut cursor = record.facts.archive_sha256.as_str();
-    for (index, expected_record) in expected.records.iter().enumerate().skip(1) {
-        let response =
-            with_host_authority_scope(Some(manage), schema.execute(page(Some(cursor)))).await;
-        assert!(response.errors.is_empty(), "{response:?}");
-        let response = response.data.into_json().unwrap();
-        let page = &response["backupOverview"];
-        assert_eq!(page["records"].as_array().unwrap().len(), 1);
-        assert_eq!(
-            page["records"][0]["archiveSha256"],
-            expected_record.facts.archive_sha256
-        );
-        if index + 1 == expected.records.len() {
-            assert!(page["nextAfter"].is_null());
-        } else {
-            assert_eq!(page["nextAfter"], expected_record.facts.archive_sha256);
-        }
-        cursor = expected_record.facts.archive_sha256.as_str();
+    let mut after = None;
+    for (index, record) in expected.records.iter().enumerate() {
+        let next =
+            (index + 1 < expected.records.len()).then_some(record.facts.archive_sha256.as_str());
+        let graphql = with_host_authority_scope(Some(manage), schema.execute(page(after))).await;
+        assert!(graphql.errors.is_empty(), "{graphql:?}");
+        let graphql = graphql.data.into_json().unwrap();
+        let overview = &graphql["backupOverview"];
+        assert_eq!(overview["records"], json!([graphql_summary(record)]));
+        assert_eq!(overview["nextAfter"], json!(next));
+        assert_eq!(overview["captureAuthorized"], false);
+        assert_eq!(overview["restoreAuthorized"], false);
+        assert_eq!(overview["schedule"], first["schedule"]);
+
+        let native = with_host_authority_scope(
+            Some(read),
+            BackupReader.overview(BackupOverviewRequest {
+                after: after.map(str::to_owned),
+                limit: 1,
+            }),
+        )
+        .await
+        .unwrap();
+        assert_eq!(native.records, vec![summary(record)]);
+        assert_eq!(native.next_after.as_deref(), next);
+        assert!(!native.capture_authorized && !native.restore_authorized);
+        after = Some(record.facts.archive_sha256.as_str());
     }
-    let native = with_host_authority_scope(
+    // An exclusive cursor at the final digest must return a genuinely empty
+    // page, not repeat the last record or advertise a phantom continuation.
+    let tail = with_host_authority_scope(Some(read), schema.execute(page(after))).await;
+    assert!(tail.errors.is_empty(), "{tail:?}");
+    let tail = tail.data.into_json().unwrap();
+    assert_eq!(tail["backupOverview"]["records"], json!([]));
+    assert!(tail["backupOverview"]["nextAfter"].is_null());
+    let native_tail = with_host_authority_scope(
         Some(read),
         BackupReader.overview(BackupOverviewRequest {
-            after: None,
+            after: after.map(str::to_owned),
             limit: 1,
         }),
     )
     .await
     .unwrap();
-    assert_eq!(
-        native.records[0].archive_sha256,
-        record.facts.archive_sha256
-    );
-    assert_eq!(
-        native.next_after.as_deref(),
-        Some(record.facts.archive_sha256.as_str())
-    );
-    assert!(!native.capture_authorized && !native.restore_authorized);
+    assert!(native_tail.records.is_empty() && native_tail.next_after.is_none());
+    assert!(!native_tail.capture_authorized && !native_tail.restore_authorized);
     assert_error(
         with_host_authority_scope(
             Some(read),

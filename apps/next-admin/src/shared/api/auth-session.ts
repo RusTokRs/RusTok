@@ -449,6 +449,31 @@ export function authRouteAction(
   return 'reject';
 }
 
+/** The credentials callback is the only publisher of an Auth.js identity.
+ * Auth.js JWT session observations normally re-encode the cookie on every
+ * read (including the proxy). An earlier read may arrive after confirmed
+ * logout or a replacement login. Never let that read mutate the browser's
+ * identity, including by deleting a newer identity on a stale invalid read.
+ * Preserve independent response cookies and every other header unchanged.
+ */
+export function withoutAuthJsSessionCookieWrites(response: Response): Response {
+  const headers = new Headers(response.headers);
+  const cookies = headers.getSetCookie();
+  const retained = cookies.filter((field) => {
+    const separator = field.indexOf('=');
+    const name = separator < 1 ? '' : field.slice(0, separator).trim();
+    return !/^(?:__Secure-)?authjs\.session-token(?:\.\d+)?$/.test(name);
+  });
+  if (retained.length === cookies.length) return response;
+  headers.delete('set-cookie');
+  for (const field of retained) headers.append('set-cookie', field);
+  return new Response(response.body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers
+  });
+}
+
 interface LogoutIdentity {
   sessionId: string | null;
   tenantId: string | null;

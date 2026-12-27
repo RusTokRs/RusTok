@@ -197,6 +197,8 @@ pub enum NativeServerPublicationError {
     Unauthorized,
     #[error("native server signature or signed inventory did not match the reviewed candidate")]
     VerificationRejected,
+    #[error("native release executable materialization failed")]
+    Materialization,
     #[error("native server signature verification unavailable")]
     VerificationUnavailable,
     #[error("native server signing intent is missing, different or already settled")]

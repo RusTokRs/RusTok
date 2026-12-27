@@ -1624,11 +1624,15 @@ mod tests {
             .filter(|(_, spec)| spec.required)
             .map(|(slug, _)| slug.clone())
             .collect::<BTreeSet<_>>();
+        assert!(
+            required.contains("backup"),
+            "Backup is a required Core owner"
+        );
         for (indices, expected_count) in [
-            (&[0][..], 13),
-            (&[0, 1][..], 30),
-            (&[0, 2][..], 18),
-            (&[0, 1, 2][..], 33),
+            (&[0][..], 14),
+            (&[0, 1][..], 31),
+            (&[0, 2][..], 19),
+            (&[0, 1, 2][..], 34),
         ] {
             let include = indices
                 .iter()

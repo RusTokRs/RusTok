@@ -92,3 +92,9 @@ control does not establish Job Object tree containment; an escaped pipe
 holder can also outlive a cancelled blocking pipe adapter. Host freeze,
 escaped processes, credential revocation and provider effects remain
 separate deployment responsibilities.
+
+The shared `NativeStartupProbe` starts a verifier from a private verified
+role snapshot using the existing owned-process supervisor. It clears the
+inherited environment, bounds its nonce-bound response, and separates
+cancellable observation from confirmed child settlement. Consumers retain
+responsibility for authorization and interpretation of process-only evidence.

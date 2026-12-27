@@ -1,9 +1,19 @@
-//! Deployment-owned read-only preflight of an exact admitted native release.
+//! Deployment-owned preparation of an exact admitted native release.
 //! Worker grants do not authorize installation; the operator provisions a
-//! separate, expiring target-bound grant. No serving or installer mutation.
+//! separate, expiring target-bound grant. No serving or rollout mutation.
 use super::*;
 use crate::native_candidate_lease::{database_time_ms, recorded_lease};
-use crate::{NativeServerPublicationVerifier, verify_native_server_inventory};
+use crate::{
+    NativeServerFile, NativeServerPublicationVerifier, OciArtifactReference,
+    verify_native_server_inventory,
+};
+use futures_util::{StreamExt, stream::BoxStream};
+use rustok_runtime::{
+    InstanceLayout, NativeArtifactStage, RoleMaterializationReceipt, RoleMaterializationRequest,
+    inspect_instance_layout, materialize_role, verified_native_cache_entry,
+    verify_materialized_role,
+};
+use std::{path::Path, time::Duration};
 
 const MAX_GRANT_BYTES: usize = 32 * 1024;
 const MAX_RECEIPT_BYTES: usize = 512 * 1024;
@@ -146,11 +156,42 @@ pub struct NativeReleaseInstallBinding {
 pub struct NativeReleaseInstallSelection {
     binding: NativeReleaseInstallBinding,
     grant: NativeReleaseInstallGrant,
+    expected_startup: rustok_runtime::NativeStartupProbeResponse,
 }
 
 impl NativeReleaseInstallSelection {
     pub fn binding(&self) -> &NativeReleaseInstallBinding {
         &self.binding
+    }
+}
+
+/// Exact immutable OCI layer reader. Its output is never trusted without
+/// independently checking the signed inventory's length and digest.
+#[async_trait]
+pub trait NativeReleaseExecutableReader: Send + Sync {
+    async fn read_executable(
+        &self,
+        artifact: &OciArtifactReference,
+        file: &NativeServerFile,
+    ) -> Result<
+        BoxStream<'static, Result<bytes::Bytes, NativeServerPublicationError>>,
+        NativeServerPublicationError,
+    >;
+}
+
+#[async_trait]
+impl<V: NativeReleaseExecutableReader + ?Sized> NativeReleaseExecutableReader
+    for std::sync::Arc<V>
+{
+    async fn read_executable(
+        &self,
+        artifact: &OciArtifactReference,
+        file: &NativeServerFile,
+    ) -> Result<
+        BoxStream<'static, Result<bytes::Bytes, NativeServerPublicationError>>,
+        NativeServerPublicationError,
+    > {
+        (**self).read_executable(artifact, file).await
     }
 }
 
@@ -189,13 +230,14 @@ impl<
         let input = read_input(&tx, &grant).await?;
         tx.commit().await?;
         verify_source_overlay(&self.source_cas, &input.source).await?;
-        self.verify_exact(&input, &grant).await?;
+        let expected_startup = self.verify_exact(&input, &grant).await?;
         let selection = NativeReleaseInstallSelection {
             binding: NativeReleaseInstallBinding {
                 request,
                 admission: input.admission,
             },
             grant,
+            expected_startup,
         };
         self.check_current(&selection).await?;
         Ok(selection)
@@ -208,22 +250,269 @@ impl<
         &self,
         selection: &NativeReleaseInstallSelection,
     ) -> Result<(), NativeServerPublicationError> {
+        self.current_deadline(selection).await.map(|_| ())
+    }
+
+    /// Bound local execution with the authoritative DB clock. Using the
+    /// monotonic sample before the transaction can only shorten the budget,
+    /// including lock waits and commit latency.
+    async fn current_deadline(
+        &self,
+        selection: &NativeReleaseInstallSelection,
+    ) -> Result<tokio::time::Instant, NativeServerPublicationError> {
+        let started = tokio::time::Instant::now();
         let tx = transaction(&self.db).await?;
         let current = require_grant(&tx, &selection.binding.request).await?;
         let input = read_input(&tx, &current).await?;
         if current != selection.grant || input.admission != selection.binding.admission {
             return Err(NativeServerPublicationError::Unauthorized);
         }
-        ensure_unexpired(&tx, &current).await?;
+        let backend =
+            SupportedBackend::new(tx.get_database_backend()).map_err(sea_orm::DbErr::from)?;
+        let now = database_time_ms(&tx, backend).await?;
+        let remaining = current
+            .expires_at_ms
+            .checked_sub(now)
+            .and_then(|value| u64::try_from(value).ok())
+            .filter(|value| *value > 0)
+            .ok_or(NativeServerPublicationError::Unauthorized)?;
+        let deadline = started
+            .checked_add(Duration::from_millis(remaining))
+            .ok_or(NativeServerPublicationError::Unauthorized)?;
         tx.commit().await?;
-        Ok(())
+        if tokio::time::Instant::now() >= deadline {
+            return Err(NativeServerPublicationError::Unauthorized);
+        }
+        Ok(deadline)
+    }
+
+    /// Stage every signed executable (including an optional Iggy companion)
+    /// into the existing deployment cache of the exact prepared target. A
+    /// serialized binding cannot enter this method in place of the selection.
+    /// This writes only inert digest-addressed bytes, not a rollout or a role.
+    pub async fn stage_executables(
+        &self,
+        selection: &NativeReleaseInstallSelection,
+        instance_root: &Path,
+    ) -> Result<(), NativeServerPublicationError>
+    where
+        V: NativeReleaseExecutableReader,
+    {
+        self.check_current(selection).await?;
+        let layout = install_layout(selection, instance_root)?;
+        let server = &selection.binding.admission.bundle_payload.publication;
+        let mut verified = Vec::new();
+        // Every layer must be complete before any newly downloaded bytes are
+        // published. Reuse only verified cache entries, never partial files.
+        for file in &server.inventory.files {
+            self.check_current(selection).await?;
+            if verified_native_cache_entry(&layout, &file.digest, file.bytes)
+                .map_err(|_| NativeServerPublicationError::Materialization)?
+            {
+                continue;
+            }
+            let stage = tokio::time::timeout(Duration::from_secs(300), async {
+                let mut stage = NativeArtifactStage::begin(&layout, &file.digest, file.bytes)
+                    .map_err(|_| NativeServerPublicationError::Materialization)?;
+                let mut stream = self
+                    .verifier
+                    .read_executable(&server.command.artifact, file)
+                    .await?;
+                while let Some(chunk) = stream.next().await {
+                    stage
+                        .append(&chunk?)
+                        .await
+                        .map_err(|_| NativeServerPublicationError::Materialization)?;
+                }
+                stage
+                    .finish()
+                    .await
+                    .map_err(|_| NativeServerPublicationError::Materialization)
+            })
+            .await
+            .map_err(|_| NativeServerPublicationError::VerificationUnavailable)??;
+            verified.push(stage);
+        }
+        for stage in verified {
+            self.check_current(selection).await?;
+            stage
+                .publish()
+                .map_err(|_| NativeServerPublicationError::Materialization)?;
+        }
+        self.check_current(selection).await?;
+        // Check every exact cache entry again, including replayed entries.
+        check_install_cache(&layout, &server.inventory.files)?;
+        self.check_current(selection).await
+    }
+
+    /// Prepare the exact independently selected role set using the existing
+    /// runtime materializer. All signed companion bytes must already be staged.
+    /// Native bundle payload digest, not an OCI image digest, names the local
+    /// immutable release directory. Neither this command nor its receipts
+    /// create a distribution release, rollout, health report, or serving right.
+    pub async fn materialize_selected_roles(
+        &self,
+        selection: &NativeReleaseInstallSelection,
+        instance_root: &Path,
+    ) -> Result<Vec<RoleMaterializationReceipt>, NativeServerPublicationError> {
+        self.check_current(selection).await?;
+        let layout = install_layout(selection, instance_root)?;
+        let admission = &selection.binding.admission;
+        let payload = &admission.bundle_payload;
+        let requests = selected_role_requests(selection)?;
+        check_install_cache(&layout, &payload.publication.inventory.files)?;
+        let mut receipts = Vec::with_capacity(requests.len());
+        for request in &requests {
+            self.check_current(selection).await?;
+            let current = install_layout(selection, instance_root)?;
+            if current != layout {
+                return Err(NativeServerPublicationError::Unauthorized);
+            }
+            // The copy is blocking and immutable. Never hold an owner lock
+            // while it runs; a withdrawn grant cannot receive a success result.
+            let request = request.clone();
+            let role_layout = layout.clone();
+            let receipt =
+                tokio::task::spawn_blocking(move || materialize_role(&role_layout, request))
+                    .await
+                    .map_err(|_| NativeServerPublicationError::Materialization)?
+                    .map_err(|_| NativeServerPublicationError::Materialization)?;
+            self.check_current(selection).await?;
+            receipts.push(receipt);
+        }
+        // Do not publish an aggregate success without rereading each existing
+        // role and exact operation journal. Inert partial copies may be reused by
+        // an authorized replay, but they do not constitute a completed return.
+        let current = install_layout(selection, instance_root)?;
+        if current != layout {
+            return Err(NativeServerPublicationError::Unauthorized);
+        }
+        for request in &requests {
+            let request = request.clone();
+            let role_layout = layout.clone();
+            tokio::task::spawn_blocking(move || verify_materialized_role(&role_layout, &request))
+                .await
+                .map_err(|_| NativeServerPublicationError::Materialization)?
+                .map_err(|_| NativeServerPublicationError::Materialization)?;
+        }
+        check_install_cache(&layout, &payload.publication.inventory.files)?;
+        self.check_current(selection).await?;
+        Ok(receipts)
+    }
+
+    /// Explicit offline process-only check of the exact prepared server. All
+    /// selected roles share the identical signed binary; verify every role
+    /// journal, then execute one private snapshot with a fresh challenge.
+    /// The signed test evidence fixes its expected composition identity.
+    /// No application bootstrap, rollout, health or serving is authorized.
+    #[cfg(any(target_os = "linux", windows))]
+    pub async fn probe_prepared_roles(
+        &self,
+        selection: &NativeReleaseInstallSelection,
+        instance_root: &Path,
+    ) -> Result<rustok_runtime::NativeStartupProbeResponse, NativeServerPublicationError> {
+        use rustok_runtime::{NativeStartupProbe, snapshot_native_role_for_probe};
+        self.check_current(selection).await?;
+        let layout = install_layout(selection, instance_root)?;
+        let requests = selected_role_requests(selection)?;
+        let files = &selection
+            .binding
+            .admission
+            .bundle_payload
+            .publication
+            .inventory
+            .files;
+        check_install_cache(&layout, files)?;
+        for request in &requests {
+            self.check_current(selection).await?;
+            let request = request.clone();
+            let layout = layout.clone();
+            tokio::task::spawn_blocking(move || verify_materialized_role(&layout, &request))
+                .await
+                .map_err(|_| NativeServerPublicationError::Materialization)?
+                .map_err(|_| NativeServerPublicationError::Materialization)?;
+        }
+        let probe_layout = layout.clone();
+        let request = requests[0].clone();
+        let snapshot = tokio::task::spawn_blocking(move || {
+            snapshot_native_role_for_probe(&probe_layout, &request)
+        })
+        .await
+        .map_err(|_| NativeServerPublicationError::Materialization)?
+        .map_err(|_| NativeServerPublicationError::Materialization)?;
+        if install_layout(selection, instance_root)? != layout {
+            return Err(NativeServerPublicationError::Unauthorized);
+        }
+        let deadline = self.current_deadline(selection).await?;
+        let mut probe = NativeStartupProbe::start(snapshot)
+            .await
+            .map_err(|_| NativeServerPublicationError::VerificationRejected)?;
+        // The child stays owned outside both futures. If grant renewal/read
+        // stalls, expiry or withdrawal still fails closed and settles it.
+        let result = {
+            let observe = probe.observe();
+            let watch = async {
+                loop {
+                    tokio::time::sleep(Duration::from_millis(200)).await;
+                    match tokio::time::timeout(
+                        Duration::from_millis(800),
+                        self.check_current(selection),
+                    )
+                    .await
+                    {
+                        Ok(Ok(())) => {}
+                        Ok(Err(error)) => break error,
+                        Err(_) => break NativeServerPublicationError::Unauthorized,
+                    }
+                }
+            };
+            tokio::pin!(observe, watch);
+            tokio::select! {
+                biased;
+                _ = tokio::time::sleep_until(deadline) => Err(NativeServerPublicationError::Unauthorized),
+                error = &mut watch => Err(error),
+                response = &mut observe => response.map_err(|_| NativeServerPublicationError::VerificationRejected),
+            }
+        };
+        probe
+            .settle()
+            .await
+            .map_err(|_| NativeServerPublicationError::VerificationUnavailable)?;
+        let response = result?;
+        if response.composition_hash != selection.expected_startup.composition_hash
+            || response.composition_revision != selection.expected_startup.composition_revision
+        {
+            return Err(NativeServerPublicationError::VerificationRejected);
+        }
+        if install_layout(selection, instance_root)? != layout {
+            return Err(NativeServerPublicationError::Unauthorized);
+        }
+        check_install_cache(&layout, files)?;
+        for request in requests {
+            let layout = layout.clone();
+            tokio::task::spawn_blocking(move || verify_materialized_role(&layout, &request))
+                .await
+                .map_err(|_| NativeServerPublicationError::Materialization)?
+                .map_err(|_| NativeServerPublicationError::Materialization)?;
+        }
+        self.check_current(selection).await?;
+        Ok(response)
+    }
+
+    #[cfg(not(any(target_os = "linux", windows)))]
+    pub async fn probe_prepared_roles(
+        &self,
+        _selection: &NativeReleaseInstallSelection,
+        _instance_root: &Path,
+    ) -> Result<rustok_runtime::NativeStartupProbeResponse, NativeServerPublicationError> {
+        Err(NativeServerPublicationError::VerificationUnavailable)
     }
 
     async fn verify_exact(
         &self,
         input: &InstallInput,
         grant: &NativeReleaseInstallGrant,
-    ) -> Result<(), NativeServerPublicationError> {
+    ) -> Result<rustok_runtime::NativeStartupProbeResponse, NativeServerPublicationError> {
         let saved = &input.admission;
         let command = &saved.command.qualification;
         let server = &saved.bundle_payload.publication;
@@ -289,8 +578,47 @@ impl<
         {
             return Err(NativeServerPublicationError::VerificationRejected);
         }
-        Ok(())
+        Ok(NativeReleaseTestEvidence::verify_for(
+            &documents.tests,
+            server,
+            &command.build_evidence,
+            plan,
+        )?
+        .startup_probe)
     }
+}
+
+fn selected_role_requests(
+    selection: &NativeReleaseInstallSelection,
+) -> Result<Vec<RoleMaterializationRequest>, NativeServerPublicationError> {
+    let admission = &selection.binding.admission;
+    let payload = &admission.bundle_payload;
+    let operation_id = selection.binding.request.context.idempotency_key;
+    let mut requests = Vec::with_capacity(payload.selected_roles.roles.len());
+    // The sealed selection was rederived from the independently required
+    // role set. Be explicit that every current role uses the fixed server,
+    // not the companion executable or the manifest digest.
+    let server = payload
+        .publication
+        .inventory
+        .files
+        .first()
+        .ok_or(NativeServerPublicationError::VerificationRejected)?;
+    for role in &payload.selected_roles.roles {
+        if role.artifact_digest != server.digest {
+            return Err(NativeServerPublicationError::VerificationRejected);
+        }
+        requests.push(RoleMaterializationRequest {
+            operation_id,
+            role: role.role.as_str().into(),
+            bundle_digest: admission.payload_digest.clone(),
+            artifact_digest: role.artifact_digest.clone(),
+        });
+    }
+    if requests.is_empty() {
+        return Err(NativeServerPublicationError::VerificationRejected);
+    }
+    Ok(requests)
 }
 
 async fn transaction(
@@ -308,6 +636,36 @@ async fn ensure_unexpired(
     let backend = SupportedBackend::new(tx.get_database_backend()).map_err(sea_orm::DbErr::from)?;
     if database_time_ms(tx, backend).await? >= grant.expires_at_ms {
         return Err(NativeServerPublicationError::Unauthorized);
+    }
+    Ok(())
+}
+
+fn install_layout(
+    selection: &NativeReleaseInstallSelection,
+    instance_root: &Path,
+) -> Result<InstanceLayout, NativeServerPublicationError> {
+    let root = instance_root
+        .to_str()
+        .filter(|_| instance_root.is_absolute())
+        .ok_or(NativeServerPublicationError::InvalidCommand)?;
+    let layout = inspect_instance_layout(root, instance_root)
+        .map_err(|_| NativeServerPublicationError::Materialization)?;
+    if layout.placement().instance_id != selection.binding.request.target_id {
+        return Err(NativeServerPublicationError::Unauthorized);
+    }
+    Ok(layout)
+}
+
+fn check_install_cache(
+    layout: &InstanceLayout,
+    files: &[NativeServerFile],
+) -> Result<(), NativeServerPublicationError> {
+    for file in files {
+        if !verified_native_cache_entry(layout, &file.digest, file.bytes)
+            .map_err(|_| NativeServerPublicationError::Materialization)?
+        {
+            return Err(NativeServerPublicationError::Materialization);
+        }
     }
     Ok(())
 }

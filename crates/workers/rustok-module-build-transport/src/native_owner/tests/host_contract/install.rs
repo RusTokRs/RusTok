@@ -1,6 +1,9 @@
 //! Actual owner installation preflight after the independent builder grant
 //! has been withdrawn. Local signed fixture only, no deployment mutation.
 use super::*;
+use rustok_runtime::{
+    InstanceLayout, InstancePlacement, prepare_instance_layout, verified_native_cache_entry,
+};
 use sea_orm::{DbBackend, Statement, TransactionTrait};
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -11,6 +14,7 @@ pub(super) async fn check_install(
     assignment: &NativeOwnerAssignment,
     admitted: &NativeOwnerAdmissionReceipt,
     verifier: Arc<Verifier>,
+    _expected_composition_match: bool,
 ) {
     let make_service = || {
         ModuleControlPlane::new(db.clone()).native_release_installation(
@@ -91,6 +95,289 @@ pub(super) async fn check_install(
         selection.binding().admission.payload_digest,
         admitted.payload_digest
     );
+    // Materialize only into the already prepared, exact target's existing
+    // cache. No release-role directories or process state may appear.
+    let local = tempfile::tempdir().unwrap();
+    let layout_for = |id| {
+        let layout = InstanceLayout::resolve(
+            InstancePlacement {
+                instance_id: id,
+                root: local.path().join(id.to_string()).display().to_string(),
+            },
+            local.path(),
+        )
+        .unwrap();
+        prepare_instance_layout(&layout).unwrap();
+        layout
+    };
+    let layout = layout_for(request.target_id);
+    let foreign = layout_for(Uuid::new_v4());
+    assert!(matches!(
+        service.stage_executables(&selection, foreign.root()).await,
+        Err(NativeServerPublicationError::Unauthorized)
+    ));
+    let file = &selection
+        .binding()
+        .admission
+        .bundle_payload
+        .publication
+        .inventory
+        .files[0];
+    let cache = layout.deployment_cache_entry(&file.digest).unwrap();
+    assert!(matches!(
+        service
+            .materialize_selected_roles(&selection, foreign.root())
+            .await,
+        Err(NativeServerPublicationError::Unauthorized)
+    ));
+    assert!(
+        service
+            .materialize_selected_roles(&selection, layout.root())
+            .await
+            .is_err()
+    );
+    assert!(
+        !layout
+            .platform_bundle(&admitted.payload_digest)
+            .unwrap()
+            .exists()
+    );
+    // Substitute bytes after preflight, i.e. during the distinct cache read.
+    let original = verifier.replace_server_file(b"wrong executable bytes".to_vec());
+    assert!(
+        service
+            .stage_executables(&selection, layout.root())
+            .await
+            .is_err()
+    );
+    assert!(!cache.exists());
+    verifier.replace_server_file(original);
+    let iggy = &selection
+        .binding()
+        .admission
+        .bundle_payload
+        .publication
+        .inventory
+        .files[1];
+    let iggy_cache = layout.deployment_cache_entry(&iggy.digest).unwrap();
+    // A corrupted companion prevents publication of either new layer.
+    let original_iggy = verifier.replace_iggy_file(b"wrong companion bytes".to_vec());
+    assert!(
+        service
+            .stage_executables(&selection, layout.root())
+            .await
+            .is_err()
+    );
+    assert!(!cache.exists());
+    assert!(!iggy_cache.exists());
+    verifier.replace_iggy_file(original_iggy);
+    service
+        .stage_executables(&selection, layout.root())
+        .await
+        .unwrap();
+    assert!(verified_native_cache_entry(&layout, &file.digest, file.bytes).unwrap());
+    assert_eq!(std::fs::read(&cache).unwrap(), signed::FIXTURE_SERVER);
+    assert_eq!(std::fs::read(&iggy_cache).unwrap(), b"fixture iggy bytes");
+    assert!(verified_native_cache_entry(&layout, &iggy.digest, iggy.bytes).unwrap());
+    assert!(
+        !layout
+            .platform_bundle(&admitted.payload_digest)
+            .unwrap()
+            .exists()
+    );
+    // Same immutable coordinates resume without a new download.
+    let original = verifier.replace_server_file(b"no transfer on replay".to_vec());
+    service
+        .stage_executables(&selection, layout.root())
+        .await
+        .unwrap();
+    verifier.replace_server_file(original);
+
+    // Only the reviewed roles become prepared through the existing runtime
+    // paths and operation journal. Companion integrity is mandatory even
+    // though no role is mapped to the broker file itself.
+    std::fs::write(&iggy_cache, b"corrupt cached companion").unwrap();
+    assert!(
+        service
+            .materialize_selected_roles(&selection, layout.root())
+            .await
+            .is_err()
+    );
+    assert!(
+        !layout
+            .platform_bundle(&admitted.payload_digest)
+            .unwrap()
+            .exists()
+    );
+    std::fs::write(&iggy_cache, b"fixture iggy bytes").unwrap();
+    let receipts = service
+        .materialize_selected_roles(&selection, layout.root())
+        .await
+        .unwrap();
+    let roles = &admitted.bundle_payload.selected_roles.roles;
+    assert_eq!(receipts.len(), roles.len());
+    for (receipt, role) in receipts.iter().zip(roles) {
+        assert_eq!(receipt.operation_id, request.context.idempotency_key);
+        assert_eq!(receipt.role, role.role.as_str());
+        assert_eq!(receipt.bundle_digest, admitted.payload_digest);
+        assert_eq!(receipt.artifact_digest, role.artifact_digest);
+        assert!(!receipt.resumed);
+        let path = layout
+            .platform_role(&admitted.payload_digest, role.role.as_str())
+            .unwrap();
+        assert_eq!(receipt.materialization_path, path.display().to_string());
+        assert_eq!(
+            std::fs::read(path.join("artifact")).unwrap(),
+            signed::FIXTURE_SERVER
+        );
+    }
+    assert!(
+        !layout
+            .platform_role(&admitted.payload_digest, "monolith")
+            .unwrap()
+            .exists()
+    );
+    assert!(
+        !layout
+            .platform_role(&admitted.payload_digest, "admin_ssr")
+            .unwrap()
+            .exists()
+    );
+    assert!(
+        service
+            .materialize_selected_roles(&selection, layout.root())
+            .await
+            .unwrap()
+            .iter()
+            .all(|receipt| receipt.resumed)
+    );
+    #[cfg(target_os = "linux")]
+    {
+        let work_before = work_entries(&layout.work());
+        let response = Box::pin(service.probe_prepared_roles(&selection, layout.root())).await;
+        if _expected_composition_match {
+            let response = response.unwrap();
+            assert!(response.matches_challenge(response.nonce));
+            assert_eq!(response.composition_hash, "a".repeat(64));
+        } else {
+            assert!(matches!(
+                response,
+                Err(NativeServerPublicationError::VerificationRejected)
+            ));
+        }
+        assert_eq!(work_entries(&layout.work()), work_before);
+        assert!(
+            Box::pin(service.probe_prepared_roles(&selection, foreign.root()))
+                .await
+                .is_err()
+        );
+    }
+    // Rejected journal substitution neither rewrites the record nor yields
+    // aggregate success; exact restored bytes can be revalidated.
+    let journal = layout
+        .deployment_operation_journal(&request.context.idempotency_key.to_string())
+        .unwrap()
+        .join(format!("{}.json", roles[0].role.as_str()));
+    let saved = std::fs::read(&journal).unwrap();
+    std::fs::write(&journal, b"{}").unwrap();
+    assert!(
+        service
+            .materialize_selected_roles(&selection, layout.root())
+            .await
+            .is_err()
+    );
+    assert!(
+        Box::pin(service.probe_prepared_roles(&selection, layout.root()))
+            .await
+            .is_err()
+    );
+    assert_eq!(std::fs::read(&journal).unwrap(), b"{}");
+    std::fs::write(&journal, saved).unwrap();
+
+    // The actual offline child has entered its private working directory
+    // before revocation. No successful observation or leftover private
+    // snapshot may survive withdrawal of the independent grant.
+    #[cfg(target_os = "linux")]
+    {
+        let mut probe_grant = grant.clone();
+        probe_grant.request.context.idempotency_key = Uuid::new_v4();
+        probe_grant.request.target_id = Uuid::new_v4();
+        assert!(registry.approve(probe_grant.clone()).await.unwrap());
+        let probe_layout = layout_for(probe_grant.request.target_id);
+        let probe_service = make_service();
+        let probe_selection = probe_service
+            .prepare(probe_grant.request.clone())
+            .await
+            .unwrap();
+        probe_service
+            .stage_executables(&probe_selection, probe_layout.root())
+            .await
+            .unwrap();
+        probe_service
+            .materialize_selected_roles(&probe_selection, probe_layout.root())
+            .await
+            .unwrap();
+        let work = probe_layout.work();
+        let work_before = work_entries(&work);
+        let pending = tokio::spawn(async move {
+            Box::pin(probe_service.probe_prepared_roles(&probe_selection, probe_layout.root()))
+                .await
+        });
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                if std::fs::read_dir(&work)
+                    .unwrap()
+                    .any(|entry| entry.unwrap().path().join("started").is_file())
+                {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .unwrap();
+        registry.revoke(probe_grant).await.unwrap();
+        assert!(matches!(
+            pending.await.unwrap(),
+            Err(NativeServerPublicationError::Unauthorized)
+        ));
+        assert_eq!(work_entries(&work), work_before);
+    }
+
+    // A distinct target grant is revoked while its download is in flight.
+    let mut stage_grant = grant.clone();
+    stage_grant.request.context.idempotency_key = Uuid::new_v4();
+    stage_grant.request.target_id = Uuid::new_v4();
+    assert!(registry.approve(stage_grant.clone()).await.unwrap());
+    let stage_layout = layout_for(stage_grant.request.target_id);
+    let stage_cache = stage_layout.deployment_cache_entry(&file.digest).unwrap();
+    let stage_service = make_service();
+    let stage_selection = stage_service
+        .prepare(stage_grant.request.clone())
+        .await
+        .unwrap();
+    verifier.stall.store(true, Ordering::SeqCst);
+    let pending_stage = tokio::spawn(async move {
+        stage_service
+            .stage_executables(&stage_selection, stage_layout.root())
+            .await
+    });
+    tokio::time::timeout(Duration::from_secs(10), verifier.entered.notified())
+        .await
+        .unwrap();
+    registry.revoke(stage_grant).await.unwrap();
+    verifier.resume.notify_one();
+    assert!(matches!(
+        pending_stage.await.unwrap(),
+        Err(NativeServerPublicationError::Unauthorized)
+    ));
+    assert!(!stage_cache.exists());
+    assert_eq!(
+        std::fs::read_dir(stage_cache.parent().unwrap())
+            .unwrap()
+            .count(),
+        0
+    );
     let restarted = make_service();
     let replay = restarted.prepare(request.clone()).await.unwrap();
     assert_eq!(replay.binding(), selection.binding());
@@ -116,6 +403,17 @@ pub(super) async fn check_install(
         service.check_current(&selection).await,
         Err(NativeServerPublicationError::Unauthorized)
     ));
+    assert!(matches!(
+        service
+            .materialize_selected_roles(&selection, layout.root())
+            .await,
+        Err(NativeServerPublicationError::Unauthorized)
+    ));
+    assert!(
+        Box::pin(service.probe_prepared_roles(&selection, layout.root()))
+            .await
+            .is_err()
+    );
     assert!(!registry.approve(grant.clone()).await.unwrap());
     assert!(service.prepare(request).await.is_err());
 
@@ -157,5 +455,26 @@ pub(super) async fn check_install(
         .unwrap()
         .try_get("", "count")
         .unwrap();
-    assert_eq!(count, 1);
+    assert_eq!(count, if cfg!(target_os = "linux") { 3 } else { 2 });
+    let remaining: i64 = db
+        .query_one_raw(Statement::from_string(
+            db.get_database_backend(),
+            "SELECT count(*) AS count FROM module_native_release_install_grants WHERE enabled=1",
+        ))
+        .await
+        .unwrap()
+        .unwrap()
+        .try_get("", "count")
+        .unwrap();
+    assert_eq!(remaining, 0);
+}
+
+#[cfg(target_os = "linux")]
+fn work_entries(work: &Path) -> Vec<std::ffi::OsString> {
+    let mut entries: Vec<_> = std::fs::read_dir(work)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect();
+    entries.sort();
+    entries
 }

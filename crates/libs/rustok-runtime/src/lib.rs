@@ -44,11 +44,15 @@ pub use worker_stop::{may_admit_next_worker_operation, wait_for_worker_retry_or_
 #[cfg(test)]
 mod contract_tests;
 
+#[cfg(any(target_os = "linux", windows))]
+pub use deployment::NativeStartupProbe;
+pub use deployment::NativeStartupProbeError;
 pub use deployment::{
-    MAX_DEPLOYMENT_ARTIFACT_BYTES, NATIVE_STARTUP_PROBE_COMMAND, NativeRoleProbeSnapshot,
-    NativeStartupProbeResponse, RoleMaterializationError, RoleMaterializationReceipt,
-    RoleMaterializationRequest, materialize_role, snapshot_native_role_for_probe,
-    verify_native_artifact_digest, verify_open_native_artifact,
+    MAX_DEPLOYMENT_ARTIFACT_BYTES, NATIVE_STARTUP_PROBE_COMMAND, NativeArtifactStage,
+    NativeRoleProbeSnapshot, NativeStartupProbeResponse, RoleMaterializationError,
+    RoleMaterializationReceipt, RoleMaterializationRequest, VerifiedNativeArtifactStage,
+    materialize_role, snapshot_native_role_for_probe, verified_native_cache_entry,
+    verify_materialized_role, verify_native_artifact_digest, verify_open_native_artifact,
 };
 
 pub use layout::{

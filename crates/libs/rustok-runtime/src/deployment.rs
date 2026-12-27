@@ -21,11 +21,18 @@ use crate::{InstanceLayout, InstanceLayoutError};
 
 const ARTIFACT_FILE: &str = "artifact";
 const RECEIPT_FILE: &str = "materialization.json";
+const MAX_ROLE_RECEIPT_BYTES: u64 = 64 * 1024;
 
 /// Shared upper bound for publishing and materializing one native role artifact.
 pub const MAX_DEPLOYMENT_ARTIFACT_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 
+mod staging;
+pub use staging::{NativeArtifactStage, VerifiedNativeArtifactStage, verified_native_cache_entry};
 mod startup_probe;
+#[cfg(any(target_os = "linux", windows))]
+pub use startup_probe::NativeStartupProbe;
+pub use startup_probe::NativeStartupProbeError;
+
 pub use startup_probe::{
     NATIVE_STARTUP_PROBE_COMMAND, NativeRoleProbeSnapshot, NativeStartupProbeResponse,
     snapshot_native_role_for_probe,
@@ -92,17 +99,7 @@ pub fn materialize_role(
     layout: &InstanceLayout,
     request: RoleMaterializationRequest,
 ) -> Result<RoleMaterializationReceipt, RoleMaterializationError> {
-    validate_request(&request)?;
-    let role_path = layout.platform_role(&request.bundle_digest, &request.role)?;
-    crate::layout::reject_managed_links(layout.root(), &role_path)?;
-    let receipt = RoleMaterializationReceipt {
-        operation_id: request.operation_id,
-        role: request.role.clone(),
-        bundle_digest: request.bundle_digest.clone(),
-        artifact_digest: request.artifact_digest.clone(),
-        materialization_path: role_path.display().to_string(),
-        resumed: false,
-    };
+    let (role_path, receipt) = role_coordinates(layout, &request)?;
 
     let receipt = match fs::symlink_metadata(&role_path) {
         Ok(_) => verify_existing_materialization(&role_path, &receipt, false)?,
@@ -116,6 +113,42 @@ pub fn materialize_role(
     };
     write_journal(layout, &receipt)?;
     Ok(receipt)
+}
+
+/// Read-only check of the exact prepared role and its operation-local journal.
+/// It neither repairs missing bytes nor creates a journal for another operation.
+/// The receipt remains non-authoritative and cannot authorize launch.
+pub fn verify_materialized_role(
+    layout: &InstanceLayout,
+    request: &RoleMaterializationRequest,
+) -> Result<RoleMaterializationReceipt, RoleMaterializationError> {
+    let (role_path, expected) = role_coordinates(layout, request)?;
+    let receipt = verify_existing_materialization(&role_path, &expected, false)?;
+    let journal = layout
+        .deployment_operation_journal(&request.operation_id.to_string())?
+        .join(format!("{}.json", request.role));
+    crate::layout::reject_managed_links(layout.root(), &journal)?;
+    let metadata = fs::symlink_metadata(&journal).map_err(|error| io_error(&journal, error))?;
+    verify_journal_receipt(&journal, &metadata, &receipt)?;
+    Ok(receipt)
+}
+
+fn role_coordinates(
+    layout: &InstanceLayout,
+    request: &RoleMaterializationRequest,
+) -> Result<(std::path::PathBuf, RoleMaterializationReceipt), RoleMaterializationError> {
+    validate_request(request)?;
+    let role_path = layout.platform_role(&request.bundle_digest, &request.role)?;
+    crate::layout::reject_managed_links(layout.root(), &role_path)?;
+    let receipt = RoleMaterializationReceipt {
+        operation_id: request.operation_id,
+        role: request.role.clone(),
+        bundle_digest: request.bundle_digest.clone(),
+        artifact_digest: request.artifact_digest.clone(),
+        materialization_path: role_path.display().to_string(),
+        resumed: false,
+    };
+    Ok((role_path, receipt))
 }
 
 fn validate_request(request: &RoleMaterializationRequest) -> Result<(), RoleMaterializationError> {
@@ -214,12 +247,7 @@ fn verify_existing_materialization(
     ensure_materialization_directory(target)?;
     ensure_exact_materialization_entries(target)?;
     let receipt_path = target.join(RECEIPT_FILE);
-    let bytes = fs::read(&receipt_path).map_err(|source| io_error(&receipt_path, source))?;
-    let stored: RoleMaterializationReceipt =
-        serde_json::from_slice(&bytes).map_err(|source| RoleMaterializationError::Receipt {
-            path: receipt_path.display().to_string(),
-            source,
-        })?;
+    let stored = read_role_receipt(&receipt_path)?;
     if stored.operation_id.is_nil()
         || (require_origin_operation && stored.operation_id != expected.operation_id)
         || stored.role != expected.role
@@ -444,12 +472,7 @@ fn verify_journal_receipt(
             path.display().to_string(),
         ));
     }
-    let bytes = fs::read(path).map_err(|source| io_error(path, source))?;
-    let stored: RoleMaterializationReceipt =
-        serde_json::from_slice(&bytes).map_err(|source| RoleMaterializationError::Receipt {
-            path: path.display().to_string(),
-            source,
-        })?;
+    let stored = read_role_receipt(path)?;
     if stored.operation_id != expected.operation_id
         || stored.role != expected.role
         || stored.bundle_digest != expected.bundle_digest
@@ -463,12 +486,44 @@ fn verify_journal_receipt(
     Ok(())
 }
 
+fn read_role_receipt(path: &Path) -> Result<RoleMaterializationReceipt, RoleMaterializationError> {
+    let metadata = fs::symlink_metadata(path).map_err(|source| io_error(path, source))?;
+    if !metadata.is_file()
+        || metadata.file_type().is_symlink()
+        || metadata.len() > MAX_ROLE_RECEIPT_BYTES
+    {
+        return Err(RoleMaterializationError::ExistingMaterializationMismatch(
+            path.display().to_string(),
+        ));
+    }
+    let mut bytes = Vec::new();
+    File::open(path)
+        .map_err(|source| io_error(path, source))?
+        .take(MAX_ROLE_RECEIPT_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|source| io_error(path, source))?;
+    if bytes.len() as u64 > MAX_ROLE_RECEIPT_BYTES {
+        return Err(RoleMaterializationError::ExistingMaterializationMismatch(
+            path.display().to_string(),
+        ));
+    }
+    serde_json::from_slice(&bytes).map_err(|source| RoleMaterializationError::Receipt {
+        path: path.display().to_string(),
+        source,
+    })
+}
+
 fn write_new_json<T: Serialize>(path: &Path, value: &T) -> Result<(), RoleMaterializationError> {
     let bytes =
         serde_json::to_vec_pretty(value).map_err(|source| RoleMaterializationError::Receipt {
             path: path.display().to_string(),
             source,
         })?;
+    if bytes.len() as u64 > MAX_ROLE_RECEIPT_BYTES {
+        return Err(RoleMaterializationError::ExistingMaterializationMismatch(
+            path.display().to_string(),
+        ));
+    }
     let mut file = OpenOptions::new()
         .write(true)
         .create_new(true)

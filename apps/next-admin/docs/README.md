@@ -590,10 +590,15 @@ hook; localized failures do not imply a committed password/email change
 failed. Rejected sign-in does not clear another existing session.
 
 Staging prevents partial responses assembled by the host, but does not make
-browser cookie delivery transactional. A previously expired Auth.js identity
-with a remaining Rustok cookie, concurrent login/logout and stale responses
-remain separate recovery gates. Mounted verification with the locked Auth.js
-dependency is pending.
+browser cookie delivery transactional. Auth.js session reads (GET/POST) and
+the final authenticated proxy response are read-only identity observations:
+discard Auth.js session-cookie writes, including renewal and deletion of
+chunks, while preserving unrelated cookie directives and other headers.
+Late observations cannot reissue a logged-out identity or erase a replacement
+login. The session projection reports the decoded JWT's actual expiry rather
+than a rolling read expiry. Only credential establishment publishes identity;
+confirmed logout stages its exact deletion. Concurrent credential establishment
+and explicit logout delivery remain separate recovery gates.
 
 ### Typed translation namespaces
 

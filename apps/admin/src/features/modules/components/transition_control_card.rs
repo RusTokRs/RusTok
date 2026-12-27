@@ -255,14 +255,12 @@ pub fn TransitionControlCard(
                         // Finalize Transition Button
                         {if can_finalize {
                             Some(view! {
-                                <button
-                                    type="button"
-                                    class="inline-flex items-center justify-center rounded-md bg-emerald-600 px-3 py-1.5 text-xs font-medium text-white transition-colors hover:bg-emerald-500 disabled:opacity-50"
-                                    disabled=move || is_busy.get()
-                                    on:click=move |_| { set_show_finalize.update(|value| *value = !*value); set_show_rollback_prompt.set(false); }
+                                <Button variant=ButtonVariant::Default size=Size::Sm
+                                    disabled=Signal::derive(move || is_busy.get())
+                                    on_click=Box::new(move || { set_show_finalize.update(|value| *value = !*value); set_show_rollback_prompt.set(false); })
                                 >
                                     {move || i18n.translate("modules.inventory.finalize_review")}
-                                </button>
+                                </Button>
                             })
                         } else {
                             None
@@ -271,14 +269,12 @@ pub fn TransitionControlCard(
                         // Rollback Button
                         {if can_rollback {
                             Some(view! {
-                                <button
-                                    type="button"
-                                    class="inline-flex items-center justify-center rounded-md bg-rose-600 px-3 py-1.5 text-xs font-medium text-white transition-colors hover:bg-rose-500 disabled:opacity-50"
-                                    disabled=move || is_busy.get()
-                                    on:click=move |_| { set_show_rollback_prompt.update(|v| *v = !*v); set_show_finalize.set(false); }
+                                <Button variant=ButtonVariant::Destructive size=Size::Sm
+                                    disabled=Signal::derive(move || is_busy.get())
+                                    on_click=Box::new(move || { set_show_rollback_prompt.update(|v| *v = !*v); set_show_finalize.set(false); })
                                 >
                                     {move || if show_rollback_prompt.get() { "Cancel Rollback" } else { "Rollback to Predecessor" }}
-                                </button>
+                                </Button>
                             })
                         } else {
                             None
@@ -337,21 +333,17 @@ pub fn TransitionControlCard(
                                 on:input=move |ev| set_rollback_reason.set(event_target_value(&ev))
                             />
                             <div class="flex items-center gap-2 pt-1">
-                                <button
-                                    type="button"
-                                    class="inline-flex items-center justify-center rounded-md bg-rose-600 px-3 py-1.5 text-xs font-medium text-white transition-colors hover:bg-rose-500 disabled:opacity-50"
-                                    disabled=move || is_busy.get() || rollback_reason.get().trim().is_empty()
-                                    on:click=move |_| rollback_transition_action.run(())
+                                <Button variant=ButtonVariant::Destructive size=Size::Sm
+                                    disabled=Signal::derive(move || is_busy.get() || rollback_reason.get().trim().is_empty())
+                                    on_click=Box::new(move || rollback_transition_action.run(()))
                                 >
                                     {move || if is_busy.get() { "Busy..." } else { "Confirm & Execute Rollback" }}
-                                </button>
-                                <button
-                                    type="button"
-                                    class="inline-flex items-center justify-center rounded-md border border-border bg-background px-3 py-1.5 text-xs font-medium text-foreground transition-colors hover:bg-muted"
-                                    on:click=move |_| set_show_rollback_prompt.set(false)
+                                </Button>
+                                <Button variant=ButtonVariant::Outline size=Size::Sm
+                                    on_click=Box::new(move || set_show_rollback_prompt.set(false))
                                 >
                                     "Cancel"
-                                </button>
+                                </Button>
                             </div>
                         </div>
                     })

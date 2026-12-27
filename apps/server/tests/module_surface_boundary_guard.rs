@@ -422,7 +422,10 @@ fn dashboard_post_snapshot_is_owned_by_blog_crate() {
     let dashboard = root_queries
         .split_once("async fn dashboard_stats")
         .expect("dashboard resolver")
-        .1;
+        .1
+        .split_once("async fn recent_activity")
+        .expect("end of dashboard resolver")
+        .0;
     for forbidden in [
         "rustok_content::load_post_stats_snapshot",
         "FROM nodes",
@@ -437,10 +440,45 @@ fn dashboard_post_snapshot_is_owned_by_blog_crate() {
     assert!(dashboard.contains("rustok_blog::load_blog_post_stats_snapshot"));
     assert!(dashboard.contains("#[cfg(not(feature = \"mod-blog\"))]\n        let (total_posts, current_posts, previous_posts) = (0, 0, 0);"));
 
+    let dashboard_compact: String = dashboard.chars().filter(|ch| !ch.is_whitespace()).collect();
+    assert!(
+        dashboard_compact.contains(
+            "rustok_blog::load_blog_post_stats_snapshot(&snapshot,rustok_api::StorageScope::from_active(tenant)"
+        ),
+        "the dashboard must delegate through the admitted tenant scope and shared read snapshot"
+    );
+
+    // Blog migrated its aggregate from raw SQL to the tenant-bound ORM
+    // selector. Guard the actual owner/entity and scope rather than a stale
+    // SQL literal that cannot appear in the current implementation.
     let blog_analytics = source("crates/modules/rustok-blog/src/services/analytics.rs");
+    let blog_entity = source("crates/modules/rustok-blog/src/entities/blog_post.rs");
+    assert!(blog_entity.contains(r#"#[sea_orm(table_name = "blog_posts")]"#));
     assert!(blog_analytics.contains("pub struct BlogPostStatsSnapshot"));
-    assert!(blog_analytics.contains("FROM blog_posts"));
-    assert!(!blog_analytics.contains("FROM nodes"));
+    assert!(blog_analytics.contains("pub async fn load_blog_post_stats_snapshot"));
+    let compact: String = blog_analytics
+        .chars()
+        .filter(|ch| !ch.is_whitespace())
+        .collect();
+    assert!(compact.contains("storage:rustok_api::StorageScope"));
+    assert!(compact.contains("storage.rows::<blog_post::Entity>().select_only()"));
+    assert!(compact.contains("blog_post::Column::CreatedAt"));
+    assert!(
+        compact.contains(".into_tuple::<(i64,i64,i64)>().one(db).await?"),
+        "Blog must use one aggregate statement"
+    );
+    for forbidden in [
+        "FROM nodes",
+        "nodes::Entity",
+        "blog_post::Entity::find(",
+        "query_one_raw",
+        "Statement::from_sql",
+    ] {
+        assert!(
+            !blog_analytics.contains(forbidden),
+            "Blog dashboard analytics bypassed its scoped entity: {forbidden}"
+        );
+    }
 }
 
 #[test]

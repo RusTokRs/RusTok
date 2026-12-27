@@ -1,13 +1,20 @@
 // Next.js 16 Proxy entry point.
 import { auth } from '@/auth';
-import { adminSignInHref } from '@/shared/api/auth-session';
+import {
+  adminSignInHref,
+  withoutAuthJsSessionCookieWrites
+} from '@/shared/api/auth-session';
 import {
   EFFECTIVE_LOCALE_HEADER,
   LOCALE_COOKIE,
   resolveEffectiveLocale
 } from '@/i18n/config';
-import { NextResponse } from 'next/server';
-export default auth((req) => {
+import {
+  NextResponse,
+  type NextFetchEvent,
+  type NextRequest
+} from 'next/server';
+const authenticatedProxy = auth((req, _event: NextFetchEvent) => {
   const { nextUrl, auth: session } = req;
   const sessionUser = session?.user;
   const hasSessionIdentity =
@@ -58,6 +65,18 @@ export default auth((req) => {
     }
   });
 });
+
+// The Auth.js wrapper appends its session cookies *after* the callback.
+// Filter the final response, including redirects and pass-through responses.
+export default async function proxy(
+  request: NextRequest,
+  event: NextFetchEvent
+) {
+  const response = await authenticatedProxy(request, event);
+  return response instanceof Response
+    ? withoutAuthJsSessionCookieWrites(response)
+    : response;
+}
 
 export const config = {
   matcher: [

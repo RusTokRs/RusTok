@@ -946,9 +946,15 @@ pub mod module_event_dispatcher {
                 (false, false, false, true),
                 (false, true, true, true),
             ] {
-                let registry = ModuleRegistry::new();
+                // Channel is a Core owner and supplies the exact schema linked
+                // by current Product Index. Product also depends on Taxonomy.
+                // Vary only Product ownership; never invent a stand-in schema
+                // or suppress Index registry validation in this host fixture.
+                let registry = ModuleRegistry::new().register(rustok_channel::ChannelModule);
                 let registry = if selected {
-                    registry.register(rustok_product::ProductModule)
+                    registry
+                        .register(rustok_taxonomy::TaxonomyModule)
+                        .register(rustok_product::ProductModule)
                 } else {
                     registry
                 };

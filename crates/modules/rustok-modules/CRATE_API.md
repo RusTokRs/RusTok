@@ -59,7 +59,24 @@ and makes injected clock/ID/event-writer infrastructure request-dependent.
   exact signed server, executable layers, build/test evidence and complete
   manifest, then rechecks the independent grant. `check_current` takes only
   the sealed selection before additional consumer actions. The serializable
-  binding is descriptive; no installer, rollout or activation is performed.
+  binding is descriptive. `stage_executables` additionally requires the sealed
+  selection and an existing root matching the target UUID. It reads exact
+  digest-pinned server/companion bytes through `NativeReleaseExecutableReader`,
+  bounds and hashes every download, rechecks the grant before publishing into
+  the existing deployment cache, and revalidates exact cached bytes.
+  `materialize_selected_roles` then requires the entire verified cache, the
+  same exact target and sealed selection; uses the signed payload digest and
+  installation UUID as the existing runtime bundle and operation coordinates,
+  and only independently reviewed role artifact digests. It rechecks current
+  authority around each local copy and rereads every exact role and journal
+  before returning the existing receipts. `probe_prepared_roles` requires all
+  the same prepared role artifacts and journals, derives a private snapshot of
+  the common server executable and invokes the runtime's bounded offline
+  challenge under the live independent grant. The fresh nonce and composition
+  identity must match the child and the reverified signed test evidence,
+  respectively. Authority withdrawal, timeout, missing bytes or unconfirmed
+  child settlement prevents success. No distribution release, rollout or
+  activation is performed.
 
 - `NativeServerPublicationService::reserve_publication` persists one exact
   `NativeServerPublicationIntent` with the independently authorized worker,

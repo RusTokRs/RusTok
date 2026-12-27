@@ -161,3 +161,59 @@ only the trusted DB and read-only registry access, no listener or signing
 key. It re-verifies the admitted artifact, full executable inventory and
 all signed evidence, then checks the live grant again. The JSON it prints
 is a descriptive binding, not a credential or an installed/active release.
+
+On a prepared target, explicitly stage the admitted bytes (not start or
+install a process):
+
+```text
+rustok-native-owner-host stage-install --config /etc/rustok/install-check.json --config-digest sha256:<digest> --instance-root /srv/rustok/instance
+```
+
+This reuses the same pinned request and preflight. The existing committed
+instance marker must match the independently reviewed target UUID. The owner
+streams the exact signed server and optional Iggy blob from the digest-pinned
+registry reference into private bounded downloads, rejects substitutions and
+length mismatches, and rechecks grant/serving base before publishing any new
+verified cache entries. The runtime's existing deployment cache is the only
+output namespace; replay verifies existing bytes and never overwrites an
+unexpected entry. The binding printed on success is still descriptive.
+No role rollout, serving activation, executable launch, or migration is
+performed. Worker RPC has no staging or installation operation.
+
+After the complete signed inventory is present in the target cache, prepare
+exactly the independently selected role set using the existing runtime
+materializer:
+
+```text
+rustok-native-owner-host materialize-install --config /etc/rustok/install-check.json --config-digest sha256:<digest> --instance-root /srv/rustok/instance
+```
+
+This action re-verifies the admitted release and grant, requires every
+signed layer to remain in the exact cache, and uses the admission's signed
+payload digest, reviewed role artifact digests and installation idempotency
+UUID as the existing runtime bundle/role/operation coordinates. It cannot
+choose an unreviewed role or treat an OCI manifest digest as executable bytes.
+The returned array uses existing local `RoleMaterializationReceipt` objects;
+each role and operation journal is re-read before success. A revoked grant,
+missing companion, corrupt artifact or journal fails closed. No distribution
+release or rollout is registered and no executable is started. Prepared bytes
+are inert, not a serving or install credential.
+
+The separate explicit process-only check consumes prepared roles without
+starting a service:
+
+```text
+rustok-native-owner-host probe-install --config /etc/rustok/install-check.json --config-digest sha256:<digest> --instance-root /srv/rustok/instance
+```
+
+It verifies all selected role files and exact journals and uses a private
+verified snapshot of their common executable. It runs the same offline
+startup challenge used by the node agent, with cleared inherited environment,
+bounded output/deadline and explicit owned-child settlement. It compares
+the fresh response's composition revision/hash with the independently
+reverified signed release-test evidence. The owner checks the independent
+target grant during observation and before returning; withdrawal or failure
+cannot yield successful evidence. The probe does not open the application
+database, migrate, seed, bind serving listeners, activate roles or grant a
+rollout. Running an independently reviewed binary as the operator is not a
+sandbox; use the dedicated operations account and its protected instance root.

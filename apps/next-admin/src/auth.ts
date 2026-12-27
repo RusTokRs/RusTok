@@ -179,7 +179,11 @@ const { handlers, signIn, auth } = NextAuth({
       if (typeof token.name === 'string') {
         session.user.name = token.name;
       }
-      return session;
+      // Browser identity reads do not renew the JWT. Return the existing
+      // identity with its decoded expiry rather than Auth.js's proposed renewal.
+      return typeof token.exp === 'number'
+        ? { ...session, expires: new Date(token.exp * 1000).toISOString() }
+        : session;
     }
   },
   pages: {

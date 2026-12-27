@@ -112,9 +112,9 @@ pub use native_release_qualification::{
     NativeReleaseBundlePayload, NativeReleaseBundlePublication,
     NativeReleaseBundlePublicationAuthorizer, NativeReleaseBundleReference,
     NativeReleaseBundleVerifier, NativeReleaseEvidenceDocuments, NativeReleaseEvidenceVerifier,
-    NativeReleaseInstallBinding, NativeReleaseInstallGrant, NativeReleaseInstallRegistry,
-    NativeReleaseInstallRequest, NativeReleaseInstallSelection, NativeReleaseInstallService,
-    NativeReleaseQualification, NativeReleaseQualificationAuthority,
+    NativeReleaseExecutableReader, NativeReleaseInstallBinding, NativeReleaseInstallGrant,
+    NativeReleaseInstallRegistry, NativeReleaseInstallRequest, NativeReleaseInstallSelection,
+    NativeReleaseInstallService, NativeReleaseQualification, NativeReleaseQualificationAuthority,
     NativeReleaseQualificationAuthorizer, NativeReleaseQualificationCommand,
     NativeReleaseQualificationService,
 };

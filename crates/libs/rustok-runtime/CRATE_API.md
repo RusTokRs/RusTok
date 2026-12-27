@@ -24,7 +24,9 @@ ACLs and pin the rehashed file against mutation until cleanup.
 - `pub fn inspect_instance_layout(path: &Path) -> Result<InstanceLayout, InstanceLayoutError>`
 - `pub fn bind_instance_placement(path: &Path, marker: InstancePlacement) -> Result<InstanceLayout, InstanceLayoutError>`
 - `pub fn prepare_instance_layout(path: &Path) -> Result<InstanceLayout, InstanceLayoutError>`
-- `pub fn materialize_role(req: &RoleMaterializationRequest) -> Result<RoleMaterializationReceipt, RoleMaterializationError>`
+- `NativeArtifactStage::begin` / `append` / `finish`, `VerifiedNativeArtifactStage::publish`, `verified_native_cache_entry`: bounded private incremental download and atomic no-replace publication into the existing deployment cache. Require exact prepared layout, byte length and digest; reject unexpected entries. No authority or role mutation is implied.
+- `pub fn materialize_role(layout: &InstanceLayout, req: RoleMaterializationRequest) -> Result<RoleMaterializationReceipt, RoleMaterializationError>`
+- `verify_materialized_role(layout, request)`: read-only rehash and exact operation journal verification. Missing/mismatched journals and bytes refuse; receipt reads are bounded at 64 KiB; no repair or new operation receipt is created.
 - `pub fn materialize_module_payload(req: &ModulePayloadMaterializationRequest) -> Result<ModulePayloadMaterializationReceipt, ModulePayloadCacheError>`
 - `pub fn record_prepared_module(root: &Path, manifest: &ModuleManifest) -> Result<PreparedModuleCacheReceipt, ModulePayloadCacheError>`
 - `pub enum RuntimeHandleError`: Typed errors for missing host context or invalid instance-relative paths.
@@ -84,3 +86,8 @@ settings or instance placement. A database-free runtime remains database-free.
 - Both registration forms share the worker slug namespace and opt-outs.
   Owners must fence effects durably across hosts; polling alone is not a lease.
 - `run_once` performs a manual pass; use `run_until_stopped` for managed lifecycle.
+
+- `NativeStartupProbe` (Linux/Windows): shared process-only challenge from an
+  exact private `NativeRoleProbeSnapshot`. The caller supervises live
+  authorization during `observe` and calls `settle` before accepting a
+  bounded, nonce-matched response. This is not a health/readiness receipt.

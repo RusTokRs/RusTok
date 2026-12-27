@@ -16,7 +16,21 @@ async fn approved_posts_aggregate_uses_partial_author_indexes_on_postgres() -> T
     with_owned_postgres_forum_db("approved_posts_index", |context| async move {
         let tenant_id = Uuid::new_v4();
         let user_id = Uuid::new_v4();
+        // An empty relation makes competing B-tree costs effectively tied.
+        // Seed actual owner tables, including other authors, then collect
+        // statistics and visibility information instead of dropping rival indexes.
+        seed_author_distribution(&context.db, tenant_id, user_id).await?;
         let sql = approved_posts_proof_sql(tenant_id, user_id);
+        let counts = context
+            .db
+            .query_one_raw(Statement::from_string(
+                DatabaseBackend::Postgres,
+                sql.clone(),
+            ))
+            .await?
+            .ok_or_else(|| test_error("approved-post aggregate returned no row"))?;
+        assert_eq!(counts.try_get::<i64>("", "approved_topics")?, 8);
+        assert_eq!(counts.try_get::<i64>("", "approved_replies")?, 8);
 
         let before = seqscan_setting(&context.db).await?;
         let txn = context.db.begin().await?;
@@ -38,11 +52,10 @@ async fn approved_posts_aggregate_uses_partial_author_indexes_on_postgres() -> T
             .collect::<Vec<_>>();
 
         for index_name in [TOPIC_INDEX, REPLY_INDEX] {
-            if !index_names.iter().any(|observed| observed == &index_name) {
-                return Err(test_error(format!(
-                    "approved-post plan must use {index_name}; observed indexes: {index_names:?}"
-                )));
-            }
+            assert!(
+                index_names.iter().any(|observed| observed == &index_name),
+                "approved-post plan must use {index_name}; observed indexes: {index_names:?}"
+            );
         }
 
         assert_index_definition(
@@ -77,6 +90,41 @@ async fn approved_posts_aggregate_uses_partial_author_indexes_on_postgres() -> T
         Ok(())
     })
     .await
+}
+
+async fn seed_author_distribution(
+    db: &sea_orm::DatabaseConnection,
+    tenant: Uuid,
+    author: Uuid,
+) -> TestResult<()> {
+    let category = Uuid::new_v4();
+    db.execute_unprepared(&format!(r#"
+        INSERT INTO tenants (id) VALUES ('{tenant}');
+        INSERT INTO users (id, tenant_id) VALUES ('{author}', '{tenant}');
+        INSERT INTO users (id, tenant_id)
+        SELECT md5('{tenant}:author:' || n::text)::uuid, '{tenant}'::uuid
+        FROM generate_series(1, 63) n;
+        INSERT INTO forum_categories (id, tenant_id, moderated, topic_count, reply_count)
+        VALUES ('{category}', '{tenant}', FALSE, 0, 0);
+        INSERT INTO forum_topics
+            (id, tenant_id, category_id, author_id, status, metadata, is_pinned, is_locked, reply_count)
+        SELECT md5('{tenant}:topic:' || n::text)::uuid, '{tenant}'::uuid,
+            '{category}'::uuid,
+            CASE WHEN n % 64 = 0 THEN '{author}'::uuid ELSE md5('{tenant}:author:' || (n % 64)::text)::uuid END,
+            'open', '{{}}'::jsonb, FALSE, FALSE, 0
+        FROM generate_series(1, 512) n;
+        INSERT INTO forum_replies (id, tenant_id, topic_id, author_id, status, position)
+        SELECT md5('{tenant}:reply:' || n::text)::uuid, '{tenant}'::uuid,
+            md5('{tenant}:topic:' || n::text)::uuid,
+            CASE WHEN n % 64 = 0 THEN '{author}'::uuid ELSE md5('{tenant}:author:' || (n % 64)::text)::uuid END,
+            CASE WHEN n % 2 = 0 THEN 'approved' ELSE 'pending' END, 1
+        FROM generate_series(1, 512) n;
+    "#)).await?;
+    db.execute_unprepared("VACUUM (ANALYZE) forum_topics")
+        .await?;
+    db.execute_unprepared("VACUUM (ANALYZE) forum_replies")
+        .await?;
+    Ok(())
 }
 
 /// Proof-only mirror of the owner aggregate in

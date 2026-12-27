@@ -17,7 +17,7 @@ workspace = true
 
 [features]
 default = []
-native-owner-host = ["dep:rustok-build-source", "dep:sea-orm", "dep:oci-distribution", "dep:rustok-verification-worker", "rustok-modules/oci-distribution"]
+native-owner-host = ["dep:rustok-runtime", "dep:rustok-build-source", "dep:sea-orm", "dep:oci-distribution", "dep:rustok-verification-worker", "rustok-modules/oci-distribution"]
 
 [[bin]]
 name = "rustok-native-owner-host"
@@ -29,6 +29,7 @@ async-trait.workspace = true
 hex.workspace = true
 rustok-modules.workspace = true
 rustok-build-source = { workspace = true, optional = true }
+rustok-runtime = { workspace = true, optional = true }
 sea-orm = { workspace = true, optional = true }
 oci-distribution = { workspace = true, optional = true }
 rustok-verification-worker = { path = "../rustok-verification-worker", optional = true }
@@ -44,6 +45,9 @@ tonic-prost.workspace = true
 prost.workspace = true
 
 [dev-dependencies]
+bytes = "1.0"
+futures-util.workspace = true
+rustok-runtime.workspace = true
 rustok-build.workspace = true
 rustok-api.workspace = true
 sea-orm-migration.workspace = true

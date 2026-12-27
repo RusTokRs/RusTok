@@ -300,6 +300,47 @@ where
 }
 
 #[async_trait]
+impl<S: NativeServerSignatureVerifier> crate::NativeReleaseExecutableReader
+    for OciNativeServerPublicationVerifier<S>
+{
+    async fn read_executable(
+        &self,
+        artifact: &OciArtifactReference,
+        file: &NativeServerFile,
+    ) -> Result<
+        futures_util::stream::BoxStream<
+            'static,
+            Result<bytes::Bytes, NativeServerPublicationError>,
+        >,
+        NativeServerPublicationError,
+    > {
+        artifact
+            .validate()
+            .map_err(|_| NativeServerPublicationError::VerificationRejected)?;
+        let reference = RegistryReference::new(
+            artifact.registry.clone(),
+            artifact.repository.clone(),
+            artifact.digest.clone(),
+        )
+        .map_err(|_| NativeServerPublicationError::VerificationRejected)?;
+        if !is_sha256_digest(&file.digest)
+            || file.bytes == 0
+            || file.bytes > rustok_runtime::MAX_DEPLOYMENT_ARTIFACT_BYTES
+        {
+            return Err(NativeServerPublicationError::VerificationRejected);
+        }
+        let stream = self
+            .layers
+            .pull_blob_stream(&reference, &file.digest, &self.auth)
+            .await
+            .map_err(|_| NativeServerPublicationError::VerificationUnavailable)?;
+        Ok(stream
+            .map(|chunk| chunk.map_err(|_| NativeServerPublicationError::VerificationUnavailable))
+            .boxed())
+    }
+}
+
+#[async_trait]
 impl<S: NativeServerSignatureVerifier> NativeServerPublicationVerifier
     for OciNativeServerPublicationVerifier<S>
 {

@@ -144,3 +144,22 @@ The host-only operator `authorize` command supports `approve_install` and
 admission and current grant after verifying all evidence and layer bytes.
 The worker wire protocol exposes no installation grant or installation
 operation. Output is a read-only binding, not an activation or install receipt.
+
+`stage-install` composes the same independently sealed preflight with
+`NativeReleaseInstallService::stage_executables`, on an explicit existing
+instance root. Only the exact target UUID marker is accepted. It fetches the
+signed executable layers and installs inert verified cache entries with no
+role, lifecycle, or process mutation. The printed binding is not a grant.
+
+`materialize-install` consumes the exact already staged inventory and emits the
+existing runtime role preparation receipts. The operator's pinned request,
+current sealed selection, exact prepared target and signed selected role set
+are the only inputs. The payload digest names the local bundle and the
+installation command UUID names the operation journal. It prepares but never
+starts or admits a rollout; no role/operation ID is accepted from worker RPC.
+
+`probe-install` uses the same pinned installation configuration and exact
+target. It re-verifies every prepared role and companion, launches only the
+shared offline startup challenge with the current independent grant, matches
+the response against the signed test composition, and explicitly settles the
+child. It returns process-only evidence, never health or a rollout admission.

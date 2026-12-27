@@ -36,6 +36,7 @@ on:
       - "crates/utils/rustok-test-utils/Cargo.toml"
       - "crates/utils/rustok-test-utils/src/**"
       - "scripts/verify/verify-rbac-postgres-concurrency-source.mjs"
+      - "scripts/verify/verify-rbac-postgres-concurrency-source.test.mjs"
       - "scripts/verify/verify-rbac-two-process-durable-recovery-source.mjs"
       - "scripts/verify/verify-rbac-two-process-redis-restart-source.mjs"
       - "scripts/verify/verify-rbac-cli-live-repair-propagation-source.mjs"
@@ -76,6 +77,7 @@ on:
       - "crates/utils/rustok-test-utils/Cargo.toml"
       - "crates/utils/rustok-test-utils/src/**"
       - "scripts/verify/verify-rbac-postgres-concurrency-source.mjs"
+      - "scripts/verify/verify-rbac-postgres-concurrency-source.test.mjs"
       - "scripts/verify/verify-rbac-two-process-durable-recovery-source.mjs"
       - "scripts/verify/verify-rbac-two-process-redis-restart-source.mjs"
       - "scripts/verify/verify-rbac-cli-live-repair-propagation-source.mjs"
@@ -121,7 +123,9 @@ jobs:
           echo "actual_sha=$actual"
           test "$actual" = "$expected"
       - name: Verify PostgreSQL concurrency source contract
-        run: node scripts/verify/verify-rbac-postgres-concurrency-source.mjs
+        run: |
+          node scripts/verify/verify-rbac-postgres-concurrency-source.mjs
+          node --test scripts/verify/verify-rbac-postgres-concurrency-source.test.mjs
       - name: Verify two-process durable recovery source contract
         run: node scripts/verify/verify-rbac-two-process-durable-recovery-source.mjs
       - name: Verify two-process Redis restart source contract

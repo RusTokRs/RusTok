@@ -16304,7 +16304,9 @@ name = "rustok-module-build-transport"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "bytes",
  "ed25519-dalek",
+ "futures-util",
  "hex",
  "oci-distribution",
  "prost",
@@ -16313,6 +16315,7 @@ dependencies = [
  "rustok-build",
  "rustok-build-source",
  "rustok-modules",
+ "rustok-runtime",
  "rustok-verification-worker",
  "rustok-worker-transport",
  "sea-orm",
