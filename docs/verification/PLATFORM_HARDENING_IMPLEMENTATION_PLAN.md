@@ -713,6 +713,11 @@ structurally rather than through a broad text allowlist.
      An actual private copy was verified; exact orphan replay, linked/conflicting
      destination and missing/corrupt recorded copy refusal passed. Remote replication and current mount admission
      remain separate.
+     Manual archive holds with immutable exact release and current diagnostic
+     retention review protect the newest recorded managed copies, registration
+     age, active holds and every recovery journal reference. Targeted CI pending;
+     current operator authority, transactional deletion fence and actual
+     physical retention execution remain open.
      Production issuer and authenticated placement, complete roster,
      revocation, control-store rollback protection, external reconciliation,
      operation claims, full Core registration and serving remain separate.

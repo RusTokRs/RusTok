@@ -1,4 +1,6 @@
-use rustok_backup::{ControlDatabaseConfig, RecoveryLedger};
+use rustok_backup::{
+    ControlDatabaseConfig, HoldReason, HoldRequest, RecoveryLedger, RetentionPolicy,
+};
 use std::io;
 use uuid::Uuid;
 
@@ -29,6 +31,93 @@ async fn run() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             ledger.close().await?;
             println!("independent Backup vault schema initialized");
         }
+        [command, confirm] if command == "init-retention" && confirm == "--confirm" => {
+            let ledger = RecoveryLedger::connect(ControlDatabaseConfig::from_env()?).await?;
+            ledger.initialize_retention().await?;
+            ledger.close().await?;
+            println!("independent Backup retention schema initialized");
+        }
+        [
+            command,
+            sha_flag,
+            sha,
+            id_flag,
+            id,
+            actor_flag,
+            actor,
+            reason_flag,
+            reason,
+        ] if command == "hold"
+            && sha_flag == "--archive-sha256"
+            && id_flag == "--hold-id"
+            && actor_flag == "--actor-id"
+            && reason_flag == "--reason" =>
+        {
+            let request = HoldRequest {
+                hold_id: Uuid::parse_str(id)?,
+                archive_sha256: sha.clone(),
+                actor_id: Uuid::parse_str(actor)?,
+                reason: HoldReason::parse(reason)?,
+            };
+            let ledger = RecoveryLedger::connect(ControlDatabaseConfig::from_env()?).await?;
+            let record = ledger.hold(&request).await;
+            ledger.close().await?;
+            println!("{}", serde_json::to_string_pretty(&record?)?);
+        }
+        [
+            command,
+            sha_flag,
+            sha,
+            id_flag,
+            id,
+            actor_flag,
+            actor,
+            confirm,
+        ] if command == "release-hold"
+            && sha_flag == "--archive-sha256"
+            && id_flag == "--hold-id"
+            && actor_flag == "--actor-id"
+            && confirm == "--confirm" =>
+        {
+            let ledger = RecoveryLedger::connect(ControlDatabaseConfig::from_env()?).await?;
+            let record = ledger
+                .release_hold(sha, Uuid::parse_str(id)?, Uuid::parse_str(actor)?)
+                .await;
+            ledger.close().await?;
+            println!("{}", serde_json::to_string_pretty(&record?)?);
+        }
+        [command, flag, id] if command == "hold-status" && flag == "--hold-id" => {
+            let ledger = RecoveryLedger::connect(ControlDatabaseConfig::from_env()?).await?;
+            let record = ledger.hold_status(Uuid::parse_str(id)?).await;
+            ledger.close().await?;
+            let record = record?.ok_or_else(|| io::Error::other("hold not found"))?;
+            println!("{}", serde_json::to_string_pretty(&record)?);
+        }
+        [command, flag, sha] if command == "archive-holds" && flag == "--archive-sha256" => {
+            list_holds(sha, None).await?;
+        }
+        [command, flag, sha, after_flag, after]
+            if command == "archive-holds"
+                && flag == "--archive-sha256"
+                && after_flag == "--after" =>
+        {
+            list_holds(sha, Some(Uuid::parse_str(after)?)).await?;
+        }
+        [command, count_flag, count, age_flag, age]
+            if command == "retention-preview"
+                && count_flag == "--keep-latest"
+                && age_flag == "--minimum-age-days" =>
+        {
+            retention_preview(count, age, None).await?;
+        }
+        [command, count_flag, count, age_flag, age, after_flag, after]
+            if command == "retention-preview"
+                && count_flag == "--keep-latest"
+                && age_flag == "--minimum-age-days"
+                && after_flag == "--after" =>
+        {
+            retention_preview(count, age, Some(after)).await?;
+        }
         [command, flag, digest] if command == "archive" && flag == "--sha256" => {
             let ledger = RecoveryLedger::connect(ControlDatabaseConfig::from_env()?).await?;
             let record = ledger.archive(digest).await;
@@ -53,7 +142,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         }
         _ => {
             return Err(io::Error::other(
-                "usage: rustok-backup-control init --confirm | init-catalog --confirm | init-vaults --confirm | status --operation-id <uuid> | archive --sha256 <sha256> | archives [--after <sha256>]",
+                "usage: rustok-backup-control init --confirm | init-catalog --confirm | init-vaults --confirm | status --operation-id <uuid> | archive --sha256 <sha256> | archives [--after <sha256>] | init-retention --confirm | hold --archive-sha256 <sha256> --hold-id <uuid> --actor-id <uuid> --reason <manual|investigation|recovery_drill> | release-hold --archive-sha256 <sha256> --hold-id <uuid> --actor-id <uuid> --confirm | hold-status --hold-id <uuid> | archive-holds --archive-sha256 <sha256> [--after <uuid>] | retention-preview --keep-latest <count> --minimum-age-days <days> [--after <sha256>]",
             )
             .into());
         }
@@ -68,6 +157,33 @@ async fn list_archives(
     let page = ledger.archives(after, 100).await;
     ledger.close().await?;
     println!("{}", serde_json::to_string_pretty(&page?)?);
+    Ok(())
+}
+
+async fn list_holds(
+    sha: &str,
+    after: Option<Uuid>,
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let ledger = RecoveryLedger::connect(ControlDatabaseConfig::from_env()?).await?;
+    let page = ledger.archive_holds(sha, after, 100).await;
+    ledger.close().await?;
+    println!("{}", serde_json::to_string_pretty(&page?)?);
+    Ok(())
+}
+
+async fn retention_preview(
+    count: &str,
+    age: &str,
+    after: Option<&str>,
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let policy = RetentionPolicy {
+        keep_latest: count.parse()?,
+        minimum_age_days: age.parse()?,
+    };
+    let ledger = RecoveryLedger::connect(ControlDatabaseConfig::from_env()?).await?;
+    let review = ledger.retention_review(&policy, after, 100).await;
+    ledger.close().await?;
+    println!("{}", serde_json::to_string_pretty(&review?)?);
     Ok(())
 }
 

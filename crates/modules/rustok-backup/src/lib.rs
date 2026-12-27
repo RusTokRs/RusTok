@@ -3,6 +3,11 @@
 #![doc = include_str!("../CRATE_API.md")]
 
 mod catalog;
+mod retention;
+pub use retention::{
+    ArchiveHold, HoldPage, HoldReason, HoldRelease, HoldRequest, RetentionEntry, RetentionPolicy,
+    RetentionReview,
+};
 mod vault;
 pub use catalog::{ArchiveFacts, ArchivePage, ArchiveRecord};
 pub use vault::{ArchiveCopy, VaultPin};
@@ -27,6 +32,8 @@ pub enum LedgerError {
     AlreadyInitialized,
     #[error("Backup catalog is already initialized")]
     CatalogAlreadyInitialized,
+    #[error("Backup retention schema is already initialized")]
+    RetentionAlreadyInitialized,
     #[error("invalid Backup identity or evidence")]
     Invalid,
     #[error("recovery operation does not exist")]
