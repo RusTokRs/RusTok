@@ -1863,6 +1863,31 @@ rollback without relying on workspace source composition.
   machine-readable lines consumed by the rendered-component workflow. This is local provider-backed
   publication evidence, not a production KMS/IAM/public-log, durable owner
   publication-writer, complete static-role-bundle, or fleet acceptance.
+- [x] Exercise the durable Alloy-origin publication writer against the actual
+  migrated PostgreSQL owner and isolated external signer/verifier. On base
+  `74dfe7776f`, the [owner-publication fixture](../../scripts/verify/run-kms-publication-fixture.py)
+  used PostgreSQL 17.12 with the linked Core migration inventory, the real
+  registry-validation-worker, separate mTLS verification-worker, authenticated
+  HTTPS Distribution 2.8.3, Cosign 3.1.7 and TLS Vault Transit 1.20.4. It supplies
+  the trusted Alloy review fact (not the full review service), runs a real
+  zero-grant Rhai smoke and independently verifies a local Ed25519 author
+  signature. Owner commands create, attach, stage, record signature, enqueue and
+  publish without seeded governance or catalog rows; exact stage replay exposed
+  a PostgreSQL INT4-to-i64 mismatch, corrected by normalizing the receipt SQL
+  projection. Verification alone never publishes. A different authorized reviewer
+  publishes; self-approval and foreign retry are denied. A read-only KMS identity
+  encounters a real remote sign denial and creates no admitted release; an
+  explicit owner retry with authorized signer succeeds without changing the
+  first release. Reopened owner connections see both exact artifact contracts
+  (author, SBOM, provenance, platform admission and marketplace approval, no
+  fictitious build-service evidence). Two manifest digests were independently
+  fetched from OCI, anonymous read denied, and Vault audited six successful
+  remote signing responses and a signing denial. In addition, 57 governance
+  tests, four further real PostgreSQL receipt/lock-lease tests and five worker
+  contract tests passed (67 distinct targeted tests including the live fixture).
+  This is a mounted local owner writer proof, not deployed IAM, public
+  transparency, the full Alloy review
+  service, platform-built writer parity or fleet acceptance.
 - [ ] Deliver private authenticated registry initial admission and mounted
   platform-specific verification. The 2026-12-25 expanded verification on `ccb5204c17` exercised
   71 PostgreSQL owner/integration cases (including real migration and lock

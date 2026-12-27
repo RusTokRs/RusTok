@@ -102,7 +102,43 @@ Production provider IAM, public transparency and actual fleet rollout remain
 separate from local signer/registry verification. The shared publisher may
 leave a digest-pinned artifact or partial evidence when signing fails; only
 independent verification and owner-receipted settlement can admit a release.
-The live KMS fixture does not by itself execute the durable publication writer.
+The default live KMS fixture exercises the shared publisher and verifier but
+not the durable writer. Its `--owner-publication` mode additionally uses the
+real linked Core migration inventory on disposable PostgreSQL 17.12, a separate
+registry-validation-worker and mTLS verification-worker, HTTPS Distribution
+2.8.3, Cosign 3.1.7 and TLS Vault Transit 1.20.4. The owner creates the request,
+uploads bytes, stages reviewed source, records author signature evidence,
+enqueues validation and publishes only after independent admission and a separate
+marketplace approval. The fixture supplies the trusted Alloy review fact, runs
+the actual zero-grant Rhai smoke and verifies a separate local Ed25519 author
+signature; it does not execute the Alloy review service or production author PKI.
+It uses no SQL-seeded governance or catalog rows. Exact replays, prohibited
+self-approval, unauthorized retry, remote KMS sign denial and explicit authorized
+retry are exercised, including a reopened owner connection and digest-pinned OCI
+readback. Two catalog releases and six successful Transit signing responses were
+observed, with a real remote signing denial and no release admitted on failure.
+The local registry credentials are separate but do not establish production
+repository ACLs, transparency-log availability or full platform-built publication.
+
+To reproduce from the repository root on a disposable Linux host with the
+pinned external tools and PostgreSQL binaries/share directory:
+
+```sh
+cargo build --locked --no-default-features -p rustok-migrations \
+  --features rustok-migrations/composition-base \
+  -p rustok-registry-validation-worker -p rustok-verification-worker \
+  --bin rustok-migrate --bin rustok-registry-validation-worker --bin rustok-verification-worker
+python3 scripts/verify/run-kms-publication-fixture.py \
+  /path/to/docker-registry /path/to/cosign /path/to/vault \
+  --owner-publication --owner-worker target/debug/rustok-registry-validation-worker \
+  --verification-worker target/debug/rustok-verification-worker \
+  --migrate target/debug/rustok-migrate --pg-bindir /path/to/postgres/bin \
+  --pg-sharedir /path/to/postgres/share
+```
+
+The runner compiles the ignored owner test before issuing disposable credentials
+or accepts its exact executable via `--owner-test-binary`. It never uses a
+production provider identity.
 
 ## Isolated initial-admission pull worker
 
