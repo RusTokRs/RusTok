@@ -491,9 +491,18 @@ async function exerciseSchedule(page: Page, client: Client) {
   });
   expect(original.requestId).toMatch(/^[0-9a-f-]{36}$/);
   expect(original.requestId).not.toBe(submitted[0].requestId);
+  // The shared Next Apollo client inserts GraphQL type names into object
+  // selections. Check the actual transport shape, including those metadata
+  // fields; the direct Leptos GraphQL request does not ask for them.
   const expectedReceipt = {
+    ...(client === 'next'
+      ? { __typename: 'BackupScheduleReceiptPayload' }
+      : {}),
     requestId: original.requestId,
     schedule: {
+      ...(client === 'next'
+        ? { __typename: 'BackupScheduleConfigurationPayload' }
+        : {}),
       revision: nextRevision,
       enabled: targetEnabled,
       firstDueEpoch,
@@ -596,12 +605,14 @@ async function exerciseSchedule(page: Page, client: Client) {
   expect(final.data.backupScheduleSettings.schedule).toEqual(
     expectedReceipt.schedule
   );
+  await expect(load).toBeEnabled();
   grant = 'read';
   denied(await observe('BackupScheduleSettings', () => load.click()));
   await expect(
     workspace.getByText('Host Manage authority required.', { exact: true })
   ).toBeVisible();
   await expect(interval).toHaveCount(0);
+  await expect(load).toBeEnabled();
 }
 
 // These two cases follow the untouched catalog checks: first initialize on

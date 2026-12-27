@@ -277,4 +277,12 @@ denied; Next then observed revision zero because Leptos never created revision
 one. The harness now requires both denied responses, waits for the editor
 lease to release, and observes a fresh explicit Manage request. The exact
 mutation/receipt and independent two-revision ledger checks remain unchanged.
-Repeat browser acceptance is pending.
+[Admin 52130190518](https://github.com/RusTokRs/RusTok/actions/runs/52130190518)
+on `6c4509e` passed both owner jobs, both catalog scenarios and the entire
+Leptos schedule scenario (including native replay). The Next scenario
+committed revision 2 and lost its response as intended, but the exact raw
+receipt assertion omitted the type metadata inserted by the shared Apollo
+client. The browser fixture now expects the exact schema type names in
+Next's receipt and its nested configuration, including the final settings
+observation; business fields and complete replay equality remain mandatory.
+The all-four browser and independent final ledger acceptance remain pending.

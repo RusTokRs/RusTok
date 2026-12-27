@@ -75,7 +75,13 @@ harness matched the real denied automatic settings re-observation as its
 next explicit Manage read, so the dependent Next case saw revision zero.
 The corrected harness requires the denied re-observation and awaits the
 editor lease release before subscribing to a fresh Manage request.
-The four-case browser rerun remains required.
+[Admin 52130190518](https://github.com/RusTokRs/RusTok/actions/runs/52130190518)
+passed both owner jobs and three of four real Chromium cases including
+the full Leptos schedule/native replay scenario. Next committed revision 2
+but the fixture's raw wire equality omitted Apollo's exact schema
+`__typename` metadata. The expected Next receipt and final configuration
+now include those type names; both complete receipt equality and the final
+independent ledger assertions remain required. The four-case rerun is pending.
 
 The shared capture-claim increment requires an explicit independent schema
 upgrade and distinct manual versus scheduled origin under one exclusive
