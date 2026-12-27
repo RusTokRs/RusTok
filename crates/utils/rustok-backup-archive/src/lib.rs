@@ -9,6 +9,8 @@ mod database_fence;
 #[cfg(all(feature = "catalog-control", unix))]
 pub mod docker_drain;
 #[cfg(all(feature = "catalog-control", unix))]
+pub mod schedule_worker;
+#[cfg(all(feature = "catalog-control", unix))]
 pub mod scheduled_capture;
 #[cfg(all(feature = "catalog-control", unix))]
 pub mod vault;

@@ -85,6 +85,8 @@ pub enum ClaimOutcome {
 pub struct ScheduleStatus {
     pub schedule: Option<BackupSchedule>,
     pub observed_epoch: i64,
+    /// Latest eligible unclaimed firing, diagnostic until atomically claimed.
+    pub due_epoch: Option<i64>,
     pub outstanding: Option<ScheduleClaim>,
     /// No capture executor or automatic replay is admitted by this ledger.
     pub capture_authorized: bool,
@@ -158,6 +160,29 @@ async fn now(tx: &impl ConnectionTrait) -> Result<i64> {
         .await?
         .ok_or(LedgerError::Placement)?
         .try_get("", "seconds")?)
+}
+
+async fn latest_due(
+    tx: &impl ConnectionTrait,
+    schedule: &BackupSchedule,
+    seconds: i64,
+) -> Result<Option<i64>> {
+    let first = schedule.change.first_due_epoch;
+    if !schedule.change.enabled || seconds < first {
+        return Ok(None);
+    }
+    let interval = i64::from(schedule.change.interval_hours) * 3600;
+    let due = first + ((seconds - first) / interval) * interval;
+    let last = tx
+        .query_one_raw(stmt(
+            "SELECT max(due_epoch) AS last_due FROM backup_control.schedule_claims",
+            [],
+        ))
+        .await?
+        .ok_or(LedgerError::Placement)?
+        .try_get::<Option<i64>>("", "last_due")?;
+    // A backward clock jump must never reclaim a previously passed slot.
+    Ok((!last.is_some_and(|last| last >= due)).then_some(due))
 }
 
 pub(super) async fn finish_tx<T>(tx: DatabaseTransaction, result: Result<T>) -> Result<T> {
@@ -249,10 +274,23 @@ impl RecoveryLedger {
             )
             .await?;
             tx.execute_unprepared(LOCK).await?;
+            let schedule = current(&tx).await?;
+            let observed_epoch = now(&tx).await?;
+            let outstanding = outstanding(&tx).await?;
+            let due_epoch = if outstanding.is_none() {
+                if let Some(schedule) = &schedule {
+                    latest_due(&tx, schedule, observed_epoch).await?
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
             let status = ScheduleStatus {
-                schedule: current(&tx).await?,
-                observed_epoch: now(&tx).await?,
-                outstanding: outstanding(&tx).await?,
+                schedule,
+                observed_epoch,
+                outstanding,
+                due_epoch,
                 capture_authorized: false,
             };
             Ok(status)
@@ -287,31 +325,11 @@ impl RecoveryLedger {
             if let Some(old) = outstanding(&tx).await? {
                 ClaimOutcome::Blocked { claim: old }
             } else {
-                let seconds = now(&tx).await?;
-                let first = schedule.change.first_due_epoch;
-                if !schedule.change.enabled || seconds < first {
-                    ClaimOutcome::NotDue
-                } else {
-                    let interval = i64::from(schedule.change.interval_hours) * 3600;
-                    let due = first + ((seconds - first) / interval) * interval;
-                    // A backward clock jump must not claim a previously passed slot.
-                    let last = tx
-                        .query_one_raw(stmt(
-                            "SELECT max(due_epoch) AS last_due FROM backup_control.schedule_claims",
-                            [],
-                        ))
-                        .await?
-                        .ok_or(LedgerError::Placement)?
-                        .try_get::<Option<i64>>("", "last_due")?;
-                    if last.is_some_and(|last| last >= due) {
-                        ClaimOutcome::NotDue
-                    } else {
-                        tx.execute_raw(stmt("INSERT INTO backup_control.schedule_claims(claim_id,worker_id,revision,vault_id,due_epoch) VALUES($1,$2,$3,$4,$5)",[id.into(),worker.into(),revision.into(),schedule.change.vault_id.into(),due.into()])).await?;
-                        ClaimOutcome::Acquired {
-                            claim: claim(&tx, id).await?.ok_or(LedgerError::Missing)?,
-                        }
-                    }
-                }
+                let seconds=now(&tx).await?;
+                if let Some(due)=latest_due(&tx,&schedule,seconds).await? {
+                    tx.execute_raw(stmt("INSERT INTO backup_control.schedule_claims(claim_id,worker_id,revision,vault_id,due_epoch) VALUES($1,$2,$3,$4,$5)",[id.into(),worker.into(),revision.into(),schedule.change.vault_id.into(),due.into()])).await?;
+                    ClaimOutcome::Acquired {claim:claim(&tx,id).await?.ok_or(LedgerError::Missing)?}
+                } else {ClaimOutcome::NotDue}
             }
         };
         Ok(result)

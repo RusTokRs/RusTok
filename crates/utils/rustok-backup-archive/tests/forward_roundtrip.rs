@@ -3116,7 +3116,7 @@ async fn scheduled_capture_publishes_actual_archive_once() {
     let revision = schedule.revision.to_string();
     let claim_id = "00000000-0000-0000-0000-000000000094";
     let worker_id = "00000000-0000-0000-0000-000000000095";
-    let call = |source: &str, id: &str| {
+    let configured_command = |source: &str| {
         let mut child = command(BINARY, SOURCE, "forward_backup", "forward_source");
         // The isolated source helper clears its environment; forward only the
         // four independent control configuration variables this adapter needs.
@@ -3145,7 +3145,11 @@ async fn scheduled_capture_publishes_actual_archive_once() {
             .env(
                 "RUSTOK_BACKUP_DOCKER_WRITERS",
                 std::env::var_os("RUSTOK_BACKUP_DOCKER_WRITERS").unwrap(),
-            )
+            );
+        child
+    };
+    let call = |source: &str, id: &str| {
+        configured_command(source)
             .args([
                 "capture-due-managed-local",
                 "--external-writers-drained",
@@ -3176,20 +3180,88 @@ async fn scheduled_capture_publishes_actual_archive_once() {
             .outstanding
             .is_none()
     );
-    for _ in 0..80 {
-        if control.schedule_status().await.unwrap().observed_epoch >= change.first_due_epoch {
-            break;
+    // A real standalone poller waits on the control database clock and
+    // executes the eligible slot itself, without a caller-assigned claim UUID.
+    use tokio::io::{AsyncBufReadExt, BufReader};
+    let mut worker_process = tokio::process::Command::from(configured_command(&source_json));
+    worker_process
+        .args([
+            "schedule-worker",
+            "--external-writers-fenced",
+            "--worker-id",
+            worker_id,
+            "--poll-seconds",
+            "1",
+            path(&staging),
+        ])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::inherit())
+        .kill_on_drop(true);
+    let mut child = worker_process.spawn().unwrap();
+    let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+    let active = tokio::time::timeout(Duration::from_secs(45), async {
+        loop {
+            if let Some(claim) = control.schedule_status().await.unwrap().outstanding {
+                break claim;
+            }
+            assert!(
+                child.try_wait().unwrap().is_none(),
+                "scheduler exited before claim"
+            );
+            tokio::time::sleep(Duration::from_millis(25)).await;
         }
-        tokio::time::sleep(Duration::from_millis(100)).await;
-    }
-    let result: serde_json::Value = serde_json::from_str(&success(
-        call(&source_json, claim_id),
-        "capture actual due archive",
-    ))
+    })
+    .await
     .unwrap();
-    assert_eq!(result["state"], "published");
+    // SIGTERM while the durable capture claim is outstanding must not
+    // cancel the stop/capture/resume future. Publication must still resolve.
+    let pid = child.id().unwrap().to_string();
+    assert!(
+        Command::new("kill")
+            .args(["-TERM", &pid])
+            .status()
+            .unwrap()
+            .success()
+    );
+    let result: serde_json::Value = tokio::time::timeout(Duration::from_secs(90), async {
+        while let Some(line) = lines.next_line().await.unwrap() {
+            let value: serde_json::Value = serde_json::from_str(&line).unwrap();
+            if value["state"] == "published" {
+                return value;
+            }
+            assert_eq!(value["state"], "not_due");
+        }
+        panic!("standalone scheduler exited before publication")
+    })
+    .await
+    .unwrap();
+    assert!(
+        tokio::time::timeout(Duration::from_secs(10), child.wait())
+            .await
+            .unwrap()
+            .unwrap()
+            .success()
+    );
     let receipt: ScheduledPublication =
         serde_json::from_value(result["publication"].clone()).unwrap();
+    assert_ne!(receipt.claim_id.to_string(), claim_id);
+    assert_eq!(receipt.claim_id, active.claim_id);
+    let claim_id = receipt.claim_id.to_string();
+    let idle: serde_json::Value = serde_json::from_str(&success(
+        configured_command("invalid-source-json")
+            .args([
+                "schedule-tick",
+                "--external-writers-fenced",
+                "--worker-id",
+                worker_id,
+                path(&staging),
+            ])
+            .output()
+            .unwrap(),
+        "idle scheduler tick needs no source",
+    ))
+    .unwrap();
+    assert_eq!(idle["state"], "not_due");
     let drain = control
         .writer_drain_status(receipt.claim_id)
         .await
@@ -3271,7 +3343,7 @@ async fn scheduled_capture_publishes_actual_archive_once() {
         receipt.archive_sha256
     );
     let replay: serde_json::Value = serde_json::from_str(&success(
-        call(&source_json, claim_id),
+        call(&source_json, &claim_id),
         "exact publication replay",
     ))
     .unwrap();
@@ -3290,7 +3362,7 @@ async fn scheduled_capture_publishes_actual_archive_once() {
     );
     // A lost copy is not silently recreated by a retry.
     fs::remove_file(&archived).unwrap();
-    assert!(!call(&source_json, claim_id).status.success());
+    assert!(!call(&source_json, &claim_id).status.success());
     assert!(!archived.exists());
     // Simulate interruption between actual stop and its terminal drain
     // checkpoint. The next operator may reconcile the exact roster only
@@ -3337,6 +3409,22 @@ async fn scheduled_capture_publishes_actual_archive_once() {
     supervisor.stop(&plan).unwrap();
     assert_eq!(inspect(&original_running), "exited");
     assert_eq!(inspect(&original_stopped), "created");
+    let blocked: serde_json::Value = serde_json::from_str(&success(
+        configured_command("invalid-source-json")
+            .args([
+                "schedule-tick",
+                "--external-writers-fenced",
+                "--worker-id",
+                worker_id,
+                path(&staging),
+            ])
+            .output()
+            .unwrap(),
+        "unresolved claim blocks scheduler without touching source",
+    ))
+    .unwrap();
+    assert_eq!(blocked["state"], "blocked");
+    assert_eq!(blocked["claim"]["claim_id"], interrupted_id.to_string());
     assert!(
         control
             .abandon_claim(interrupted_id, change.actor_id)

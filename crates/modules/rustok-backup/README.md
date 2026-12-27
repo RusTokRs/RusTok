@@ -211,7 +211,15 @@ operation lock refuses a concurrent live adapter; independent confirmation
 that the original capture/delayed commands stopped is mandatory. Exact
 clean stop recovery resumes only originally running writers, and a completed
 receipt permits explicit abandonment without granting successful publication.
-Targeted crash/reconciliation fixture CI pending.
+[Run 52078878572](https://github.com/RusTokRs/RusTok/actions/runs/52078878572) on `24c87420` passed all 26 exact targeted invocations and scoped formatting. The real disposable Docker fixture interrupted after clean stop and before the drain checkpoint, refused concurrent reconciliation and premature abandonment, restored only the original running writer, retained the stopped writer, replayed the immutable observation without a second start and refused successful publication before explicit abandonment. [Redacted roundtrip evidence](https://github.com/RusTokRs/RusTok/actions/runs/52078878572/artifacts/17963579697).
+
+Independent managed schedule execution is now available through the
+archive adapter's `schedule-worker` (poll loop) and `schedule-tick` (one
+poll). The control database reports the latest eligible slot; idle and
+blocked polls never invoke capture. The worker does not cancel active
+capture on cooperative shutdown or replay a failed/ambiguous claim.
+See [independent managed schedule executor](../../utils/rustok-backup-archive/README.md#independent-managed-schedule-executor).
+Targeted standalone worker CI pending.
 
 ## Known limitations / pending implementation
 
