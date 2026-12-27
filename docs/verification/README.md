@@ -232,7 +232,7 @@ Independent schedule revisions and per-slot claims now record UTC interval
 configuration, revision CAS, no automatic replay and explicit abandonment.
 The one-shot quiesced adapter now connects an exclusive due slot to actual
 PostgreSQL + Storage capture and terminal vault publication after readback.
-Targeted schedule/capture CI pending; automatic fencing and runtime remain open.
+[Run 52067350241](https://github.com/RusTokRs/RusTok/actions/runs/52067350241) on `8989e5b3` passed all 24 exact targeted invocations and scoped formatting. The independent PostgreSQL schedule fixture verified concurrent claims, revision conflict refusal and restart replay. The one-shot fixture refused a substituted source identity, captured the actual PostgreSQL dump and staged Storage object, verified its durable vault copy and immutable publication, replayed the receipt without a second capture, refused another claim for the same slot and refused to silently recreate a missing published copy. [Redacted roundtrip evidence](https://github.com/RusTokRs/RusTok/actions/runs/52067350241/artifacts/17959164923). Automatic fencing and runtime remain open.
 
 ## Main Documents
 
