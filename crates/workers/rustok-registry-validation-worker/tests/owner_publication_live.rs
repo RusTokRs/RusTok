@@ -709,7 +709,23 @@ async fn owner_publication_lifecycle_recovers_denied_kms_and_rolls_back_without_
         })
     );
     // No synthetic catalog rows: consume the two actual published versions.
-    published_lifecycle::verify(&root, &db, &first.slug, &first_reference, &second_reference).await;
+    assert!(!root.join("pull.calls").exists());
+    let mut executors = ExecutorRegistry::new();
+    executors.register_in_process(RhaiExecutor::new()).unwrap();
+    published_lifecycle::verify(
+        &root,
+        &db,
+        &first.slug,
+        "fixture-registry",
+        &[("1.0.0", &first_reference), ("2.0.0", &second_reference)],
+        published_lifecycle::FixtureRuntime {
+            pool_id: "fixture-rhai-in-process",
+            runtime_abi: RHAI_SANDBOX_RUNTIME_ABI,
+            sandbox: SandboxRuntime::new(executors, Arc::new(CapabilityBrokerRouter::new())),
+            capability_routes: vec![],
+        },
+    )
+    .await;
     fs::write(
         root.join("owner-published.json"),
         serde_json::to_vec(&vec![first_reference, second_reference]).unwrap(),

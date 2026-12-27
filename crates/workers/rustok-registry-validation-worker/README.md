@@ -230,10 +230,11 @@ cargo build --locked --no-default-features -p rustok-migrations \
   -p rustok-module-build-worker -p rustok-registry-validation-worker \
   -p rustok-verification-worker --bin rustok-migrate \
   --bin rustok-module-build-worker --bin rustok-registry-validation-worker \
-  --bin rustok-verification-worker
+  --bin rustok-registry-pull-worker --bin rustok-verification-worker
 python3 scripts/verify/run-kms-publication-fixture.py \
   /path/to/docker-registry /path/to/cosign /path/to/vault \
   --platform-publication --owner-worker target/debug/rustok-registry-validation-worker \
+  --pull-worker target/debug/rustok-registry-pull-worker \
   --verification-worker target/debug/rustok-verification-worker \
   --build-worker target/debug/rustok-module-build-worker \
   --migrate target/debug/rustok-migrate --pg-bindir /path/to/postgres/bin \
@@ -290,6 +291,23 @@ python3 scripts/verify/run-kms-publication-fixture.py \
   --cargo-audit /path/to/cargo-audit --advisory-db /path/to/advisory-db \
   --sdk-package target/package/rustok-module-sdk-0.1.0.crate
 ```
+
+Both WASM fixture modes extend the generated example with a fixture-author
+capability-free activation-smoke binding before compilation and signing; the
+original brokered build-test command remains intact. After marketplace
+publication the same tenant admission and governed-transition fixture used by
+Alloy opens the actual PostgreSQL catalog, downloads the exact component from
+the independently authenticated pull worker, verifies it, saves it in durable
+CAS, registers RBAC permissions, and executes the capability-free binding
+through the local Wasmtime executor. It verifies initial admission and
+activation replay, rejects foreign receipt replay, explicitly finalizes the
+first activation and checks the exact version-specific smoke receipt. The
+installation adds one pull-only lease in either mode, with no additional
+publication or KMS signing. These modes exercise one actual release per
+origin; a separately published WASM successor and governed rollback, server
+authentication and production executor placement remain additional work.
+The fixture supplies only host authority/policy and a local default-deny
+Events route for the declared command, not a production capability grant.
 
 The source lineage and quarantine are explicit trusted operator review facts;
 the fixture independently verifies the reviewed provenance hash and reference,

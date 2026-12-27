@@ -2098,6 +2098,45 @@ rollback without relying on workspace source composition.
   no server-session/GraphQL transport or isolated production worker placement
   is claimed, and the platform-built and external-prebuilt installed lifecycle
   parity, full fleet and production IAM/transparency remain open.
+- [x] Connect actual platform-built and external-prebuilt publication to
+  the same tenant admission and governed initial activation fixture as Alloy.
+  On base `461dccd2`, extending the generated WASI guest with an exact
+  capability-free activation-smoke binding exposed an actual compiler-linker
+  failure: Rust 1.100.1 lowered ordinary string equality to the missing
+  `memcmp` symbol. The capability-only SDK now implements the exact local
+  C ABI with no libc or ambient WASI import (`425ecaf9`); strict target
+  Clippy passed. The mounted reruns used the verified unpublished SDK
+  archive from that committed revision
+  (`611a7181d5d8d3353dddb9b2b8e6a5624ec0212abe69ec4a87c726110f833d5c`),
+  wasm-tools 1.263.0, cargo-audit 0.23.0 and RustSec advisory snapshot
+  `a2b2d223778c83426a56eee2f20ae3eb3127c50e`.
+  Both existing publication scenarios retained their original brokered
+  authoring execution, independent verification, failure/retry and
+  marketplace approval checks. Each actually published one Wasm release
+  into migrated PostgreSQL 17.12 and HTTPS Distribution 2.8.3 with Cosign
+  3.1.7 and TLS Vault Transit 1.20.4. The shared
+  [lifecycle fixture](../../crates/workers/rustok-registry-validation-worker/tests/support/published_lifecycle.rs)
+  reviewed the real catalog, received one additional independent mTLS
+  pull-only lease, verified exact CAS bytes, registered RBAC permissions,
+  rejected foreign admission replay and policy-denied activation, then
+  executed the admitted component in the real local Wasmtime pool.
+  The activation recorded the exact version-specific smoke output digest,
+  selected the candidate, replayed the exact receipt and explicitly
+  finalized to Converged. Each origin retained one admission, one
+  activation and zero rollback events. No new signing, publication or
+  fetch occurred on admission replay or activation. External-prebuilt
+  retained its three prior validation pull leases and three author
+  Transit signatures; platform-built retained two build launches, four
+  publication/read leases and three successful Transit signatures.
+  Both mounted runs passed (30 and 32 seconds), and the shared Alloy
+  two-release activation/rollback regression passed (41 seconds).
+  The five registry-worker tests and five SDK host/author/doctests also
+  passed: 13 distinct focused tests, excluding fixture preparation and
+  scenario subprocesses. This confirms initial governed activation for
+  all three publication origins, not upgrade/rollback between two
+  actual published WASM releases. Server direct-session/GraphQL authority,
+  production isolated placement, full fleet and live IAM/transparency
+  remain open; the full workspace suite was not run.
 - [ ] Deliver private authenticated registry initial admission and mounted
   platform-specific verification. The 2026-12-25 expanded verification on `ccb5204c17` exercised
   71 PostgreSQL owner/integration cases (including real migration and lock

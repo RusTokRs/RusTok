@@ -8,6 +8,9 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[path = "support/published_lifecycle.rs"]
+mod published_lifecycle;
+
 use rustok_module_build_transport::GrpcModuleBuildWorker;
 use rustok_modules::{
     MODULE_ARTIFACT_SOURCE_MANIFEST_FILE, MODULE_ARTIFACT_WASM_COMPONENT_MEDIA_TYPE,
@@ -73,12 +76,93 @@ fn prepare_platform_source() {
         display_name: "Owner Platform Fixture".into(),
     })
     .unwrap();
+    // Extend the generated example with a test-author-owned, capability-free
+    // readiness contract. Keep its existing brokered command and build scenario.
+    let schema = json!({"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object"});
+    let schema_digest = rustok_modules::canonical_schema_digest(&schema);
     fs::create_dir(&source).unwrap();
     for file in rendered.files() {
         let path = source.join(file.path);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(path, &file.contents).unwrap();
+        let contents = match file.path {
+            MODULE_ARTIFACT_SOURCE_MANIFEST_FILE => {
+                let mut manifest: Value = serde_json::from_slice(&file.contents).unwrap();
+                manifest["schema_documents"]
+                    .as_array_mut()
+                    .unwrap()
+                    .push(json!({
+                        "digest": schema_digest, "document": schema
+                    }));
+                manifest["bindings"].as_array_mut().unwrap().push(json!({
+                    "id":"smoke", "kind":"activation_smoke", "entrypoint":"run",
+                    "input_schema_digest":schema_digest, "output_schema_digest":schema_digest,
+                    "permission":format!("{SLUG}.execute"), "idempotency":"none",
+                    "limit_profile":"standard", "capabilities":[]
+                }));
+                let bytes = serde_json::to_vec(&manifest).unwrap();
+                rustok_modules::ModuleArtifactSourceManifest::parse(&bytes)
+                    .unwrap()
+                    .to_json_bytes()
+                    .unwrap()
+            }
+            "src/lib.rs" => {
+                let source = String::from_utf8(file.contents.clone()).unwrap();
+                let marker = "    fn run(input: String) -> Result<String, String> {";
+                assert_eq!(source.matches(marker).count(), 1);
+                let dispatch = json!({
+                    "dispatch_version":rustok_modules::ARTIFACT_BINDING_DISPATCH_ENVELOPE_VERSION,
+                    "binding_id":"smoke", "binding_kind":"activation_smoke",
+                    "phase":"lifecycle", "payload":{}
+                });
+                let output = json!({"version":VERSION});
+                source.replace(marker, &format!(
+                    "{marker}\n        if input\n            == r#\"{dispatch}\"#\n        {{\n            return Ok(String::from(r#\"{output}\"#));\n        }}"
+                )).into_bytes()
+            }
+            _ => file.contents.clone(),
+        };
+        fs::write(path, contents).unwrap();
     }
+}
+
+async fn verify_published_wasm(
+    root: &Path,
+    db: &DatabaseConnection,
+    registry_id: &str,
+    reference: &OciArtifactReference,
+) {
+    use rustok_sandbox::{
+        CapabilityBrokerRouter, CapabilityName, ExecutorRegistry, FixtureCapabilityBroker,
+        SandboxRuntime, wasm::WasmComponentExecutor,
+    };
+    use std::sync::Arc;
+
+    let mut executors = ExecutorRegistry::new();
+    executors
+        .register_in_process(WasmComponentExecutor::new())
+        .unwrap();
+    // The original command declares an Events route, but the mounted smoke
+    // call gets no grant. This local adapter has no platform side effects.
+    let broker = CapabilityBrokerRouter::new()
+        .route(
+            CapabilityName::new("platform.events").unwrap(),
+            Arc::new(FixtureCapabilityBroker::default()),
+        )
+        .unwrap();
+    published_lifecycle::verify(
+        root,
+        db,
+        SLUG,
+        registry_id,
+        &[(VERSION, reference)],
+        published_lifecycle::FixtureRuntime {
+            pool_id: "fixture-wasmtime-in-process",
+            runtime_abi: MODULE_BUILD_RUNTIME_ABI,
+            sandbox: SandboxRuntime::new(executors, Arc::new(broker)),
+            capability_routes: vec!["platform.events".into()],
+        },
+    )
+    .await;
 }
 
 #[tokio::test]
@@ -809,6 +893,7 @@ async fn platform_built_owner_publication_recovers_worker_reply_and_requires_sep
             1
         );
     }
+    verify_published_wasm(&root, &db, "fixture-registry", &publication.artifact).await;
     let references: Vec<OciArtifactReference> = vec![
         publication.artifact.clone(),
         publication.signature_manifest.clone(),
@@ -1409,6 +1494,13 @@ async fn external_prebuilt_owner_publication_requires_verified_exact_oci_identit
             1
         );
     }
+    verify_published_wasm(
+        &root,
+        &db,
+        "fixture-external-registry",
+        &publication.artifact,
+    )
+    .await;
     fs::write(
         root.join("owner-published.json"),
         serde_json::to_vec(&vec![publication.artifact, publication.signature_manifest]).unwrap(),

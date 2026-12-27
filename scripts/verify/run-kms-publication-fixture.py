@@ -202,10 +202,8 @@ def run_owner_publication(args, root, env, registry_host, test_binary):
         test_env.pop("DOCKER_CONFIG", None)
         test_env.pop("RUSTOK_COSIGN_ENV_NAMES_JSON", None)
         test_args = [str(test_binary), "--ignored", "--nocapture"]
-        if not args.platform_publication:
-            pull_worker, pull_endpoint = start_pull_worker(args, root, env, registry_host)
-            if not args.external_publication:
-                test_env["RUSTOK_OWNER_LIFECYCLE_PULL_ENDPOINT"] = pull_endpoint
+        pull_worker, pull_endpoint = start_pull_worker(args, root, env, registry_host)
+        test_env["RUSTOK_OWNER_LIFECYCLE_PULL_ENDPOINT"] = pull_endpoint
         if args.platform_publication or args.external_publication:
             denied_port = fixture.free_port()
             denied_policy = json.loads((root / "policy.json").read_bytes())
@@ -243,8 +241,7 @@ def run_owner_publication(args, root, env, registry_host, test_binary):
         result = subprocess.run(test_args, cwd=REPO, env=test_env)
         if result.returncode != 0:
             names = ["worker-authorized.log", "worker-denied.log", "verifier.log"]
-            if not args.platform_publication:
-                names += ["pull-worker.log"]
+            names += ["pull-worker.log"]
             if args.external_publication:
                 names += ["denied-verifier.log", "worker-interrupted.log"]
             if args.platform_publication:
@@ -257,11 +254,12 @@ def run_owner_publication(args, root, env, registry_host, test_binary):
             result.check_returncode()
         if args.platform_publication:
             assert len((root / "broker.calls").read_text().splitlines()) == 4, "expected two build publication leases and two independent read leases"
+            assert (root / "pull.calls").read_text().splitlines() == ["pull"], "one independent installation read"
             launches = (root / "platform-launch.calls").read_text().splitlines()
             assert len(launches) == len(set(launches)) == 2, "recovery must not relaunch the successful build"
         elif args.external_publication:
             assert (root / "broker.calls").read_text().splitlines() == ["publish"], "only independent external publisher may obtain a publication lease"
-            assert (root / "pull.calls").read_text().splitlines() == ["pull", "pull", "pull"], "expected denial, interrupted admission, and recovered admission read leases"
+            assert (root / "pull.calls").read_text().splitlines() == ["pull", "pull", "pull", "pull"], "expected denial, interrupted admission, recovered admission, and tenant installation leases"
         else:
             assert len((root / "broker.calls").read_text().splitlines()) == 5, "expected two publication/read leases per successful job and one denied signing lease"
             assert (root / "pull.calls").read_text().splitlines() == ["pull", "pull"], "exact two installation reads; replay/activation/rollback must not pull again"
@@ -299,7 +297,7 @@ def main():
             args.cargo_audit, args.advisory_db, args.sdk_package)):
         parser.error("external publication needs --pull-worker, --cargo, --rustc, --wasm-tools, --cargo-audit, --advisory-db and --sdk-package")
     args.owner_publication = args.owner_publication or args.platform_publication or args.external_publication
-    if args.owner_publication and not args.platform_publication and not args.pull_worker:
+    if args.owner_publication and not args.pull_worker:
         parser.error("owner lifecycle publication needs --pull-worker for independent installation")
     if args.owner_publication and not all((args.owner_worker, args.verification_worker, args.migrate, args.pg_bindir, args.pg_sharedir)):
         parser.error("owner publication needs --owner-worker, --verification-worker, --migrate, --pg-bindir and --pg-sharedir")
@@ -327,7 +325,7 @@ def main():
             with (root / "htpasswd").open("ab") as file:
                 file.write((root / "verify.htpasswd").read_bytes())
             verification_credential = "fixture-verifier:" + verifier_password
-        if args.owner_publication and not args.platform_publication:
+        if args.owner_publication:
             pull_password = secrets.token_hex(24)
             fixture.make_htpasswd(root / "pull.htpasswd", "fixture-pull", pull_password)
             with (root / "htpasswd").open("ab") as file:
@@ -392,7 +390,7 @@ with open({str(root / "broker.calls")!r}, "a") as calls:
 json.dump({{"contract":"rustok.registry_credential.response", "registry":{registry_host!r}, "repository":{REPOSITORY!r}, "username":{username!r}, "password":{password!r}, "expires_at_unix_seconds":int(time.time())+{900 if args.owner_publication else 600}}}, sys.stdout)
 ''')
                     broker.chmod(0o700)
-                    if args.owner_publication and not args.platform_publication:
+                    if args.owner_publication:
                         pull_broker = root / "pull-broker"
                         pull_broker.write_text(f'''#!{sys.executable}
 import json, sys, time
@@ -457,10 +455,10 @@ json.dump({{"contract":"rustok.registry_credential.pull.response","registry":{re
                             assert denied, "expected a real remote Transit sign denial"
                         if args.external_publication:
                             assert len(signed) == 3, "validation must never sign the external artifact"
-                            print("Live external-prebuilt publication: one real PostgreSQL catalog release, two exact OCI manifests, three independent external KMS signing responses; policy denial, post-admission interruption and fresh owner review/retry proved.", flush=True)
+                            print("Live external-prebuilt publication: one real PostgreSQL catalog release, two exact OCI manifests, three independent external KMS signing responses; policy denial, post-admission interruption and fresh owner review/retry, tenant admission and governed activation proved.", flush=True)
                         elif args.platform_publication:
                             assert len(signed) == 3, "recovery must not sign a second time"
-                            print("Live platform-built publication: one real PostgreSQL catalog release, two exact OCI manifests, three remote KMS signing responses; denied build, lost-response recovery and independent policy denial/retry proved.", flush=True)
+                            print("Live platform-built publication: one real PostgreSQL catalog release, two exact OCI manifests, three remote KMS signing responses; denied build, lost-response recovery and independent policy denial/retry, tenant admission and governed activation proved.", flush=True)
                         else:
                             assert len(signed) == 6, "installation and rollback must not re-sign"
                             print(f"Live owner lifecycle: {len(identities)} real published releases, {len(signed)} remote KMS signing responses, two independent pull leases, governed activation and exact rollback proved.", flush=True)
