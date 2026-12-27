@@ -3,6 +3,9 @@
 //! Neither success nor replay installs an artifact or changes serving state.
 use super::*;
 use crate::publisher::publish_qualified_native_bundle;
+use rustok_module_build_transport::native_owner::{
+    NativeOwnerAdmitRequest, NativeOwnerReleaseRequest,
+};
 use rustok_modules::{
     ModuleCommandContext, NativeReleaseAdmissionAuthorizer, NativeReleaseAdmissionCommand,
     NativeReleaseAdmissionReceipt, NativeReleaseBundlePublicationAuthorizer,
@@ -10,7 +13,7 @@ use rustok_modules::{
     NativeReleaseQualificationCommand, NativeReleaseQualificationService,
 };
 
-mod journal;
+pub(super) mod journal;
 use journal::{ReleaseJournal, ReleaseJournalState, SignedRelease};
 
 #[cfg(test)]
@@ -48,21 +51,13 @@ impl NativeServerHandoff<'_> {
         if request.context.validate().is_err() || request.context.tenant_id.is_some() {
             return Err(NativeServerHandoffError::InvalidAttempt);
         }
-        let server = self
-            .run(request.server.clone(), leases, publications)
+        let owner = LocalOwner {
+            leases,
+            publications,
+        };
+        let (server, mut lease) = self
+            .run_server(request.server.clone(), &owner, None)
             .await?;
-        // The server phase returns only an owner receipt, not a lease or
-        // signing grant. Reclaim the same request, confirm its identity and
-        // resume heartbeat before any additional owner or publisher I/O.
-        let work = leases.claim(request.server.lease_request.clone()).await?;
-        let mut lease = work.lease().clone();
-        if lease.lease_id != server.publication.command.lease_id
-            || lease.worker_id != server.publication.authority.worker_id
-            || lease.build_id != request.server.lease_request.build_id
-            || lease.request_id != request.server.lease_request.request_id
-        {
-            return Err(NativeServerHandoffError::InvalidAttempt);
-        }
         let command = NativeReleaseQualificationCommand {
             context: request.context,
             build_id: lease.build_id,
@@ -70,22 +65,19 @@ impl NativeServerHandoff<'_> {
             build_evidence: server.build_evidence,
             test_evidence: server.release_tests,
         };
-        let journal =
-            ReleaseJournal::new(self.job_dir.to_owned(), server.publication, command, &lease)?;
-        let renew = |observed: NativeCandidateLease| {
-            let request = request.server.lease_request.clone();
-            async move {
-                leases
-                    .renew(request, observed.lease_id, observed.expires_at_ms)
-                    .await
-            }
-        };
+        let journal = ReleaseJournal::new_local(
+            self.job_dir.to_owned(),
+            server.publication,
+            command.clone(),
+            &lease,
+        )?;
+        let renew = |observed: NativeCandidateLease| owner.renew_work(observed);
         let signed = drive_bundle_publication(
             &journal,
             &mut lease,
             &renew,
-            |command| async move {
-                let permit = releases.prepare_bundle_publication(command).await?;
+            |_| async {
+                let permit = releases.prepare_bundle_publication(command.clone()).await?;
                 let digest = crate::job::digest_bytes(&permit.payload().encode()?);
                 Ok((permit, digest))
             },
@@ -100,11 +92,15 @@ impl NativeServerHandoff<'_> {
         )
         .await?;
         renew_once(&mut lease, &renew).await?;
+        let admission = NativeReleaseAdmissionCommand {
+            qualification: command,
+            bundle: signed.command.bundle,
+        };
         let admitted = with_heartbeat(&mut lease, &renew, HEARTBEAT, async {
-            Ok(releases.admit(signed.command.clone()).await?)
+            Ok(releases.admit(admission.clone()).await?)
         })
         .await?;
-        if admitted.command != signed.command || admitted.payload_digest != signed.payload_digest {
+        if admitted.command != admission || admitted.payload_digest != signed.payload_digest {
             return Err(NativeServerHandoffError::InvalidAttempt);
         }
         Ok(admitted)
@@ -114,7 +110,7 @@ impl NativeServerHandoff<'_> {
 /// Private orchestration seam: the production closures are exclusively the
 /// owner-issued sealed permit and concrete OCI/KMS producer. The durable
 /// journal governs lost-response replay, not the signing implementation.
-async fn drive_bundle_publication<P, F, R, Q, QF, S, SF>(
+pub(super) async fn drive_bundle_publication<P, F, R, Q, QF, S, SF>(
     journal: &ReleaseJournal,
     lease: &mut NativeCandidateLease,
     renew: &F,
@@ -123,8 +119,8 @@ async fn drive_bundle_publication<P, F, R, Q, QF, S, SF>(
 ) -> Result<SignedRelease, NativeServerHandoffError>
 where
     F: Fn(NativeCandidateLease) -> R,
-    R: Future<Output = Result<NativeCandidateLease, NativeCandidateLeaseError>>,
-    Q: FnOnce(NativeReleaseQualificationCommand) -> QF,
+    R: Future<Output = Result<NativeCandidateLease, NativeServerHandoffError>>,
+    Q: FnOnce(NativeOwnerReleaseRequest) -> QF,
     QF: Future<Output = Result<(P, String), NativeServerHandoffError>>,
     S: FnOnce(P) -> SF,
     SF: Future<Output = Result<NativeReleaseBundleReference, NativeServerHandoffError>>,
@@ -150,8 +146,8 @@ where
     })
     .await?;
     let bundle = with_heartbeat(lease, renew, HEARTBEAT, publish(permit)).await?;
-    let admission = NativeReleaseAdmissionCommand {
-        qualification: journal.command().clone(),
+    let admission = NativeOwnerAdmitRequest {
+        request: journal.command().clone(),
         bundle,
     };
     blocking({

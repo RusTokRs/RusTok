@@ -118,6 +118,7 @@ jobs:
             restore_db::tests::rejects_connection_strings_and_sql_in_database_names \
             restore_db::tests::reviewed_identity_rejects_noncanonical_cluster_and_oid \
             restore_storage::tests::preserves_keys_but_rejects_local_collisions_and_versioned_objects \
+            local_capture::tests::stages_exact_local_tree_and_rejects_drift_links_and_wrong_root \
             composition::tests::reviewed_digital_case_to_content_reports_missing_and_disabled \
             composition::tests::preview_reports_definition_drift_and_rejects_invalid_projection \
             composition::tests::unknown_default_is_not_inferred_as_disabled_or_granted \

@@ -304,7 +304,7 @@ fn local_keys(objects: &[StorageObject]) -> Result<Vec<ObjectPath>> {
     Ok(paths)
 }
 
-fn portable_local_segment(part: &str) -> bool {
+pub(crate) fn portable_local_segment(part: &str) -> bool {
     let stem = part.split('.').next().unwrap_or_default();
     !stem.is_empty()
         && !part.ends_with('.')

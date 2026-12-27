@@ -16,7 +16,7 @@ fn private_attempt() -> tempfile::TempDir {
 async fn native_release_handoff_replays_exact_bundle_without_preparing_or_signing() {
     let dir = private_attempt();
     let fixture = Fixture::new();
-    let journal = ReleaseJournal::new(
+    let journal = ReleaseJournal::new_local(
         dir.path().to_owned(),
         fixture.receipt.clone(),
         fixture.qualification.clone(),
@@ -30,9 +30,9 @@ async fn native_release_handoff_replays_exact_bundle_without_preparing_or_signin
         lease.expires_at_ms += 100;
         std::future::ready(Ok(lease))
     };
-    let prepare = |command: NativeReleaseQualificationCommand| {
+    let prepare = |command: NativeOwnerReleaseRequest| {
         prepares.set(prepares.get() + 1);
-        assert_eq!(command, fixture.qualification);
+        assert_eq!(&command, journal.command());
         std::future::ready(Ok(((), digest('9'))))
     };
     let publish = |()| {
@@ -44,7 +44,7 @@ async fn native_release_handoff_replays_exact_bundle_without_preparing_or_signin
         .unwrap();
     // Owner admission response could be lost after this durable signed
     // intent. Reopen with the same original request and renewed lease.
-    let reopened = ReleaseJournal::new(
+    let reopened = ReleaseJournal::new_local(
         dir.path().to_owned(),
         fixture.receipt.clone(),
         fixture.qualification.clone(),
@@ -63,7 +63,7 @@ async fn native_release_handoff_replays_exact_bundle_without_preparing_or_signin
 async fn native_release_handoff_unsettled_attempt_never_retries_signing() {
     let dir = private_attempt();
     let fixture = Fixture::new();
-    let journal = ReleaseJournal::new(
+    let journal = ReleaseJournal::new_local(
         dir.path().to_owned(),
         fixture.receipt.clone(),
         fixture.qualification.clone(),
@@ -99,7 +99,7 @@ async fn native_release_handoff_unsettled_attempt_never_retries_signing() {
 async fn native_release_handoff_refused_qualification_leaves_no_signing_intent() {
     let dir = private_attempt();
     let fixture = Fixture::new();
-    let journal = ReleaseJournal::new(
+    let journal = ReleaseJournal::new_local(
         dir.path().to_owned(),
         fixture.receipt.clone(),
         fixture.qualification.clone(),

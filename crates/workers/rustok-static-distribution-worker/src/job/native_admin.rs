@@ -36,13 +36,23 @@ pub struct NativeAdminToolchain {
 impl NativeAdminToolchain {
     /// Load deployment-owned configuration with its independently pinned digest.
     pub fn load(path: &Path, expected_digest: &str) -> Result<Self, StaticDistributionJobError> {
+        let tools = Self::load_pinned(path, expected_digest)?;
+        tools.validate()?;
+        Ok(tools)
+    }
+
+    /// Read only the independently pinned config. Validate actual executables
+    /// in build_admin_assets before any child process is started.
+    pub(super) fn load_pinned(
+        path: &Path,
+        expected_digest: &str,
+    ) -> Result<Self, StaticDistributionJobError> {
         let bytes = read_bounded_regular(path, MAX_CONFIG_BYTES)?;
         if digest_bytes(&bytes) != expected_digest {
             return Err(config_error("native Admin toolchain config digest differs"));
         }
         let tools: Self = serde_json::from_slice(&bytes)
             .map_err(|error| config_error(&format!("invalid Admin toolchain config: {error}")))?;
-        tools.validate()?;
         Ok(tools)
     }
 

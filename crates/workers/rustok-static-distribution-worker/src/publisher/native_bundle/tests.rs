@@ -25,7 +25,8 @@ impl FixtureIo {
         publish_bundle_referrers(
             self,
             &self.fixture.receipt,
-            &self.fixture.qualification,
+            &self.fixture.qualification.build_evidence,
+            &self.fixture.qualification.test_evidence,
             b"sealed fixture bytes".to_vec(),
         )
         .await
@@ -137,4 +138,18 @@ async fn native_release_handoff_bundle_publisher_rejects_alias_before_signing() 
         *io.events.lock().unwrap(),
         ["fence", "bundle", "fence", "sign", "fence", "signature"]
     );
+}
+
+#[test]
+fn native_remote_server_subject_refuses_foreign_or_previous_digest_before_signing() {
+    let target = OciArtifactPublicationTarget {
+        registry: reference('a').registry,
+        repository: reference('a').repository,
+    };
+    let prior = reference('a');
+    assert!(super::super::ensure_native_subject(&target, &reference('b'), &[&prior]).is_ok());
+    assert!(super::super::ensure_native_subject(&target, &prior, &[&prior]).is_err());
+    let mut foreign = reference('b');
+    foreign.repository = "different/release".into();
+    assert!(super::super::ensure_native_subject(&target, &foreign, &[]).is_err());
 }

@@ -3,12 +3,14 @@
 //! never accepts a submitted raw payload or chooses the deployment roles.
 use super::*;
 use async_trait::async_trait;
+use rustok_module_build_transport::native_owner::{GrpcNativeBuildOwner, NativeOwnerBundleTicket};
 use rustok_modules::{
     MAX_NATIVE_RELEASE_BUNDLE_BYTES, MAX_NATIVE_SERVER_SIGNATURE_BUNDLE_BYTES,
     NATIVE_RELEASE_BUNDLE_MEDIA_TYPE, NATIVE_SERVER_SIGNATURE_MEDIA_TYPE,
     NativeReleaseBundlePublication, NativeReleaseBundlePublicationAuthorizer,
-    NativeReleaseBundleReference, NativeReleaseEvidenceVerifier, NativeReleaseQualificationCommand,
-    NativeReleaseQualificationService, NativeServerPublicationReceipt,
+    NativeReleaseBundleReference, NativeReleaseEvidenceVerifier, NativeReleaseQualificationService,
+    NativeReleaseTestEvidenceReference, NativeServerBuildEvidenceReference,
+    NativeServerPublicationReceipt,
 };
 
 pub(crate) async fn publish_qualified_native_bundle<A, V>(
@@ -21,7 +23,80 @@ where
     V: NativeReleaseEvidenceVerifier,
 {
     let qualification = permit.qualification();
-    let receipt = qualification.publication();
+    let command = qualification.command();
+    let fence = LocalFence { owner, permit };
+    publish_canonical_bundle(
+        &fence,
+        qualification.publication(),
+        &command.build_evidence,
+        &command.test_evidence,
+        permit.payload().encode()?,
+        publisher_config_path,
+    )
+    .await
+}
+
+/// A remote ticket never becomes a local sealed permit. Before any external
+/// stage, return its exact handle, assignment and payload digest to the owner.
+pub(crate) async fn publish_remote_native_bundle(
+    ticket: &NativeOwnerBundleTicket,
+    owner: &GrpcNativeBuildOwner,
+    publisher_config_path: &Path,
+) -> Result<NativeReleaseBundleReference, StaticDistributionPublisherError> {
+    ticket.validate_for(&ticket.request)?;
+    let fence = RemoteFence { owner, ticket };
+    publish_canonical_bundle(
+        &fence,
+        &ticket.payload.publication,
+        &ticket.request.build_evidence,
+        &ticket.request.test_evidence,
+        ticket.payload.encode()?,
+        publisher_config_path,
+    )
+    .await
+}
+
+#[async_trait]
+trait BundlePublicationFence: Sync {
+    async fn ensure(&self) -> Result<(), StaticDistributionPublisherError>;
+}
+
+struct LocalFence<'a, A, V> {
+    owner: &'a NativeReleaseQualificationService<A, V>,
+    permit: &'a NativeReleaseBundlePublication,
+}
+#[async_trait]
+impl<A: NativeReleaseBundlePublicationAuthorizer, V: NativeReleaseEvidenceVerifier>
+    BundlePublicationFence for LocalFence<'_, A, V>
+{
+    async fn ensure(&self) -> Result<(), StaticDistributionPublisherError> {
+        self.owner
+            .ensure_bundle_publication_current(self.permit)
+            .await?;
+        Ok(())
+    }
+}
+
+struct RemoteFence<'a> {
+    owner: &'a GrpcNativeBuildOwner,
+    ticket: &'a NativeOwnerBundleTicket,
+}
+#[async_trait]
+impl BundlePublicationFence for RemoteFence<'_> {
+    async fn ensure(&self) -> Result<(), StaticDistributionPublisherError> {
+        self.owner.recheck_bundle(self.ticket).await?;
+        Ok(())
+    }
+}
+
+async fn publish_canonical_bundle(
+    fence: &impl BundlePublicationFence,
+    receipt: &NativeServerPublicationReceipt,
+    build: &NativeServerBuildEvidenceReference,
+    tests: &NativeReleaseTestEvidenceReference,
+    bytes: Vec<u8>,
+    publisher_config_path: &Path,
+) -> Result<NativeReleaseBundleReference, StaticDistributionPublisherError> {
     let config_path = publisher_config_path.to_owned();
     let config_digest = receipt.authority.publisher_config_digest.clone();
     let config = tokio::task::spawn_blocking(move || {
@@ -45,7 +120,6 @@ where
             "native bundle publisher target differs from verified server".into(),
         ));
     }
-    let bytes = permit.payload().encode()?;
     if bytes.len() as u64
         > config
             .max_evidence_bytes
@@ -59,12 +133,11 @@ where
     let operation = async {
         // No external credential broker or KMS operation before the current
         // owner has verified the independent publication grant and live lease.
-        owner.ensure_bundle_publication_current(permit).await?;
+        fence.ensure().await?;
         let (publisher, signer, credentials) =
             setup_publisher_and_signer(&config, &target, deadline).await?;
         let io = QualifiedBundleIo {
-            owner,
-            permit,
+            fence,
             publisher: &publisher,
             signer: &signer,
             target: &target,
@@ -72,7 +145,7 @@ where
             deadline,
             max_bytes: config.max_evidence_bytes,
         };
-        publish_bundle_referrers(&io, receipt, qualification.command(), bytes).await
+        publish_bundle_referrers(&io, receipt, build, tests, bytes).await
     };
     timeout_at(deadline, operation).await.map_err(|_| {
         StaticDistributionPublisherError::Publication(
@@ -96,9 +169,8 @@ trait BundleIo: Sync {
     ) -> Result<Vec<u8>, StaticDistributionPublisherError>;
 }
 
-struct QualifiedBundleIo<'a, A, V> {
-    owner: &'a NativeReleaseQualificationService<A, V>,
-    permit: &'a NativeReleaseBundlePublication,
+struct QualifiedBundleIo<'a, F> {
+    fence: &'a F,
     publisher: &'a OciDistributionArtifactPublisher,
     signer: &'a CosignArtifactSigner,
     target: &'a OciArtifactPublicationTarget,
@@ -108,13 +180,9 @@ struct QualifiedBundleIo<'a, A, V> {
 }
 
 #[async_trait]
-impl<A: NativeReleaseBundlePublicationAuthorizer, V: NativeReleaseEvidenceVerifier> BundleIo
-    for QualifiedBundleIo<'_, A, V>
-{
+impl<F: BundlePublicationFence> BundleIo for QualifiedBundleIo<'_, F> {
     async fn fence(&self) -> Result<(), StaticDistributionPublisherError> {
-        self.owner
-            .ensure_bundle_publication_current(self.permit)
-            .await?;
+        self.fence.ensure().await?;
         PublicationAuthority {
             credentials: self.credentials,
             deadline: self.deadline,
@@ -161,14 +229,11 @@ impl<A: NativeReleaseBundlePublicationAuthorizer, V: NativeReleaseEvidenceVerifi
 async fn publish_bundle_referrers(
     io: &impl BundleIo,
     receipt: &NativeServerPublicationReceipt,
-    command: &NativeReleaseQualificationCommand,
+    build: &NativeServerBuildEvidenceReference,
+    tests: &NativeReleaseTestEvidenceReference,
     bytes: Vec<u8>,
 ) -> Result<NativeReleaseBundleReference, StaticDistributionPublisherError> {
-    command.test_evidence.validate_for(
-        &receipt.command.artifact,
-        &receipt.command.signature,
-        &command.build_evidence,
-    )?;
+    tests.validate_for(&receipt.command.artifact, &receipt.command.signature, build)?;
     io.fence().await?;
     let artifact = io
         .publish(
@@ -184,10 +249,10 @@ async fn publish_bundle_referrers(
         || [
             &receipt.command.artifact,
             &receipt.command.signature,
-            &command.build_evidence.artifact,
-            &command.build_evidence.signature,
-            &command.test_evidence.artifact,
-            &command.test_evidence.signature,
+            &build.artifact,
+            &build.signature,
+            &tests.artifact,
+            &tests.signature,
         ]
         .iter()
         .any(|reference| reference.digest == artifact.digest)
@@ -210,7 +275,7 @@ async fn publish_bundle_referrers(
         artifact,
         signature,
     };
-    bundle.validate_for(receipt, command)?;
+    bundle.validate_evidence_for(receipt, build, tests)?;
     io.fence().await?;
     Ok(bundle)
 }

@@ -106,3 +106,12 @@ Targeted host fixture:
 `cargo test --locked -p rustok-module-build-transport --features native-owner-host --lib native_owner`
 (exercises real TLS and SQLite owner services with local signed synthetic
 evidence; not production OCI/KMS or deployment).
+
+
+The separate `rustok-native-release-worker` executable consumes the
+`GrpcNativeBuildOwner` client, with the shared worker server/lease journal
+and native publication pipeline. It checks the exact owner receipt before
+signing and uses `recheck_bundle` at each external bundle boundary. A
+durable signed admission command replays directly without a prior ticket.
+The owner host must still be provisioned with a trusted deployment resolver
+and mTLS listener; the worker never instantiates the host-only feature.

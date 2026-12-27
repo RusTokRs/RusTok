@@ -5,7 +5,7 @@ fn fixture() -> (
     tempfile::TempDir,
     Fixture,
     ReleaseJournal,
-    NativeReleaseAdmissionCommand,
+    NativeOwnerAdmitRequest,
 ) {
     let dir = tempfile::tempdir().unwrap();
     #[cfg(unix)]
@@ -14,15 +14,15 @@ fn fixture() -> (
         fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o700)).unwrap();
     }
     let fixture = Fixture::new();
-    let journal = ReleaseJournal::new(
+    let journal = ReleaseJournal::new_local(
         dir.path().to_owned(),
         fixture.receipt.clone(),
         fixture.qualification.clone(),
         &fixture.lease,
     )
     .unwrap();
-    let command = NativeReleaseAdmissionCommand {
-        qualification: fixture.qualification.clone(),
+    let command = NativeOwnerAdmitRequest {
+        request: journal.command().clone(),
         bundle: fixture.bundle.clone(),
     };
     (dir, fixture, journal, command)
@@ -51,10 +51,10 @@ fn native_release_handoff_bundle_journal_exact_replay_and_no_resigning() {
     assert!(journal.reserve(&expected).is_err());
 
     let mut wrong = command.clone();
-    wrong.qualification.context.idempotency_key = Uuid::new_v4();
+    wrong.request.release_request_id = Uuid::new_v4();
     assert!(journal.store_signed(wrong, expected.clone()).is_err());
     let mut alias = command.clone();
-    alias.bundle.artifact = alias.qualification.test_evidence.artifact.clone();
+    alias.bundle.artifact = alias.request.test_evidence.artifact.clone();
     assert!(journal.store_signed(alias, expected.clone()).is_err());
     assert!(journal.store_signed(command.clone(), digest('0')).is_err());
     let signed = journal
@@ -63,7 +63,7 @@ fn native_release_handoff_bundle_journal_exact_replay_and_no_resigning() {
     assert!(journal.store_signed(command, expected).is_err());
 
     fixture.lease.expires_at_ms += 30_000;
-    let reopened = ReleaseJournal::new(
+    let reopened = ReleaseJournal::new_local(
         dir.path().to_owned(),
         fixture.receipt.clone(),
         fixture.qualification.clone(),
@@ -76,7 +76,7 @@ fn native_release_handoff_bundle_journal_exact_replay_and_no_resigning() {
     assert_eq!(recovered, signed);
     let mut changed = fixture.qualification.clone();
     changed.context.trace_id = "foreign".into();
-    let different = ReleaseJournal::new(
+    let different = ReleaseJournal::new_local(
         dir.path().to_owned(),
         fixture.receipt.clone(),
         changed,
@@ -86,7 +86,7 @@ fn native_release_handoff_bundle_journal_exact_replay_and_no_resigning() {
     assert!(different.inspect().is_err());
     fixture.lease.worker_id = Uuid::new_v4();
     assert!(
-        ReleaseJournal::new(
+        ReleaseJournal::new_local(
             dir.path().to_owned(),
             fixture.receipt,
             fixture.qualification,

@@ -2,7 +2,11 @@
 //! stages the complete immutable Storage inventory before entering this boundary.
 
 use crate::{
-    capture_quiesced, catalog::catalog_facts, pack::read_capture, private_tempdir,
+    capture_quiesced,
+    catalog::catalog_facts,
+    local_capture::{LocalCaptureRoot, stage_local_storage},
+    pack::read_capture,
+    private_tempdir,
     vault::LocalVault,
 };
 use anyhow::{Context, Result, ensure};
@@ -60,6 +64,62 @@ pub async fn capture_due_quiesced(
     staging: PathBuf,
     vault: LocalVault,
 ) -> Result<ScheduledCaptureOutcome> {
+    capture_due(
+        control,
+        request,
+        source,
+        CaptureInput::Staged(staging),
+        vault,
+    )
+    .await
+}
+
+#[derive(Clone)]
+enum CaptureInput {
+    Staged(PathBuf),
+    Local {
+        root: LocalCaptureRoot,
+        evidence: PathBuf,
+        postgres_major: u16,
+    },
+}
+
+/// Stage the exact pinned physical Local Storage inventory only after acquiring
+/// the due claim. The caller still maintains independent writer/mount fences.
+pub async fn capture_due_local_quiesced(
+    control: &RecoveryLedger,
+    request: &ScheduledCaptureRequest,
+    source: CaptureSource,
+    root: LocalCaptureRoot,
+    evidence: PathBuf,
+    postgres_major: u16,
+    vault: LocalVault,
+) -> Result<ScheduledCaptureOutcome> {
+    ensure!(
+        !root.path().starts_with(vault.root()) && !vault.root().starts_with(root.path()),
+        "source Local Storage and Backup vault must be disjoint"
+    );
+    capture_due(
+        control,
+        request,
+        source,
+        CaptureInput::Local {
+            root,
+            evidence,
+            postgres_major,
+        },
+        vault,
+    )
+    .await
+}
+
+async fn capture_due(
+    control: &RecoveryLedger,
+    request: &ScheduledCaptureRequest,
+    source: CaptureSource,
+    input: CaptureInput,
+    vault: LocalVault,
+) -> Result<ScheduledCaptureOutcome> {
     control.require_capture_source(&source)?;
     control.require_vault(vault.pin()).await?;
     let status = control.schedule_status().await?;
@@ -69,10 +129,12 @@ pub async fn capture_due_quiesced(
         "schedule revision or vault mismatch"
     );
     let source_check = source.clone();
-    let staging_check = staging.clone();
+    let input_check = input.clone();
     tokio::task::spawn_blocking(move || -> Result<()> {
         observe_source(&source_check)?;
-        read_capture(&staging_check)?;
+        if let CaptureInput::Staged(staging) = input_check {
+            read_capture(&staging)?;
+        }
         Ok(())
     })
     .await??;
@@ -106,7 +168,21 @@ pub async fn capture_due_quiesced(
         let temporary = private_tempdir(&std::env::temp_dir(), ".rustok-scheduled-capture-")?;
         let archive = temporary.path().join("capture.tar");
         observe_source(&source)?;
-        capture_quiesced(Path::new(&staging), &archive)?;
+        match input {
+            CaptureInput::Staged(staging) => {
+                capture_quiesced(Path::new(&staging), &archive)?;
+            }
+            CaptureInput::Local {
+                root,
+                evidence,
+                postgres_major,
+            } => {
+                let staged =
+                    stage_local_storage(root, &evidence, postgres_major, temporary.path())?;
+                capture_quiesced(staged.path(), &archive)?;
+                staged.verify_unchanged()?;
+            }
+        }
         observe_source(&source)?;
         let facts = catalog_facts(File::open(&archive)?)?;
         Ok((temporary, archive, facts))

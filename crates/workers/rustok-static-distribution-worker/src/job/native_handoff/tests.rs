@@ -145,7 +145,7 @@ async fn native_server_handoff_heartbeat_preserves_identity_and_stops_on_refusal
     let completed = Cell::new(false);
     let rejected = with_heartbeat(
         &mut lease,
-        &|_| std::future::ready(Err(NativeCandidateLeaseError::Unauthorized)),
+        &|_| std::future::ready(Err(NativeCandidateLeaseError::Unauthorized.into())),
         period,
         async {
             tokio::time::sleep(Duration::from_secs(1)).await;
@@ -225,7 +225,7 @@ async fn native_server_handoff_revoked_lease_cancels_real_fixed_child() {
     let mut lease = lease();
     let renew = |mut observed: NativeCandidateLease| {
         if dir.path().join("started").exists() {
-            std::future::ready(Err(NativeCandidateLeaseError::Unauthorized))
+            std::future::ready(Err(NativeCandidateLeaseError::Unauthorized.into()))
         } else {
             observed.expires_at_ms += 20;
             std::future::ready(Ok(observed))

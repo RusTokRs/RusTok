@@ -20,10 +20,21 @@ impl NativeReleaseBundleReference {
         receipt: &NativeServerPublicationReceipt,
         command: &NativeReleaseQualificationCommand,
     ) -> Result<(), NativeServerPublicationError> {
-        command.test_evidence.validate_for(
+        self.validate_evidence_for(receipt, &command.build_evidence, &command.test_evidence)
+    }
+
+    /// Check exact references without requiring the platform audit context.
+    /// External workers have only the host-assigned release request.
+    pub fn validate_evidence_for(
+        &self,
+        receipt: &NativeServerPublicationReceipt,
+        build_evidence: &crate::NativeServerBuildEvidenceReference,
+        test_evidence: &crate::NativeReleaseTestEvidenceReference,
+    ) -> Result<(), NativeServerPublicationError> {
+        test_evidence.validate_for(
             &receipt.command.artifact,
             &receipt.command.signature,
-            &command.build_evidence,
+            build_evidence,
         )?;
         NativeServerBuildEvidenceReference {
             artifact: self.artifact.clone(),
@@ -32,10 +43,10 @@ impl NativeReleaseBundleReference {
         .validate_for(&receipt.command.artifact, &receipt.command.signature)?;
         if [&self.artifact, &self.signature].iter().any(|reference| {
             [
-                &command.build_evidence.artifact,
-                &command.build_evidence.signature,
-                &command.test_evidence.artifact,
-                &command.test_evidence.signature,
+                &build_evidence.artifact,
+                &build_evidence.signature,
+                &test_evidence.artifact,
+                &test_evidence.signature,
             ]
             .iter()
             .any(|previous| previous.digest == reference.digest)

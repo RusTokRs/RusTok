@@ -1832,6 +1832,96 @@ Signed artifact bytes are local Ed25519 fixtures, not actual compiled
 candidate binaries or production registry/KMS execution. No general suite.
 
 
+### External native worker launcher
+
+`rustok-native-release-worker --config /absolute/launcher.json --config-digest sha256:...`
+is now a concrete one-shot worker entry point. The deployment pins the
+launcher configuration, job/publisher and optional embedded Admin tools
+separately, provisions a private dedicated attempt directory, explicitly
+mounts the admitted source/overlay CAS, and sets the mTLS client material
+and owner domain. The assigned build, lease request, server publication
+and release request UUIDs plus expected worker identity are exact inputs.
+The launcher rejects plaintext, a different worker, unpinned config or
+injected actor/policy/role fields. The owner remains responsible for policy
+and assignment resolution. Neither database settings nor platform actor
+context are needed in the external process.
+
+The in-process and gRPC paths use the same server journal, CAS descriptor
+materialization, fixed compilation and exact selected release test runner,
+lease heartbeat and owner receipt settlement. The native server producer
+checks the live lease before credentials and each registry/KMS operation,
+not merely at periodic heartbeat; the owner independently authorizes and
+verifies the final server publication. The complete-bundle producer shares
+one concrete OCI/KMS pipeline, with a host sealed-permit fence in-process
+or an authenticated remote ticket recheck before acquiring credentials,
+every write/signature and return. The remote worker checks the exact
+independently receipted server and lease/worker identities before a signing
+attempt. The owner retains the sealed permit; the ticket is not serialized
+as an authorization in the worker journal.
+
+There is one current complete-bundle journal format: the immutable
+assignment/evidence request, assignment digest, original publication/lease/
+worker identity and canonical payload digest, then the signed bundle
+references and exact admission request. The in-process caller binds its
+audit context digest; the remote worker has only the host-assigned request
+identity. No historical journal parser or fallback is included. A lost
+admission response replays the same signed intent and re-verifies it on the
+owner; an incomplete, foreign or torn signing attempt stops for explicit
+reconciliation. Recovery under a live lease uses the same UUIDs, with no
+recompilation or repeated signing. The worker prints the authenticated
+admission receipt (without owner audit context), and never installs or
+activates the candidate.
+
+The launcher and concrete stage orchestration are implemented. A deployment
+still needs the trusted owner host's actual peer/assignment resolver and
+listener wiring, scoped CAS mount and immutable tool/credential provisions,
+then an end-to-end remote fresh build with actual production registry/KMS
+and installer/deployment evidence. These are not implied by the worker
+entry point or local journal/transport fixtures.
+
+Focused verification, 2026-12-27, tested with fresh main `7f7fedd` (initial
+compilation from `27970294`; incoming changes limited to Backup and its
+verification documentation/workflow). `cargo build --locked -p
+rustok-static-distribution-worker --bin rustok-native-release-worker`
+produced the standalone executable, SHA-256
+`67bd7652dc61c47eb1169041b488acf8091f9c6cb6e497b7b6be528aaf7bea73`.
+The precise worker profile `cargo test --locked -p rustok-static-distribution-worker
+--lib -- native_remote native_release_handoff native_server_handoff
+native_release_test_handoff --test-threads=2 --nocapture` passed **17/17**
+(39 filtered, separate executable test ignored in this invocation).
+Log SHA-256 `fbc4f03aac62b1bff9d6cc72cb71405a5c20bdb9cd44a9aa610e1a89b1f56dd2`.
+Five newly selected cases cover real loopback mTLS owner-fixture replay after
+lost admission response, changed receipt despite valid ticket digest,
+incomplete signing refusal, pinned config/HTTPS/actor refusal, and foreign
+or prior subject refusal before signing. The existing twelve journal,
+heartbeat, cancellation and per-stage publisher fences also passed after
+the shared-path changes.
+
+Run the explicitly ignored process profile with the separately built binary:
+set `RUSTOK_NATIVE_TEST_EXECUTABLE` to its absolute path and execute
+`cargo test --locked -p rustok-static-distribution-worker --lib
+native_remote_launcher_process_replays_without_local_build_tools -- --ignored --nocapture`.
+**1/1 PASS** (56 filtered), log SHA-256
+`fea539601e5b44ad03774a4d3ca94db491a0b28697f498f7df82235c660f5374`.
+Two real executable invocations over mTLS with the same pinned launcher
+file and seeded durable signed intent: the first loses the fixture's committed
+owner response; the second returns the exact admitted bundle with zero
+new preparation or signing, even with absent Cargo/Rustc/CAS/publisher files.
+Fresh build stages still validate all runtime inputs. This is an actual
+separate process and local durable journal + TLS transport witness, with
+synthetic signed coordinates and fixture owner, not production signing or
+a fresh Core build. Scoped rustfmt/diff and Doctor 0 new findings.
+
+The earlier isolated Core/Storefront release CI run
+[52065847708](https://github.com/RusTokRs/RusTok/actions/runs/52065847708)
+on exact head `430e8ed9` was cancelled at its 60-minute limit during the
+actual server binary compile (library no-run compile had completed). The
+nonce probe and ten selected case executions have no verdict. A later
+unchanged-profile job skipped the execution step; no pass is transferred.
+No broad suite or manual broad rerun was initiated.
+
+
+
 ## Module authoring sequence
 
 1. In parallel with isolation, close applicable [registration and consumer

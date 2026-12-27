@@ -8,10 +8,11 @@ const ATTEMPT: &str = "native-release-bundle-attempt.json";
 const SIGNED: &str = "native-signed-release-bundle.json";
 
 #[derive(Clone)]
-pub(super) struct ReleaseJournal {
+pub(in crate::job::native_handoff) struct ReleaseJournal {
     dir: PathBuf,
     server: NativeServerPublicationReceipt,
-    qualification: NativeReleaseQualificationCommand,
+    request: NativeOwnerReleaseRequest,
+    assignment_digest: String,
     lease_id: Uuid,
     worker_id: Uuid,
 }
@@ -19,7 +20,8 @@ pub(super) struct ReleaseJournal {
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Attempt {
-    qualification: NativeReleaseQualificationCommand,
+    request: NativeOwnerReleaseRequest,
+    assignment_digest: String,
     publication: NativeServerPublicationCommand,
     lease_id: Uuid,
     worker_id: Uuid,
@@ -28,12 +30,12 @@ struct Attempt {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct SignedRelease {
-    pub(super) command: NativeReleaseAdmissionCommand,
-    pub(super) payload_digest: String,
+pub(in crate::job::native_handoff) struct SignedRelease {
+    pub(in crate::job::native_handoff) command: NativeOwnerAdmitRequest,
+    pub(in crate::job::native_handoff) payload_digest: String,
 }
 
-pub(super) enum ReleaseJournalState {
+pub(in crate::job::native_handoff) enum ReleaseJournalState {
     Absent,
     Signed(SignedRelease),
 }
@@ -48,16 +50,53 @@ fn digest_valid(digest: &str) -> bool {
 }
 
 impl ReleaseJournal {
-    pub(super) fn new(
+    pub(in crate::job::native_handoff) fn new_local(
         dir: PathBuf,
         server: NativeServerPublicationReceipt,
         qualification: NativeReleaseQualificationCommand,
         lease: &NativeCandidateLease,
     ) -> Result<Self, NativeServerHandoffError> {
-        if qualification.context.validate().is_err()
-            || qualification.context.tenant_id.is_some()
-            || qualification.build_id != lease.build_id
-            || qualification.publication_id != server.command.publication_id
+        if qualification.context.validate().is_err() || qualification.context.tenant_id.is_some() {
+            return Err(NativeServerHandoffError::InvalidAttempt);
+        }
+        // Preserve exact local audit context as a digest. A remote journal
+        // cannot fabricate or deserialize that owner-only context.
+        let binding = crate::job::digest_bytes(
+            &serde_json::to_vec(&qualification.context)
+                .map_err(|_| NativeServerHandoffError::InvalidAttempt)?,
+        );
+        let request = NativeOwnerReleaseRequest {
+            build_id: qualification.build_id,
+            publication_id: qualification.publication_id,
+            release_request_id: qualification.context.idempotency_key,
+            build_evidence: qualification.build_evidence,
+            test_evidence: qualification.test_evidence,
+        };
+        Self::new(dir, server, request, binding, lease)
+    }
+
+    pub(in crate::job::native_handoff) fn new_remote(
+        dir: PathBuf,
+        server: NativeServerPublicationReceipt,
+        request: NativeOwnerReleaseRequest,
+        lease: &NativeCandidateLease,
+    ) -> Result<Self, NativeServerHandoffError> {
+        let binding = crate::job::digest_bytes(
+            &serde_json::to_vec(&request).map_err(|_| NativeServerHandoffError::InvalidAttempt)?,
+        );
+        Self::new(dir, server, request, binding, lease)
+    }
+
+    fn new(
+        dir: PathBuf,
+        server: NativeServerPublicationReceipt,
+        request: NativeOwnerReleaseRequest,
+        assignment_digest: String,
+        lease: &NativeCandidateLease,
+    ) -> Result<Self, NativeServerHandoffError> {
+        request.validate()?;
+        if request.build_id != lease.build_id
+            || request.publication_id != server.command.publication_id
             || server.command.lease_request.build_id != lease.build_id
             || server.command.lease_request.request_id != lease.request_id
             || server.command.lease_id != lease.lease_id
@@ -65,27 +104,29 @@ impl ReleaseJournal {
         {
             return Err(NativeServerHandoffError::InvalidAttempt);
         }
-        qualification.test_evidence.validate_for(
+        request.test_evidence.validate_for(
             &server.command.artifact,
             &server.command.signature,
-            &qualification.build_evidence,
+            &request.build_evidence,
         )?;
         Ok(Self {
             dir,
             server,
-            qualification,
+            request,
+            assignment_digest,
             lease_id: lease.lease_id,
             worker_id: lease.worker_id,
         })
     }
 
-    pub(super) fn command(&self) -> &NativeReleaseQualificationCommand {
-        &self.qualification
+    pub(in crate::job::native_handoff) fn command(&self) -> &NativeOwnerReleaseRequest {
+        &self.request
     }
 
     fn marker(&self, digest: &str) -> Attempt {
         Attempt {
-            qualification: self.qualification.clone(),
+            request: self.request.clone(),
+            assignment_digest: self.assignment_digest.clone(),
             publication: self.server.command.clone(),
             lease_id: self.lease_id,
             worker_id: self.worker_id,
@@ -124,19 +165,21 @@ impl ReleaseJournal {
         marker: &Attempt,
         signed: &SignedRelease,
     ) -> Result<(), NativeServerHandoffError> {
-        if signed.command.qualification != self.qualification
-            || signed.payload_digest != marker.payload_digest
+        if signed.command.request != self.request || signed.payload_digest != marker.payload_digest
         {
             return Err(NativeServerHandoffError::InvalidAttempt);
         }
-        signed
-            .command
-            .bundle
-            .validate_for(&self.server, &self.qualification)?;
+        signed.command.bundle.validate_evidence_for(
+            &self.server,
+            &self.request.build_evidence,
+            &self.request.test_evidence,
+        )?;
         Ok(())
     }
 
-    pub(super) fn inspect(&self) -> Result<ReleaseJournalState, NativeServerHandoffError> {
+    pub(in crate::job::native_handoff) fn inspect(
+        &self,
+    ) -> Result<ReleaseJournalState, NativeServerHandoffError> {
         self.require_private_directory()?;
         let signed = self.dir.join(SIGNED);
         match fs::symlink_metadata(self.dir.join(ATTEMPT)) {
@@ -173,7 +216,10 @@ impl ReleaseJournal {
         }
     }
 
-    pub(super) fn reserve(&self, digest: &str) -> Result<(), NativeServerHandoffError> {
+    pub(in crate::job::native_handoff) fn reserve(
+        &self,
+        digest: &str,
+    ) -> Result<(), NativeServerHandoffError> {
         if !digest_valid(digest) || !matches!(self.inspect()?, ReleaseJournalState::Absent) {
             return Err(NativeServerHandoffError::InvalidAttempt);
         }
@@ -181,9 +227,9 @@ impl ReleaseJournal {
         super::super::journal::write_json_new(&self.dir.join(ATTEMPT), &self.marker(digest))
     }
 
-    pub(super) fn store_signed(
+    pub(in crate::job::native_handoff) fn store_signed(
         &self,
-        command: NativeReleaseAdmissionCommand,
+        command: NativeOwnerAdmitRequest,
         payload_digest: String,
     ) -> Result<SignedRelease, NativeServerHandoffError> {
         self.require_private_directory()?;

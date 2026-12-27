@@ -29,7 +29,7 @@ use crate::{
 
 mod evidence;
 mod native_bundle;
-pub(crate) use native_bundle::publish_qualified_native_bundle;
+pub(crate) use native_bundle::{publish_qualified_native_bundle, publish_remote_native_bundle};
 pub(crate) mod native_evidence;
 pub(crate) use evidence::{build_cyclonedx_sbom, build_slsa_provenance};
 
@@ -186,8 +186,16 @@ pub enum StaticDistributionPublisherError {
     Publication(String),
     #[error(transparent)]
     Owner(#[from] rustok_modules::NativeServerPublicationError),
+    #[error("native owner remote publication authority unavailable: {0}")]
+    RemoteOwner(#[source] Box<tonic::Status>),
     #[error("static distribution publisher I/O failed: {0}")]
     Io(String),
+}
+
+impl From<tonic::Status> for StaticDistributionPublisherError {
+    fn from(status: tonic::Status) -> Self {
+        Self::RemoteOwner(Box::new(status))
+    }
 }
 
 #[derive(Serialize)]
@@ -465,11 +473,16 @@ fn prepare_native_server_files(
 /// Publish and sign the server and optional broker under one immutable OCI
 /// digest. The caller must still attach release evidence and obtain owner
 /// admission before handing the artifact to the installer.
-pub async fn publish_signed_native_server(
+pub(crate) async fn publish_signed_native_server<F, Fut>(
     candidate: &NativeCandidateServerArtifact,
     release_tests: &crate::NativeReleaseTestObservation,
     publisher_config_path: &Path,
-) -> Result<SignedNativeServerArtifact, StaticDistributionPublisherError> {
+    fence: F,
+) -> Result<SignedNativeServerArtifact, StaticDistributionPublisherError>
+where
+    F: Fn() -> Fut,
+    Fut: std::future::Future<Output = Result<(), StaticDistributionPublisherError>>,
+{
     if !release_tests.matches_candidate(candidate) {
         return Err(StaticDistributionPublisherError::InvalidInput(
             "native release test observation differs from the candidate".into(),
@@ -492,12 +505,14 @@ pub async fn publish_signed_native_server(
         let (artifact_config, layers) =
             prepare_native_server(candidate, config.max_artifact_bytes).await?;
         let target = config.publication_target();
+        fence().await?;
         let (publisher, signer, credentials) =
             setup_publisher_and_signer(&config, &target, deadline).await?;
         let authority = PublicationAuthority {
             credentials: &credentials,
             deadline,
         };
+        fence().await?;
         authority.ensure()?;
         let artifact = publisher
             .publish_build_artifact_layers(
@@ -508,10 +523,14 @@ pub async fn publish_signed_native_server(
             )
             .await
             .map_err(|error| StaticDistributionPublisherError::Publication(error.to_string()))?;
+        ensure_native_subject(&target, &artifact, &[])?;
+        fence().await?;
+        authority.ensure()?;
         let bundle = signer
             .sign_native_server_bundle_until(&artifact, &credentials, deadline)
             .await
             .map_err(|error| StaticDistributionPublisherError::Publication(error.to_string()))?;
+        fence().await?;
         authority.ensure()?;
         let signature = publisher
             .publish_build_referrer(
@@ -524,6 +543,8 @@ pub async fn publish_signed_native_server(
             )
             .await
             .map_err(|error| StaticDistributionPublisherError::Publication(error.to_string()))?;
+        ensure_native_subject(&target, &signature, &[&artifact])?;
+        fence().await?;
         authority.ensure()?;
         let evidence_inventory: NativeServerInventory =
             serde_json::from_slice(&artifact_config.bytes).map_err(|_| {
@@ -550,6 +571,7 @@ pub async fn publish_signed_native_server(
                 "native evidence preparation did not settle".into(),
             )
         })??;
+        fence().await?;
         authority.ensure()?;
         let evidence = publisher
             .publish_build_referrer(
@@ -563,6 +585,8 @@ pub async fn publish_signed_native_server(
             )
             .await
             .map_err(|error| StaticDistributionPublisherError::Publication(error.to_string()))?;
+        ensure_native_subject(&target, &evidence, &[&artifact, &signature])?;
+        fence().await?;
         authority.ensure()?;
         // Native signing uses the complete immutable OCI reference. This
         // signs the distinct evidence manifest (and therefore its subject
@@ -571,6 +595,7 @@ pub async fn publish_signed_native_server(
             .sign_native_server_bundle_until(&evidence, &credentials, deadline)
             .await
             .map_err(|error| StaticDistributionPublisherError::Publication(error.to_string()))?;
+        fence().await?;
         authority.ensure()?;
         let evidence_signature = publisher
             .publish_build_referrer(
@@ -593,6 +618,7 @@ pub async fn publish_signed_native_server(
         build_evidence
             .validate_for(&artifact, &signature)
             .map_err(|error| StaticDistributionPublisherError::InvalidInput(error.to_string()))?;
+        fence().await?;
         authority.ensure()?;
         let test_inventory: NativeServerInventory = serde_json::from_slice(&artifact_config.bytes)
             .map_err(|_| {
@@ -610,6 +636,7 @@ pub async fn publish_signed_native_server(
             .map_err(|error| StaticDistributionPublisherError::InvalidInput(error.to_string()))?
             .encode()
             .map_err(|error| StaticDistributionPublisherError::InvalidInput(error.to_string()))?;
+        fence().await?;
         authority.ensure()?;
         let test_artifact = publisher
             .publish_build_referrer(
@@ -623,11 +650,23 @@ pub async fn publish_signed_native_server(
             )
             .await
             .map_err(|error| StaticDistributionPublisherError::Publication(error.to_string()))?;
+        ensure_native_subject(
+            &target,
+            &test_artifact,
+            &[
+                &artifact,
+                &signature,
+                &build_evidence.artifact,
+                &build_evidence.signature,
+            ],
+        )?;
+        fence().await?;
         authority.ensure()?;
         let test_bundle = signer
             .sign_native_server_bundle_until(&test_artifact, &credentials, deadline)
             .await
             .map_err(|error| StaticDistributionPublisherError::Publication(error.to_string()))?;
+        fence().await?;
         authority.ensure()?;
         let test_signature = publisher
             .publish_build_referrer(
@@ -650,6 +689,7 @@ pub async fn publish_signed_native_server(
         release_tests
             .validate_for(&artifact, &signature, &build_evidence)
             .map_err(|error| StaticDistributionPublisherError::InvalidInput(error.to_string()))?;
+        fence().await?;
         authority.ensure()?;
         Ok::<_, StaticDistributionPublisherError>(SignedNativeServerArtifact {
             artifact,
@@ -665,6 +705,27 @@ pub async fn publish_signed_native_server(
     })??;
     remaining_publication_time(deadline)?;
     Ok(result)
+}
+
+/// Reject foreign, malformed or aliased subjects before asking the signer
+/// to operate on a newly published immutable reference.
+fn ensure_native_subject(
+    target: &OciArtifactPublicationTarget,
+    artifact: &OciArtifactReference,
+    prior: &[&OciArtifactReference],
+) -> Result<(), StaticDistributionPublisherError> {
+    if artifact.validate().is_err()
+        || artifact.registry != target.registry
+        || artifact.repository != target.repository
+        || prior
+            .iter()
+            .any(|reference| reference.digest == artifact.digest)
+    {
+        return Err(StaticDistributionPublisherError::InvalidInput(
+            "native publication returned a foreign or aliased subject".into(),
+        ));
+    }
+    Ok(())
 }
 
 fn publication_deadline(budget: Duration) -> Result<Instant, StaticDistributionPublisherError> {
