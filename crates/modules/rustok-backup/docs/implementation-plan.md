@@ -151,8 +151,7 @@ with fallback disabled. The harness now matches that profile and asserts the
 routed login document status; no authority or catalog assertion has been
 relaxed. [Roundtrip 52106522489](https://github.com/RusTokRs/RusTok/actions/runs/52106522489)
 passed all 29 exact invocations. Repeat [Admin 52115344557](https://github.com/RusTokRs/RusTok/actions/runs/52115344557)
-on `dd44dfc` is pending; the two-client and catalog immutability gate is not
-yet established.
+on `dd44dfc` passed all three jobs, including both actual Chromium cases (embedded Leptos CSR and external Next). Both traversed the exact 25 + 1 records and returned, denied tenant-only access, removed rows when Read ingress was withheld; the mounted native overview separately passed deny/allow with the same tenant session. The real catalog was byte-identical before/after. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52115344557/artifacts/17980083974). No hydrated browser, scriptless standalone or production ingress authority is inferred.
 
 The scheduled-vault cold-restore acceptance is now implemented in the
 existing exact scheduled capture CI case, independently of browser acceptance.
@@ -203,3 +202,22 @@ state. Owner transport/model/native denial and portable graph/host type
 checks are targeted in CI. Actual Manage browser interaction and mounted
 native acceptance, scriptless standalone, connected CLI change, create-now,
 retention actions and restore workflow remain pending. No serving authority.
+
+The next browser acceptance extends the verified catalog profile without
+replacing its two existing cases. Two private fixture vaults are enrolled
+without storing archive copies; a separate Manage credential (different
+actor from Read) is configured only in test ingress. The Leptos CSR case
+creates one future enabled schedule, and the external Next case edits it
+to a disabled revision and switches the vault. In each real UI, tenant-only
+and Read settings requests must be denied; revoking Manage before submit
+must refuse the real mutation. The harness executes an admitted mutation
+against the actual server and discards only its response, then the UI must
+display uncertainty, re-observe current settings and replay the exact same
+UUID/payload with the same receipt. The mounted native Leptos functions
+are separately exercised for deny/allow and exact replay using the actual
+tenant session; CSR is not hydrated-browser verification. The independent
+PostgreSQL ledger must contain precisely two revisions bound to the Manage
+actor, no claims/publications/archive copies, and the physical catalog must
+be byte-identical. CI retains only redacted outcome evidence, no credentials,
+archives, screenshots or traces. Four real Chromium scenarios are required;
+evidence is pending. No worker or real deployment is run.

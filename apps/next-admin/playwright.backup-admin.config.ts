@@ -18,6 +18,7 @@ export default defineConfig({
   outputDir: 'test-results-backup-admin',
   forbidOnly: true,
   retries: 0,
+  fullyParallel: false,
   workers: 1,
   timeout: 180_000,
   expect: { timeout: 20_000 },
@@ -44,6 +45,7 @@ export default defineConfig({
       // Only the Playwright worker can supply the fixture host credential;
       // the Next process receives it from the actual ingress request as usual.
       RUSTOK_BACKUP_BROWSER_HOST_TOKEN: '',
+      RUSTOK_BACKUP_BROWSER_MANAGE_TOKEN: '',
       RUSTOK_BACKUP_CONTROL_DATABASE_URL: '',
       SUPERADMIN_EMAIL: '',
       SUPERADMIN_PASSWORD: ''

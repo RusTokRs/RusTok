@@ -31,6 +31,5 @@ discard after review does not undo a possible prior commit. Receipt
 validation checks the exact revision and fields, no capture/restore flags.
 No create-now, delete, restore or cutover actions are admitted.
 Schedule client checks and real browser mutation acceptance are pending.
-Real catalog browser parity and deployment ingress admission remain
-open until verified. See the [owner plan](../docs/implementation-plan.md) and
+[Admin 52115344557](https://github.com/RusTokRs/RusTok/actions/runs/52115344557) passed the embedded CSR and Next catalog cases, separately mounted native overview and unchanged catalog (26 archives). The new schedule browser gate uses distinct Read/Manage credentials, two real enrolled fixture vaults, actual lost-response replay and mounted native schedule deny/allow/replay; it remains pending. Deployment ingress admission remains open. See the [owner plan](../docs/implementation-plan.md) and
 [FFA guide](../../../../docs/UI/module-package-implementation.md).
