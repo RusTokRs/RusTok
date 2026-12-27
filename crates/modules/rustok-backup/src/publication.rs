@@ -44,6 +44,20 @@ pub struct ScheduledCaptureRequest {
     pub revision: i64,
 }
 
+impl ScheduledCaptureRequest {
+    pub fn for_worker(worker: &str, revision: i64) -> Result<Self> {
+        let worker_id = Uuid::parse_str(worker).map_err(|_| LedgerError::Invalid)?;
+        if worker_id.is_nil() || revision <= 0 {
+            return Err(LedgerError::Invalid);
+        }
+        Ok(Self {
+            claim_id: Uuid::new_v4(),
+            worker_id,
+            revision,
+        })
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CaptureStart {
     pub claim_id: Uuid,

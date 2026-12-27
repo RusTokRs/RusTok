@@ -19,6 +19,7 @@ use std::{
 
 mod auth;
 mod fixture;
+mod install;
 mod registry;
 mod signed;
 use auth::{Auth, Grants, Resolver};

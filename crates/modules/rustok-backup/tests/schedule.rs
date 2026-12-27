@@ -47,6 +47,7 @@ async fn schedule_revisions_and_claims_survive_restart_without_replay() {
         .unwrap();
     let initial: ScheduleStatus = serde_json::from_str(&cli(&["schedule-status"])).unwrap();
     assert!(initial.schedule.is_none());
+    assert!(initial.due_epoch.is_none());
     assert!(!initial.capture_authorized);
     let actor = Uuid::new_v4();
     let worker = Uuid::new_v4();
@@ -120,6 +121,10 @@ async fn schedule_revisions_and_claims_survive_restart_without_replay() {
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
+    assert_eq!(
+        control.schedule_status().await.unwrap().due_epoch,
+        Some(change.first_due_epoch)
+    );
     let id_a = Uuid::new_v4();
     let id_b = Uuid::new_v4();
     let (a, b) = tokio::join!(
@@ -136,6 +141,7 @@ async fn schedule_revisions_and_claims_survive_restart_without_replay() {
     };
     assert_eq!(claim.due_epoch, change.first_due_epoch);
     assert_eq!(claim.vault_id, vault);
+    assert!(control.schedule_status().await.unwrap().due_epoch.is_none());
     control.close().await.unwrap();
     let control = RecoveryLedger::connect(ControlDatabaseConfig::from_env().unwrap())
         .await

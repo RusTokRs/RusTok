@@ -2135,6 +2135,68 @@ this increment does not claim a second generated profile run. Scoped
 rustfmt/diff, migration structural check and Doctor (0 findings) passed.
 No general suite or serving activation.
 
+### Independent native release installation preflight
+
+A fully signed and admitted native role bundle is a candidate, not authority
+to install it. The trusted deployment operator explicitly approves one
+installation request with a distinct platform command/idempotency UUID,
+actor, target UUID, exact admitted build/admission and signed payload digest,
+reviewed authority and database-clock expiry. The new current owner grant
+ledger is empty by default; neither worker lease nor candidate admission
+provisions installation permission. Exact approval replay cannot re-enable
+a revoked grant. Withdrawal locks the current grant and is irreversible
+for that reviewed request.
+
+The owner-owned `NativeReleaseInstallService::prepare` resolves the actual
+immutable admission and bundle intent, source/serving base, historic server
+lease identity and current independent installation review; it intentionally
+does not require a builder to keep a lease live after completed admission.
+Source and all four signed OCI subjects (server, build evidence, test
+evidence, complete-role bundle) are independently verified, including full
+ordered executable layer hashes, role selection, dependency policy and
+exact canonical payload. It reacquires the target-bound grant and stored
+coordinates after external I/O to refuse revoked, expired or changed
+inputs. Only the sealed selection is a proof; `check_current` fences each
+later consumer action. A JSON description cannot reconstruct the proof.
+
+The trusted host binary uses the existing operator `authorize` entry point
+with `approve_install` / `revoke_install`, and a separately pinned
+`prepare-install` configuration referencing the existing strict public-key
+OCI/Cosign trust configuration and exact request. No worker RPC builds
+this selection or writes grants. This is a read-only installation
+preflight/descriptor for the existing installer adapter, not the actual
+native executable materializer, migration/seed, role rollout, health
+observation or serving activation. Native executable digests must not be
+misrepresented as container-image digests in the existing distribution
+installer. No additional installer state machine or historical contract
+is introduced.
+
+
+Focused verification, 2026-12-27, synchronized main `73f3e978`
+(initial test compile from `24c87420`, incoming Backup-only diff).
+The exact native owner library profile **3/3 PASS**, actual mTLS/SQLite
+qualification and installation owner, log SHA-256
+`2b31f43c0026bc6bb3ab7b7e272fcce327bde39bef69ac18f004adf7b6227668`.
+Real PostgreSQL 18.7 owner registry **1/1 PASS**, log
+`8c41b213a48b758c011dc28edba4628cf6b344e7cabb5a2cd2bdefd57501b378`.
+Both dialects exercised explicit install permission after builder grant
+withdrawal, rejection of absent/expired grant, wrong actor/target/digest/
+review, substituted executable bytes, exact restart/reverification, revoked
+authorization during external verification, refusal of regrant and database
+mutation/replace/delete/truncate, empty rollback/reapply and nonempty refusal.
+One actual admitted bundle and unchanged serving composition remain. The
+separate built owner executable SHA-256
+`3c3d3c059f0300967cae031d9006dc0c8b9546d38bff3a1deeca781a1b9ae0df`
+passed explicit host/operator process **1/1**, log
+`038bc64ee1d513821df596482dfff5ff698a9587717877a7b4a4f9dfc3baf41c`:
+real pinned Cosign v3.0.2 public-key verifier, actual CLI refusing
+`approve_install` without admission and `prepare-install` without grant,
+before any external artifact request. Positive preflight uses the local
+cryptographically signed fixture, not production registry or KMS.
+Scoped rustfmt/diff, migration structural contract, Doctor (0 new findings)
+passed. Only exact owner profiles were run; no broad suite, no worker or
+generated test rerun (generated rollback order updated for the empty ledger).
+
 ## Module authoring sequence
 
 1. In parallel with isolation, close applicable [registration and consumer

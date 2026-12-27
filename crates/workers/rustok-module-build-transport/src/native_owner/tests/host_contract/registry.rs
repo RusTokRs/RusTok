@@ -136,6 +136,24 @@ async fn run_registry(db: DatabaseConnection) {
         .unwrap();
     tx.commit().await.unwrap();
     registry.validate_ready().await.unwrap();
+    let install_migration = rustok_modules::migrations::migrations()
+        .into_iter()
+        .find(|m| m.name() == "m20261227_000361_native_release_install_grants")
+        .unwrap();
+    let tx = db.begin().await.unwrap();
+    install_migration
+        .down(&sea_orm_migration::SchemaManager::new(&tx))
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    assert!(registry.validate_ready().await.is_err());
+    let tx = db.begin().await.unwrap();
+    install_migration
+        .up(&sea_orm_migration::SchemaManager::new(&tx))
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    registry.validate_ready().await.unwrap();
 
     let tls = tls::TlsFixture::new();
     let peer = NativeOwnerPeerBinding {
@@ -615,6 +633,11 @@ async fn run_registry(db: DatabaseConnection) {
         tonic::Code::PermissionDenied
     );
 
+    // The revoked build lease is not installer authority. The independent
+    // installation grant selects the already-admitted exact bundle and
+    // verifies it again using the actual owner services.
+    super::install::check_install(&db, cas.path(), &assignment, &admitted, verifier.clone()).await;
+
     let count: i64 = db
         .query_one_raw(Statement::from_string(
             db.get_database_backend(),
@@ -803,6 +826,55 @@ async fn native_owner_registry_actual_owner_host_process_and_operator_revocation
     let host_config = temp.path().join("host.json");
     let bytes = serde_json::to_vec(&config).unwrap();
     std::fs::write(&host_config, &bytes).unwrap();
+    let install_request = NativeReleaseInstallRequest {
+        context: ModuleCommandContext {
+            actor_id: Uuid::new_v4(),
+            tenant_id: None,
+            trace_id: "fixture-install-review".into(),
+            correlation_id: Uuid::new_v4(),
+            idempotency_key: Uuid::new_v4(),
+        },
+        build_id: candidate.build_id,
+        admission_id: assignment.identity.context.idempotency_key,
+        target_id: Uuid::new_v4(),
+        expected_payload_digest: sha2_local::digest(b"not yet admitted"),
+    };
+    let grant = NativeReleaseInstallGrant {
+        request: install_request.clone(),
+        authority: assignment.identity.authority.clone(),
+        expires_at_ms: assignment.identity.expires_at_ms,
+    };
+    let denied = admin(
+        json!({"action":"approve_install","grant":grant}),
+        "install-approve.json",
+    )
+    .await;
+    assert!(!denied.status.success());
+    let install_path = temp.path().join("install.json");
+    let install_bytes = serde_json::to_vec(&json!({
+        "contract":"rustok.native-owner.installation","host_config_path":host_config,
+        "host_config_digest":sha2_local::digest(&bytes),"request":install_request,
+    }))
+    .unwrap();
+    std::fs::write(&install_path, &install_bytes).unwrap();
+    let denied = tokio::time::timeout(
+        Duration::from_secs(10),
+        tokio::process::Command::new(&executable)
+            .arg("prepare-install")
+            .arg("--config")
+            .arg(&install_path)
+            .arg("--config-digest")
+            .arg(sha2_local::digest(&install_bytes))
+            .env_clear()
+            .env("RUSTOK_NATIVE_OWNER_DATABASE_URL", &url)
+            .kill_on_drop(true)
+            .output(),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert!(!denied.status.success());
+    assert!(String::from_utf8_lossy(&denied.stderr).contains("native installation grant"));
     let log = temp.path().join("host.log");
     let mut child = tokio::process::Command::new(&executable);
     child

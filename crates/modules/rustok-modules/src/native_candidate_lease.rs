@@ -457,6 +457,22 @@ pub(crate) async fn current_lease(
     .transpose()
 }
 
+/// Read the original build lease identity from immutable history. An
+/// independent deployment approval must not depend on the worker retaining
+/// the current lease or renewing it after signed admission settled.
+pub(crate) async fn recorded_lease(
+    transaction: &DatabaseTransaction,
+    backend: SupportedBackend,
+    lease_id: Uuid,
+) -> Result<Option<NativeCandidateLease>, NativeCandidateLeaseError> {
+    let row = transaction.query_one_raw(Statement::from_sql_and_values(
+        backend.db_backend(),
+        format!("SELECT lease_id, request_id, build_id, worker_id, issued_at_ms, expires_at_ms FROM module_native_candidate_build_leases WHERE lease_id={}", backend.placeholder(1)),
+        [lease_id.to_string().into()],
+    )).await?;
+    row.as_ref().map(decode_lease).transpose()
+}
+
 fn decode_lease(row: &QueryResult) -> Result<NativeCandidateLease, NativeCandidateLeaseError> {
     let id = |column| -> Result<Uuid, NativeCandidateLeaseError> {
         let raw: String = row.try_get("", column)?;

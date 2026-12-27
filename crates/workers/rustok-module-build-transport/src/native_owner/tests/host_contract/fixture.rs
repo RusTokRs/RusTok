@@ -64,6 +64,7 @@ pub(super) async fn candidate(
         "m20261227_000358_native_owner_assignments",
         "m20261227_000359_native_server_publication_intents",
         "m20261227_000360_native_release_bundle_intents",
+        "m20261227_000361_native_release_install_grants",
     ] {
         let migration = rustok_modules::migrations::migrations()
             .into_iter()

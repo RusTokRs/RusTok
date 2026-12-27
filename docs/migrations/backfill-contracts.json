@@ -521,6 +521,13 @@
       "mode": "none",
       "owner": "rustok-modules",
       "reason": "Creates an empty immutable owner bundle signing intent ledger and exact admission guard; no previous receipt confers a signing attempt"
+    },
+    {
+      "id": "modules-native-release-install-grants",
+      "migration": "m20261227_000361_native_release_install_grants",
+      "mode": "none",
+      "owner": "rustok-modules",
+      "reason": "Creates empty independent target-bound installation grants; worker claims and signed admissions never confer installation permission"
     }
   ]
 }

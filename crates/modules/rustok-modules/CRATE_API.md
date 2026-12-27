@@ -49,6 +49,18 @@ and makes injected clock/ID/event-writer infrastructure request-dependent.
 
 ## Primary Public Types and Operations
 
+- `NativeReleaseInstallRegistry::approve` / `revoke` are trusted deployment
+  operator operations on one immutable actor/target/build/admission/digest
+  review with database-clock expiry and one-way withdrawal; no worker
+  grant implies installation permission. `ModuleControlPlane::native_release_installation`
+  creates `NativeReleaseInstallService`. Its `prepare` resolves the actual
+  admission and durable bundle intent, checks the source/serving base and
+  historic build lease identity (not a live builder lease), re-verifies the
+  exact signed server, executable layers, build/test evidence and complete
+  manifest, then rechecks the independent grant. `check_current` takes only
+  the sealed selection before additional consumer actions. The serializable
+  binding is descriptive; no installer, rollout or activation is performed.
+
 - `NativeServerPublicationService::reserve_publication` persists one exact
   `NativeServerPublicationIntent` with the independently authorized worker,
   assignment, lease, attempt UUID and canonical output inventory.

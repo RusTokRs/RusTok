@@ -44,6 +44,56 @@ fn main() -> Result<()> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     let (manifest, outcome) = match args.as_slice() {
         #[cfg(all(feature = "catalog-control", unix))]
+        [command, fenced, worker_flag, worker, evidence]
+            if command == "schedule-tick"
+                && fenced == "--external-writers-fenced"
+                && worker_flag == "--worker-id" =>
+        {
+            use rustok_backup_archive::schedule_worker;
+            let worker = worker.to_str().context("invalid worker UUID")?;
+            rustok_backup::ScheduledCaptureRequest::for_worker(worker, 1)?;
+            let result = storage_executor()?.block_on(async {
+                let ledger = rustok_backup::RecoveryLedger::connect(
+                    rustok_backup::ControlDatabaseConfig::from_env()?,
+                )
+                .await?;
+                let outcome = schedule_worker::tick(&ledger, worker, Path::new(evidence)).await;
+                ledger.close().await?;
+                outcome
+            })?;
+            schedule_worker::emit(&result)?;
+            return Ok(());
+        }
+        #[cfg(all(feature = "catalog-control", unix))]
+        [
+            command,
+            fenced,
+            worker_flag,
+            worker,
+            poll_flag,
+            poll,
+            evidence,
+        ] if command == "schedule-worker"
+            && fenced == "--external-writers-fenced"
+            && worker_flag == "--worker-id"
+            && poll_flag == "--poll-seconds" =>
+        {
+            use rustok_backup_archive::schedule_worker;
+            let worker = worker.to_str().context("invalid worker UUID")?;
+            let poll = poll.to_str().context("invalid poll interval")?.parse()?;
+            storage_executor()?.block_on(async {
+                let ledger = rustok_backup::RecoveryLedger::connect(
+                    rustok_backup::ControlDatabaseConfig::from_env()?,
+                )
+                .await?;
+                let outcome =
+                    schedule_worker::run(&ledger, worker, Path::new(evidence), poll).await;
+                ledger.close().await?;
+                outcome
+            })?;
+            return Ok(());
+        }
+        #[cfg(all(feature = "catalog-control", unix))]
         [command, claim_flag, claim, actor_flag, actor, confirm]
             if command == "reconcile-writers"
                 && claim_flag == "--claim-id"
@@ -562,7 +612,7 @@ fn main() -> Result<()> {
             )
         }
         _ => bail!(
-            "usage: rustok-backup-archive observe-migration-journal | verify <archive.tar> | preview-restore <archive.tar> <target-modules.toml> [target-migration-plan.json [target-evidence-dir]] | prepare-standard-scope-review --full|--partial <archive.tar> <receipt-staging-dir> <target-modules.toml> <target-migration-plan.json> <target-evidence-dir> | preview-full-restore <archive.tar> <target-modules.toml> | restore-db-full --isolated-target --trusted-archive --acknowledge <sha256> <archive.tar> <private-parent> <target-modules.toml> | prepare-full-migrations <archive.tar> <receipt-staging-dir> <target-modules.toml> <target-migration-plan.json> <target-evidence-dir> | preview-partial-restore <archive.tar> <target-modules.toml> <missing-module>... | prepare-partial-migrations <archive.tar> <receipt-staging-dir> <target-modules.toml> <target-migration-plan.json> <target-evidence-dir> | restore-db-partial --isolated-target --trusted-archive --acknowledge <sha256> <archive.tar> <private-parent> <target-modules.toml> <missing-module>... | stage-restore <archive.tar> <private-parent> | restore-db --isolated-target --trusted-archive <archive.tar> <private-parent> | restore-local-storage <archive.tar> <private-parent> | verify-local-storage --writers-drained --archive-sha256 <sha256> <archive.tar> <existing-private-root> | pack <staging-dir> <archive.tar> | capture --writers-drained <storage-staging-dir> <archive.tar> | capture-due --writers-drained --claim-id <uuid> --worker-id <uuid> --revision <n> <storage-staging-dir> | capture-due-local --writers-drained --claim-id <uuid> --worker-id <uuid> --revision <n> <source-evidence-dir> | reconcile-writers --claim-id <uuid> --actor-id <uuid> --confirm-no-capture-running | capture-due-managed-local --external-writers-drained --claim-id <uuid> --worker-id <uuid> --revision <n> <source-evidence-dir> | catalog-register --archive-sha256 <sha256> <archive.tar> (requires catalog-control feature) | vault-enroll --confirm | catalog-store --archive-sha256 <sha256> <archive.tar> | catalog-verify-copy --archive-sha256 <sha256> (Unix, catalog-control feature)"
+            "usage: rustok-backup-archive observe-migration-journal | verify <archive.tar> | preview-restore <archive.tar> <target-modules.toml> [target-migration-plan.json [target-evidence-dir]] | prepare-standard-scope-review --full|--partial <archive.tar> <receipt-staging-dir> <target-modules.toml> <target-migration-plan.json> <target-evidence-dir> | preview-full-restore <archive.tar> <target-modules.toml> | restore-db-full --isolated-target --trusted-archive --acknowledge <sha256> <archive.tar> <private-parent> <target-modules.toml> | prepare-full-migrations <archive.tar> <receipt-staging-dir> <target-modules.toml> <target-migration-plan.json> <target-evidence-dir> | preview-partial-restore <archive.tar> <target-modules.toml> <missing-module>... | prepare-partial-migrations <archive.tar> <receipt-staging-dir> <target-modules.toml> <target-migration-plan.json> <target-evidence-dir> | restore-db-partial --isolated-target --trusted-archive --acknowledge <sha256> <archive.tar> <private-parent> <target-modules.toml> <missing-module>... | stage-restore <archive.tar> <private-parent> | restore-db --isolated-target --trusted-archive <archive.tar> <private-parent> | restore-local-storage <archive.tar> <private-parent> | verify-local-storage --writers-drained --archive-sha256 <sha256> <archive.tar> <existing-private-root> | pack <staging-dir> <archive.tar> | capture --writers-drained <storage-staging-dir> <archive.tar> | capture-due --writers-drained --claim-id <uuid> --worker-id <uuid> --revision <n> <storage-staging-dir> | capture-due-local --writers-drained --claim-id <uuid> --worker-id <uuid> --revision <n> <source-evidence-dir> | schedule-tick --external-writers-fenced --worker-id <uuid> <source-evidence-dir> | schedule-worker --external-writers-fenced --worker-id <uuid> --poll-seconds <seconds> <source-evidence-dir> | reconcile-writers --claim-id <uuid> --actor-id <uuid> --confirm-no-capture-running | capture-due-managed-local --external-writers-drained --claim-id <uuid> --worker-id <uuid> --revision <n> <source-evidence-dir> | catalog-register --archive-sha256 <sha256> <archive.tar> (requires catalog-control feature) | vault-enroll --confirm | catalog-store --archive-sha256 <sha256> <archive.tar> | catalog-verify-copy --archive-sha256 <sha256> (Unix, catalog-control feature)"
         ),
     };
     writeln!(

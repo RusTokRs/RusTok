@@ -136,3 +136,11 @@ and peer bindings; the mTLS listener has no such RPC. Host-only
 Cosign verification, receipt services and independent renewal admission.
 The default worker client has no host executable feature or operator DB
 configuration. No serving/install action is included.
+
+The host-only operator `authorize` command supports `approve_install` and
+`revoke_install` for an independent exact target-bound grant. The
+`prepare-install` executable action uses the same strict verifier and
+`NativeReleaseInstallService`; it rechecks the actual immutable native
+admission and current grant after verifying all evidence and layer bytes.
+The worker wire protocol exposes no installation grant or installation
+operation. Output is a read-only binding, not an activation or install receipt.

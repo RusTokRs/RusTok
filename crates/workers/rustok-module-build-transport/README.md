@@ -135,3 +135,29 @@ For PostgreSQL a role with SELECT and UPDATE privilege on an immutable
 identity column can acquire the row lock without permission to alter
 grant/fingerprint columns. SQLite is confined to the trusted owner
 process/file boundary. No worker-facing RPC accepts these commands.
+
+### Independent installation preflight
+
+After complete native release admission, the trusted operator may provision
+an exact grant through the existing `authorize` command, with action
+`approve_install` and a `grant` containing `request` (platform command
+context, build UUID, admission UUID, target UUID and expected signed payload
+digest), independently reviewed qualification authority, and
+`expires_at_ms`. Withdraw with `revoke_install` and the exact `expected`
+grant. A worker claim or existing signed admission grants no install right;
+approval replay cannot restore a withdrawn grant.
+
+Use the trusted executable on the verification host:
+
+```text
+rustok-native-owner-host prepare-install --config /etc/rustok/install-check.json --config-digest sha256:<digest>
+```
+
+The single current pinned JSON shape is
+`{"contract":"rustok.native-owner.installation","host_config_path":"/etc/rustok/native-owner.json","host_config_digest":"sha256:<digest>","request":{...}}`.
+The nested request must exactly match the operator grant. The host config
+is the existing reviewed OCI/Cosign trust configuration; this action needs
+only the trusted DB and read-only registry access, no listener or signing
+key. It re-verifies the admitted artifact, full executable inventory and
+all signed evidence, then checks the live grant again. The JSON it prints
+is a descriptive binding, not a credential or an installed/active release.

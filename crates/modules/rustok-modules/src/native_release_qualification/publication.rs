@@ -131,11 +131,11 @@ impl<A: NativeReleaseBundlePublicationAuthorizer, V: NativeReleaseEvidenceVerifi
 /// canonical payload. A lost process-local ticket cannot reopen a build
 /// with another attempt UUID or a different digest.
 #[derive(Debug, PartialEq, Eq)]
-struct ReservedBundle {
-    command: NativeReleaseQualificationCommand,
-    authority: NativeReleaseQualificationAuthority,
-    payload: NativeReleaseBundlePayload,
-    digest: String,
+pub(super) struct ReservedBundle {
+    pub(super) command: NativeReleaseQualificationCommand,
+    pub(super) authority: NativeReleaseQualificationAuthority,
+    pub(super) payload: NativeReleaseBundlePayload,
+    pub(super) digest: String,
 }
 
 impl ReservedBundle {
@@ -153,7 +153,7 @@ impl ReservedBundle {
     }
 }
 
-async fn read_reservation(
+pub(super) async fn read_reservation(
     tx: &DatabaseTransaction,
     build_id: Uuid,
 ) -> Result<Option<ReservedBundle>, NativeServerPublicationError> {

@@ -5,8 +5,9 @@ use oci_distribution::secrets::RegistryAuth;
 use rustok_build_source::CasArchiveStore;
 use rustok_modules::{
     ModuleControlPlane, NativeOwnerAssignment, NativeOwnerAuthorityRegistry, NativeOwnerGrants,
-    NativeOwnerPeerBinding, OciNativeServerPublicationVerifier,
-    OciNativeServerSignatureBundleReader,
+    NativeOwnerPeerBinding, NativeReleaseInstallBinding, NativeReleaseInstallGrant,
+    NativeReleaseInstallRegistry, NativeReleaseInstallRequest, NativeServerPublicationError,
+    OciNativeServerPublicationVerifier, OciNativeServerSignatureBundleReader,
 };
 use rustok_verification_worker::{
     CosignExecutionEnvironment, CosignNativeServerSignatureVerifier, NativeServerSignaturePolicy,
@@ -71,6 +72,17 @@ pub struct NativeOwnerAuthorizationConfig {
     command: NativeOwnerAuthorizationCommand,
 }
 
+/// The trusted operator selects an exact installer request and an already
+/// pinned owner verification configuration. Neither is accepted over worker RPC.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NativeOwnerInstallConfig {
+    contract: String,
+    host_config_path: PathBuf,
+    host_config_digest: String,
+    request: NativeReleaseInstallRequest,
+}
+
 /// Explicit deployment-side mutation only. An owner listener never runs
 /// these commands on startup; provision and revoke with the trusted operator
 /// DB connection. Worker connections cannot deserialize any of these DTOs.
@@ -91,6 +103,12 @@ pub enum NativeOwnerAuthorizationCommand {
         build_id: Uuid,
         expected: NativeOwnerGrants,
         desired: NativeOwnerGrants,
+    },
+    ApproveInstall {
+        grant: Box<NativeReleaseInstallGrant>,
+    },
+    RevokeInstall {
+        expected: Box<NativeReleaseInstallGrant>,
     },
 }
 
@@ -186,6 +204,37 @@ async fn connect_owner_db() -> Result<DatabaseConnection, NativeOwnerHostError> 
         .map_err(|_| NativeOwnerHostError::Database)
 }
 
+impl NativeOwnerInstallConfig {
+    pub fn load(path: &Path, digest: &str) -> Result<Self, NativeOwnerHostError> {
+        let config: Self = serde_json::from_slice(&read_pinned(path, digest)?)
+            .map_err(|_| NativeOwnerHostError::Configuration("install config JSON shape"))?;
+        if config.contract != "rustok.native-owner.installation"
+            || !config.host_config_path.is_absolute()
+            || config.request.validate().is_err()
+        {
+            return Err(NativeOwnerHostError::Configuration(
+                "install contract or exact request",
+            ));
+        }
+        Ok(config)
+    }
+}
+
+fn install_error(error: NativeServerPublicationError) -> NativeOwnerHostError {
+    match error {
+        NativeServerPublicationError::Store(_) | NativeServerPublicationError::Lease(_) => {
+            NativeOwnerHostError::Database
+        }
+        NativeServerPublicationError::VerificationRejected
+        | NativeServerPublicationError::VerificationUnavailable => {
+            NativeOwnerHostError::Verification
+        }
+        _ => NativeOwnerHostError::Authorization(
+            "native installation grant or admitted source is unavailable or changed",
+        ),
+    }
+}
+
 fn registry_error(error: rustok_modules::NativeOwnerRegistryError) -> NativeOwnerHostError {
     use rustok_modules::NativeOwnerRegistryError as E;
     match error {
@@ -202,7 +251,8 @@ fn registry_error(error: rustok_modules::NativeOwnerRegistryError) -> NativeOwne
 pub async fn run_native_owner_authorization(
     config: NativeOwnerAuthorizationConfig,
 ) -> Result<(), NativeOwnerHostError> {
-    let registry = NativeOwnerAuthorityRegistry::new(connect_owner_db().await?);
+    let db = connect_owner_db().await?;
+    let registry = NativeOwnerAuthorityRegistry::new(db.clone());
     registry.validate_ready().await.map_err(registry_error)?;
     match config.command {
         NativeOwnerAuthorizationCommand::RegisterPeer { peer } => {
@@ -226,6 +276,18 @@ pub async fn run_native_owner_authorization(
                 .change_grants(build_id, expected, desired)
                 .await
                 .map_err(registry_error)?;
+        }
+        NativeOwnerAuthorizationCommand::ApproveInstall { grant } => {
+            NativeReleaseInstallRegistry::new(db)
+                .approve(*grant)
+                .await
+                .map_err(install_error)?;
+        }
+        NativeOwnerAuthorizationCommand::RevokeInstall { expected } => {
+            NativeReleaseInstallRegistry::new(db)
+                .revoke(*expected)
+                .await
+                .map_err(install_error)?;
         }
     }
     Ok(())
@@ -253,6 +315,59 @@ fn registry_auth(config: &RegistryCredentials) -> Result<RegistryAuth, NativeOwn
     }
 }
 
+type StrictNativeVerifier = OciNativeServerPublicationVerifier<
+    CosignNativeServerSignatureVerifier<OciNativeServerSignatureBundleReader>,
+>;
+
+fn compose_native_verifier(
+    config: NativeOwnerHostConfig,
+) -> Result<(CasArchiveStore, Arc<StrictNativeVerifier>), NativeOwnerHostError> {
+    let verification_timeout = Duration::from_millis(config.verification_timeout_ms);
+    let source = CasArchiveStore::new(config.cas_root)
+        .map_err(|_| NativeOwnerHostError::Configuration("owner CAS unavailable"))?;
+    let auth = registry_auth(&config.registry_credentials)?;
+    let reader = OciNativeServerSignatureBundleReader::strict(auth.clone())
+        .map_err(|_| NativeOwnerHostError::Verification)?;
+    let signer = CosignNativeServerSignatureVerifier::new(
+        config.signature_policy,
+        reader,
+        config.cosign_program,
+        config.cosign_digest,
+        verification_timeout,
+        CosignExecutionEnvironment::default(),
+    )
+    .map_err(|_| NativeOwnerHostError::Verification)?;
+    let verifier = Arc::new(
+        OciNativeServerPublicationVerifier::strict(auth, signer)
+            .map_err(|_| NativeOwnerHostError::Verification)?,
+    );
+    Ok((source, verifier))
+}
+
+/// Trusted executable preflight, independent from worker mTLS and its
+/// assignment. The returned binding is descriptive, not an install token.
+pub async fn run_native_owner_install_preflight(
+    config: NativeOwnerInstallConfig,
+) -> Result<NativeReleaseInstallBinding, NativeOwnerHostError> {
+    let host = NativeOwnerHostConfig::load(&config.host_config_path, &config.host_config_digest)?;
+    let db = connect_owner_db().await?;
+    NativeOwnerAuthorityRegistry::new(db.clone())
+        .validate_ready()
+        .await
+        .map_err(registry_error)?;
+    let (source, verifier) = compose_native_verifier(host)?;
+    let service = ModuleControlPlane::new(db).native_release_installation(verifier, source);
+    let selection = service
+        .prepare(config.request)
+        .await
+        .map_err(install_error)?;
+    service
+        .check_current(&selection)
+        .await
+        .map_err(install_error)?;
+    Ok(selection.binding().clone())
+}
+
 /// Connect the actual strict OCI verifier and pinned public-key Cosign
 /// verifier. Public-key verification has no signing/KMS provider environment.
 /// Bind only authenticated TLS with independent, bounded renewal admission.
@@ -278,24 +393,8 @@ pub async fn serve_native_owner_host(
     let db = connect_owner_db().await?;
     let registry = NativeOwnerAuthorityRegistry::new(db.clone());
     registry.validate_ready().await.map_err(registry_error)?;
-    let source = CasArchiveStore::new(config.cas_root)
-        .map_err(|_| NativeOwnerHostError::Configuration("owner CAS unavailable"))?;
-    let auth = registry_auth(&config.registry_credentials)?;
-    let reader = OciNativeServerSignatureBundleReader::strict(auth.clone())
-        .map_err(|_| NativeOwnerHostError::Verification)?;
-    let signer = CosignNativeServerSignatureVerifier::new(
-        config.signature_policy,
-        reader,
-        config.cosign_program,
-        config.cosign_digest,
-        verification_timeout,
-        CosignExecutionEnvironment::default(),
-    )
-    .map_err(|_| NativeOwnerHostError::Verification)?;
-    let verifier = Arc::new(
-        OciNativeServerPublicationVerifier::strict(auth, signer)
-            .map_err(|_| NativeOwnerHostError::Verification)?,
-    );
+    let renewal_concurrency = config.renewal_concurrency;
+    let (source, verifier) = compose_native_verifier(config)?;
     let host = Arc::new(NativeBuildOwnerHost::new(
         ModuleControlPlane::new(db),
         RegistryNativeOwnerResolver::new(registry),
@@ -304,7 +403,7 @@ pub async fn serve_native_owner_host(
     ));
     let operations =
         WorkerAdmission::from_listener(&listener).map_err(|_| NativeOwnerHostError::Listener)?;
-    let renewals = WorkerAdmission::new(config.renewal_concurrency, listener.admission_timeout)
+    let renewals = WorkerAdmission::new(renewal_concurrency, listener.admission_timeout)
         .map_err(|_| NativeOwnerHostError::Listener)?;
     listener
         .server()

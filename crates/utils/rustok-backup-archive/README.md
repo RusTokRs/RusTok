@@ -1005,4 +1005,39 @@ record the observed original running/stopped state. Exact completed retries
 return the historical receipt without restarting, conflicting actors refuse.
 The receipt permits explicit claim abandonment without rewinding the firing;
 it never grants successful archive publication. Health, current RBAC,
-external activity and global fleet admission remain separate. Targeted CI pending.
+external activity and global fleet admission remain separate. [Run 52078878572](https://github.com/RusTokRs/RusTok/actions/runs/52078878572) on `24c87420` passed all 26 exact targeted invocations and scoped formatting. The real disposable Docker fixture interrupted after clean stop and before the drain checkpoint, refused concurrent reconciliation and premature abandonment, restored only the original running writer, retained the stopped writer, replayed the immutable observation without a second start and refused successful publication before explicit abandonment. [Redacted roundtrip evidence](https://github.com/RusTokRs/RusTok/actions/runs/52078878572/artifacts/17963579697).
+
+
+### Independent managed schedule executor
+
+The offline adapter can now poll the independent Backup control database
+and execute an eligible configured managed Local Storage capture itself.
+Only use this service when the deployment independently maintains the
+non-nominated/external writer and mount fences throughout its lifetime;
+the explicit flag states that operational prerequisite, not a discovery
+mechanism. Use the same independently trusted PostgreSQL, vault, Local
+Storage, Docker roster and source evidence configuration as managed capture.
+
+    rustok-backup-archive schedule-worker --external-writers-fenced --worker-id <uuid> --poll-seconds 30 <source-evidence-dir>
+
+The database clock and canonical schedule revision/claim logic are the sole
+eligibility authority. Idle/disabled or blocked ticks do not open the source,
+vault or Docker supervisor. Each actual due attempt has a new UUID, but
+the existing transaction claim admits only one firing for the slot, and an
+unresolved attempt blocks future work. There is no timed takeover or replay.
+Poll intervals 1–300 seconds are supported. The process emits changed
+outcomes as JSON lines. An error exits without blindly retrying a privileged
+effect. SIGTERM/SIGINT received during a claim do not cancel the
+stop/capture/resume future; the worker resolves it before leaving the loop.
+The deployment supervisor must signal the worker itself and allow enough
+shutdown grace for the capture, not kill child dump or Docker commands.
+A forced kill remains an interrupted intent requiring operator reconciliation.
+
+For a trusted external timer, one invocation of the same eligibility/claim
+logic is available:
+
+    rustok-backup-archive schedule-tick --external-writers-fenced --worker-id <uuid> <source-evidence-dir>
+
+No timer in an application web request, production service installation,
+automatic external fleet authority, RBAC or serving admission is implied.
+Targeted standalone scheduler and SIGTERM-in-flight fixture CI pending.

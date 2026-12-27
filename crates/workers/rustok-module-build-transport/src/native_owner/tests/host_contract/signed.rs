@@ -75,6 +75,12 @@ impl Verifier {
             resume: Notify::new(),
         }
     }
+    pub(super) fn replace_server_file(&self, file: Vec<u8>) -> Vec<u8> {
+        std::mem::replace(
+            &mut self.server.lock().unwrap().as_mut().unwrap().file,
+            file,
+        )
+    }
     pub(super) fn create_server(
         &self,
         descriptor: &NativeCandidateWorkDescriptor,

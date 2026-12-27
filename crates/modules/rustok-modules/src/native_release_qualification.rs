@@ -11,11 +11,16 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 mod admission;
+mod installation;
 mod publication;
 pub use admission::{
     MAX_NATIVE_RELEASE_BUNDLE_BYTES, NATIVE_RELEASE_BUNDLE_MEDIA_TYPE,
     NativeReleaseAdmissionAuthorizer, NativeReleaseAdmissionCommand, NativeReleaseAdmissionReceipt,
     NativeReleaseBundlePayload, NativeReleaseBundleReference, NativeReleaseBundleVerifier,
+};
+pub use installation::{
+    NativeReleaseInstallBinding, NativeReleaseInstallGrant, NativeReleaseInstallRegistry,
+    NativeReleaseInstallRequest, NativeReleaseInstallSelection, NativeReleaseInstallService,
 };
 pub use publication::{NativeReleaseBundlePublication, NativeReleaseBundlePublicationAuthorizer};
 
@@ -219,18 +224,14 @@ impl<A: NativeReleaseQualificationAuthorizer, V: NativeReleaseEvidenceVerifier>
         {
             return Err(NativeServerPublicationError::Unauthorized);
         }
-        let evidence_digest = sha256_digest(
-            &serde_json::to_vec(&(
-                &command,
-                &authority,
-                &receipt,
-                &selected_roles,
-                &inputs,
-                sha256_digest(&documents.build),
-                sha256_digest(&documents.tests),
-            ))
-            .map_err(|_| NativeServerPublicationError::VerificationRejected)?,
-        );
+        let evidence_digest = qualification_digest(
+            &command,
+            &authority,
+            &receipt,
+            &selected_roles,
+            &inputs,
+            &documents,
+        )?;
         let final_authority = self
             .authorizer
             .authorize_qualification(&settled.tx, &command)
@@ -375,6 +376,28 @@ fn qualify_documents(
     )?;
     let selected = tests.select_covered_roles(plan, &authority.required_roles)?;
     Ok((selected, inputs))
+}
+
+fn qualification_digest(
+    command: &NativeReleaseQualificationCommand,
+    authority: &NativeReleaseQualificationAuthority,
+    receipt: &NativeServerPublicationReceipt,
+    selected_roles: &NativeReleaseRoleSelection,
+    inputs: &str,
+    documents: &NativeReleaseEvidenceDocuments,
+) -> Result<String, NativeServerPublicationError> {
+    Ok(sha256_digest(
+        &serde_json::to_vec(&(
+            command,
+            authority,
+            receipt,
+            selected_roles,
+            inputs,
+            sha256_digest(&documents.build),
+            sha256_digest(&documents.tests),
+        ))
+        .map_err(|_| NativeServerPublicationError::VerificationRejected)?,
+    ))
 }
 
 #[cfg(test)]

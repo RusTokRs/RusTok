@@ -243,7 +243,10 @@ Explicit local Docker managed capture now records exact writer intent, observed
 clean stop and resumption. [Run 52075225629](https://github.com/RusTokRs/RusTok/actions/runs/52075225629) on `04dff628` passed all 26 exact targeted invocations and scoped formatting. The disposable Docker fixture stopped the initially running container, retained the previously created/stopped container, captured the actual PostgreSQL + Local Storage bytes and resumed only the original running writer with durable stop/resume checkpoints. [Redacted roundtrip evidence](https://github.com/RusTokRs/RusTok/actions/runs/52075225629/artifacts/17962561563).
 Explicit interrupted-writer reconciliation now records actor and observed
 original running/stopped state, blocks concurrent operation and permits
-abandonment without successful publication. Targeted fixture CI pending.
+abandonment without successful publication. [Run 52078878572](https://github.com/RusTokRs/RusTok/actions/runs/52078878572) on `24c87420` passed all 26 exact targeted invocations and scoped formatting. The real disposable Docker fixture interrupted after clean stop and before the drain checkpoint, refused concurrent reconciliation and premature abandonment, restored only the original running writer, retained the stopped writer, replayed the immutable observation without a second start and refused successful publication before explicit abandonment. [Redacted roundtrip evidence](https://github.com/RusTokRs/RusTok/actions/runs/52078878572/artifacts/17963579697).
+Standalone managed schedule worker now consumes the database due-slot
+contract and preserves the in-flight capture on cooperative shutdown.
+Targeted real executor fixture CI pending.
 
 ## Main Documents
 

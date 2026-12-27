@@ -734,8 +734,11 @@ structurally rather than through a broad text allowlist.
      IDs. [Run 52075225629](https://github.com/RusTokRs/RusTok/actions/runs/52075225629) on `04dff628` passed all 26 exact targeted invocations and scoped formatting. The disposable Docker fixture stopped the initially running container, retained the previously created/stopped container, captured the actual PostgreSQL + Local Storage bytes and resumed only the original running writer with durable stop/resume checkpoints. [Redacted roundtrip evidence](https://github.com/RusTokRs/RusTok/actions/runs/52075225629/artifacts/17962561563).
      Explicit interrupted writer reconciliation records independent intent and
      observed original running/stopped state, refuses concurrent operations and
-     permits abandonment but not successful publication. Targeted actual Docker
-     interruption CI pending; external authority and fleet admission remain open.
+     permits abandonment but not successful publication. [Run 52078878572](https://github.com/RusTokRs/RusTok/actions/runs/52078878572) on `24c87420` passed all 26 exact targeted invocations and scoped formatting. The real disposable Docker fixture interrupted after clean stop and before the drain checkpoint, refused concurrent reconciliation and premature abandonment, restored only the original running writer, retained the stopped writer, replayed the immutable observation without a second start and refused successful publication before explicit abandonment. [Redacted roundtrip evidence](https://github.com/RusTokRs/RusTok/actions/runs/52078878572/artifacts/17963579697).
+     Independent schedule worker and single-poll adapter execute only eligible
+     claims; idle/blocked polls skip source access and cooperative termination
+     never cancels an active capture. Targeted executor CI pending; deployment,
+     external authority and fleet admission remain open.
      Automatic external owner staging, global writer fencing and scheduler runtime remain open.
      Production issuer and authenticated placement, complete roster,
      revocation, control-store rollback protection, external reconciliation,

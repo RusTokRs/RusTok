@@ -1,15 +1,17 @@
 //! Trusted native owner endpoint or explicit deployment authorization command.
 //! The standalone external worker does not build this feature or connect to DB.
 use rustok_module_build_transport::native_owner::launcher::{
-    NativeOwnerAuthorizationConfig, NativeOwnerHostConfig, run_native_owner_authorization,
-    serve_native_owner_host,
+    NativeOwnerAuthorizationConfig, NativeOwnerHostConfig, NativeOwnerInstallConfig,
+    run_native_owner_authorization, run_native_owner_install_preflight, serve_native_owner_host,
 };
 use std::{ffi::OsStr, path::PathBuf};
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = std::env::args_os().skip(1);
-    let action = args.next().ok_or("expected serve or authorize")?;
+    let action = args
+        .next()
+        .ok_or("expected serve, authorize or prepare-install")?;
     if args.next().as_deref() != Some(OsStr::new("--config")) {
         return Err("expected --config".into());
     }
@@ -31,8 +33,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         run_native_owner_authorization(NativeOwnerAuthorizationConfig::load(&path, &digest)?)
             .await?;
         println!("native owner authorization command applied");
+    } else if action == "prepare-install" {
+        let binding =
+            run_native_owner_install_preflight(NativeOwnerInstallConfig::load(&path, &digest)?)
+                .await?;
+        println!("{}", serde_json::to_string(&binding)?);
     } else {
-        return Err("expected serve or authorize".into());
+        return Err("expected serve, authorize or prepare-install".into());
     }
     Ok(())
 }

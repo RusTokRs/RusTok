@@ -286,6 +286,22 @@ impl ModuleControlPlane {
         )
     }
 
+    /// Owner-only installation preflight of an exact admitted native release.
+    /// This is independent of the builder's current grant and lease. No
+    /// installer or deployment mutation is executed by preflight.
+    pub fn native_release_installation<V>(
+        &self,
+        verifier: V,
+        source_cas: rustok_build_source::CasArchiveStore,
+    ) -> crate::NativeReleaseInstallService<V>
+    where
+        V: crate::NativeServerPublicationVerifier
+            + crate::NativeReleaseEvidenceVerifier
+            + crate::NativeReleaseBundleVerifier,
+    {
+        crate::NativeReleaseInstallService::new(self.db.clone(), verifier, source_cas)
+    }
+
     /// Returns the separately authorized worker boundary for claiming,
     /// heartbeating, and completing immutable static distribution build intents.
     pub fn static_distribution_worker<A>(
