@@ -234,9 +234,9 @@ executing them. The focused CI test uses actual independent PostgreSQL, two
 competing connections, reopen/status, same-actor replay, unknown vault and
 changed actor refusal, cancellation and a SQL-seeded historical expiry
 fixture; it asserts unchanged schedule, outstanding claim and catalog.
-CI evidence pending. No connected Create button or write endpoint is exposed
+The exact manual request PostgreSQL case passed in [Roundtrip 52122986120](https://github.com/RusTokRs/RusTok/actions/runs/52122986120) on `777ea31` and repeated in [Roundtrip 52124718130](https://github.com/RusTokRs/RusTok/actions/runs/52124718130) on `f290ef9`; both jobs are still running later checks. [Core 52122986039](https://github.com/RusTokRs/RusTok/actions/runs/52122986039) passed both jobs. No connected Create button or write endpoint is exposed
 until the independent worker acceptance is verified. The worker now atomically consumes a manual intent under
-the shared claim gate, preserve distinct manual origin, and use the existing
+the shared claim gate, preserves distinct manual origin, and uses the existing
 physical capture/fence/writer reconciliation/publication path. No fake
 scheduled firing or duplicate archive implementation.
 
@@ -267,5 +267,4 @@ slot retention, then runs the actual standalone worker with a disabled
 schedule and a new manual request. It requires a verified archive, restored
 PostgreSQL later row and 3 Storage objects, unchanged disabled schedule,
 exact replay without second capture, original Docker writer state resumed
-and redacted manual evidence. These are disposable fixtures only. CI
-evidence pending; connected Manage request/creation UI remains next.
+and redacted manual evidence. These are disposable fixtures only. The exact contention case passed in [Roundtrip 52124718130](https://github.com/RusTokRs/RusTok/actions/runs/52124718130); the physical manual capture/restore case and the final formatting/artifact gates remain pending. Connected Manage request/creation UI remains next.
