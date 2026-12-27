@@ -403,9 +403,77 @@ async fn ingress_serving(app: &axum::Router, tenant: Uuid, token: &str, expected
     assert_eq!(active[0]["scopeKind"], "tenant");
 }
 
+// The external worker is explicitly reviewed by the fixture operator. The
+// production client validates mTLS, protocol and canonical identity; this
+// separate test preflight additionally pins the exact supplied deployment.
+async fn reviewed_alloy_worker_identity() -> rustok_sandbox_transport::SandboxWorkerIdentity {
+    let endpoint = tonic::transport::Endpoint::from_shared(
+        std::env::var("RUSTOK_SANDBOX_WORKER_ENDPOINT").unwrap(),
+    )
+    .unwrap();
+    let tls = MutualTlsClientConfig::from_env_prefix("RUSTOK_SANDBOX").unwrap();
+    let worker = tokio::time::timeout(Duration::from_secs(10), async {
+        let executor = rustok_sandbox_transport::GrpcRhaiExecutor::connect_with_tls(
+            endpoint,
+            tls.tls_config(),
+        )
+        .await?;
+        executor.worker_identity().await
+    })
+    .await
+    .expect("external Rhai worker preflight timed out")
+    .expect("external Rhai worker must supply verified mTLS identity");
+    assert_eq!(
+        worker.worker_image_digest,
+        std::env::var("RUSTOK_OWNER_SERVER_SANDBOX_IMAGE_DIGEST").unwrap()
+    );
+    assert_eq!(
+        worker.isolation_runtime,
+        std::env::var("RUSTOK_OWNER_SERVER_SANDBOX_RUNTIME").unwrap()
+    );
+    assert_eq!(
+        worker.executor_binary_digest,
+        std::env::var("RUSTOK_OWNER_SERVER_SANDBOX_BINARY_DIGEST").unwrap()
+    );
+    assert_eq!(worker.engine_build_digest, worker.executor_binary_digest);
+    assert_eq!(
+        worker.engine_config_digest,
+        std::env::var("RUSTOK_OWNER_SERVER_SANDBOX_ATTESTATION_DIGEST").unwrap()
+    );
+    worker
+}
+
+#[tokio::test]
+#[ignore = "requires the explicit externally deployed hardened Rhai worker and fixture TLS/identity pins"]
+async fn published_alloy_worker_preflight() {
+    let _verified = reviewed_alloy_worker_identity().await;
+}
+
+async fn control_alloy_transport(command: &str) {
+    let request =
+        PathBuf::from(std::env::var_os("RUSTOK_OWNER_SERVER_SANDBOX_FAULT_CONTROL").unwrap());
+    let temporary = request.with_extension("tmp");
+    std::fs::write(&temporary, command).unwrap();
+    std::fs::rename(temporary, &request).unwrap();
+    let ack = request.with_extension("ack");
+    tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            match std::fs::read_to_string(&ack) {
+                Ok(value) if value == command => break,
+                Ok(_) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => panic!("cannot read fixture relay acknowledgment: {error}"),
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    })
+    .await
+    .expect("fixture relay must acknowledge transport change");
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[ignore = "requires real two-version WASM owner publication via run-kms-publication-fixture.py --server-test-binary"]
-async fn published_wasm_through_authenticated_http_and_graphql() {
+#[ignore = "requires real two-version owner publication via run-kms-publication-fixture.py --server-test-binary"]
+async fn published_artifacts_through_authenticated_http_and_graphql() {
     use crate::{
         auth::test_auth_config,
         graphql::{
@@ -449,15 +517,37 @@ async fn published_wasm_through_authenticated_http_and_graphql() {
     assert_eq!(catalog[0].descriptor.slug, catalog[1].descriptor.slug);
     let references: Vec<OciArtifactReference> =
         serde_json::from_slice(&std::fs::read(root.join("owner-published.json")).unwrap()).unwrap();
-    assert_eq!(references.len(), 4);
-    for (release, reference) in catalog.iter().zip(references.iter().step_by(2)) {
+    use rustok_modules::{ArtifactPayloadKind, ModuleRuntimeBindingKind};
+    let payload_kind = match std::env::var("RUSTOK_OWNER_SERVER_PAYLOAD_KIND")
+        .unwrap()
+        .as_str()
+    {
+        "rhai" => ArtifactPayloadKind::Rhai,
+        "wasm_component" => ArtifactPayloadKind::WasmComponent,
+        other => panic!("unknown mounted publication payload kind: {other}"),
+    };
+    let is_alloy = payload_kind == ArtifactPayloadKind::Rhai;
+    let reference_stride = if is_alloy { 1 } else { 2 };
+    assert_eq!(references.len(), catalog.len() * reference_stride);
+    for (release, reference) in catalog
+        .iter()
+        .zip(references.iter().step_by(reference_stride))
+    {
         assert_eq!(release.artifact.oci_manifest_digest, reference.digest);
         assert_eq!(release.artifact.repository, reference.repository);
+        assert_eq!(release.descriptor.payload_kind, payload_kind);
         assert_eq!(
-            release.descriptor.payload_kind,
-            rustok_modules::ArtifactPayloadKind::WasmComponent
+            release.artifact.registry_id,
+            catalog[0].artifact.registry_id
         );
+        assert_eq!(reference.registry, references[0].registry);
     }
+    let reviewed_worker = if is_alloy {
+        Some(reviewed_alloy_worker_identity().await)
+    } else {
+        assert!(std::env::var_os("RUSTOK_SANDBOX_WORKER_ENDPOINT").is_none());
+        None
+    };
     let tenant =
         tenants::ActiveModel::new("Ingress tenant", &format!("ingress-{}", Uuid::new_v4()))
             .insert(&db)
@@ -476,7 +566,7 @@ async fn published_wasm_through_authenticated_http_and_graphql() {
     let (revoked, revoked_session) =
         published_ingress_user(&db, &config, tenant.id, UserRole::SuperAdmin).await;
 
-    let release_policies = catalog.iter().zip(references.iter().step_by(2)).map(|(release, reference)| json!({
+    let release_policies = catalog.iter().zip(references.iter().step_by(reference_stride)).map(|(release, reference)| json!({
         "tenant_id":tenant.id, "slug":release.descriptor.slug, "version":release.descriptor.version,
         "manifest_digest":reference.digest, "payload_digest":release.descriptor.artifact_digest,
         "capability_grant_revision":7, "grants":[], "limits":SandboxLimits::default(),
@@ -693,8 +783,124 @@ async fn published_wasm_through_authenticated_http_and_graphql() {
             denied.get("errors").is_some(),
             "other tenant cannot activate"
         );
+        // With the first release finalized, cut only this fixture's TLS
+        // relay to the real Rhai worker. The cached governed pool must fail,
+        // not run in process or stamp readiness for the successor. Resume
+        // the same staged operation after restoring the remote transport.
+        let interrupted = if is_alloy && !installed.is_empty() {
+            control_alloy_transport("pause").await;
+            let blocked = tokio::time::timeout(
+                Duration::from_secs(20),
+                ingress_graphql(&app, tenant.id, &operator, &mutation),
+            )
+            .await
+            .expect("worker loss must fail within the governed request deadline");
+            assert!(
+                blocked.get("errors").is_some(),
+                "lost worker must block activation: {blocked}"
+            );
+            ingress_serving(&app, tenant.id, &operator, installed[0]).await;
+            let staged =
+                rustok_modules::TransitionCheckpointStore::list_active_checkpoints_for_tenant(
+                    &db,
+                    Some(tenant.id),
+                )
+                .await
+                .unwrap()
+                .into_iter()
+                .find(|checkpoint| {
+                    checkpoint.candidate_digest == release.descriptor.artifact_digest
+                })
+                .expect("failed smoke must retain one resumable candidate checkpoint");
+            assert_eq!(
+                staged.state,
+                rustok_modules::ModuleTransitionState::PreStaging
+            );
+            assert_eq!(
+                staged.predecessor_digest.as_ref(),
+                Some(&catalog[0].descriptor.artifact_digest)
+            );
+            let rows = db
+                .query_all_raw(Statement::from_sql_and_values(
+                    DbBackend::Postgres,
+                    "SELECT id FROM module_executor_readiness_receipts WHERE operation_id=$1",
+                    vec![staged.operation_id.into()],
+                ))
+                .await
+                .unwrap();
+            assert!(
+                rows.is_empty(),
+                "a lost worker cannot mint any readiness receipts"
+            );
+            assert_eq!(pull_calls(&root), before_pulls + installed.len() + 1);
+            control_alloy_transport("resume").await;
+            let cached_worker = crate::services::artifact_runtime::sandbox_rhai_executor(&ctx)
+                .await
+                .expect("the existing server worker client remains composed");
+            let restored_identity = tokio::time::timeout(Duration::from_secs(20), async {
+                loop {
+                    if let Ok(Ok(identity)) = tokio::time::timeout(
+                        Duration::from_secs(2),
+                        cached_worker.worker_identity(),
+                    )
+                    .await
+                    {
+                        break identity;
+                    }
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                }
+            })
+            .await
+            .expect("the cached mTLS worker connection must recover");
+            assert_eq!(Some(&restored_identity), reviewed_worker.as_ref());
+            Some(staged.operation_id)
+        } else {
+            None
+        };
         let response = ingress_graphql(&app, tenant.id, &operator, &mutation).await;
         let transition = graphql_data(&response)["startGovernedTenantArtifactTransition"].clone();
+        // Read the production pool composed by the authenticated mutation,
+        // then compare its durable receipts to the exact worker/catalog.
+        let readiness = crate::services::artifact_runtime::governed_readiness(&ctx)
+            .await
+            .expect("compose real governed runtime pools");
+        let placement = if is_alloy {
+            rustok_sandbox::SandboxExecutorPlacement::IsolatedWorker
+        } else {
+            rustok_sandbox::SandboxExecutorPlacement::InProcess
+        };
+        assert_eq!(readiness.placement_policy.required_placement, placement);
+        assert!(!readiness.placement_policy.allow_in_process_fallback);
+        let pool = readiness
+            .required_pools
+            .iter()
+            .find(|pool| pool.placement == placement)
+            .expect("expected serving pool");
+        assert_eq!(readiness.required_pools.len(), if is_alloy { 2 } else { 1 });
+        if let Some(worker) = &reviewed_worker {
+            assert_eq!(
+                pool.fingerprint.executor_binary_digest,
+                worker.executor_binary_digest
+            );
+            assert_eq!(
+                pool.fingerprint.engine_build_digest,
+                worker.engine_build_digest
+            );
+            assert_eq!(
+                pool.fingerprint.engine_config_revision,
+                worker.engine_config_digest
+            );
+            assert_eq!(
+                pool.fingerprint.isolated_worker_image_digest.as_ref(),
+                Some(&worker.worker_image_digest)
+            );
+            assert_eq!(
+                pool.fingerprint.target_cpu_contract,
+                worker.target_cpu_contract
+            );
+            assert_eq!(pool.fingerprint.runtime_abi, worker.runtime_abi);
+            assert!(pool.placement_attestation.is_some());
+        }
         assert_eq!(
             transition["installationId"],
             receipt.installation_id.to_string()
@@ -703,7 +909,90 @@ async fn published_wasm_through_authenticated_http_and_graphql() {
             transition["readinessReceiptIds"].as_array().unwrap().len(),
             installed.len() + 1
         );
-        assert!(!transition["resumed"].as_bool().unwrap());
+        assert_eq!(
+            transition["resumed"].as_bool().unwrap(),
+            interrupted.is_some()
+        );
+        if let Some(operation) = interrupted {
+            assert_eq!(transition["operationId"], operation.to_string());
+        }
+        let operation = Uuid::parse_str(transition["operationId"].as_str().unwrap()).unwrap();
+        let receipts = db.query_all_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "SELECT id, installation_id, release_digest, payload_digest, runtime_fingerprint, pool_id, pool_generation, placement, placement_policy_revision, scope_kind, scope_tenant_key, capability_routes_verified, smoke_passed, smoke_binding_id, smoke_output_digest FROM module_executor_readiness_receipts WHERE operation_id=$1",
+            vec![operation.into()],
+        )).await.unwrap();
+        assert_eq!(receipts.len(), installed.len() + 1);
+        let expected_receipts = std::iter::once((receipt.installation_id, release))
+            .chain(installed.iter().copied().zip(catalog.iter()));
+        for (installation, exact_release) in expected_receipts {
+            let row = receipts
+                .iter()
+                .find(|row| row.try_get::<Uuid>("", "installation_id").unwrap() == installation)
+                .unwrap();
+            assert!(
+                transition["readinessReceiptIds"]
+                    .as_array()
+                    .unwrap()
+                    .contains(&json!(row.try_get::<Uuid>("", "id").unwrap().to_string()))
+            );
+            assert_eq!(
+                row.try_get::<String>("", "release_digest").unwrap(),
+                exact_release.artifact.oci_manifest_digest
+            );
+            assert_eq!(
+                row.try_get::<String>("", "payload_digest").unwrap(),
+                exact_release.descriptor.artifact_digest
+            );
+            assert_eq!(
+                row.try_get::<String>("", "runtime_fingerprint").unwrap(),
+                pool.fingerprint.compute_digest()
+            );
+            assert_eq!(row.try_get::<String>("", "pool_id").unwrap(), pool.pool_id);
+            assert_eq!(
+                row.try_get::<i64>("", "pool_generation").unwrap(),
+                i64::try_from(pool.pool_generation).unwrap()
+            );
+            assert_eq!(
+                row.try_get::<String>("", "placement").unwrap(),
+                if is_alloy {
+                    "isolated_worker"
+                } else {
+                    "in_process"
+                }
+            );
+            assert_eq!(
+                row.try_get::<i64>("", "placement_policy_revision").unwrap(),
+                i64::try_from(readiness.placement_policy.policy_revision).unwrap()
+            );
+            assert_eq!(row.try_get::<String>("", "scope_kind").unwrap(), "tenant");
+            assert_eq!(
+                row.try_get::<String>("", "scope_tenant_key").unwrap(),
+                tenant.id.to_string()
+            );
+            assert!(
+                row.try_get::<bool>("", "capability_routes_verified")
+                    .unwrap()
+            );
+            assert!(row.try_get::<bool>("", "smoke_passed").unwrap());
+            let binding = exact_release
+                .descriptor
+                .bindings
+                .iter()
+                .find(|binding| binding.kind == ModuleRuntimeBindingKind::ActivationSmoke)
+                .unwrap();
+            assert_eq!(
+                row.try_get::<String>("", "smoke_binding_id").unwrap(),
+                binding.id
+            );
+            use sha2::{Digest, Sha256};
+            let output =
+                serde_json::to_vec(&json!({"version":exact_release.descriptor.version})).unwrap();
+            assert_eq!(
+                row.try_get::<String>("", "smoke_output_digest").unwrap(),
+                format!("sha256:{}", hex::encode(Sha256::digest(output)))
+            );
+        }
         if let Some(previous) = installed.last() {
             assert_eq!(
                 transition["predecessorInstallationId"],

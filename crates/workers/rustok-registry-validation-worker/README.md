@@ -335,8 +335,45 @@ readiness composition, adding exactly two independent pull leases. The runner
 starts the debug server test with its production-default 8 MiB thread stack.
 It does not pass publisher credentials or signer configuration to that consumer.
 See the [server admission evidence](../../../apps/server/docs/README.md#tenant-initial-artifact-admission-2026-12-25).
-The optional server mode currently supports the two WASM origins only; real
-isolated Rhai-worker placement and the full deployed server remain unverified.
+The same server fixture also accepts `--owner-publication --server-test-binary`
+for Alloy, but only with a separately deployed disposable protocol-revision-2
+Rhai worker under its real gVisor/Kata profile. Append the following options to
+the owner-publication command above (provide the reviewed values from that
+deployment, not invented fixture attestations):
+
+```sh
+--server-test-binary /path/to/exact/rustok_server-test-executable \
+--sandbox-worker-endpoint https://worker.example:8443 \
+--sandbox-worker-domain worker.example \
+--sandbox-worker-client-cert /path/to/disposable/client.pem \
+--sandbox-worker-client-key /path/to/disposable/client.key \
+--sandbox-worker-server-ca /path/to/disposable/server-ca.pem \
+--sandbox-worker-runtime gvisor \
+--sandbox-worker-image-digest "$REVIEWED_IMAGE_DIGEST" \
+--sandbox-worker-binary-digest "$REVIEWED_BINARY_DIGEST" \
+--sandbox-worker-attestation-digest "$REVIEWED_ATTESTATION_DIGEST"
+```
+
+The three digests are canonical lowercase `sha256:<64 hex>` values for the
+deployed worker image, executable and exact mounted isolation-attestation
+bytes. Use a directly reachable gRPC worker endpoint, not an HTTP virtual-host
+router that requires an external :authority. The real worker's attested
+envelope must fit the governed smoke request (5 seconds, 64 MiB memory,
+1 MiB output and one concurrent execution). The runner rejects partial or
+ambient worker configuration, validates the actual test binary's selected
+test names and runs its mTLS identity preflight before publishing anything.
+Alloy owner-side installation is skipped only in this explicit server mode.
+The same server test checks exact per-version pool/generation, release,
+payload, binding and smoke-output receipts for candidate and predecessor.
+A transparent loopback TCP relay closes this fixture's own authenticated
+stream and blocks connections before the upgrade, then restores connectivity.
+TLS remains end to end; neither worker supervision nor other clients are
+interrupted. The successor must remain inactive with no readiness receipts
+until the exact staged operation resumes. Two pulls, no extra KMS signatures,
+JWT/RBAC denial and rollback/replay checks remain shared with the WASM modes.
+No production worker identity or registry signing credential is generated for
+this external fixture. A real external Alloy ingress run and deployed
+gVisor/Kata enforcement remain unverified until run on that stand.
 The fixture supplies only host authority/policy and a local default-deny
 Events route for the declared command, not a production capability grant.
 

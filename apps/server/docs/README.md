@@ -3774,7 +3774,11 @@ scope injection, and non-application host routes. The global cache test
 verifies both synchronous local and durable generation invalidation.
 
 The [KMS publication runner](../../../scripts/verify/run-kms-publication-fixture.py)
-also supports `--server-test-binary` for the two WASM publication origins.
+supports `--server-test-binary` for both WASM publication origins and,
+with explicit external hardened-worker configuration, Alloy. The Alloy
+entry uses the same mounted router, catalog lifecycle and owner receipts;
+see the [runner options](../../../crates/workers/rustok-registry-validation-worker/README.md)
+for the separate worker's exact TLS and deployment-identity pins.
 It publishes both versions through the actual owner and starts the server
 fixture with that same migrated PostgreSQL catalog, before any tenant
 installation or synthetic native-composition snapshot. The fixture
@@ -3796,6 +3800,17 @@ selection events and one rollback are recorded in each tenant scope.
 The test uses the production Core thread-stack default (8 MiB), actual local
 Wasmtime/CAS and durable Outbox, not a TCP server startup, production IAM,
 isolated Rhai pool, fleet or public transparency acceptance.
+
+For the Alloy mode the harness preflights an explicitly supplied real mTLS
+worker identity (binary, image and attestation digests plus isolation runtime)
+and requires `isolated_worker` with fallback disabled. The authenticated
+GraphQL transition checks durable exact per-version smoke-output receipts
+against the actual composed pool. A transparent TCP relay cuts only this
+fixture's worker connection after the first activation is finalized and the
+second release admitted. The expected failure leaves the incumbent serving
+and no readiness evidence for the pending candidate; restoration must resume
+the same operation. This is a runnable acceptance fixture, not completed
+physical Alloy worker or production deployment evidence.
 
 The governed isolated Rhai pool binds the actual readiness identity to its
 execution adapter. Transport revision 2 enforces that identity on the
