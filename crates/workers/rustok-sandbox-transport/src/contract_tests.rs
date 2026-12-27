@@ -109,7 +109,7 @@ async fn debug_formatting_implementations() {
 
 #[test]
 fn protocol_revision_and_message_size_constants() {
-    assert_eq!(SANDBOX_WORKER_PROTOCOL_REVISION, 1);
+    assert_eq!(SANDBOX_WORKER_PROTOCOL_REVISION, 2);
     assert_eq!(SANDBOX_WORKER_MAX_MESSAGE_SIZE, 72 * 1024 * 1024);
 }
 

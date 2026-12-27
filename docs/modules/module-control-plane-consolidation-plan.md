@@ -1004,6 +1004,31 @@ It does not create a second sandbox API.
   the workspace `tonic`/`prost` generated contract over a custom codec. The
   exact revision and execution UUID are checked on every streaming protobuf
   frame; metadata uses the current JSON model and artifact bytes stay native.
+  The governed Rhai readiness adapter binds the exact worker identity used
+  to register its pool to each Execute stream. Transport revision 2 uses one
+  typed identity in readiness and request admission; the worker rejects
+  missing/mismatched current identity before guest code and rechecks it before
+  returning successful smoke evidence. A worker replacement under the same
+  endpoint or changed attestation cannot mint a readiness receipt for a stale
+  fingerprint. Hosts must recompose after a deliberate fingerprint change;
+  deploy the revision 2 host, worker, probe and node agent together. The
+  deployment attestation remains schema revision 1. On combined base
+  `9419ed9c`, the transport and worker passed 28 targeted tests, including
+  real capability-free Rhai workspace execution for both fixture module
+  versions over local gRPC, denial of replacement/missing identity before
+  guest execution, denial of success after mid-execution identity change,
+  and actual attestation-envelope identity drift. Strict all-target Clippy
+  passed for both worker packages. The actual new worker executable also
+  failed closed at startup with valid fixture mTLS inputs and no cgroup v2
+  memory observer; no runtime or memory observation was substituted. On
+  combined base `db022b35`, both test binaries passed again and focused Core
+  server library Clippy (`--no-default-features --no-deps --lib -D warnings`)
+  and the artifact-node-agent package compilation passed. Dependency-wide strict Clippy was blocked at the independent native
+  staging cleanup lint in `rustok-runtime` from the concurrent native merge;
+  that implementation was not duplicated or modified here. This is local
+  transport and worker-policy evidence, not a production cgroup, gVisor/Kata,
+  mounted authenticated Alloy server lifecycle, or fleet acceptance. The open cluster-isolation and
+  fleet checks below remain open.
 - [x] Route worker capability requests back through the same host broker without
   giving the worker network, database, filesystem, secret, or MCP clients. The
   neutral worker depends on none of those clients and the host re-applies the

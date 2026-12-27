@@ -3797,6 +3797,17 @@ The test uses the production Core thread-stack default (8 MiB), actual local
 Wasmtime/CAS and durable Outbox, not a TCP server startup, production IAM,
 isolated Rhai pool, fleet or public transparency acceptance.
 
+The governed isolated Rhai pool binds the actual readiness identity to its
+execution adapter. Transport revision 2 enforces that identity on the
+receiving worker before guest execution and before successful smoke evidence
+is returned. Reaching a replacement worker under the same mTLS endpoint
+cannot stamp the old runtime fingerprint on new smoke results. Governed
+composition remains process-lifetime; after changing the worker fingerprint,
+restart/recompose the host with the new reviewed worker identity to register
+the new pool generation. No local executor fallback is introduced. This
+requires a coordinated revision 2 worker, probe, server, and node-agent
+deployment; the isolation-attestation schema remains revision 1.
+
 Authenticated
 GraphQL plain/governed activation and direct/transition rollback now bind
 the same direct-session operator and exact current deployment approval

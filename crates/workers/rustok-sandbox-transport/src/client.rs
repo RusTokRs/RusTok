@@ -15,7 +15,9 @@ use crate::proto::{
     CancelExecution, CapabilityRequest, CapabilityResult, HostFrame, ReadinessRequest,
     SandboxRequestPayload, WorkerFrame, capability_result, host_frame, worker_frame,
 };
-use crate::{SANDBOX_WORKER_MAX_MESSAGE_SIZE, SANDBOX_WORKER_PROTOCOL_REVISION};
+use crate::{
+    SANDBOX_WORKER_MAX_MESSAGE_SIZE, SANDBOX_WORKER_PROTOCOL_REVISION, SandboxWorkerIdentity,
+};
 
 /// Host-side Rhai adapter for the separately deployed worker. The only public
 /// constructor requires TLS; transport failure never selects an in-process
@@ -23,6 +25,7 @@ use crate::{SANDBOX_WORKER_MAX_MESSAGE_SIZE, SANDBOX_WORKER_PROTOCOL_REVISION};
 #[derive(Clone)]
 pub struct GrpcRhaiExecutor {
     client: SandboxWorkerServiceClient<Channel>,
+    expected_worker_identity: Option<SandboxWorkerIdentity>,
 }
 
 impl std::fmt::Debug for GrpcRhaiExecutor {
@@ -37,6 +40,7 @@ impl GrpcRhaiExecutor {
             client: SandboxWorkerServiceClient::new(channel)
                 .max_decoding_message_size(SANDBOX_WORKER_MAX_MESSAGE_SIZE)
                 .max_encoding_message_size(SANDBOX_WORKER_MAX_MESSAGE_SIZE),
+            expected_worker_identity: None,
         }
     }
 
@@ -101,32 +105,23 @@ impl GrpcRhaiExecutor {
         {
             return Err("sandbox worker identity contract mismatch".to_string());
         }
-        let identity = crate::SandboxWorkerIdentity {
-            executor_binary_digest: response.executor_binary_digest,
-            engine_build_digest: response.engine_build_digest,
-            worker_image_digest: response.worker_image_digest,
-            engine_config_digest: response.engine_config_digest,
-            target_cpu_contract: response.target_cpu_contract,
-            runtime_abi: response.runtime_abi,
-            isolation_runtime: response.isolation_runtime,
-        };
-        if [
-            &identity.executor_binary_digest,
-            &identity.engine_build_digest,
-            &identity.worker_image_digest,
-            &identity.engine_config_digest,
-            &identity.target_cpu_contract,
-            &identity.runtime_abi,
-            &identity.isolation_runtime,
-        ]
-        .iter()
-        .any(|field| field.trim().is_empty())
-        {
-            return Err(
-                "sandbox worker did not supply complete deployment identity evidence".to_string(),
-            );
-        }
+        let identity = response.worker_identity.ok_or_else(|| {
+            "sandbox worker did not supply deployment identity evidence".to_string()
+        })?;
+        identity.validate()?;
         Ok(identity)
+    }
+
+    /// Bind this adapter to the exact identity used to register a governed
+    /// executor pool. The worker validates it on the execution stream itself,
+    /// not just on a preceding RPC that could reach another replica.
+    pub fn with_expected_worker_identity(
+        mut self,
+        identity: SandboxWorkerIdentity,
+    ) -> Result<Self, String> {
+        identity.validate()?;
+        self.expected_worker_identity = Some(identity);
+        Ok(self)
     }
 
     async fn execute_session(
@@ -282,7 +277,8 @@ impl SandboxExecutor for GrpcRhaiExecutor {
         request: &SandboxRequest,
         host: SandboxHost,
     ) -> SandboxResult<SandboxOutcome> {
-        let request_payload = validate_and_prepare_request(request)?;
+        let request_payload =
+            validate_and_prepare_request(request, self.expected_worker_identity.as_ref())?;
         let execution_id = request.context.execution_id.to_string();
         let cancellation = host.cancellation();
         let (outbound, inbound) = mpsc::channel(8);
@@ -309,13 +305,16 @@ impl SandboxExecutor for GrpcRhaiExecutor {
     }
 }
 
-fn validate_and_prepare_request(request: &SandboxRequest) -> SandboxResult<SandboxRequestPayload> {
+fn validate_and_prepare_request(
+    request: &SandboxRequest,
+    expected_worker_identity: Option<&SandboxWorkerIdentity>,
+) -> SandboxResult<SandboxRequestPayload> {
     if request.payload.executor != SandboxExecutorKind::Rhai {
         return Err(SandboxError::InvalidRequest(
             "Rhai worker received a non-Rhai sandbox request".to_string(),
         ));
     }
-    let request_payload = encode_request(request)?;
+    let request_payload = encode_request(request, expected_worker_identity)?;
     let request_size = request_payload
         .request_json
         .len()
@@ -368,12 +367,16 @@ fn validate_worker_frame(frame: &WorkerFrame, execution_id: &str) -> SandboxResu
     Ok(())
 }
 
-fn encode_request(request: &SandboxRequest) -> SandboxResult<SandboxRequestPayload> {
+fn encode_request(
+    request: &SandboxRequest,
+    expected_worker_identity: Option<&SandboxWorkerIdentity>,
+) -> SandboxResult<SandboxRequestPayload> {
     let mut metadata = request.clone();
     let artifact_bytes = std::mem::take(&mut metadata.payload.bytes);
     Ok(SandboxRequestPayload {
         request_json: encode(&metadata, "sandbox request")?,
         artifact_bytes,
+        expected_worker_identity: expected_worker_identity.cloned(),
     })
 }
 
