@@ -1,7 +1,8 @@
 use rustok_api::PortContext;
 use rustok_core::events::TransactionalEventBus;
 use rustok_fulfillment::providers::FulfillmentProviderRegistry;
-use rustok_fulfillment::{FulfillmentAdminCommandPort, FulfillmentService, ShipmentStockPort};
+use rustok_fulfillment::{FulfillmentService, ShipmentStockPort};
+use rustok_fulfillment_ports::FulfillmentAdminCommandPort;
 use rustok_inventory_ports::InventoryShipmentNativePort;
 use sea_orm::{DatabaseConnection, DatabaseTransaction};
 use std::sync::Arc;

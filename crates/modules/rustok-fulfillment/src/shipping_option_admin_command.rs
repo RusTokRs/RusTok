@@ -15,6 +15,7 @@ use rustok_fulfillment_ports::{
     UpdateAdminShippingOptionRequest,
 };
 
+#[cfg(test)]
 mod registered;
 
 const SHIPPING_OPTION_ADMIN_COMMAND_BOUNDARY: &str =
@@ -36,29 +37,6 @@ pub fn in_process_shipping_option_admin_command_port(
     db: DatabaseConnection,
 ) -> Arc<dyn ShippingOptionAdminCommandPort> {
     Arc::new(InProcessShippingOptionAdminCommandPort::new(db))
-}
-
-#[derive(Clone)]
-pub struct ShippingOptionAdminCommandRuntime {
-    command_port: Arc<dyn ShippingOptionAdminCommandPort>,
-}
-
-impl ShippingOptionAdminCommandRuntime {
-    pub fn new(command_port: Arc<dyn ShippingOptionAdminCommandPort>) -> Self {
-        Self { command_port }
-    }
-
-    pub fn from_module_writer(writer: Arc<dyn ShippingOptionAdminCommandPort>) -> Self {
-        Self::new(Arc::new(registered::RegisteredShippingOptionWriter(writer)))
-    }
-
-    pub fn in_process(db: DatabaseConnection) -> Self {
-        Self::new(in_process_shipping_option_admin_command_port(db))
-    }
-
-    pub fn command_port(&self) -> Arc<dyn ShippingOptionAdminCommandPort> {
-        self.command_port.clone()
-    }
 }
 
 #[derive(Serialize)]

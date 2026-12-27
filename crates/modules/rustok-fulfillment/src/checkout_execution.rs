@@ -4,7 +4,6 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use rustok_api::{PortCallPolicy, PortContext, PortError, PortErrorKind};
 use sea_orm::DatabaseConnection;
-use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use uuid::Uuid;
 
@@ -152,56 +151,10 @@ fn provider_result_invalid_to_port_error(
     )
 }
 
-#[async_trait]
-pub trait CheckoutFulfillmentExecutionPort: Send + Sync {
-    async fn ensure_checkout_fulfillments(
-        &self,
-        context: PortContext,
-        request: EnsureCheckoutFulfillmentsRequest,
-    ) -> Result<Vec<FulfillmentResponse>, PortError>;
-
-    async fn read_checkout_fulfillments(
-        &self,
-        context: PortContext,
-        request: ReadCheckoutFulfillmentsRequest,
-    ) -> Result<Vec<FulfillmentResponse>, PortError>;
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-pub struct EnsureCheckoutFulfillmentsRequest {
-    pub checkout_operation_id: Uuid,
-    pub order_id: Uuid,
-    pub customer_id: Option<Uuid>,
-    pub order_plan_hash: String,
-    pub plans: Vec<CheckoutFulfillmentCommand>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-pub struct ReadCheckoutFulfillmentsRequest {
-    pub checkout_operation_id: Uuid,
-    pub order_id: Uuid,
-    pub customer_id: Option<Uuid>,
-    pub order_plan_hash: String,
-    pub expected_plans: Vec<CheckoutFulfillmentCommand>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-pub struct CheckoutFulfillmentCommand {
-    pub index: u32,
-    pub shipping_option_id: Option<Uuid>,
-    pub carrier: Option<String>,
-    pub tracking_number: Option<String>,
-    pub items: Vec<CheckoutFulfillmentItemCommand>,
-    pub metadata: Value,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-pub struct CheckoutFulfillmentItemCommand {
-    pub order_line_item_id: Uuid,
-    pub cart_line_item_id: Uuid,
-    pub quantity: i32,
-    pub metadata: Value,
-}
+pub use rustok_fulfillment_ports::{
+    CheckoutFulfillmentCommand, CheckoutFulfillmentExecutionPort, CheckoutFulfillmentItemCommand,
+    EnsureCheckoutFulfillmentsRequest, ReadCheckoutFulfillmentsRequest,
+};
 
 pub(crate) struct InProcessCheckoutFulfillmentExecutionPort {
     service: FulfillmentService,

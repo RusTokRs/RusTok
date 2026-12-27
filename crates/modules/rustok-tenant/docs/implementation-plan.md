@@ -85,7 +85,7 @@ compatible. Runtime verification of scoped writes and revocation is pending.
 the platform binding for votes, subscriptions, subscription policy, topic
 read state, unread summaries, reading facts, tag assignments, accepted solutions, their merge receipts, event
 journal access, notification delivery, search projection revisions and Forum
-split and fork commands.
+topic move, split and fork commands.
 Remaining Forum aggregates still use explicit scope.
 The inventory below records the earlier snapshot after Newsletter.
 

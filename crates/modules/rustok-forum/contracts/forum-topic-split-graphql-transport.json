@@ -11,14 +11,11 @@
     "module_must_be_enabled": "forum",
     "required_permission": "forum_topics:manage",
     "authenticated_human_actor_required_by_owner": true,
-    "tenant_is_derived_from_routed_TenantContext": true,
-    "optional_tenant_argument_must_equal_routed_tenant": true,
-    "tenant_mismatch_code": "PERMISSION_DENIED"
+    "storage_scope_source": "authenticated_request"
   },
   "command": {
     "field": "splitForumTopicReplies",
     "input_type": "SplitForumTopicRepliesGraphqlInput",
-    "source_topic_id_is_separate_argument": true,
     "input_fields": [
       "operation_id",
       "target_topic_id",
@@ -29,7 +26,11 @@
       "reason"
     ],
     "result_type": "GqlForumTopicSplit",
-    "calls_owner_method": "split_selected_replies"
+    "calls_owner_method": "split_selected_replies",
+    "arguments": [
+      "sourceTopicId",
+      "input"
+    ]
   },
   "receipt_result": {
     "type": "GqlForumTopicSplit",
@@ -60,15 +61,6 @@
     "raw_split_receipt_or_item_table_access_in_resolver": false,
     "canonical_topic_alias_resolution_for_mutation": false
   },
-  "compatibility": {
-    "owner_command_changed": false,
-    "receipt_schema_changed": false,
-    "semantic_event_schema_changed": false,
-    "rest_contract_changed": false,
-    "admin_ui_added": false,
-    "storefront_ui_added": false,
-    "graphql_field_is_additive": true
-  },
   "source_contract_test": "crates/modules/rustok-forum/tests/topic_split_graphql_contract.rs",
   "authorization_unit_test": "crates/modules/rustok-forum/src/graphql/topic_split_mutation.rs",
   "owner_runtime_test": "crates/modules/rustok-forum/tests/topic_split_sqlite.rs",
@@ -87,7 +79,6 @@
   "non_claims": [
     "no verifier test formatter Cargo SQLite PostgreSQL workflow or CI execution is claimed",
     "no REST native admin storefront or CLI split command transport is added",
-    "no split admin UI is added",
     "no cross-category split is added",
     "no fork or reply-range transport is added",
     "FORUM-21 remains planned"

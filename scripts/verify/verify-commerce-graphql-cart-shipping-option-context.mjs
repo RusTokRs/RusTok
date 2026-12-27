@@ -34,7 +34,7 @@ for (const [value, label] of [
 
 for (const [value, label] of [
   ['pub(crate) fn storefront_shipping_option_read_port(', 'shipping option read port factory'],
-  ['shipping_option_read_runtime_for_current_graphql_scope(db)', 'host-selected GraphQL runtime lookup'],
+  ['shipping_option_read_runtime_from_context(ctx)', 'host-selected GraphQL runtime lookup'],
   ['.shipping_option_read_port()', 'host-selected shipping-option capability'],
   ['pub(crate) fn storefront_shipping_option_read_context(', 'shipping option context constructor'],
   ['PortActor::service("rustok-commerce.storefront-shipping")', 'stable service actor identity'],
@@ -64,10 +64,10 @@ for (const [value, label] of [
 }
 
 for (const [value, label] of [
-  ['static CURRENT_COMMERCE_SHIPPING_OPTION_READ_RUNTIME:', 'shipping-option task-local runtime'],
-  ['runtime_data.shipping_option_read_runtime()', 'mounted host runtime scope'],
-  ['pub(crate) fn shipping_option_read_runtime_for_current_graphql_scope(', 'scoped runtime accessor'],
-  ['pub(crate) fn fulfillment_read_call_context_for_current_graphql_scope()', 'scoped channel accessor source'],
+  ['host.shared_get::<Option<ShippingOptionReadBinding>>()', 'explicit public read binding'],
+  ['return data.shipping_option_read_runtime()', 'mounted host selection'],
+  ['pub(crate) fn shipping_option_read_runtime_from_context(', 'scoped runtime accessor'],
+  ['return selected_shipping_option_read_from_host(inputs.host())', 'raw host selection'],
 ]) {
   requireText(graphqlRuntime, value, label);
 }

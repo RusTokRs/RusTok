@@ -1092,7 +1092,7 @@ impl CheckoutService {
         customer_id: Option<Uuid>,
         cart: &rustok_cart::dto::CartResponse,
         metadata: serde_json::Value,
-    ) -> CheckoutResult<Vec<rustok_fulfillment::dto::FulfillmentResponse>> {
+    ) -> CheckoutResult<Vec<rustok_fulfillment_ports::FulfillmentResponse>> {
         let mut fulfillments = Vec::with_capacity(cart.delivery_groups.len());
 
         for delivery_group in &cart.delivery_groups {
@@ -1441,8 +1441,8 @@ fn fulfillment_items_for_delivery_group(
 }
 
 fn fulfillment_shim(
-    fulfillments: &[rustok_fulfillment::dto::FulfillmentResponse],
-) -> Option<rustok_fulfillment::dto::FulfillmentResponse> {
+    fulfillments: &[rustok_fulfillment_ports::FulfillmentResponse],
+) -> Option<rustok_fulfillment_ports::FulfillmentResponse> {
     if fulfillments.len() == 1 {
         fulfillments.first().cloned()
     } else {

@@ -166,7 +166,7 @@ pub use entities::{
     ForumTopicMergeAudienceReconciliationEntity, ForumTopicMergeOperationEntity,
     ForumTopicMergeReadStateReconciliationEntity, ForumTopicMergeSolutionResolutionEntity,
     ForumTopicMergeSubscriptionReconciliationEntity, ForumTopicMergeTagReconciliationEntity,
-    ForumTopicMergeVoteReconciliationEntity, ForumTopicMoveOperationEntity,
+    ForumTopicMergeVoteReconciliationEntity,
     ForumTopicReadStateEntity, ForumTopicReplyCreateAudiencePolicyEntity, ForumTopicRevision,
     ForumUserTrustChangeKind, ForumUserTrustRevisionEntity, ForumUserTrustStateEntity,
 };

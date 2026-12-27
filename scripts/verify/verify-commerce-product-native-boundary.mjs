@@ -8,6 +8,8 @@ export const files = {
   collection: c + "src/collection_membership.rs",
   productProjection: "crates/modules/rustok-product/ports/src/postgres_projection.rs",
   compensation: c + "src/services/checkout_inventory_order_cancellation.rs",
+  inventoryContract: "crates/modules/rustok-inventory/ports/src/lib.rs",
+  inventoryCancellation: "crates/modules/rustok-inventory/src/reservation_cancellation.rs",
   cancellation: c + "src/services/order_cancellation.rs",
   returns: c + "src/services/return_completion_recovery.rs",
   returnCore: c + "src/services/return_completion_orchestration.rs",
@@ -50,12 +52,33 @@ export function verifyCommerceProductNativeBoundary(s) {
     const prod=s[key].split("#[cfg(test)]")[0];
     for(const marker of ["rustok_product::","embedded_inventory_transaction_reference(","embedded_inventory_product_reference("]) forbid(key,prod,marker);
   }
-  need("compensation",s.compensation,"inventory_reference: InventoryProductAvailabilityRuntime");
-  need("compensation",s.compensation,"inventory_reference: &'a InventoryProductAvailabilityRuntime");
-  need("compensation",s.compensation,"Some(&cart_bound), started, &self.inventory_reference");
-  need("compensation",s.compensation,'!items.is_empty() && !inventory_reference.has_native_reference()');
-  need("cancellation",s.cancellation,"plan_checkout_cancellation(&self.db, &order, &self.inventory_reference)");
-  need("cancellation",s.cancellation,"inventory_reference: &self.inventory_reference");
+  forbid("manifest",manifest,'dep:rustok-inventory"');
+  forbid("manifest",manifest,"rustok-inventory =");
+  need("dev fixture",s.manifest.split("[dev-dependencies]")[1]??"","rustok-inventory.workspace = true");
+  forbid("compensation",s.compensation,"rustok_inventory::");
+  forbid("cancellation",s.cancellation,"rustok_inventory::");
+  need("compensation",s.compensation,"inventory: Option<InventoryCheckoutCancellationNativePort<DatabaseTransaction>>");
+  need("compensation",s.compensation,"let inventory = self.inventory.as_deref().ok_or_else(inventory_unavailable)?");
+  need("compensation",s.compensation,"Some(&cart_bound), started, inventory");
+  need("compensation",s.compensation,"!items.is_empty() && !inventory.supports_tracked_cancellation()");
+  need("compensation",s.compensation,"inventory.require_no_active_order_line_reservations(txn, context, &all_line_ids)");
+  need("cancellation",s.cancellation,"plan_checkout_cancellation(&self.db, &order, self.inventory.as_deref())");
+  need("cancellation",s.cancellation,"inventory: self.inventory.as_deref()");
+  need("Inventory contract",s.inventoryContract,"pub trait InventoryCheckoutCancellationTransactionPort: Send + Sync");
+  need("Inventory contract",s.inventoryContract,"type Transaction: Sync");
+  need("Inventory owner",s.inventoryCancellation,"release_adopted_checkout_in_tx(txn, &self.events, context, adoption, &self.product)");
+  need("Inventory owner",s.inventoryCancellation,"verify_checkout_adoptions_in_tx(txn, context, adoption, &self.product)");
+  need("Inventory owner",s.inventoryCancellation,"require_no_active_order_line_reservations(txn, context, order_line_ids)");
+  need("compensation",s.compensation,"inventory.release_adopted_checkout_in_tx(txn, &context, request)");
+  need("compensation",s.compensation,"inventory.release_compensating_checkout_in_tx(txn, &context, request, cart_bound)");
+  need("compensation",s.compensation,".all(|id| pairs.iter().any(|part| part.reservation_id == *id))");
+  const release=s.compensation.slice(s.compensation.indexOf("async fn release_and_checkpoint_in_tx("));
+  if(compact(release).indexOf("inventory.require_no_active_order_line_reservations(")<0 ||
+    compact(release).indexOf(".require_no_active_order_line_reservations(")>compact(release).indexOf("forrowinrows{"))
+    failures.push("compensation: residual allocation proof must precede journal CAS");
+  const cancellation=s.cancellation.slice(s.cancellation.indexOf("pub async fn cancel("));
+  if(compact(cancellation).indexOf("plan_checkout_cancellation(")>compact(cancellation).indexOf("self.cancel_fulfillments("))
+    failures.push("cancellation: selected tracked admission must precede external effects");
   forbid("return",s.returns,"in_process_return_restock_port");
   need("return",s.returns,"self.return_restock_port.clone()");
   need("return",s.host,"rustok_inventory::return_restock::in_process_return_restock_port(");
@@ -71,17 +94,20 @@ export function verifyCommerceProductNativeBoundary(s) {
   need("shipment",s.shipment,"inventory: self.inventory.clone()");
   need("shipment",s.shipment,".apply_in_tx(txn, &context, &self.batch, self.action)");
   need("GraphQL",s.graphql,"host.shared_get::<Option<Reference>>()");
-  need("GraphQL",s.graphql,"return data.inventory_reference.clone()");
-  need("GraphQL",s.graphql,"return selected_inventory_reference_from_host(inputs.host())");
+  need("GraphQL",s.graphql,"return data.inventory_cancellation.clone()");
+  need("GraphQL",s.graphql,"return selected_inventory_cancellation_from_host(inputs.host())");
   need("GraphQL",s.graphql,"ctx.data_opt::<Option<Reference>>()");
-  need("HTTP",s.http,"selected_inventory_reference_from_host(runtime)");
-  need("fulfillment",s.fulfillment,"super::selected_inventory_shipment_from_host(inputs.host())");
+  need("HTTP",s.http,"selected_inventory_cancellation_from_host(runtime)");
+  need("fulfillment",s.host,"rustok_commerce::inventory_shipment_stock_port(reads.order_read_port(), inventory)");
+  need("fulfillment",s.fulfillment,"host.shared_get::<Option<Lifecycle>>()");
   need("host",s.host,"host.shared_get::<Option<Reference>>()");
   need("host",s.host,"Arc::ptr_eq(&reader, &runtime.read_port())");
   need("host",s.host,"host.with_shared_value(selected).with_shared_value(legacy)");
   const compensation=s.host.slice(s.host.indexOf("type Compensation = std::sync::Arc<dyn rustok_order::CheckoutOrderCompensationPort>"),s.host.indexOf("type Checkout = rustok_inventory_ports::InventoryCheckoutPorts;"));
-  need("host",compensation,"shared_get::<Option<rustok_inventory::InventoryProductAvailabilityRuntime>>()");
-  need("host",compensation,"server.db_clone(), events, inventory_reference");
+  need("host",s.host,"host.shared_get::<Option<Cancellation>>()");
+  need("host",s.host,"rustok_inventory::reservation_cancellation::in_process_checkout_cancellation_port(");
+  need("host",compensation,"shared_get::<Option<rustok_inventory_ports::InventoryCheckoutCancellationNativePort<sea_orm::DatabaseTransaction>>>()");
+  need("host",compensation,"server.db_clone(), events, inventory_cancellation");
   forbid("host",compensation,"server.shared_insert(port.clone())");
   return failures;
 }

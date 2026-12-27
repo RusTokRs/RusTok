@@ -10,12 +10,8 @@ use async_trait::async_trait;
 use chrono::Utc;
 use rustok_api::{PortCallPolicy, PortContext, PortError};
 use rustok_core::events::TransactionalEventBus;
-use rustok_inventory::InventoryProductAvailabilityRuntime;
-use rustok_inventory::reservation_cancellation::{
-    release_adopted_checkout_in_tx, release_compensating_checkout_in_tx,
-    require_no_active_order_line_reservations, verify_checkout_adoptions_in_tx,
-};
 use rustok_inventory_ports::{
+    InventoryCheckoutCancellationNativePort, InventoryCheckoutCancellationTransactionPort,
     InventoryIdentityReservationAdoptionItem, InventoryIdentityReservationAdoptionRequest,
     MAX_RESERVATION_ADOPTION_ITEMS,
 };
@@ -114,7 +110,9 @@ async fn checkout_cancellation_route(
 pub(super) async fn plan_checkout_cancellation(
     db: &impl ConnectionTrait,
     order: &OrderResponse,
-    inventory_reference: &InventoryProductAvailabilityRuntime,
+    inventory: Option<
+        &dyn InventoryCheckoutCancellationTransactionPort<Transaction = DatabaseTransaction>,
+    >,
 ) -> Result<CheckoutCancellationRoute, PortError> {
     let route = checkout_cancellation_route(db, order.tenant_id, order.id, &order.metadata).await?;
     if let CheckoutCancellationRoute::Completed(operation_id) = route {
@@ -138,14 +136,19 @@ pub(super) async fn plan_checkout_cancellation(
         )
         .await?;
         let (_, items) = read_release_batch(db, order.tenant_id, operation_id, &bindings).await?;
-        if !items.is_empty() && !inventory_reference.has_native_reference() {
-            return Err(PortError::unavailable(
-                "checkout.inventory_transaction_unavailable",
-                "Checkout Inventory transaction capability is unavailable",
-            ));
+        let inventory = inventory.ok_or_else(inventory_unavailable)?;
+        if !items.is_empty() && !inventory.supports_tracked_cancellation() {
+            return Err(inventory_unavailable());
         }
     }
     Ok(route)
+}
+
+fn inventory_unavailable() -> PortError {
+    PortError::unavailable(
+        "checkout.inventory_transaction_unavailable",
+        "Checkout Inventory transaction capability is unavailable",
+    )
 }
 
 async fn read_completed_checkout(
@@ -194,9 +197,10 @@ async fn verify_completed_checkout(
 
 pub(super) struct MountedCheckoutCancellationEffect<'a> {
     pub context: &'a PortContext,
-    pub events: &'a TransactionalEventBus,
     pub expected_route: CheckoutCancellationRoute,
-    pub inventory_reference: &'a InventoryProductAvailabilityRuntime,
+    pub inventory: Option<
+        &'a dyn InventoryCheckoutCancellationTransactionPort<Transaction = DatabaseTransaction>,
+    >,
 }
 
 #[async_trait]
@@ -220,11 +224,10 @@ impl LocalOrderCancellationEffect for MountedCheckoutCancellationEffect<'_> {
 
         release_completed_checkout_inventory_in_tx(
             txn,
-            self.events,
             self.context,
             order,
             operation_id,
-            self.inventory_reference,
+            self.inventory.ok_or_else(inventory_unavailable)?,
         )
         .await?;
 
@@ -273,15 +276,15 @@ pub(super) fn compensation_attempt_claim(attempt: i32) -> String {
 pub fn in_process_order_compensation_with_inventory(
     db: DatabaseConnection,
     events: TransactionalEventBus,
-    inventory_reference: InventoryProductAvailabilityRuntime,
+    inventory: Option<InventoryCheckoutCancellationNativePort<DatabaseTransaction>>,
 ) -> Arc<dyn CheckoutOrderCompensationPort> {
-    in_process_order_compensation_with_inventory_and_runtime(db, events, inventory_reference, None)
+    in_process_order_compensation_with_inventory_and_runtime(db, events, inventory, None)
 }
 
 pub fn in_process_order_compensation_with_inventory_and_runtime(
     db: DatabaseConnection,
     events: TransactionalEventBus,
-    inventory_reference: InventoryProductAvailabilityRuntime,
+    inventory: Option<InventoryCheckoutCancellationNativePort<DatabaseTransaction>>,
     runtime: Option<rustok_order::OrderServiceRuntime>,
 ) -> Arc<dyn CheckoutOrderCompensationPort> {
     match db.get_database_backend() {
@@ -289,10 +292,7 @@ pub fn in_process_order_compensation_with_inventory_and_runtime(
             InProcessCheckoutOrderCompensationPort::with_local_effect_and_runtime(
                 db,
                 events.clone(),
-                Arc::new(CompensatingCheckoutInventoryEffect {
-                    events,
-                    inventory_reference,
-                }),
+                Arc::new(CompensatingCheckoutInventoryEffect { inventory }),
                 runtime,
             ),
         ),
@@ -303,8 +303,7 @@ pub fn in_process_order_compensation_with_inventory_and_runtime(
 }
 
 struct CompensatingCheckoutInventoryEffect {
-    events: TransactionalEventBus,
-    inventory_reference: InventoryProductAvailabilityRuntime,
+    inventory: Option<InventoryCheckoutCancellationNativePort<DatabaseTransaction>>,
 }
 
 #[async_trait]
@@ -373,6 +372,10 @@ impl CompensatingCheckoutInventoryEffect {
             return Err(unverified());
         }
 
+        let inventory = self
+            .inventory
+            .as_deref()
+            .ok_or_else(inventory_unavailable)?;
         let rows = journal::Entity::find()
             .filter(journal::Column::TenantId.eq(order.tenant_id))
             .filter(journal::Column::CheckoutOperationId.eq(operation_id))
@@ -402,7 +405,9 @@ impl CompensatingCheckoutInventoryEffect {
             if rows.iter().any(|row| row.order_line_item_id.is_some()) {
                 return Err(unverified());
             }
-            require_no_active_order_line_reservations(txn, context, &line_ids).await?;
+            inventory
+                .require_no_active_order_line_reservations(txn, context, &line_ids)
+                .await?;
             remaining_release_budget(context, started)?;
             lock_current_compensation_attempt(txn, &operation, attempt).await?;
             remaining_release_budget(context, started)?;
@@ -428,26 +433,18 @@ impl CompensatingCheckoutInventoryEffect {
         )
         .map_err(|_| unverified())?;
         let (batch, cart_bound) = recover_adoption_checkpoints_in_tx(
-            txn,
-            context,
-            &operation,
-            order,
-            rows,
-            &bindings,
-            started,
-            &self.inventory_reference,
+            txn, context, &operation, order, rows, &bindings, started, inventory,
         )
         .await?;
         release_and_checkpoint_in_tx(
             txn,
-            &self.events,
             context,
             order,
             &operation,
             batch,
             Some(&cart_bound),
             started,
-            &self.inventory_reference,
+            inventory,
         )
         .await?;
 
@@ -501,7 +498,7 @@ async fn recover_adoption_checkpoints_in_tx(
     candidates: Vec<journal::Model>,
     bindings: &[super::checkout_inventory_order_adoption::OrderLineBinding],
     started: Instant,
-    inventory_reference: &InventoryProductAvailabilityRuntime,
+    inventory: &dyn InventoryCheckoutCancellationTransactionPort<Transaction = DatabaseTransaction>,
 ) -> Result<(CancellationBatch, BTreeSet<Uuid>), PortError> {
     let mut expected = bindings
         .iter()
@@ -545,13 +542,15 @@ async fn recover_adoption_checkpoints_in_tx(
         items,
     };
     let pairs = request.items.clone();
-    let verified = verify_checkout_adoptions_in_tx(
-        txn,
-        &context.clone().with_deadline(budget),
-        request,
-        inventory_reference,
-    )
-    .await?;
+    let verified = inventory
+        .verify_checkout_adoptions_in_tx(txn, &context.clone().with_deadline(budget), request)
+        .await?;
+    if !verified
+        .iter()
+        .all(|id| pairs.iter().any(|part| part.reservation_id == *id))
+    {
+        return Err(unverified());
+    }
 
     let mut cart_bound = BTreeSet::new();
     for (row, item) in rows.iter_mut().zip(&pairs) {
@@ -660,11 +659,10 @@ fn compensation_lease_changed() -> PortError {
 /// A completed cancellation replay is admitted by Order, not inferred from released journal rows.
 async fn release_completed_checkout_inventory_in_tx(
     txn: &DatabaseTransaction,
-    events: &TransactionalEventBus,
     context: &PortContext,
     order: &OrderCancellationScope,
     operation_id: Uuid,
-    inventory_reference: &InventoryProductAvailabilityRuntime,
+    inventory: &dyn InventoryCheckoutCancellationTransactionPort<Transaction = DatabaseTransaction>,
 ) -> Result<(), PortError> {
     let started = Instant::now();
     context.require_policy(PortCallPolicy::write())?;
@@ -694,14 +692,13 @@ async fn release_completed_checkout_inventory_in_tx(
     let (rows, items) = read_release_batch(txn, tenant_id, operation_id, &bindings).await?;
     release_and_checkpoint_in_tx(
         txn,
-        events,
         context,
         order,
         &operation,
         CancellationBatch { rows, items },
         None,
         started,
-        inventory_reference,
+        inventory,
     )
     .await
 }
@@ -713,14 +710,13 @@ struct CancellationBatch {
 
 async fn release_and_checkpoint_in_tx(
     txn: &DatabaseTransaction,
-    events: &TransactionalEventBus,
     context: &PortContext,
     order: &OrderCancellationScope,
     operation: &checkout_operation::Model,
     CancellationBatch { rows, items }: CancellationBatch,
     cart_bound: Option<&BTreeSet<Uuid>>,
     started: Instant,
-    inventory_reference: &InventoryProductAvailabilityRuntime,
+    inventory: &dyn InventoryCheckoutCancellationTransactionPort<Transaction = DatabaseTransaction>,
 ) -> Result<(), PortError> {
     context.require_policy(PortCallPolicy::write())?;
     let remaining = || remaining_release_budget(context, started);
@@ -736,22 +732,19 @@ async fn release_and_checkpoint_in_tx(
         };
         let context = context.clone().with_deadline(budget);
         if let Some(cart_bound) = cart_bound {
-            release_compensating_checkout_in_tx(
-                txn,
-                events,
-                &context,
-                request,
-                cart_bound,
-                inventory_reference,
-            )
-            .await?;
+            inventory
+                .release_compensating_checkout_in_tx(txn, &context, request, cart_bound)
+                .await?;
         } else {
-            release_adopted_checkout_in_tx(txn, events, &context, request, inventory_reference)
+            inventory
+                .release_adopted_checkout_in_tx(txn, &context, request)
                 .await?;
         }
     }
     let all_line_ids = order.lines.iter().map(|line| line.id).collect::<Vec<_>>();
-    require_no_active_order_line_reservations(txn, context, &all_line_ids).await?;
+    inventory
+        .require_no_active_order_line_reservations(txn, context, &all_line_ids)
+        .await?;
 
     let now = Utc::now();
     for row in rows {

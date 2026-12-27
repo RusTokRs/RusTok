@@ -3,8 +3,7 @@ use rustok_api::{
     AuthContext, Permission, PortActor, PortContext, PortError, PortErrorKind, RequestContext,
     TenantContext, graphql::require_module_enabled,
 };
-use rustok_fulfillment::error::FulfillmentError;
-use rustok_fulfillment::{
+use rustok_fulfillment_ports::{
     CancelAdminFulfillmentRequest, DeliverAdminFulfillmentRequest, ReopenAdminFulfillmentRequest,
     ReshipAdminFulfillmentRequest, ShipAdminFulfillmentRequest,
 };
@@ -15,10 +14,9 @@ use rustok_payment::{
 };
 use uuid::Uuid;
 
-use crate::FulfillmentOrchestrationError;
 use crate::graphql_runtime::{
-    fulfillment_command_runtime_from_context, fulfillment_orchestration_from_context,
-    manual_fulfillment_owner_orchestration_from_context, payment_command_runtime_from_context,
+    fulfillment_command_runtime_from_context, manual_fulfillment_owner_orchestration_from_context,
+    payment_command_runtime_from_context,
 };
 
 use super::super::{MODULE_SLUG, require_commerce_permission, types::*};
@@ -105,72 +103,6 @@ fn payment_command_error_envelope(
                 "forbidden",
             ),
         },
-    }
-}
-
-fn fulfillment_error_envelope(error: &FulfillmentError) -> (&'static str, &'static str, bool) {
-    match error {
-        FulfillmentError::Validation(_) => (
-            "Fulfillment request is invalid",
-            "FULFILLMENT_REQUEST_INVALID",
-            false,
-        ),
-        FulfillmentError::ShippingOptionNotFound(_) | FulfillmentError::FulfillmentNotFound(_) => (
-            "Fulfillment resource was not found",
-            "FULFILLMENT_RESOURCE_NOT_FOUND",
-            false,
-        ),
-        FulfillmentError::InvalidTransition { .. }
-        | FulfillmentError::ShippingOptionTranslationRevisionConflict(_)
-        | FulfillmentError::ProviderResultInvalid(_) => (
-            "Fulfillment operation conflicts with the current state",
-            "FULFILLMENT_STATE_CONFLICT",
-            false,
-        ),
-        FulfillmentError::OwnerPort(stock) => {
-            let (message, code, retryable, _) = fulfillment_command_error_envelope(
-                &rustok_fulfillment::error::owner_port_error(stock),
-            );
-            (message, code, retryable)
-        }
-        FulfillmentError::Database(_) => (
-            "Fulfillment service is temporarily unavailable",
-            "FULFILLMENT_TEMPORARILY_UNAVAILABLE",
-            true,
-        ),
-    }
-}
-
-fn fulfillment_orchestration_error_envelope(
-    error: &FulfillmentOrchestrationError,
-) -> (&'static str, &'static str, bool) {
-    match error {
-        FulfillmentOrchestrationError::Owner(cause) => {
-            let (message, code, retryable, _) = fulfillment_command_error_envelope(cause);
-            (message, code, retryable)
-        }
-        FulfillmentOrchestrationError::OrderNotFound(_) => (
-            "Order resource was not found",
-            "ORDER_RESOURCE_NOT_FOUND",
-            false,
-        ),
-        FulfillmentOrchestrationError::Database(_) => (
-            "Fulfillment service is temporarily unavailable",
-            "FULFILLMENT_TEMPORARILY_UNAVAILABLE",
-            true,
-        ),
-        FulfillmentOrchestrationError::Fulfillment(source) => fulfillment_error_envelope(source),
-        FulfillmentOrchestrationError::Validation(_) => (
-            "Fulfillment request is invalid",
-            "FULFILLMENT_REQUEST_INVALID",
-            false,
-        ),
-        FulfillmentOrchestrationError::ProviderAfterPersistence { .. }
-        | FulfillmentOrchestrationError::PersistenceAfterProvider { .. } => (
-            "Fulfillment operation requires reconciliation",
-            "FULFILLMENT_RECONCILIATION_REQUIRED",
-            false,
-        ),
     }
 }
 
@@ -289,26 +221,6 @@ fn fulfillment_owner_graphql_error(
         retryable,
         boundary = "commerce_graphql_fulfillment_command",
         "commerce GraphQL fulfillment owner command failed"
-    );
-    public_provider_graphql_error(message, code, retryable)
-}
-
-fn legacy_fulfillment_provider_graphql_error(
-    tenant_id: Uuid,
-    resource_id: Uuid,
-    operation: &'static str,
-    error: FulfillmentOrchestrationError,
-) -> async_graphql::Error {
-    let (message, code, retryable) = fulfillment_orchestration_error_envelope(&error);
-    tracing::error!(
-        owner = "rustok_commerce.fulfillment_orchestration_compat",
-        tenant_id_non_nil = !tenant_id.is_nil(),
-        resource_id_non_nil = !resource_id.is_nil(),
-        operation,
-        public_code = code,
-        retryable,
-        boundary = "commerce_graphql_fulfillment_compat",
-        "commerce GraphQL embedded compatibility fulfillment operation failed"
     );
     public_provider_graphql_error(message, code, retryable)
 }
@@ -857,7 +769,6 @@ impl CommerceProviderMutation {
             &[Permission::FULFILLMENTS_CREATE],
             "Permission denied: fulfillments:create required",
         )?;
-        let db = ctx.data::<sea_orm::DatabaseConnection>()?;
         let order_id = input.order_id;
         let create_input = crate::dto::CreateFulfillmentInput {
             order_id,
@@ -881,36 +792,33 @@ impl CommerceProviderMutation {
             metadata: parse_optional_metadata(input.metadata.as_deref())?,
         };
 
-        let fulfillment = if let Some(service) =
-            manual_fulfillment_owner_orchestration_from_context(ctx)
-        {
-            let read_context = fulfillment_create_read_context(ctx, tenant_id, order_id)?;
-            let write_context = fulfillment_create_command_context(ctx, tenant_id, &create_input)?;
-            service
-                .create_manual_fulfillment(read_context, write_context.clone(), create_input)
-                .await
-                .map_err(|error| {
-                    fulfillment_owner_graphql_error(
-                        tenant_id,
-                        order_id,
-                        "create_fulfillment",
-                        &write_context,
-                        error,
-                    )
-                })?
-        } else {
-            fulfillment_orchestration_from_context(ctx, db.clone())
-                .create_manual_fulfillment(tenant_id, create_input)
-                .await
-                .map_err(|error| {
-                    legacy_fulfillment_provider_graphql_error(
-                        tenant_id,
-                        order_id,
-                        "create_fulfillment",
-                        error,
-                    )
-                })?
-        };
+        let read_context = fulfillment_create_read_context(ctx, tenant_id, order_id)?;
+        let write_context = fulfillment_create_command_context(ctx, tenant_id, &create_input)?;
+        let service =
+            manual_fulfillment_owner_orchestration_from_context(ctx).ok_or_else(|| {
+                fulfillment_owner_graphql_error(
+                    tenant_id,
+                    order_id,
+                    "create_fulfillment",
+                    &write_context,
+                    PortError::unavailable(
+                        "fulfillment.create_context_unavailable",
+                        "Selected fulfillment Order reader is unavailable",
+                    ),
+                )
+            })?;
+        let fulfillment = service
+            .create_manual_fulfillment(read_context, write_context.clone(), create_input)
+            .await
+            .map_err(|error| {
+                fulfillment_owner_graphql_error(
+                    tenant_id,
+                    order_id,
+                    "create_fulfillment",
+                    &write_context,
+                    error,
+                )
+            })?;
         Ok(fulfillment.into())
     }
 

@@ -109,6 +109,7 @@ impl CheckoutStagePipeline {
         event_bus: TransactionalEventBus,
         inventory_port: Arc<dyn InventoryReservationIdentityPort>,
         cart_checkout_port: Arc<dyn CartCheckoutPort>,
+        fulfillment_port: Arc<dyn rustok_fulfillment_ports::CheckoutFulfillmentExecutionPort>,
     ) -> Self {
         Self {
             #[cfg(feature = "marketplace-financial")]
@@ -129,7 +130,11 @@ impl CheckoutStagePipeline {
             #[cfg(feature = "marketplace-financial")]
             marketplace_financial_stage: None,
             payment_stage: CheckoutPaymentStageExecutor::new(db.clone(), event_bus.clone()),
-            fulfillment_stage: CheckoutFulfillmentStageExecutor::new(db.clone(), event_bus.clone()),
+            fulfillment_stage: CheckoutFulfillmentStageExecutor::new(
+                db.clone(),
+                event_bus.clone(),
+                fulfillment_port,
+            ),
             finalization: CheckoutFinalizationExecutor::new(db, event_bus, cart_checkout_port),
         }
     }

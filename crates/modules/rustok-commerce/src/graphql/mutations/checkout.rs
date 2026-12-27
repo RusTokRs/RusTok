@@ -290,9 +290,10 @@ impl CommerceCheckoutMutation {
         let runtime = crate::storefront_checkout_runtime::StorefrontCheckoutRuntime::with_cart_runtime(
             db.clone(),
             event_bus.clone(),
-            crate::graphql_runtime::cart_shipping_runtime_from_graphql_context(ctx, db.clone()),
+            crate::graphql_runtime::cart_shipping_runtime_from_graphql_context(ctx),
         )
         .with_order_native_runtime(crate::graphql_runtime::selected_order_native_runtime_from_context(ctx))
+        .with_fulfillment_execution_port(crate::graphql_runtime::selected_checkout_fulfillment_from_context(ctx))
         .with_customer_read_port(crate::graphql_runtime::selected_customer_read_port(ctx))
         .with_product_catalog_read_port(
             crate::graphql_runtime::selected_product_catalog_read_port(ctx),
@@ -379,20 +380,18 @@ impl CommerceCheckoutMutation {
         };
         let command_context =
             shipping_option_command_context(ctx, tenant_id, None, "create_shipping_option")?;
-        let option = crate::graphql_runtime::shipping_option_admin_command_runtime_from_context(
-            ctx,
-            db.clone(),
-        )
-        .command_port()
-        .create_shipping_option(command_context.clone(), request)
-        .await
-        .map_err(|error| {
-            checkout_boundary::shipping_option_port_error(
-                &command_context,
-                "create_admin_shipping_option",
-                error,
-            )
-        })?;
+        let option =
+            crate::graphql_runtime::shipping_option_admin_command_runtime_from_context(ctx)
+                .command_port()
+                .create_shipping_option(command_context.clone(), request)
+                .await
+                .map_err(|error| {
+                    checkout_boundary::shipping_option_port_error(
+                        &command_context,
+                        "create_admin_shipping_option",
+                        error,
+                    )
+                })?;
 
         Ok(option.into())
     }
@@ -448,20 +447,18 @@ impl CommerceCheckoutMutation {
         };
         let command_context =
             shipping_option_command_context(ctx, tenant_id, Some(id), "update_shipping_option")?;
-        let option = crate::graphql_runtime::shipping_option_admin_command_runtime_from_context(
-            ctx,
-            db.clone(),
-        )
-        .command_port()
-        .update_shipping_option(command_context.clone(), request)
-        .await
-        .map_err(|error| {
-            checkout_boundary::shipping_option_port_error(
-                &command_context,
-                "update_admin_shipping_option",
-                error,
-            )
-        })?;
+        let option =
+            crate::graphql_runtime::shipping_option_admin_command_runtime_from_context(ctx)
+                .command_port()
+                .update_shipping_option(command_context.clone(), request)
+                .await
+                .map_err(|error| {
+                    checkout_boundary::shipping_option_port_error(
+                        &command_context,
+                        "update_admin_shipping_option",
+                        error,
+                    )
+                })?;
 
         Ok(option.into())
     }
@@ -607,7 +604,6 @@ impl CommerceCheckoutMutation {
         )?;
         let tenant_id = current_tenant_scope(ctx, Some(tenant_id), "Shipping option deactivation")?;
 
-        let db = ctx.data::<sea_orm::DatabaseConnection>()?;
         let request = DeactivateAdminShippingOptionRequest {
             shipping_option_id: id,
         };
@@ -617,20 +613,18 @@ impl CommerceCheckoutMutation {
             Some(id),
             "deactivate_shipping_option",
         )?;
-        let option = crate::graphql_runtime::shipping_option_admin_command_runtime_from_context(
-            ctx,
-            db.clone(),
-        )
-        .command_port()
-        .deactivate_shipping_option(command_context.clone(), request)
-        .await
-        .map_err(|error| {
-            checkout_boundary::shipping_option_port_error(
-                &command_context,
-                "deactivate_admin_shipping_option",
-                error,
-            )
-        })?;
+        let option =
+            crate::graphql_runtime::shipping_option_admin_command_runtime_from_context(ctx)
+                .command_port()
+                .deactivate_shipping_option(command_context.clone(), request)
+                .await
+                .map_err(|error| {
+                    checkout_boundary::shipping_option_port_error(
+                        &command_context,
+                        "deactivate_admin_shipping_option",
+                        error,
+                    )
+                })?;
 
         Ok(option.into())
     }
@@ -649,7 +643,6 @@ impl CommerceCheckoutMutation {
         )?;
         let tenant_id = current_tenant_scope(ctx, Some(tenant_id), "Shipping option reactivation")?;
 
-        let db = ctx.data::<sea_orm::DatabaseConnection>()?;
         let request = ReactivateAdminShippingOptionRequest {
             shipping_option_id: id,
         };
@@ -659,20 +652,18 @@ impl CommerceCheckoutMutation {
             Some(id),
             "reactivate_shipping_option",
         )?;
-        let option = crate::graphql_runtime::shipping_option_admin_command_runtime_from_context(
-            ctx,
-            db.clone(),
-        )
-        .command_port()
-        .reactivate_shipping_option(command_context.clone(), request)
-        .await
-        .map_err(|error| {
-            checkout_boundary::shipping_option_port_error(
-                &command_context,
-                "reactivate_admin_shipping_option",
-                error,
-            )
-        })?;
+        let option =
+            crate::graphql_runtime::shipping_option_admin_command_runtime_from_context(ctx)
+                .command_port()
+                .reactivate_shipping_option(command_context.clone(), request)
+                .await
+                .map_err(|error| {
+                    checkout_boundary::shipping_option_port_error(
+                        &command_context,
+                        "reactivate_admin_shipping_option",
+                        error,
+                    )
+                })?;
 
         Ok(option.into())
     }

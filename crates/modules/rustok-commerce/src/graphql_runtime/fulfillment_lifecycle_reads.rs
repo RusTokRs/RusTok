@@ -9,6 +9,51 @@ use rustok_fulfillment_ports::{
 };
 use uuid::Uuid;
 
+/// Explicitly withdrawn/unconfigured reader, not a second stock or shipment owner.
+pub(super) struct WithheldFulfillmentReader;
+
+fn withheld() -> PortError {
+    PortError::unavailable(
+        "fulfillment.lifecycle_read_unavailable",
+        "Fulfillment lifecycle reader is unavailable",
+    )
+}
+
+#[async_trait]
+impl FulfillmentReadPort for WithheldFulfillmentReader {
+    async fn read_fulfillment_projection(
+        &self,
+        _: PortContext,
+        _: ReadFulfillmentProjectionRequest,
+    ) -> Result<FulfillmentResponse, PortError> {
+        Err(withheld())
+    }
+
+    async fn list_fulfillment_projections(
+        &self,
+        _: PortContext,
+        _: ListFulfillmentProjectionsRequest,
+    ) -> Result<FulfillmentProjectionPage, PortError> {
+        Err(withheld())
+    }
+
+    async fn find_latest_fulfillment_by_order_projection(
+        &self,
+        _: PortContext,
+        _: FindLatestFulfillmentByOrderProjectionRequest,
+    ) -> Result<Option<FulfillmentResponse>, PortError> {
+        Err(withheld())
+    }
+
+    async fn list_reconciliation_operations(
+        &self,
+        _: PortContext,
+        _: ListFulfillmentReconciliationRequest,
+    ) -> Result<Vec<FulfillmentReconciliationOperation>, PortError> {
+        Err(withheld())
+    }
+}
+
 /// Validate scope at the Commerce boundary before using module-supplied projections.
 pub(super) struct ScopedFulfillmentReader(pub(super) Arc<dyn FulfillmentReadPort>);
 

@@ -1,9 +1,10 @@
 mod fulfillment;
 
-pub use fulfillment::{
+pub use fulfillment::ListFulfillmentsInput;
+pub use rustok_fulfillment_ports::{
     CancelFulfillmentInput, CreateFulfillmentInput, CreateFulfillmentItemInput,
-    DeliverFulfillmentInput, FulfillmentItemQuantityInput, ListFulfillmentsInput,
-    ReopenFulfillmentInput, ReshipFulfillmentInput, ShipFulfillmentInput,
+    DeliverFulfillmentInput, FulfillmentItemQuantityInput, ReopenFulfillmentInput,
+    ReshipFulfillmentInput, ShipFulfillmentInput,
 };
 
 pub use rustok_fulfillment_ports::{

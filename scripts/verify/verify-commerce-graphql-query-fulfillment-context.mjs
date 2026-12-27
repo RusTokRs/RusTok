@@ -44,7 +44,7 @@ const between = (source, start, end, label) => {
 
 const constructor = between(
   shim,
-  'pub fn new(db: DatabaseConnection) -> Self {',
+  "pub fn new(ctx: &Context<'_>) -> Self {",
   'pub async fn get_fulfillment(',
   'facade constructor',
 );
@@ -69,15 +69,10 @@ const fulfillmentLatest = between(
 const fulfillmentContext = between(
   shim,
   'pub(super) fn fulfillment_query_context(',
-  'fn with_current_graphql_public_channel(',
+  'pub(super) fn map_fulfillment_port_error(',
   'fulfillment lifecycle context',
 );
-const channelContextHelper = between(
-  shim,
-  'fn with_current_graphql_public_channel(',
-  'pub(super) fn map_fulfillment_port_error(',
-  'fulfillment channel context helper',
-);
+const channelContextHelper = fulfillmentContext;
 const fulfillmentCallContext = between(
   graphqlRuntime,
   'pub(crate) struct CommerceFulfillmentReadCallContext {',
@@ -115,7 +110,7 @@ for (const [source, value, label] of [
 ]) requireText(source, value, label);
 
 for (const [value, label] of [
-  ['fulfillment_lifecycle_read_runtime_for_current_graphql_scope', 'lifecycle scoped runtime'],
+  ['fulfillment_lifecycle_read_runtime_from_context', 'lifecycle scoped runtime'],
   ['fulfillment_lifecycle_runtime.fulfillment_read_port()', 'lifecycle port injection'],
 ]) requireText(constructor, value, label);
 for (const value of [
@@ -127,7 +122,7 @@ for (const [source, value, label] of [
   [fulfillmentLookup, 'FulfillmentResult<FulfillmentResponse>', 'fulfillment result'],
   [fulfillmentLookup, '.read_fulfillment_projection(', 'owner fulfillment lookup'],
   [fulfillmentLookup, 'ReadFulfillmentProjectionRequest { fulfillment_id: id }', 'typed fulfillment request'],
-  [fulfillmentList, 'ListFulfillmentsInput {', 'list compatibility input'],
+  [fulfillmentList, 'ListFulfillmentProjectionsRequest {', 'public list input'],
   [fulfillmentList, '.list_fulfillment_projections(', 'owner fulfillment list'],
   [fulfillmentList, 'ListFulfillmentProjectionsRequest {', 'typed list request'],
   [fulfillmentList, 'Ok((page_result.items, page_result.total))', 'list compatibility result'],
@@ -140,9 +135,9 @@ for (const [source, value, label] of [
   [fulfillmentContext, 'pub(super) fn fulfillment_query_context(', 'lifecycle context builder'],
   [fulfillmentContext, 'graphql-fulfillment-lifecycle:{query_field}:{operation}:{resource}', 'lifecycle correlation'],
   [fulfillmentContext, 'with_deadline(std::time::Duration::from_secs(2))', 'read deadline'],
-  [fulfillmentContext, 'with_current_graphql_public_channel(', 'fulfillment channel attachment'],
+  [fulfillmentContext, 'match call_context.channel()', 'fulfillment channel attachment'],
   [fulfillmentContext, 'PortActor::service("rustok-commerce.graphql-query-fulfillments")', 'lifecycle actor'],
-  [channelContextHelper, 'fulfillment_read_call_context_for_current_graphql_scope()', 'scoped channel read'],
+  [channelContextHelper, 'call_context: &crate::graphql_runtime::CommerceFulfillmentReadCallContext', 'explicit request channel read'],
   [channelContextHelper, 'Some(channel) => context.with_channel(channel)', 'port channel propagation'],
   [channelContextHelper, 'None => context', 'standalone no-channel fallback'],
 ]) requireText(source, value, label);
@@ -151,13 +146,7 @@ for (const value of [
   'channel_slug',
   'public_channel_slug_from_request',
 ]) forbidText(channelContextHelper, value, 'private facade request-context ownership');
-const channelHelperReferences = shim.match(/with_current_graphql_public_channel\(/g) ?? [];
-if (channelHelperReferences.length !== 2) {
-  failures.push(
-    `expected one helper plus one fulfillment context application, found ${channelHelperReferences.length}`,
-  );
-}
-
+forbidText(shim, 'with_current_graphql_public_channel(', 'removed ambient fulfillment channel scope');
 for (const [value, label] of [
   ['fn map_fulfillment_port_error(', 'lifecycle mapper'],
   ['if matches!(&error.kind, PortErrorKind::NotFound)', 'optional not-found'],
@@ -207,17 +196,13 @@ for (const [source, value, label] of [
   [fulfillmentCallContext, '.data_opt::<RequestContext>()', 'trusted request context'],
   [fulfillmentCallContext, '.and_then(crate::storefront_channel::public_channel_slug_from_request)', 'normalized public channel'],
   [fulfillmentCallContext, 'pub(crate) fn channel(&self) -> Option<&str>', 'channel accessor'],
-  [graphqlRuntime, 'tokio::task_local! {', 'task-local scope'],
-  [graphqlRuntime, 'CURRENT_COMMERCE_FULFILLMENT_LIFECYCLE_READ_RUNTIME', 'lifecycle scope identity'],
-  [graphqlRuntime, 'CURRENT_COMMERCE_FULFILLMENT_READ_CALL_CONTEXT', 'fulfillment call scope identity'],
-  [graphqlRuntime, 'CommerceFulfillmentReadCallContext::from_extension_context(ctx)', 'request channel derivation'],
-  [graphqlRuntime, 'CURRENT_COMMERCE_FULFILLMENT_READ_CALL_CONTEXT.scope(', 'request channel scoping'],
-  [graphqlRuntime, 'fulfillment_read_call_context_for_current_graphql_scope', 'scoped channel accessor'],
-  [graphqlRuntime, 'runtime_data.fulfillment_lifecycle_read_runtime()', 'lifecycle scope value'],
-  [graphqlRuntime, 'CommerceFulfillmentLifecycleReadRuntime::in_process(db)', 'standalone fallback'],
-  [graphqlRuntime, '.shared_get::<CommerceFulfillmentLifecycleReadRuntime>()', 'manifest host selection'],
-  [serverComposition, 'shared_get::<CommerceFulfillmentLifecycleReadRuntime>()', 'server runtime reuse'],
-  [serverComposition, 'host.with_shared_value(runtime)', 'host attachment'],
+  [constructor, 'CommerceFulfillmentReadCallContext::from_graphql_context(', 'explicit request channel derivation'],
+  [graphqlRuntime, 'return data.fulfillment_lifecycle_read_runtime()', 'mounted owner selection'],
+  [graphqlRuntime, 'return selected_fulfillment_lifecycle_read_from_host(inputs.host())', 'detached host selection'],
+  [graphqlRuntime, 'host.shared_get::<Option<Read>>()', 'explicit public withdrawal'],
+  [graphqlRuntime, 'CommerceFulfillmentLifecycleReadRuntime::unavailable', 'typed absence'],
+  [serverComposition, 'rustok_fulfillment::in_process_fulfillment_read_port(', 'host owner construction'],
+  [serverComposition, 'host.with_shared_value(selected).with_shared_value(runtime)', 'host attachment'],
   [commerceCargo, 'tokio.workspace = true', 'task-local dependency'],
 ]) requireText(source, value, label);
 forbidText(
@@ -250,9 +235,9 @@ forbidText(query, '::rustok_fulfillment::FulfillmentService', 'query concrete se
 if ((facade.match(/::rustok_fulfillment::FulfillmentService::new\(db\)/g) ?? []).length !== 0) {
   failures.push('facade must not construct concrete fulfillment service');
 }
-if ((graphqlRuntime.match(/in_process_fulfillment_read_port\(db\)/g) ?? []).length !== 1) {
-  failures.push('expected one standalone lifecycle factory');
-}
+forbidText(graphqlRuntime, 'in_process_fulfillment_read_port(', 'no Commerce lifecycle owner construction');
+forbidText(graphqlRuntime, 'CURRENT_COMMERCE_FULFILLMENT_LIFECYCLE_READ_RUNTIME', 'no ambient lifecycle owner');
+forbidText(graphqlRuntime, 'CURRENT_COMMERCE_FULFILLMENT_READ_CALL_CONTEXT', 'no ambient lifecycle context');
 
 for (const [source, value, label] of [
   [lifecycleContract, 'pub trait FulfillmentReadPort: Send + Sync {', 'owner lifecycle port'],

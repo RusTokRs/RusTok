@@ -1,5 +1,7 @@
+use std::{sync::Arc, time::Duration};
+
 use rust_decimal::Decimal;
-use rustok_api::PortError;
+use rustok_api::{PortActor, PortContext, PortError};
 use rustok_core::events::TransactionalEventBus;
 use rustok_order::dto::{
     ApplyOrderChangeInput, CompleteOrderReturnInput, CreateOrderChangeInput,
@@ -20,11 +22,12 @@ use validator::Validate;
 use rustok_order::OrderService;
 use rustok_payment::PaymentService;
 
-use rustok_fulfillment::FulfillmentService;
+use rustok_fulfillment_ports::FulfillmentReadPort;
 
 use super::payment_orchestration::{PaymentOrchestrationError, PaymentOrchestrationService};
 use super::return_refund_value::{
-    resolve_return_refund_amount, return_refundable_value, validate_return_quantities_were_shipped,
+    read_return_shipment_history, resolve_return_refund_amount, return_refundable_value,
+    validate_return_quantities_were_shipped,
 };
 
 #[derive(Debug, Error)]
@@ -100,6 +103,7 @@ pub struct PostOrderOrchestrationService {
     db: DatabaseConnection,
     event_bus: TransactionalEventBus,
     payment_provider_registry: PaymentProviderRegistry,
+    fulfillment_reads: Option<Arc<dyn FulfillmentReadPort>>,
 }
 
 impl PostOrderOrchestrationService {
@@ -108,6 +112,7 @@ impl PostOrderOrchestrationService {
             db,
             event_bus,
             payment_provider_registry: PaymentProviderRegistry::with_manual_provider(),
+            fulfillment_reads: None,
         }
     }
 
@@ -116,6 +121,13 @@ impl PostOrderOrchestrationService {
         payment_provider_registry: PaymentProviderRegistry,
     ) -> Self {
         self.payment_provider_registry = payment_provider_registry;
+        self
+    }
+
+    /// Embedded return-refund callers must explicitly supply the selected shipment reader.
+    /// Exchange/claim-only callers need no Fulfillment authority.
+    pub fn with_fulfillment_read_port(mut self, reader: Arc<dyn FulfillmentReadPort>) -> Self {
+        self.fulfillment_reads = Some(reader);
         self
     }
 
@@ -135,6 +147,9 @@ impl PostOrderOrchestrationService {
         let idempotency_key = normalize_command_idempotency_key(idempotency_key)?;
         let action = normalize_decision_action(&input.decision.action)?;
         validate_decision_shape(&action, &input.decision)?;
+        if action == "refund" && self.fulfillment_reads.is_none() {
+            return Err(fulfillment_reader_unavailable());
+        }
 
         let decision_metadata = input.decision.metadata.clone();
         let order_service = OrderService::new(self.db.clone(), self.event_bus.clone());
@@ -171,7 +186,13 @@ impl PostOrderOrchestrationService {
                     )
                 })?;
                 let refund = self
-                    .create_refund_for_return(tenant_id, order_id, &order_return, refund_input)
+                    .create_refund_for_return(
+                        tenant_id,
+                        actor_id,
+                        order_id,
+                        &order_return,
+                        refund_input,
+                    )
                     .await?;
                 let order_return = complete_return_decision(
                     &order_service,
@@ -284,6 +305,7 @@ impl PostOrderOrchestrationService {
     async fn create_refund_for_return(
         &self,
         tenant_id: Uuid,
+        actor_id: Uuid,
         order_id: Uuid,
         order_return: &OrderReturnResponse,
         input: &ReturnRefundDecisionInput,
@@ -323,16 +345,19 @@ impl PostOrderOrchestrationService {
         let order = OrderService::new(self.db.clone(), self.event_bus.clone())
             .get_order(tenant_id, order_id)
             .await?;
-        let fulfillments = FulfillmentService::new(self.db.clone())
-            .list_by_order(tenant_id, order_id)
-            .await
-            .map_err(|error| PostOrderOrchestrationError::OwnerPort {
-                owner: "fulfillment",
-                error: PortError::unavailable(
-                    "post_order.fulfillment_read_failed",
-                    error.to_string(),
-                ),
-            })?;
+        let reader = self
+            .fulfillment_reads
+            .as_ref()
+            .ok_or_else(fulfillment_reader_unavailable)?;
+        let context = PortContext::new(
+            tenant_id.to_string(),
+            PortActor::user(actor_id.to_string()),
+            "und",
+            format!("commerce-return-refund:{order_id}:list_return_shipments:{order_id}"),
+        )
+        .with_deadline(Duration::from_secs(2));
+        let fulfillments =
+            read_return_shipment_history(reader.as_ref(), &context, tenant_id, order_id).await?;
         let (other_returns, _) = OrderService::new(self.db.clone(), self.event_bus.clone())
             .list_returns(
                 tenant_id,
@@ -493,6 +518,16 @@ impl PostOrderOrchestrationService {
             order_change,
             refund: None,
         })
+    }
+}
+
+fn fulfillment_reader_unavailable() -> PostOrderOrchestrationError {
+    PostOrderOrchestrationError::OwnerPort {
+        owner: "fulfillment",
+        error: PortError::unavailable(
+            "post_order.fulfillment_read_unavailable",
+            "return refund requires a selected Fulfillment shipment reader",
+        ),
     }
 }
 

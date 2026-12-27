@@ -97,8 +97,8 @@ for (const marker of [
 ]) requireText(createMethod, marker, `${paths.providerOperations}: mounted create owner-port composition`);
 requireText(
   createMethod,
-  'fulfillment_orchestration_from_context(ctx, db.clone())',
-  `${paths.providerOperations}: embedded compatibility fallback remains explicit`,
+  'manual_fulfillment_owner_orchestration_from_context(ctx)',
+  `${paths.providerOperations}: detached schema uses selected owner`,
 );
 
 for (const marker of [
@@ -120,7 +120,7 @@ for (const marker of [
 const ownerErrorMapper = sliceBetween(
   providerOperations,
   'fn fulfillment_owner_graphql_error(',
-  'fn legacy_fulfillment_provider_graphql_error(',
+  'fn payment_collection_command_context(',
 );
 for (const forbidden of [
   'error = ?error',
@@ -134,8 +134,8 @@ for (const marker of [
   'pub use fulfillment_commands::CommerceFulfillmentCommandRuntime;',
   'fulfillment_command_runtime: CommerceFulfillmentCommandRuntime',
   'pub fn fulfillment_command_runtime(&self) -> CommerceFulfillmentCommandRuntime',
-  '.shared_get::<CommerceFulfillmentCommandRuntime>()',
-  'CommerceFulfillmentCommandRuntime::from_graphql_inputs( inputs, order_read_runtime.order_read_port(), )',
+  'CommerceFulfillmentCommandRuntime::from_graphql_inputs(inputs)',
+  'CommerceFulfillmentCommandRuntime::from_detached_context(ctx)',
   'pub(crate) fn fulfillment_command_runtime_from_context(',
   '.map(CommerceGraphqlRuntimeData::fulfillment_command_runtime)',
   'pub(crate) fn manual_fulfillment_owner_orchestration_from_context(',
@@ -152,11 +152,12 @@ for (const marker of [
   'pub(crate) fn from_graphql_inputs(',
   '.shared_get::<FulfillmentAdminCommandRuntime>()',
   '.shared_get::<FulfillmentAdminCreateCommandRuntime>()',
-  'FulfillmentAdminCommandRuntime::in_process_with_shipment_stock(',
-  'FulfillmentAdminCreateCommandRuntime::in_process(',
-  '.shared_get::<FulfillmentProviderRegistry>()',
-  'crate::fulfillment_admin_command_runtime(',
-  'order_reads: Arc<dyn rustok_order::OrderReadPort>',
+  'host.shared_get::<Option<Lifecycle>>()',
+  'host.shared_get::<Option<Create>>()',
+  'FulfillmentAdminCommandRuntime::unavailable',
+  'FulfillmentAdminCreateCommandRuntime::unavailable',
+  'selected_fulfillment_admin_command_from_host(host)',
+  'selected_fulfillment_admin_create_command_from_host(host)',
   'pub fn lifecycle_command_port(&self) -> Arc<dyn FulfillmentAdminCommandPort>',
   'pub fn create_command_port(&self) -> Arc<dyn FulfillmentAdminCreateCommandPort>',
 ]) requireText(fulfillmentCommands, marker, `${paths.fulfillmentCommands}: host-selected Fulfillment owner commands`);

@@ -80,7 +80,7 @@ for (const [source, value, label] of [
   [safeSource, 'pub(crate) async fn validate_selected_shipping_option(', 'compatibility facade'],
   [
     safeSource,
-    'super::legacy_helpers::validate_selected_shipping_option(',
+    'super::typed_shipping_option_helper::validate_selected_shipping_option(',
     'compatibility delegation',
   ],
   [legacySource, 'pub(crate) async fn validate_selected_shipping_option(', 'legacy source'],
@@ -100,7 +100,7 @@ for (const [value, label] of [
   ['.with_deadline(std::time::Duration::from_secs(2))', 'read deadline'],
   ['context.clone().with_channel(channel)', 'channel propagation'],
   [
-    'crate::graphql_runtime::shipping_option_read_runtime_for_current_graphql_scope(db)',
+    'crate::graphql_runtime::shipping_option_read_runtime_from_context(ctx)',
     'resolver-scoped owner runtime delegation',
   ],
 ]) {
@@ -182,7 +182,7 @@ for (const [value, label] of [
     'owner context construction',
   ],
   [
-    'storefront_shipping_option_read_port(db.clone())',
+    'storefront_shipping_option_read_port(ctx)',
     'owner read port construction',
   ],
   ['validate_storefront_shipping_option_selection(', 'shared selection policy'],

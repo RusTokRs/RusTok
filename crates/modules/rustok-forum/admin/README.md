@@ -68,6 +68,10 @@ write through the other transport.
 
 Slug rename uses the additive FORUM-24F GraphQL mutation in all Leptos build profiles. The UI forwards only topic identity, the existing translation locale and the requested slug. `TopicService::rename_slug` remains authoritative for ownership, normalization, route locking, immutable alias creation, merge/delete lifecycle resolution and exact replay.
 
+Split and fork use GraphQL in every build profile. Both mutations take the
+source topic ID and the command input. The server admits the storage scope
+from the authenticated request.
+
 ## Interactions
 
 - Consumed by `apps/admin` through manifest-driven code generation.

@@ -18,6 +18,7 @@
 - `return_restock`: Embedded adapter, stock write and return-item receipt handling. The host selects the adapter over the Inventory ledger used for shipments; it reports fresh tracked admission from its selected Product transaction capability. The public port receives the original return-item identities on recovery and does not enable an external stock owner.
 - `services`: Domain services for stock adjustments, reservations, and public channel inventory projections.
 - `shipment_stock`: Embedded preparation adapter and transactional shipment stock movement.
+- `reservation_cancellation`: Native checkout cancellation/compensation adapter selected by the host via `in_process_checkout_cancellation_port(product, events)`. The portable native transaction trait exposes exact adopted/Cart-bound release, verification and residual-allocation proof on Order's borrowed transaction.
 
 `InventorySourceHistory::set_location_channel_visibility` is the native
 PostgreSQL write for an existing live location's channel allowlist. It requires

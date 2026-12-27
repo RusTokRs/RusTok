@@ -104,7 +104,6 @@ impl CommerceCartMutation {
     ) -> Result<GqlCart> {
         super::super::require_storefront_cart_enabled(ctx).await?;
 
-        let db = ctx.data::<sea_orm::DatabaseConnection>()?;
         let tenant = ctx.data::<TenantContext>()?;
         let request_context = ctx.data::<RequestContext>()?;
         let tenant_id = current_tenant_scope(ctx, tenant_id, "Add storefront cart line item")?;
@@ -170,7 +169,6 @@ impl CommerceCartMutation {
         let (channel, options) =
             super::typed_shipping_enrichment_helper::prepare_line_mutation_shipping_response(
                 ctx,
-                db,
                 tenant_id,
                 &cart,
                 cart.locale_code
@@ -205,7 +203,6 @@ impl CommerceCartMutation {
     ) -> Result<GqlStoreCart> {
         super::super::require_storefront_cart_enabled(ctx).await?;
 
-        let db = ctx.data::<sea_orm::DatabaseConnection>()?;
         let tenant = ctx.data::<TenantContext>()?;
         let request_context = ctx.data::<RequestContext>()?;
         let tenant_id = current_tenant_scope(ctx, tenant_id, "Update storefront cart context")?;
@@ -307,7 +304,7 @@ impl CommerceCartMutation {
         .await
         .map_err(cart_port_error)?;
         validate_selected_shipping_option(
-            db,
+            ctx,
             tenant_id,
             &target,
             context_input.selected_shipping_option_id,
@@ -332,7 +329,7 @@ impl CommerceCartMutation {
             Vec::new()
         } else {
             super::typed_shipping_enrichment_helper::load_cart_shipping_options(
-                db,
+                ctx,
                 tenant_id,
                 &target,
                 target
@@ -370,7 +367,6 @@ impl CommerceCartMutation {
     ) -> Result<GqlCart> {
         super::super::require_storefront_cart_enabled(ctx).await?;
 
-        let db = ctx.data::<sea_orm::DatabaseConnection>()?;
         let tenant = ctx.data::<TenantContext>()?;
         let request_context = ctx.data::<RequestContext>()?;
         let tenant_id = current_tenant_scope(ctx, tenant_id, "Update storefront cart line item")?;
@@ -445,7 +441,6 @@ impl CommerceCartMutation {
         let (channel, options) =
             super::typed_shipping_enrichment_helper::prepare_line_mutation_shipping_response(
                 ctx,
-                db,
                 tenant_id,
                 &cart,
                 cart.locale_code
@@ -478,7 +473,6 @@ impl CommerceCartMutation {
     ) -> Result<GqlCart> {
         super::super::require_storefront_cart_enabled(ctx).await?;
 
-        let db = ctx.data::<sea_orm::DatabaseConnection>()?;
         let tenant = ctx.data::<TenantContext>()?;
         let tenant_id = current_tenant_scope(ctx, tenant_id, "Remove storefront cart line item")?;
         let customer_id =
@@ -508,7 +502,6 @@ impl CommerceCartMutation {
         let (channel, options) =
             super::typed_shipping_enrichment_helper::prepare_line_mutation_shipping_response(
                 ctx,
-                db,
                 tenant_id,
                 &cart,
                 cart.locale_code

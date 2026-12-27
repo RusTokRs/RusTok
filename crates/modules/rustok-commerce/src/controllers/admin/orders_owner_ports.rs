@@ -7,7 +7,7 @@ use rustok_api::{
     AuthContext, Permission, PortActor, PortContext, PortError, PortErrorKind, RequestContext,
     TenantContext,
 };
-use rustok_fulfillment::FindLatestFulfillmentByOrderProjectionRequest;
+use rustok_fulfillment_ports::FindLatestFulfillmentByOrderProjectionRequest;
 use rustok_order::{
     CancelOrderRequest as OwnerCancelOrderRequest, DeliverOrderRequest as OwnerDeliverOrderRequest,
     ListOrderProjectionsRequest, MarkOrderPaidRequest as OwnerMarkOrderPaidRequest,

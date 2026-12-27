@@ -712,9 +712,7 @@ impl CommerceQuery {
             actor,
         );
         let shipping_option_read_runtime =
-            crate::graphql_runtime::shipping_option_read_runtime_for_current_graphql_scope(
-                db.clone(),
-            );
+            crate::graphql_runtime::shipping_option_read_runtime_from_context(ctx);
         let mut options = shipping_option_read_runtime
             .shipping_option_read_port()
             .list_shipping_option_projections(
@@ -1054,7 +1052,6 @@ impl CommerceQuery {
     ) -> Result<Option<GqlCart>> {
         super::require_storefront_cart_enabled(ctx).await?;
 
-        let db = ctx.data::<DatabaseConnection>()?;
         let tenant = ctx.data::<TenantContext>()?;
         let tenant_id = current_tenant_scope(ctx, tenant_id, "Storefront cart reads")?;
         let customer_id =
@@ -1094,9 +1091,7 @@ impl CommerceQuery {
             actor,
         );
         let shipping_option_read_runtime =
-            crate::graphql_runtime::shipping_option_read_runtime_for_current_graphql_scope(
-                db.clone(),
-            );
+            crate::graphql_runtime::shipping_option_read_runtime_from_context(ctx);
         let options = shipping_option_read_runtime
             .shipping_option_read_port()
             .list_shipping_option_projections(
@@ -1187,7 +1182,7 @@ impl CommerceQuery {
             .map_err(|err| async_graphql::Error::new(err.to_string()))?;
         let fulfillment_tenant_id =
             current_tenant_scope(ctx, Some(tenant_id), "Order fulfillment reads")?;
-        let fulfillment = FulfillmentService::new(db.clone())
+        let fulfillment = FulfillmentService::new(ctx)
             .find_by_order(fulfillment_tenant_id, id)
             .await
             .map_err(|err| async_graphql::Error::new(err.to_string()))?;
@@ -1565,7 +1560,6 @@ impl CommerceQuery {
             "Permission denied: fulfillments:read required",
         )?;
 
-        let db = ctx.data::<DatabaseConnection>()?;
         let tenant = ctx.data::<TenantContext>()?;
         if tenant_id != tenant.id {
             return Err(<FieldError as GraphQLError>::permission_denied(
@@ -1584,9 +1578,7 @@ impl CommerceQuery {
             rustok_api::PortActor::user(auth.user_id.to_string()),
         );
         let shipping_option_read_runtime =
-            crate::graphql_runtime::shipping_option_read_runtime_for_current_graphql_scope(
-                db.clone(),
-            );
+            crate::graphql_runtime::shipping_option_read_runtime_from_context(ctx);
         match shipping_option_read_runtime
             .shipping_option_read_port()
             .read_shipping_option_projection(
@@ -1621,7 +1613,6 @@ impl CommerceQuery {
             "Permission denied: fulfillments:read required",
         )?;
 
-        let db = ctx.data::<DatabaseConnection>()?;
         let tenant = ctx.data::<TenantContext>()?;
         if tenant_id != tenant.id {
             return Err(<FieldError as GraphQLError>::permission_denied(
@@ -1650,9 +1641,7 @@ impl CommerceQuery {
             rustok_api::PortActor::user(auth.user_id.to_string()),
         );
         let shipping_option_read_runtime =
-            crate::graphql_runtime::shipping_option_read_runtime_for_current_graphql_scope(
-                db.clone(),
-            );
+            crate::graphql_runtime::shipping_option_read_runtime_from_context(ctx);
         let mut items = shipping_option_read_runtime
             .shipping_option_admin_read_port()
             .list_all_shipping_option_projections(
@@ -1796,8 +1785,7 @@ impl CommerceQuery {
         )?;
         let tenant_id = current_tenant_scope(ctx, Some(tenant_id), "Fulfillment reads")?;
 
-        let db = ctx.data::<DatabaseConnection>()?;
-        let fulfillment = match FulfillmentService::new(db.clone())
+        let fulfillment = match FulfillmentService::new(ctx)
             .get_fulfillment(tenant_id, id)
             .await
         {
@@ -1825,7 +1813,6 @@ impl CommerceQuery {
         )?;
         let tenant_id = current_tenant_scope(ctx, Some(tenant_id), "Fulfillment reads")?;
 
-        let db = ctx.data::<DatabaseConnection>()?;
         let filter = filter.unwrap_or(FulfillmentsFilter {
             status: None,
             order_id: None,
@@ -1835,10 +1822,10 @@ impl CommerceQuery {
         });
         let page = filter.page.unwrap_or(1).max(1);
         let per_page = filter.per_page.unwrap_or(20).clamp(1, 100);
-        let (items, total) = FulfillmentService::new(db.clone())
+        let (items, total) = FulfillmentService::new(ctx)
             .list_fulfillments(
                 tenant_id,
-                crate::dto::ListFulfillmentsInput {
+                rustok_fulfillment_ports::ListFulfillmentProjectionsRequest {
                     page,
                     per_page,
                     status: filter.status,

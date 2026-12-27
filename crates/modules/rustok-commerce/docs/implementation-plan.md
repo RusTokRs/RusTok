@@ -1,6 +1,248 @@
 # RusToK ecommerce implementation plan
 
 
+## Commerce → Fulfillment selected paid-order label recovery
+
+On base `5b338eb585`, paid-order event dispatch and the bounded recovery sweep
+use one host-selected `PaidOrderLabelRecoveryPort`, not Fulfillment journal or
+provider registry construction. The portable queue projections preserve native
+identity and keyset order. The consumer validates the complete scoped queue/page
+before dispatch, verifies exact returned tenant/order/fulfillment, and does not
+publish peer-controlled provider error text. The sweep retains tenant-grouped
+Order paid admission; native owner rechecks immutable operation/parent scope,
+retained key and remaining budget before the original journal/receipt command.
+The host publishes the selected optional Arc in activated module extensions;
+withdrawal or absent owner disables both event and sweep, and an unrelated
+admin create writer cannot grant a native recovery queue. The cross-tenant scan
+is a trusted host-worker capability, not a tenant/remote API. Legacy native
+provider façade, one-shot checkout, post-order and other explicit factories
+still retain the Fulfillment root. No declaration count change. 718 distinct
+scoped Rust cases passed (397 Commerce unit, three paid-label boundary, 51
+owner failure, 91 GraphQL parity, 120 Fulfillment owner, 13 provider journal,
+six provider SPI, 22 shipment-stock and 15 portable); two ignored and the
+previously reproduced Order ship/deliver conflict. 48 source mutation cases,
+SPI/architecture/table/remediation and strict FBA checks passed. Production
+server compilation passed; host selection/worker election regression authored
+but not run in the cold server test profile. CodeGraph synced 13 changed files
+and confirmed the production coordinator as the only non-test native recovery
+factory caller, with consumer queue validation in the worker and owner adapter.
+
+## Commerce → Fulfillment selected public checkout execution
+
+On base `5b338eb585`, the durable checkout ensure/adopt and exact recovery
+trait/DTOs now have one defining portable owner package, with a one-authority
+registration binding. The host alone selects the optional execution provider;
+explicit withdrawal or excluded owner cannot revive a stale bare binding.
+Mounted/raw GraphQL, HTTP and native storefront pass that selection into the
+staged pipeline and completed-checkout recovery; the explicit JournaledCheckout
+composition must supply the public Arc. Missing execution refuses before fresh
+checkout effects, even for an empty-set plan whose recovery requires proof of
+absence. Native stored identity, operation anchor and owner transaction are
+unchanged. The consumer checks returned exact scoped parent/item data and
+lifecycle before Order settlement or checkout checkpoint. A malformed selected
+reply parks the existing operation for reconciliation rather than initiating
+compensation from an unproven result. Legacy one-shot CheckoutService and
+provider registry/journal/native facade remain foreign root residuals; no
+declaration count change. 732 distinct scoped Rust cases passed (396 Commerce
+unit, three paid-label boundary, 35 checkout, 51 owner failure, 91 GraphQL
+parity, 120 Fulfillment owner, 22 shipment-stock and 14 portable), two ignored
+and the already reproduced Order ship/deliver conflict. HTTP refuses fresh
+and completed empty-set checkout when this provider is withheld; the physical
+GraphQL checkout uses the chosen delegate, one ensure with the retained key
+and read under the same operation identity. 13 source mutation cases, selected
+owner-stage/error/lifecycle/identity and declaration/remediation/FBA gates
+passed. Older Fulfillment pre-atomic-ensure source marker guards remain stale
+(the retired markers are absent at base). Server production library check
+passed; real-host selection regression authored but not run. Its separate
+dev-profile compile check was stopped during cold dependency checking
+(to avoid a redundant long rebuild); production compilation is verified.
+CodeGraph synced 22 changed files and confirmed the host selector at schema,
+HTTP and native storefront composition, the GraphQL mutation and both
+selected execution response validation call sites.
+
+## Commerce → Fulfillment selected lifecycle/create/recovery command contracts
+
+On base `5b338eb585`, lifecycle and manual-create command ports,
+request and input DTOs, provider resolution/result, registration bindings
+and shared command runtimes now live in `rustok-fulfillment-ports`.
+Root re-exports preserve one Rust type identity and wire/validation
+shape; the native provider registry, owner SQL, state transition,
+operation receipt/journal and borrowed stock transaction remain owner
+implementation. The host selects the optional public lifecycle and
+create/recovery command ports independently. Explicit withdrawal or
+excluded owner fails closed; existing explicit registration/binding
+and legacy combined runtime are supported, but native defaults are
+constructed only at host composition from the selected Order and
+Inventory shipment participant and the selected carrier registry.
+The default is not cached across host/stock authorities. Mounted HTTP,
+mounted and detached GraphQL consume the selected ports, and the raw
+manual-create path now uses the same selected Order/read/create owner
+or refuses absence, instead of native compatibility construction.
+The Order shipment projection still wraps commands with selected
+Fulfillment/Order read/write owners. The legacy orchestration facade
+default is closed; explicit native shipment-stock fixture composition
+remains available. Caller-owned lifecycle idempotency keys, retained
+label-recovery key, provider operation scope, CAS and exact receipt
+behavior are preserved. Remaining provider SPI, checkout execution and
+explicit native legacy/orchestration factories still retain Fulfillment
+root; no declaration count change.
+
+Verification: 741 distinct scoped Rust cases passed, including 22 native
+shipment-stock cases after restoring the canonical durable Outbox clock
+in the SQLite fixture, and independent lifecycle/create selection across
+mounted/detached GraphQL and HTTP. Four cases ignored; the previously
+recorded Order ship/deliver parity conflict remains. 59 source mutation
+cases plus focused command, architecture, FBA layout and table guards
+passed; the portable package has no native/ORM imports. The initial
+compiler incremental ICE was isolated to regenerable Commerce caches.
+Selected server production library compilation passed; the real-host
+independent lifecycle/create regression is authored, not executed.
+CodeGraph synced 40 changed files and confirmed the HTTP/GraphQL selectors
+and manual-create mutation caller. The older provider-error source verifier
+still expects obsolete payment/fulfillment native mappers (payment markers
+already absent on the base); it is not counted as passing.
+Full workspace/PG/deployed verification separate.
+
+## Commerce → Fulfillment selected shipping-option catalog and commands
+
+On base `5b338eb585`, hosting selects the existing public
+`Option<ShippingOptionReadBinding>` (storefront/admin as one pair) and
+`Option<Arc<dyn ShippingOptionAdminCommandPort>>` separately. The native
+read and command defaults are composed only by the host when Fulfillment
+is selected and no explicit binding exists. Withheld or disabled readers
+and writers fail closed without invoking stale bare or cached bindings.
+Explicit registered server authorities retain their existing inheritance;
+host-local optional withdrawal never rewrites that registration.
+Cart composition propagates the selected read pair and preserves the
+independently selected Region/Tax capabilities. It does not derive write
+authority from reads. HTTP, mounted/raw GraphQL, Cart selected-option
+validation and pre-write response enrichment now resolve the selected
+pair explicitly, not a task-local or concrete owner fallback. The legacy
+enrichment adapter also receives a public reader and maps its typed error
+to the original stable public envelope. Both transports use the selected
+public writer; its existing registered writer grant/admission/tenant/
+target/active validation moves to the defining ports package, with the
+root API re-exporting the same type identity. No SQL, receipt payload,
+translation revision, stable Idempotency-Key, owner transaction or GraphQL
+per-invocation identity semantics change. Native owner tests retain the
+explicit registration test path; the portable validation tests move with
+their defining code. Other Fulfillment lifecycle write/checkout/provider
+runtime dependencies remain, so declaration counts are unchanged.
+
+Verification: 745 distinct scoped Rust successes (394 Commerce unit,
+35 checkout, 50 mounted/raw/HTTP owner failure, 91 GraphQL parity,
+43 Order/Inventory reservation, 120 Fulfillment owner, 3 native
+shipping-option idempotency and 9 portable), four ignored and one
+previously reproduced Order ship/deliver state conflict. The new real
+cross-transport read/write selection regression passes and was repeated
+after removing the unused database lookups. Ten shipping-option
+transport/context/command/diagnostic source verifiers, architecture/table/
+remediation and strict Fulfillment FBA pass; a stale native Cart Region
+source marker remains unrelated (absent at the recorded base).
+Locked portable graph excludes ORM and owner engine. CodeGraph synced
+36 changed files (including the moved validation adapter) and resolved
+actual consumers: five selected-host read callers, seven GraphQL/context
+read callers, three selected-host writer callers and the four command
+resolver calls. Selected server production library check passed
+(`cargo check --locked --offline -j 1 -p rustok-server
+--no-default-features --features mod-commerce --lib`), including the
+Cart host dispatcher. Real server selection regression authored, not
+executed; PG/deployed acceptance separate. Next: publish and select
+Fulfillment administration lifecycle/create/recovery command contracts;
+continue to preserve the borrowed shipment transaction and provider
+receipt admission rather than wrapping native runtime constructors.
+
+## Commerce → Fulfillment selected lifecycle reader
+
+On base `5b338eb585`, the existing defining
+`rustok-fulfillment-ports::FulfillmentReadPort` becomes the host-selected
+optional public lifecycle capability. The server alone constructs the
+embedded reader when no explicit selection exists and the Fulfillment
+owner is selected. A registered module reader retains its bounded
+consumer-side projection validation and deadline; a trusted explicit
+server registration may be inherited, but host-local withdrawal and
+disabled owner never revive a stale reader. The host retains the old
+Commerce runtime wrapper only as a composition carrier around its
+selected public port. HTTP, mounted and directly embedded GraphQL,
+Order shipment projection/cancellation and return decision reads all
+consume that selection. Absent/withdrawn binding returns typed unavailable,
+not a local storage query or empty fabricated projection. The private
+GraphQL lifecycle facade now receives the resolver and normalized
+request channel explicitly; no ambient/task-local lifecycle fallback.
+Existing tenant/ID/quantity projection checks, optional not-found,
+scope, public error policy and bounded diagnostic context remain intact.
+Shipping-option catalog/read and write/lifecycle command runtimes still
+carry other Fulfillment root edges, so no declaration counts change.
+
+Verification: 721 distinct scoped Rust successes (394 Commerce unit,
+49 mounted/raw/HTTP owner failure, 91 GraphQL parity, 8 Order
+cancellation, 43 Order/Inventory reservation, 8 returns bridge,
+120 Fulfillment owner and 8 portable), four ignored and one previously
+reproduced Order ship/deliver state conflict. The new cross-transport
+regression passes after explicitly selecting the existing effective-module
+policy fixture in the raw schema; production admission was not weakened.
+Actual selected and withdrawn readers return typed results, and the stale
+reader receives no calls after withdrawal. Lifecycle/read-context/
+diagnostic/source boundary verifiers, strict Fulfillment FBA,
+architecture/table and remediation gates pass. CodeGraph sync resolved
+the new selectors: host selector has three actual paths (HTTP, mounted
+schema, raw context); context selector has two (private GraphQL facade
+and Order/return shipment projection). The previous cancellation host
+selector now also resolves four callers. Real server host selection
+regression authored, not executed. Selected server production library
+check passed (`cargo check --locked --offline -j 1 -p rustok-server
+--no-default-features --features mod-commerce --lib`); this also compiles
+the prior selected Inventory host composition. PG and deployed acceptance
+remain separate.
+Next: shipping-option catalog reader and administrative command
+bindings, then lifecycle command/checkout/provider registry contracts.
+
+## Selected native checkout cancellation/compensation and Inventory root removal
+
+On reconciled base `5b338eb585`, the last Inventory owner dependency in
+Commerce is replaced with the selected
+`InventoryCheckoutCancellationNativePort<DatabaseTransaction>`. One native
+public participant binds the Inventory-owned Product proof and Events at
+host composition. HTTP, mounted/raw GraphQL and the embedded Order
+compensation composition retain that selection (including withdrawal);
+Commerce no longer constructs Inventory or carries its concrete Product
+reference into cancellation. The tracked admission capability is checked
+before Fulfillment/Payment effects for completed checkout cancellation.
+A completed SKU-less checkout still requires selected residual-allocation
+proof; explicit absence fails closed. Ordinary and incomplete legacy
+routing and completed Order read-only replay remain unchanged. The selected
+participant verifies exact Cart-versus-Order allocation identities, repairs
+only verified adoption checkpoints, releases the exact batch and checks the
+complete locked Order-line cohort before Commerce journal CAS/fence. Unknown
+returned proof identities are refused. The physical owner SQL, locks,
+deadline, original receipt mapping, compensation attempt fence, legacy SQL
+writer fence and Events remain in the same borrowed Order transaction;
+the owner never commits or retries it. The normal/build Commerce Cargo
+graph now excludes `rustok-inventory` even transitively; explicit native
+fixtures alone retain the dev-dependency. This removes one direct
+owner-root pair (95 public / 12 root; 43 ports unchanged).
+
+Verification: 858 scoped Rust successes (394 Commerce unit, 35 checkout,
+48 mounted owner failure, 91 GraphQL parity, 80 Inventory integration,
+8 Order cancellation, 43 Order/Inventory reservation, 8 returns bridge,
+144 Inventory owner, 7 portable), five ignored and one previously reproduced
+Order ship/deliver state conflict. The completed checkout test refuses
+both withheld and tracked-proof-unavailable Inventory, leaving Order status,
+allocation, levels, journal mappings and events unchanged; subsequent selected
+cancellation succeeds. The existing mounted compensation/adoption and replay
+cases pass. 86 combined source regressions, focused compensation/restock/
+shipment guards, locked metadata, normal/build graphs (standard and
+marketplace-financial), dependency/table/remediation checks and strict
+Inventory FBA pass. The new portable contract has no runtime/ORM edges.
+CodeGraph traced prior release/verification/cancellation callers; new
+declarations were not yet indexed after merge, so direct reference and
+Cargo inspection cover the changed source. Real host regression authored;
+the initial selected server production check was interrupted by desktop
+disconnection; the subsequent Fulfillment lifecycle cut completed a
+selected server production library check including this composition.
+The authored server host regression is not executed. Live PG/deployed
+acceptance remains separate.
+
 ## Selected native shipment transaction owner
 
 On base `6327825630`, Commerce receives the host-selected

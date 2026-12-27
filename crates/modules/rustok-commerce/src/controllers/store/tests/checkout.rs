@@ -416,6 +416,11 @@ async fn store_checkout_transport_end_to_end_preserves_updated_cart_context() {
     runtime_without_inventory.checkout_inventory = None;
     let without_inventory = commerce_transport_router(runtime_without_inventory, tenant.clone())
         .with_guest_cart_token(token.clone());
+    let mut runtime_without_fulfillment = test_app_context(db.clone());
+    runtime_without_fulfillment.fulfillment_execution_port = None;
+    let without_fulfillment =
+        commerce_transport_router(runtime_without_fulfillment, tenant.clone())
+            .with_guest_cart_token(token.clone());
     let mut runtime_without_region = test_app_context(db.clone());
     runtime_without_region.region_read_port = None;
     let without_region =
@@ -507,6 +512,12 @@ async fn store_checkout_transport_end_to_end_preserves_updated_cart_context() {
             ))
             .expect("request")
     };
+    let refused = without_fulfillment
+        .clone()
+        .oneshot(complete_request())
+        .await
+        .unwrap();
+    assert_eq!(refused.status(), StatusCode::SERVICE_UNAVAILABLE);
     let refused = without_inventory
         .clone()
         .oneshot(complete_request())
@@ -599,6 +610,12 @@ async fn store_checkout_transport_end_to_end_preserves_updated_cart_context() {
         .await
         .unwrap()
         .unwrap();
+    // A completed no-fulfillment plan still needs exact empty-set evidence.
+    let no_owner_replay = without_fulfillment
+        .oneshot(complete_request())
+        .await
+        .unwrap();
+    assert_eq!(no_owner_replay.status(), StatusCode::SERVICE_UNAVAILABLE);
     let no_inventory_replay = without_inventory
         .clone()
         .oneshot(complete_request())

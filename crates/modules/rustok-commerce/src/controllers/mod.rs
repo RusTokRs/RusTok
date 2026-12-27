@@ -34,6 +34,8 @@ pub struct CommerceHttpRuntime {
     storefront_languages: Option<rustok_api::StorefrontLanguages>,
     region_read_port: Option<std::sync::Arc<dyn rustok_region_ports::RegionReadPort>>,
     checkout_inventory: Option<rustok_inventory_ports::InventoryCheckoutPorts>,
+    fulfillment_execution_port:
+        Option<std::sync::Arc<dyn rustok_fulfillment_ports::CheckoutFulfillmentExecutionPort>>,
     return_restock_port:
         Option<std::sync::Arc<dyn rustok_inventory_ports::InventoryReturnRestockPort>>,
     order_compensation_port:
@@ -46,12 +48,13 @@ pub struct CommerceHttpRuntime {
     payment_provider_registry: PaymentProviderRegistry,
     fulfillment_provider_registry: FulfillmentProviderRegistry,
     shipping_option_read_runtime: crate::graphql_runtime::CommerceShippingOptionReadRuntime,
-    shipping_option_admin_command_runtime: rustok_fulfillment::ShippingOptionAdminCommandRuntime,
+    shipping_option_admin_command_runtime:
+        rustok_fulfillment_ports::ShippingOptionAdminCommandRuntime,
     fulfillment_lifecycle_read_runtime:
         crate::graphql_runtime::CommerceFulfillmentLifecycleReadRuntime,
-    fulfillment_admin_command_runtime: rustok_fulfillment::FulfillmentAdminCommandRuntime,
+    fulfillment_admin_command_runtime: rustok_fulfillment_ports::FulfillmentAdminCommandRuntime,
     fulfillment_admin_create_command_runtime:
-        rustok_fulfillment::FulfillmentAdminCreateCommandRuntime,
+        rustok_fulfillment_ports::FulfillmentAdminCreateCommandRuntime,
     order_read_runtime: crate::graphql_runtime::CommerceOrderReadRuntime,
     shipment_projector: crate::OrderShipmentProjector,
     order_admin_command_runtime: rustok_order::OrderAdminCommandRuntime,
@@ -81,14 +84,27 @@ impl CommerceHttpRuntime {
     pub fn in_process(db: DatabaseConnection, event_bus: TransactionalEventBus) -> Self {
         let inventory_reference =
             crate::services::context::embedded_inventory_transaction_reference();
+        let inventory_cancellation = Some(
+            rustok_inventory::reservation_cancellation::in_process_checkout_cancellation_port(
+                inventory_reference.clone(),
+                event_bus.clone(),
+            ),
+        );
         let payment_provider_registry = PaymentProviderRegistry::with_manual_provider();
         let fulfillment_provider_registry = FulfillmentProviderRegistry::with_manual_provider();
         let shipping_option_read_runtime =
-            crate::graphql_runtime::CommerceShippingOptionReadRuntime::in_process(db.clone());
+            crate::graphql_runtime::CommerceShippingOptionReadRuntime::new(
+                rustok_fulfillment::in_process_shipping_option_read_port(db.clone()),
+                rustok_fulfillment::in_process_shipping_option_admin_read_port(db.clone()),
+            );
         let shipping_option_admin_command_runtime =
-            rustok_fulfillment::ShippingOptionAdminCommandRuntime::in_process(db.clone());
+            rustok_fulfillment_ports::ShippingOptionAdminCommandRuntime::new(
+                rustok_fulfillment::in_process_shipping_option_admin_command_port(db.clone()),
+            );
         let fulfillment_lifecycle_read_runtime =
-            crate::graphql_runtime::CommerceFulfillmentLifecycleReadRuntime::in_process(db.clone());
+            crate::graphql_runtime::CommerceFulfillmentLifecycleReadRuntime::new(
+                rustok_fulfillment::in_process_fulfillment_read_port(db.clone()),
+            );
         let order_read_runtime = crate::graphql_runtime::CommerceOrderReadRuntime::in_process(
             db.clone(),
             event_bus.clone(),
@@ -116,9 +132,11 @@ impl CommerceHttpRuntime {
             shipment_projector.clone(),
         );
         let fulfillment_admin_create_command_runtime =
-            rustok_fulfillment::FulfillmentAdminCreateCommandRuntime::in_process(
-                db.clone(),
-                fulfillment_provider_registry.clone(),
+            rustok_fulfillment_ports::FulfillmentAdminCreateCommandRuntime::new(
+                rustok_fulfillment::in_process_fulfillment_admin_create_command_port(
+                    db.clone(),
+                    fulfillment_provider_registry.clone(),
+                ),
             );
 
         let order_post_order_command_runtime =
@@ -152,7 +170,7 @@ impl CommerceHttpRuntime {
                 payment_admin_read_runtime.read_port(),
                 payment_admin_collection_command_runtime.command_port(),
                 payment_admin_refund_command_runtime.command_port(),
-                inventory_reference.clone(),
+                inventory_cancellation.clone(),
             ),
             shipment_projector.clone(),
         );
@@ -206,13 +224,14 @@ impl CommerceHttpRuntime {
             region_read_port: Some(rustok_region::in_process_region_read_port(db.clone())),
             inventory_availability_port: Some(inventory.availability_port()),
             checkout_inventory: Some(inventory),
+            fulfillment_execution_port: Some(rustok_fulfillment::in_process_checkout_fulfillment_execution_port(db.clone())),
             return_restock_port: Some(rustok_inventory::return_restock::in_process_return_restock_port(
                 inventory_reference.clone(), db.clone(), event_bus.clone(),
             )),
             order_compensation_port: Some(crate::services::checkout_inventory_order_cancellation::in_process_order_compensation_with_inventory(
                 db.clone(),
                 event_bus.clone(),
-                inventory_reference.clone(),
+                inventory_cancellation,
             )),
             payment_compensation_port: Some(std::sync::Arc::new(
                 rustok_payment::InProcessCheckoutPaymentCompensationPort::with_provider_registry(
@@ -269,11 +288,11 @@ Some(rustok_region::in_process_region_read_port(db.clone())),
     ) -> Self {
         self.fulfillment_admin_command_runtime =
             crate::projecting_fulfillment_admin_command_runtime(
-                rustok_fulfillment::FulfillmentAdminCommandRuntime::in_process_with_shipment_stock(
+                rustok_fulfillment_ports::FulfillmentAdminCommandRuntime::new(rustok_fulfillment::in_process_fulfillment_admin_command_port_with_shipment_stock(
                     self.db.clone(),
                     self.fulfillment_provider_registry.clone(),
                     port,
-                ),
+                )),
                 self.shipment_projector.clone(),
             );
         self
@@ -346,20 +365,22 @@ Some(rustok_region::in_process_region_read_port(db.clone())),
         self.shipping_option_admin_command_runtime.command_port()
     }
 
-    fn fulfillment_read_port(&self) -> std::sync::Arc<dyn rustok_fulfillment::FulfillmentReadPort> {
+    fn fulfillment_read_port(
+        &self,
+    ) -> std::sync::Arc<dyn rustok_fulfillment_ports::FulfillmentReadPort> {
         self.fulfillment_lifecycle_read_runtime
             .fulfillment_read_port()
     }
 
     fn fulfillment_admin_command_port(
         &self,
-    ) -> std::sync::Arc<dyn rustok_fulfillment::FulfillmentAdminCommandPort> {
+    ) -> std::sync::Arc<dyn rustok_fulfillment_ports::FulfillmentAdminCommandPort> {
         self.fulfillment_admin_command_runtime.command_port()
     }
 
     fn fulfillment_admin_create_command_port(
         &self,
-    ) -> std::sync::Arc<dyn rustok_fulfillment::FulfillmentAdminCreateCommandPort> {
+    ) -> std::sync::Arc<dyn rustok_fulfillment_ports::FulfillmentAdminCreateCommandPort> {
         self.fulfillment_admin_create_command_runtime.command_port()
     }
 
@@ -512,8 +533,8 @@ pub enum CommerceControllerError {
 
 impl CommerceHttpRuntime {
     fn from_host(runtime: &HostRuntimeContext) -> Result<Self, CommerceControllerError> {
-        let inventory_reference =
-            crate::graphql_runtime::selected_inventory_reference_from_host(runtime);
+        let inventory_cancellation =
+            crate::graphql_runtime::selected_inventory_cancellation_from_host(runtime);
         let event_bus = runtime.shared_get::<TransactionalEventBus>().ok_or(
             CommerceControllerError::MissingHostDependency("TransactionalEventBus"),
         )?;
@@ -528,38 +549,19 @@ impl CommerceHttpRuntime {
         let fulfillment_provider_registry = runtime
             .shared_get::<FulfillmentProviderRegistry>()
             .unwrap_or_else(FulfillmentProviderRegistry::with_manual_provider);
-        let shipping_option_read_runtime = runtime
-            .shared_get::<crate::graphql_runtime::CommerceShippingOptionReadRuntime>()
-            .ok_or(CommerceControllerError::MissingHostDependency(
-                "CommerceShippingOptionReadRuntime",
-            ))?;
-        let shipping_option_admin_command_runtime = runtime
-            .shared_get::<rustok_fulfillment::ShippingOptionAdminCommandRuntime>()
-            .unwrap_or_else(|| {
-                rustok_fulfillment::ShippingOptionAdminCommandRuntime::in_process(
-                    runtime.db_clone(),
-                )
-            });
-        let fulfillment_lifecycle_read_runtime = runtime
-            .shared_get::<crate::graphql_runtime::CommerceFulfillmentLifecycleReadRuntime>()
-            .ok_or(CommerceControllerError::MissingHostDependency(
-                "CommerceFulfillmentLifecycleReadRuntime",
-            ))?;
+        let shipping_option_read_runtime =
+            crate::graphql_runtime::selected_shipping_option_read_from_host(runtime);
+        let shipping_option_admin_command_runtime =
+            crate::graphql_runtime::selected_shipping_option_admin_command_from_host(runtime);
+        let fulfillment_lifecycle_read_runtime =
+            crate::graphql_runtime::selected_fulfillment_lifecycle_read_from_host(runtime);
         let order_read_runtime = runtime
             .shared_get::<crate::graphql_runtime::CommerceOrderReadRuntime>()
             .ok_or(CommerceControllerError::MissingHostDependency(
                 "CommerceOrderReadRuntime",
             ))?;
-        let fulfillment_admin_command_runtime = runtime
-            .shared_get::<rustok_fulfillment::FulfillmentAdminCommandRuntime>()
-            .unwrap_or_else(|| {
-                crate::fulfillment_admin_command_runtime(
-                    runtime.db_clone(),
-                    fulfillment_provider_registry.clone(),
-                    order_read_runtime.order_read_port(),
-                    crate::graphql_runtime::selected_inventory_shipment_from_host(runtime),
-                )
-            });
+        let fulfillment_admin_command_runtime =
+            crate::graphql_runtime::selected_fulfillment_admin_command_from_host(runtime);
         let owner_order_commands = runtime
             .shared_get::<rustok_order::OrderAdminCommandRuntime>()
             .ok_or(CommerceControllerError::MissingHostDependency(
@@ -575,14 +577,8 @@ impl CommerceHttpRuntime {
             fulfillment_admin_command_runtime,
             shipment_projector.clone(),
         );
-        let fulfillment_admin_create_command_runtime = runtime
-            .shared_get::<rustok_fulfillment::FulfillmentAdminCreateCommandRuntime>()
-            .unwrap_or_else(|| {
-                rustok_fulfillment::FulfillmentAdminCreateCommandRuntime::in_process(
-                    runtime.db_clone(),
-                    fulfillment_provider_registry.clone(),
-                )
-            });
+        let fulfillment_admin_create_command_runtime =
+            crate::graphql_runtime::selected_fulfillment_admin_create_command_from_host(runtime);
         // Admin cancellation must unwind fulfillments and payments, not only flip the status.
 
         let order_post_order_command_runtime = runtime
@@ -630,7 +626,7 @@ impl CommerceHttpRuntime {
                 payment_admin_read_runtime.read_port(),
                 payment_admin_collection_command_runtime.command_port(),
                 payment_admin_refund_command_runtime.command_port(),
-                inventory_reference.clone(),
+                inventory_cancellation.clone(),
             )
             .with_order_native_runtime(runtime.shared_get()),
             shipment_projector.clone(),
@@ -656,6 +652,8 @@ impl CommerceHttpRuntime {
             checkout_inventory: crate::graphql_runtime::selected_checkout_inventory_from_host(
                 runtime,
             ),
+            fulfillment_execution_port:
+                crate::graphql_runtime::selected_checkout_fulfillment_from_host(runtime),
             return_restock_port: crate::graphql_runtime::selected_return_restock_from_host(runtime),
             inventory_availability_port:
                 crate::graphql_runtime::selected_inventory_availability_from_host(runtime),

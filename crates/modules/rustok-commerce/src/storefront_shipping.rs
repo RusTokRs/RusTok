@@ -9,8 +9,8 @@ use crate::{
         CartResponse, CartShippingOptionSummary, CartShippingSelectionInput, ShippingOptionResponse,
     },
 };
+use rustok_api::PortErrorKind;
 use rustok_api::{HostRuntimeContext, PortContext, PortError};
-use rustok_fulfillment::{FulfillmentError, FulfillmentResult, FulfillmentService};
 use rustok_fulfillment_ports::{
     ListShippingOptionProjectionsRequest, ReadShippingOptionProjectionRequest,
     ShippingOptionReadPort,
@@ -332,14 +332,7 @@ pub(crate) async fn read_native_cart_shipping_options(
     let channel =
         crate::storefront_channel::resolve_cart_channel_with_port(owner.as_deref(), &context, cart)
             .await?;
-    let shipping = host
-        .shared_get::<crate::graphql_runtime::CommerceShippingOptionReadRuntime>()
-        .ok_or_else(|| {
-            PortError::unavailable(
-                "commerce.storefront_shipping_unavailable",
-                "Cart shipping details are temporarily unavailable",
-            )
-        })?;
+    let shipping = crate::graphql_runtime::selected_shipping_option_read_from_host(host);
     let requested_locale = context.locale.clone();
     context.channel = channel.clone();
     let options = shipping
@@ -356,15 +349,29 @@ pub(crate) async fn read_native_cart_shipping_options(
 }
 
 pub async fn enrich_cart_delivery_groups_typed(
-    db: &DatabaseConnection,
+    reader: &dyn ShippingOptionReadPort,
     tenant_id: Uuid,
     cart: CartResponse,
     public_channel_slug: Option<&str>,
     requested_locale: Option<&str>,
     tenant_default_locale: Option<&str>,
-) -> FulfillmentResult<CartResponse> {
-    let options = FulfillmentService::new(db.clone())
-        .list_shipping_options(tenant_id, requested_locale, tenant_default_locale)
+) -> Result<CartResponse, PortError> {
+    let mut context = PortContext::new(
+        tenant_id.to_string(),
+        rustok_api::PortActor::service("rustok-commerce.storefront-shipping"),
+        requested_locale.unwrap_or("en"),
+        format!("storefront-shipping:enrich:{}", cart.id),
+    )
+    .with_deadline(std::time::Duration::from_secs(2));
+    context.channel = public_channel_slug.map(str::to_owned);
+    let options = reader
+        .list_shipping_option_projections(
+            context,
+            ListShippingOptionProjectionsRequest {
+                requested_locale: requested_locale.map(str::to_owned),
+                tenant_default_locale: tenant_default_locale.map(str::to_owned),
+            },
+        )
         .await?;
     Ok(enrich_cart_delivery_groups_from_options(
         cart,
@@ -374,7 +381,7 @@ pub async fn enrich_cart_delivery_groups_typed(
 }
 
 pub async fn enrich_cart_delivery_groups(
-    db: &DatabaseConnection,
+    reader: &dyn ShippingOptionReadPort,
     tenant_id: Uuid,
     cart: CartResponse,
     public_channel_slug: Option<&str>,
@@ -383,7 +390,7 @@ pub async fn enrich_cart_delivery_groups(
 ) -> CommerceResult<CartResponse> {
     let cart_id = cart.id;
     enrich_cart_delivery_groups_typed(
-        db,
+        reader,
         tenant_id,
         cart,
         public_channel_slug,
@@ -407,34 +414,29 @@ pub async fn enrich_cart_delivery_groups(
 }
 
 fn log_cart_delivery_group_enrichment_error(
-    error: &FulfillmentError,
+    error: &PortError,
     tenant_id: Uuid,
     cart_id: Uuid,
     public_channel_slug: Option<&str>,
     requested_locale: Option<&str>,
     tenant_default_locale: Option<&str>,
 ) {
-    let (owner_code, owner_kind, owner_retryable) = match error {
-        FulfillmentError::Validation(_) => ("fulfillment.validation", "validation", false),
-        FulfillmentError::ShippingOptionNotFound(_) => {
-            ("fulfillment.shipping_option_not_found", "not_found", false)
+    let (owner_code, owner_kind) = match error.kind {
+        PortErrorKind::Validation => ("fulfillment.validation", "validation"),
+        PortErrorKind::NotFound => ("fulfillment.shipping_option_not_found", "not_found"),
+        PortErrorKind::Conflict => ("fulfillment.invalid_transition", "conflict"),
+        PortErrorKind::Forbidden => ("fulfillment.forbidden", "forbidden"),
+        PortErrorKind::Unavailable => ("fulfillment.database_unavailable", "unavailable"),
+        PortErrorKind::Timeout => ("fulfillment.deadline_exceeded", "timeout"),
+        PortErrorKind::InvariantViolation => {
+            ("fulfillment.invalid_projection", "invariant_violation")
         }
-        FulfillmentError::FulfillmentNotFound(_) => {
-            ("fulfillment.fulfillment_not_found", "not_found", false)
-        }
-        FulfillmentError::InvalidTransition { .. }
-        | FulfillmentError::ShippingOptionTranslationRevisionConflict(_)
-        | FulfillmentError::ProviderResultInvalid(_) => {
-            ("fulfillment.invalid_transition", "conflict", false)
-        }
-        FulfillmentError::OwnerPort(stock) => (
-            "fulfillment.shipment_stock_refused",
-            "shipment_stock",
-            rustok_fulfillment::error::owner_port_error(stock).retryable,
-        ),
-        FulfillmentError::Database(_) => ("fulfillment.database_unavailable", "unavailable", true),
     };
-    let technical = matches!(error, FulfillmentError::Database(_));
+    let owner_retryable = error.retryable;
+    let technical = matches!(
+        error.kind,
+        PortErrorKind::Unavailable | PortErrorKind::Timeout | PortErrorKind::InvariantViolation
+    );
     let tenant_id_shape = uuid_shape(tenant_id);
     let cart_id_shape = uuid_shape(cart_id);
     let public_channel_slug_shape = optional_text_shape(public_channel_slug);

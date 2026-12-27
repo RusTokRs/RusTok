@@ -37,8 +37,13 @@ async fn commerce_prefers_registered_fulfillment_readers_to_the_builtin_readers(
         .shared_get::<CommerceFulfillmentLifecycleReadRuntime>()
         .unwrap();
 
-    let selected_shipping = CommerceShippingOptionReadRuntime::in_process(db.clone());
-    let selected_lifecycle = CommerceFulfillmentLifecycleReadRuntime::in_process(db.clone());
+    let selected_shipping = CommerceShippingOptionReadRuntime::new(
+        rustok_fulfillment::in_process_shipping_option_read_port(db.clone()),
+        rustok_fulfillment::in_process_shipping_option_admin_read_port(db.clone()),
+    );
+    let selected_lifecycle = CommerceFulfillmentLifecycleReadRuntime::new(
+        rustok_fulfillment::in_process_fulfillment_read_port(db.clone()),
+    );
     assert!(!Arc::ptr_eq(
         &builtin_shipping.shipping_option_read_port(),
         &selected_shipping.shipping_option_read_port(),
@@ -76,6 +81,260 @@ async fn commerce_prefers_registered_fulfillment_readers_to_the_builtin_readers(
             &selected_lifecycle.fulfillment_read_port(),
         ));
     }
+}
+
+#[tokio::test]
+async fn shipping_option_pair_and_writer_can_be_independently_withheld_at_real_host() {
+    use rustok_fulfillment_ports::{
+        ShippingOptionAdminCommandPort, ShippingOptionAdminCommandRuntime,
+        ShippingOptionReadBinding,
+    };
+    type Write = Arc<dyn ShippingOptionAdminCommandPort>;
+    let db = Database::connect("sqlite::memory:").await.unwrap();
+    let server = ServerRuntimeContext::new(db.clone(), RustokSettings::default());
+    let events = TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone())));
+    let host = HostRuntimeContext::new(db.clone()).with_shared_value(events);
+    let read = CommerceShippingOptionReadRuntime::new(
+        rustok_fulfillment::in_process_shipping_option_read_port(db.clone()),
+        rustok_fulfillment::in_process_shipping_option_admin_read_port(db.clone()),
+    );
+    let write = ShippingOptionAdminCommandRuntime::new(
+        rustok_fulfillment::in_process_shipping_option_admin_command_port(db.clone()),
+    );
+    let selected = attach_commerce_provider_registries(
+        host.clone()
+            .with_shared_value(read.clone())
+            .with_shared_value(write.clone()),
+        &server,
+    )
+    .unwrap();
+    assert!(
+        selected
+            .shared_get::<Option<ShippingOptionReadBinding>>()
+            .flatten()
+            .is_some()
+    );
+    assert!(selected.shared_get::<Option<Write>>().flatten().is_some());
+    let no_read = attach_commerce_provider_registries(
+        host.clone()
+            .with_shared_value(read.clone())
+            .with_shared_value(None::<ShippingOptionReadBinding>),
+        &server,
+    )
+    .unwrap();
+    assert!(
+        no_read
+            .shared_get::<Option<ShippingOptionReadBinding>>()
+            .unwrap()
+            .is_none()
+    );
+    assert!(no_read.shared_get::<Option<Write>>().flatten().is_some());
+    let no_write = attach_commerce_provider_registries(
+        host.clone()
+            .with_shared_value(write.clone())
+            .with_shared_value(None::<Write>),
+        &server,
+    )
+    .unwrap();
+    assert!(
+        no_write
+            .shared_get::<Option<ShippingOptionReadBinding>>()
+            .flatten()
+            .is_some()
+    );
+    assert!(no_write.shared_get::<Option<Write>>().unwrap().is_none());
+    let disabled = attach_commerce_provider_registries(
+        host.with_shared_value(rustok_core::ModuleRegistry::new()),
+        &server,
+    )
+    .unwrap();
+    assert!(
+        disabled
+            .shared_get::<Option<ShippingOptionReadBinding>>()
+            .unwrap()
+            .is_none()
+    );
+    assert!(disabled.shared_get::<Option<Write>>().unwrap().is_none());
+}
+
+#[tokio::test]
+async fn checkout_execution_authority_is_selected_or_withheld_in_real_host() {
+    use rustok_fulfillment_ports::{
+        CheckoutFulfillmentExecutionBinding, CheckoutFulfillmentExecutionPort,
+    };
+    type Execution = Arc<dyn CheckoutFulfillmentExecutionPort>;
+    let db = Database::connect("sqlite::memory:").await.unwrap();
+    let server = ServerRuntimeContext::new(db.clone(), RustokSettings::default());
+    let events = TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone())));
+    let host = HostRuntimeContext::new(db.clone()).with_shared_value(events);
+    let native = attach_commerce_provider_registries(host.clone(), &server).unwrap();
+    assert!(native.shared_get::<Option<Execution>>().unwrap().is_some());
+    let explicit = rustok_fulfillment::in_process_checkout_fulfillment_execution_port(db);
+    let mut binding = CheckoutFulfillmentExecutionBinding::default();
+    binding.register(explicit.clone()).unwrap();
+    let selected = attach_commerce_provider_registries(
+        host.clone().with_shared_value(binding.clone()),
+        &server,
+    )
+    .unwrap();
+    assert!(Arc::ptr_eq(
+        &selected
+            .shared_get::<Option<Execution>>()
+            .flatten()
+            .unwrap(),
+        &explicit
+    ));
+    let withheld = attach_commerce_provider_registries(
+        host.clone()
+            .with_shared_value(binding.clone())
+            .with_shared_value(explicit.clone())
+            .with_shared_value(None::<Execution>),
+        &server,
+    )
+    .unwrap();
+    assert!(
+        withheld
+            .shared_get::<Option<Execution>>()
+            .unwrap()
+            .is_none()
+    );
+    let disabled = attach_commerce_provider_registries(
+        host.with_shared_value(binding)
+            .with_shared_value(Some(explicit))
+            .with_shared_value(rustok_core::ModuleRegistry::new()),
+        &server,
+    )
+    .unwrap();
+    assert!(
+        disabled
+            .shared_get::<Option<Execution>>()
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[tokio::test]
+async fn lifecycle_and_create_commands_are_independently_selected_in_real_host() {
+    use rustok_fulfillment_ports::{
+        FulfillmentAdminCommandPort, FulfillmentAdminCommandRuntime,
+        FulfillmentAdminCreateCommandPort, FulfillmentAdminCreateCommandRuntime,
+    };
+    type Lifecycle = Arc<dyn FulfillmentAdminCommandPort>;
+    type Create = Arc<dyn FulfillmentAdminCreateCommandPort>;
+    let db = Database::connect("sqlite::memory:").await.unwrap();
+    let server = ServerRuntimeContext::new(db.clone(), RustokSettings::default());
+    let events = TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone())));
+    let host = HostRuntimeContext::new(db.clone()).with_shared_value(events);
+    let provider =
+        rustok_fulfillment::providers::FulfillmentProviderRegistry::with_manual_provider();
+    let lifecycle =
+        rustok_fulfillment::in_process_fulfillment_admin_command_port(db.clone(), provider.clone());
+    let create = rustok_fulfillment::in_process_fulfillment_admin_create_command_port(db, provider);
+    let selected = attach_commerce_provider_registries(
+        host.clone()
+            .with_shared_value(Some(lifecycle.clone()))
+            .with_shared_value(Some(create.clone())),
+        &server,
+    )
+    .unwrap();
+    assert!(Arc::ptr_eq(
+        &selected
+            .shared_get::<Option<Lifecycle>>()
+            .flatten()
+            .unwrap(),
+        &lifecycle
+    ));
+    assert!(Arc::ptr_eq(
+        &selected.shared_get::<Option<Create>>().flatten().unwrap(),
+        &create
+    ));
+    let stale = host
+        .clone()
+        .with_shared_value(FulfillmentAdminCommandRuntime::new(lifecycle.clone()))
+        .with_shared_value(FulfillmentAdminCreateCommandRuntime::new(create.clone()));
+    let no_lifecycle = attach_commerce_provider_registries(
+        stale.clone().with_shared_value(None::<Lifecycle>),
+        &server,
+    )
+    .unwrap();
+    assert!(
+        no_lifecycle
+            .shared_get::<Option<Lifecycle>>()
+            .unwrap()
+            .is_none()
+    );
+    assert!(Arc::ptr_eq(
+        &no_lifecycle
+            .shared_get::<Option<Create>>()
+            .flatten()
+            .unwrap(),
+        &create
+    ));
+    let no_create = attach_commerce_provider_registries(
+        stale.clone().with_shared_value(None::<Create>),
+        &server,
+    )
+    .unwrap();
+    assert!(no_create.shared_get::<Option<Create>>().unwrap().is_none());
+    assert!(Arc::ptr_eq(
+        &no_create
+            .shared_get::<Option<Lifecycle>>()
+            .flatten()
+            .unwrap(),
+        &lifecycle
+    ));
+    let disabled = attach_commerce_provider_registries(
+        stale.with_shared_value(rustok_core::ModuleRegistry::new()),
+        &server,
+    )
+    .unwrap();
+    assert!(
+        disabled
+            .shared_get::<Option<Lifecycle>>()
+            .unwrap()
+            .is_none()
+    );
+    assert!(disabled.shared_get::<Option<Create>>().unwrap().is_none());
+}
+
+#[tokio::test]
+async fn lifecycle_reader_optional_withdrawal_is_authoritative_at_real_host_selection() {
+    type Read = Arc<dyn rustok_fulfillment_ports::FulfillmentReadPort>;
+    let db = Database::connect("sqlite::memory:").await.unwrap();
+    let server = ServerRuntimeContext::new(db.clone(), RustokSettings::default());
+    let events = TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone())));
+    let host = HostRuntimeContext::new(db.clone()).with_shared_value(events);
+    let owner = CommerceFulfillmentLifecycleReadRuntime::new(
+        rustok_fulfillment::in_process_fulfillment_read_port(db.clone()),
+    );
+    let selected =
+        attach_commerce_provider_registries(host.clone().with_shared_value(owner.clone()), &server)
+            .unwrap();
+    assert!(Arc::ptr_eq(
+        &selected.shared_get::<Option<Read>>().flatten().unwrap(),
+        &owner.fulfillment_read_port()
+    ));
+    let withheld = attach_commerce_provider_registries(
+        host.clone()
+            .with_shared_value(owner.clone())
+            .with_shared_value(None::<Read>()),
+        &server,
+    )
+    .unwrap();
+    assert!(withheld.shared_get::<Option<Read>>().unwrap().is_none());
+    let disabled = attach_commerce_provider_registries(
+        host.clone()
+            .with_shared_value(owner.clone())
+            .with_shared_value(rustok_core::ModuleRegistry::new()),
+        &server,
+    )
+    .unwrap();
+    assert!(disabled.shared_get::<Option<Read>>().unwrap().is_none());
+    let inherited = attach_commerce_provider_registries(host, &server).unwrap();
+    assert!(Arc::ptr_eq(
+        &inherited.shared_get::<Option<Read>>().flatten().unwrap(),
+        &owner.fulfillment_read_port()
+    ));
 }
 
 struct ExternalShippingOptions {

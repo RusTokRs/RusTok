@@ -1,8 +1,8 @@
+use super::fulfillment_create_label_recovery::paid_label_context;
 use async_trait::async_trait;
 use rustok_core::events::{DomainEvent, EventEnvelope, EventHandler, HandlerResult};
-use rustok_fulfillment::providers::FulfillmentProviderRegistry;
-use rustok_fulfillment::{FulfillmentError, FulfillmentProviderOperationJournal};
-use sea_orm::DatabaseConnection;
+use rustok_fulfillment_ports::{PaidOrderLabelRecoveryPort, validate_paid_order_label_queue};
+use std::sync::Arc;
 use uuid::Uuid;
 
 use super::FulfillmentCreateLabelRecoveryService;
@@ -14,19 +14,12 @@ use super::FulfillmentCreateLabelRecoveryService;
 /// reconciliation queue and are never invoked a second time automatically.
 #[derive(Clone)]
 pub(crate) struct PaidOrderCreateLabelHandler {
-    db: DatabaseConnection,
-    fulfillment_provider_registry: FulfillmentProviderRegistry,
+    port: Arc<dyn PaidOrderLabelRecoveryPort>,
 }
 
 impl PaidOrderCreateLabelHandler {
-    pub(crate) fn new(
-        db: DatabaseConnection,
-        fulfillment_provider_registry: FulfillmentProviderRegistry,
-    ) -> Self {
-        Self {
-            db,
-            fulfillment_provider_registry,
-        }
+    pub(crate) fn new(port: Arc<dyn PaidOrderLabelRecoveryPort>) -> Self {
+        Self { port }
     }
 
     async fn dispatch_order(&self, tenant_id: Uuid, order_id: Uuid) -> HandlerResult {
@@ -39,53 +32,53 @@ impl PaidOrderCreateLabelHandler {
             %order_id,
             "dispatching paid order create label operations"
         );
-        let operations = FulfillmentProviderOperationJournal::new(self.db.clone())
-            .list_pending_create_label_for_order(tenant_id, order_id)
+        let operations = self
+            .port
+            .list_pending_for_order(paid_label_context(tenant_id, order_id), order_id)
             .await
-            .map_err(|error| match error {
-                FulfillmentError::Database(db_error) => rustok_core::Error::Database(db_error),
-                other => rustok_core::Error::External(other.to_string()),
+            .map_err(|_| {
+                rustok_core::Error::External(
+                    "paid-order label queue temporarily unavailable".into(),
+                )
             })?;
+        validate_paid_order_label_queue(tenant_id, order_id, &operations).map_err(|_| {
+            rustok_core::Error::External("paid-order label queue response is inconsistent".into())
+        })?;
         if operations.is_empty() {
             return Ok(());
         }
 
-        let recovery = FulfillmentCreateLabelRecoveryService::new(self.db.clone())
-            .with_provider_registry(self.fulfillment_provider_registry.clone());
-        let mut failures = Vec::new();
+        let recovery = FulfillmentCreateLabelRecoveryService::new(self.port.clone());
+        let mut failures = 0_u64;
         for operation in operations {
-            match recovery.retry(tenant_id, operation.id).await {
+            match recovery.retry(operation.clone()).await {
                 Ok(_) => {
                     tracing::info!(
                         tenant_id = %tenant_id,
                         order_id = %order_id,
                         fulfillment_id = %operation.fulfillment_id,
                         operation_id = %operation.id,
-                        provider_id = %operation.provider_id,
                         "Checkout fulfillment label operation committed after payment"
                     );
                 }
-                Err(error) => {
+                Err(_error) => {
                     tracing::warn!(
                         tenant_id = %tenant_id,
                         order_id = %order_id,
                         fulfillment_id = %operation.fulfillment_id,
                         operation_id = %operation.id,
-                        provider_id = %operation.provider_id,
-                        error = %error,
                         "Checkout fulfillment label operation requires retry or reconciliation"
                     );
-                    failures.push(format!("{}: {error}", operation.id));
+                    failures += 1;
                 }
             }
         }
 
-        if failures.is_empty() {
+        if failures == 0 {
             Ok(())
         } else {
             Err(rustok_core::Error::External(format!(
-                "failed to dispatch one or more paid-order create-label operations: {}",
-                failures.join("; ")
+                "failed to dispatch {failures} paid-order create-label operations"
             )))
         }
     }
@@ -126,14 +119,87 @@ mod tests {
     use super::*;
     use sea_orm::Database;
 
+    struct QueueProbe {
+        row: rustok_fulfillment_ports::PendingCreateLabelOperation,
+        retries: std::sync::atomic::AtomicUsize,
+    }
+    #[async_trait]
+    impl PaidOrderLabelRecoveryPort for QueueProbe {
+        async fn list_pending_for_order(
+            &self,
+            _context: rustok_api::PortContext,
+            _order: Uuid,
+        ) -> Result<Vec<rustok_fulfillment_ports::PendingCreateLabelOperation>, rustok_api::PortError>
+        {
+            Ok(vec![self.row.clone()])
+        }
+        async fn list_pending_sweep_page(
+            &self,
+            _request: rustok_fulfillment_ports::PaidOrderLabelSweepRequest,
+        ) -> Result<rustok_fulfillment_ports::PendingCreateLabelOperationsPage, rustok_api::PortError>
+        {
+            Err(rustok_api::PortError::unavailable(
+                "test.unavailable",
+                "unavailable",
+            ))
+        }
+        async fn retry_pending_label(
+            &self,
+            _context: rustok_api::PortContext,
+            _operation: rustok_fulfillment_ports::PendingCreateLabelOperation,
+        ) -> Result<rustok_fulfillment_ports::FulfillmentResponse, rustok_api::PortError> {
+            self.retries
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Err(rustok_api::PortError::unavailable(
+                "test.unavailable",
+                "unavailable",
+            ))
+        }
+    }
+    #[tokio::test]
+    async fn selected_event_queue_cannot_dispatch_a_foreign_order() {
+        let tenant = Uuid::new_v4();
+        let order = Uuid::new_v4();
+        let selected = Arc::new(QueueProbe {
+            row: rustok_fulfillment_ports::PendingCreateLabelOperation {
+                id: Uuid::new_v4(),
+                tenant_id: tenant,
+                fulfillment_id: Uuid::new_v4(),
+                order_id: order,
+                provider_id: "manual".into(),
+                status: "pending".into(),
+                created_at: chrono::Utc::now().fixed_offset(),
+            },
+            retries: std::sync::atomic::AtomicUsize::new(0),
+        });
+        let handler = PaidOrderCreateLabelHandler::new(selected.clone());
+        assert!(
+            handler
+                .dispatch_order(tenant, Uuid::new_v4())
+                .await
+                .is_err()
+        );
+        assert_eq!(
+            selected.retries.load(std::sync::atomic::Ordering::SeqCst),
+            0
+        );
+        assert!(handler.dispatch_order(tenant, order).await.is_err());
+        assert_eq!(
+            selected.retries.load(std::sync::atomic::Ordering::SeqCst),
+            1
+        );
+    }
+
     #[tokio::test]
     async fn handles_only_paid_order_status_transitions() {
         let db = Database::connect("sqlite::memory:")
             .await
             .expect("in-memory sqlite should connect");
         let handler = PaidOrderCreateLabelHandler::new(
-            db,
-            FulfillmentProviderRegistry::with_manual_provider(),
+            rustok_fulfillment::in_process_paid_order_label_recovery_port(
+                db,
+                rustok_fulfillment::providers::FulfillmentProviderRegistry::with_manual_provider(),
+            ),
         );
         let order_id = Uuid::new_v4();
 

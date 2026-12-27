@@ -62,8 +62,6 @@
     ]
   },
   "composition": {
-    "owner_method_changed": false,
-    "graphql_schema_changed": false,
     "transport_local_branch_discovery": false,
     "transport_local_reply_copy": false,
     "transport_local_revision_copy": false,

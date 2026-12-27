@@ -381,16 +381,16 @@ for (const [value, label] of [
 // --- typed enrichment and compatibility wrapper ----------------------------------------------------
 
 for (const [value, label] of [
-  ["use rustok_fulfillment::{", "typed fulfillment owner import"],
-  ["FulfillmentResult, FulfillmentService,", "typed fulfillment result import"],
-  ["FulfillmentError,", "typed fulfillment error import"],
+  ["use rustok_fulfillment_ports::{", "typed fulfillment owner import"],
+  ["ShippingOptionReadPort,", "public reader import"],
+  ["PortError", "typed fulfillment error import"],
 ])
   requireText(shipping, value, label);
 
 for (const [value, label] of [
-  ["-> FulfillmentResult<CartResponse>", "typed enrichment return"],
+  ["-> Result<CartResponse, PortError>", "typed enrichment return"],
   [
-    ".list_shipping_options(tenant_id, requested_locale, tenant_default_locale)",
+    ".list_shipping_option_projections(",
     "typed option list",
   ],
   [".await?;", "direct typed error propagation"],
@@ -432,16 +432,16 @@ for (const value of [
 }
 
 for (const [value, label] of [
-  ["FulfillmentError::Validation(_)", "validation branch"],
-  ["FulfillmentError::ShippingOptionNotFound(_)", "shipping option branch"],
-  ["FulfillmentError::FulfillmentNotFound(_)", "fulfillment branch"],
-  ["FulfillmentError::InvalidTransition { .. }", "transition branch"],
-  ["FulfillmentError::Database(_)", "database branch"],
+  ["PortErrorKind::Validation", "validation branch"],
+  ["PortErrorKind::NotFound", "shipping option branch"],
+  ["PortErrorKind::NotFound", "fulfillment branch"],
+  ["PortErrorKind::Conflict", "transition branch"],
+  ["PortErrorKind::Unavailable", "database branch"],
   ['"fulfillment.validation"', "validation owner code"],
   ['"fulfillment.shipping_option_not_found"', "option owner code"],
   ['"fulfillment.database_unavailable"', "database owner code"],
   [
-    "let technical = matches!(error, FulfillmentError::Database(_));",
+    "PortErrorKind::Unavailable | PortErrorKind::Timeout | PortErrorKind::InvariantViolation",
     "technical classification",
   ],
   ["let tenant_id_shape = uuid_shape(tenant_id);", "tenant shape"],

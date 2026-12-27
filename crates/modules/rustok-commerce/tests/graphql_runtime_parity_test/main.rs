@@ -552,6 +552,26 @@ fn build_schema_with_region_and_pricing_region(
     region: Option<Arc<dyn rustok_region::RegionReadPort>>,
     pricing_region: Option<Arc<dyn rustok_region::RegionReadPort>>,
 ) -> CommerceSchema {
+    build_schema_with_checkout_execution(
+        db,
+        tenant,
+        request_context,
+        auth,
+        region,
+        pricing_region,
+        Some(rustok_fulfillment::in_process_checkout_fulfillment_execution_port(db.clone())),
+    )
+}
+
+fn build_schema_with_checkout_execution(
+    db: &DatabaseConnection,
+    tenant: TenantContext,
+    request_context: RequestContext,
+    auth: Option<AuthContext>,
+    region: Option<Arc<dyn rustok_region::RegionReadPort>>,
+    pricing_region: Option<Arc<dyn rustok_region::RegionReadPort>>,
+    execution: Option<Arc<dyn rustok_fulfillment_ports::CheckoutFulfillmentExecutionPort>>,
+) -> CommerceSchema {
     let event_bus = mock_non_durable_event_bus();
     let cart_shipping = crate::support::native_cart_shipping_runtime(db.clone());
     // Explicit detached fixture composition. Product capabilities are no longer
@@ -590,7 +610,44 @@ fn build_schema_with_region_and_pricing_region(
         .unwrap();
 
     let host = rustok_api::HostRuntimeContext::new(db.clone())
+        .with_shared_value(
+            rustok_commerce::graphql_runtime::CommerceOrderReadRuntime::in_process(
+                db.clone(),
+                event_bus.clone(),
+            ),
+        )
+        // Detached fixtures explicitly opt out of physical stock movement.
+        .with_shared_value(Some(
+            rustok_fulfillment::in_process_fulfillment_admin_command_port_with_shipment_stock(
+                db.clone(),
+                rustok_fulfillment::providers::FulfillmentProviderRegistry::with_manual_provider(),
+                std::sync::Arc::new(rustok_fulfillment::NoopShipmentStockPort),
+            ),
+        ))
+        .with_shared_value(Some(
+            rustok_fulfillment::in_process_fulfillment_admin_create_command_port(
+                db.clone(),
+                rustok_fulfillment::providers::FulfillmentProviderRegistry::with_manual_provider(),
+            ),
+        ))
+        .with_shared_value(execution)
+        .with_shared_value(Some(rustok_fulfillment_ports::ShippingOptionReadBinding {
+            storefront: rustok_fulfillment::in_process_shipping_option_read_port(db.clone()),
+            admin: rustok_fulfillment::in_process_shipping_option_admin_read_port(db.clone()),
+        }))
+        .with_shared_value(Some(
+            rustok_fulfillment::in_process_shipping_option_admin_command_port(db.clone()),
+        ))
+        .with_shared_value(Some(rustok_fulfillment::in_process_fulfillment_read_port(
+            db.clone(),
+        )))
         .with_shared_value(Some(crate::product_reference::transaction()))
+        .with_shared_value(Some(
+            rustok_inventory::reservation_cancellation::in_process_checkout_cancellation_port(
+                crate::product_reference::transaction(),
+                event_bus.clone(),
+            ),
+        ))
         .with_shared_value(Some(
             rustok_inventory::shipment_stock::in_process_inventory_shipment_port(
                 crate::product_reference::transaction(),
@@ -658,12 +715,7 @@ fn build_schema_with_region_and_pricing_region(
     .data(event_bus)
     .data(rustok_api::graphql::GraphqlRuntimeInputs::new(host))
     .data(tenant)
-    .data(request_context)
-    // Fixtures use random variant ids without inventory reservations; stock movement is covered
-    // by `order_inventory_reservation_test`.
-    .data::<std::sync::Arc<dyn rustok_fulfillment::ShipmentStockPort>>(std::sync::Arc::new(
-        rustok_fulfillment::NoopShipmentStockPort,
-    ));
+    .data(request_context);
 
     if let Some(auth) = auth {
         builder = builder.data(auth);

@@ -46,12 +46,17 @@ Structural commands lock topic rows and solution keys in deterministic order.
 Restoring a topic or reply uses the original marker and timestamp from its
 snapshot. The database validates archived-topic replay.
 
-Split and fork commands receive `StorageScope` from GraphQL admission.
-The optional `tenantId` argument confirms the routed scope. Both commands
-share the scoped copy of topic access rules and hold the existing locks
-before copying or moving replies. On replay, the same scope selects the
-receipt, audit items and journal event. The physical keys and event payloads
-continue to match existing rows.
+Split and fork commands receive `StorageScope` from the authenticated request.
+Their GraphQL arguments are `sourceTopicId` and `input`. Both commands share
+the scoped copy of topic access rules and lock the affected rows before copying
+or moving replies. On replay, the same scope selects the receipt, audit items
+and journal event.
+
+Topic move binds the service to the authenticated request's `StorageScope`.
+The GraphQL command takes `topicId` and `input`. Scoped queries lock placement
+and category counters, and the platform binds the receipt and journal event
+in the same transaction. The host-selected Taxonomy provider supplies the
+category lifecycle and audience checks.
 
 ### FORUM-21Q reply-branch fork owner
 
@@ -69,6 +74,18 @@ has status `source_ready_maintainer_execution_pending`.
 `ForumTopicForkService::fork_reply_branch` with the admitted binding.
 An exact replay returns the immutable owner receipt after audit and event
 verification.
+
+### FORUM-21V topic split admin composition
+
+Leptos and Next-admin call `splitForumTopicReplies`. An unchanged retry
+retains both UUIDs for the operation and destination. The owner remains
+authoritative for the selected replies, access checks and counters.
+
+### FORUM-21W topic fork admin composition
+
+Both admin clients call `forkForumTopicReplyBranch`. An unchanged retry
+retains both UUIDs. The server resolves the complete branch from the selected
+root. The client page is a preview.
 
 ### FORUM-21K topic merge GraphQL transport
 
@@ -287,10 +304,10 @@ owner state. This contract does not cover hard erasure or arbitrary
 - FORUM-21O selects direct authenticated native owner composition for Leptos SSR/hydrate while retaining GraphQL for CSR/headless with no fallback;
 - FORUM-21P adds the transport-neutral selected-reply split owner with immutable receipt/event, parent-closed movement, exact access-policy cloning and counter reconciliation;
 - FORUM-21Q adds the transport-neutral reply-branch fork owner with deterministic copied identities, bounded administrative revision and current relation projection provenance, source immutability and explicit non-copy policy; FORUM-21U provides its manager GraphQL transport;
-- FORUM-21R exposes `splitForumTopicReplies` as a routed-tenant, `forum_topics:manage` GraphQL adapter over the unchanged split owner and immutable receipt; FORUM-21V provides its Leptos and Next-admin composition;
+- FORUM-21R connects `splitForumTopicReplies` to the split owner using the admitted `StorageScope` and `forum_topics:manage`. FORUM-21V provides the Leptos and Next-admin screens;
 - FORUM-21S adds the transport-neutral bounded reply-range move owner with deterministic append positions, explicit asymmetric parent policy, unchanged reply-owned references and checked ACL/solution/counter reconciliation; FORUM-21T provides its manager GraphQL transport;
 - FORUM-21T exposes `moveForumTopicReplyRange` as a routed-tenant, `forum_topics:manage` GraphQL adapter over the unchanged reply-range owner and immutable receipt; FORUM-21X provides its Leptos and Next-admin composition without inferring canonical positions from visible row order;
-- FORUM-21U exposes `forkForumTopicReplyBranch` as a routed-tenant, `forum_topics:manage` GraphQL adapter over the unchanged fork owner and immutable receipt; admin composition remains follow-up scope.
+- FORUM-21U connects `forkForumTopicReplyBranch` to the fork owner using the admitted `StorageScope` and `forum_topics:manage`. FORUM-21W provides the Leptos and Next-admin screens.
 - FORUM-21V composes `splitForumTopicReplies` in the module-owned Leptos and Next-admin surfaces with stable retry/target identities and no transport-local movement policy.
 - FORUM-24A adds `ForumTopicRouteService`, a twelve-hex topic identity, exact-locale canonical descriptors and an append-only redirect/tombstone ledger; host mounting and owner write composition remain follow-up scope.
 - FORUM-24B composes immutable localized source-route redirects into new topic merges in the same owner transaction without changing merge receipts or events.

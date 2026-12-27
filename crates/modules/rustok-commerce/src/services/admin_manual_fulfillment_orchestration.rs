@@ -2,12 +2,13 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use rustok_api::{PortContext, PortError};
-use rustok_fulfillment::{
+use rustok_fulfillment_ports::MANUAL_FULFILLMENT_PROVIDER_ID;
+use rustok_fulfillment_ports::{
     CreateAdminFulfillmentRequest, CreateFulfillmentInput, CreateFulfillmentItemInput,
-    FulfillmentAdminCreateCommandPort, FulfillmentReadPort, FulfillmentResponse,
-    ListFulfillmentProjectionsRequest, MANUAL_FULFILLMENT_PROVIDER_ID,
+    FulfillmentAdminCreateCommandPort,
 };
 use rustok_fulfillment_ports::{
+    FulfillmentReadPort, FulfillmentResponse, ListFulfillmentProjectionsRequest,
     ReadShippingOptionProjectionRequest, ShippingOptionReadPort, ShippingOptionResponse,
 };
 use rustok_order::{OrderLineItemResponse, OrderReadPort, ReadOrderProjectionRequest};

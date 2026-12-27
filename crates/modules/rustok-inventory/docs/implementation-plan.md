@@ -1,6 +1,22 @@
 # Implementation plan for `rustok-inventory`
 
 
+## Selected checkout cancellation/compensation native contract
+
+The owner now binds its existing cancellation, compensation, adoption
+verification and residual proof functions behind one
+`InventoryCheckoutCancellationTransactionPort` with host-supplied
+transaction type. Inventory retains all physical storage and Events;
+Commerce correlates its immutable journal and Order lock, passing the
+original borrowed native transaction. No SQL, migrations or receipt keys
+change. Tracked fresh admission and SKU-less residual proof are distinct;
+a withdrawn capability fails closed. Ordinary/incomplete historical path
+remains under its existing Order/schema fence, and completed cancellation
+replay remains Order-owned. The Commerce normal/build dependency graph
+excludes Inventory's root; the native owner is dev-only in Commerce.
+See the [Commerce plan](../../rustok-commerce/docs/implementation-plan.md#selected-native-checkout-cancellationcompensation-and-inventory-root-removal)
+for scoped runtime results.
+
 ## Selected native shipment transaction contract
 
 The host selects the public `InventoryShipmentNativePort<DatabaseTransaction>`

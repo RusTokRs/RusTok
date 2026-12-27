@@ -76,32 +76,9 @@ impl From<provider_operation::Model> for ProviderOperationSnapshot {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct PendingCreateLabelOperation {
-    pub id: Uuid,
-    pub tenant_id: Uuid,
-    pub fulfillment_id: Uuid,
-    pub order_id: Uuid,
-    pub provider_id: String,
-    pub status: String,
-    pub created_at: DateTime<FixedOffset>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum PendingCreateLabelSweepEntry {
-    Ready(PendingCreateLabelOperation),
-    Orphan {
-        id: Uuid,
-        tenant_id: Uuid,
-        fulfillment_id: Uuid,
-    },
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct PendingCreateLabelOperationsPage {
-    pub entries: Vec<PendingCreateLabelSweepEntry>,
-    pub next_cursor: Option<(DateTime<FixedOffset>, Uuid)>,
-}
+pub use rustok_fulfillment_ports::{
+    PendingCreateLabelOperation, PendingCreateLabelOperationsPage, PendingCreateLabelSweepEntry,
+};
 
 #[derive(Clone)]
 pub struct FulfillmentProviderOperationJournal {

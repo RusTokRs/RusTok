@@ -53,7 +53,7 @@ pub mod forum_topic_merge_solution_resolution;
 pub mod forum_topic_merge_subscription_reconciliation;
 pub mod forum_topic_merge_tag_reconciliation;
 pub mod forum_topic_merge_vote_reconciliation;
-pub mod forum_topic_move_operation;
+pub(crate) mod forum_topic_move_operation;
 pub mod forum_topic_read_state;
 pub mod forum_topic_reply_create_audience_channel;
 pub mod forum_topic_reply_create_audience_group;
@@ -98,7 +98,6 @@ pub use forum_topic_merge_solution_resolution::Entity as ForumTopicMergeSolution
 pub use forum_topic_merge_subscription_reconciliation::Entity as ForumTopicMergeSubscriptionReconciliationEntity;
 pub use forum_topic_merge_tag_reconciliation::Entity as ForumTopicMergeTagReconciliationEntity;
 pub use forum_topic_merge_vote_reconciliation::Entity as ForumTopicMergeVoteReconciliationEntity;
-pub use forum_topic_move_operation::Entity as ForumTopicMoveOperationEntity;
 pub use forum_topic_read_state::Entity as ForumTopicReadStateEntity;
 pub use forum_topic_reply_create_audience_policy::Entity as ForumTopicReplyCreateAudiencePolicyEntity;
 pub use forum_topic_revision::Entity as ForumTopicRevision;

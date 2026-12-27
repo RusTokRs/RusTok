@@ -34,6 +34,8 @@ pub struct StorefrontCheckoutRuntime {
     storefront_languages: Option<rustok_api::StorefrontLanguages>,
     region_read_port: Option<Arc<dyn RegionReadPort>>,
     checkout_inventory: Option<rustok_inventory_ports::InventoryCheckoutPorts>,
+    fulfillment_execution_port:
+        Option<Arc<dyn rustok_fulfillment_ports::CheckoutFulfillmentExecutionPort>>,
     order_compensation_port: Option<Arc<dyn CheckoutOrderCompensationPort>>,
     payment_compensation_port: Option<Arc<dyn CheckoutPaymentCompensationPort>>,
     payment_collection_port: Option<Arc<dyn PaymentCollectionPort>>,
@@ -70,7 +72,10 @@ impl StorefrontCheckoutRuntime {
         ))
         .with_storefront_languages(crate::graphql_runtime::storefront_languages_from_host(host))
         .with_host_stored_channel_admission(Some(host))
-        .with_order_native_runtime(host.shared_get());
+        .with_order_native_runtime(host.shared_get())
+        .with_fulfillment_execution_port(
+            crate::graphql_runtime::selected_checkout_fulfillment_from_host(host),
+        );
         #[cfg(feature = "marketplace-financial")]
         let runtime = runtime
             .with_marketplace_financial(host.shared_get::<crate::MarketplaceFinancialRuntime>());
@@ -110,6 +115,7 @@ impl StorefrontCheckoutRuntime {
             storefront_languages: None,
             region_read_port: None,
             checkout_inventory: None,
+            fulfillment_execution_port: None,
             order_compensation_port: None,
             payment_compensation_port: None,
             payment_collection_port: None,
@@ -253,6 +259,20 @@ impl StorefrontCheckoutRuntime {
     pub(crate) fn with_region_read_port(mut self, port: Option<Arc<dyn RegionReadPort>>) -> Self {
         self.region_read_port = port;
         self
+    }
+
+    pub fn with_fulfillment_execution_port(
+        mut self,
+        port: Option<Arc<dyn rustok_fulfillment_ports::CheckoutFulfillmentExecutionPort>>,
+    ) -> Self {
+        self.fulfillment_execution_port = port;
+        self
+    }
+
+    pub(crate) fn selected_fulfillment_execution_port(
+        &self,
+    ) -> Option<Arc<dyn rustok_fulfillment_ports::CheckoutFulfillmentExecutionPort>> {
+        self.fulfillment_execution_port.clone()
     }
 
     pub fn with_host_checkout_inventory(self, host: &rustok_api::HostRuntimeContext) -> Self {

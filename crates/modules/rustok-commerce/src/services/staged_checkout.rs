@@ -476,6 +476,14 @@ fn pipeline_failure_disposition(error: &CheckoutStagePipelineError) -> FailureDi
         };
     }
     match error {
+        // A malformed response may follow a committed ensure; it is not proof
+        // that the fulfillment set or carrier effects were never created.
+        CheckoutStagePipelineError::FulfillmentStage(CheckoutFulfillmentStageError::Boundary {
+            code,
+            ..
+        }) if code == rustok_fulfillment_ports::CHECKOUT_FULFILLMENT_MANUAL_RECONCILIATION_CODE => {
+            FailureDisposition::ReconciliationRequired
+        }
         CheckoutStagePipelineError::FulfillmentStage(CheckoutFulfillmentStageError::Boundary {
             retryable: true,
             ..
@@ -553,6 +561,12 @@ fn pipeline_error_code(error: &CheckoutStagePipelineError) -> String {
         #[cfg(feature = "marketplace-financial")]
         CheckoutStagePipelineError::MarketplaceFinancial(_) => {
             "checkout.marketplace_financial_operator_review".to_string()
+        }
+        CheckoutStagePipelineError::FulfillmentStage(CheckoutFulfillmentStageError::Boundary {
+            code,
+            ..
+        }) if code == rustok_fulfillment_ports::CHECKOUT_FULFILLMENT_MANUAL_RECONCILIATION_CODE => {
+            code.clone()
         }
         CheckoutStagePipelineError::OrderStage(error) => error
             .bounded_failure()
@@ -673,6 +687,7 @@ pub(crate) async fn read_completed_checkout(
     db: sea_orm::DatabaseConnection,
     events: TransactionalEventBus,
     order_native_runtime: Option<rustok_order::OrderServiceRuntime>,
+    fulfillment_port: Arc<dyn rustok_fulfillment_ports::CheckoutFulfillmentExecutionPort>,
     atomic_cart: AtomicCartCheckoutHandle,
     cart_port: Arc<dyn rustok_cart::CartCheckoutPort>,
     tenant_id: Uuid,
@@ -731,10 +746,11 @@ pub(crate) async fn read_completed_checkout(
         .load_payment_captured_state(tenant_id, operation.id, ready.order, ready.plan)
         .await
         .map_err(CheckoutStagePipelineError::from)?;
-    let fulfilled = super::CheckoutFulfillmentStageExecutor::new(db.clone(), events.clone())
-        .read_completed_fulfillment_state(tenant_id, captured)
-        .await
-        .map_err(CheckoutStagePipelineError::from)?;
+    let fulfilled =
+        super::CheckoutFulfillmentStageExecutor::new(db.clone(), events.clone(), fulfillment_port)
+            .read_completed_fulfillment_state(tenant_id, captured)
+            .await
+            .map_err(CheckoutStagePipelineError::from)?;
     let completed = super::CheckoutFinalizationExecutor::new(db, events, cart_port)
         .read_completed(tenant_id, actor_id, fulfilled)
         .await
@@ -1034,6 +1050,26 @@ mod tests {
             pipeline_failure_disposition(&error),
             FailureDisposition::Retryable
         ));
+    }
+
+    #[test]
+    fn mismatched_fulfillment_reply_preserves_existing_checkout_for_reconciliation() {
+        let code = rustok_fulfillment_ports::CHECKOUT_FULFILLMENT_MANUAL_RECONCILIATION_CODE;
+        for stage in ["ensure_fulfillments", "read_fulfillments"] {
+            let error = CheckoutStagePipelineError::FulfillmentStage(
+                CheckoutFulfillmentStageError::Boundary {
+                    stage,
+                    code: code.to_string(),
+                    message: "checkout requires reconciliation".into(),
+                    retryable: false,
+                },
+            );
+            assert!(matches!(
+                pipeline_failure_disposition(&error),
+                FailureDisposition::ReconciliationRequired
+            ));
+            assert_eq!(pipeline_error_code(&error), code);
+        }
     }
 
     #[test]

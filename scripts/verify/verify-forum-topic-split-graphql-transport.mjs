@@ -42,8 +42,6 @@ for (const needle of [
   "rustok_api::graphql::require_graphql_auth(ctx, permissions, message)?",
   "if auth.tenant_id.is_nil()",
   "if auth.user_id.is_nil()",
-  "pub(crate) fn resolve_tenant_scope(",
-  "Permission denied: tenant scope mismatch",
 ]) {
   assert.ok(
     graphqlMod.includes(needle),
@@ -66,8 +64,8 @@ assert.equal(contract.transport, "graphql");
 assert.equal(contract.owner_service, "ForumTopicSplitService");
 assert.equal(contract.authorization.module_must_be_enabled, "forum");
 assert.equal(contract.authorization.required_permission, "forum_topics:manage");
-assert.equal(contract.authorization.tenant_is_derived_from_routed_TenantContext, true);
-assert.equal(contract.authorization.optional_tenant_argument_must_equal_routed_tenant, true);
+assert.equal(contract.authorization.storage_scope_source, "authenticated_request");
+assert.deepEqual(contract.command.arguments, ["sourceTopicId", "input"]);
 assert.equal(contract.command.field, "splitForumTopicReplies");
 assert.equal(contract.command.input_type, "SplitForumTopicRepliesGraphqlInput");
 assert.equal(contract.command.result_type, "GqlForumTopicSplit");
@@ -76,10 +74,6 @@ assert.equal(contract.receipt_result.returns_immutable_owner_receipt, true);
 assert.equal(contract.receipt_result.exact_replay_returns_same_result, true);
 assert.equal(contract.composition.resolver_contains_no_split_business_logic, true);
 assert.equal(contract.composition.raw_split_receipt_or_item_table_access_in_resolver, false);
-assert.equal(contract.compatibility.owner_command_changed, false);
-assert.equal(contract.compatibility.receipt_schema_changed, false);
-assert.equal(contract.compatibility.semantic_event_schema_changed, false);
-assert.equal(contract.compatibility.graphql_field_is_additive, true);
 assert.equal(ownerContract.contract, "forum_topic_split_owner_v1");
 assert.equal(ownerContract.task, "FORUM-21P");
 assert.equal(ownerContract.command, "split_selected_replies");
@@ -94,8 +88,7 @@ includesAll(
     "ctx.data::<DatabaseConnection>()?",
     "ctx.data::<TransactionalEventBus>()?",
     "super::require_forum_permission(",
-    "super::request_storage(ctx, binding_hint)?",
-    '#[graphql(name = "tenantId")]',
+    "StorageScope::graphql(ctx, None)?",
     "storage: StorageScope",
     "Permission::FORUM_TOPICS_MANAGE",
     "Permission denied: forum_topics:manage required",
@@ -113,6 +106,9 @@ includesAll(
 );
 
 for (const forbidden of [
+  "tenantId",
+  "binding_hint",
+  "resolve_tenant_scope",
   "resolve_canonical_topic",
   "forum_topic_split_operations",
   "forum_topic_split_reply_items",
@@ -158,7 +154,7 @@ includesAll(
     '"GqlForumTopicSplit"',
     '"replyIds"',
     '"sourceResultingPublishedReplyCount"',
-    "graphql_split_adapter_uses_routed_tenant_manage_scope_and_owner_service",
+    "graphql_split_adapter_uses_admitted_storage_and_owner_service",
   ],
   "GraphQL schema contract",
 );
@@ -181,8 +177,7 @@ includesAll(
     "forum_topics:manage",
     "ForumTopicSplitService::split_selected_replies",
     "immutable owner receipt",
-    "FORUM-21` entry remains `planned`",
-    "No command above was run by the implementation agent",
+    "`StorageScope` admitted from the authenticated request",
   ],
   "FORUM-21R handoff",
 );
@@ -221,5 +216,5 @@ assert.ok(!plan.includes("idempotent split-selected-replies workflow with immuta
 assert.ok(!plan.includes("idempotent reply-branch fork workflow with explicit copy/identity policy"));
 
 console.log(
-  "FORUM-21R topic split GraphQL transport source is ready; maintainer execution and admin composition remain pending.",
+  "FORUM-21R topic split GraphQL transport source is ready; runtime verification remains pending.",
 );

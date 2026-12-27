@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use rustok_api::{PLATFORM_FALLBACK_LOCALE, PortActor, PortContext};
 use rustok_core::events::TransactionalEventBus;
-use rustok_fulfillment::CheckoutFulfillmentExecutionPort as CanonicalCheckoutFulfillmentExecutionPort;
+use rustok_fulfillment_ports::CheckoutFulfillmentExecutionPort as CanonicalCheckoutFulfillmentExecutionPort;
 use rustok_order::{
     CheckoutOrderPaymentSettlementPort as CanonicalCheckoutOrderPaymentSettlementPort,
     OrderResponse,
@@ -23,7 +23,7 @@ use super::{
 use fulfillment_execution_port::{
     CheckoutFulfillmentCommand, CheckoutFulfillmentExecutionPort, CheckoutFulfillmentItemCommand,
     EnsureCheckoutFulfillmentsRequest, FulfillmentResponse, ReadCheckoutFulfillmentsRequest,
-    in_process_checkout_fulfillment_execution_port, wrap_checkout_fulfillment_execution_port,
+    wrap_checkout_fulfillment_execution_port,
 };
 use order_payment_settlement_port::{
     CheckoutOrderPaymentSettlementPort, OrderLineItemResponse, SettleCheckoutOrderPaymentRequest,
@@ -249,9 +249,10 @@ mod fulfillment_execution_port {
 
     use super::owner_execution_boundary::{BoundaryPortError, sanitize_owner_error};
 
-    pub use ::rustok_fulfillment::{
+    pub use ::rustok_fulfillment_ports::FulfillmentResponse;
+    pub use ::rustok_fulfillment_ports::{
         CheckoutFulfillmentCommand, CheckoutFulfillmentItemCommand,
-        EnsureCheckoutFulfillmentsRequest, FulfillmentResponse, ReadCheckoutFulfillmentsRequest,
+        EnsureCheckoutFulfillmentsRequest, ReadCheckoutFulfillmentsRequest,
     };
 
     #[async_trait::async_trait]
@@ -270,7 +271,7 @@ mod fulfillment_execution_port {
     }
 
     struct SanitizingCheckoutFulfillmentExecutionPort {
-        inner: Arc<dyn ::rustok_fulfillment::CheckoutFulfillmentExecutionPort>,
+        inner: Arc<dyn ::rustok_fulfillment_ports::CheckoutFulfillmentExecutionPort>,
     }
 
     #[async_trait::async_trait]
@@ -281,18 +282,36 @@ mod fulfillment_execution_port {
             request: EnsureCheckoutFulfillmentsRequest,
         ) -> Result<Vec<FulfillmentResponse>, BoundaryPortError> {
             let error_context = context.clone();
-            self.inner
+            let mut expected = request.clone();
+            expected.plans.sort_by_key(|plan| plan.index);
+            let result = self
+                .inner
                 .ensure_checkout_fulfillments(context, request)
                 .await
-                .map_err(|error| {
-                    sanitize_owner_error(
-                        &error_context,
-                        "rustok_fulfillment",
-                        "ensure_checkout_fulfillments",
-                        "ensure_fulfillments",
-                        error,
-                    )
-                })
+                .and_then(|response| {
+                    rustok_fulfillment_ports::validate_checkout_fulfillment_response(
+                        uuid::Uuid::parse_str(&error_context.tenant_id).map_err(|_| {
+                            rustok_api::PortError::validation(
+                                "fulfillment.checkout_tenant_invalid",
+                                "checkout tenant is invalid",
+                            )
+                        })?,
+                        expected.order_id,
+                        expected.customer_id,
+                        &expected.plans,
+                        &response,
+                    )?;
+                    Ok(response)
+                });
+            result.map_err(|error| {
+                sanitize_owner_error(
+                    &error_context,
+                    "rustok_fulfillment",
+                    "ensure_checkout_fulfillments",
+                    "ensure_fulfillments",
+                    error,
+                )
+            })
         }
 
         async fn read_checkout_fulfillments(
@@ -301,31 +320,40 @@ mod fulfillment_execution_port {
             request: ReadCheckoutFulfillmentsRequest,
         ) -> Result<Vec<FulfillmentResponse>, BoundaryPortError> {
             let error_context = context.clone();
-            self.inner
+            let expected = request.clone();
+            let result = self
+                .inner
                 .read_checkout_fulfillments(context, request)
                 .await
-                .map_err(|error| {
-                    sanitize_owner_error(
-                        &error_context,
-                        "rustok_fulfillment",
-                        "read_checkout_fulfillments",
-                        "read_fulfillments",
-                        error,
-                    )
-                })
+                .and_then(|response| {
+                    rustok_fulfillment_ports::validate_checkout_fulfillment_response(
+                        uuid::Uuid::parse_str(&error_context.tenant_id).map_err(|_| {
+                            rustok_api::PortError::validation(
+                                "fulfillment.checkout_tenant_invalid",
+                                "checkout tenant is invalid",
+                            )
+                        })?,
+                        expected.order_id,
+                        expected.customer_id,
+                        &expected.expected_plans,
+                        &response,
+                    )?;
+                    Ok(response)
+                });
+            result.map_err(|error| {
+                sanitize_owner_error(
+                    &error_context,
+                    "rustok_fulfillment",
+                    "read_checkout_fulfillments",
+                    "read_fulfillments",
+                    error,
+                )
+            })
         }
     }
 
-    pub fn in_process_checkout_fulfillment_execution_port(
-        db: sea_orm::DatabaseConnection,
-    ) -> Arc<dyn CheckoutFulfillmentExecutionPort> {
-        wrap_checkout_fulfillment_execution_port(
-            ::rustok_fulfillment::in_process_checkout_fulfillment_execution_port(db),
-        )
-    }
-
     pub(crate) fn wrap_checkout_fulfillment_execution_port(
-        inner: Arc<dyn ::rustok_fulfillment::CheckoutFulfillmentExecutionPort>,
+        inner: Arc<dyn ::rustok_fulfillment_ports::CheckoutFulfillmentExecutionPort>,
     ) -> Arc<dyn CheckoutFulfillmentExecutionPort> {
         Arc::new(SanitizingCheckoutFulfillmentExecutionPort { inner })
     }
@@ -432,9 +460,13 @@ pub struct CheckoutFulfillmentStageExecutor {
 }
 
 impl CheckoutFulfillmentStageExecutor {
-    pub fn new(db: sea_orm::DatabaseConnection, event_bus: TransactionalEventBus) -> Self {
+    pub fn new(
+        db: sea_orm::DatabaseConnection,
+        event_bus: TransactionalEventBus,
+        fulfillment_port: Arc<dyn CanonicalCheckoutFulfillmentExecutionPort>,
+    ) -> Self {
         Self {
-            fulfillment_port: in_process_checkout_fulfillment_execution_port(db.clone()),
+            fulfillment_port: wrap_checkout_fulfillment_execution_port(fulfillment_port),
             order_payment_port: in_process_checkout_order_payment_settlement_port(
                 db.clone(),
                 event_bus.clone(),

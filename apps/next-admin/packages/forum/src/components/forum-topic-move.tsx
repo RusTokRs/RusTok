@@ -18,10 +18,7 @@ import {
   type ForumTopicMoveReceipt
 } from '../core/topic-move';
 
-type ClientGqlOpts = Pick<
-  GqlOpts,
-  'tenantId' | 'tenantSlug' | 'expectedSessionId'
->;
+type ClientGqlOpts = Pick<GqlOpts, 'expectedSessionId'>;
 
 const COPY = {
   en: {

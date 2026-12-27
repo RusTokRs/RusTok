@@ -1,10 +1,7 @@
-use std::{collections::BTreeSet, sync::Arc};
+use std::sync::Arc;
 
 use rustok_api::{PortContext, PortError};
-use rustok_fulfillment::{
-    FulfillmentReadPort, FulfillmentResponse, ListFulfillmentProjectionsRequest,
-    MAX_SHIPMENT_STOCK_ITEMS,
-};
+use rustok_fulfillment_ports::{FulfillmentReadPort, FulfillmentResponse};
 use rustok_order::{
     CompleteOrderReturnInput, CompleteOrderReturnRequest, CreateOrderChangeInput,
     CreateOrderChangeRequest, CreateOrderReturnRequest, ListOrderReturnProjectionsRequest,
@@ -26,7 +23,7 @@ use super::{
         ReturnDecisionInput, ReturnDecisionResponse, ReturnRefundDecisionInput,
     },
     return_refund_value::{
-        resolve_return_refund_amount, return_refundable_value,
+        read_return_shipment_history, resolve_return_refund_amount, return_refundable_value,
         validate_return_quantities_were_shipped,
     },
 };
@@ -469,64 +466,13 @@ impl ReturnDecisionOwnerOrchestrationService {
         tenant_id: Uuid,
         order_id: Uuid,
     ) -> PostOrderOrchestrationResult<Vec<FulfillmentResponse>> {
-        const PAGE_SIZE: u64 = 100;
-        const MAX_SHIPMENTS: u64 = 1024;
-        let mut result = Vec::new();
-        let mut expected_total = None;
-        let mut shipment_ids = BTreeSet::new();
-        let mut item_ids = BTreeSet::new();
-        for page in 1..=MAX_SHIPMENTS.div_ceil(PAGE_SIZE) {
-            let response = self
-                .fulfillment_reads
-                .list_fulfillment_projections(
-                    owner_read_context_for(context, "list_return_shipments", order_id),
-                    ListFulfillmentProjectionsRequest {
-                        page,
-                        per_page: PAGE_SIZE,
-                        status: None,
-                        order_id: Some(order_id),
-                        customer_id: None,
-                    },
-                )
-                .await
-                .map_err(fulfillment_read_error)?;
-            let total = *expected_total.get_or_insert(response.total);
-            let expected_count = total.saturating_sub(result.len() as u64).min(PAGE_SIZE);
-            if total > MAX_SHIPMENTS
-                || response.total != total
-                || response.items.len() as u64 != expected_count
-            {
-                return Err(invalid_shipment_scope());
-            }
-
-            for shipment in response.items {
-                let mut order_lines = BTreeSet::new();
-                if shipment.tenant_id != tenant_id
-                    || shipment.order_id != order_id
-                    || shipment.id.is_nil()
-                    || !shipment_ids.insert(shipment.id)
-                    || shipment.items.len() > MAX_SHIPMENT_STOCK_ITEMS
-                    || shipment.items.iter().any(|item| {
-                        item.id.is_nil()
-                            || !item_ids.insert(item.id)
-                            || item.fulfillment_id != shipment.id
-                            || item.order_line_item_id.is_nil()
-                            || !order_lines.insert(item.order_line_item_id)
-                            || item.quantity <= 0
-                            || !(0..=item.quantity).contains(&item.shipped_quantity)
-                            || !(0..=item.shipped_quantity).contains(&item.delivered_quantity)
-                    })
-                {
-                    return Err(invalid_shipment_scope());
-                }
-                result.push(shipment);
-            }
-
-            if result.len() as u64 == total {
-                return Ok(result);
-            }
-        }
-        Err(invalid_shipment_scope())
+        read_return_shipment_history(
+            self.fulfillment_reads.as_ref(),
+            &owner_read_context_for(context, "list_return_shipments", order_id),
+            tenant_id,
+            order_id,
+        )
+        .await
     }
 }
 
@@ -535,20 +481,6 @@ fn unverified_refund_scope() -> PortError {
         "return_decision.refund_scope_unverified",
         "Payment returned an unverified refund scope",
     )
-}
-
-fn fulfillment_read_error(error: PortError) -> PostOrderOrchestrationError {
-    PostOrderOrchestrationError::OwnerPort {
-        owner: "fulfillment",
-        error,
-    }
-}
-
-fn invalid_shipment_scope() -> PostOrderOrchestrationError {
-    fulfillment_read_error(PortError::invariant_violation(
-        "return_decision.fulfillment_scope_unverified",
-        "cannot verify the complete shipment history for the return",
-    ))
 }
 
 fn validate_return_payment_collection_order(

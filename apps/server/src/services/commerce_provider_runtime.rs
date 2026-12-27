@@ -379,54 +379,198 @@ pub fn attach_commerce_provider_registries(
 
     #[cfg(all(feature = "mod-commerce", feature = "mod-fulfillment"))]
     let host = {
+        use rustok_fulfillment_ports::{
+            CheckoutFulfillmentExecutionBinding, CheckoutFulfillmentExecutionPort,
+        };
+        type Execution = Arc<dyn CheckoutFulfillmentExecutionPort>;
+        let enabled = host
+            .shared_get::<rustok_core::ModuleRegistry>()
+            .or_else(|| server.shared_get::<rustok_core::ModuleRegistry>())
+            .is_none_or(|registry| registry.contains("fulfillment"));
+        let selected = if !enabled {
+            None
+        } else if let Some(explicit) = host.shared_get::<Option<Execution>>() {
+            explicit
+        } else if let Some(registered) = host
+            .shared_get::<CheckoutFulfillmentExecutionBinding>()
+            .and_then(|binding| binding.port())
+            .or_else(|| host.shared_get::<Execution>())
+        {
+            Some(registered)
+        } else {
+            server.shared_get::<Option<Execution>>().unwrap_or_else(|| {
+                server
+                    .shared_get::<CheckoutFulfillmentExecutionBinding>()
+                    .and_then(|binding| binding.port())
+                    .or_else(|| server.shared_get::<Execution>())
+                    .or_else(|| {
+                        Some(
+                            rustok_fulfillment::in_process_checkout_fulfillment_execution_port(
+                                host.db_clone(),
+                            ),
+                        )
+                    })
+            })
+        };
+        // A generated default belongs only to this host. Explicit withdrawal
+        // masks stale registrations rather than rebuilding another authority.
+        host.with_shared_value(selected)
+    };
+
+    #[cfg(all(feature = "mod-commerce", feature = "mod-fulfillment"))]
+    let host = {
         use rustok_commerce::graphql_runtime::CommerceShippingOptionReadRuntime;
         use rustok_fulfillment_ports::ShippingOptionReadBinding;
 
-        let runtime = host
+        let enabled = host
+            .shared_get::<rustok_core::ModuleRegistry>()
+            .or_else(|| server.shared_get::<rustok_core::ModuleRegistry>())
+            .is_none_or(|registry| registry.contains("fulfillment"));
+        let selected = if !enabled {
+            None
+        } else if let Some(explicit) = host.shared_get::<Option<ShippingOptionReadBinding>>() {
+            explicit.map(|binding| {
+                CommerceShippingOptionReadRuntime::new(binding.storefront, binding.admin)
+            })
+        } else if let Some(registered) = host
             .shared_get::<ShippingOptionReadBinding>()
             .map(|binding| {
                 CommerceShippingOptionReadRuntime::new(binding.storefront, binding.admin)
             })
             .or_else(|| host.shared_get::<CommerceShippingOptionReadRuntime>())
-            .or_else(|| server.shared_get::<CommerceShippingOptionReadRuntime>())
-            .unwrap_or_else(|| CommerceShippingOptionReadRuntime::in_process(server.db_clone()));
-        server.shared_insert(runtime.clone());
-        host.with_shared_value(runtime)
+        {
+            server.shared_insert(registered.clone());
+            Some(registered)
+        } else {
+            server
+                .shared_get::<Option<ShippingOptionReadBinding>>()
+                .map(|selected| {
+                    selected.map(|binding| {
+                        CommerceShippingOptionReadRuntime::new(binding.storefront, binding.admin)
+                    })
+                })
+                .unwrap_or_else(|| {
+                    server
+                        .shared_get::<CommerceShippingOptionReadRuntime>()
+                        .or_else(|| {
+                            Some(CommerceShippingOptionReadRuntime::new(
+                                rustok_fulfillment::in_process_shipping_option_read_port(
+                                    server.db_clone(),
+                                ),
+                                rustok_fulfillment::in_process_shipping_option_admin_read_port(
+                                    server.db_clone(),
+                                ),
+                            ))
+                        })
+                })
+        };
+        let binding = selected
+            .as_ref()
+            .map(CommerceShippingOptionReadRuntime::binding);
+        host.with_shared_value(binding).with_shared_value(
+            selected.unwrap_or_else(CommerceShippingOptionReadRuntime::unavailable),
+        )
     };
 
     #[cfg(all(feature = "mod-commerce", feature = "mod-fulfillment"))]
     let host = {
-        let runtime = host
-            .shared_get::<rustok_fulfillment_ports::ShippingOptionAdminCommandBinding>()
+        use rustok_fulfillment_ports::{
+            ShippingOptionAdminCommandBinding, ShippingOptionAdminCommandPort,
+            ShippingOptionAdminCommandRuntime,
+        };
+        type Write = Arc<dyn ShippingOptionAdminCommandPort>;
+        let enabled = host
+            .shared_get::<rustok_core::ModuleRegistry>()
+            .or_else(|| server.shared_get::<rustok_core::ModuleRegistry>())
+            .is_none_or(|registry| registry.contains("fulfillment"));
+        let selected = if !enabled {
+            None
+        } else if let Some(explicit) = host.shared_get::<Option<Write>>() {
+            explicit.map(ShippingOptionAdminCommandRuntime::from_module_writer)
+        } else if let Some(registered) = host
+            .shared_get::<ShippingOptionAdminCommandBinding>()
             .and_then(|binding| binding.writer())
-            .map(rustok_fulfillment::ShippingOptionAdminCommandRuntime::from_module_writer)
-            .or_else(|| host.shared_get::<rustok_fulfillment::ShippingOptionAdminCommandRuntime>())
-            .or_else(|| {
-                server.shared_get::<rustok_fulfillment::ShippingOptionAdminCommandRuntime>()
-            })
-            .unwrap_or_else(|| {
-                rustok_fulfillment::ShippingOptionAdminCommandRuntime::in_process(server.db_clone())
-            });
-        server.shared_insert(runtime.clone());
-        host.with_shared_value(runtime)
+            .or_else(|| host.shared_get::<Write>())
+            .map(ShippingOptionAdminCommandRuntime::from_module_writer)
+            .or_else(|| host.shared_get::<ShippingOptionAdminCommandRuntime>())
+        {
+            server.shared_insert(registered.clone());
+            Some(registered)
+        } else {
+            server
+                .shared_get::<Option<Write>>()
+                .map(|selected| selected.map(ShippingOptionAdminCommandRuntime::from_module_writer))
+                .unwrap_or_else(|| {
+                    server
+                        .shared_get::<ShippingOptionAdminCommandRuntime>()
+                        .or_else(|| {
+                            Some(ShippingOptionAdminCommandRuntime::new(
+                                rustok_fulfillment::in_process_shipping_option_admin_command_port(
+                                    server.db_clone(),
+                                ),
+                            ))
+                        })
+                })
+        };
+        let writer = selected
+            .as_ref()
+            .map(ShippingOptionAdminCommandRuntime::command_port);
+        host.with_shared_value(writer).with_shared_value(
+            selected.unwrap_or_else(ShippingOptionAdminCommandRuntime::unavailable),
+        )
     };
 
     #[cfg(all(feature = "mod-commerce", feature = "mod-fulfillment"))]
     let host = {
         use rustok_commerce::graphql_runtime::CommerceFulfillmentLifecycleReadRuntime;
-        use rustok_fulfillment_ports::FulfillmentLifecycleReadBinding;
+        use rustok_fulfillment_ports::{FulfillmentLifecycleReadBinding, FulfillmentReadPort};
 
-        let runtime = host
+        type Read = Arc<dyn FulfillmentReadPort>;
+        let enabled = host
+            .shared_get::<rustok_core::ModuleRegistry>()
+            .or_else(|| server.shared_get::<rustok_core::ModuleRegistry>())
+            .is_none_or(|registry| registry.contains("fulfillment"));
+        let selected = if !enabled {
+            None
+        } else if let Some(explicit) = host.shared_get::<Option<Read>>() {
+            explicit
+                .map(CommerceFulfillmentLifecycleReadRuntime::from_module_reader)
+                .map(|runtime| runtime.fulfillment_read_port())
+        } else if let Some(registered) = host
             .shared_get::<FulfillmentLifecycleReadBinding>()
             .and_then(|binding| binding.reader())
+            .or_else(|| host.shared_get::<Read>())
             .map(CommerceFulfillmentLifecycleReadRuntime::from_module_reader)
             .or_else(|| host.shared_get::<CommerceFulfillmentLifecycleReadRuntime>())
-            .or_else(|| server.shared_get::<CommerceFulfillmentLifecycleReadRuntime>())
-            .unwrap_or_else(|| {
-                CommerceFulfillmentLifecycleReadRuntime::in_process(server.db_clone())
-            });
-        server.shared_insert(runtime.clone());
-        host.with_shared_value(runtime)
+        {
+            // Preserve the explicitly registered server-wide owner across host composition.
+            // A host-local optional withdrawal never rewrites the registered server authority.
+            server.shared_insert(registered.clone());
+            Some(registered.fulfillment_read_port())
+        } else {
+            server
+                .shared_get::<Option<Read>>()
+                .map(|selected| {
+                    selected
+                        .map(CommerceFulfillmentLifecycleReadRuntime::from_module_reader)
+                        .map(|runtime| runtime.fulfillment_read_port())
+                })
+                .unwrap_or_else(|| {
+                    server
+                        .shared_get::<CommerceFulfillmentLifecycleReadRuntime>()
+                        .map(|runtime| runtime.fulfillment_read_port())
+                        .or_else(|| {
+                            Some(rustok_fulfillment::in_process_fulfillment_read_port(
+                                server.db_clone(),
+                            ))
+                        })
+                })
+        };
+        let runtime = selected
+            .clone()
+            .map(CommerceFulfillmentLifecycleReadRuntime::new)
+            .unwrap_or_else(CommerceFulfillmentLifecycleReadRuntime::unavailable);
+        host.with_shared_value(selected).with_shared_value(runtime)
     };
 
     #[cfg(all(feature = "mod-commerce", feature = "mod-order"))]
@@ -1025,24 +1169,151 @@ pub fn attach_commerce_provider_registries(
         host.with_shared_value(selected)
     };
 
+    #[cfg(all(feature = "mod-commerce", feature = "mod-fulfillment"))]
+    let host = {
+        use rustok_commerce::graphql_runtime::{
+            CommerceFulfillmentCommandRuntime, CommerceOrderReadRuntime,
+        };
+        use rustok_fulfillment_ports::{
+            FulfillmentAdminCommandBinding, FulfillmentAdminCommandPort,
+            FulfillmentAdminCommandRuntime, FulfillmentAdminCreateCommandBinding,
+            FulfillmentAdminCreateCommandPort, FulfillmentAdminCreateCommandRuntime,
+        };
+        type Lifecycle = Arc<dyn FulfillmentAdminCommandPort>;
+        type Create = Arc<dyn FulfillmentAdminCreateCommandPort>;
+        let enabled = host
+            .shared_get::<rustok_core::ModuleRegistry>()
+            .or_else(|| server.shared_get::<rustok_core::ModuleRegistry>())
+            .is_none_or(|registry| registry.contains("fulfillment"));
+        let registry = host
+            .shared_get::<rustok_fulfillment::providers::FulfillmentProviderRegistry>()
+            .unwrap_or_else(
+                rustok_fulfillment::providers::FulfillmentProviderRegistry::with_manual_provider,
+            );
+        let lifecycle = if enabled {
+            host.shared_get::<Option<Lifecycle>>()
+                .or_else(|| host.shared_get::<FulfillmentAdminCommandBinding>().and_then(|binding| binding.writer()).map(Some))
+                .or_else(|| host.shared_get::<Lifecycle>().map(Some))
+                .or_else(|| host.shared_get::<FulfillmentAdminCommandRuntime>().map(|runtime| Some(runtime.command_port())))
+                .or_else(|| host.shared_get::<CommerceFulfillmentCommandRuntime>().map(|runtime| Some(runtime.lifecycle_command_port())))
+                .or_else(|| server.shared_get::<Option<Lifecycle>>())
+                .or_else(|| server.shared_get::<Lifecycle>().map(Some))
+                .or_else(|| server.shared_get::<FulfillmentAdminCommandRuntime>().map(|runtime| Some(runtime.command_port())))
+                .or_else(|| server.shared_get::<CommerceFulfillmentCommandRuntime>().map(|runtime| Some(runtime.lifecycle_command_port())))
+                .unwrap_or_else(|| {
+                    let reads = host.shared_get::<CommerceOrderReadRuntime>()?;
+                    let inventory = rustok_commerce::graphql_runtime::selected_inventory_shipment_from_host(&host);
+                    let stock = rustok_commerce::inventory_shipment_stock_port(reads.order_read_port(), inventory);
+                    Some(rustok_fulfillment::in_process_fulfillment_admin_command_port_with_shipment_stock(
+                        server.db_clone(), registry.clone(), stock,
+                    ))
+                })
+        } else {
+            None
+        };
+        let create = if enabled {
+            host.shared_get::<Option<Create>>()
+                .or_else(|| {
+                    host.shared_get::<FulfillmentAdminCreateCommandBinding>()
+                        .and_then(|binding| binding.writer())
+                        .map(Some)
+                })
+                .or_else(|| host.shared_get::<Create>().map(Some))
+                .or_else(|| {
+                    host.shared_get::<FulfillmentAdminCreateCommandRuntime>()
+                        .map(|runtime| Some(runtime.command_port()))
+                })
+                .or_else(|| {
+                    host.shared_get::<CommerceFulfillmentCommandRuntime>()
+                        .map(|runtime| Some(runtime.create_command_port()))
+                })
+                .or_else(|| server.shared_get::<Option<Create>>())
+                .or_else(|| server.shared_get::<Create>().map(Some))
+                .or_else(|| {
+                    server
+                        .shared_get::<FulfillmentAdminCreateCommandRuntime>()
+                        .map(|runtime| Some(runtime.command_port()))
+                })
+                .or_else(|| {
+                    server
+                        .shared_get::<CommerceFulfillmentCommandRuntime>()
+                        .map(|runtime| Some(runtime.create_command_port()))
+                })
+                .unwrap_or_else(|| {
+                    Some(
+                        rustok_fulfillment::in_process_fulfillment_admin_create_command_port(
+                            server.db_clone(),
+                            registry,
+                        ),
+                    )
+                })
+        } else {
+            None
+        };
+        // The defaults are not cached across distinct Order/Inventory/native selections.
+        // Explicit optional withdrawal also replaces any stale combined carrier.
+        let runtime = CommerceFulfillmentCommandRuntime::new(
+            lifecycle
+                .clone()
+                .map(FulfillmentAdminCommandRuntime::new)
+                .unwrap_or_else(FulfillmentAdminCommandRuntime::unavailable),
+            create
+                .clone()
+                .map(FulfillmentAdminCreateCommandRuntime::new)
+                .unwrap_or_else(FulfillmentAdminCreateCommandRuntime::unavailable),
+        );
+        host.with_shared_value(lifecycle)
+            .with_shared_value(create)
+            .with_shared_value(runtime)
+    };
+
+    #[cfg(all(feature = "mod-commerce", feature = "mod-inventory"))]
+    let host = {
+        type Cancellation = rustok_inventory_ports::InventoryCheckoutCancellationNativePort<
+            sea_orm::DatabaseTransaction,
+        >;
+        let enabled = host
+            .shared_get::<rustok_core::ModuleRegistry>()
+            .or_else(|| server.shared_get::<rustok_core::ModuleRegistry>())
+            .is_none_or(|registry| registry.contains("inventory") && registry.contains("product"));
+        let selected = if enabled {
+            host.shared_get::<Option<Cancellation>>()
+                .or_else(|| host.shared_get::<Cancellation>().map(Some))
+                .or_else(|| server.shared_get::<Option<Cancellation>>())
+                .or_else(|| server.shared_get::<Cancellation>().map(Some))
+                .unwrap_or_else(|| {
+                    let reference = host
+                        .shared_get::<Option<rustok_inventory::InventoryProductAvailabilityRuntime>>()
+                        .flatten()?;
+                    let events = host.shared_get::<rustok_core::events::TransactionalEventBus>()
+                        .or_else(|| server.shared_get::<rustok_core::events::TransactionalEventBus>())?;
+                    Some(rustok_inventory::reservation_cancellation::in_process_checkout_cancellation_port(
+                        reference, events,
+                    ))
+                })
+        } else {
+            None
+        };
+        host.with_shared_value(selected)
+    };
+
     #[cfg(all(feature = "mod-commerce", feature = "mod-order"))]
     let host = {
         type Compensation = std::sync::Arc<dyn rustok_order::CheckoutOrderCompensationPort>;
         // Do not retain a synthesized compensation owner across distinct host selections.
-        // The selected native reference is passed into the Order transaction, not reconstructed.
+        // The selected Inventory participant joins the Order transaction, not reconstructed.
         let port = host.shared_get::<Option<Compensation>>()
             .or_else(|| host.shared_get::<Compensation>().map(Some))
             .or_else(|| server.shared_get::<Option<Compensation>>())
             .or_else(|| server.shared_get::<Compensation>().map(Some))
             .unwrap_or_else(|| {
-                let inventory_reference = host
-                    .shared_get::<Option<rustok_inventory::InventoryProductAvailabilityRuntime>>()
-                    .flatten()
-                    .unwrap_or_default();
+                let inventory_cancellation = host
+                    .shared_get::<Option<rustok_inventory_ports::InventoryCheckoutCancellationNativePort<sea_orm::DatabaseTransaction>>>()
+                    .flatten();
                 host.shared_get::<rustok_core::events::TransactionalEventBus>()
                     .or_else(|| server.shared_get::<rustok_core::events::TransactionalEventBus>())
                     .map(|events| rustok_commerce::services::checkout_inventory_order_cancellation::in_process_order_compensation_with_inventory_and_runtime(
-                        server.db_clone(), events, inventory_reference, host.shared_get(),
+                        server.db_clone(), events, inventory_cancellation, host.shared_get(),
                     ))
             });
         let host = host.with_shared_value(port.clone());
@@ -2173,6 +2444,76 @@ mod product_catalog_read_port_tests {
         );
         assert!(
             super::select_product_capability(&attached, &server, false, Some(reader)).is_none()
+        );
+    }
+
+    #[cfg(all(feature = "mod-commerce", feature = "mod-inventory"))]
+    #[tokio::test]
+    async fn checkout_cancellation_binding_is_selected_and_withdrawn_at_host_composition() {
+        type Cancellation = rustok_inventory_ports::InventoryCheckoutCancellationNativePort<
+            sea_orm::DatabaseTransaction,
+        >;
+        type Reference = rustok_inventory::InventoryProductAvailabilityRuntime;
+        let db = Database::connect("sqlite::memory:").await.unwrap();
+        let server = ServerRuntimeContext::new(db.clone(), RustokSettings::default());
+        let events = TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone())));
+        server.shared_insert(events.clone());
+        let cancellation =
+            rustok_inventory::reservation_cancellation::in_process_checkout_cancellation_port(
+                Reference::default(),
+                events,
+            );
+        let base =
+            rustok_api::HostRuntimeContext::new(db.clone()).with_shared_value(cancellation.clone());
+        let attached = attach_commerce_provider_registries(base.clone(), &server).unwrap();
+        assert!(Arc::ptr_eq(
+            &attached
+                .shared_get::<Option<Cancellation>>()
+                .flatten()
+                .unwrap(),
+            &cancellation
+        ));
+        let withheld = attach_commerce_provider_registries(
+            base.clone().with_shared_value(None::<Cancellation>),
+            &server,
+        )
+        .unwrap();
+        assert!(
+            withheld
+                .shared_get::<Option<Cancellation>>()
+                .unwrap()
+                .is_none()
+        );
+        let disabled = attach_commerce_provider_registries(
+            base.with_shared_value(rustok_core::ModuleRegistry::new()),
+            &server,
+        )
+        .unwrap();
+        assert!(
+            disabled
+                .shared_get::<Option<Cancellation>>()
+                .unwrap()
+                .is_none()
+        );
+        let no_reference = attach_commerce_provider_registries(
+            rustok_api::HostRuntimeContext::new(db.clone()).with_shared_value(None::<Reference>()),
+            &server,
+        )
+        .unwrap();
+        assert!(
+            no_reference
+                .shared_get::<Option<Cancellation>>()
+                .unwrap()
+                .is_none()
+        );
+        let native_default =
+            attach_commerce_provider_registries(rustok_api::HostRuntimeContext::new(db), &server)
+                .unwrap();
+        assert!(
+            native_default
+                .shared_get::<Option<Cancellation>>()
+                .unwrap()
+                .is_some()
         );
     }
 

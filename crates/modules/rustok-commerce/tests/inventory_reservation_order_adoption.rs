@@ -872,39 +872,49 @@ async fn mounted_checkout_cancellation(completed: bool) {
         rustok_payment::providers::PaymentProviderRegistry::with_manual_provider(),
     );
     if completed {
-        let unavailable = OrderCancellationOrchestrator::new(
-            db.clone(),
-            events.clone(),
-            rustok_fulfillment::in_process_fulfillment_read_port(db.clone()),
-            commands.clone(),
-            rustok_payment::in_process_payment_admin_read_port(db.clone()),
-            payments.collection_command_port(),
-            payments.refund_command_port(),
-            rustok_inventory::InventoryProductAvailabilityRuntime::default(),
-        );
-        let error = unavailable
-            .cancel(
-                context.clone(),
-                CancelOrderRequest {
-                    order_id: order.id,
-                    reason: None,
-                },
-            )
-            .await
-            .unwrap_err();
-        assert_eq!(error.code, "checkout.inventory_transaction_unavailable");
-        assert_eq!(stock.rows().await, saved);
-        assert_eq!(stock.levels().await, levels);
-        assert_eq!(journal_rows().await.unwrap(), mappings);
-        assert_eq!(count_events().await.unwrap(), event_count);
-        assert_eq!(
-            orders
-                .get_order(stock.tenant_id, order.id)
+        for selected in [
+            None,
+            Some(
+                rustok_inventory::reservation_cancellation::in_process_checkout_cancellation_port(
+                    rustok_inventory::InventoryProductAvailabilityRuntime::default(),
+                    events.clone(),
+                ),
+            ),
+        ] {
+            let unavailable = OrderCancellationOrchestrator::new(
+                db.clone(),
+                events.clone(),
+                rustok_fulfillment::in_process_fulfillment_read_port(db.clone()),
+                commands.clone(),
+                rustok_payment::in_process_payment_admin_read_port(db.clone()),
+                payments.collection_command_port(),
+                payments.refund_command_port(),
+                selected,
+            );
+            let error = unavailable
+                .cancel(
+                    context.clone(),
+                    CancelOrderRequest {
+                        order_id: order.id,
+                        reason: None,
+                    },
+                )
                 .await
-                .unwrap()
-                .status,
-            order.status
-        );
+                .unwrap_err();
+            assert_eq!(error.code, "checkout.inventory_transaction_unavailable");
+            assert_eq!(stock.rows().await, saved);
+            assert_eq!(stock.levels().await, levels);
+            assert_eq!(journal_rows().await.unwrap(), mappings);
+            assert_eq!(count_events().await.unwrap(), event_count);
+            assert_eq!(
+                orders
+                    .get_order(stock.tenant_id, order.id)
+                    .await
+                    .unwrap()
+                    .status,
+                order.status
+            );
+        }
     }
     let orchestrator = OrderCancellationOrchestrator::new(
         db.clone(),
@@ -914,7 +924,12 @@ async fn mounted_checkout_cancellation(completed: bool) {
         rustok_payment::in_process_payment_admin_read_port(db.clone()),
         payments.collection_command_port(),
         payments.refund_command_port(),
-        crate::product_reference::transaction(),
+        Some(
+            rustok_inventory::reservation_cancellation::in_process_checkout_cancellation_port(
+                crate::product_reference::transaction(),
+                events.clone(),
+            ),
+        ),
     );
     let cancel = || {
         orchestrator.cancel(

@@ -230,18 +230,13 @@ impl CommercePricingMutation {
             admin_cart_promotion_request(cart_id, &input, line_item_id, serde_json::Value::Null)?;
         let port_context = cart_promotion_port_context(tenant_id, cart_id, "preview", false);
         let error_context = port_context.clone();
-        let preview =
-            crate::graphql_runtime::cart_shipping_runtime_from_graphql_context(ctx, db.clone())
-                .promotion_port(db.clone())
-                .read_cart_promotion_preview(port_context, request)
-                .await
-                .map_err(|error| {
-                    pricing_port_graphql_error(
-                        &error_context,
-                        "preview_admin_cart_promotion",
-                        error,
-                    )
-                })?;
+        let preview = crate::graphql_runtime::cart_shipping_runtime_from_graphql_context(ctx)
+            .promotion_port(db.clone())
+            .read_cart_promotion_preview(port_context, request)
+            .await
+            .map_err(|error| {
+                pricing_port_graphql_error(&error_context, "preview_admin_cart_promotion", error)
+            })?;
 
         Ok(map_cart_promotion_preview(input.scope, preview))
     }
@@ -267,14 +262,13 @@ impl CommercePricingMutation {
         let request = admin_cart_promotion_request(cart_id, &input, line_item_id, metadata)?;
         let port_context = cart_promotion_port_context(tenant_id, cart_id, "apply", true);
         let error_context = port_context.clone();
-        let cart =
-            crate::graphql_runtime::cart_shipping_runtime_from_graphql_context(ctx, db.clone())
-                .promotion_port(db.clone())
-                .apply_cart_promotion(port_context, request)
-                .await
-                .map_err(|error| {
-                    pricing_port_graphql_error(&error_context, "apply_admin_cart_promotion", error)
-                })?;
+        let cart = crate::graphql_runtime::cart_shipping_runtime_from_graphql_context(ctx)
+            .promotion_port(db.clone())
+            .apply_cart_promotion(port_context, request)
+            .await
+            .map_err(|error| {
+                pricing_port_graphql_error(&error_context, "apply_admin_cart_promotion", error)
+            })?;
 
         Ok(cart.into())
     }

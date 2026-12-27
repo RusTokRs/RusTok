@@ -3,6 +3,7 @@ use rustok_api::{PortActor, PortContext, PortError, PortErrorKind};
 use uuid::Uuid;
 
 pub(super) fn fulfillment_query_context(
+    call_context: &crate::graphql_runtime::CommerceFulfillmentReadCallContext,
     tenant_id: Uuid,
     query_field: &'static str,
     operation: &'static str,
@@ -10,20 +11,13 @@ pub(super) fn fulfillment_query_context(
     order_id: Option<Uuid>,
 ) -> PortContext {
     let resource = fulfillment_id.or(order_id).unwrap_or(tenant_id);
-    with_current_graphql_public_channel(
-        PortContext::new(
-            tenant_id.to_string(),
-            PortActor::service("rustok-commerce.graphql-query-fulfillments"),
-            "en",
-            format!("graphql-fulfillment-lifecycle:{query_field}:{operation}:{resource}"),
-        )
-        .with_deadline(std::time::Duration::from_secs(2)),
+    let context = PortContext::new(
+        tenant_id.to_string(),
+        PortActor::service("rustok-commerce.graphql-query-fulfillments"),
+        "en",
+        format!("graphql-fulfillment-lifecycle:{query_field}:{operation}:{resource}"),
     )
-}
-
-fn with_current_graphql_public_channel(context: PortContext) -> PortContext {
-    let call_context =
-        crate::graphql_runtime::fulfillment_read_call_context_for_current_graphql_scope();
+    .with_deadline(std::time::Duration::from_secs(2));
     match call_context.channel() {
         Some(channel) => context.with_channel(channel),
         None => context,

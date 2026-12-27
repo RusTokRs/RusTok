@@ -219,19 +219,22 @@ async fn move_rolls_back_placement_when_selected_post_write_policy_fails() {
     // Two lifecycle reads, target category policy, then post-write topic policy.
     port.fail_at = Some("parents");
     port.fail_on_call = 4;
-    let result = super::topic_move::ForumTopicMoveService::new(db.clone(), bus(&db))
-        .with_taxonomy_port(Arc::new(port.clone()))
-        .move_topic(
-            port.tenant,
-            topic.id,
-            manager(),
-            super::topic_move::MoveForumTopicInput {
-                operation_id: Uuid::new_v4(),
-                target_category_id: port.parent,
-                reason: "provider rollback".into(),
-            },
-        )
-        .await;
+    let result = super::topic_move::ForumTopicMoveService::new(
+        db.clone(),
+        bus(&db),
+        rustok_api::StorageScope::try_from(port.tenant).unwrap(),
+    )
+    .with_taxonomy_port(Arc::new(port.clone()))
+    .move_topic(
+        topic.id,
+        manager(),
+        super::topic_move::MoveForumTopicInput {
+            operation_id: Uuid::new_v4(),
+            target_category_id: port.parent,
+            reason: "provider rollback".into(),
+        },
+    )
+    .await;
     assert!(matches!(
         result,
         Err(ForumError::CapabilityFailure {

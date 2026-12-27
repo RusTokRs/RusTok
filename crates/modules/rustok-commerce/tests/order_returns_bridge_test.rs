@@ -241,32 +241,68 @@ async fn commerce_post_order_decision_creates_return_bound_refund() {
         .await
         .unwrap();
 
-    let decision = PostOrderOrchestrationService::new(db.clone(), mock_non_durable_event_bus())
+    let input = CreateReturnDecisionInput {
+        return_request: CreateOrderReturnInput {
+            reason: Some("damaged".to_string()),
+            note: Some("refund the returned item".to_string()),
+            items: Vec::new(),
+            metadata: serde_json::json!({"source":"commerce-return-refund-decision-test"}),
+        },
+        decision: ReturnDecisionInput {
+            action: "refund".to_string(),
+            refund: Some(ReturnRefundDecisionInput {
+                payment_collection_id: Some(collection.id),
+                amount: Some(Decimal::new(4200, 2)),
+                reason: Some("damaged".to_string()),
+                metadata: serde_json::json!({"operator":"returns-desk"}),
+            }),
+            exchange: None,
+            claim: None,
+            metadata: serde_json::json!({"flow":"refund"}),
+        },
+    };
+    let service = PostOrderOrchestrationService::new(db.clone(), mock_non_durable_event_bus());
+    let denied = service
         .create_return_decision(
             tenant_id,
             actor_id,
             order.id,
             "commerce-return-refund-decision-test",
-            CreateReturnDecisionInput {
-                return_request: CreateOrderReturnInput {
-                    reason: Some("damaged".to_string()),
-                    note: Some("refund the returned item".to_string()),
-                    items: Vec::new(),
-                    metadata: serde_json::json!({"source":"commerce-return-refund-decision-test"}),
-                },
-                decision: ReturnDecisionInput {
-                    action: "refund".to_string(),
-                    refund: Some(ReturnRefundDecisionInput {
-                        payment_collection_id: Some(collection.id),
-                        amount: Some(Decimal::new(4200, 2)),
-                        reason: Some("damaged".to_string()),
-                        metadata: serde_json::json!({"operator":"returns-desk"}),
-                    }),
-                    exchange: None,
-                    claim: None,
-                    metadata: serde_json::json!({"flow":"refund"}),
-                },
+            input.clone(),
+        )
+        .await
+        .unwrap_err();
+    assert!(matches!(
+        denied,
+        rustok_commerce::PostOrderOrchestrationError::OwnerPort {
+            owner: "fulfillment",
+            ..
+        }
+    ));
+    let (_, total) = order_service
+        .list_returns(
+            tenant_id,
+            rustok_order::dto::ListOrderReturnsInput {
+                page: 1,
+                per_page: 20,
+                status: None,
+                order_id: Some(order.id),
             },
+        )
+        .await
+        .unwrap();
+    assert_eq!(total, 0);
+
+    let decision = service
+        .with_fulfillment_read_port(rustok_fulfillment::in_process_fulfillment_read_port(
+            db.clone(),
+        ))
+        .create_return_decision(
+            tenant_id,
+            actor_id,
+            order.id,
+            "commerce-return-refund-decision-test",
+            input,
         )
         .await
         .unwrap();

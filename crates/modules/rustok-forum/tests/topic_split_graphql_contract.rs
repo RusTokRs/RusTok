@@ -16,6 +16,9 @@ fn graphql_schema_exposes_idempotent_topic_split_command() {
     .extension(ForumGraphqlErrorExtension)
     .finish();
     let sdl = schema.sdl();
+    assert!(sdl.contains(
+        "splitForumTopicReplies(sourceTopicId: UUID!, input: SplitForumTopicRepliesGraphqlInput!)"
+    ));
 
     for marker in [
         "splitForumTopicReplies",
@@ -43,12 +46,12 @@ fn graphql_schema_exposes_idempotent_topic_split_command() {
 }
 
 #[test]
-fn graphql_split_adapter_uses_routed_tenant_manage_scope_and_owner_service() {
+fn graphql_split_adapter_uses_admitted_storage_and_owner_service() {
     for marker in [
         "require_module_enabled(ctx, MODULE_SLUG).await?",
         "Permission::FORUM_TOPICS_MANAGE",
         "Permission denied: forum_topics:manage required",
-        "super::request_storage(ctx, binding_hint)?",
+        "StorageScope::graphql(ctx, None)?",
         "ForumTopicSplitService::new(db.clone(), event_bus.clone())",
         "runtime.flex_runtime()",
         ".with_flex_runtime(runtime.flex_runtime())",

@@ -12,6 +12,7 @@ const repository = path.resolve(
 );
 export const sourceFiles = {
   port: "crates/modules/rustok-fulfillment/src/shipment_stock.rs",
+  fulfillmentReadContract: "crates/modules/rustok-fulfillment/ports/src/lifecycle_read.rs",
   fulfillment: "crates/modules/rustok-fulfillment/src/services/fulfillment.rs",
   stock: "crates/modules/rustok-fulfillment/src/services/fulfillment/stock.rs",
   admin: "crates/modules/rustok-fulfillment/src/admin_command.rs",
@@ -103,9 +104,10 @@ export function verifyCommerceShipmentStockProvenance({
     "async fn apply(",
     "UnconfiguredShipmentStockPort",
     "NoopShipmentStockPort",
-    "MAX_SHIPMENT_STOCK_ITEMS: usize = 1024",
+    "pub use rustok_fulfillment_ports::MAX_SHIPMENT_STOCK_ITEMS",
   ])
     require(sources.port, marker, "consumer-owned bounded protocol");
+  require(sources.fulfillmentReadContract, "MAX_SHIPMENT_STOCK_ITEMS: usize = 1024", "consumer-owned bounded protocol");
   const prepare = body(sources.stock, "prepare_shipment_stock_with_status");
   before(
     prepare,
@@ -414,7 +416,9 @@ export function verifyCommerceShipmentStockProvenance({
   require(sources.host, "host.shared_get::<Option<Shipment>>()", "explicit native host selection");
   require(sources.host, "if preparation_only { return None; }", "preparation alone cannot manufacture movement");
   require(sources.host, "rustok_inventory::shipment_stock::in_process_inventory_shipment_port(", "host composes native owner");
-  require(sources.commandComposition, "super::selected_inventory_shipment_from_host(inputs.host())", "mounted GraphQL selects the same native contract");
+  require(sources.host, "let inventory = rustok_commerce::graphql_runtime::selected_inventory_shipment_from_host(&host)", "host selects native Inventory shipment contract");
+  require(sources.host, "rustok_commerce::inventory_shipment_stock_port(reads.order_read_port(), inventory)", "host passes selected stock to native Fulfillment owner");
+  require(sources.commandComposition, "host.shared_get::<Option<Lifecycle>>()", "mounted GraphQL selects the resulting lifecycle owner");
   require(sources.adapter, "inventory: self.inventory.clone()", "preparation and movement use the same Inventory binding");
   require(sources.adapter, ".apply_in_tx(txn, &context, &self.batch, self.action)", "movement uses Fulfillment's existing transaction");
   const ownerMovement = body(sources.inventory, "apply_in_tx");

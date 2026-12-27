@@ -23,10 +23,7 @@ import {
 import en from './fork/locales/en.json';
 import ru from './fork/locales/ru.json';
 
-type ClientGqlOpts = Pick<
-  GqlOpts,
-  'tenantId' | 'tenantSlug' | 'expectedSessionId'
->;
+type ClientGqlOpts = Pick<GqlOpts, 'expectedSessionId'>;
 
 export function ForumTopicFork({
   topics,
@@ -97,8 +94,6 @@ export function ForumTopicFork({
     activeLocale,
     copy.failure,
     gqlOpts.expectedSessionId,
-    gqlOpts.tenantId,
-    gqlOpts.tenantSlug,
     source?.locale,
     sourceTopicId
   ]);

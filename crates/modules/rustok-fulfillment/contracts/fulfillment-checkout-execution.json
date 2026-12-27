@@ -33,7 +33,9 @@
     "an existing child index outside the immutable request set fails closed",
     "same-operation ensure calls serialize on the operation anchor and create only missing indices",
     "raw storage errors never cross the port",
-    "checkout lifecycle reconciliation diagnostics use bounded context and resource shapes only"
+    "checkout lifecycle reconciliation diagnostics use bounded context and resource shapes only",
+    "the selected host binds ensure and read to one authority; absence or withdrawal cannot invoke an embedded fallback",
+    "the consumer validates exact returned scope, item provenance and lifecycle; uncertain acknowledgements require reconciliation"
   ],
   "identity": {
     "source": "fulfillments.checkout_operation_id + checkout_fulfillment_index + checkout_plan_hash",
@@ -46,7 +48,7 @@
     "consumer_fulfillment_sql": false,
     "typed_identity_migration_required": false
   },
-  "source": "crates/modules/rustok-fulfillment/src/checkout_execution.rs",
+  "source": "crates/modules/rustok-fulfillment/ports/src/checkout_execution.rs",
   "verification": {
     "guard": "scripts/verify/verify-commerce-checkout-owner-stage-boundary.mjs",
     "runtime_evidence": "not_executed",

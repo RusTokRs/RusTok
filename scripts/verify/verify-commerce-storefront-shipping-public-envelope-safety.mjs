@@ -49,7 +49,7 @@ const diagnostic = between(
 );
 
 for (const [value, label] of [
-  ['db: &DatabaseConnection', 'database argument'],
+  ['reader: &dyn ShippingOptionReadPort', 'selected reader argument'],
   ['tenant_id: Uuid', 'tenant argument'],
   ['cart: CartResponse', 'cart argument'],
   ['public_channel_slug: Option<&str>', 'channel argument'],
@@ -60,7 +60,7 @@ for (const [value, label] of [
   ['enrich_cart_delivery_groups_typed(', 'typed enrichment delegation'],
   [
     `enrich_cart_delivery_groups_typed(
-        db,
+        reader,
         tenant_id,
         cart,
         public_channel_slug,
@@ -128,10 +128,10 @@ if (!(diagnosticIndex >= 0 && diagnosticIndex < publicIndex)) {
 }
 
 for (const [value, label] of [
-  ['-> FulfillmentResult<CartResponse>', 'typed owner result'],
-  ['FulfillmentService::new(db.clone())', 'fulfillment service construction'],
+  ['-> Result<CartResponse, PortError>', 'typed owner result'],
+  ['ListShippingOptionProjectionsRequest {', 'portable owner read request'],
   [
-    '.list_shipping_options(tenant_id, requested_locale, tenant_default_locale)',
+    '.list_shipping_option_projections(',
     'typed owner call and arguments',
   ],
   ['.await?;', 'typed owner error propagation'],
@@ -150,11 +150,11 @@ for (const value of [
 for (const [value, label] of [
   ['struct StorefrontShippingDiagnosticError;', 'redacted diagnostic token'],
   ['formatter.write_str("redacted")', 'redacted diagnostic output'],
-  ['FulfillmentError::Validation(_)', 'validation classification'],
-  ['FulfillmentError::ShippingOptionNotFound(_)', 'shipping-option classification'],
-  ['FulfillmentError::FulfillmentNotFound(_)', 'fulfillment classification'],
-  ['FulfillmentError::InvalidTransition { .. }', 'transition classification'],
-  ['FulfillmentError::Database(_)', 'database classification'],
+  ['PortErrorKind::Validation', 'validation classification'],
+  ['PortErrorKind::NotFound', 'shipping-option classification'],
+  ['PortErrorKind::NotFound', 'fulfillment classification'],
+  ['PortErrorKind::Conflict', 'transition classification'],
+  ['PortErrorKind::Unavailable', 'database classification'],
   ['tenant_id_shape,', 'bounded tenant field'],
   ['cart_id_shape,', 'bounded cart field'],
   ['public_channel_slug_shape,', 'bounded channel field'],

@@ -15,6 +15,9 @@ const paths = {
   entity: "crates/modules/rustok-forum/src/entities/forum_topic_move_operation.rs",
   entityMod: "crates/modules/rustok-forum/src/entities/mod.rs",
   service: "crates/modules/rustok-forum/src/services/topic_move.rs",
+  graphql: "crates/modules/rustok-forum/src/graphql/topic_move_mutation.rs",
+  leptos: "crates/modules/rustok-forum/admin/src/transport/topic_move_graphql_adapter.rs",
+  next: "apps/next-admin/packages/forum/src/api/forum.ts",
   servicesMod: "crates/modules/rustok-forum/src/services/mod.rs",
   lib: "crates/modules/rustok-forum/src/lib.rs",
   error: "crates/modules/rustok-forum/src/error.rs",
@@ -62,6 +65,7 @@ assert.equal(contract.scope, "single_active_topic_category_move_only");
 assert.equal(contract.owner_service, "ForumTopicMoveService");
 assert.equal(contract.input, "MoveForumTopicInput");
 assert.equal(contract.result, "ForumTopicMoveResult");
+assert.equal(contract.graphql_mutation, "moveForumTopic");
 assert.equal(
   contract.migration,
   "m20260801_000009_add_forum_topic_move_operations",
@@ -106,9 +110,7 @@ requireArrayIncludes(
 requireArrayIncludes(
   contract.non_claims,
   [
-    "this source-ready slice does not claim that the verifier SQLite test Cargo checks formatting workflows or CI ran",
     "this source-ready slice does not promote the canonical FORUM-21 status before maintainer execution",
-    "this slice does not add a public REST native or storefront topic-move transport; GraphQL moveForumTopic and the Leptos admin move page are the manager transport",
     "this slice does not create canonical URL aliases redirects or route tombstones",
     "this slice does not merge split fork or move reply ranges",
     "this slice does not provide PostgreSQL concurrency runtime evidence",
@@ -164,7 +166,6 @@ requireIncludes(
   entity,
   [
     '#[sea_orm(table_name = "forum_topic_move_operations")]',
-    "pub tenant_id: Uuid",
     "pub operation_id: Uuid",
     "pub topic_id: Uuid",
     "pub source_category_id: Uuid",
@@ -177,9 +178,10 @@ requireIncludes(
   ],
   "topic move entity",
 );
+assert.doesNotMatch(entity, /tenant_id/);
 requireIncludes(
   entityMod,
-  ["pub mod forum_topic_move_operation;", "ForumTopicMoveOperationEntity"],
+  ["pub(crate) mod forum_topic_move_operation;"],
   "entity exports",
 );
 
@@ -192,30 +194,34 @@ requireIncludes(
     "pub struct ForumTopicMoveResult",
     "pub struct ForumTopicMoveService",
     "enforce_scope(&security, Resource::ForumTopics, Action::Manage)?;",
-    "lock_topic_move_tenant_in_tx(&txn, tenant_id).await?;",
+    "begin_storage_write(&self.db).await?;",
+    "lock_topic_move_in_tx(&txn, storage).await?;",
     "SELECT pg_advisory_xact_lock(hashtextextended($1, 21))",
-    'vec![format!("forum-topic-move:{tenant_id}").into()]',
-    "INSERT INTO forum_topic_move_locks (tenant_id, touched_at)",
-    "ON CONFLICT(tenant_id) DO UPDATE SET touched_at = CURRENT_TIMESTAMP",
-    "forum_topic_move_operation::Entity::find_by_id((",
-    "validate_existing_semantic_event_in_tx(&txn, &existing).await?;",
+    'vec![format!("forum-topic-move:{}", storage.for_adapter()).into()]',
+    "INSERT INTO forum_topic_move_locks ({PARTITION}, touched_at)",
+    "ON CONFLICT({PARTITION}) DO UPDATE SET touched_at = CURRENT_TIMESTAMP",
+    ".rows::<forum_topic_move_operation::Entity>()",
+    "validate_existing_semantic_event_in_tx(&txn, storage, &existing).await?;",
     "return Ok(operation_to_result(existing));",
     "ForumError::TopicMoveOperationConflict(input.operation_id)",
-    "AND deleted_at IS NULL FOR UPDATE",
+    "super::topic::live_topic_rows(storage)",
+    "live_topic.lock_exclusive()",
     "if topic.status == TopicStatus::Archived",
     "Forum topic is already assigned to the target category",
-    "validate_solution_in_tx(&txn, tenant_id, topic_id).await?;",
+    "validate_solution_in_tx(&txn, storage, topic_id).await?;",
     "reply.status == ReplyStatus::Approved",
-    "load_category_audience_policy_with_port( self.taxonomy_port.as_ref(), &txn, (&txn).into(), tenant_id, input.target_category_id, )",
+    "load_category_audience_policy_with_port( self.taxonomy_port.as_ref(), &txn, (&txn).into(), storage.for_adapter(), input.target_category_id, )",
     "checked_sub(1)",
     ".checked_sub(published_reply_count)",
     "checked_add(1)",
     ".checked_add(published_reply_count)",
     "active.category_id = Set(input.target_category_id);",
-    "load_policy_for_topic_with_port( self.taxonomy_port.as_ref(), &txn, (&txn).into(), tenant_id, &moved_topic, ).await?;",
+    "load_policy_for_topic_with_port( self.taxonomy_port.as_ref(), &txn, (&txn).into(), storage.for_adapter(), &moved_topic, ).await?;",
     "forum_domain_event::ActiveModel",
     "event_id: Set(input.operation_id)",
-    "forum_topic_move_operation::ActiveModel",
+    ".insert_on::<forum_topic_move_operation::Entity>(",
+    ".filter(storage.predicate::<forum_topic::Entity>())",
+    ".filter(storage.predicate::<forum_category::Entity>())",
     "publish_forum_topic_projection_in_tx(",
     "publish_forum_category_projection_in_tx(",
     "txn.commit().await?;",
@@ -228,8 +234,19 @@ assert.ok(
     !service.includes("CanonicalUrlChanged") &&
     !service.includes("UrlAliasPurged"),
 );
-const receiptLookup = service.indexOf("forum_topic_move_operation::Entity::find_by_id((");
-const topicLock = service.indexOf("lock_topic_in_tx(&txn, tenant_id, topic_id)");
+assert.doesNotMatch(service, /\btenant_id\b/);
+const graphql = read(paths.graphql);
+requireIncludes(graphql, ["StorageScope::graphql(ctx, None)?", ".with_taxonomy_port(runtime.taxonomy_port())"], "GraphQL admission");
+assert.doesNotMatch(graphql, /tenant_id|TenantContext/);
+const leptosMove = read(paths.leptos).match(/const MOVE_TOPIC_MUTATION:[^\n]+/)?.[0];
+assert.ok(leptosMove?.includes("moveForumTopic(topicId: $topicId, input: $input)"));
+for (const name of ["listForumCategories", "moveForumTopic"]) {
+  const operation = read(paths.next).match(new RegExp(`export async function ${name}\\([\\s\\S]*?\\n\\}`))?.[0];
+  assert.ok(operation?.includes("expectedSessionId: opts.expectedSessionId"));
+  assert.doesNotMatch(operation, /tenantId|tenantSlug/);
+}
+const receiptLookup = service.indexOf(".rows::<forum_topic_move_operation::Entity>()");
+const topicLock = service.indexOf("live_topic.lock_exclusive()");
 assert.ok(receiptLookup >= 0 && topicLock > receiptLookup);
 const topicInvalidation = service.indexOf("publish_forum_topic_projection_in_tx(");
 const sourceInvalidation = service.indexOf(
@@ -306,8 +323,8 @@ requireIncludes(
     "Semantic event and projection invalidation",
     "Persistence guards",
     "Regression coverage",
-    "canonical FORUM-21 ledger entry is `in_progress`",
-    "No command above was run by the implementation agent",
+    "StorageScope",
+    "runtime verification remains pending",
   ],
   "handoff",
 );

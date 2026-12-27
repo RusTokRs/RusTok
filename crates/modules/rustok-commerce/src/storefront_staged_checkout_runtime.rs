@@ -191,6 +191,11 @@ pub async fn complete_storefront_checkout_input(
         .map(|auth| auth.user_id)
         .unwrap_or_else(Uuid::nil);
 
+    // Even an empty requested set needs the selected owner to prove absence
+    // during recovery. Never begin fresh payment or cart effects without it.
+    let fulfillment_port = runtime
+        .selected_fulfillment_execution_port()
+        .ok_or(StorefrontStagedCheckoutRuntimeError::TemporarilyUnavailable)?;
     let event_bus = runtime.event_bus();
     let pricing_resolver = Arc::new(crate::StorefrontCheckoutPricingResolver::new(
         runtime.selected_pricing_read_port(),
@@ -215,6 +220,7 @@ pub async fn complete_storefront_checkout_input(
             runtime.db_clone(),
             event_bus,
             runtime.selected_order_native_runtime(),
+            fulfillment_port,
             cart_binding.atomic.handle,
             cart_binding.atomic.port,
             tenant_id,
@@ -241,6 +247,7 @@ pub async fn complete_storefront_checkout_input(
         event_bus.clone(),
         reservation_port.clone(),
         cart_binding.atomic.port,
+        fulfillment_port,
     )
     .with_order_native_runtime(
         runtime.db_clone(),
@@ -471,6 +478,16 @@ fn map_checkout_error(
             StorefrontStagedCheckoutRuntimeError::TemporarilyUnavailable,
             "staged_owner_retryable",
         ),
+        crate::RecoveringStagedCheckoutError::Staged(crate::StagedCheckoutError::Pipeline(
+            crate::CheckoutStagePipelineError::FulfillmentStage(
+                crate::CheckoutFulfillmentStageError::Boundary { code, .. },
+            ),
+        )) if code == rustok_fulfillment_ports::CHECKOUT_FULFILLMENT_MANUAL_RECONCILIATION_CODE => {
+            (
+                StorefrontStagedCheckoutRuntimeError::ReconciliationRequired,
+                "fulfillment_owner_reconciliation",
+            )
+        }
         crate::RecoveringStagedCheckoutError::Staged(_) => (
             StorefrontStagedCheckoutRuntimeError::CheckoutFailed,
             "staged",

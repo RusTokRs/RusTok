@@ -95,18 +95,18 @@ for (const [source, value, label] of [
   [graphqlShippingOptionList, 'auth.tenant_id != tenant.id', 'GraphQL storefront authenticated-actor binding'],
   [graphqlShippingOptionList, 'PortActor::user(auth.user_id.to_string())', 'GraphQL storefront authenticated actor'],
   [graphqlShippingOptionList, 'PortActor::service("commerce-storefront-graphql")', 'GraphQL storefront anonymous actor'],
-  [graphqlShippingOptionList, 'shipping_option_read_runtime_for_current_graphql_scope(', 'GraphQL storefront host-selected runtime'],
+  [graphqlShippingOptionList, 'shipping_option_read_runtime_from_context(', 'GraphQL storefront host-selected runtime'],
   [graphqlShippingOptionList, 'list_shipping_option_projections(', 'GraphQL storefront owner list operation'],
   [graphqlShippingOptionList, 'requested_locale: Some(context.locale.clone())', 'GraphQL storefront effective locale'],
   [graphqlShippingOptionList, 'tenant_default_locale: Some(context.default_locale.clone())', 'GraphQL storefront tenant fallback locale'],
   [graphqlShippingOptionList, 'shipping_option_graphql_read_port_context(', 'GraphQL storefront owner context'],
   [graphqlShippingOptionLookup, 'if tenant_id != tenant.id', 'GraphQL shipping-option lookup tenant binding'],
-  [graphqlShippingOptionLookup, 'shipping_option_read_runtime_for_current_graphql_scope(', 'GraphQL lookup host-selected runtime'],
+  [graphqlShippingOptionLookup, 'shipping_option_read_runtime_from_context(', 'GraphQL lookup host-selected runtime'],
   [graphqlShippingOptionLookup, 'read_shipping_option_projection(', 'GraphQL lookup owner operation'],
   [graphqlShippingOptionLookup, 'requested_locale: Some(locale)', 'GraphQL lookup effective locale'],
   [graphqlShippingOptionLookup, 'tenant_default_locale: Some(tenant.default_locale.clone())', 'GraphQL lookup tenant fallback locale'],
   [graphqlShippingOptionAdminList, 'if tenant_id != tenant.id', 'GraphQL admin list tenant binding'],
-  [graphqlShippingOptionAdminList, 'shipping_option_read_runtime_for_current_graphql_scope(', 'GraphQL admin host-selected runtime'],
+  [graphqlShippingOptionAdminList, 'shipping_option_read_runtime_from_context(', 'GraphQL admin host-selected runtime'],
   [graphqlShippingOptionAdminList, 'shipping_option_admin_read_port()', 'GraphQL admin owner read port'],
   [graphqlShippingOptionAdminList, 'list_all_shipping_option_projections(', 'GraphQL admin list-all owner operation'],
   [graphqlShippingOptionAdminList, 'requested_locale: Some(locale)', 'GraphQL admin effective locale'],
@@ -148,27 +148,27 @@ for (const runtime of [
     '\n    };',
     `${runtime} selection`,
   );
-  const host = selection.indexOf(`host.shared_get::<${runtime}>()`) >= 0
-    ? selection.indexOf(`host.shared_get::<${runtime}>()`)
-    : selection.indexOf(`let runtime = host\n            .shared_get::<${runtime}>()`);
-  if (runtime === 'CommerceShippingOptionReadRuntime') {
-    const binding = selection.indexOf('let runtime = host\n            .shared_get::<ShippingOptionReadBinding>()');
-    const wrap = selection.indexOf(`${runtime}::new(binding.storefront, binding.admin)`);
-    if (!(binding >= 0 && binding < wrap && wrap < host)) {
-      failures.push('shipping option readers: expected the public binding before a precomposed runtime');
-    }
+  const compact = selection.replace(/\s+/g, '');
+  const explicit = compact.indexOf(runtime === 'CommerceShippingOptionReadRuntime'
+    ? 'host.shared_get::<Option<ShippingOptionReadBinding>>()'
+    : 'host.shared_get::<Option<Read>>()');
+  const registered = compact.indexOf(runtime === 'CommerceShippingOptionReadRuntime'
+    ? '.shared_get::<ShippingOptionReadBinding>()'
+    : '.shared_get::<FulfillmentLifecycleReadBinding>()');
+  const host = compact.indexOf(`host.shared_get::<${runtime}>()`);
+  const server = compact.indexOf(`server.shared_get::<${runtime}>()`);
+  const builtin = compact.indexOf(runtime === 'CommerceShippingOptionReadRuntime'
+    ? 'rustok_fulfillment::in_process_shipping_option_read_port('
+    : 'rustok_fulfillment::in_process_fulfillment_read_port(');
+  if (!(explicit >= 0 && explicit < registered && registered < host && host < server && server < builtin)) {
+    failures.push(`${runtime}: expected explicit withdrawal, registration, cached binding and then native host default`);
   }
-  const server = selection.indexOf(`server.shared_get::<${runtime}>()`);
-  const builtin = selection.indexOf(`${runtime}::in_process(`);
-  if (!(host >= 0 && host < server && server < builtin)) {
-    failures.push(`${runtime}: expected host extension, then server binding, then built-in`);
-  }
-  requireText(selection, 'server.shared_insert(runtime.clone());', `${runtime} server publication`);
-  requireText(selection, 'host.with_shared_value(runtime)', `${runtime} host publication`);
+  requireText(selection, 'server.shared_insert(registered.clone());', `${runtime} explicit registration publication`);
+  requireText(selection, '::unavailable', `${runtime} closed binding`);
 }
 
 for (const [source, value, label] of [
-  [serverRuntime, 'CommerceShippingOptionReadRuntime::in_process(', 'host read runtime factory'],
+  [serverRuntime, 'rustok_fulfillment::in_process_shipping_option_read_port(', 'host read runtime factory'],
   [serverRuntime, 'host.with_shared_value(runtime)', 'host read runtime attachment'],
   [graphqlRuntime, 'pub struct CommerceShippingOptionReadRuntime', 'typed shared read runtime'],
   [query, '.shipping_option_read_port()', 'GraphQL storefront port'],
@@ -183,7 +183,7 @@ for (const [source, value, label] of [
   [httpRuntime, 'Commerce HTTP routes require {0} in HostRuntimeContext', 'HTTP fail-closed error'],
   [
     httpRuntime,
-    '.shared_get::<crate::graphql_runtime::CommerceShippingOptionReadRuntime>()',
+    'selected_shipping_option_read_from_host(runtime)',
     'HTTP selected shipping read binding',
   ],
 ]) {

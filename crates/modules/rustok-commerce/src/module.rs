@@ -4,8 +4,9 @@ use rustok_core::events::TransactionalEventBus;
 use rustok_core::{
     MigrationSource, ModuleEventListenerContext, ModuleEventListenerRegistry, RusToKModule,
 };
-use rustok_fulfillment::providers::FulfillmentProviderRegistry;
+use rustok_fulfillment_ports::PaidOrderLabelRecoveryPort;
 use sea_orm_migration::MigrationTrait;
+use std::sync::Arc;
 
 #[cfg(feature = "marketplace-financial")]
 use crate::services::MarketplaceFinancialRuntime;
@@ -48,13 +49,15 @@ impl RusToKModule for CommerceModule {
         registry: &mut ModuleEventListenerRegistry,
         ctx: &ModuleEventListenerContext<'_>,
     ) {
-        if let Some(fulfillment_registry) =
-            ctx.extensions.get::<FulfillmentProviderRegistry>().cloned()
+        // The coordinator publishes one selected authority for both event and sweep.
+        // Explicit absence must never construct a local owner behind that choice.
+        if let Some(port) = ctx
+            .extensions
+            .get::<Option<Arc<dyn PaidOrderLabelRecoveryPort>>>()
+            .cloned()
+            .flatten()
         {
-            registry.register(services::PaidOrderCreateLabelHandler::new(
-                ctx.db.clone(),
-                fulfillment_registry,
-            ));
+            registry.register(services::PaidOrderCreateLabelHandler::new(port));
         }
 
         #[cfg(feature = "marketplace-financial")]

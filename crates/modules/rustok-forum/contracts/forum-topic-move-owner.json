@@ -9,6 +9,7 @@
   "owner_service": "ForumTopicMoveService",
   "input": "MoveForumTopicInput",
   "result": "ForumTopicMoveResult",
+  "graphql_mutation": "moveForumTopic",
   "migration": "m20260801_000009_add_forum_topic_move_operations",
   "receipt_table": "forum_topic_move_operations",
   "semantic_event": {
@@ -28,7 +29,7 @@
     "one_target_category_per_operation": true
   },
   "transactional_invariants": [
-    "the operation requires a non-nil tenant topic operation target-category and human actor identity",
+    "the service binds admitted storage before accepting a topic move",
     "the reason is trimmed non-empty bounded to 500 characters and contains no control characters",
     "topic moves are serialized per tenant before receipt lookup or owner-state mutation",
     "the exact existing operation receipt is resolved before current topic or category state so a valid retry returns the original result",
@@ -58,9 +59,7 @@
     "cargo test -p rustok-forum --test topic_move_sqlite -- --nocapture"
   ],
   "non_claims": [
-    "this source-ready slice does not claim that the verifier SQLite test Cargo checks formatting workflows or CI ran",
     "this source-ready slice does not promote the canonical FORUM-21 status before maintainer execution",
-    "this slice does not add a public REST native or storefront topic-move transport; GraphQL moveForumTopic and the Leptos admin move page are the manager transport",
     "this slice does not create canonical URL aliases redirects or route tombstones",
     "this slice does not merge split fork or move reply ranges",
     "this slice does not deduplicate subscriptions because one topic identity is retained",

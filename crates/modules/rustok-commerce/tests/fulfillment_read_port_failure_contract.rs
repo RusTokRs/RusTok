@@ -281,6 +281,12 @@ fn host_runtime_without_product_commands(
     host_runtime_without_product_runtime(db, fulfillment_port, event_bus)
         .with_shared_value(Some(crate::product_reference::transaction()))
         .with_shared_value(Some(
+            rustok_inventory::reservation_cancellation::in_process_checkout_cancellation_port(
+                crate::product_reference::transaction(),
+                event_bus.clone(),
+            ),
+        ))
+        .with_shared_value(Some(
             rustok_inventory::shipment_stock::in_process_inventory_shipment_port(
                 crate::product_reference::transaction(),
                 db.clone(),
@@ -292,6 +298,18 @@ fn host_runtime_without_product_commands(
                 crate::product_reference::transaction(),
                 db.clone(),
                 event_bus.clone(),
+            ),
+        ))
+        .with_shared_value(rustok_commerce::fulfillment_admin_command_runtime(
+            db.clone(),
+            rustok_fulfillment::providers::FulfillmentProviderRegistry::with_manual_provider(),
+            rustok_order::in_process_order_read_port(db.clone(), event_bus.clone()),
+            Some(
+                rustok_inventory::shipment_stock::in_process_inventory_shipment_port(
+                    crate::product_reference::transaction(),
+                    db.clone(),
+                    event_bus.clone(),
+                ),
             ),
         ))
         .with_shared_value(Some(owner.read_port()))
@@ -377,12 +395,27 @@ fn host_runtime_without_product_runtime(
                 payment_provider_registry,
             ),
         )
-        .with_shared_value(CommerceShippingOptionReadRuntime::in_process(db.clone()))
+        .with_shared_value(CommerceShippingOptionReadRuntime::new(
+            rustok_fulfillment::in_process_shipping_option_read_port(db.clone()),
+            rustok_fulfillment::in_process_shipping_option_admin_read_port(db.clone()),
+        ))
         .with_shared_value(
-            rustok_fulfillment::ShippingOptionAdminCommandRuntime::in_process(db.clone()),
+            rustok_fulfillment_ports::ShippingOptionAdminCommandRuntime::new(
+                rustok_fulfillment::in_process_shipping_option_admin_command_port(db.clone()),
+            ),
         )
         .with_shared_value(CommerceFulfillmentLifecycleReadRuntime::new(
             fulfillment_port,
+        ))
+        .with_shared_value(rustok_commerce::fulfillment_admin_command_runtime(
+            db.clone(), rustok_fulfillment::providers::FulfillmentProviderRegistry::with_manual_provider(),
+            rustok_order::in_process_order_read_port(db.clone(), event_bus.clone()), None,
+        ))
+        .with_shared_value(rustok_fulfillment::in_process_checkout_fulfillment_execution_port(db.clone()))
+        .with_shared_value(rustok_fulfillment_ports::FulfillmentAdminCreateCommandRuntime::new(
+            rustok_fulfillment::in_process_fulfillment_admin_create_command_port(
+                db.clone(), rustok_fulfillment::providers::FulfillmentProviderRegistry::with_manual_provider(),
+            ),
         ))
         .with_shared_value(CommerceOrderReadRuntime::in_process(
             db.clone(),
@@ -2223,6 +2256,295 @@ fn assert_graphql_call_context(call: &RecordedCall, tenant_id: Uuid, resource_id
     );
 }
 
+struct ScriptedShippingOptionReader(std::sync::atomic::AtomicUsize);
+impl ScriptedShippingOptionReader {
+    fn refuse<T>(&self) -> Result<T, PortError> {
+        self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Err(PortError::validation("test.shipping_read", OWNER_SENTINEL))
+    }
+}
+#[async_trait]
+impl rustok_fulfillment_ports::ShippingOptionReadPort for ScriptedShippingOptionReader {
+    async fn list_shipping_option_projections(
+        &self,
+        _: PortContext,
+        _: rustok_fulfillment_ports::ListShippingOptionProjectionsRequest,
+    ) -> Result<Vec<rustok_fulfillment_ports::ShippingOptionResponse>, PortError> {
+        self.refuse()
+    }
+    async fn read_shipping_option_projection(
+        &self,
+        _: PortContext,
+        _: rustok_fulfillment_ports::ReadShippingOptionProjectionRequest,
+    ) -> Result<rustok_fulfillment_ports::ShippingOptionResponse, PortError> {
+        self.refuse()
+    }
+}
+#[async_trait]
+impl rustok_fulfillment_ports::ShippingOptionAdminReadPort for ScriptedShippingOptionReader {
+    async fn list_all_shipping_option_projections(
+        &self,
+        _: PortContext,
+        _: rustok_fulfillment_ports::ListAllShippingOptionProjectionsRequest,
+    ) -> Result<Vec<rustok_fulfillment_ports::ShippingOptionResponse>, PortError> {
+        self.refuse()
+    }
+}
+struct ScriptedShippingOptionWriter(std::sync::atomic::AtomicUsize);
+#[async_trait]
+impl rustok_fulfillment_ports::ShippingOptionAdminCommandPort for ScriptedShippingOptionWriter {
+    async fn create_shipping_option(
+        &self,
+        _: PortContext,
+        _: rustok_fulfillment_ports::CreateAdminShippingOptionRequest,
+    ) -> Result<rustok_fulfillment_ports::ShippingOptionResponse, PortError> {
+        panic!("unexpected create")
+    }
+    async fn update_shipping_option(
+        &self,
+        _: PortContext,
+        _: rustok_fulfillment_ports::UpdateAdminShippingOptionRequest,
+    ) -> Result<rustok_fulfillment_ports::ShippingOptionResponse, PortError> {
+        panic!("unexpected update")
+    }
+    async fn deactivate_shipping_option(
+        &self,
+        context: PortContext,
+        _: rustok_fulfillment_ports::DeactivateAdminShippingOptionRequest,
+    ) -> Result<rustok_fulfillment_ports::ShippingOptionResponse, PortError> {
+        assert!(
+            context
+                .claims
+                .contains(&Permission::FULFILLMENTS_UPDATE.to_string())
+        );
+        assert!(context.idempotency_key.is_some());
+        self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Err(PortError::validation("test.shipping_write", OWNER_SENTINEL))
+    }
+    async fn reactivate_shipping_option(
+        &self,
+        _: PortContext,
+        _: rustok_fulfillment_ports::ReactivateAdminShippingOptionRequest,
+    ) -> Result<rustok_fulfillment_ports::ShippingOptionResponse, PortError> {
+        panic!("unexpected reactivate")
+    }
+}
+#[tokio::test]
+async fn shipping_option_read_and_write_selection_are_independent_across_transports() {
+    use rustok_fulfillment_ports::{ShippingOptionAdminCommandPort, ShippingOptionReadBinding};
+    type Write = Arc<dyn ShippingOptionAdminCommandPort>;
+    let db = setup_test_db().await;
+    support::ensure_commerce_schema(&db).await;
+    let tenant_id = Uuid::new_v4();
+    let user_id = Uuid::new_v4();
+    let option_id = Uuid::new_v4();
+    seed_tenant(&db, tenant_id).await;
+    let read = Arc::new(ScriptedShippingOptionReader(Default::default()));
+    let write = Arc::new(ScriptedShippingOptionWriter(Default::default()));
+    let base = host_runtime(&db, Arc::new(ScriptedFulfillmentReadPort::recording()))
+        .with_shared_value(buyer_fixture_policy(&db));
+    let mut auth = auth_context(tenant_id, user_id);
+    auth.permissions.push(Permission::FULFILLMENTS_UPDATE);
+    let query = format!(
+        r#"query {{ shippingOption(tenantId: "{tenant_id}", id: "{option_id}") {{ id }} }}"#
+    );
+    let command = format!(
+        r#"mutation {{ deactivateShippingOption(tenantId: "{tenant_id}", id: "{option_id}") {{ id }} }}"#
+    );
+    let mut expected_read_calls = 0;
+    let mut expected_write_calls = 0;
+    for (reads_enabled, writes_enabled) in
+        [(true, true), (true, false), (false, true), (false, false)]
+    {
+        let reader = reads_enabled.then(|| ShippingOptionReadBinding {
+            storefront: read.clone(),
+            admin: read.clone(),
+        });
+        let writer: Option<Write> = writes_enabled.then(|| write.clone() as Write);
+        let host = base
+            .clone()
+            .with_shared_value(reader)
+            .with_shared_value(writer);
+        let mounted = graphql_schema_with_host(
+            &db,
+            tenant_context(tenant_id),
+            request_context(tenant_id),
+            auth.clone(),
+            host.clone(),
+        );
+        let raw = Schema::build(
+            CommerceQuery,
+            CommerceMutation::default(),
+            EmptySubscription,
+        )
+        .data(db.clone())
+        .data(mock_non_durable_event_bus())
+        .data(tenant_context(tenant_id))
+        .data(request_context(tenant_id))
+        .data(auth.clone())
+        .data(GraphqlRuntimeInputs::new(host.clone()))
+        .finish();
+        let expected_code = |enabled| {
+            if enabled {
+                "SHIPPING_OPTION_REQUEST_INVALID"
+            } else {
+                "SHIPPING_OPTION_TEMPORARILY_UNAVAILABLE"
+            }
+        };
+        for schema in [mounted, raw] {
+            for (request, enabled) in [(&query, reads_enabled), (&command, writes_enabled)] {
+                let payload =
+                    response_json(&schema.execute(GraphqlRequest::new(request.clone())).await);
+                assert_eq!(
+                    payload["errors"][0]["extensions"]["code"],
+                    json!(expected_code(enabled)),
+                    "{payload}"
+                );
+                assert!(!payload.to_string().contains(OWNER_SENTINEL));
+            }
+        }
+        let router = rest_router_with_host(&host, tenant_context(tenant_id), auth.clone());
+        for (method, uri, enabled) in [
+            (
+                "GET",
+                format!("/admin/shipping-options/{option_id}"),
+                reads_enabled,
+            ),
+            (
+                "POST",
+                format!("/admin/shipping-options/{option_id}/deactivate"),
+                writes_enabled,
+            ),
+        ] {
+            let response = router
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .method(method)
+                        .uri(uri)
+                        .header("X-Tenant-ID", tenant_id.to_string())
+                        .header("Idempotency-Key", "shipping-option-test")
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(
+                response.status(),
+                if enabled {
+                    StatusCode::BAD_REQUEST
+                } else {
+                    StatusCode::SERVICE_UNAVAILABLE
+                }
+            );
+            let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+            assert!(!String::from_utf8_lossy(&body).contains(OWNER_SENTINEL));
+        }
+        if reads_enabled {
+            expected_read_calls += 3;
+        }
+        if writes_enabled {
+            expected_write_calls += 3;
+        }
+        assert_eq!(
+            read.0.load(std::sync::atomic::Ordering::SeqCst),
+            expected_read_calls
+        );
+        assert_eq!(
+            write.0.load(std::sync::atomic::Ordering::SeqCst),
+            expected_write_calls
+        );
+    }
+}
+
+#[tokio::test]
+async fn lifecycle_reader_is_selected_or_withdrawn_across_raw_mounted_and_http() {
+    type Read = Arc<dyn rustok_fulfillment_ports::FulfillmentReadPort>;
+    let db = setup_test_db().await;
+    support::ensure_commerce_schema(&db).await;
+    let tenant_id = Uuid::new_v4();
+    let user_id = Uuid::new_v4();
+    let fulfillment_id = Uuid::new_v4();
+    seed_tenant(&db, tenant_id).await;
+    let probe = Arc::new(ScriptedFulfillmentReadPort::failing(port_error(
+        PortErrorKind::Validation,
+        "owner.validation",
+        false,
+    )));
+    let explicit: Read = probe.clone();
+    let host = host_runtime(&db, probe.clone())
+        .with_shared_value(buyer_fixture_policy(&db))
+        .with_shared_value(Some(explicit));
+    let query = format!(
+        r#"query {{ fulfillment(tenantId: "{tenant_id}", id: "{fulfillment_id}") {{ id }} }}"#
+    );
+    for (selected, expected) in [
+        (true, "FULFILLMENT_REQUEST_INVALID"),
+        (false, "FULFILLMENT_TEMPORARILY_UNAVAILABLE"),
+    ] {
+        let host = if selected {
+            host.clone()
+        } else {
+            host.clone().with_shared_value(None::<Read>)
+        };
+        let mounted = graphql_schema_with_host(
+            &db,
+            tenant_context(tenant_id),
+            request_context(tenant_id),
+            auth_context(tenant_id, user_id),
+            host.clone(),
+        );
+        let raw = Schema::build(
+            CommerceQuery,
+            CommerceMutation::default(),
+            EmptySubscription,
+        )
+        .data(db.clone())
+        .data(mock_non_durable_event_bus())
+        .data(tenant_context(tenant_id))
+        .data(request_context(tenant_id))
+        .data(auth_context(tenant_id, user_id))
+        .data(GraphqlRuntimeInputs::new(host.clone()))
+        .finish();
+        for schema in [mounted, raw] {
+            let payload = response_json(&schema.execute(GraphqlRequest::new(query.clone())).await);
+            assert_eq!(
+                payload["errors"][0]["extensions"]["code"],
+                json!(expected),
+                "{payload}"
+            );
+        }
+        let response = rest_router_with_host(
+            &host,
+            tenant_context(tenant_id),
+            auth_context(tenant_id, user_id),
+        )
+        .oneshot(
+            Request::builder()
+                .method("GET")
+                .uri(format!("/admin/fulfillments/{fulfillment_id}"))
+                .header("X-Tenant-ID", tenant_id.to_string())
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            response.status(),
+            if selected {
+                StatusCode::BAD_REQUEST
+            } else {
+                StatusCode::SERVICE_UNAVAILABLE
+            }
+        );
+        assert_eq!(
+            probe.calls().len(),
+            3,
+            "withdrawal must not poll the stale reader"
+        );
+    }
+}
+
 #[tokio::test]
 async fn graphql_fulfillment_lookup_preserves_typed_port_errors_and_redacts_owner_messages() {
     let db = setup_test_db().await;
@@ -3344,6 +3666,182 @@ async fn rest_exchange_retry_cannot_change_refund_before_payment_reserves_it() {
         .refunds;
     assert_eq!(refunds.len(), 1);
     assert_eq!(refunds[0].amount, Decimal::new(350, 2));
+}
+
+#[derive(Default)]
+struct CancelLifecycleProbe(Mutex<Vec<(PortContext, Uuid)>>);
+#[async_trait]
+impl rustok_fulfillment_ports::FulfillmentAdminCommandPort for CancelLifecycleProbe {
+    async fn ship_fulfillment(
+        &self,
+        _: PortContext,
+        _: rustok_fulfillment_ports::ShipAdminFulfillmentRequest,
+    ) -> Result<FulfillmentResponse, PortError> {
+        panic!("unexpected ship")
+    }
+    async fn deliver_fulfillment(
+        &self,
+        _: PortContext,
+        _: rustok_fulfillment_ports::DeliverAdminFulfillmentRequest,
+    ) -> Result<FulfillmentResponse, PortError> {
+        panic!("unexpected deliver")
+    }
+    async fn reopen_fulfillment(
+        &self,
+        _: PortContext,
+        _: rustok_fulfillment_ports::ReopenAdminFulfillmentRequest,
+    ) -> Result<FulfillmentResponse, PortError> {
+        panic!("unexpected reopen")
+    }
+    async fn reship_fulfillment(
+        &self,
+        _: PortContext,
+        _: rustok_fulfillment_ports::ReshipAdminFulfillmentRequest,
+    ) -> Result<FulfillmentResponse, PortError> {
+        panic!("unexpected reship")
+    }
+    async fn cancel_fulfillment(
+        &self,
+        context: PortContext,
+        request: rustok_fulfillment_ports::CancelAdminFulfillmentRequest,
+    ) -> Result<FulfillmentResponse, PortError> {
+        self.0
+            .lock()
+            .unwrap()
+            .push((context, request.fulfillment_id));
+        Err(PortError::validation(
+            "test.fulfillment_cancel",
+            OWNER_SENTINEL,
+        ))
+    }
+}
+
+#[tokio::test]
+async fn selected_lifecycle_and_label_recovery_withdraw_independently() {
+    use rustok_fulfillment_ports::{
+        FulfillmentAdminCommandPort, FulfillmentAdminCommandRuntime,
+        FulfillmentAdminCreateCommandPort, FulfillmentAdminCreateCommandRuntime,
+    };
+    type Lifecycle = Arc<dyn FulfillmentAdminCommandPort>;
+    type Create = Arc<dyn FulfillmentAdminCreateCommandPort>;
+    let db = setup_test_db().await;
+    support::ensure_commerce_schema(&db).await;
+    let tenant_id = Uuid::new_v4();
+    let actor = Uuid::new_v4();
+    let fulfillment_id = Uuid::new_v4();
+    let operation_id = Uuid::new_v4();
+    seed_tenant(&db, tenant_id).await;
+    let mut auth = auth_context(tenant_id, actor);
+    auth.permissions.extend([
+        Permission::FULFILLMENTS_UPDATE,
+        Permission::FULFILLMENTS_MANAGE,
+    ]);
+    let lifecycle = Arc::new(CancelLifecycleProbe::default());
+    let create = Arc::new(RefuseLabelRecovery::default());
+    let base = host_runtime(&db, Arc::new(ScriptedFulfillmentReadPort::recording()))
+        .with_shared_value(buyer_fixture_policy(&db))
+        .with_shared_value(FulfillmentAdminCommandRuntime::new(lifecycle.clone()))
+        .with_shared_value(FulfillmentAdminCreateCommandRuntime::new(create.clone()));
+    let query = format!(
+        r#"mutation {{ cancelFulfillment(tenantId: "{tenant_id}", id: "{fulfillment_id}", input: {{reason: "cancel"}}, idempotencyKey: "stable-cancel") {{ id }} }}"#
+    );
+    let mut expected_lifecycle_calls = 0;
+    let mut expected_create_calls = 0;
+    for (lifecycle_enabled, create_enabled) in
+        [(true, true), (true, false), (false, true), (false, false)]
+    {
+        let selected_lifecycle: Option<Lifecycle> =
+            lifecycle_enabled.then(|| lifecycle.clone() as Lifecycle);
+        let selected_create: Option<Create> = create_enabled.then(|| create.clone() as Create);
+        let host = base
+            .clone()
+            .with_shared_value(selected_lifecycle)
+            .with_shared_value(selected_create);
+        let mounted = graphql_schema_with_host(
+            &db,
+            tenant_context(tenant_id),
+            request_context(tenant_id),
+            auth.clone(),
+            host.clone(),
+        );
+        let raw = Schema::build(
+            CommerceQuery,
+            CommerceMutation::default(),
+            EmptySubscription,
+        )
+        .data(db.clone())
+        .data(mock_non_durable_event_bus())
+        .data(tenant_context(tenant_id))
+        .data(request_context(tenant_id))
+        .data(auth.clone())
+        .data(GraphqlRuntimeInputs::new(host.clone()))
+        .finish();
+        for schema in [mounted, raw] {
+            let payload = response_json(&schema.execute(GraphqlRequest::new(query.clone())).await);
+            assert_eq!(
+                payload["errors"][0]["extensions"]["code"],
+                json!(if lifecycle_enabled {
+                    "FULFILLMENT_REQUEST_INVALID"
+                } else {
+                    "FULFILLMENT_TEMPORARILY_UNAVAILABLE"
+                }),
+                "{payload}"
+            );
+            assert!(!payload.to_string().contains(OWNER_SENTINEL));
+        }
+        let router = rest_router_with_host(&host, tenant_context(tenant_id), auth.clone());
+        let result = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri(format!("/admin/fulfillments/{fulfillment_id}/cancel"))
+                    .header("X-Tenant-ID", tenant_id.to_string())
+                    .header("Idempotency-Key", "stable-cancel")
+                    .header("Content-Type", "application/json")
+                    .body(Body::from(r#"{"reason":"cancel","metadata":{}}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            result.status(),
+            if lifecycle_enabled {
+                StatusCode::BAD_REQUEST
+            } else {
+                StatusCode::SERVICE_UNAVAILABLE
+            }
+        );
+        assert!(
+            !String::from_utf8_lossy(&to_bytes(result.into_body(), usize::MAX).await.unwrap())
+                .contains(OWNER_SENTINEL)
+        );
+        let result = router
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri(format!(
+                        "/admin/fulfillment-provider-operations/{operation_id}/retry-create-label"
+                    ))
+                    .header("X-Tenant-ID", tenant_id.to_string())
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(result.status(), StatusCode::SERVICE_UNAVAILABLE);
+        if lifecycle_enabled {
+            expected_lifecycle_calls += 3;
+        }
+        if create_enabled {
+            expected_create_calls += 1;
+        }
+        let calls = lifecycle.0.lock().unwrap();
+        assert_eq!(calls.len(), expected_lifecycle_calls);
+        assert!(calls.iter().all(|(context, id)| *id == fulfillment_id
+            && context.idempotency_key.as_deref() == Some("stable-cancel")));
+        assert_eq!(create.0.lock().unwrap().len(), expected_create_calls);
+    }
 }
 
 #[derive(Default)]

@@ -4,14 +4,13 @@ use std::time::Duration;
 use async_trait::async_trait;
 use rustok_api::{PortCallPolicy, PortContext, PortError};
 use sea_orm::DatabaseConnection;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use serde_json::Value;
 use uuid::Uuid;
 use validator::Validate;
 
 use crate::dto::{
-    CancelFulfillmentInput, DeliverFulfillmentInput, FulfillmentResponse, ReopenFulfillmentInput,
-    ReshipFulfillmentInput, ShipFulfillmentInput,
+    CancelFulfillmentInput, FulfillmentResponse, ReshipFulfillmentInput, ShipFulfillmentInput,
 };
 use crate::entities::provider_operation;
 use crate::error::{FulfillmentError, map_fulfillment_error_without_context};
@@ -30,157 +29,13 @@ mod recovery;
 
 const ADMIN_COMMAND_BOUNDARY: &str = "fulfillment_admin_command_port";
 
-#[async_trait]
-pub trait FulfillmentAdminCommandPort: Send + Sync {
-    async fn ship_fulfillment(
-        &self,
-        context: PortContext,
-        request: ShipAdminFulfillmentRequest,
-    ) -> Result<FulfillmentResponse, PortError>;
-
-    async fn deliver_fulfillment(
-        &self,
-        context: PortContext,
-        request: DeliverAdminFulfillmentRequest,
-    ) -> Result<FulfillmentResponse, PortError>;
-
-    async fn reopen_fulfillment(
-        &self,
-        context: PortContext,
-        request: ReopenAdminFulfillmentRequest,
-    ) -> Result<FulfillmentResponse, PortError>;
-
-    async fn reship_fulfillment(
-        &self,
-        context: PortContext,
-        request: ReshipAdminFulfillmentRequest,
-    ) -> Result<FulfillmentResponse, PortError>;
-
-    async fn cancel_fulfillment(
-        &self,
-        context: PortContext,
-        request: CancelAdminFulfillmentRequest,
-    ) -> Result<FulfillmentResponse, PortError>;
-
-    /// Optional selected capability, never emulated by a full cancellation or a native fallback.
-    async fn cancel_pending_fulfillment(
-        &self,
-        _context: PortContext,
-        _request: CancelAdminFulfillmentRequest,
-    ) -> Result<FulfillmentResponse, PortError> {
-        Err(PortError::unavailable(
-            "fulfillment.pending_cancellation_not_configured",
-            "selected Fulfillment owner does not support conditional pending cancellation",
-        )
-        .with_retryable(false))
-    }
-
-    /// Recovery stays with the owner of the durable journal/progress, not the composing caller.
-    async fn retry_local_persistence(
-        &self,
-        _context: PortContext,
-        _request: RetryLocalFulfillmentPersistenceRequest,
-    ) -> Result<FulfillmentResponse, PortError> {
-        Err(PortError::unavailable(
-            "fulfillment.local_recovery_not_configured",
-            "selected Fulfillment owner does not support local provider-result recovery",
-        )
-        .with_retryable(false))
-    }
-
-    /// Record an explicit operator decision for an unresolved owner journal entry.
-    /// This is a state-conditional write, not a carrier retry or a deduplicated receipt.
-    async fn resolve_provider_operation(
-        &self,
-        _context: PortContext,
-        _request: ResolveFulfillmentProviderOperationRequest,
-    ) -> Result<crate::FulfillmentReconciliationOperation, PortError> {
-        Err(PortError::unavailable(
-            "fulfillment.provider_resolution_unavailable",
-            "selected Fulfillment owner does not support provider operation resolution",
-        ))
-    }
-
-    /// Quarantine a bounded batch of stale executing operations for the context tenant.
-    /// Do not retry the carrier or assume an unknown operation had no effect.
-    async fn quarantine_stale_provider_operations(
-        &self,
-        _context: PortContext,
-        _request: QuarantineStaleFulfillmentOperationsRequest,
-    ) -> Result<u64, PortError> {
-        Err(PortError::unavailable(
-            "fulfillment.provider_quarantine_unavailable",
-            "selected Fulfillment owner does not support provider operation quarantine",
-        ))
-    }
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ShipAdminFulfillmentRequest {
-    pub fulfillment_id: Uuid,
-    pub input: ShipFulfillmentInput,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct DeliverAdminFulfillmentRequest {
-    pub fulfillment_id: Uuid,
-    pub input: DeliverFulfillmentInput,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ReopenAdminFulfillmentRequest {
-    pub fulfillment_id: Uuid,
-    pub input: ReopenFulfillmentInput,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ReshipAdminFulfillmentRequest {
-    pub fulfillment_id: Uuid,
-    pub input: ReshipFulfillmentInput,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct CancelAdminFulfillmentRequest {
-    pub fulfillment_id: Uuid,
-    pub input: CancelFulfillmentInput,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct RetryLocalFulfillmentPersistenceRequest {
-    pub operation_id: Uuid,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ResolveFulfillmentProviderOperationRequest {
-    pub operation_id: Uuid,
-    pub resolution: FulfillmentProviderResolution,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(tag = "outcome", rename_all = "snake_case")]
-pub enum FulfillmentProviderResolution {
-    Failed {
-        reason: String,
-    },
-    Succeeded {
-        provider_result: FulfillmentProviderOperationResult,
-    },
-}
-
-#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
-pub struct QuarantineStaleFulfillmentOperationsRequest {
-    pub stale_after_seconds: u64,
-    pub limit: u64,
-}
-
-impl QuarantineStaleFulfillmentOperationsRequest {
-    pub fn new(stale_after_seconds: u64, limit: u64) -> Self {
-        Self {
-            stale_after_seconds: stale_after_seconds.clamp(60, 7 * 24 * 60 * 60),
-            limit: limit.clamp(1, 500),
-        }
-    }
-}
+pub use rustok_fulfillment_ports::{
+    CancelAdminFulfillmentRequest, DeliverAdminFulfillmentRequest, FulfillmentAdminCommandPort,
+    FulfillmentAdminCommandRuntime, FulfillmentProviderResolution,
+    QuarantineStaleFulfillmentOperationsRequest, ReopenAdminFulfillmentRequest,
+    ReshipAdminFulfillmentRequest, ResolveFulfillmentProviderOperationRequest,
+    RetryLocalFulfillmentPersistenceRequest, ShipAdminFulfillmentRequest,
+};
 
 pub struct InProcessFulfillmentAdminCommandPort {
     service: FulfillmentService,
@@ -215,41 +70,17 @@ pub fn in_process_fulfillment_admin_command_port(
     ))
 }
 
-#[derive(Clone)]
-pub struct FulfillmentAdminCommandRuntime {
-    command_port: Arc<dyn FulfillmentAdminCommandPort>,
-}
-
-impl FulfillmentAdminCommandRuntime {
-    pub fn new(command_port: Arc<dyn FulfillmentAdminCommandPort>) -> Self {
-        Self { command_port }
-    }
-
-    pub fn in_process(
-        db: DatabaseConnection,
-        provider_registry: FulfillmentProviderRegistry,
-    ) -> Self {
-        Self::new(in_process_fulfillment_admin_command_port(
-            db,
-            provider_registry,
-        ))
-    }
-
-    /// In-process runtime whose lifecycle commands move stock through `shipment_stock`.
-    pub fn in_process_with_shipment_stock(
-        db: DatabaseConnection,
-        provider_registry: FulfillmentProviderRegistry,
-        shipment_stock: Arc<dyn ShipmentStockPort>,
-    ) -> Self {
-        Self::new(Arc::new(
-            InProcessFulfillmentAdminCommandPort::new(db, provider_registry)
-                .with_shipment_stock_port(shipment_stock),
-        ))
-    }
-
-    pub fn command_port(&self) -> Arc<dyn FulfillmentAdminCommandPort> {
-        self.command_port.clone()
-    }
+/// Native composition only: the selected shipment stock authority joins the
+/// owner's original transaction. Generic public runtimes contain just the port.
+pub fn in_process_fulfillment_admin_command_port_with_shipment_stock(
+    db: DatabaseConnection,
+    provider_registry: FulfillmentProviderRegistry,
+    shipment_stock: Arc<dyn ShipmentStockPort>,
+) -> Arc<dyn FulfillmentAdminCommandPort> {
+    Arc::new(
+        InProcessFulfillmentAdminCommandPort::new(db, provider_registry)
+            .with_shipment_stock_port(shipment_stock),
+    )
 }
 
 #[async_trait]
