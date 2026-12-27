@@ -138,8 +138,21 @@ withheld. The same Leptos-authenticated session also exercises the mounted
 native server function independently, so the CSR browser result is not
 misrepresented as native hydration evidence. No simulated API response,
 production data, credential artifacts or write authority; catalog before/after
-must be identical. Browser CI is pending; standalone scriptless/hydrated
-document acceptance is separate.
+must be identical. Standalone scriptless/hydrated document acceptance is separate.
+
+[Admin 52106522531](https://github.com/RusTokRs/RusTok/actions/runs/52106522531)
+on `078904d` passed both owner UI jobs including scoped formatting. The
+external Next browser scenario passed all catalog/authority/pagination
+assertions against the real fixture; the embedded Leptos case stopped at
+the sign-in document before catalog access. The reviewed Core authentication
+profile passed independently and supplies the explicit tenant ingress header,
+which the Backup browser harness omitted under header-only tenant resolution
+with fallback disabled. The harness now matches that profile and asserts the
+routed login document status; no authority or catalog assertion has been
+relaxed. [Roundtrip 52106522489](https://github.com/RusTokRs/RusTok/actions/runs/52106522489)
+passed all 29 exact invocations. Repeat [Admin 52115344557](https://github.com/RusTokRs/RusTok/actions/runs/52115344557)
+on `dd44dfc` is pending; the two-client and catalog immutability gate is not
+yet established.
 
 After connected CLI/Admin parity, join existing scheduled-vault publication
 and offline restore evidence: transfer the exact scheduler-published archive
