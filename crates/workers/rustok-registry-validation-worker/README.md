@@ -159,8 +159,21 @@ signature; it does not execute the Alloy review service or production author PKI
 It uses no SQL-seeded governance or catalog rows. Exact replays, prohibited
 self-approval, unauthorized retry, remote KMS sign denial and explicit authorized
 retry are exercised, including a reopened owner connection and digest-pinned OCI
-readback. Two catalog releases and six successful Transit signing responses were
-observed, with a real remote signing denial and no release admitted on failure.
+readback. The owner-publication fixture now publishes two distinct versions of
+one module under the same namespace owner. It then consumes those exact catalog
+contracts through the independent mTLS pull worker and verifier, durable CAS,
+RBAC permission registration, local Rhai readiness and governed selection
+owner. It checks a distinct first activation, convergence, second activation
+against the retained predecessor, denied rollback policy and exact authorized
+rollback/replay. The tenant/operator and deployment policy adapters are
+fixture-only; they do not replace tenant/session authorization in the server.
+On base `3faa18da` the linked Core fixture passed in 39 seconds: two pull-only
+leases for installation, no further pulls on replay, activation or rollback,
+five publication-broker leases (including the denied signing attempt) and six
+successful remote Transit signature/attestation responses from publication
+alone. The capability-free readiness receipts carried the exact distinct Rhai
+output digests for versions 1.0.0 and 2.0.0, and one transactional rollback
+restored the first installation. No catalog rows were seeded.
 The local registry credentials are separate but do not establish production
 repository ACLs, transparency-log availability or full platform-built publication.
 
@@ -171,10 +184,12 @@ pinned external tools and PostgreSQL binaries/share directory:
 cargo build --locked --no-default-features -p rustok-migrations \
   --features rustok-migrations/composition-base \
   -p rustok-registry-validation-worker -p rustok-verification-worker \
-  --bin rustok-migrate --bin rustok-registry-validation-worker --bin rustok-verification-worker
+  --bin rustok-migrate --bin rustok-registry-validation-worker --bin rustok-registry-pull-worker \
+  --bin rustok-verification-worker
 python3 scripts/verify/run-kms-publication-fixture.py \
   /path/to/docker-registry /path/to/cosign /path/to/vault \
   --owner-publication --owner-worker target/debug/rustok-registry-validation-worker \
+  --pull-worker target/debug/rustok-registry-pull-worker \
   --verification-worker target/debug/rustok-verification-worker \
   --migrate target/debug/rustok-migrate --pg-bindir /path/to/postgres/bin \
   --pg-sharedir /path/to/postgres/share

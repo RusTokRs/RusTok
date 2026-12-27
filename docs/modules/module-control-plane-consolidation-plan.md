@@ -2059,6 +2059,45 @@ rollback without relying on workspace source composition.
   physical 15-minute wait, production IAM/author PKI, public transparency,
   other-origin post-admission process-loss parity or full installation and
   governed activation acceptance.
+- [x] Connect the actual Alloy publication owner to the tenant installation and
+  governed lifecycle owner without a seeded release catalog. On base
+  `3faa18da` the extended [owner-publication fixture](../../scripts/verify/run-kms-publication-fixture.py)
+  published two different versions (1.0.0 and 2.0.0) of the same namespace
+  under its existing owner, including immutable parent lineage and a separate
+  authorized marketplace approval. The denied remote signing attempt left
+  the first release unchanged; the authorized retry published the successor.
+  The real linked Core migrations, PostgreSQL 17.12, HTTPS Distribution
+  2.8.3, Cosign 3.1.7, TLS Vault Transit 1.20.4, independent mTLS verification
+  and a separate mTLS pull-only worker participated. The
+  [fixture consumer](../../crates/workers/rustok-registry-validation-worker/tests/support/published_lifecycle.rs)
+  reviewed exact published catalog contracts, admitted both versions to the
+  same tenant's durable fsync CAS and real RBAC artifact-permission catalog,
+  verified admitted-but-not-active state and exact admission replay, and
+  rejected a receipt replay from another actor. The owner registered a real
+  local in-process Rhai readiness pool. Actual capability-free CAS smoke
+  calls yielded the exact version-specific output digests; the first governed
+  activation converged through explicit finalization and the second recorded
+  candidate and retained-predecessor readiness. Policy-denied rollback
+  preserved the active successor; authorized rollback and exact retry
+  restored the original installation ID and terminal recovery checkpoint.
+  Exactly two admission receipts, two RBAC installation projections,
+  two activation events and one rollback event remained in the migrated
+  owner/outbox. The runner observed two pull-only leases, five existing
+  publication-broker leases (including the denied signing attempt), and
+  six remote Transit responses for the two signatures and their attestations.
+  Admission replay, readiness, activation and rollback neither republished
+  nor fetched the OCI artifacts again. The mounted scenario passed in
+  39 seconds, all five worker contract tests passed, and the separate mounted
+  private-pull regression passed (authorization, exact repository, payload
+  limits, credential expiry and worker-loss cleanup): seven distinct targeted
+  tests. The worker's all-target strict remediation Gatekeeper passed; the
+  full workspace suite was not run.
+  This is a real owner-level tenant path with fixture host credential/policy
+  facts and one actual local Rhai pool. The stage's Alloy source review and
+  author signature are trusted fixture facts, not production author PKI;
+  no server-session/GraphQL transport or isolated production worker placement
+  is claimed, and the platform-built and external-prebuilt installed lifecycle
+  parity, full fleet and production IAM/transparency remain open.
 - [ ] Deliver private authenticated registry initial admission and mounted
   platform-specific verification. The 2026-12-25 expanded verification on `ccb5204c17` exercised
   71 PostgreSQL owner/integration cases (including real migration and lock

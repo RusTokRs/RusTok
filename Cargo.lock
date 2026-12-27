@@ -17822,6 +17822,7 @@ dependencies = [
  "rustok-module-sdk",
  "rustok-module-template",
  "rustok-modules",
+ "rustok-rbac",
  "rustok-runtime",
  "rustok-sandbox",
  "rustok-storage",

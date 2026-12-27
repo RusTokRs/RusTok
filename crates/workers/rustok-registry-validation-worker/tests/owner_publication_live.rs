@@ -10,6 +10,9 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[path = "support/published_lifecycle.rs"]
+mod published_lifecycle;
+
 use rustok_modules::{
     ALLOY_PUBLICATION_SMOKE_TEST_PATH, ArtifactModuleKind, ArtifactPayloadKind,
     MODULE_ARTIFACT_DESCRIPTOR_SCHEMA_VERSION, ModuleAlloyAuthoredStageCommand,
@@ -136,12 +139,16 @@ async fn stage(
     owner: &SeaOrmModuleGovernanceService,
     storage: &StorageRuntime,
     slug: &str,
+    version: &str,
+    author: Uuid,
+    parent_release: Option<rustok_modules::ArtifactReleaseRef>,
 ) -> Staged {
-    let author = Uuid::new_v4();
     let reviewer = Uuid::new_v4();
     let tenant = Uuid::new_v4();
     let script = Uuid::new_v4();
-    let mut workspace = RhaiWorkspace::single_source(format!("// {slug}\ntrue"));
+    let mut workspace = RhaiWorkspace::single_source(format!(
+        "// {slug} {version}\n#{{ version: \"{version}\" }}"
+    ));
     workspace.files.push(RhaiWorkspaceFile {
         path: ALLOY_PUBLICATION_SMOKE_TEST_PATH.into(),
         kind: RhaiWorkspaceFileKind::Test,
@@ -150,12 +157,20 @@ async fn stage(
     let bytes = workspace.canonical_bytes().unwrap();
     let source_digest = workspace.digest().unwrap();
     assert_eq!(source_digest, digest(&bytes));
+    let schema = json!({"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object"});
+    let schema_digest = rustok_modules::canonical_schema_digest(&schema);
+    let permission = format!("{slug}.read");
     let descriptor: ModuleArtifactDescriptor = serde_json::from_value(json!({
         "schema_version":MODULE_ARTIFACT_DESCRIPTOR_SCHEMA_VERSION,
-        "slug":slug,"version":"1.0.0","payload_kind":ArtifactPayloadKind::Rhai,
+        "slug":slug,"version":version,"payload_kind":ArtifactPayloadKind::Rhai,
         "module_kind":ArtifactModuleKind::Optional,"runtime_abi":RHAI_SANDBOX_RUNTIME_ABI,
         "platform_compatibility":"*","entrypoint":workspace.entrypoint,
         "artifact_digest":source_digest,
+        "schema_documents":[{"digest":schema_digest,"document":schema}],
+        "permissions":[{"key":permission,"localizations":[{"locale":"en","label":"Read","description":"Read fixture"}]}],
+        "bindings":[{"id":format!("{slug}.smoke"),"kind":"activation_smoke","entrypoint":workspace.entrypoint,
+            "input_schema_digest":schema_digest,"output_schema_digest":schema_digest,
+            "permission":permission,"idempotency":"none","limit_profile":"standard","capabilities":[],"event_topics":[]}]
     }))
     .unwrap();
     descriptor.validate().unwrap();
@@ -196,15 +211,16 @@ async fn stage(
         json!(true)
     );
     assert_eq!(smoke.metrics.capability_calls, 0);
-    let signature_digest = author_signature(root, slug, &bytes);
+    let fixture_name = format!("{slug}-{version}");
+    let signature_digest = author_signature(root, &fixture_name, &bytes);
     // A reviewed-source host fact is supplied at the registry-owner entrypoint,
     // not filled into storage behind its command/receipt fences.
     let review = json!({"script_id":script,"tenant_id":tenant,"source_digest":source_digest,"source_revision":1,"reviewer":reviewer,"decision":"approved","policy":"fixture-review"});
     let review_bytes = serde_json::to_vec(&review).unwrap();
-    fs::write(root.join(slug).join("review.json"), &review_bytes).unwrap();
+    fs::write(root.join(&fixture_name).join("review.json"), &review_bytes).unwrap();
     let create = ModulePublishRequestCreateCommand {
         slug: slug.into(),
-        version: "1.0.0".into(),
+        version: version.into(),
         crate_name: slug.replace('_', "-"),
         default_locale: "en-US".into(),
         ownership: "third_party".into(),
@@ -266,8 +282,8 @@ async fn stage(
         source_digest: source_digest.clone(),
         source_revision: 1,
         descriptor: descriptor.clone(),
-        parent_release: None,
-        review_reference: format!("fixture://review/{slug}"),
+        parent_release,
+        review_reference: format!("fixture://review/{fixture_name}"),
         review_digest: digest(&review_bytes),
         review_policy_revision: "fixture-review".into(),
         reviewed_by_principal: principal(reviewer),
@@ -289,7 +305,7 @@ async fn stage(
         expected_revision: staged.request_revision,
         context: context(author, None),
         actor_can_manage_modules: false,
-        evidence_reference: format!("fixture://author/{slug}/signature"),
+        evidence_reference: format!("fixture://author/{fixture_name}/signature"),
         signature_digest_sha256: signature_digest,
         signer_identity: format!("fixture-author:{author}"),
         policy_revision: "fixture-author-ed25519".into(),
@@ -477,7 +493,10 @@ async fn publish(
         .await
         .unwrap()
         .into_iter()
-        .find(|contract| contract.descriptor.slug == staged.slug)
+        .find(|contract| {
+            contract.descriptor.slug == staged.slug
+                && contract.descriptor.version == staged.descriptor.version
+        })
         .unwrap();
     assert_eq!(contract.descriptor, staged.descriptor);
     assert_eq!(contract.artifact.payload_digest, staged.source_digest);
@@ -523,7 +542,7 @@ async fn publish(
 
 #[tokio::test]
 #[ignore = "requires disposable migrated PostgreSQL, mTLS verifier, TLS OCI registry and Vault Transit"]
-async fn owner_publication_writes_real_release_and_recovers_denied_kms_without_catalog_seed() {
+async fn owner_publication_lifecycle_recovers_denied_kms_and_rolls_back_without_catalog_seed() {
     let root = PathBuf::from(std::env::var_os("RUSTOK_KMS_PUBLICATION_FIXTURE").unwrap());
     let database_url = std::env::var("RUSTOK_REGISTRY_VALIDATION_DATABASE_URL").unwrap();
     let db = Database::connect(database_url.clone()).await.unwrap();
@@ -550,7 +569,16 @@ async fn owner_publication_writes_real_release_and_recovers_denied_kms_without_c
     let mut storage_config = StorageConfig::default();
     storage_config.bind_local_base_dir(layout.storage());
     let storage = StorageRuntime::from_config(&storage_config).await.unwrap();
-    let first = stage(&root, &owner, &storage, "owner_kms_module").await;
+    let first = stage(
+        &root,
+        &owner,
+        &storage,
+        "owner_kms_module",
+        "1.0.0",
+        Uuid::new_v4(),
+        None,
+    )
+    .await;
     let pending = snapshot(&owner, &first.request_id, first.reviewer).await;
     assert!(
         owner
@@ -576,7 +604,20 @@ async fn owner_publication_writes_real_release_and_recovers_denied_kms_without_c
     );
     let first_reference = publish(&owner, &db, &first, &approved, registry).await;
     drop(good);
-    let second = stage(&root, &owner, &storage, "owner_kms_recovery").await;
+    let second = stage(
+        &root,
+        &owner,
+        &storage,
+        &first.slug,
+        "2.0.0",
+        first.author,
+        Some(rustok_modules::ArtifactReleaseRef {
+            slug: first.slug.clone(),
+            version: first.descriptor.version.clone(),
+            digest: first.source_digest.clone(),
+        }),
+    )
+    .await;
     let mut denied = worker(&root, true);
     let rejected = settled(&owner, &second, &mut denied, "rejected").await;
     assert!(
@@ -601,13 +642,14 @@ async fn owner_publication_writes_real_release_and_recovers_denied_kms_without_c
         first_reference.digest
     );
     drop(denied);
+    let unrelated = Uuid::new_v4();
     assert!(
         owner
             .enqueue_validation_job(ModuleValidationJobEnqueueCommand {
                 request_id: second.request_id.clone(),
                 expected_revision: rejected.request.revision,
-                context: context(first.author, None),
-                actor_principal: principal(first.author),
+                context: context(unrelated, None),
+                actor_principal: principal(unrelated),
                 actor_can_manage_modules: false,
                 allow_rejected_retry: true,
             })
@@ -654,6 +696,20 @@ async fn owner_publication_writes_real_release_and_recovers_denied_kms_without_c
                 && release.artifact.oci_manifest_digest == reference.digest
         ));
     }
+    let child = releases
+        .iter()
+        .find(|release| release.descriptor.version == "2.0.0")
+        .unwrap();
+    assert_eq!(
+        child.lineage.parent_release,
+        Some(rustok_modules::ArtifactReleaseRef {
+            slug: first.slug.clone(),
+            version: "1.0.0".into(),
+            digest: first.source_digest.clone(),
+        })
+    );
+    // No synthetic catalog rows: consume the two actual published versions.
+    published_lifecycle::verify(&root, &db, &first.slug, &first_reference, &second_reference).await;
     fs::write(
         root.join("owner-published.json"),
         serde_json::to_vec(&vec![first_reference, second_reference]).unwrap(),
