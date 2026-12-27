@@ -304,3 +304,24 @@ cancellation, claim/abandonment status and refusal to cancel a claimed request,
 and observation of the actual independently published archive after physical
 capture. That physical fixture now submits through the connected Manage port, then invokes the real independent worker and re-observes its published digest. Evidence pending; both shared-grid Admin Create actions and connected
 CLI remain subsequent work, not production execution authority.
+
+Connected manual UI increment: the existing Leptos and Next shared-grid
+workspaces retain their catalog/table implementation and add a separate
+manual panel using existing Card, Button, Input and Label. Both decode and
+validate exact request identity, configured destination, lossless five-minute
+lifetime, permitted claim/terminal state, archive digest and false
+capture/restore authority. The view model prevents a new ID for an uncertain
+request, retains exact retry until status settles, removes stale unauthorized
+observations, and permits cancellation only after explicit pending status.
+A published status refreshes the catalog; the request ID may be copied for
+explicit lookup across reloads. No credential storage, automatic mutation
+retry or claim authority. Both owner transports and native mounted functions
+are covered by targeted tests. The six-case actual Chromium fixture retains
+both catalog and both schedule cases, and adds two real manual admission/
+lost-response exact replay/status/cancel cases with a disposable opted-in
+destination; no worker runs there. It requires exactly two distinct
+Manage-attributed manual intents and cancellations, no claims/publications/copies,
+unchanged schedule and catalog, and separate native replay/permission refusal.
+The physical worker capture/restore remains a separate CI profile. Evidence
+pending; connected CLI, production deployment and restore/retention actions
+remain open.

@@ -111,6 +111,19 @@ of the actual published manual archive by digest after the physical worker
 capture/restore case. The physical fixture now submits the request through the same authenticated owner port and reads its terminal status before checking restored bytes. The fixture opts into its exact enrolled vault only;
 no production worker deployment or connected UI action is inferred. Evidence pending.
 
+The manual capture Admin increment adds exact typed status decoder and
+presentation-state checks, native absent-scope refusal, and matching Next
+wire/model cases. The same browser profile now executes six real Chromium
+cases (two catalog, two schedule, two manual). The new cases opt into a
+disposable enrolled destination, refuse tenant/Read and revoked Manage,
+discard only the admitted request response, replay exactly, explicitly
+observe pending status and cancel. The independent ledger must contain two
+immutable Manage-attributed intents and cancellations with original
+five-minute deadlines; no worker executes, and the schedule/catalog remain
+unchanged. Native endpoints independently deny and replay. Browser evidence
+is pending; actual worker restoration is verified in Roundtrip, not inferred
+from an accepted intent.
+
 The [Platform Backup Roundtrip workflow](../../.github/workflows/platform-backup-roundtrip.yml)
 runs exact archive/refusal and module composition preview controls and the real isolated PostgreSQL +
 Local Storage roundtrip (two disposable PostgreSQL 16 clusters, synthetic

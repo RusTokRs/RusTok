@@ -71,3 +71,75 @@ async fn schedule_native_refuses_missing_manage_scope() {
         Err(BackupScheduleError::Forbidden)
     );
 }
+
+use rustok_backup_ports::{
+    BackupManualCaptureError, BackupManualCaptureRequest, BackupManualCaptureSettings,
+    BackupManualCaptureStatus,
+};
+use uuid::Uuid;
+
+#[server(prefix = "/api/fn", endpoint = "backup/manual-capture-settings", input = leptos::server_fn::codec::Json, client = rustok_auth_ui::ui::leptos::AuthorizedBrowserClient)]
+pub async fn backup_manual_settings_native()
+-> Result<Result<BackupManualCaptureSettings, BackupManualCaptureError>, ServerFnError> {
+    use rustok_backup_ports::BackupManualCapturePort;
+    Ok(rustok_backup::BackupManualCaptureManager
+        .manual_settings()
+        .await)
+}
+
+#[server(prefix = "/api/fn", endpoint = "backup/manual-capture-request", input = leptos::server_fn::codec::Json, client = rustok_auth_ui::ui::leptos::AuthorizedBrowserClient)]
+pub async fn backup_manual_request_native(
+    request: BackupManualCaptureRequest,
+) -> Result<Result<BackupManualCaptureStatus, BackupManualCaptureError>, ServerFnError> {
+    use rustok_backup_ports::BackupManualCapturePort;
+    Ok(rustok_backup::BackupManualCaptureManager
+        .request_capture(request)
+        .await)
+}
+
+#[server(prefix = "/api/fn", endpoint = "backup/manual-capture-status", input = leptos::server_fn::codec::Json, client = rustok_auth_ui::ui::leptos::AuthorizedBrowserClient)]
+pub async fn backup_manual_status_native(
+    request_id: Uuid,
+) -> Result<Result<BackupManualCaptureStatus, BackupManualCaptureError>, ServerFnError> {
+    use rustok_backup_ports::BackupManualCapturePort;
+    Ok(rustok_backup::BackupManualCaptureManager
+        .capture_status(request_id)
+        .await)
+}
+
+#[server(prefix = "/api/fn", endpoint = "backup/manual-capture-cancel", input = leptos::server_fn::codec::Json, client = rustok_auth_ui::ui::leptos::AuthorizedBrowserClient)]
+pub async fn backup_manual_cancel_native(
+    request_id: Uuid,
+) -> Result<Result<BackupManualCaptureStatus, BackupManualCaptureError>, ServerFnError> {
+    use rustok_backup_ports::BackupManualCapturePort;
+    Ok(rustok_backup::BackupManualCaptureManager
+        .cancel_capture(request_id)
+        .await)
+}
+
+#[cfg(all(test, feature = "ssr"))]
+#[tokio::test]
+async fn manual_native_refuses_missing_manage_scope() {
+    let id = Uuid::new_v4();
+    assert_eq!(
+        backup_manual_settings_native().await.unwrap(),
+        Err(BackupManualCaptureError::Forbidden)
+    );
+    assert_eq!(
+        backup_manual_request_native(BackupManualCaptureRequest {
+            request_id: id,
+            vault_id: Uuid::new_v4()
+        })
+        .await
+        .unwrap(),
+        Err(BackupManualCaptureError::Forbidden)
+    );
+    assert_eq!(
+        backup_manual_status_native(id).await.unwrap(),
+        Err(BackupManualCaptureError::Forbidden)
+    );
+    assert_eq!(
+        backup_manual_cancel_native(id).await.unwrap(),
+        Err(BackupManualCaptureError::Forbidden)
+    );
+}

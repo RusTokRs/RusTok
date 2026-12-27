@@ -628,3 +628,340 @@ test('external Next edits and disables the same schedule with exact lost-respons
 }) => {
   await exerciseSchedule(page, 'next');
 });
+
+async function exerciseManualCapture(page: Page, client: Client) {
+  const data = fixture();
+  const manage = required('RUSTOK_BACKUP_BROWSER_MANAGE_TOKEN');
+  const vault = '00000000-0000-0000-0000-000000000001';
+  await signIn(page, client, data);
+  const endpoint =
+    client === 'leptos'
+      ? backendOrigin + '/api/graphql'
+      : nextOrigin + '/api/rustok/graphql';
+  const url =
+    client === 'leptos'
+      ? backendOrigin + '/admin/modules/backup'
+      : nextOrigin + '/dashboard/backup';
+  type Operation =
+    | 'BackupOverview'
+    | 'BackupManualCaptureSettings'
+    | 'BackupRequestCapture'
+    | 'BackupManualCaptureStatus'
+    | 'BackupCancelCapture';
+  function operation(request: Request): Operation | null {
+    if (request.url() !== endpoint || request.method() !== 'POST') return null;
+    const body = request.postDataJSON() as {
+      query?: string;
+      operationName?: string;
+    };
+    for (const [name, pattern] of [
+      ['BackupOverview', /^\s*query\s+BackupOverview\s*\(/],
+      [
+        'BackupManualCaptureSettings',
+        /^\s*query\s+BackupManualCaptureSettings\s*\{/
+      ],
+      ['BackupRequestCapture', /^\s*mutation\s+BackupRequestCapture\s*\(/],
+      [
+        'BackupManualCaptureStatus',
+        /^\s*query\s+BackupManualCaptureStatus\s*\(/
+      ],
+      ['BackupCancelCapture', /^\s*mutation\s+BackupCancelCapture\s*\(/]
+    ] as const) {
+      if (
+        pattern.test(body?.query ?? '') &&
+        (body.operationName === undefined || body.operationName === name)
+      )
+        return name;
+    }
+    return null;
+  }
+  let grant: 'none' | 'read' | 'manage' = 'none';
+  let loseReply = false;
+  let lostReceipt: unknown;
+  let nativeAuth: string | undefined;
+  const submitted: { requestId: string; vaultId: string }[] = [];
+  await page.route(endpoint, async (route) => {
+    const name = operation(route.request());
+    if (name === null) {
+      await route.continue();
+      return;
+    }
+    const headers = await route.request().allHeaders();
+    if (client === 'leptos') nativeAuth = headers.authorization;
+    const credential =
+      name === 'BackupOverview'
+        ? data.token
+        : grant === 'manage'
+          ? manage
+          : grant === 'read'
+            ? data.token
+            : undefined;
+    const admitted = credential
+      ? { ...headers, 'x-rustok-host-token': credential }
+      : headers;
+    if (name === 'BackupRequestCapture') {
+      const body = route.request().postDataJSON() as {
+        variables: { input: { requestId: string; vaultId: string } };
+      };
+      submitted.push(body.variables.input);
+      if (loseReply) {
+        expect(grant).toBe('manage');
+        loseReply = false;
+        const response = await route.fetch({
+          headers: admitted,
+          maxRedirects: 0
+        });
+        expect(response.status()).toBe(200);
+        const actual = await response.json();
+        expect(actual.errors ?? []).toEqual([]);
+        lostReceipt = actual.data.backupRequestCapture;
+        await route.abort('failed');
+        return;
+      }
+    }
+    await route.continue({ headers: admitted });
+  });
+  const observe = async (name: Operation, action: () => Promise<unknown>) => {
+    const [response] = await Promise.all([
+      page.waitForResponse(
+        (response) => operation(response.request()) === name
+      ),
+      action()
+    ]);
+    expect(response.status()).toBe(200);
+    return response.json();
+  };
+  const denied = (body: {
+    data?: unknown;
+    errors?: Array<{ extensions?: { code?: string } }>;
+  }) => {
+    expect(body.data ?? null).toBeNull();
+    expect(body.errors?.map((error) => error.extensions?.code)).toEqual([
+      'PERMISSION_DENIED'
+    ]);
+  };
+  await page.goto(url);
+  const load = page.getByRole('button', {
+    name: 'Load manual backup settings',
+    exact: true
+  });
+  const create = page.getByRole('button', {
+    name: 'Create backup',
+    exact: true
+  });
+  const retry = page.getByRole('button', {
+    name: 'Retry same backup request',
+    exact: true
+  });
+  const check = page.getByRole('button', {
+    name: 'Check backup status',
+    exact: true
+  });
+  const cancel = page.getByRole('button', {
+    name: 'Cancel pending backup',
+    exact: true
+  });
+  const clear = page.getByRole('button', {
+    name: 'Clear request',
+    exact: true
+  });
+  const id = page.locator('#backup-manual-request-id');
+  // Both real tenant and Read credentials must be refused by the owner.
+  for (const authority of ['none', 'read'] as const) {
+    grant = authority;
+    denied(await observe('BackupManualCaptureSettings', () => load.click()));
+    await expect(
+      page.getByText('Host Manage authority required.', { exact: true })
+    ).toBeVisible();
+    await expect(create).toHaveCount(0);
+    await expect(load).toBeEnabled();
+  }
+  const loadManage = async () => {
+    await expect(load).toBeEnabled();
+    grant = 'manage';
+    const response = await observe('BackupManualCaptureSettings', () =>
+      load.click()
+    );
+    expect(response.errors ?? []).toEqual([]);
+    expect(response.data.backupManualCaptureSettings).toMatchObject({
+      vaultId: vault,
+      captureAuthorized: false,
+      restoreAuthorized: false
+    });
+    await expect(create).toBeEnabled();
+  };
+  await loadManage();
+  grant = 'read';
+  denied(await observe('BackupRequestCapture', () => create.click()));
+  await expect(
+    page.getByText('Host Manage authority required.', { exact: true })
+  ).toBeVisible();
+  await expect(clear).toBeEnabled();
+  await clear.click();
+  await loadManage();
+
+  // Admit one actual intent, discard only its network response and replay
+  // the exact UUID/payload. No worker is configured in this browser fixture.
+  loseReply = true;
+  await create.click();
+  await expect(retry).toBeEnabled();
+  await expect(
+    page.getByText(/Result uncertain\. Check the exact request/)
+  ).toBeVisible();
+  expect(loseReply).toBe(false);
+  expect(submitted).toHaveLength(2);
+  const original = submitted[1];
+  expect(original.vaultId).toBe(vault);
+  expect(original.requestId).toMatch(/^[0-9a-f-]{36}$/);
+  expect(original.requestId).not.toBe(submitted[0].requestId);
+  await expect(id).toHaveValue(original.requestId);
+  await expect(id).toBeDisabled();
+  const repeated = await observe('BackupRequestCapture', () => retry.click());
+  expect(repeated.errors ?? []).toEqual([]);
+  const pending = repeated.data.backupRequestCapture;
+  expect(pending).toEqual(lostReceipt);
+  expect(pending).toMatchObject({
+    ...original,
+    state: 'PENDING',
+    claimId: null,
+    claimedEpoch: null,
+    resolvedEpoch: null,
+    archiveSha256: null,
+    captureAuthorized: false,
+    restoreAuthorized: false
+  });
+  expect(BigInt(pending.expiresEpoch) - BigInt(pending.acceptedEpoch)).toBe(
+    BigInt(300)
+  );
+  expect(submitted).toHaveLength(3);
+  expect(submitted[2]).toEqual(original);
+  await expect(
+    page.getByText('Waiting for the independent worker', { exact: true })
+  ).toBeVisible();
+  await expect(retry).toHaveCount(0);
+  await expect(create).toHaveCount(0);
+  await expect(cancel).toBeEnabled();
+  const observed = await observe('BackupManualCaptureStatus', () =>
+    check.click()
+  );
+  expect(observed.errors ?? []).toEqual([]);
+  expect(observed.data.backupManualCaptureStatus).toEqual(pending);
+  await expect(cancel).toBeEnabled();
+
+  grant = 'read';
+  denied(await observe('BackupCancelCapture', () => cancel.click()));
+  await expect(
+    page.getByText('Host Manage authority required.', { exact: true })
+  ).toBeVisible();
+  await expect(cancel).toHaveCount(0);
+  await expect(check).toBeEnabled();
+  grant = 'manage';
+  const current = await observe('BackupManualCaptureStatus', () =>
+    check.click()
+  );
+  expect(current.errors ?? []).toEqual([]);
+  expect(current.data.backupManualCaptureStatus).toEqual(pending);
+  await expect(cancel).toBeEnabled();
+  const result = await observe('BackupCancelCapture', () => cancel.click());
+  expect(result.errors ?? []).toEqual([]);
+  const cancelled = result.data.backupCancelCapture;
+  expect(cancelled).toEqual({
+    ...pending,
+    state: 'CANCELLED',
+    resolvedEpoch: cancelled.resolvedEpoch
+  });
+  expect(BigInt(cancelled.resolvedEpoch)).toBeGreaterThanOrEqual(
+    BigInt(pending.acceptedEpoch)
+  );
+  expect(BigInt(cancelled.resolvedEpoch)).toBeLessThan(
+    BigInt(pending.expiresEpoch)
+  );
+  await expect(clear).toBeEnabled();
+  await expect(cancel).toHaveCount(0);
+  await expect(id).toBeEnabled();
+
+  if (client === 'leptos') {
+    // The remaining native entrypoints use the same actual authenticated
+    // browser session and the same Manage actor. Replays cannot add an intent.
+    if (!nativeAuth?.startsWith('Bearer '))
+      throw new Error('Missing actual browser session');
+    const headers = {
+      authorization: nativeAuth,
+      'x-tenant-slug': 'default',
+      'content-type': 'application/json',
+      accept: 'application/json'
+    };
+    const endpoints = [
+      ['manual-capture-settings', {}],
+      [
+        'manual-capture-request',
+        { request: { request_id: original.requestId, vault_id: vault } }
+      ],
+      ['manual-capture-status', { request_id: original.requestId }],
+      ['manual-capture-cancel', { request_id: original.requestId }]
+    ] as const;
+    const expectedNative = {
+      request_id: original.requestId,
+      vault_id: vault,
+      accepted_epoch: pending.acceptedEpoch,
+      expires_epoch: pending.expiresEpoch,
+      state: 'cancelled',
+      resolved_epoch: cancelled.resolvedEpoch,
+      claim_id: null,
+      claimed_epoch: null,
+      archive_sha256: null,
+      capture_authorized: false,
+      restore_authorized: false
+    };
+    for (const token of [undefined, data.token, manage]) {
+      for (const [name, payload] of endpoints) {
+        const response = await page.request.post(
+          backendOrigin + '/api/fn/backup/' + name,
+          {
+            headers: token
+              ? { ...headers, 'x-rustok-host-token': token }
+              : headers,
+            data: payload,
+            maxRedirects: 0
+          }
+        );
+        expect(response.status()).toBe(200);
+        expect(await response.json()).toEqual(
+          token !== manage
+            ? { Err: 'Forbidden' }
+            : {
+                Ok:
+                  name === 'manual-capture-settings'
+                    ? {
+                        vault_id: vault,
+                        capture_authorized: false,
+                        restore_authorized: false
+                      }
+                    : expectedNative
+              }
+        );
+      }
+    }
+  }
+  await clear.click();
+  await expect(id).toHaveValue('');
+  // Manual lookup also works after the previous local state is cleared.
+  await id.fill(original.requestId);
+  const historical = await observe('BackupManualCaptureStatus', () =>
+    check.click()
+  );
+  expect(historical.errors ?? []).toEqual([]);
+  expect(historical.data.backupManualCaptureStatus).toEqual(cancelled);
+  await expect(clear).toBeEnabled();
+}
+
+test('embedded Leptos creates and cancels an exact manual backup intent after loss of response', async ({
+  page
+}) => {
+  await exerciseManualCapture(page, 'leptos');
+});
+test('external Next creates and cancels an exact manual backup intent after loss of response', async ({
+  page
+}) => {
+  await exerciseManualCapture(page, 'next');
+});

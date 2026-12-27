@@ -15,6 +15,7 @@ import { DataTableCursorPagination } from '@/widgets/data-table/data-table-pagin
 import { getOverview } from '../api/backup';
 import { BackupTable } from './backup-table';
 import { ScheduleEditor } from './schedule-editor';
+import { ManualCapturePanel } from './manual-capture-panel';
 
 export function BackupPage() {
   const { scope, graphqlScope } = useDashboardSessionScope();
@@ -103,6 +104,13 @@ function Catalog({ scope }: { scope: Parameters<typeof getOverview>[0] }) {
           />
         </>
       )}
+      <ManualCapturePanel
+        scope={scope}
+        onPublished={() => {
+          setHistory([null]);
+          reload();
+        }}
+      />
       <ScheduleEditor scope={scope} onChanged={reload} />
     </section>
   );

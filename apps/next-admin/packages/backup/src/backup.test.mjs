@@ -26,7 +26,7 @@ const connect = (request) => {
   const exports = {};
   compileFunction(
     compiled +
-      '\nObject.assign(exports, { OVERVIEW_QUERY, getOverview, getScheduleSettings, changeSchedule });',
+      '\nObject.assign(exports, { OVERVIEW_QUERY, getOverview, getScheduleSettings, changeSchedule, getManualSettings, requestManualCapture, getManualStatus, cancelManualCapture, validManualId });',
     ['graphqlRequest', 'GraphqlError', 'exports']
   )(request, GraphqlError, exports);
   return exports;
@@ -224,4 +224,198 @@ test('schedule draft uses UTC, rejects invalid or retroactive dates and retains 
       exports.reviewedChange(settings, bad, request.requestId),
       null
     );
+});
+
+test('manual capture calls exact owner operations and rejects forged status', async () => {
+  const request = {
+    requestId: '00000000-0000-0000-0000-000000000001',
+    vaultId: '00000000-0000-0000-0000-000000000002'
+  };
+  const settings = {
+    vaultId: request.vaultId,
+    captureAuthorized: false,
+    restoreAuthorized: false
+  };
+  const pending = {
+    ...request,
+    acceptedEpoch: '1000',
+    expiresEpoch: '1300',
+    state: 'PENDING',
+    resolvedEpoch: null,
+    claimId: null,
+    claimedEpoch: null,
+    archiveSha256: null,
+    captureAuthorized: false,
+    restoreAuthorized: false
+  };
+  const cancelled = { ...pending, state: 'CANCELLED', resolvedEpoch: '1100' };
+  const doc = (name) =>
+    readFileSync(
+      new URL(
+        '../../../../../crates/modules/rustok-backup/contracts/graphql/manual-capture-' +
+          name +
+          '.graphql',
+        import.meta.url
+      ),
+      'utf8'
+    ).trim();
+  const api = connect(async (query, variables, token, tenant, opts) => {
+    assert.equal(token, undefined);
+    assert.equal(tenant, scope.tenantSlug);
+    assert.equal(opts.expectedSessionId, scope.expectedSessionId);
+    if (query.trim() === doc('settings')) {
+      assert.deepEqual(variables, {});
+      return { backupManualCaptureSettings: settings };
+    }
+    if (query.trim() === doc('request')) {
+      assert.deepEqual(variables, { input: request });
+      return { backupRequestCapture: pending };
+    }
+    if (query.trim() === doc('status')) {
+      assert.deepEqual(variables, { requestId: request.requestId });
+      return { backupManualCaptureStatus: pending };
+    }
+    assert.equal(query.trim(), doc('cancel'));
+    assert.deepEqual(variables, { requestId: request.requestId });
+    return { backupCancelCapture: cancelled };
+  });
+  assert.deepEqual(await api.getManualSettings(scope), settings);
+  assert.deepEqual(await api.requestManualCapture(scope, request), pending);
+  assert.deepEqual(
+    await api.getManualStatus(scope, request.requestId, request.vaultId),
+    pending
+  );
+  assert.deepEqual(
+    await api.cancelManualCapture(scope, request.requestId, request.vaultId),
+    cancelled
+  );
+  const claim = '00000000-0000-0000-0000-000000000003';
+  const published = {
+    ...pending,
+    state: 'PUBLISHED',
+    claimId: claim,
+    claimedEpoch: '1100',
+    archiveSha256: 'a'.repeat(64)
+  };
+  assert.deepEqual(
+    await connect(async () => ({
+      backupManualCaptureStatus: published
+    })).getManualStatus(scope, request.requestId, request.vaultId),
+    published
+  );
+  for (const wrong of [
+    { ...published, requestId: claim },
+    { ...published, vaultId: claim },
+    { ...published, expiresEpoch: '1301' },
+    { ...published, archiveSha256: null },
+    { ...published, archiveSha256: undefined },
+    { ...published, claimedEpoch: '1300' },
+    { ...published, captureAuthorized: true },
+    { ...published, claimId: null }
+  ]) {
+    await assert.rejects(
+      connect(async () => ({
+        backupManualCaptureStatus: wrong
+      })).getManualStatus(scope, request.requestId, request.vaultId),
+      { message: 'unavailable' }
+    );
+  }
+  await assert.rejects(
+    connect(async () => ({ backupCancelCapture: pending })).cancelManualCapture(
+      scope,
+      request.requestId
+    ),
+    { message: 'unavailable' }
+  );
+  for (const [code, message] of [
+    ['PERMISSION_DENIED', 'forbidden'],
+    ['BAD_USER_INPUT', 'invalid'],
+    ['NOT_FOUND', 'not-found'],
+    ['CONFLICT', 'conflict'],
+    ['INTERNAL_ERROR', 'unavailable']
+  ]) {
+    await assert.rejects(
+      connect(async () => {
+        throw new GraphqlError(code);
+      }).getManualStatus(scope, request.requestId),
+      { message }
+    );
+  }
+});
+
+test('manual capture model retains uncertain identity and only unlocks terminal result', () => {
+  const source = readFileSync(
+    new URL('./model/manual.ts', import.meta.url),
+    'utf8'
+  );
+  const exports = {};
+  const { validManualId } = connect(async () => {
+    throw new Error('no transport');
+  });
+  compileFunction(
+    stripTypeScriptTypes(
+      source
+        .replace(/import\s*\{[\s\S]*?\}\s*from '\.\.\/api\/backup';/, '')
+        .replaceAll('export ', '')
+    ) +
+      '\nObject.assign(exports,{emptyManualView,canEditManual,editManual,manualId,canSubmitManual,canCancelManual,beginManual,acceptManualStatus,failManual});',
+    ['validManualId', 'exports']
+  )(validManualId, exports);
+  const id = '00000000-0000-0000-0000-000000000001',
+    vault = '00000000-0000-0000-0000-000000000002',
+    other = '00000000-0000-0000-0000-000000000003';
+  let view = {
+    ...exports.emptyManualView(),
+    settings: {
+      vaultId: vault,
+      captureAuthorized: false,
+      restoreAuthorized: false
+    }
+  };
+  const initial = exports.beginManual(view, 'submit', id);
+  view = exports.failManual(initial.view, initial.operation, 'unavailable');
+  assert.equal(exports.canEditManual(view), false);
+  assert.equal(exports.editManual(view, '').input, id);
+  const retry = exports.beginManual(view, 'submit', other);
+  assert.deepEqual(retry.operation, {
+    kind: 'submit',
+    request: { requestId: id, vaultId: vault },
+    retry: true
+  });
+  view = exports.failManual(retry.view, retry.operation, 'conflict');
+  assert.ok(view.attempt);
+  const pending = {
+    requestId: id,
+    vaultId: vault,
+    acceptedEpoch: '1000',
+    expiresEpoch: '1300',
+    state: 'PENDING',
+    resolvedEpoch: null,
+    claimId: null,
+    claimedEpoch: null,
+    archiveSha256: null,
+    captureAuthorized: false,
+    restoreAuthorized: false
+  };
+  view = exports.acceptManualStatus(view, pending);
+  assert.equal(exports.canSubmitManual(view), false);
+  assert.equal(exports.canCancelManual(view), true);
+  const cancellation = exports.beginManual(view, 'cancel', '');
+  view = exports.failManual(
+    cancellation.view,
+    cancellation.operation,
+    'unavailable'
+  );
+  assert.equal(exports.canCancelManual(view), false);
+  assert.equal(exports.canEditManual(view), false);
+  view = exports.acceptManualStatus(view, {
+    ...pending,
+    state: 'CANCELLED',
+    resolvedEpoch: '1100'
+  });
+  assert.equal(exports.canEditManual(view), true);
+  assert.throws(() => exports.acceptManualStatus(view, pending), {
+    message: 'unavailable'
+  });
+  assert.equal(exports.canSubmitManual(exports.editManual(view, '')), true);
 });

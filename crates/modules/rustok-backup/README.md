@@ -374,12 +374,11 @@ remain available to Manage without the admission opt-in. Exact retry retains
 the original five-minute admission deadline and current state. Pending is not
 success; an expired request needs a fresh deliberate request. The API never
 claims, executes, abandons or restores. Targeted owner/actual mounted Core
-and independent PostgreSQL verification are pending. Connected Create UI and
-CLI are not yet wired.
+and independent PostgreSQL verification are pending. Both connected Admin panels now expose request creation, status lookup and unclaimed cancellation using shared UI controls and strict owner response validation. Browser acceptance is pending. Connected Create CLI remains open.
 
 ## Known limitations / pending implementation
 
-Hydrated/scriptless standalone browser parity, connected Create UI/CLI, retention/restore actions, full writer fencing coverage and production scheduler deployment,
+Hydrated/scriptless standalone browser parity, connected Create UI browser acceptance/CLI, retention/restore actions, full writer fencing coverage and production scheduler deployment,
 remote archive location/retention execution/hold authorization/operation claims, current operator authorization,
 issuer revocation, authenticated endpoint and independent rollback
 protection, external effect reconciliation and explicit cutover remain open.

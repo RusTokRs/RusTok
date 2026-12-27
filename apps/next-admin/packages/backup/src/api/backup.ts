@@ -292,3 +292,255 @@ export async function changeSchedule(
     return scheduleError(error);
   }
 }
+
+export type ManualState =
+  'PENDING' | 'CLAIMED' | 'PUBLISHED' | 'ABANDONED' | 'CANCELLED' | 'EXPIRED';
+export interface ManualRequest {
+  requestId: string;
+  vaultId: string;
+}
+export interface ManualSettings {
+  vaultId: string;
+  captureAuthorized: false;
+  restoreAuthorized: false;
+}
+export interface ManualStatus {
+  requestId: string;
+  vaultId: string;
+  acceptedEpoch: string;
+  expiresEpoch: string;
+  state: ManualState;
+  resolvedEpoch: string | null;
+  claimId: string | null;
+  claimedEpoch: string | null;
+  archiveSha256: string | null;
+  captureAuthorized: false;
+  restoreAuthorized: false;
+}
+export const MANUAL_SETTINGS_QUERY = `
+query BackupManualCaptureSettings {
+  backupManualCaptureSettings {
+    vaultId
+    captureAuthorized
+    restoreAuthorized
+  }
+}
+`;
+export const MANUAL_REQUEST_QUERY = `
+mutation BackupRequestCapture($input: BackupManualCaptureInput!) {
+  backupRequestCapture(input: $input) {
+    requestId
+    vaultId
+    acceptedEpoch
+    expiresEpoch
+    state
+    resolvedEpoch
+    claimId
+    claimedEpoch
+    archiveSha256
+    captureAuthorized
+    restoreAuthorized
+  }
+}
+`;
+export const MANUAL_STATUS_QUERY = `
+query BackupManualCaptureStatus($requestId: UUID!) {
+  backupManualCaptureStatus(requestId: $requestId) {
+    requestId
+    vaultId
+    acceptedEpoch
+    expiresEpoch
+    state
+    resolvedEpoch
+    claimId
+    claimedEpoch
+    archiveSha256
+    captureAuthorized
+    restoreAuthorized
+  }
+}
+`;
+export const MANUAL_CANCEL_QUERY = `
+mutation BackupCancelCapture($requestId: UUID!) {
+  backupCancelCapture(requestId: $requestId) {
+    requestId
+    vaultId
+    acceptedEpoch
+    expiresEpoch
+    state
+    resolvedEpoch
+    claimId
+    claimedEpoch
+    archiveSha256
+    captureAuthorized
+    restoreAuthorized
+  }
+}
+`;
+
+export function validManualId(id: unknown): id is string {
+  return uuid(id);
+}
+
+function manualError(error: unknown): never {
+  if (error instanceof GraphqlError) {
+    if (error.code === 'NOT_FOUND') throw new Error('not-found');
+  }
+  return scheduleError(error);
+}
+
+export function validateManualStatus(
+  status: ManualStatus | null | undefined,
+  id: string,
+  expectedVault?: string
+): ManualStatus {
+  if (
+    !status ||
+    !uuid(id) ||
+    status.requestId !== id ||
+    !uuid(status.vaultId) ||
+    (expectedVault !== undefined && status.vaultId !== expectedVault) ||
+    !decimal(status.acceptedEpoch, BigInt(1), MAX_EPOCH) ||
+    !decimal(status.expiresEpoch, BigInt(1), MAX_EPOCH) ||
+    BigInt(status.expiresEpoch) - BigInt(status.acceptedEpoch) !==
+      BigInt(300) ||
+    status.captureAuthorized !== false ||
+    status.restoreAuthorized !== false ||
+    (status.resolvedEpoch !== null &&
+      !decimal(status.resolvedEpoch, BigInt(1), MAX_EPOCH)) ||
+    (status.claimedEpoch !== null &&
+      !decimal(status.claimedEpoch, BigInt(1), MAX_EPOCH)) ||
+    (status.claimId !== null && !uuid(status.claimId))
+  ) {
+    throw new Error('unavailable');
+  }
+  const accepted = BigInt(status.acceptedEpoch);
+  const expires = BigInt(status.expiresEpoch);
+  const within = (epoch: string | null) =>
+    epoch !== null && BigInt(epoch) >= accepted && BigInt(epoch) < expires;
+  const noClaim =
+    status.claimId === null &&
+    status.claimedEpoch === null &&
+    status.archiveSha256 === null;
+  const claimed =
+    status.claimId !== null &&
+    within(status.claimedEpoch) &&
+    status.resolvedEpoch === null;
+  let valid = false;
+  switch (status.state) {
+    case 'PENDING':
+      valid = noClaim && status.resolvedEpoch === null;
+      break;
+    case 'CANCELLED':
+      valid = noClaim && within(status.resolvedEpoch);
+      break;
+    case 'EXPIRED':
+      valid =
+        noClaim &&
+        (status.resolvedEpoch === null ||
+          BigInt(status.resolvedEpoch) >= BigInt(status.expiresEpoch));
+      break;
+    case 'CLAIMED':
+    case 'ABANDONED':
+      valid = claimed && status.archiveSha256 === null;
+      break;
+    case 'PUBLISHED':
+      valid =
+        claimed &&
+        typeof status.archiveSha256 === 'string' &&
+        /^[a-f0-9]{64}$/.test(status.archiveSha256);
+      break;
+  }
+  if (!valid) throw new Error('unavailable');
+  return status;
+}
+
+async function manualCall<V extends Record<string, unknown>, T>(
+  scope: Scope,
+  query: string,
+  variables: V
+): Promise<T> {
+  try {
+    return await graphqlRequest<V, T>(
+      query,
+      variables,
+      undefined,
+      scope.tenantSlug,
+      {
+        tenantId: scope.tenantId,
+        expectedSessionId: scope.expectedSessionId
+      }
+    );
+  } catch (error) {
+    return manualError(error);
+  }
+}
+
+export async function getManualSettings(scope: Scope): Promise<ManualSettings> {
+  const result = await manualCall<
+    Record<string, never>,
+    { backupManualCaptureSettings: ManualSettings }
+  >(scope, MANUAL_SETTINGS_QUERY, {});
+  const settings = result.backupManualCaptureSettings;
+  if (
+    !settings ||
+    !uuid(settings.vaultId) ||
+    settings.captureAuthorized !== false ||
+    settings.restoreAuthorized !== false
+  )
+    throw new Error('unavailable');
+  return settings;
+}
+
+export async function requestManualCapture(
+  scope: Scope,
+  input: ManualRequest
+): Promise<ManualStatus> {
+  if (!uuid(input.requestId) || !uuid(input.vaultId))
+    throw new Error('invalid');
+  const result = await manualCall<
+    { input: ManualRequest },
+    { backupRequestCapture: ManualStatus }
+  >(scope, MANUAL_REQUEST_QUERY, { input });
+  return validateManualStatus(
+    result.backupRequestCapture,
+    input.requestId,
+    input.vaultId
+  );
+}
+
+export async function getManualStatus(
+  scope: Scope,
+  requestId: string,
+  expectedVault?: string
+): Promise<ManualStatus> {
+  if (!uuid(requestId)) throw new Error('invalid');
+  const result = await manualCall<
+    { requestId: string },
+    { backupManualCaptureStatus: ManualStatus }
+  >(scope, MANUAL_STATUS_QUERY, { requestId });
+  return validateManualStatus(
+    result.backupManualCaptureStatus,
+    requestId,
+    expectedVault
+  );
+}
+
+export async function cancelManualCapture(
+  scope: Scope,
+  requestId: string,
+  expectedVault?: string
+): Promise<ManualStatus> {
+  if (!uuid(requestId)) throw new Error('invalid');
+  const result = await manualCall<
+    { requestId: string },
+    { backupCancelCapture: ManualStatus }
+  >(scope, MANUAL_CANCEL_QUERY, { requestId });
+  const status = validateManualStatus(
+    result.backupCancelCapture,
+    requestId,
+    expectedVault
+  );
+  if (status.state !== 'CANCELLED') throw new Error('unavailable');
+  return status;
+}
