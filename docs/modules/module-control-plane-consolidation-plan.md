@@ -2178,6 +2178,54 @@ rollback without relying on workspace source composition.
   production isolated placement, actual author PKI, public transparency
   and fleet acceptance remain separate boundaries; full workspace tests
   were not run.
+- [x] Exercise both actual published WASM origins through server tenant and
+  direct-session authorization, REST admission and GraphQL governed lifecycle.
+  On base `facc1adb`, the existing
+  [KMS fixture runner](../../scripts/verify/run-kms-publication-fixture.py)
+  accepted the exact compiled no-default-feature server test binary instead
+  of the standalone test-host lifecycle consumer. Each publication origin
+  produced versions 1.0.0 and 2.0.0 in the real migrated PostgreSQL 17.12
+  catalog with independent mTLS workers, HTTPS Distribution 2.8.3, Cosign
+  3.1.7 and TLS Vault Transit 1.20.4. Guest compilation used the verified
+  unpublished SDK candidate from that base
+  (`57ca603e49098c33d3a73a51eca01212dfb76f1d89d26b4c7ebd0cd119592409`).
+  No installation, synthetic composition snapshot or temporary catalog
+  projection was seeded. The server initialized the actual reviewed
+  14-module Core manifest and compiled registry, persisted distinct
+  fixture users/sessions and assigned real RBAC roles inside a PostgreSQL
+  transaction. The [server fixture](../../apps/server/src/services/artifact_initial_admission_mounted_tests.rs)
+  executed the production tenant/bearer middleware, REST handlers, GraphQL
+  HTTP handler and merged root with the relevant production security
+  extensions. It verified anonymous, insufficient-role and foreign
+  tenant denial before OCI access, stale confirmation denial, exact CAS
+  and RBAC registration for both inactive installations, current operator
+  receipt replay with initial admission configuration absent, and refusal
+  of another actor's attempt to recover that receipt. A separately
+  authorized manager may start its own command; receipt identity remains
+  bound to actor and scope. It ran actual server-composed Wasmtime
+  readiness, GraphQL inventory, first activation/finalization, upgrade
+  with candidate and retained-predecessor receipts, denied rollback when
+  predecessor approval was withdrawn, denied the revoked session before
+  rollback, and restored the exact predecessor via authorized rollback
+  and replay. Each tenant had two admissions, two activation events,
+  one rollback, two RBAC installation projections and two CAS objects;
+  exactly two additional private pulls, with no retry/rollback fetch
+  or new signature. The server test used the production-default 8 MiB
+  thread stack (the ordinary debug test thread is smaller). Both mounted
+  HTTP/GraphQL runs passed. The two standalone owner lifecycle regressions
+  also passed. The 45 distinct adjacent server unit checks under the
+  Core profile and five registry-worker unit tests passed, excluding
+  ignored fixture tests.
+  The host fixture composes actual request/session authorization, owner
+  authority and in-process Wasmtime, not a deployed server startup,
+  production credential issuer, Alloy's isolated Rhai pool, tenant fleet,
+  or public transparency. The Core library strict Clippy and worker
+  remediation checks passed (full-diff static invariants, scoped worker
+  all-target strict Clippy and opt-in WASM test Clippy). A broader
+  no-default-feature `--tests` Clippy invocation encountered existing
+  Forum integration targets importing their disabled optional crate;
+  those unrelated tests were not modified. The full workspace/default
+  optional-module suite was not run.
 - [ ] Deliver private authenticated registry initial admission and mounted
   platform-specific verification. The 2026-12-25 expanded verification on `ccb5204c17` exercised
   71 PostgreSQL owner/integration cases (including real migration and lock

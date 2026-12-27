@@ -3772,6 +3772,31 @@ adjacent admission, security, host-authority and cache regressions. The
 mounted application router denies tenant/host-read/missing authority,
 scope injection, and non-application host routes. The global cache test
 verifies both synchronous local and durable generation invalidation.
+
+The [KMS publication runner](../../../scripts/verify/run-kms-publication-fixture.py)
+also supports `--server-test-binary` for the two WASM publication origins.
+It publishes both versions through the actual owner and starts the server
+fixture with that same migrated PostgreSQL catalog, before any tenant
+installation or synthetic native-composition snapshot. The fixture
+initializes the reviewed 14-owner Core manifest and compiled registry; it
+mounts the actual tenant resolution and bearer admission middleware, REST
+preview/confirm router, merged GraphQL root with production authorization
+policies, and the real authentication mutation provider. Fixture-issued
+signed JWTs are backed by actual persisted user sessions and canonical RBAC
+role assignments. The exact deployment policy, local locale and test
+credentials are supplied by the fixture, not a production credential issuer.
+It exercises both admitted WASM releases through HTTP preview/confirm,
+inactive inventory, governed GraphQL activation/finalization, successor and
+retained-predecessor readiness, policy-denied rollback and exact authorized
+rollback/replay. A foreign actor cannot recover another actor's command
+receipt without configuration; the current direct actor can replay without
+registry access. Cross-tenant, insufficient-role and revoked-session
+requests fail. Exactly two independent pulls, two admissions, two active
+selection events and one rollback are recorded in each tenant scope.
+The test uses the production Core thread-stack default (8 MiB), actual local
+Wasmtime/CAS and durable Outbox, not a TCP server startup, production IAM,
+isolated Rhai pool, fleet or public transparency acceptance.
+
 Authenticated
 GraphQL plain/governed activation and direct/transition rollback now bind
 the same direct-session operator and exact current deployment approval

@@ -237,6 +237,8 @@ def run_owner_publication(args, root, env, registry_host, test_binary):
                     "RUSTOK_REGISTRY_VALIDATION_EXTERNAL_CAPABILITY_POLICY_REVISION": "5",
                 })
                 test_args += ["--exact", "external_prebuilt_owner_publication_requires_verified_exact_oci_identity"]
+        if args.server_test_binary:
+            test_env["RUSTOK_OWNER_SERVER_INGRESS"] = "1"
         result = subprocess.run(test_args, cwd=REPO, env=test_env)
         if result.returncode != 0:
             names = ["worker-authorized.log", "worker-denied.log", "verifier.log"]
@@ -251,17 +253,43 @@ def run_owner_publication(args, root, env, registry_host, test_binary):
                 if path.is_file():
                     print(f"{name}: {path.read_text()[-2000:]}", file=sys.stderr)
             result.check_returncode()
+        pull_log = root / "pull.calls"
+        pulls = pull_log.read_text().splitlines() if pull_log.exists() else []
         if args.platform_publication:
             assert len((root / "broker.calls").read_text().splitlines()) == 8, "expected two build publication leases and two independent read leases per release"
-            assert (root / "pull.calls").read_text().splitlines() == ["pull", "pull"], "one independent installation read per release"
+            assert pulls == ([] if args.server_test_binary else ["pull", "pull"]), "owner installation reads occur only in standalone lifecycle mode"
             launches = (root / "platform-launch.calls").read_text().splitlines()
             assert len(launches) == len(set(launches)) == 4, "recovery must not relaunch the successful build"
         elif args.external_publication:
             assert (root / "broker.calls").read_text().splitlines() == ["publish", "publish"], "only independent external publisher may obtain a publication lease"
-            assert (root / "pull.calls").read_text().splitlines() == ["pull"] * 8, "expected denial, interrupted admission, recovered admission, and tenant installation leases per release"
+            assert pulls == ["pull"] * (6 if args.server_test_binary else 8), "expected denial, interrupted admission, recovered admission, and standalone installation leases"
         else:
             assert len((root / "broker.calls").read_text().splitlines()) == 5, "expected two publication/read leases per successful job and one denied signing lease"
             assert (root / "pull.calls").read_text().splitlines() == ["pull", "pull"], "exact two installation reads; replay/activation/rollback must not pull again"
+        if args.server_test_binary:
+            # Actual server transport consumes the published catalog before
+            # any tenant installation or synthetic native snapshot. No
+            # publisher broker, signer env or verifier Docker config is passed.
+            before = len(pulls)
+            server_env = {**os.environ,
+                "RUSTOK_KMS_PUBLICATION_FIXTURE": str(root),
+                "RUSTOK_OWNER_SERVER_POSTGRES_URL": pg_url,
+                "RUSTOK_OWNER_SERVER_PULL_ENDPOINT": pull_endpoint,
+                "RUSTOK_OWNER_SERVER_VERIFY_ENDPOINT": f"https://127.0.0.1:{verify_port}",
+                # Match the Core server's default Tokio thread stack and
+                # the existing mounted signed-admission test runner.
+                "RUST_MIN_STACK": "8388608",
+                "RUSTOK_MODULES_MANIFEST": str(REPO / "modules.browser-smoke.toml"),
+                "RUSTOK_ARTIFACT_NODE_ID": "2766910b-4451-4f19-9b11-2f22cb24934c",
+                "RUSTOK_GOVERNED_PLACEMENT_POLICY_REVISION": "1",
+                "RUSTOK_GOVERNED_REQUIRED_PLACEMENT": "in_process",
+                "RUSTOK_GOVERNED_ALLOW_IN_PROCESS_FALLBACK": "false"}
+            server_result = subprocess.run([
+                str(args.server_test_binary), "--ignored", "--nocapture", "--exact",
+                "services::artifact_initial_admission::mounted_tests::published_wasm_through_authenticated_http_and_graphql"],
+                cwd=REPO, env=server_env)
+            server_result.check_returncode()
+            assert len((root / "pull.calls").read_text().splitlines()) == before + 2, "server must fetch each exact version once, never on replay or rollback"
         return json.loads((root / "owner-published.json").read_bytes())
     finally:
         if pull_worker is not None:
@@ -286,7 +314,7 @@ def main():
     mode.add_argument("--external-publication", action="store_true")
     for name in ("build-worker", "pull-worker", "cargo", "rustc", "wasm-tools", "cargo-audit", "advisory-db", "sdk-package"):
         parser.add_argument("--" + name, type=lambda x: Path(x).resolve(strict=True))
-    for name in ("owner-test-binary", "owner-worker", "verification-worker", "migrate", "pg-bindir", "pg-sharedir"):
+    for name in ("owner-test-binary", "owner-worker", "verification-worker", "migrate", "pg-bindir", "pg-sharedir", "server-test-binary"):
         parser.add_argument("--" + name, type=lambda x: Path(x).resolve(strict=True))
     args = parser.parse_args()
     if args.platform_publication and not all((args.build_worker, args.cargo, args.rustc,
@@ -295,6 +323,8 @@ def main():
     if args.external_publication and not all((args.pull_worker, args.cargo, args.rustc, args.wasm_tools,
             args.cargo_audit, args.advisory_db, args.sdk_package)):
         parser.error("external publication needs --pull-worker, --cargo, --rustc, --wasm-tools, --cargo-audit, --advisory-db and --sdk-package")
+    if args.server_test_binary and not (args.platform_publication or args.external_publication):
+        parser.error("server ingress fixture currently requires a WASM publication origin")
     args.owner_publication = args.owner_publication or args.platform_publication or args.external_publication
     if args.owner_publication and not args.pull_worker:
         parser.error("owner lifecycle publication needs --pull-worker for independent installation")

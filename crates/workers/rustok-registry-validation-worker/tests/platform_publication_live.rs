@@ -950,7 +950,12 @@ async fn platform_built_owner_publication_recovers_worker_reply_and_requires_sep
             publication.signature_manifest.clone(),
         ));
     }
-    verify_published_wasm(&root, &db, "fixture-registry", &publications).await;
+    // The optional server ingress mode consumes this actual catalog on the
+    // untouched database and initializes the real compiled Core composition.
+    // The standalone owner fixture uses its own synthetic native snapshot.
+    if std::env::var_os("RUSTOK_OWNER_SERVER_INGRESS").is_none() {
+        verify_published_wasm(&root, &db, "fixture-registry", &publications).await;
+    }
     write_publications(&root, publications);
 }
 
@@ -1559,6 +1564,11 @@ async fn external_prebuilt_owner_publication_requires_verified_exact_oci_identit
         }
         publications.push((publication.artifact, publication.signature_manifest));
     }
-    verify_published_wasm(&root, &db, "fixture-external-registry", &publications).await;
+    // The optional server ingress mode consumes this actual catalog on the
+    // untouched database and initializes the real compiled Core composition.
+    // The standalone owner fixture uses its own synthetic native snapshot.
+    if std::env::var_os("RUSTOK_OWNER_SERVER_INGRESS").is_none() {
+        verify_published_wasm(&root, &db, "fixture-external-registry", &publications).await;
+    }
     write_publications(&root, publications);
 }
