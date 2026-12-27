@@ -404,6 +404,7 @@ async function exerciseSchedule(page: Page, client: Client) {
       workspace.getByText('Host Manage authority required.', { exact: true })
     ).toBeVisible();
     await expect(save).toHaveCount(0);
+    await expect(load).toBeEnabled();
   }
 
   const priorRevision = client === 'leptos' ? '0' : '1';
@@ -414,6 +415,9 @@ async function exerciseSchedule(page: Page, client: Client) {
   const firstDueEpoch = String(Date.parse(due + ':00Z') / 1000);
   const targetEnabled = client === 'leptos';
   const loadManage = async () => {
+    // The editor holds its lease through the automatic settings read after
+    // a mutation. Do not observe a stale Read response as the next Manage read.
+    await expect(load).toBeEnabled();
     grant = 'manage';
     const body = await observe('BackupScheduleSettings', () => load.click());
     expect(body.errors ?? []).toEqual([]);
@@ -448,7 +452,20 @@ async function exerciseSchedule(page: Page, client: Client) {
   // Lose Manage after the UI has loaded its settings. The actual owner must
   // reject the change; a previously admitted client cannot grant itself write.
   grant = 'read';
-  denied(await observe('BackupChangeSchedule', () => save.click()));
+  const [deniedRefresh, deniedChange] = await Promise.all([
+    page
+      .waitForResponse(
+        (response) => operation(response.request()) === 'BackupScheduleSettings'
+      )
+      .then(async (response) => {
+        expect(response.status()).toBe(200);
+        return response.json();
+      }),
+    observe('BackupChangeSchedule', () => save.click())
+  ]);
+  denied(deniedChange);
+  denied(deniedRefresh);
+  await expect(load).toBeEnabled();
   await expect(
     workspace.getByText('Host Manage authority required.', { exact: true })
   ).toBeVisible();
@@ -474,9 +491,18 @@ async function exerciseSchedule(page: Page, client: Client) {
   });
   expect(original.requestId).toMatch(/^[0-9a-f-]{36}$/);
   expect(original.requestId).not.toBe(submitted[0].requestId);
+  // The shared Next Apollo client inserts GraphQL type names into object
+  // selections. Check the actual transport shape, including those metadata
+  // fields; the direct Leptos GraphQL request does not ask for them.
   const expectedReceipt = {
+    ...(client === 'next'
+      ? { __typename: 'BackupScheduleReceiptPayload' }
+      : {}),
     requestId: original.requestId,
     schedule: {
+      ...(client === 'next'
+        ? { __typename: 'BackupScheduleConfigurationPayload' }
+        : {}),
       revision: nextRevision,
       enabled: targetEnabled,
       firstDueEpoch,
@@ -573,17 +599,20 @@ async function exerciseSchedule(page: Page, client: Client) {
   }
   // A separate newly authorized settings read must agree with the exact
   // mutation receipt; this is not an optimistic client-only update.
+  await expect(load).toBeEnabled();
   const final = await observe('BackupScheduleSettings', () => load.click());
   expect(final.errors ?? []).toEqual([]);
   expect(final.data.backupScheduleSettings.schedule).toEqual(
     expectedReceipt.schedule
   );
+  await expect(load).toBeEnabled();
   grant = 'read';
   denied(await observe('BackupScheduleSettings', () => load.click()));
   await expect(
     workspace.getByText('Host Manage authority required.', { exact: true })
   ).toBeVisible();
   await expect(interval).toHaveCount(0);
+  await expect(load).toBeEnabled();
 }
 
 // These two cases follow the untouched catalog checks: first initialize on

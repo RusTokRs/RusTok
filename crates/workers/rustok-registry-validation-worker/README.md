@@ -313,8 +313,30 @@ an authorized rollback and exact replay restore the original installation ID.
 Each origin adds exactly two pull-only installation leases, with no additional
 publication or KMS signing. External-prebuilt repeats its three validation
 pulls per release, with eight total pulls including installation and two
-author-only publication leases. Server authentication and production executor
-placement remain additional work.
+author-only publication leases. Production executor placement remains
+additional work.
+
+To exercise the same real published catalog through server tenant resolution,
+bearer sessions, RBAC, REST and GraphQL, build the actual Core server test
+binary and pass its exact path to either WASM fixture invocation above:
+
+```sh
+cargo test --locked -p rustok-server --no-default-features --lib --no-run
+# Append --server-test-binary /path/to/the/exact/rustok_server-test-executable
+# to either --platform-publication or --external-publication invocation.
+```
+
+This mode replaces only the standalone test-host lifecycle consumer. The
+publication runner does not preinstall artifacts or create its synthetic native
+snapshot; the server initializes the reviewed Core composition from
+`modules.browser-smoke.toml`. Actual session-backed HTTP admission and GraphQL
+governed upgrade/rollback execute through the production server owner and
+readiness composition, adding exactly two independent pull leases. The runner
+starts the debug server test with its production-default 8 MiB thread stack.
+It does not pass publisher credentials or signer configuration to that consumer.
+See the [server admission evidence](../../../apps/server/docs/README.md#tenant-initial-artifact-admission-2026-12-25).
+The optional server mode currently supports the two WASM origins only; real
+isolated Rhai-worker placement and the full deployed server remain unverified.
 The fixture supplies only host authority/policy and a local default-deny
 Events route for the declared command, not a production capability grant.
 

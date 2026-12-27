@@ -296,17 +296,19 @@ pub mod module_event_dispatcher {
                         .cloned()
                 })
                 .and_then(|bundle| bundle.active_selection());
-            #[cfg(not(feature = "mod-pricing"))]
-            let pricing_active: Option<Active> = None;
             let active = runtime_ctx
                 .shared_get::<Option<Active>>()
                 .or_else(|| runtime_ctx.shared_get::<Active>().map(Some))
                 .or_else(|| extensions.get::<Option<Active>>().cloned())
                 .or_else(|| extensions.get::<Active>().cloned().map(Some))
                 .unwrap_or_else(|| {
-                    Some(pricing_active.unwrap_or_else(|| {
-                        rustok_channel::ports::in_process_active_selection_port(db.clone())
-                    }))
+                    let fallback =
+                        || rustok_channel::ports::in_process_active_selection_port(db.clone());
+                    #[cfg(feature = "mod-pricing")]
+                    let selected = pricing_active.unwrap_or_else(fallback);
+                    #[cfg(not(feature = "mod-pricing"))]
+                    let selected = fallback();
+                    Some(selected)
                 });
             extensions.insert(active.clone());
             if let Some(port) = active {
@@ -944,9 +946,15 @@ pub mod module_event_dispatcher {
                 (false, false, false, true),
                 (false, true, true, true),
             ] {
-                let registry = ModuleRegistry::new();
+                // Channel is a Core owner and supplies the exact schema linked
+                // by current Product Index. Product also depends on Taxonomy.
+                // Vary only Product ownership; never invent a stand-in schema
+                // or suppress Index registry validation in this host fixture.
+                let registry = ModuleRegistry::new().register(rustok_channel::ChannelModule);
                 let registry = if selected {
-                    registry.register(rustok_product::ProductModule)
+                    registry
+                        .register(rustok_taxonomy::TaxonomyModule)
+                        .register(rustok_product::ProductModule)
                 } else {
                     registry
                 };

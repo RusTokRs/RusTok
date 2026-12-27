@@ -57,19 +57,31 @@ configuration and revision-CAS verification through the owner GraphQL and
 native port, including competing writes, historical replay and actor
 substitution refusal. The actual Core schema must deny the mounted
 management query and mutation without host scope. Neither API grants
-capture/restore authority; connected forms remain pending. [Roundtrip 52117187064](https://github.com/RusTokRs/RusTok/actions/runs/52117187064) on `e9efc3c` passed all 30 exact invocations, including the real PostgreSQL schedule change case, and scoped formatting. [Workflow Quality 52117187083](https://github.com/RusTokRs/RusTok/actions/runs/52117187083) passed. [Core 52117187104](https://github.com/RusTokRs/RusTok/actions/runs/52117187104) passed both jobs (six exact invocations, including the mounted Core denial and owner Manage guard). The connected Leptos and Next schedule forms now consume the owner API, with targeted wire-contract, draft validation, native denial and portable profile checks pending. Actual authenticated browser mutation verification extends the catalog profile with two independent enrolled fixture vaults and a distinct Manage credential/actor. Both real clients deny tenant/Read settings and Read mutation, then use the actual owner to persist one revision and lose its response; only the exact UUID/payload retry is allowed. The Leptos mounted native settings/change functions separately deny/allow and replay the already-admitted revision. The final real ledger must contain exactly two revisions, no claim/publication/copy, and an unchanged catalog; browser CI evidence is pending.
+capture/restore authority. [Roundtrip 52117187064](https://github.com/RusTokRs/RusTok/actions/runs/52117187064) on `e9efc3c` passed all 30 exact invocations, including the real PostgreSQL schedule change case, and scoped formatting. [Workflow Quality 52117187083](https://github.com/RusTokRs/RusTok/actions/runs/52117187083) passed. [Core 52117187104](https://github.com/RusTokRs/RusTok/actions/runs/52117187104) passed both jobs (six exact invocations, including the mounted Core denial and owner Manage guard). The connected Leptos and Next schedule forms now consume the owner API, with targeted wire-contract, draft validation, native denial and portable profile checks recorded below. Actual authenticated browser mutation verification extends the catalog profile with two independent enrolled fixture vaults and a distinct Manage credential/actor. Both real clients deny tenant/Read settings and Read mutation, then use the actual owner to persist one revision and lose its response; only the exact UUID/payload retry is allowed. The Leptos mounted native settings/change functions separately deny/allow and replay the already-admitted revision. The final real ledger must contain exactly two revisions, no claim/publication/copy, and an unchanged catalog; browser CI evidence is pending.
 
 The manual create-now request foundation adds an exact independent PostgreSQL
 check of concurrent pending-intent admission, immutable replay,
 cancellation, durable expiry and unchanged schedule/catalog, before the
-worker claim or connected Create action is admitted. Evidence pending.
+worker claim or connected Create action is admitted. The exact case passed in both [Roundtrip 52122986120](https://github.com/RusTokRs/RusTok/actions/runs/52122986120) and [Roundtrip 52124718130](https://github.com/RusTokRs/RusTok/actions/runs/52124718130).
 
 [Admin 52120431685](https://github.com/RusTokRs/RusTok/actions/runs/52120431685)
 on `aa887ae` passed both owner jobs, eight exact Leptos/portable invocations,
 CSR/hydrate WASM, four Next owner API/model checks and shared grid rendering,
 host typecheck and lint. Roundtrip 52120431544 passed 30 exact checks and
 Core 52120431644 passed both jobs. Actual browser schedule mutation is still
-pending.
+pending. [Admin 52121744273](https://github.com/RusTokRs/RusTok/actions/runs/52121744273)
+passed both catalog browser cases but not the schedule cases: the Leptos
+harness matched the real denied automatic settings re-observation as its
+next explicit Manage read, so the dependent Next case saw revision zero.
+The corrected harness requires the denied re-observation and awaits the
+editor lease release before subscribing to a fresh Manage request.
+[Admin 52130190518](https://github.com/RusTokRs/RusTok/actions/runs/52130190518)
+passed both owner jobs and three of four real Chromium cases including
+the full Leptos schedule/native replay scenario. Next committed revision 2
+but the fixture's raw wire equality omitted Apollo's exact schema
+`__typename` metadata. The expected Next receipt and final configuration
+now include those type names; both complete receipt equality and the final
+independent ledger assertions remain required. The four-case rerun is pending.
 
 The shared capture-claim increment requires an explicit independent schema
 upgrade and distinct manual versus scheduled origin under one exclusive
@@ -79,7 +91,15 @@ of the scheduled slot. The standalone worker then consumes an actual manual
 request with the schedule disabled, using the same fenced archive pipeline.
 CI requires the restored later PostgreSQL row and three verified Local Storage
 objects, exact publication digest, resumed writers, unchanged disabled schedule,
-no repeated capture and a redacted manual-capture receipt. Evidence pending.
+no repeated capture and a redacted manual-capture receipt.
+[Roundtrip 52124718130](https://github.com/RusTokRs/RusTok/actions/runs/52124718130)
+on `f290ef9` passed all 32 exact invocations and scoped formatting, including
+the physical manual capture/restore and shared claim contention. The published
+archive restored three exact objects and the later row; the writer roster
+resumed, the disabled schedule stayed unchanged and replay created no second
+claim. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52124718130/artifacts/17984040305).
+[Core 52124718080](https://github.com/RusTokRs/RusTok/actions/runs/52124718080)
+passed both jobs.
 No production deployment or connected Create admission is inferred.
 
 The [Platform Backup Roundtrip workflow](../../.github/workflows/platform-backup-roundtrip.yml)
