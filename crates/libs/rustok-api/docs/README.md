@@ -35,6 +35,11 @@ defaults. The adapter supplies the partition and checks that one row was
 inserted. Forum uses this operation for its shared journal sequence and
 database timestamps.
 
+`insert_legacy_on` adapts models that still map the physical partition
+column. The caller leaves that field unset. The adapter supplies the binding
+and returns the row with defaults and generated keys. Forum split and fork
+use it while the shared topic, reply and revision models are being migrated.
+
 For multi-table writes, `predicate` and `same_partition` qualify the bound
 rows and joins. `upsert_on` includes the physical binding in the conflict
 target. `upsert_if_changed_on` uses that same target for one row and compares

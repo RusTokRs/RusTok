@@ -22,10 +22,23 @@ stock storage, event protocol, independent remote transaction or provider
 journal is introduced. Checkout cancellation/compensation still retain the
 Inventory root dependency; no declaration count change.
 
-Verification: 55 source regressions and both relevant source guards pass,
-along with Inventory strict FBA and architecture/table checks. The selected
-real host regression is authored; scoped grouped Rust test packet is
-running. Full server/PG/deployed acceptance separate.
+Verification: 823 scoped Rust successes (394 Commerce unit, 48 mounted
+owner failure, 91 GraphQL parity, 80 Inventory integration, 8 Order
+cancellation, 43 Order/Inventory reservation, 8 returns bridge, 144
+Inventory owner and 7 portable), five ignored and the same previously
+reproduced Order ship/deliver state conflict. Selected native and
+preparation-only/withdrawn binding tests passed, including unchanged
+stock/proof/progress before explicit successful movement. 55 source
+regressions and all three relevant source guards pass, along with Inventory
+strict FBA, architecture/table/remediation checks. CodeGraph traced four
+selector callers (actual HTTP and GraphQL adapters included), 24 trait
+impact symbols and 19 factory callers (only production host composition
+plus explicit fixtures). The selected real host regression is authored,
+not executed; a concurrent Forum/Admin build prevents a separate server
+compile without competing for RAM. Live PG/deployed acceptance separate.
+Next: checkout cancellation/compensation, with exact saved allocations,
+receipt mapping and caller-owned rollback, then remove Inventory root
+from Commerce normal/build metadata.
 
 ## Selected return-restock owner
 

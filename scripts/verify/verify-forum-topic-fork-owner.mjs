@@ -129,8 +129,8 @@ includesAll(
 includesAll(
   storage,
   [
-    "lock_topic_fork_tenant_in_tx",
-    "lock_fork_counter_scopes_in_tx",
+    "lock_topic_fork_in_tx",
+    "lock_counter_scopes_in_tx",
     "lock_fork_author_scopes_in_tx",
     "source published reply counter is inconsistent",
     "clone_topic_access_in_tx",

@@ -46,6 +46,30 @@ Structural commands lock topic rows and solution keys in deterministic order.
 Restoring a topic or reply uses the original marker and timestamp from its
 snapshot. The database validates archived-topic replay.
 
+Split and fork commands receive `StorageScope` from GraphQL admission.
+The optional `tenantId` argument confirms the routed scope. Both commands
+share the scoped copy of topic access rules and hold the existing locks
+before copying or moving replies. On replay, the same scope selects the
+receipt, audit items and journal event. The physical keys and event payloads
+continue to match existing rows.
+
+### FORUM-21Q reply-branch fork owner
+
+The [fork owner contract](../contracts/forum-topic-fork-owner.json) preserves
+the original branch and copies the selected replies and their provenance into
+the new topic. Copied reply IDs are deterministically derived from the operation
+and source reply. The `forum.topic.forked` event and immutable audit commit in
+the same transaction.
+
+### FORUM-21U topic fork GraphQL transport
+
+The [fork transport contract](../contracts/forum-topic-fork-graphql-transport.json)
+has status `source_ready_maintainer_execution_pending`.
+`forkForumTopicReplyBranch` requires `forum_topics:manage` and calls
+`ForumTopicForkService::fork_reply_branch` with the admitted binding.
+An exact replay returns the immutable owner receipt after audit and event
+verification.
+
 ### FORUM-21K topic merge GraphQL transport
 
 The [merge transport contract](../contracts/forum-topic-merge-graphql-transport.json)

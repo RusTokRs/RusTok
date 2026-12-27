@@ -344,6 +344,7 @@ def check_application_storage(errors: list[str], root: Path = ROOT) -> None:
         "services/topic_tag_lock.rs", "services/topic_merge_tag_reconciliation.rs",
         "entities/forum_solution.rs", "entities/forum_topic_merge_solution_resolution.rs",
         "services/topic_solution_lock.rs",
+        "services/topic_split.rs", "services/topic_fork/implementation.rs",
     )
     for name in forum_bound:
         path = forum / name

@@ -382,7 +382,9 @@ mandatory; a nonempty stock decision must still freeze and correlate all require
 native transaction-sharing commands. `inventory_shipment_stock_port(order_reads, inventory)`,
 `fulfillment_service(db, order_reads, inventory)` and
 `fulfillment_admin_command_runtime(db, registry, order_reads, inventory)` require the actual selected
-Order reader. No peer-table lookup, fresh Catalog/Pricing eligibility, missing-binding SKU-less
+Order reader and optional `InventoryShipmentNativePort<DatabaseTransaction>`.
+The host binds preparation and native movement as one capability. A withheld
+binding installs the explicit closed stock port. No peer-table lookup, fresh Catalog/Pricing eligibility, missing-binding SKU-less
 fallback, warehouse relocation or unavailable-to-Noop conversion remains in this adapter.
 The batch uses saved nullable Variant UUIDs and exact Order/line quantities, with complete
 response correlation; maximum scope is 1024 items and the positive per-call budget is capped

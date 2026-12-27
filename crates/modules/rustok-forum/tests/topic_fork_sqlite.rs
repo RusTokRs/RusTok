@@ -373,7 +373,12 @@ async fn reply_branch_fork_is_atomic_idempotent_and_preserves_provenance() -> Te
     derived_topic_flex::install_defaults(&db, tenant_id).await;
     let detached = ForumTopicForkService::new(db.clone(), event_bus.clone());
     let denied = detached
-        .fork_reply_branch(tenant_id, source_topic_id, admin.clone(), input.clone())
+        .fork_reply_branch(
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            source_topic_id,
+            admin.clone(),
+            input.clone(),
+        )
         .await;
     assert!(matches!(
         denied,
@@ -391,10 +396,32 @@ async fn reply_branch_fork_is_atomic_idempotent_and_preserves_provenance() -> Te
     let service = ForumTopicForkService::new(db.clone(), event_bus.clone())
         .with_flex_runtime(Some(derived_topic_flex::runtime()));
     let first = service
-        .fork_reply_branch(tenant_id, source_topic_id, admin.clone(), input.clone())
+        .fork_reply_branch(
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            source_topic_id,
+            admin.clone(),
+            input.clone(),
+        )
         .await?;
+    let foreign = service
+        .fork_reply_branch(
+            rustok_api::StorageScope::try_from(Uuid::new_v4()).unwrap(),
+            source_topic_id,
+            admin.clone(),
+            input.clone(),
+        )
+        .await;
+    assert!(matches!(
+        foreign,
+        Err(rustok_forum::ForumError::TopicNotFound(id)) if id == source_topic_id
+    ));
     let replay = service
-        .fork_reply_branch(tenant_id, source_topic_id, admin.clone(), input.clone())
+        .fork_reply_branch(
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            source_topic_id,
+            admin.clone(),
+            input.clone(),
+        )
         .await?;
 
     derived_topic_flex::assert_defaults(&db, tenant_id, source_topic_id, target_topic_id).await;
@@ -688,7 +715,7 @@ async fn reply_branch_fork_is_atomic_idempotent_and_preserves_provenance() -> Te
     conflict.reason = "Changed fork command".to_string();
     assert!(matches!(
         service
-            .fork_reply_branch(tenant_id, source_topic_id, admin, conflict)
+            .fork_reply_branch(rustok_api::StorageScope::try_from(tenant_id).unwrap(), source_topic_id, admin, conflict)
             .await,
         Err(ForumError::TopicForkOperationConflict(id)) if id == operation_id
     ));
@@ -740,7 +767,7 @@ async fn reply_branch_fork_rejects_non_topological_source_positions_atomically()
     let target_topic_id = Uuid::new_v4();
     let error = ForumTopicForkService::new(db.clone(), event_bus)
         .fork_reply_branch(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             source_topic_id,
             admin,
             ForkForumReplyBranchInput {

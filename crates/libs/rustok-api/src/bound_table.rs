@@ -277,7 +277,9 @@ impl StorageScope {
             .find(|column| column.as_str() == PARTITION)
             .ok_or_else(|| DbErr::Custom("Legacy model has no storage partition column".into()))?;
         if !row.is_not_set(partition) {
-            return Err(DbErr::Custom("Storage partition must be supplied by the binding".into()));
+            return Err(DbErr::Custom(
+                "Storage partition must be supplied by the binding".into(),
+            ));
         }
         row.set(partition, self.for_adapter().into());
         row.insert(tx).await

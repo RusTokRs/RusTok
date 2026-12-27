@@ -76,9 +76,9 @@
   "source_contract_test": "crates/modules/rustok-forum/tests/topic_fork_graphql_contract.rs",
   "authorization_unit_test": "crates/modules/rustok-forum/src/graphql/topic_fork_mutation.rs",
   "owner_runtime_test": "crates/modules/rustok-forum/tests/topic_fork_sqlite.rs",
-  "documentation": "crates/modules/rustok-forum/docs/forum-21u-topic-fork-graphql-transport.md",
+  "documentation": "crates/modules/rustok-forum/docs/README.md",
   "owner_contract": "crates/modules/rustok-forum/contracts/forum-topic-fork-owner.json",
-  "owner_documentation": "crates/modules/rustok-forum/docs/forum-21q-topic-fork-owner.md",
+  "owner_documentation": "crates/modules/rustok-forum/docs/README.md",
   "verifier": "scripts/verify/verify-forum-topic-fork-graphql-transport.mjs",
   "maintainer_commands": [
     "node scripts/verify/verify-forum-topic-fork-owner.mjs",

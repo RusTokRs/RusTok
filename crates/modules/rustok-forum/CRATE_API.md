@@ -510,6 +510,14 @@ uses an exclusive `Option<StorageScope>` cursor for host discovery. The offline
 scan requires the existing source lock in the same transaction. The server
 adapter converts the Search port's UUIDs at the boundary.
 
+### Topic split and fork
+
+`ForumTopicSplitService::split_selected_replies` and
+`ForumTopicForkService::fork_reply_branch` take the admitted `StorageScope`
+first. Reads, writes and immutable receipt replay use that binding.
+GraphQL keeps the optional `tenantId` assertion and the existing inputs and
+result fields.
+
 ### Accepted solutions
 
 Solution reads and writes bind the topic and reply to the command's storage

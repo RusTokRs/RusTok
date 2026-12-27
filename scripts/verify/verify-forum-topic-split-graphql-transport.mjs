@@ -93,17 +93,12 @@ includesAll(
     "require_module_enabled(ctx, MODULE_SLUG).await?;",
     "ctx.data::<DatabaseConnection>()?",
     "ctx.data::<TransactionalEventBus>()?",
-    // Auth is obtained only through the shared forum guard, which pins AuthContext, non-nil
-    // tenant/user and the permission set in one place; the tenant scope goes through
-    // resolve_tenant_scope() instead of an in-resolver comparison.
     "super::require_forum_permission(",
-    "super::resolve_tenant_scope(tenant, tenant_id)?",
-    "ctx.data::<TenantContext>()?",
+    "super::request_storage(ctx, binding_hint)?",
+    '#[graphql(name = "tenantId")]',
+    "storage: StorageScope",
     "Permission::FORUM_TOPICS_MANAGE",
     "Permission denied: forum_topics:manage required",
-    // The mismatch wording is produced by the shared scope resolver in graphql/mod.rs, which the
-    // mutation must call; pinning the literal here only pinned where the string used to live.
-    "resolve_tenant_scope(tenant, tenant_id)?",
     "SecurityContext::from_permission_snapshot",
     "ForumTopicSplitService::new(db.clone(), event_bus.clone())",
     ".split_selected_replies(",

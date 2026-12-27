@@ -38,7 +38,7 @@ producer/notification regressions remain the local verification gate. All seven 
 The [core Tenant decision](../../../../DECISIONS/2026-12-26-core-tenant-isolation.md)
 governs the incremental migration. Votes, subscriptions, subscription policy,
 topic read state, unread summaries, tag assignments, accepted solutions, their merge receipts,
-the event journal, notification delivery and projection revisions use the
+topic split and fork, the event journal, notification delivery and projection revisions use the
 [platform binding](./README.md#storage-binding).
 The shared reader takes one ordered snapshot of live topic rows. The widget
 score correlates votes with the topic and its partition. The original
