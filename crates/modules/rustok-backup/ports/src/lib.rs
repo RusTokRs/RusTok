@@ -1,5 +1,7 @@
 //! Installation-wide Backup operator contracts. No owner runtime dependencies.
 pub mod graphql;
+mod restore_review;
+pub use restore_review::*;
 
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};

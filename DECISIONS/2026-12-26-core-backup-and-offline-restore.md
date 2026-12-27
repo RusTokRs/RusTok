@@ -91,6 +91,17 @@ actual owner package versions and required data-contract identities, not
 merely a reviewed manifest or slug. Any shared platform migration state must
 also be accounted for through its canonical owner.
 
+A connected read-only membership diagnostic may project the immutable,
+verified archive passport into the independent Backup catalog and compare
+it with the host's current native registry, without archive bytes or any
+tenant enablement assumption. A registered owner is not an attested
+installed release or an active tenant capability. Missing, additional and
+version-different registrations are diagnostic; only archived registry
+versions (not manifest requirements) are comparable. Neither equal
+versions nor complete membership authorizes restoration, exclusion or
+migration. Continue to use the independently verified offline archive and
+target evidence for actual full/partial recovery admission.
+
 The ordinary path is forward restore onto a fresh compatible target. Newer
 module versions are expected to support the retained published migration
 history: admit the missing modules, restore the source data to an isolated

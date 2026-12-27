@@ -205,7 +205,33 @@ worker or enabling connected manual admission. Fresh `init-catalog` creates
 both tables. No old row is rewritten and no membership is guessed from a
 count. All actual restores must verify archive bytes again; this projection
 does not attest installed modules, migration compatibility or serving.
-Connected restore preflight and both UI/CLI surfaces remain pending. Manual holds and non-destructive retention review are available; no removal is exposed.
+The passport projection passed [Roundtrip 52159511373](https://github.com/RusTokRs/RusTok/actions/runs/52159511373)
+on `83468a9` (38 exact targeted invocations and scoped formatting), including
+historical schema upgrade, exact verified backfill and scheduled/manual
+physical archive registration. [Core 52159511386](https://github.com/RusTokRs/RusTok/actions/runs/52159511386)
+passed both jobs. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52159511373/artifacts/17995769840).
+
+### Connected restore review
+
+The host Read/Manage-only `backupRestoreReview(archiveSha256: String!)`
+reads an exact diagnostic passport and compares source owners with the
+current native `ModuleRegistry` supplied by the trusted request runtime.
+The sorted union identifies missing source owners (always-on or optional),
+additional registered modules, source defaults and declared/observed
+versions, and actual target registry versions. Only an archived registry
+version is comparable to the current version; a declared requirement is
+not proof of a version. Missing source evidence is explicit. Extra target
+owners do not block membership; absent always-on and optional owners remain
+distinct warnings, neither is automatic permission to omit. An absent
+passport requires exact verified re-registration; an unavailable registry
+is an error, never an empty target. The comparison does not establish an
+installed signed release, target tenant enablement, migration compatibility,
+available bytes, data absence, or restore/serving permission. It does not
+execute the separate offline full/partial preview or replace it. The
+portable port and strict GraphQL decoder reject inconsistent or redirected
+responses. Connected CLI and both Admin review displays, independently
+signed target/migration preflight and explicit partial admission remain
+pending. Targeted owner/mounted-schema evidence is pending. Manual holds and non-destructive retention review are available; no removal is exposed.
 The optional local vault adapter can bind an exact verified physical copy.
 
 [Run 52013775613](https://github.com/RusTokRs/RusTok/actions/runs/52013775613) on `c6999da2` passed all 21 targeted invocations and scoped formatting. The real historical archive and a valid distinct padded archive registered in the independent PostgreSQL 16 catalog. Wrong digest and truncated archive were refused before registration; exact retry, conflicting facts, bounded pagination, direct UPDATE/DELETE/TRUNCATE refusal, reconnect, and stock CLI list/lookup passed. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52013775613/artifacts/17937003583).
@@ -412,7 +438,7 @@ and exact published worker status. [Redacted evidence](https://github.com/RusTok
 
 ## Known limitations / pending implementation
 
-Hydrated/scriptless standalone browser parity, connected restore preflight, retention/restore actions, full writer fencing coverage and production scheduler deployment,
+Hydrated/scriptless standalone browser parity, connected restore review CLI/Admin and signed migration preflight, retention/restore actions, full writer fencing coverage and production scheduler deployment,
 remote archive location/retention execution/hold authorization/operation claims, current operator authorization,
 issuer revocation, authenticated endpoint and independent rollback
 protection, external effect reconciliation and explicit cutover remain open.

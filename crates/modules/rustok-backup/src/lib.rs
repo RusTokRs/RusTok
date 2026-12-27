@@ -8,6 +8,10 @@ pub mod graphql;
 mod operator;
 #[cfg(feature = "operator-read")]
 pub use operator::BackupReader;
+#[cfg(feature = "operator-read")]
+mod operator_restore;
+#[cfg(feature = "operator-read")]
+pub use operator_restore::BackupRestoreReader;
 #[cfg(feature = "operator-control")]
 mod operator_schedule;
 #[cfg(feature = "operator-control")]

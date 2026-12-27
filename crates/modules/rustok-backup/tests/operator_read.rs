@@ -34,6 +34,47 @@ fn assert_error(response: async_graphql::Response, code: &str) {
     assert_eq!(response.data, Value::Null);
 }
 
+// Actual registered native module declarations at the transport boundary.
+// No caller-controlled module list or tenant policy participates in review.
+struct ReviewFixtureModule {
+    slug: &'static str,
+    version: &'static str,
+    kind: rustok_core::ModuleKind,
+}
+
+impl rustok_core::MigrationSource for ReviewFixtureModule {
+    fn migrations(&self) -> Vec<Box<dyn sea_orm_migration::MigrationTrait>> {
+        Vec::new()
+    }
+}
+
+#[async_trait::async_trait]
+impl rustok_core::RusToKModule for ReviewFixtureModule {
+    fn slug(&self) -> &'static str {
+        self.slug
+    }
+    fn name(&self) -> &'static str {
+        self.slug
+    }
+    fn description(&self) -> &'static str {
+        "disposable native registration"
+    }
+    fn version(&self) -> &'static str {
+        self.version
+    }
+    fn kind(&self) -> rustok_core::ModuleKind {
+        self.kind
+    }
+}
+
+const REVIEW: &str = include_str!("../contracts/graphql/restore-review.graphql");
+
+fn review(sha: &str) -> Request {
+    Request::new(REVIEW).variables(async_graphql::Variables::from_json(
+        json!({"archiveSha256": sha}),
+    ))
+}
+
 const QUERY: &str = include_str!("../contracts/graphql/overview.graphql");
 
 fn page(after: Option<&str>) -> Request {
@@ -197,6 +238,207 @@ async fn operator_graphql_reads_catalog_and_schedule_without_tenant_or_execution
         )
         .await,
         "BAD_USER_INPUT",
+    );
+    // Exact selected archive passport versus the request's trusted native
+    // registry (the same ModuleRegistry object supplied by the server).
+    // Extra registered owners do not block membership; no source build
+    // identity, tenant grant, DDL, or restore authority is inferred.
+    use rustok_backup_ports::{BackupRestoreReviewPort, BackupRestoreVersionRelation};
+    use rustok_core::{ModuleKind, ModuleRegistry};
+    let archive = expected
+        .records
+        .iter()
+        .find(|r| {
+            !["1".repeat(64), "2".repeat(64), "3".repeat(64)].contains(&r.facts.archive_sha256)
+        })
+        .unwrap();
+    let sha = &archive.facts.archive_sha256;
+    let passport = ledger.archive_passport(sha).await.unwrap().unwrap();
+    let base = ModuleRegistry::new()
+        .register(rustok_backup::BackupModule)
+        .register(ReviewFixtureModule {
+            slug: "fixture_base",
+            version: "0.2.0",
+            kind: ModuleKind::Core,
+        })
+        .register(ReviewFixtureModule {
+            slug: "fixture_extra",
+            version: "0.1.0",
+            kind: ModuleKind::Optional,
+        });
+    for request in [
+        review(sha),
+        review(sha).data(tenant_admin()).data(base.clone()),
+        review(sha)
+            .data(HostAuthorityContext::manage(Uuid::new_v4()).unwrap())
+            .data(base.clone()),
+    ] {
+        assert_error(schema.execute(request).await, "PERMISSION_DENIED");
+    }
+    assert_error(
+        with_host_authority_scope(
+            Some(read),
+            schema.execute(review("invalid").data(base.clone())),
+        )
+        .await,
+        "BAD_USER_INPUT",
+    );
+    assert_error(
+        with_host_authority_scope(Some(read), schema.execute(review(sha))).await,
+        "INTERNAL_SERVER_ERROR",
+    );
+    assert_error(
+        with_host_authority_scope(
+            Some(read),
+            schema.execute(review(sha).data(ModuleRegistry::new())),
+        )
+        .await,
+        "INTERNAL_SERVER_ERROR",
+    );
+    assert_error(
+        with_host_authority_scope(
+            Some(read),
+            schema.execute(review(&"0".repeat(64)).data(base.clone())),
+        )
+        .await,
+        "NOT_FOUND",
+    );
+    let no_passport = with_host_authority_scope(
+        Some(read),
+        schema.execute(review(&"1".repeat(64)).data(base.clone())),
+    )
+    .await;
+    assert_error(no_passport, "CONFLICT");
+    let inspected =
+        with_host_authority_scope(Some(read), schema.execute(review(sha).data(base.clone()))).await;
+    assert!(inspected.errors.is_empty(), "{inspected:?}");
+    let inspected = inspected.data.into_json().unwrap();
+    let value = &inspected["backupRestoreReview"];
+    assert_eq!(value["archiveSha256"], *sha);
+    assert_eq!(
+        value["migrationJournalSha256"],
+        passport.migration_journal_sha256
+    );
+    assert_eq!(
+        value["sourceCompositionSha256"],
+        passport.composition_sha256
+    );
+    assert_eq!(value["migrationCount"], passport.migration_count);
+    assert_eq!(value["membershipComplete"], false);
+    assert_eq!(value["restoreAuthorized"], false);
+    assert_eq!(value["migrationCompatibilityVerified"], false);
+    use rustok_backup_ports::{BackupRestoreReviewError, graphql::decode_restore_review};
+    assert!(
+        !decode_restore_review(value.clone(), sha)
+            .unwrap()
+            .membership_complete
+    );
+    for (field, wrong) in [
+        ("archiveSha256", json!("0".repeat(64))),
+        ("membershipComplete", json!(true)),
+        ("restoreAuthorized", json!(true)),
+        ("migrationCompatibilityVerified", json!(true)),
+    ] {
+        let mut bad = value.clone();
+        bad[field] = wrong;
+        assert_eq!(
+            decode_restore_review(bad, sha),
+            Err(BackupRestoreReviewError::Unavailable)
+        );
+    }
+    let mut missing_field = value.clone();
+    missing_field["modules"][1]
+        .as_object_mut()
+        .unwrap()
+        .remove("targetAlwaysOn");
+    assert_eq!(
+        decode_restore_review(missing_field, sha),
+        Err(BackupRestoreReviewError::Unavailable)
+    );
+    let mut wrong_version = value.clone();
+    wrong_version["modules"][2]["versionRelation"] = json!("EQUAL");
+    assert_eq!(
+        decode_restore_review(wrong_version, sha),
+        Err(BackupRestoreReviewError::Unavailable)
+    );
+    let mut unknown = value.clone();
+    unknown["modules"][2]["sourceRegistryVersion"] = serde_json::Value::Null;
+    unknown["modules"][2]["sourceDeclaredVersion"] = json!("0.2.0");
+    unknown["modules"][2]["versionRelation"] = json!("UNKNOWN_SOURCE");
+    assert_eq!(
+        decode_restore_review(unknown, sha).unwrap().modules[2].version_relation,
+        BackupRestoreVersionRelation::UnknownSource
+    );
+    let rows = value["modules"].as_array().unwrap();
+    assert_eq!(
+        rows.iter()
+            .map(|row| row["slug"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        ["backup", "business_plus", "fixture_base", "fixture_extra"]
+    );
+    assert_eq!(rows[0]["sourceAlwaysOn"], serde_json::Value::Null);
+    assert_eq!(rows[0]["targetAlwaysOn"], true);
+    assert_eq!(rows[1]["sourceAlwaysOn"], false);
+    assert_eq!(rows[1]["sourceDefaultEnabled"], true);
+    assert_eq!(rows[1]["targetAlwaysOn"], serde_json::Value::Null);
+    assert_eq!(rows[1]["versionRelation"], "NOT_COMPARABLE");
+    assert_eq!(rows[2]["sourceRegistryVersion"], "0.1.0");
+    assert_eq!(rows[2]["targetRegistryVersion"], "0.2.0");
+    assert_eq!(rows[2]["versionRelation"], "DIFFERENT");
+    assert_eq!(rows[3]["sourceAlwaysOn"], serde_json::Value::Null);
+    assert_eq!(rows[3]["targetAlwaysOn"], false);
+    let complete = base.clone().register(ReviewFixtureModule {
+        slug: "business_plus",
+        version: "0.1.0",
+        kind: ModuleKind::Optional,
+    });
+    let native = with_host_authority_scope(
+        Some(manage),
+        rustok_backup::BackupRestoreReader::new(complete.clone()).review_restore(sha.clone()),
+    )
+    .await
+    .unwrap();
+    assert!(native.membership_complete);
+    assert!(!native.restore_authorized && !native.migration_compatibility_verified);
+    assert_eq!(
+        native.modules[1].version_relation,
+        BackupRestoreVersionRelation::Equal
+    );
+    let complete_response =
+        with_host_authority_scope(Some(manage), schema.execute(review(sha).data(complete))).await;
+    assert!(complete_response.errors.is_empty(), "{complete_response:?}");
+    let complete_json = complete_response.data.into_json().unwrap();
+    assert_eq!(
+        decode_restore_review(complete_json["backupRestoreReview"].clone(), sha).unwrap(),
+        native
+    );
+    assert_eq!(
+        complete_json["backupRestoreReview"]["membershipComplete"],
+        true
+    );
+    assert_eq!(
+        complete_json["backupRestoreReview"]["modules"][1]["versionRelation"],
+        "EQUAL"
+    );
+    let core_missing = with_host_authority_scope(
+        Some(read),
+        schema
+            .execute(review(sha).data(ModuleRegistry::new().register(rustok_backup::BackupModule))),
+    )
+    .await;
+    assert!(core_missing.errors.is_empty(), "{core_missing:?}");
+    let core_missing = core_missing.data.into_json().unwrap();
+    assert_eq!(
+        core_missing["backupRestoreReview"]["modules"][2]["sourceAlwaysOn"],
+        true
+    );
+    assert_eq!(
+        core_missing["backupRestoreReview"]["modules"][2]["targetAlwaysOn"],
+        serde_json::Value::Null
+    );
+    assert_eq!(
+        core_missing["backupRestoreReview"]["membershipComplete"],
+        false
     );
     // The reads must not advance revisions or create/abandon an outstanding firing.
     let after = ledger.schedule_status().await.unwrap();

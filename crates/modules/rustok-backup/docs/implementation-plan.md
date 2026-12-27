@@ -368,8 +368,23 @@ original registration timestamp. The worker and manual admission refuse
 missing passport schema before claims or new intent. CI extends existing
 historical registration and scheduled/manual physical fixtures, including
 rollback on missing schema, old row backfill, exact replay and immutability.
-Targeted acceptance is pending. Next: compare the selected archive with
-actual current target evidence using the existing compatibility logic;
-connected preflight transport and both Admin clients remain open. No
-restore execution, migration compatibility or serving authority follows
-from this projection.
+[Roundtrip 52159511373](https://github.com/RusTokRs/RusTok/actions/runs/52159511373)
+on `83468a9` passed 38 exact invocations and scoped formatting, including
+historical re-registration, scheduled and manual physical passport comparison.
+[Core 52159511386](https://github.com/RusTokRs/RusTok/actions/runs/52159511386)
+passed both jobs. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52159511373/artifacts/17995769840).
+
+The connected read-only `backupRestoreReview` uses trusted request-native
+registry evidence, never a caller list or tenant activation. It yields the
+sorted union of archived and registered owners, distinguishes absent
+always-on/optional and additional owners, and compares only actual archived
+registry-version evidence to the registered version. An unknown version
+is not inferred from a manifest requirement. The owner and portable strict
+decoder share consistency validation. The existing real PostgreSQL
+operator-read fixture checks missing optional, missing always-on, extra,
+changed/equal versions, unknown version decoding, exact digest, host scope
+denial, missing passport/registry, no changes to catalog or schedule, and
+native/GraphQL parity; mounted Core guard includes this new query.
+Targeted CI is pending. Connected CLI and both Admin displays, target
+installed-release/migration evidence, explicit optional exclusion and
+restore execution remain separate open boundaries. No cutover authority.

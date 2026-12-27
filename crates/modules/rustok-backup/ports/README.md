@@ -20,3 +20,13 @@ and permits cancellation of an unclaimed request. All operations require
 current host Manage authority. The settings projection is not worker
 liveness. A published state carries the archive digest, never execution or
 restore authority. Actor, source, worker and physical paths remain private.
+
+`BackupRestoreReviewPort` observes one exact archive SHA-256 against the
+trusted native module registry. The sorted union contains source and target
+presence/always-on flags, source default and declaration evidence, observed
+registry versions, and version relation. Missing optional owners are not
+implicitly excluded. Equal versions are not compatibility proof and
+additional registered modules do not block membership. The shared strict
+decoder rejects missing nullable fields, mismatched digest, contradictory
+rows or execution authority. No tenant selection, caller-provided target
+inventory, path or credentials are accepted.

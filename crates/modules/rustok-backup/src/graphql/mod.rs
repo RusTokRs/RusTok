@@ -1,16 +1,20 @@
 //! Module-owned GraphQL operator surface. Credentials and authority are
 //! resolved by the trusted host and the Backup owner, not from input fields.
-use async_graphql::{Enum, FieldError, InputObject, Object, Result, SimpleObject};
+use async_graphql::{Context, Enum, FieldError, InputObject, Object, Result, SimpleObject};
 use rustok_api::graphql::GraphQLError;
 use rustok_backup_ports::{BackupOverview, BackupOverviewRequest, BackupReadError, BackupReadPort};
 use uuid::Uuid;
 
-use crate::{BackupManualCaptureManager, BackupReader, BackupScheduleManager};
+use crate::{BackupManualCaptureManager, BackupReader, BackupRestoreReader, BackupScheduleManager};
 use rustok_backup_ports::{
     BackupManualCaptureError, BackupManualCapturePort, BackupManualCaptureRequest,
     BackupManualCaptureSettings, BackupManualCaptureStatus, BackupScheduleChangeRequest,
     BackupScheduleConfiguration, BackupScheduleError, BackupSchedulePort, BackupScheduleReceipt,
     BackupScheduleSettings, ManualCaptureState,
+};
+use rustok_backup_ports::{
+    BackupRestoreReview, BackupRestoreReviewError, BackupRestoreReviewPort,
+    BackupRestoreVersionRelation,
 };
 
 #[derive(Default)]
@@ -88,8 +92,123 @@ impl From<BackupOverview> for BackupOverviewPayload {
     }
 }
 
+#[derive(Enum, Copy, Clone, Eq, PartialEq)]
+pub enum BackupRestoreVersion {
+    NotComparable,
+    UnknownSource,
+    Equal,
+    Different,
+}
+
+#[derive(SimpleObject)]
+pub struct BackupRestoreModulePayload {
+    pub slug: String,
+    pub source_always_on: Option<bool>,
+    pub source_default_enabled: Option<bool>,
+    pub source_declared_version: Option<String>,
+    pub source_registry_version: Option<String>,
+    pub target_always_on: Option<bool>,
+    pub target_registry_version: Option<String>,
+    pub version_relation: BackupRestoreVersion,
+}
+
+#[derive(SimpleObject)]
+pub struct BackupRestoreReviewPayload {
+    pub archive_sha256: String,
+    pub source_composition_sha256: String,
+    pub migration_journal_sha256: String,
+    pub migration_count: u32,
+    pub modules: Vec<BackupRestoreModulePayload>,
+    pub membership_complete: bool,
+    pub migration_compatibility_verified: bool,
+    pub restore_authorized: bool,
+}
+
+impl From<BackupRestoreReview> for BackupRestoreReviewPayload {
+    fn from(value: BackupRestoreReview) -> Self {
+        Self {
+            archive_sha256: value.archive_sha256,
+            source_composition_sha256: value.source_composition_sha256,
+            migration_journal_sha256: value.migration_journal_sha256,
+            migration_count: value.migration_count,
+            modules: value
+                .modules
+                .into_iter()
+                .map(|row| BackupRestoreModulePayload {
+                    slug: row.slug,
+                    source_always_on: row.source_always_on,
+                    source_default_enabled: row.source_default_enabled,
+                    source_declared_version: row.source_declared_version,
+                    source_registry_version: row.source_registry_version,
+                    target_always_on: row.target_always_on,
+                    target_registry_version: row.target_registry_version,
+                    version_relation: match row.version_relation {
+                        BackupRestoreVersionRelation::NotComparable => {
+                            BackupRestoreVersion::NotComparable
+                        }
+                        BackupRestoreVersionRelation::UnknownSource => {
+                            BackupRestoreVersion::UnknownSource
+                        }
+                        BackupRestoreVersionRelation::Equal => BackupRestoreVersion::Equal,
+                        BackupRestoreVersionRelation::Different => BackupRestoreVersion::Different,
+                    },
+                })
+                .collect(),
+            membership_complete: value.membership_complete,
+            migration_compatibility_verified: value.migration_compatibility_verified,
+            restore_authorized: value.restore_authorized,
+        }
+    }
+}
+
+fn review_error(error: BackupRestoreReviewError) -> FieldError {
+    match error {
+        BackupRestoreReviewError::Forbidden => {
+            <FieldError as GraphQLError>::permission_denied(rustok_api::HOST_AUTHORITY_REQUIRED)
+        }
+        BackupRestoreReviewError::InvalidRequest => {
+            <FieldError as GraphQLError>::bad_user_input("Invalid Backup archive digest")
+        }
+        BackupRestoreReviewError::NotFound => {
+            <FieldError as GraphQLError>::not_found("Backup archive not found")
+        }
+        BackupRestoreReviewError::PassportRequired => <FieldError as GraphQLError>::conflict(
+            "Verified archive passport missing; re-register the exact archive",
+        ),
+        BackupRestoreReviewError::Unavailable => <FieldError as GraphQLError>::internal_error(
+            "Independent Backup control or native registry is unavailable",
+        ),
+    }
+}
+
 #[Object]
 impl BackupQuery {
+    /// Compare the selected archive with current registered native owners.
+    /// No tenant activation, compatibility or actual restore authority is inferred.
+    async fn backup_restore_review(
+        &self,
+        ctx: &Context<'_>,
+        archive_sha256: String,
+    ) -> Result<BackupRestoreReviewPayload> {
+        // Resolve trusted host authority before looking up registry/configuration.
+        if !rustok_api::current_host_authority()
+            .is_some_and(|authority| authority.allows(rustok_api::HostAuthority::Read))
+        {
+            return Err(review_error(BackupRestoreReviewError::Forbidden));
+        }
+        if !rustok_backup_ports::valid_archive_digest(&archive_sha256) {
+            return Err(review_error(BackupRestoreReviewError::InvalidRequest));
+        }
+        let registry = ctx
+            .data_opt::<rustok_core::ModuleRegistry>()
+            .ok_or_else(|| review_error(BackupRestoreReviewError::Unavailable))?;
+        BackupRestoreReader::new(registry.clone())
+            .review_restore(archive_sha256)
+            .await
+            .map(Into::into)
+            .map_err(review_error)
+    }
+
     /// Only the explicitly configured manual destination, not worker liveness.
     async fn backup_manual_capture_settings(&self) -> Result<BackupManualCaptureSettingsPayload> {
         BackupManualCaptureManager
