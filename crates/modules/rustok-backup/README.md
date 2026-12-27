@@ -39,7 +39,7 @@ and [Next Backup workspace](../../../apps/next-admin/packages/backup/README.md)
 use the existing shared grids and cursor pagination. They read the catalog and schedule via the independently authorized owner.
 The separate schedule editor is now implemented in both interactive Admin
 clients using existing UI controls and explicitly admitted Manage operations.
-Both embedded CSR and external Next catalog/schedule browser profiles are verified; scriptless standalone and hydrated browser parity and connected CLI mutation remain pending.
+Both embedded CSR and external Next catalog/schedule browser profiles are verified; scriptless standalone and hydrated browser parity remain pending. Connected CLI management is implemented; targeted CI is pending.
 
 ## Connected schedule management
 
@@ -63,7 +63,7 @@ configuration. A lost/failed response is not proof that no write occurred;
 retry only the exact request identity. The server never calls the capture
 executor; open claims are not abandoned or rewound. Both receipt and settings
 explicitly deny capture/restore authority. The real owner GraphQL/native
-port passed [Roundtrip 52117187064](https://github.com/RusTokRs/RusTok/actions/runs/52117187064) on `e9efc3c`; all 30 exact invocations and scoped formatting passed. [Core 52117187104](https://github.com/RusTokRs/RusTok/actions/runs/52117187104) passed both jobs (six exact invocations including the compiled Core mount and guard). Connected client forms consume this contract. Deployment controls and connected CLI schedule mutation remain open.
+port passed [Roundtrip 52117187064](https://github.com/RusTokRs/RusTok/actions/runs/52117187064) on `e9efc3c`; all 30 exact invocations and scoped formatting passed. [Core 52117187104](https://github.com/RusTokRs/RusTok/actions/runs/52117187104) passed both jobs (six exact invocations including the compiled Core mount and guard). Connected client forms and the stock CLI schedule-settings/schedule-set commands consume this contract. CLI verification and deployment controls remain open.
 
 [Admin 52137531707](https://github.com/RusTokRs/RusTok/actions/runs/52137531707) on `bf425bd` passed all three jobs and all four real Chromium cases (44.7 seconds). Both clients traversed 26 catalog rows, denied tenant/Read schedule management, committed one exact revision after Manage admission, observed the lost response and repeated only its original request UUID/payload. The mounted native Leptos settings/change routes independently denied unauthorized requests and replayed the exact admitted revision. The separate PostgreSQL ledger contained exactly two Manage-attributed revisions with distinct request IDs, the reviewed UTC times, intervals and vaults, final disabled state, zero claims/publications/copies and an unchanged catalog. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52137531707/artifacts/17989042937). Hydrated/scriptless standalone browser acceptance and production credential provisioning are not inferred.
 
@@ -373,12 +373,18 @@ The configuration is not a live-worker attestation. Status and cancellation
 remain available to Manage without the admission opt-in. Exact retry retains
 the original five-minute admission deadline and current state. Pending is not
 success; an expired request needs a fresh deliberate request. The API never
-claims, executes, abandons or restores. Targeted owner/actual mounted Core
-and independent PostgreSQL verification are pending. Both connected Admin panels now expose request creation, status lookup and unclaimed cancellation using shared UI controls and strict owner response validation. Browser acceptance is pending. Connected Create CLI remains open.
+claims, executes, abandons or restores. [Roundtrip 52151303571](https://github.com/RusTokRs/RusTok/actions/runs/52151303571)
+on `db022b3` passed all 35 targeted invocations and scoped formatting. The
+connected Manage port admitted the exact manual intent, the actual independent
+worker published it with the repeating schedule disabled, the owner exposed
+the same published SHA-256, and isolated restore recovered the later row and
+three exact objects; writers resumed and no claim replay occurred.
+[Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52151303571/artifacts/17993541370).
+Core mounted transport verification remains pending. Both connected Admin panels now expose request creation, status lookup and unclaimed cancellation using shared UI controls and strict owner response validation. Browser acceptance is pending. The stock CLI now also exposes manual-settings/create/status/cancel (see [connected CLI](cli/README.md)); its targeted acceptance remains pending.
 
 ## Known limitations / pending implementation
 
-Hydrated/scriptless standalone browser parity, connected Create UI browser acceptance/CLI, retention/restore actions, full writer fencing coverage and production scheduler deployment,
+Hydrated/scriptless standalone browser parity, connected Create UI browser and CLI acceptance, retention/restore actions, full writer fencing coverage and production scheduler deployment,
 remote archive location/retention execution/hold authorization/operation claims, current operator authorization,
 issuer revocation, authenticated endpoint and independent rollback
 protection, external effect reconciliation and explicit cutover remain open.

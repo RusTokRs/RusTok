@@ -2,16 +2,30 @@ use std::{net::IpAddr, time::Duration};
 
 use reqwest::{Client, Url, header::HeaderValue, redirect::Policy};
 use rustok_backup_ports::{
-    BackupOverview, BackupOverviewRequest, BackupReadError, BackupReadPort,
-    graphql::decode_overview,
+    BackupManualCaptureError, BackupManualCapturePort, BackupManualCaptureRequest,
+    BackupManualCaptureSettings, BackupManualCaptureStatus, BackupOverview, BackupOverviewRequest,
+    BackupReadError, BackupReadPort, BackupScheduleChangeRequest, BackupScheduleError,
+    BackupSchedulePort, BackupScheduleReceipt, BackupScheduleSettings, ManualCaptureState,
+    graphql::{
+        decode_manual_settings, decode_manual_status, decode_overview, decode_schedule_receipt,
+        decode_schedule_settings,
+    },
 };
 use serde_json::{Value, json};
+use uuid::Uuid;
 
 use crate::{failed, invalid};
 use rustok_cli_core::CliCoreResult;
 
 const MAX_RESPONSE_BYTES: usize = 256 * 1024;
 const OVERVIEW_QUERY: &str = include_str!("../../contracts/graphql/overview.graphql");
+const SCHEDULE_SETTINGS: &str = include_str!("../../contracts/graphql/schedule-settings.graphql");
+const SCHEDULE_CHANGE: &str = include_str!("../../contracts/graphql/change-schedule.graphql");
+const MANUAL_SETTINGS: &str =
+    include_str!("../../contracts/graphql/manual-capture-settings.graphql");
+const MANUAL_REQUEST: &str = include_str!("../../contracts/graphql/manual-capture-request.graphql");
+const MANUAL_STATUS: &str = include_str!("../../contracts/graphql/manual-capture-status.graphql");
+const MANUAL_CANCEL: &str = include_str!("../../contracts/graphql/manual-capture-cancel.graphql");
 const HOST_TOKEN_HEADER: &str = "x-rustok-host-token";
 
 pub(super) fn valid_endpoint(raw: &str) -> Option<Url> {
@@ -31,13 +45,55 @@ pub(super) fn valid_endpoint(raw: &str) -> Option<Url> {
     .then_some(endpoint)
 }
 
-pub(super) struct ConnectedBackupReader {
+/// One connection boundary for every connected Backup operation. No local
+/// runtime, database, redirection, proxy, or transport retry.
+pub(super) struct ConnectedBackupClient {
     endpoint: Url,
     token: HeaderValue,
     client: Client,
 }
 
-impl ConnectedBackupReader {
+#[derive(Debug, Clone, Copy)]
+enum WireError {
+    Forbidden,
+    Invalid,
+    Conflict,
+    NotFound,
+    Unavailable,
+}
+
+impl From<WireError> for BackupReadError {
+    fn from(error: WireError) -> Self {
+        match error {
+            WireError::Forbidden => Self::Forbidden,
+            WireError::Invalid => Self::InvalidPage,
+            _ => Self::Unavailable,
+        }
+    }
+}
+impl From<WireError> for BackupManualCaptureError {
+    fn from(error: WireError) -> Self {
+        match error {
+            WireError::Forbidden => Self::Forbidden,
+            WireError::Invalid => Self::InvalidRequest,
+            WireError::Conflict => Self::Conflict,
+            WireError::NotFound => Self::NotFound,
+            WireError::Unavailable => Self::Unavailable,
+        }
+    }
+}
+impl From<WireError> for BackupScheduleError {
+    fn from(error: WireError) -> Self {
+        match error {
+            WireError::Forbidden => Self::Forbidden,
+            WireError::Invalid => Self::InvalidRequest,
+            WireError::Conflict => Self::Conflict,
+            _ => Self::Unavailable,
+        }
+    }
+}
+
+impl ConnectedBackupClient {
     pub(super) fn new(endpoint: Url, raw_token: &str) -> CliCoreResult<Self> {
         if raw_token.len() > 512 || raw_token.trim().is_empty() {
             return Err(invalid("Invalid host credential"));
@@ -48,6 +104,7 @@ impl ConnectedBackupReader {
         let client = Client::builder()
             .no_proxy()
             .redirect(Policy::none())
+            .retry(reqwest::retry::never())
             .timeout(Duration::from_secs(10))
             .connect_timeout(Duration::from_secs(5))
             .build()
@@ -58,59 +115,198 @@ impl ConnectedBackupReader {
             client,
         })
     }
-}
 
-#[async_trait::async_trait]
-impl BackupReadPort for ConnectedBackupReader {
-    async fn overview(
+    async fn call(
         &self,
-        request: BackupOverviewRequest,
-    ) -> Result<BackupOverview, BackupReadError> {
-        request.validate()?;
-        let mut response = self.client.post(self.endpoint.clone())
+        document: &str,
+        variables: Value,
+        field: &str,
+        mutation: bool,
+    ) -> Result<Value, WireError> {
+        let request = self
+            .client
+            .post(self.endpoint.clone())
             .header(HOST_TOKEN_HEADER, self.token.clone())
-            .json(&json!({"query": OVERVIEW_QUERY, "variables": {"after": request.after.as_deref(), "limit": request.limit}}))
-            .send().await.map_err(|_| BackupReadError::Unavailable)?;
+            .json(&json!({"query":document,"variables":variables}));
+        // Owner writes are independently bounded to 30 seconds. Any
+        // transport failure remains uncertain, not permission to send again.
+        let request = if mutation {
+            request.timeout(Duration::from_secs(35))
+        } else {
+            request
+        };
+        let mut response = request.send().await.map_err(|_| WireError::Unavailable)?;
         if matches!(response.status().as_u16(), 401 | 403) {
-            return Err(BackupReadError::Forbidden);
+            return Err(WireError::Forbidden);
         }
         if !response.status().is_success()
             || response
                 .content_length()
                 .is_some_and(|length| length > MAX_RESPONSE_BYTES as u64)
         {
-            return Err(BackupReadError::Unavailable);
+            return Err(WireError::Unavailable);
         }
         let mut bytes = Vec::new();
-        while let Some(chunk) = response
-            .chunk()
-            .await
-            .map_err(|_| BackupReadError::Unavailable)?
-        {
+        while let Some(chunk) = response.chunk().await.map_err(|_| WireError::Unavailable)? {
             if bytes.len().saturating_add(chunk.len()) > MAX_RESPONSE_BYTES {
-                return Err(BackupReadError::Unavailable);
+                return Err(WireError::Unavailable);
             }
             bytes.extend_from_slice(&chunk);
         }
-        let envelope: Value =
-            serde_json::from_slice(&bytes).map_err(|_| BackupReadError::Unavailable)?;
+        let envelope: Value = serde_json::from_slice(&bytes).map_err(|_| WireError::Unavailable)?;
         if let Some(errors) = envelope.get("errors") {
-            let errors = errors.as_array().ok_or(BackupReadError::Unavailable)?;
+            let errors = errors.as_array().ok_or(WireError::Unavailable)?;
             if !errors.is_empty() {
-                let code = errors[0]
-                    .pointer("/extensions/code")
-                    .and_then(Value::as_str);
-                return Err(match code {
-                    Some("PERMISSION_DENIED" | "UNAUTHENTICATED") => BackupReadError::Forbidden,
-                    Some("BAD_USER_INPUT") => BackupReadError::InvalidPage,
-                    _ => BackupReadError::Unavailable,
-                });
+                // A rejected response with multiple or unknown errors cannot
+                // prove a mutation was not admitted. Never display raw errors.
+                if errors.len() != 1 {
+                    return Err(WireError::Unavailable);
+                }
+                return Err(
+                    match errors[0]
+                        .pointer("/extensions/code")
+                        .and_then(Value::as_str)
+                    {
+                        Some("PERMISSION_DENIED" | "UNAUTHENTICATED" | "UNAUTHORIZED") => {
+                            WireError::Forbidden
+                        }
+                        Some("BAD_USER_INPUT") => WireError::Invalid,
+                        Some("CONFLICT") => WireError::Conflict,
+                        Some("NOT_FOUND") => WireError::NotFound,
+                        _ => WireError::Unavailable,
+                    },
+                );
             }
         }
-        let payload = envelope
-            .pointer("/data/backupOverview")
+        envelope
+            .get("data")
+            .and_then(|data| data.get(field))
             .cloned()
-            .ok_or(BackupReadError::Unavailable)?;
-        decode_overview(payload, &request)
+            .ok_or(WireError::Unavailable)
+    }
+}
+
+#[async_trait::async_trait]
+impl BackupReadPort for ConnectedBackupClient {
+    async fn overview(
+        &self,
+        request: BackupOverviewRequest,
+    ) -> Result<BackupOverview, BackupReadError> {
+        request.validate()?;
+        decode_overview(
+            self.call(
+                OVERVIEW_QUERY,
+                json!({"after":request.after.as_deref(),"limit":request.limit}),
+                "backupOverview",
+                false,
+            )
+            .await?,
+            &request,
+        )
+    }
+}
+
+#[async_trait::async_trait]
+impl BackupManualCapturePort for ConnectedBackupClient {
+    async fn manual_settings(
+        &self,
+    ) -> Result<BackupManualCaptureSettings, BackupManualCaptureError> {
+        decode_manual_settings(
+            self.call(
+                MANUAL_SETTINGS,
+                json!({}),
+                "backupManualCaptureSettings",
+                false,
+            )
+            .await?,
+        )
+    }
+    async fn request_capture(
+        &self,
+        request: BackupManualCaptureRequest,
+    ) -> Result<BackupManualCaptureStatus, BackupManualCaptureError> {
+        request.validate()?;
+        let payload = self
+            .call(
+                MANUAL_REQUEST,
+                json!({"input":{"requestId":request.request_id,"vaultId":request.vault_id}}),
+                "backupRequestCapture",
+                true,
+            )
+            .await?;
+        decode_manual_status(payload, request.request_id, Some(request.vault_id))
+    }
+    async fn capture_status(
+        &self,
+        request_id: Uuid,
+    ) -> Result<BackupManualCaptureStatus, BackupManualCaptureError> {
+        if request_id.is_nil() {
+            return Err(BackupManualCaptureError::InvalidRequest);
+        }
+        let payload = self
+            .call(
+                MANUAL_STATUS,
+                json!({"requestId":request_id}),
+                "backupManualCaptureStatus",
+                false,
+            )
+            .await?;
+        decode_manual_status(payload, request_id, None)
+    }
+    async fn cancel_capture(
+        &self,
+        request_id: Uuid,
+    ) -> Result<BackupManualCaptureStatus, BackupManualCaptureError> {
+        if request_id.is_nil() {
+            return Err(BackupManualCaptureError::InvalidRequest);
+        }
+        let payload = self
+            .call(
+                MANUAL_CANCEL,
+                json!({"requestId":request_id}),
+                "backupCancelCapture",
+                true,
+            )
+            .await?;
+        let status = decode_manual_status(payload, request_id, None)?;
+        if status.state != ManualCaptureState::Cancelled {
+            return Err(BackupManualCaptureError::Unavailable);
+        }
+        Ok(status)
+    }
+}
+
+#[async_trait::async_trait]
+impl BackupSchedulePort for ConnectedBackupClient {
+    async fn settings(&self) -> Result<BackupScheduleSettings, BackupScheduleError> {
+        decode_schedule_settings(
+            self.call(
+                SCHEDULE_SETTINGS,
+                json!({}),
+                "backupScheduleSettings",
+                false,
+            )
+            .await?,
+        )
+    }
+
+    async fn change_schedule(
+        &self,
+        request: BackupScheduleChangeRequest,
+    ) -> Result<BackupScheduleReceipt, BackupScheduleError> {
+        request.validated_numbers()?;
+        let payload = self
+            .call(
+                SCHEDULE_CHANGE,
+                json!({"input":{
+                    "requestId":request.request_id,"expectedRevision":request.expected_revision,
+                    "enabled":request.enabled,"firstDueEpoch":request.first_due_epoch,
+                    "intervalHours":request.interval_hours,"vaultId":request.vault_id
+                }}),
+                "backupChangeSchedule",
+                true,
+            )
+            .await?;
+        decode_schedule_receipt(payload, &request)
     }
 }

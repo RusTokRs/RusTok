@@ -124,6 +124,23 @@ unchanged. Native endpoints independently deny and replay. Browser evidence
 is pending; actual worker restoration is verified in Roundtrip, not inferred
 from an accepted intent.
 
+[Roundtrip 52151303571](https://github.com/RusTokRs/RusTok/actions/runs/52151303571)
+on `db022b3` passed 35 targeted invocations with scoped formatting. The
+actual connected Manage manual request was consumed by the independent worker,
+and isolated restore recovered the later PostgreSQL row and three exact
+objects. Status carried the same published digest, writer state resumed,
+the disabled schedule remained unchanged and replay did not claim again.
+[Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52151303571/artifacts/17993541370).
+
+Stock connected CLI management adds three exact targeted invocations to
+Roundtrip: explicit request payload guard, actual authenticated subprocess
+manual/schedule management with committed lost-response replay and redacted
+errors, and exact published manual status after the physical worker while
+new admission is disabled. The owner fixture uses real independent PostgreSQL
+and intentionally unusable client DB/runtime configuration. The existing
+redirect fixture now also rejects a mutation redirect; no retry or forwarded
+credential is allowed. Evidence pending.
+
 The [Platform Backup Roundtrip workflow](../../.github/workflows/platform-backup-roundtrip.yml)
 runs exact archive/refusal and module composition preview controls and the real isolated PostgreSQL +
 Local Storage roundtrip (two disposable PostgreSQL 16 clusters, synthetic

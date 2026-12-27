@@ -199,7 +199,7 @@ revision/identity/fields and false execution flags, followed by a fresh
 settings and catalog read. Denial and unavailable settings do not expose
 editing controls. A changed authenticated session discards the prior UI
 state. Owner transport/model/native denial and portable graph/host type
-checks are targeted in CI. Actual Manage browser interaction and mounted native acceptance are verified below. Scriptless standalone, hydrated browser, connected CLI change, create-now, retention actions and restore workflow remain pending. No serving authority.
+checks are targeted in CI. Actual Manage browser interaction and mounted native acceptance are verified below. Scriptless standalone, hydrated browser, connected CLI and manual Create acceptance, retention actions and restore workflow remain open. No serving authority.
 
 The next browser acceptance extends the verified catalog profile without
 replacing its two existing cases. Two private fixture vaults are enrolled
@@ -323,5 +323,26 @@ destination; no worker runs there. It requires exactly two distinct
 Manage-attributed manual intents and cancellations, no claims/publications/copies,
 unchanged schedule and catalog, and separate native replay/permission refusal.
 The physical worker capture/restore remains a separate CI profile. Evidence
-pending; connected CLI, production deployment and restore/retention actions
-remain open.
+pending; connected CLI acceptance, production deployment and restore/retention actions remain open.
+
+Connected CLI increment: the stock explicit-target Backup provider now exposes
+manual-settings/create/status/cancel and schedule-settings/schedule-set,
+in addition to the bounded overview. A creation/edit UUID is supplied before
+dispatch and must be retained; no generated identity is lost with a response.
+The parser refuses unknown, physical, actor, tenant and worker inputs before
+reading credentials. The single connected client uses the canonical GraphQL
+documents and strict portable decoders with numeric-loopback HTTP or HTTPS,
+no proxy, redirect or transport retry, bounded response and redacted typed
+errors. The stock subprocess fixture uses an unusable local runtime/DB,
+checks actual Manage and Read credentials, a real admitted create with its
+response discarded and exact replay, schedule revision CAS and historical
+receipt, exact status and cancellation, and observes the actual worker
+published digest with new admission disabled. Targeted CI is pending.
+
+The preceding connected backend proof is verified: [Roundtrip 52151303571](https://github.com/RusTokRs/RusTok/actions/runs/52151303571)
+on `db022b3` passed all 35 exact invocations and scoped formatting, including
+pre-upgrade refusal, Manage intent/status/cancel, and actual connected
+request -> independent worker -> published digest -> isolated PostgreSQL and
+three-object restore. The schedule was disabled and unchanged, original
+writers resumed, and replay did not claim twice.
+[Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52151303571/artifacts/17993541370).
