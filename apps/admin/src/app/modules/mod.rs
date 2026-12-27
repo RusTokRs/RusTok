@@ -56,3 +56,27 @@ pub fn init_modules() {
         generated_ui_codegen::register_generated_components();
     });
 }
+
+#[cfg(test)]
+mod backup_registry_tests {
+    use super::*;
+    use std::collections::HashSet;
+
+    #[test]
+    fn backup_is_mounted_in_core_and_uses_owner_localization() {
+        assert!(core_module_slugs().contains(&"backup"));
+        let enabled = HashSet::from(["backup".to_owned()]);
+        assert!(
+            matches!(lookup_page_for_route_segment("backup", Some(&enabled)), AdminPageLookup::Found(page) if page.module_slug == "backup")
+        );
+        assert!(
+            module_navigation_entries()
+                .iter()
+                .any(|entry| entry.module_slug == "backup" && entry.route_segment == "backup")
+        );
+        assert_eq!(
+            module_navigation_label("backup", "", "ru", "Backup"),
+            "Резервные копии"
+        );
+    }
+}

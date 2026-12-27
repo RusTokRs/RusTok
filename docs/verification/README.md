@@ -23,6 +23,17 @@ Execution plans and remediation backlogs should not live in this section as an e
 
 ## Platform backup and restore verification
 
+[Platform Backup Core 52091637961](https://github.com/RusTokRs/RusTok/actions/runs/52091637961)
+passed both jobs, five targeted invocations and the portable read-port graph.
+[Roundtrip 52091637954](https://github.com/RusTokRs/RusTok/actions/runs/52091637954)
+at `dceef4ac` passed 29 exact targeted invocations and scoped formatting,
+including real independent PostgreSQL catalog GraphQL pagination and stock CLI
+with denied credentials/redirects. See the [Backup owner plan](../../crates/modules/rustok-backup/docs/implementation-plan.md).
+The [Platform Backup Admin workflow](../../.github/workflows/platform-backup-admin.yml)
+targets owner UI cursor/locale/authority behavior, actual compiled Core Admin
+registry, portable Leptos compilation and Next catalog contract/shared grid
+rendering. This is not a browser or production-ingress acceptance result.
+
 The [Platform Backup Roundtrip workflow](../../.github/workflows/platform-backup-roundtrip.yml)
 runs exact archive/refusal and module composition preview controls and the real isolated PostgreSQL +
 Local Storage roundtrip (two disposable PostgreSQL 16 clusters, synthetic

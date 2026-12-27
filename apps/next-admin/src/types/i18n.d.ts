@@ -132,6 +132,8 @@ export type AppMessageKey =
   | 'app.nav.automation'
   | 'app-nav-automationTemplates'
   | 'app.nav.automationTemplates'
+  | 'app-nav-backup'
+  | 'app.nav.backup'
   | 'app-nav-blog'
   | 'app.nav.blog'
   | 'app-nav-brands'
@@ -412,6 +414,54 @@ export type AppMessageKey =
   | 'automation.versions'
   | 'automation-webhook'
   | 'automation.webhook'
+  | 'backup-bytes'
+  | 'backup.bytes'
+  | 'backup-claim'
+  | 'backup.claim'
+  | 'backup-description'
+  | 'backup.description'
+  | 'backup-digest'
+  | 'backup.digest'
+  | 'backup-due'
+  | 'backup.due'
+  | 'backup-empty'
+  | 'backup.empty'
+  | 'backup-enabled'
+  | 'backup.enabled'
+  | 'backup-forbidden'
+  | 'backup.forbidden'
+  | 'backup-format'
+  | 'backup.format'
+  | 'backup-interactive'
+  | 'backup.interactive'
+  | 'backup-interval'
+  | 'backup.interval'
+  | 'backup-invalid'
+  | 'backup.invalid'
+  | 'backup-loading'
+  | 'backup.loading'
+  | 'backup-modules'
+  | 'backup.modules'
+  | 'backup-objects'
+  | 'backup.objects'
+  | 'backup-paused'
+  | 'backup.paused'
+  | 'backup-postgres'
+  | 'backup.postgres'
+  | 'backup-refresh'
+  | 'backup.refresh'
+  | 'backup-registered'
+  | 'backup.registered'
+  | 'backup-schedule'
+  | 'backup.schedule'
+  | 'backup-status'
+  | 'backup.status'
+  | 'backup-title'
+  | 'backup.title'
+  | 'backup-unavailable'
+  | 'backup.unavailable'
+  | 'backup-unconfigured'
+  | 'backup.unconfigured'
   | 'blog-categories-actionsHeader'
   | 'blog.categories.actionsHeader'
   | 'blog-categories-add'
@@ -4282,6 +4332,8 @@ export interface AppMessageArgs {
   'app.nav.automation'?: Record<string, never>;
   'app-nav-automationTemplates'?: Record<string, never>;
   'app.nav.automationTemplates'?: Record<string, never>;
+  'app-nav-backup'?: Record<string, never>;
+  'app.nav.backup'?: Record<string, never>;
   'app-nav-blog'?: Record<string, never>;
   'app.nav.blog'?: Record<string, never>;
   'app-nav-brands'?: Record<string, never>;
@@ -4562,6 +4614,54 @@ export interface AppMessageArgs {
   'automation.versions'?: Record<string, never>;
   'automation-webhook'?: Record<string, never>;
   'automation.webhook'?: Record<string, never>;
+  'backup-bytes'?: Record<string, never>;
+  'backup.bytes'?: Record<string, never>;
+  'backup-claim'?: Record<string, never>;
+  'backup.claim'?: Record<string, never>;
+  'backup-description'?: Record<string, never>;
+  'backup.description'?: Record<string, never>;
+  'backup-digest'?: Record<string, never>;
+  'backup.digest'?: Record<string, never>;
+  'backup-due'?: Record<string, never>;
+  'backup.due'?: Record<string, never>;
+  'backup-empty'?: Record<string, never>;
+  'backup.empty'?: Record<string, never>;
+  'backup-enabled'?: Record<string, never>;
+  'backup.enabled'?: Record<string, never>;
+  'backup-forbidden'?: Record<string, never>;
+  'backup.forbidden'?: Record<string, never>;
+  'backup-format'?: Record<string, never>;
+  'backup.format'?: Record<string, never>;
+  'backup-interactive'?: Record<string, never>;
+  'backup.interactive'?: Record<string, never>;
+  'backup-interval'?: Record<string, never>;
+  'backup.interval'?: Record<string, never>;
+  'backup-invalid'?: Record<string, never>;
+  'backup.invalid'?: Record<string, never>;
+  'backup-loading'?: Record<string, never>;
+  'backup.loading'?: Record<string, never>;
+  'backup-modules'?: Record<string, never>;
+  'backup.modules'?: Record<string, never>;
+  'backup-objects'?: Record<string, never>;
+  'backup.objects'?: Record<string, never>;
+  'backup-paused'?: Record<string, never>;
+  'backup.paused'?: Record<string, never>;
+  'backup-postgres'?: Record<string, never>;
+  'backup.postgres'?: Record<string, never>;
+  'backup-refresh'?: Record<string, never>;
+  'backup.refresh'?: Record<string, never>;
+  'backup-registered'?: Record<string, never>;
+  'backup.registered'?: Record<string, never>;
+  'backup-schedule'?: Record<string, never>;
+  'backup.schedule'?: Record<string, never>;
+  'backup-status'?: Record<string, never>;
+  'backup.status'?: Record<string, never>;
+  'backup-title'?: Record<string, never>;
+  'backup.title'?: Record<string, never>;
+  'backup-unavailable'?: Record<string, never>;
+  'backup.unavailable'?: Record<string, never>;
+  'backup-unconfigured'?: Record<string, never>;
+  'backup.unconfigured'?: Record<string, never>;
   'blog-categories-actionsHeader'?: Record<string, never>;
   'blog.categories.actionsHeader'?: Record<string, never>;
   'blog-categories-add'?: Record<string, never>;
@@ -8433,6 +8533,8 @@ export interface AppMessages {
   'app.nav.automation': Record<string, never>;
   'app-nav-automationTemplates': Record<string, never>;
   'app.nav.automationTemplates': Record<string, never>;
+  'app-nav-backup': Record<string, never>;
+  'app.nav.backup': Record<string, never>;
   'app-nav-blog': Record<string, never>;
   'app.nav.blog': Record<string, never>;
   'app-nav-brands': Record<string, never>;
@@ -8713,6 +8815,54 @@ export interface AppMessages {
   'automation.versions': Record<string, never>;
   'automation-webhook': Record<string, never>;
   'automation.webhook': Record<string, never>;
+  'backup-bytes': Record<string, never>;
+  'backup.bytes': Record<string, never>;
+  'backup-claim': Record<string, never>;
+  'backup.claim': Record<string, never>;
+  'backup-description': Record<string, never>;
+  'backup.description': Record<string, never>;
+  'backup-digest': Record<string, never>;
+  'backup.digest': Record<string, never>;
+  'backup-due': Record<string, never>;
+  'backup.due': Record<string, never>;
+  'backup-empty': Record<string, never>;
+  'backup.empty': Record<string, never>;
+  'backup-enabled': Record<string, never>;
+  'backup.enabled': Record<string, never>;
+  'backup-forbidden': Record<string, never>;
+  'backup.forbidden': Record<string, never>;
+  'backup-format': Record<string, never>;
+  'backup.format': Record<string, never>;
+  'backup-interactive': Record<string, never>;
+  'backup.interactive': Record<string, never>;
+  'backup-interval': Record<string, never>;
+  'backup.interval': Record<string, never>;
+  'backup-invalid': Record<string, never>;
+  'backup.invalid': Record<string, never>;
+  'backup-loading': Record<string, never>;
+  'backup.loading': Record<string, never>;
+  'backup-modules': Record<string, never>;
+  'backup.modules': Record<string, never>;
+  'backup-objects': Record<string, never>;
+  'backup.objects': Record<string, never>;
+  'backup-paused': Record<string, never>;
+  'backup.paused': Record<string, never>;
+  'backup-postgres': Record<string, never>;
+  'backup.postgres': Record<string, never>;
+  'backup-refresh': Record<string, never>;
+  'backup.refresh': Record<string, never>;
+  'backup-registered': Record<string, never>;
+  'backup.registered': Record<string, never>;
+  'backup-schedule': Record<string, never>;
+  'backup.schedule': Record<string, never>;
+  'backup-status': Record<string, never>;
+  'backup.status': Record<string, never>;
+  'backup-title': Record<string, never>;
+  'backup.title': Record<string, never>;
+  'backup-unavailable': Record<string, never>;
+  'backup.unavailable': Record<string, never>;
+  'backup-unconfigured': Record<string, never>;
+  'backup.unconfigured': Record<string, never>;
   'blog-categories-actionsHeader': Record<string, never>;
   'blog.categories.actionsHeader': Record<string, never>;
   'blog-categories-add': Record<string, never>;

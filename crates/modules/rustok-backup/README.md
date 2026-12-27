@@ -33,8 +33,11 @@ digest cursor; each page returns a single pinned read-only snapshot of catalog
 metadata and schedule state. Byte lengths, revisions and UTC epoch seconds
 are lossless decimal strings. A missing schedule is distinct from an
 unavailable control store; active worker and physical archive availability
-are not inferred. No capture or restore authority is returned. Connected CLI is available in source; both Admin workspaces and privileged
-operator mutations remain pending.
+are not inferred. No capture or restore authority is returned. Connected CLI has passed targeted CI. The [Leptos Backup workspace](admin/README.md)
+and [Next Backup workspace](../../../apps/next-admin/packages/backup/README.md)
+use the existing shared grids and cursor pagination. They only read the catalog
+and schedule via the independently authorized owner. UI runtime verification,
+scriptless standalone parity and privileged operator mutations remain pending.
 
 ## Interactions
 
@@ -261,7 +264,7 @@ See [independent managed schedule executor](../../utils/rustok-backup-archive/RE
 
 ## Known limitations / pending implementation
 
-Actual Core composition, connected CLI and both Admin UIs, automatic writer fencing/staging and scheduler runtime,
+Admin runtime/browser parity and operator actions, full writer fencing coverage and production scheduler deployment,
 remote archive location/retention execution/hold authorization/operation claims, current operator authorization,
 issuer revocation, authenticated endpoint and independent rollback
 protection, external effect reconciliation and explicit cutover remain open.

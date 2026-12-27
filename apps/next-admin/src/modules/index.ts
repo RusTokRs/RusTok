@@ -3,6 +3,7 @@
 import '@rustok/ai-admin';
 import '@rustok/auth-admin/register';
 import '@rustok/blog-admin';
+import '@rustok/backup-admin/register';
 import '@rustok/cache-admin/register';
 import '@rustok/commerce-admin';
 import '@rustok/email-admin';

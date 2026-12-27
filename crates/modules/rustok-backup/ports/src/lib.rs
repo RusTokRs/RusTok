@@ -1,4 +1,6 @@
 //! Installation-wide Backup read contract. No owner runtime dependencies.
+pub mod graphql;
+
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -74,7 +76,7 @@ pub struct BackupOverview {
     pub restore_authorized: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, thiserror::Error)]
 pub enum BackupReadError {
     #[error("Host-global authority required")]
     Forbidden,

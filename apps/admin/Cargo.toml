@@ -44,6 +44,7 @@ csr = [
   "dep:web-sys",
   "dep:console_error_panic_hook",
   "dep:console_log",
+  "rustok-backup-admin/csr",
   "rustok-mcp-admin/csr",
   "rustok-email-admin/csr",
   "rustok-events-admin/csr",
@@ -104,6 +105,7 @@ hydrate = [
   "rustok-product-admin/hydrate",
   "rustok-product-relations-admin/hydrate",
   "rustok-brand-admin/hydrate",
+  "rustok-backup-admin/hydrate",
   "rustok-cache-admin/hydrate",
   "rustok-email-admin/hydrate",
   "rustok-product-bundles-admin/hydrate",
@@ -173,6 +175,7 @@ ssr = [
   "rustok-product-relations-admin/ssr",
   "rustok-brand-admin/ssr",
   "rustok-digital-key-admin?/ssr",
+  "rustok-backup-admin/ssr",
   "rustok-cache-admin/ssr",
   "rustok-email-admin/ssr",
   "rustok-product-bundles-admin/ssr",
@@ -276,6 +279,7 @@ rustok-product-admin = { path = "../../crates/modules/rustok-product/admin", def
 rustok-product-relations-admin = { path = "../../crates/modules/rustok-product-relations/admin", default-features = false }
 rustok-brand-admin = { path = "../../crates/modules/rustok-brand/admin", default-features = false }
 rustok-digital-key-admin = { path = "../../crates/modules/rustok-digital-key/admin", optional = true }
+rustok-backup-admin = { workspace = true, default-features = false }
 rustok-cache-admin = { path = "../../crates/modules/rustok-cache/admin", default-features = false }
 rustok-product-bundles-admin = { path = "../../crates/modules/rustok-product-bundles/admin", default-features = false }
 rustok-region-admin = { path = "../../crates/modules/rustok-region/admin", default-features = false }
