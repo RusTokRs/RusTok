@@ -2343,6 +2343,61 @@ Native checks use the reviewed local signed fixture, not production OCI,
 KMS, actual process activation or a distribution rollout. Targeted tests only.
 
 
+### Target-bound offline native startup observation
+
+The explicit trusted `probe-install` operation consumes the same pinned
+installation configuration, sealed independent target grant and already
+materialized role set. It does not derive authority from serialized receipts.
+Every selected role and companion is rehashed and each exact operation
+journal is checked before any executable starts. Because the reviewed
+current roles share one identical server binary, one private verified
+snapshot is sufficient for the process-only observation, not for per-role
+service readiness. The runtime and node-agent now share one bounded,
+nonce-bound offline startup verifier and owned-child cleanup implementation.
+The owner compares the observed composition revision/hash with the
+independently reverified signed release-test document, rather than merely
+validating their syntax. It bounds the child with a conservative monotonic
+deadline derived from the owner database clock, polls the live grant
+during observation, and checks the exact target, files, journals and grant
+again after confirmed child settlement. A grant withdrawal, tampered
+journal, changed composition or failed/uncertain cleanup cannot yield a
+successful response.
+
+This step only observes a trusted candidate's offline execution, using an
+operations-account-owned private directory and a cleared environment. It
+does not prove application startup/readiness or role binding, perform
+migration/seed, register a distribution release, mutate rollout or serving
+state, or authorize workers or ingress. The existing distribution owner
+still owns those transitions.
+
+Focused verification, 2026-12-27: shared runtime actual child test **1/1
+PASS**, including matching/mismatched nonce, cancellation and confirmed
+private snapshot cleanup (`08c0dfc16d25fefca5e9e0841c5c7ebe0ea5cbe1c36fe239b66171e026886ba9`).
+The actual mTLS owner using locally signed executable fixture on SQLite and
+disposable PostgreSQL 16.16 **2/2 PASS**
+(`0cb4b1beef2007a10cc5398462e4d87a1030825527ddeab99b4d17f01ebb86e5`,
+`adac5128ee8a51e8ac761adf56f29593e2767f3044140f5fa9ba5c26a826ea48`):
+matching signed composition, all selected role journals, wrong target
+and tampered journal refusal, actual child witnessed before independent
+grant withdrawal, forced settlement and no leftover private snapshot.
+A separately signed inconsistent composition fixture **1/1 PASS**
+(`7878d8a242cd94f97b6b4573eab2a559db62c460c9dc2963b867ad8525ce92ab`):
+valid signature and challenge response alone cannot admit the different
+composition. Prior one-layer mTLS **1/1 PASS**
+(`d88caed577cdfe7450a9d044ecf90776ecbb9ddcb3ffe67d8ce219acb0037bab`).
+Actual compiled owner CLI and pinned real Cosign 3.0.2 **1/1 PASS**
+(`e7853ac7432c840b8adc6a6d6eee13e08a65d70001880cd6f016d79798332c22`);
+`probe-install` without independent grant refuses before registry I/O or
+role creation. Executable SHA-256
+`316dd7c4769a133d4ce51f704be94fc16b74ece9fd291b82d167ad63ef8eabe5`.
+The successful process was a small reviewed synthetic executable fixture,
+not a production Core server or KMS/OCI deployment. Targeted checks only.
+
+Shared node-agent adapter targeted startup-probe cases **3/3 PASS**,
+with the separately built actual Core binary case explicitly ignored (not
+a pass), log SHA-256 `cccdacaaaea56df9ffc5fbad9e5ad12d1ad8c57a3da404d68b15ab482811d365`. Both consumers use the same
+owned-child runner. Total nine executed targeted cases, zero failures.
+
 ### Flex donor profile (opt-in, conformity gate)
 
 The generated owner integration guide now points to the

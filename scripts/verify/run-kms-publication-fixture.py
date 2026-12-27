@@ -224,7 +224,6 @@ def run_owner_publication(args, root, env, registry_host, test_binary):
                 test_args += ["--exact", "platform_built_owner_publication_recovers_worker_reply_and_requires_separate_authority"]
             else:
                 test_env.update({
-                    "RUSTOK_PLATFORM_FIXTURE_SOURCE": str(root / "platform-source"),
                     "RUSTOK_REGISTRY_VALIDATION_EXTERNAL_PULL_ENDPOINT": pull_endpoint,
                     "RUSTOK_REGISTRY_VALIDATION_EXTERNAL_PULL_CLIENT_CERT_PEM": str(root / "denied.pem"),
                     "RUSTOK_REGISTRY_VALIDATION_EXTERNAL_PULL_CLIENT_KEY_PEM": str(root / "denied.key"),
@@ -253,13 +252,13 @@ def run_owner_publication(args, root, env, registry_host, test_binary):
                     print(f"{name}: {path.read_text()[-2000:]}", file=sys.stderr)
             result.check_returncode()
         if args.platform_publication:
-            assert len((root / "broker.calls").read_text().splitlines()) == 4, "expected two build publication leases and two independent read leases"
-            assert (root / "pull.calls").read_text().splitlines() == ["pull"], "one independent installation read"
+            assert len((root / "broker.calls").read_text().splitlines()) == 8, "expected two build publication leases and two independent read leases per release"
+            assert (root / "pull.calls").read_text().splitlines() == ["pull", "pull"], "one independent installation read per release"
             launches = (root / "platform-launch.calls").read_text().splitlines()
-            assert len(launches) == len(set(launches)) == 2, "recovery must not relaunch the successful build"
+            assert len(launches) == len(set(launches)) == 4, "recovery must not relaunch the successful build"
         elif args.external_publication:
-            assert (root / "broker.calls").read_text().splitlines() == ["publish"], "only independent external publisher may obtain a publication lease"
-            assert (root / "pull.calls").read_text().splitlines() == ["pull", "pull", "pull", "pull"], "expected denial, interrupted admission, recovered admission, and tenant installation leases"
+            assert (root / "broker.calls").read_text().splitlines() == ["publish", "publish"], "only independent external publisher may obtain a publication lease"
+            assert (root / "pull.calls").read_text().splitlines() == ["pull"] * 8, "expected denial, interrupted admission, recovered admission, and tenant installation leases per release"
         else:
             assert len((root / "broker.calls").read_text().splitlines()) == 5, "expected two publication/read leases per successful job and one denied signing lease"
             assert (root / "pull.calls").read_text().splitlines() == ["pull", "pull"], "exact two installation reads; replay/activation/rollback must not pull again"
@@ -446,7 +445,7 @@ json.dump({{"contract":"rustok.registry_credential.pull.response","registry":{re
                     signed = [event for event in events if event.get("type") == "response"
                         and event.get("request", {}).get("path", "").startswith(f"transit/sign/{KEY}")
                         and not event.get("error")]
-                    assert len(signed) >= (6 if args.owner_publication and not (args.platform_publication or args.external_publication) else 3), "expected real Transit signing for each signature and both attestations"
+                    assert len(signed) >= (6 if args.owner_publication else 3), "expected real Transit signing for each signature and both attestations"
                     if args.owner_publication:
                         denied = [event for event in events if event.get("type") == "response"
                             and event.get("request", {}).get("path", "").startswith(f"transit/sign/{KEY}")
@@ -454,11 +453,11 @@ json.dump({{"contract":"rustok.registry_credential.pull.response","registry":{re
                         if not args.external_publication:
                             assert denied, "expected a real remote Transit sign denial"
                         if args.external_publication:
-                            assert len(signed) == 3, "validation must never sign the external artifact"
-                            print("Live external-prebuilt publication: one real PostgreSQL catalog release, two exact OCI manifests, three independent external KMS signing responses; policy denial, post-admission interruption and fresh owner review/retry, tenant admission and governed activation proved.", flush=True)
+                            assert len(signed) == 6, "validation and rollback must never sign the external artifacts"
+                            print("Live external-prebuilt publication: two real PostgreSQL catalog releases, four exact OCI manifests, six independent external KMS signing responses; policy denial, interruption and owner recovery, tenant admission, governed activation and exact rollback proved.", flush=True)
                         elif args.platform_publication:
-                            assert len(signed) == 3, "recovery must not sign a second time"
-                            print("Live platform-built publication: one real PostgreSQL catalog release, two exact OCI manifests, three remote KMS signing responses; denied build, lost-response recovery and independent policy denial/retry, tenant admission and governed activation proved.", flush=True)
+                            assert len(signed) == 6, "recovery and rollback must not sign a second time"
+                            print("Live platform-built publication: two real PostgreSQL catalog releases, four exact OCI manifests, six remote KMS signing responses; denied build, lost-response recovery and policy denial/retry, tenant admission, governed activation and exact rollback proved.", flush=True)
                         else:
                             assert len(signed) == 6, "installation and rollback must not re-sign"
                             print(f"Live owner lifecycle: {len(identities)} real published releases, {len(signed)} remote KMS signing responses, two independent pull leases, governed activation and exact rollback proved.", flush=True)

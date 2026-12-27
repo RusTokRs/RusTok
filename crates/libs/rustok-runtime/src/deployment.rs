@@ -29,6 +29,10 @@ pub const MAX_DEPLOYMENT_ARTIFACT_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 mod staging;
 pub use staging::{NativeArtifactStage, VerifiedNativeArtifactStage, verified_native_cache_entry};
 mod startup_probe;
+#[cfg(any(target_os = "linux", windows))]
+pub use startup_probe::NativeStartupProbe;
+pub use startup_probe::NativeStartupProbeError;
+
 pub use startup_probe::{
     NATIVE_STARTUP_PROBE_COMMAND, NativeRoleProbeSnapshot, NativeStartupProbeResponse,
     snapshot_native_role_for_probe,

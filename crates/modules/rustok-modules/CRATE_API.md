@@ -69,7 +69,13 @@ and makes injected clock/ID/event-writer infrastructure request-dependent.
   installation UUID as the existing runtime bundle and operation coordinates,
   and only independently reviewed role artifact digests. It rechecks current
   authority around each local copy and rereads every exact role and journal
-  before returning the existing receipts. No distribution release, rollout or
+  before returning the existing receipts. `probe_prepared_roles` requires all
+  the same prepared role artifacts and journals, derives a private snapshot of
+  the common server executable and invokes the runtime's bounded offline
+  challenge under the live independent grant. The fresh nonce and composition
+  identity must match the child and the reverified signed test evidence,
+  respectively. Authority withdrawal, timeout, missing bytes or unconfirmed
+  child settlement prevents success. No distribution release, rollout or
   activation is performed.
 
 - `NativeServerPublicationService::reserve_publication` persists one exact

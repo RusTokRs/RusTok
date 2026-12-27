@@ -157,3 +157,9 @@ current sealed selection, exact prepared target and signed selected role set
 are the only inputs. The payload digest names the local bundle and the
 installation command UUID names the operation journal. It prepares but never
 starts or admits a rollout; no role/operation ID is accepted from worker RPC.
+
+`probe-install` uses the same pinned installation configuration and exact
+target. It re-verifies every prepared role and companion, launches only the
+shared offline startup challenge with the current independent grant, matches
+the response against the signed test composition, and explicitly settles the
+child. It returns process-only evidence, never health or a rollout admission.

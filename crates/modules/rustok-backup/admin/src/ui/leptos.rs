@@ -89,7 +89,7 @@ pub fn BackupAdmin() -> impl IntoView {
                                         <dt>{text("backup-status","Status")}</dt><dd>{schedule_status}</dd>
                                         <dt>{text("backup-interval","Interval (hours)")}</dt><dd>{interval}</dd>
                                         <dt>{text("backup-due","Due slot (UTC epoch seconds)")}</dt><dd>{due}</dd>
-                                        <dt>{text("backup-claim","Unresolved claim (UTC epoch seconds)")}</dt><dd class="break-all">{claim}</dd>
+                                        <dt>{text("backup-claim","Unresolved scheduled claim (UTC epoch seconds)")}</dt><dd class="break-all">{claim}</dd>
                                     </dl>
                                 </CardContent>
                             </Card>

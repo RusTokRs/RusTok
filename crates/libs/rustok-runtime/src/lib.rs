@@ -44,6 +44,9 @@ pub use worker_stop::{may_admit_next_worker_operation, wait_for_worker_retry_or_
 #[cfg(test)]
 mod contract_tests;
 
+#[cfg(any(target_os = "linux", windows))]
+pub use deployment::NativeStartupProbe;
+pub use deployment::NativeStartupProbeError;
 pub use deployment::{
     MAX_DEPLOYMENT_ARTIFACT_BYTES, NATIVE_STARTUP_PROBE_COMMAND, NativeArtifactStage,
     NativeRoleProbeSnapshot, NativeStartupProbeResponse, RoleMaterializationError,

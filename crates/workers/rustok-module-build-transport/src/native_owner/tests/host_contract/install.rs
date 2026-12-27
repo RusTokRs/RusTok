@@ -14,6 +14,7 @@ pub(super) async fn check_install(
     assignment: &NativeOwnerAssignment,
     admitted: &NativeOwnerAdmissionReceipt,
     verifier: Arc<Verifier>,
+    _expected_composition_match: bool,
 ) {
     let make_service = || {
         ModuleControlPlane::new(db.clone()).native_release_installation(
@@ -175,7 +176,7 @@ pub(super) async fn check_install(
         .await
         .unwrap();
     assert!(verified_native_cache_entry(&layout, &file.digest, file.bytes).unwrap());
-    assert_eq!(std::fs::read(&cache).unwrap(), b"fixture server bytes");
+    assert_eq!(std::fs::read(&cache).unwrap(), signed::FIXTURE_SERVER);
     assert_eq!(std::fs::read(&iggy_cache).unwrap(), b"fixture iggy bytes");
     assert!(verified_native_cache_entry(&layout, &iggy.digest, iggy.bytes).unwrap());
     assert!(
@@ -227,7 +228,7 @@ pub(super) async fn check_install(
         assert_eq!(receipt.materialization_path, path.display().to_string());
         assert_eq!(
             std::fs::read(path.join("artifact")).unwrap(),
-            b"fixture server bytes"
+            signed::FIXTURE_SERVER
         );
     }
     assert!(
@@ -250,6 +251,27 @@ pub(super) async fn check_install(
             .iter()
             .all(|receipt| receipt.resumed)
     );
+    #[cfg(target_os = "linux")]
+    {
+        let work_before = work_entries(&layout.work());
+        let response = Box::pin(service.probe_prepared_roles(&selection, layout.root())).await;
+        if _expected_composition_match {
+            let response = response.unwrap();
+            assert!(response.matches_challenge(response.nonce));
+            assert_eq!(response.composition_hash, "a".repeat(64));
+        } else {
+            assert!(matches!(
+                response,
+                Err(NativeServerPublicationError::VerificationRejected)
+            ));
+        }
+        assert_eq!(work_entries(&layout.work()), work_before);
+        assert!(
+            Box::pin(service.probe_prepared_roles(&selection, foreign.root()))
+                .await
+                .is_err()
+        );
+    }
     // Rejected journal substitution neither rewrites the record nor yields
     // aggregate success; exact restored bytes can be revalidated.
     let journal = layout
@@ -264,8 +286,63 @@ pub(super) async fn check_install(
             .await
             .is_err()
     );
+    assert!(
+        Box::pin(service.probe_prepared_roles(&selection, layout.root()))
+            .await
+            .is_err()
+    );
     assert_eq!(std::fs::read(&journal).unwrap(), b"{}");
     std::fs::write(&journal, saved).unwrap();
+
+    // The actual offline child has entered its private working directory
+    // before revocation. No successful observation or leftover private
+    // snapshot may survive withdrawal of the independent grant.
+    #[cfg(target_os = "linux")]
+    {
+        let mut probe_grant = grant.clone();
+        probe_grant.request.context.idempotency_key = Uuid::new_v4();
+        probe_grant.request.target_id = Uuid::new_v4();
+        assert!(registry.approve(probe_grant.clone()).await.unwrap());
+        let probe_layout = layout_for(probe_grant.request.target_id);
+        let probe_service = make_service();
+        let probe_selection = probe_service
+            .prepare(probe_grant.request.clone())
+            .await
+            .unwrap();
+        probe_service
+            .stage_executables(&probe_selection, probe_layout.root())
+            .await
+            .unwrap();
+        probe_service
+            .materialize_selected_roles(&probe_selection, probe_layout.root())
+            .await
+            .unwrap();
+        let work = probe_layout.work();
+        let work_before = work_entries(&work);
+        let pending = tokio::spawn(async move {
+            Box::pin(probe_service.probe_prepared_roles(&probe_selection, probe_layout.root()))
+                .await
+        });
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                if std::fs::read_dir(&work)
+                    .unwrap()
+                    .any(|entry| entry.unwrap().path().join("started").is_file())
+                {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .unwrap();
+        registry.revoke(probe_grant).await.unwrap();
+        assert!(matches!(
+            pending.await.unwrap(),
+            Err(NativeServerPublicationError::Unauthorized)
+        ));
+        assert_eq!(work_entries(&work), work_before);
+    }
 
     // A distinct target grant is revoked while its download is in flight.
     let mut stage_grant = grant.clone();
@@ -332,6 +409,11 @@ pub(super) async fn check_install(
             .await,
         Err(NativeServerPublicationError::Unauthorized)
     ));
+    assert!(
+        Box::pin(service.probe_prepared_roles(&selection, layout.root()))
+            .await
+            .is_err()
+    );
     assert!(!registry.approve(grant.clone()).await.unwrap());
     assert!(service.prepare(request).await.is_err());
 
@@ -373,5 +455,26 @@ pub(super) async fn check_install(
         .unwrap()
         .try_get("", "count")
         .unwrap();
-    assert_eq!(count, 2);
+    assert_eq!(count, if cfg!(target_os = "linux") { 3 } else { 2 });
+    let remaining: i64 = db
+        .query_one_raw(Statement::from_string(
+            db.get_database_backend(),
+            "SELECT count(*) AS count FROM module_native_release_install_grants WHERE enabled=1",
+        ))
+        .await
+        .unwrap()
+        .unwrap()
+        .try_get("", "count")
+        .unwrap();
+    assert_eq!(remaining, 0);
+}
+
+#[cfg(target_os = "linux")]
+fn work_entries(work: &Path) -> Vec<std::ffi::OsString> {
+    let mut entries: Vec<_> = std::fs::read_dir(work)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect();
+    entries.sort();
+    entries
 }

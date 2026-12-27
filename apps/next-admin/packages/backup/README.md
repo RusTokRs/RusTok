@@ -16,5 +16,4 @@ keeps the exact request ID/payload through uncertain responses; it validates
 the receipt and re-observes current settings before editing again. Discarding
 a retry after review does not undo a possible earlier change. No capture,
 retention deletion or restoration is authorized. Schedule client and actual
-browser mutation evidence remain pending. Real catalog browser parity and production ingress provisioning are
-tracked by the [Backup owner plan](../../../../crates/modules/rustok-backup/docs/implementation-plan.md).
+browser mutation evidence remain pending. The real catalog browser gate passed both clients and unchanged catalog in [Admin 52115344557](https://github.com/RusTokRs/RusTok/actions/runs/52115344557). The new schedule gate tests tenant/Read refusal, actual Manage change, lost response followed by exact retry and readback; evidence is pending. Production ingress provisioning is tracked by the [Backup owner plan](../../../../crates/modules/rustok-backup/docs/implementation-plan.md).

@@ -198,3 +198,22 @@ each role and operation journal is re-read before success. A revoked grant,
 missing companion, corrupt artifact or journal fails closed. No distribution
 release or rollout is registered and no executable is started. Prepared bytes
 are inert, not a serving or install credential.
+
+The separate explicit process-only check consumes prepared roles without
+starting a service:
+
+```text
+rustok-native-owner-host probe-install --config /etc/rustok/install-check.json --config-digest sha256:<digest> --instance-root /srv/rustok/instance
+```
+
+It verifies all selected role files and exact journals and uses a private
+verified snapshot of their common executable. It runs the same offline
+startup challenge used by the node agent, with cleared inherited environment,
+bounded output/deadline and explicit owned-child settlement. It compares
+the fresh response's composition revision/hash with the independently
+reverified signed release-test evidence. The owner checks the independent
+target grant during observation and before returning; withdrawal or failure
+cannot yield successful evidence. The probe does not open the application
+database, migrate, seed, bind serving listeners, activate roles or grant a
+rollout. Running an independently reviewed binary as the operator is not a
+sandbox; use the dedicated operations account and its protected instance root.

@@ -151,8 +151,7 @@ with fallback disabled. The harness now matches that profile and asserts the
 routed login document status; no authority or catalog assertion has been
 relaxed. [Roundtrip 52106522489](https://github.com/RusTokRs/RusTok/actions/runs/52106522489)
 passed all 29 exact invocations. Repeat [Admin 52115344557](https://github.com/RusTokRs/RusTok/actions/runs/52115344557)
-on `dd44dfc` is pending; the two-client and catalog immutability gate is not
-yet established.
+on `dd44dfc` passed all three jobs, including both actual Chromium cases (embedded Leptos CSR and external Next). Both traversed the exact 25 + 1 records and returned, denied tenant-only access, removed rows when Read ingress was withheld; the mounted native overview separately passed deny/allow with the same tenant session. The real catalog was byte-identical before/after. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52115344557/artifacts/17980083974). No hydrated browser, scriptless standalone or production ingress authority is inferred.
 
 The scheduled-vault cold-restore acceptance is now implemented in the
 existing exact scheduled capture CI case, independently of browser acceptance.
@@ -203,3 +202,70 @@ state. Owner transport/model/native denial and portable graph/host type
 checks are targeted in CI. Actual Manage browser interaction and mounted
 native acceptance, scriptless standalone, connected CLI change, create-now,
 retention actions and restore workflow remain pending. No serving authority.
+
+The next browser acceptance extends the verified catalog profile without
+replacing its two existing cases. Two private fixture vaults are enrolled
+without storing archive copies; a separate Manage credential (different
+actor from Read) is configured only in test ingress. The Leptos CSR case
+creates one future enabled schedule, and the external Next case edits it
+to a disabled revision and switches the vault. In each real UI, tenant-only
+and Read settings requests must be denied; revoking Manage before submit
+must refuse the real mutation. The harness executes an admitted mutation
+against the actual server and discards only its response, then the UI must
+display uncertainty, re-observe current settings and replay the exact same
+UUID/payload with the same receipt. The mounted native Leptos functions
+are separately exercised for deny/allow and exact replay using the actual
+tenant session; CSR is not hydrated-browser verification. The independent
+PostgreSQL ledger must contain precisely two revisions bound to the Manage
+actor, no claims/publications/archive copies, and the physical catalog must
+be byte-identical. CI retains only redacted outcome evidence, no credentials,
+archives, screenshots or traces. Four real Chromium scenarios are required;
+evidence is pending. No worker or real deployment is run.
+
+Manual create-now foundation: a separately initialized append-only request
+ledger records one exact operator/request/vault intent with five-minute
+database-clock admission lifetime and no artificial schedule revision. A
+second distinct unclaimed intent is rejected; exact retries preserve the
+original acceptance and deadline. Explicit cancellation and durable expiry
+resolution are separate immutable records; the shared installation-wide
+schedule lock serializes them. The exact status is readable by the standalone
+control CLI; trusted pending observation reconciles elapsed requests without
+executing them. The focused CI test uses actual independent PostgreSQL, two
+competing connections, reopen/status, same-actor replay, unknown vault and
+changed actor refusal, cancellation and a SQL-seeded historical expiry
+fixture; it asserts unchanged schedule, outstanding claim and catalog.
+CI evidence pending. No connected Create button or write endpoint is exposed
+until the independent worker acceptance is verified. The worker now atomically consumes a manual intent under
+the shared claim gate, preserve distinct manual origin, and use the existing
+physical capture/fence/writer reconciliation/publication path. No fake
+scheduled firing or duplicate archive implementation.
+
+Owner schedule client evidence on `aa887ae`:
+[Admin 52120431685](https://github.com/RusTokRs/RusTok/actions/runs/52120431685)
+passed both owner jobs (eight exact Leptos/portable invocations, CSR/hydrate
+WASM and scoped formatting; four Next owner API/model invocations, grid render,
+host typecheck/lint). [Roundtrip 52120431544](https://github.com/RusTokRs/RusTok/actions/runs/52120431544)
+passed all 30 exact invocations and [Core 52120431644](https://github.com/RusTokRs/RusTok/actions/runs/52120431644)
+passed both jobs. Actual schedule browser mutation scenarios remain pending.
+The unrelated global UI table-host source verifier reported Channel's adapter
+dependency declaration, not a Backup owner failure.
+
+Unified capture origin increment: an explicit additive independent claim
+schema upgrade refuses an outstanding capture, retains all historical
+scheduled rows, and admits a manual origin only with an existing request
+and its exact vault, null schedule revision/due slot. Both origins use
+the same advisory lock and unresolved-claim gate. Claim replay returns
+Existing by exact attempt/worker/origin, without reacquisition; a manual
+request cannot be claimed twice, cancelled or expired after acquisition.
+The current worker prioritizes an unexpired explicit manual request when
+idle; only its independently pinned matching vault is allowed. It calls the
+same actual capture, drain/resume, database fence, archive verification and
+publication path; it does not edit the repeating schedule. The control
+status reports manual pending/claimed/published/abandoned separately.
+The focused CI now races real manual/scheduled claims, checks exclusion and
+slot retention, then runs the actual standalone worker with a disabled
+schedule and a new manual request. It requires a verified archive, restored
+PostgreSQL later row and 3 Storage objects, unchanged disabled schedule,
+exact replay without second capture, original Docker writer state resumed
+and redacted manual evidence. These are disposable fixtures only. CI
+evidence pending; connected Manage request/creation UI remains next.

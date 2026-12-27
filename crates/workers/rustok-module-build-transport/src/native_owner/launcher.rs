@@ -388,6 +388,17 @@ pub async fn run_native_owner_install_materialize(
         .map_err(install_error)
 }
 
+/// Observe the exact prepared binary under the current independent grant.
+pub async fn run_native_owner_install_probe(
+    config: NativeOwnerInstallConfig,
+    instance_root: &Path,
+) -> Result<rustok_runtime::NativeStartupProbeResponse, NativeOwnerHostError> {
+    let (service, selection) = prepare_native_owner_install(config).await?;
+    Box::pin(service.probe_prepared_roles(&selection, instance_root))
+        .await
+        .map_err(install_error)
+}
+
 async fn prepare_native_owner_install(
     config: NativeOwnerInstallConfig,
 ) -> Result<

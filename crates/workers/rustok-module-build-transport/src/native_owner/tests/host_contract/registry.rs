@@ -73,7 +73,7 @@ fn assignment(
     (assignment, entries)
 }
 
-async fn run_registry(db: DatabaseConnection) {
+async fn run_registry(db: DatabaseConnection, expected_composition_match: bool) {
     let registry = NativeOwnerAuthorityRegistry::new(db.clone());
     assert!(registry.validate_ready().await.is_err());
     let cas = tempfile::tempdir().unwrap();
@@ -446,8 +446,16 @@ async fn run_registry(db: DatabaseConnection) {
         artifact,
         signature,
     };
-    let (artifact, signature) =
-        verifier.sign(test_document(&receipt, &work.execution_plan, build.clone()));
+    let mut test: NativeReleaseTestEvidence = serde_json::from_slice(&test_document(
+        &receipt,
+        &work.execution_plan,
+        build.clone(),
+    ))
+    .unwrap();
+    if !expected_composition_match {
+        test.startup_probe.composition_hash = "b".repeat(64);
+    }
+    let (artifact, signature) = verifier.sign(test.encode().unwrap());
     let release = NativeOwnerReleaseRequest {
         attempt_id: Uuid::new_v4(),
         build_id: candidate.build_id,
@@ -636,7 +644,15 @@ async fn run_registry(db: DatabaseConnection) {
     // The revoked build lease is not installer authority. The independent
     // installation grant selects the already-admitted exact bundle and
     // verifies it again using the actual owner services.
-    super::install::check_install(&db, cas.path(), &assignment, &admitted, verifier.clone()).await;
+    Box::pin(super::install::check_install(
+        &db,
+        cas.path(),
+        &assignment,
+        &admitted,
+        verifier.clone(),
+        expected_composition_match,
+    ))
+    .await;
 
     let count: i64 = db
         .query_one_raw(Statement::from_string(
@@ -695,7 +711,7 @@ async fn run_registry(db: DatabaseConnection) {
 
 #[tokio::test]
 async fn native_owner_registry_real_mtls_current_peer_assignment_and_revocation_sqlite() {
-    run_registry(Database::connect("sqlite::memory:").await.unwrap()).await;
+    run_registry(Database::connect("sqlite::memory:").await.unwrap(), true).await;
 }
 
 #[tokio::test]
@@ -704,7 +720,13 @@ async fn native_owner_registry_real_mtls_current_peer_assignment_and_revocation_
     let url =
         std::env::var("RUSTOK_NATIVE_OWNER_TEST_POSTGRES").expect("disposable PostgreSQL URL");
     assert!(url.starts_with("postgres://") || url.starts_with("postgresql://"));
-    run_registry(Database::connect(url).await.unwrap()).await;
+    run_registry(Database::connect(url).await.unwrap(), true).await;
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn native_owner_install_probe_rejects_signed_composition_mismatch() {
+    run_registry(Database::connect("sqlite::memory:").await.unwrap(), false).await;
 }
 
 /// Actual standalone owner process, actual provision/withdraw CLI, actual
@@ -907,26 +929,28 @@ async fn native_owner_registry_actual_owner_host_process_and_operator_revocation
     assert!(!denied.status.success());
     assert!(String::from_utf8_lossy(&denied.stderr).contains("native installation grant"));
     assert!(!target.deployment_cache().join("sha256").exists());
-    let denied = tokio::time::timeout(
-        Duration::from_secs(10),
-        tokio::process::Command::new(&executable)
-            .arg("materialize-install")
-            .arg("--config")
-            .arg(&install_path)
-            .arg("--config-digest")
-            .arg(sha2_local::digest(&install_bytes))
-            .arg("--instance-root")
-            .arg(&instance)
-            .env_clear()
-            .env("RUSTOK_NATIVE_OWNER_DATABASE_URL", &url)
-            .kill_on_drop(true)
-            .output(),
-    )
-    .await
-    .unwrap()
-    .unwrap();
-    assert!(!denied.status.success());
-    assert!(String::from_utf8_lossy(&denied.stderr).contains("native installation grant"));
+    for action in ["materialize-install", "probe-install"] {
+        let denied = tokio::time::timeout(
+            Duration::from_secs(10),
+            tokio::process::Command::new(&executable)
+                .arg(action)
+                .arg("--config")
+                .arg(&install_path)
+                .arg("--config-digest")
+                .arg(sha2_local::digest(&install_bytes))
+                .arg("--instance-root")
+                .arg(&instance)
+                .env_clear()
+                .env("RUSTOK_NATIVE_OWNER_DATABASE_URL", &url)
+                .kill_on_drop(true)
+                .output(),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert!(!denied.status.success());
+        assert!(String::from_utf8_lossy(&denied.stderr).contains("native installation grant"));
+    }
     assert!(
         !target
             .platform_bundle(&install_request.expected_payload_digest)

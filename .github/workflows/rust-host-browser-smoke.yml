@@ -269,6 +269,16 @@ jobs:
           if [[ "$BACKUP_BROWSER" == true ]]; then operator_authority=read; fi
           printf '[{"actor_id":"%s","authority":"%s","token_sha256":"%s"}]' \
             "$tenant_operator_actor" "$operator_authority" "$tenant_operator_digest" > "$RUNNER_TEMP/rustok-jwt/tenant-operator-policy.json"
+          if [[ "$BACKUP_BROWSER" == true ]]; then
+            manage_token=$(openssl rand -hex 32)
+            echo "::add-mask::$manage_token"
+            printf '%s' "$manage_token" > "$RUNNER_TEMP/rustok-jwt/backup-manage-token"
+            manage_digest=$(printf '%s' "$manage_token" | sha256sum | cut -d ' ' -f 1)
+            manage_actor=$(cat /proc/sys/kernel/random/uuid)
+            [[ "$manage_actor" != "$tenant_operator_actor" && "$manage_digest" != "$tenant_operator_digest" ]]
+            printf '[{"actor_id":"%s","authority":"read","token_sha256":"%s"},{"actor_id":"%s","authority":"manage","token_sha256":"%s"}]' \
+              "$tenant_operator_actor" "$tenant_operator_digest" "$manage_actor" "$manage_digest" > "$RUNNER_TEMP/rustok-jwt/tenant-operator-policy.json"
+          fi
 
       - name: Start monolith browser host
         env:
@@ -362,7 +372,7 @@ jobs:
           cargo run --quiet --locked -p xtask -- module test auth --profile browser --client next-admin --case core_admin_session_recovery | tee "$RUNNER_TEMP/core-next-admin-auth.log"
           grep -Fxq 'Browser profile: 1 passed; 0 failed; 0 skipped' "$RUNNER_TEMP/core-next-admin-auth.log"
 
-      - name: Run exactly two Core Backup browser cases
+      - name: Run exactly four Core Backup catalog and schedule browser cases
         if: ${{ inputs.core_backup_catalog }}
         env:
           RUSTOK_BACKUP_BROWSER_DISPOSABLE: "1"
@@ -371,12 +381,45 @@ jobs:
         run: |
           set -euo pipefail
           export RUSTOK_BACKUP_BROWSER_HOST_TOKEN="$(<"$RUNNER_TEMP/rustok-jwt/tenant-operator-token")"
+          export RUSTOK_BACKUP_BROWSER_MANAGE_TOKEN="$(<"$RUNNER_TEMP/rustok-jwt/backup-manage-token")"
           export RUSTOK_BACKUP_BROWSER_EXPECTED="$RUNNER_TEMP/backup-browser-fixture/catalog-before.json"
           npx --no-install playwright test --config playwright.backup-admin.config.ts | tee "$RUNNER_TEMP/backup-browser.log"
-          grep -Eq '2 passed' "$RUNNER_TEMP/backup-browser.log"
+          grep -Eq '^[[:space:]]*4 passed' "$RUNNER_TEMP/backup-browser.log"
           "$GITHUB_WORKSPACE/target/browser-server/debug/rustok-backup-control" archives > "$RUNNER_TEMP/backup-browser-fixture/catalog-after.json"
           cmp "$RUSTOK_BACKUP_BROWSER_EXPECTED" "$RUNNER_TEMP/backup-browser-fixture/catalog-after.json"
-          printf '%s\n' '{"scope":"disposable-core-backup-browser","clients":2,"verified_archives":26,"read_only_catalog_unchanged":true}' > "$RUNNER_TEMP/backup-browser-result.json"
+          "$GITHUB_WORKSPACE/target/browser-server/debug/rustok-backup-control" schedule-status > "$RUNNER_TEMP/backup-browser-fixture/schedule-after.json"
+          psql "$RUSTOK_BACKUP_CONTROL_DATABASE_URL" -XAtq -v ON_ERROR_STOP=1 -c "SELECT json_build_object('revisions',(SELECT json_agg(row_to_json(s) ORDER BY s.revision) FROM backup_control.schedule_revisions s),'claims',(SELECT count(*) FROM backup_control.schedule_claims),'publications',(SELECT count(*) FROM backup_control.schedule_publications),'copies',(SELECT count(*) FROM backup_control.archive_copies))" > "$RUNNER_TEMP/backup-browser-fixture/schedule-ledger.json"
+          python3 - <<'PY_SCHEDULE'
+          import json, os
+          from pathlib import Path
+          from datetime import datetime, timezone
+          temp = Path(os.environ["RUNNER_TEMP"])
+          fixture = temp / "backup-browser-fixture"
+          state = json.loads((fixture / "schedule-after.json").read_text())
+          ledger = json.loads((fixture / "schedule-ledger.json").read_text())
+          policy = json.loads((temp / "rustok-jwt/tenant-operator-policy.json").read_text())
+          manage = next(entry["actor_id"] for entry in policy if entry["authority"] == "manage")
+          revisions = ledger["revisions"]
+          assert len(revisions) == 2
+          for i, (row, due, interval, enabled) in enumerate(zip(revisions,
+                  (datetime(2099,1,1,9,tzinfo=timezone.utc), datetime(2099,1,2,10,tzinfo=timezone.utc)),
+                  (12,36), (True,False)), start=1):
+              assert row["revision"] == i and row["actor_id"] == manage
+              assert row["enabled"] is enabled and row["interval_hours"] == interval
+              assert row["first_due_epoch"] == int(due.timestamp())
+              assert row["vault_id"] == f"00000000-0000-0000-0000-00000000000{i}"
+          assert revisions[0]["request_id"] != revisions[1]["request_id"]
+          assert ledger["claims"] == ledger["publications"] == ledger["copies"] == 0
+          assert state["schedule"]["revision"] == 2 and state["schedule"]["change"]["enabled"] is False
+          assert state["schedule"]["change"]["request_id"] == revisions[1]["request_id"]
+          assert state["outstanding"] is None and state["due_epoch"] is None and state["capture_authorized"] is False
+          result = dict(scope="disposable-core-backup-browser",clients=2,verified_archives=26,
+                        read_only_catalog_unchanged=True, schedule_revisions=2,
+                        actual_browser_manage_denials=True, lost_response_exact_replays=True,
+                        native_schedule_replay=True, schedule_disabled=True, claims=0,
+                        publications=0, archive_copies=0)
+          (temp / "backup-browser-result.json").write_text(json.dumps(result)+"\n")
+          PY_SCHEDULE
 
       - name: Run Tenant isolation on two disposable replicas
         if: ${{ inputs.tenant_only }}

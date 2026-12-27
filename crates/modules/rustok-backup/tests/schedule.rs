@@ -1,6 +1,6 @@
 use rustok_backup::{
-    BackupModule, BackupSchedule, ClaimOutcome, ControlDatabaseConfig, ControlDatabasePin,
-    LedgerError, RecoveryLedger, ScheduleChange, ScheduleClaim, ScheduleStatus,
+    BackupModule, BackupSchedule, CaptureClaim, ClaimOutcome, ControlDatabaseConfig,
+    ControlDatabasePin, LedgerError, RecoveryLedger, ScheduleChange, ScheduleStatus,
 };
 use sea_orm::{ConnectionTrait, Database, DbBackend, Statement};
 use std::{process::Command, time::Duration};
@@ -166,7 +166,9 @@ async fn schedule_revisions_and_claims_survive_restart_without_replay() {
         }
         pair => panic!("unexpected firing results {pair:?}"),
     };
-    assert_eq!(claim.due_epoch, change.first_due_epoch);
+    assert!(
+        matches!(claim.origin, rustok_backup::CaptureOrigin::Scheduled {revision:1,due_epoch} if due_epoch == change.first_due_epoch)
+    );
     assert_eq!(claim.vault_id, vault);
     assert!(control.schedule_status().await.unwrap().due_epoch.is_none());
     control.close().await.unwrap();
@@ -206,8 +208,8 @@ async fn schedule_revisions_and_claims_survive_restart_without_replay() {
         Err(LedgerError::Conflict)
     ));
     assert_eq!(control.change_schedule(&change).await.unwrap(), scheduled);
-    let abandoned: ScheduleClaim = serde_json::from_str(&cli(&[
-        "schedule-abandon",
+    let abandoned: CaptureClaim = serde_json::from_str(&cli(&[
+        "capture-abandon",
         "--claim-id",
         &claim.claim_id.to_string(),
         "--actor-id",

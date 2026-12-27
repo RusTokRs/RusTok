@@ -86,3 +86,8 @@ settings or instance placement. A database-free runtime remains database-free.
 - Both registration forms share the worker slug namespace and opt-outs.
   Owners must fence effects durably across hosts; polling alone is not a lease.
 - `run_once` performs a manual pass; use `run_until_stopped` for managed lifecycle.
+
+- `NativeStartupProbe` (Linux/Windows): shared process-only challenge from an
+  exact private `NativeRoleProbeSnapshot`. The caller supervises live
+  authorization during `observe` and calls `settle` before accepting a
+  bounded, nonce-matched response. This is not a health/readiness receipt.

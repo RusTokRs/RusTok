@@ -14,6 +14,8 @@ mod operator_schedule;
 pub use operator_schedule::BackupScheduleManager;
 pub use rustok_backup_ports as ports;
 
+mod manual;
+pub use manual::{ManualCaptureIntent, ManualCaptureRequest, ManualCaptureState};
 mod module;
 pub use module::BackupModule;
 mod catalog;
@@ -23,14 +25,16 @@ pub use retention::{
     RetentionReview,
 };
 mod publication;
-pub use publication::{CaptureSource, CaptureStart, ScheduledCaptureRequest, ScheduledPublication};
+pub use publication::{CapturePublication, CaptureSource, CaptureStart, ScheduledCaptureRequest};
 mod writer_drain;
 pub use writer_drain::{
     DockerWriter, WriterDrainPlan, WriterDrainStatus, WriterOperationGuard, WriterReconcileRequest,
     WriterReconciliation,
 };
 mod schedule;
-pub use schedule::{BackupSchedule, ClaimOutcome, ScheduleChange, ScheduleClaim, ScheduleStatus};
+pub use schedule::{
+    BackupSchedule, CaptureClaim, CaptureOrigin, ClaimOutcome, ScheduleChange, ScheduleStatus,
+};
 mod vault;
 pub use catalog::{ArchiveFacts, ArchivePage, ArchiveRecord};
 pub use vault::{ArchiveCopy, VaultPin};
@@ -59,6 +63,10 @@ pub enum LedgerError {
     RetentionAlreadyInitialized,
     #[error("Backup schedule schema is already initialized")]
     ScheduleAlreadyInitialized,
+    #[error("Backup manual request schema is already initialized")]
+    ManualRequestsAlreadyInitialized,
+    #[error("Backup manual claim schema is already initialized")]
+    ManualClaimsAlreadyInitialized,
     #[error("invalid Backup identity or evidence")]
     Invalid,
     #[error("recovery operation does not exist")]

@@ -105,7 +105,7 @@ impl Verifier {
         NativeServerPublicationAuthority,
         NativeServerInventory,
     ) {
-        let file = b"fixture server bytes".to_vec();
+        let file = FIXTURE_SERVER.to_vec();
         let id = NativeServerBuildIdentity {
             binding: descriptor.binding.clone(),
             overlay_digest: descriptor.overlay_digest.clone(),
@@ -415,3 +415,10 @@ pub(super) fn test_document(
     .encode()
     .unwrap()
 }
+
+pub(super) const FIXTURE_SERVER: &[u8] = br#"#!/bin/sh
+[ "$1" = native-startup-probe ] || exit 7
+printf started > started
+/bin/sleep 2
+printf '{"nonce":"%s","composition_revision":"rustok-distribution@fixture","composition_hash":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}' "$2"
+"#;

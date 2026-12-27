@@ -66,6 +66,38 @@ executor; open claims are not abandoned or rewound. Both receipt and settings
 explicitly deny capture/restore authority. The real owner GraphQL/native
 port passed [Roundtrip 52117187064](https://github.com/RusTokRs/RusTok/actions/runs/52117187064) on `e9efc3c`; all 30 exact invocations and scoped formatting passed. [Core 52117187104](https://github.com/RusTokRs/RusTok/actions/runs/52117187104) passed both jobs (six exact invocations including the compiled Core mount and guard). Connected client forms now consume this contract; their client/browser verification, deployment controls, connected CLI mutation and create-now workflow remain open.
 
+## Manual capture request ledger
+
+The create-now foundation is an explicitly initialized independent request
+ledger (`rustok-backup-control init-manual-requests --confirm`). It is not a
+schedule edit. The trusted owner adapter supplies immutable request and
+actor UUIDs plus an enrolled vault UUID. The database clock gives a
+five-minute claim-admission deadline; exact replay never renews it. At most
+one unclaimed request is pending; a distinct request conflicts rather than
+replaces it. A separate immutable cancellation or expiry resolution closes
+the unclaimed intent; expiry reconciliation uses the shared schedule lock.
+Read-only `manual-request-status --request-id <uuid>` reports the exact
+intent and diagnostic state. A deadline observed as passed may precede its
+durable expiry resolution; a trusted pending observation settles it under
+the lock so it cannot revive. None of these operations creates, changes or
+claims a schedule, starts/stops writers, captures or registers archives,
+or grants execution authority. The additional explicit `init-manual-claims --confirm` upgrade requires
+no outstanding capture and extends the shared physical claim ledger with a
+typed manual origin bound to the exact request and vault, without a schedule
+revision or due slot. Scheduled rows retain their immutable identity and
+ordinary schedule-only workers on old schemas remain supported; deploy the
+new executor before enabling manual claims. The standalone schedule worker
+and tick use the same source/vault pins, shared exclusive capture lock,
+actual PostgreSQL write fence, Docker stop/resume and archive publication
+for either origin. A manual attempt may execute while the schedule is
+disabled. The exact manual status includes its claim and publication digest
+or abandonment; cancellation and expiry are only for unclaimed requests.
+No lease takeover, duplicate capture or fabricated scheduled slot. The
+overview's unresolved scheduled claim remains a schedule-only projection;
+manual status is separately observable. Connected Create actions remain
+unpublished until the worker proof is verified. Concurrent claim and actual
+manual archive/restore evidence is pending.
+
 ## Interactions
 
 The compiled distribution registers Backup as Core; Modules admission protects
@@ -242,12 +274,12 @@ returns an existing claim, never a newly acquired one. Clock rollback cannot
 reclaim an earlier slot. A trusted operator may record abandonment only
 after independently confirming no capture is running:
 
-    rustok-backup-control schedule-abandon --claim-id <uuid> --actor-id <uuid> --confirm-no-capture-running
+    rustok-backup-control capture-abandon --claim-id <uuid> --actor-id <uuid> --confirm-no-capture-running
 
 Abandonment never rewinds a slot or deletes data. This slice provides a typed
 claim API and one-shot offline capture adapter, not a running scheduler or RBAC grant. Initialize publication schema explicitly before schedule operations. The adapter verifies the independently configured PostgreSQL source identity (distinct from the control cluster), the admitted vault and current revision; it only executes a new claim, records the exact capture start, invokes the existing archive utility, registers verified bytes, durably publishes the local vault copy and records a terminal receipt. A failed or ambiguous attempt remains unresolved; no automatic replay. Exact successful retry rechecks live copy integrity. The operator must establish and maintain the writer and mount fence and stage complete owner files before invocation.
 
-    rustok-backup-control schedule-publication --claim-id <uuid>
+    rustok-backup-control capture-publication --claim-id <uuid>
 
 [Run 52067350241](https://github.com/RusTokRs/RusTok/actions/runs/52067350241) on `8989e5b3` passed all 24 exact targeted invocations and scoped formatting. The independent PostgreSQL schedule fixture verified concurrent claims, revision conflict refusal and restart replay. The one-shot fixture refused a substituted source identity, captured the actual PostgreSQL dump and staged Storage object, verified its durable vault copy and immutable publication, replayed the receipt without a second capture, refused another claim for the same slot and refused to silently recreate a missing published copy. [Redacted roundtrip evidence](https://github.com/RusTokRs/RusTok/actions/runs/52067350241/artifacts/17959164923).
 

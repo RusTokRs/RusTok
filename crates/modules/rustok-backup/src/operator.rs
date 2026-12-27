@@ -97,9 +97,12 @@ impl RecoveryLedger {
                 }),
                 observed_epoch: status.observed_epoch.to_string(),
                 due_epoch: status.due_epoch.map(|value| value.to_string()),
-                outstanding: status.outstanding.map(|claim| BackupClaimSummary {
-                    claim_id: claim.claim_id,
-                    due_epoch: claim.due_epoch.to_string(),
+                outstanding: status.outstanding.and_then(|claim| match claim.origin {
+                    crate::CaptureOrigin::Scheduled { due_epoch, .. } => Some(BackupClaimSummary {
+                        claim_id: claim.claim_id,
+                        due_epoch: due_epoch.to_string(),
+                    }),
+                    crate::CaptureOrigin::Manual { .. } => None,
                 }),
                 capture_authorized: false,
                 restore_authorized: false,

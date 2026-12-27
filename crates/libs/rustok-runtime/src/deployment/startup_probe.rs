@@ -170,3 +170,179 @@ pub fn snapshot_native_role_for_probe(
 ) -> Result<NativeRoleProbeSnapshot, RoleMaterializationError> {
     Err(RoleMaterializationError::ProbeSnapshotUnsupported)
 }
+
+/// The shared process-only verifier, used by a live assignment observer or
+/// a separately authorized deployment operator. The caller must supervise
+/// its authority while observing and explicitly settle the child before
+/// accepting the response. This does not constitute process readiness.
+#[cfg(any(target_os = "linux", windows))]
+pub struct NativeStartupProbe {
+    child: crate::native_process::OwnedNativeChild,
+    _snapshot: NativeRoleProbeSnapshot,
+    nonce: Uuid,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum NativeStartupProbeError {
+    #[error("native startup probing is unsupported on this host")]
+    Unsupported,
+    #[error("could not start the verified native verifier")]
+    Spawn,
+    #[error("native startup verifier setup failed; forced exit confirmed")]
+    SetupStopped,
+    #[error("native startup verifier did not exit successfully")]
+    Exit,
+    #[error("native startup verifier did not return its exact bounded challenge response")]
+    Reply,
+    #[error("native startup verifier exceeded its deadline")]
+    Timeout,
+    #[error("native startup verifier termination was not confirmed")]
+    Cleanup,
+}
+
+#[cfg(any(target_os = "linux", windows))]
+impl NativeStartupProbe {
+    pub async fn start(snapshot: NativeRoleProbeSnapshot) -> Result<Self, NativeStartupProbeError> {
+        use crate::native_process::{NativeSpawnError, OwnedNativeChild};
+        use NativeStartupProbeError as Error;
+        use std::process::Stdio;
+        let nonce = Uuid::new_v4();
+        let mut command = crate::native_process::command(&snapshot).map_err(|_| Error::Spawn)?;
+        command
+            .arg(NATIVE_STARTUP_PROBE_COMMAND)
+            .arg(nonce.to_string())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
+        let child = OwnedNativeChild::spawn(&mut command)
+            .await
+            .map_err(|error| match error {
+                NativeSpawnError::Start(_) => Error::Spawn,
+                NativeSpawnError::SetupStopped(_) => Error::SetupStopped,
+                NativeSpawnError::SetupUnconfirmed(_) => Error::Cleanup,
+            })?;
+        Ok(Self {
+            child,
+            _snapshot: snapshot,
+            nonce,
+        })
+    }
+
+    /// The caller may cancel this future at an authority boundary. The child
+    /// remains owned by the probe and must then be settled before returning.
+    pub async fn observe(&mut self) -> Result<NativeStartupProbeResponse, NativeStartupProbeError> {
+        use NativeStartupProbeError as Error;
+        use tokio::{io::AsyncReadExt, time::timeout};
+        const MAX_REPLY_BYTES: usize = 4096;
+        let stdout = self.child.take_stdout().ok_or(Error::Reply)?;
+        timeout(std::time::Duration::from_secs(15), async {
+            let mut output = Vec::new();
+            stdout
+                .take((MAX_REPLY_BYTES + 1) as u64)
+                .read_to_end(&mut output)
+                .await
+                .map_err(|_| Error::Reply)?;
+            if output.len() > MAX_REPLY_BYTES {
+                return Err(Error::Reply);
+            }
+            if !self.child.wait().await.map_err(|_| Error::Exit)?.success() {
+                return Err(Error::Exit);
+            }
+            let response: NativeStartupProbeResponse =
+                serde_json::from_slice(&output).map_err(|_| Error::Reply)?;
+            if !response.matches_challenge(self.nonce) {
+                return Err(Error::Reply);
+            }
+            Ok(response)
+        })
+        .await
+        .unwrap_or(Err(Error::Timeout))
+    }
+
+    /// Confirm settlement (including forced exit after a cancelled
+    /// observation) before releasing the private executable snapshot.
+    pub async fn settle(mut self) -> Result<(), NativeStartupProbeError> {
+        self.child
+            .terminate()
+            .await
+            .map(|_| ())
+            .map_err(|_| NativeStartupProbeError::Cleanup)
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod process_tests {
+    use super::*;
+    use crate::{InstancePlacement, materialize_role, prepare_instance_layout};
+    use sha2::{Digest, Sha256};
+    use std::{fs, time::Duration};
+
+    fn snapshot(script: &[u8]) -> (tempfile::TempDir, NativeRoleProbeSnapshot) {
+        let dir = tempfile::tempdir().unwrap();
+        let layout = InstanceLayout::resolve(
+            InstancePlacement::new(dir.path().join("instance").display().to_string()),
+            dir.path(),
+        )
+        .unwrap();
+        prepare_instance_layout(&layout).unwrap();
+        let request = RoleMaterializationRequest {
+            operation_id: Uuid::new_v4(),
+            role: "api".into(),
+            bundle_digest: format!("sha256:{}", "a".repeat(64)),
+            artifact_digest: format!("sha256:{}", hex::encode(Sha256::digest(script))),
+        };
+        let cache = layout
+            .deployment_cache_entry(&request.artifact_digest)
+            .unwrap();
+        fs::create_dir_all(cache.parent().unwrap()).unwrap();
+        fs::write(cache, script).unwrap();
+        materialize_role(&layout, request.clone()).unwrap();
+        let snapshot = snapshot_native_role_for_probe(&layout, &request).unwrap();
+        (dir, snapshot)
+    }
+
+    #[tokio::test]
+    async fn shared_probe_checks_nonce_and_settles_cancellation() {
+        let (_root, image) = snapshot(br#"#!/bin/sh
+printf '{"nonce":"%s","composition_revision":"rustok-distribution@fixture","composition_hash":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}' "$2"
+"#);
+        let work = image.working_directory().to_owned();
+        let mut probe = NativeStartupProbe::start(image).await.unwrap();
+        let reply = probe.observe().await.unwrap();
+        assert!(reply.matches_challenge(reply.nonce));
+        probe.settle().await.unwrap();
+        assert!(!work.exists());
+
+        let (_root, image) = snapshot(br#"#!/bin/sh
+printf '{"nonce":"00000000-0000-0000-0000-000000000001","composition_revision":"rustok-distribution@fixture","composition_hash":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}'
+"#);
+        let mut probe = NativeStartupProbe::start(image).await.unwrap();
+        assert!(matches!(
+            probe.observe().await,
+            Err(NativeStartupProbeError::Reply)
+        ));
+        probe.settle().await.unwrap();
+
+        let (_root, image) = snapshot(b"#!/bin/sh\nprintf started > started\nexec /bin/sleep 60\n");
+        let work = image.working_directory().to_owned();
+        let mut probe = NativeStartupProbe::start(image).await.unwrap();
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while !work.join("started").exists() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap();
+        // Cancel only the observation future; the exact owned child stays
+        // live until confirmed forced settlement, not until natural exit.
+        assert!(
+            tokio::time::timeout(Duration::from_millis(20), probe.observe())
+                .await
+                .is_err()
+        );
+        tokio::time::timeout(Duration::from_secs(5), probe.settle())
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(!work.exists());
+    }
+}

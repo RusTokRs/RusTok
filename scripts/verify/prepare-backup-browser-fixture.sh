@@ -53,6 +53,22 @@ done
 root="$RUNNER_TEMP/backup-browser-fixture"
 mkdir -m 0700 "$root"
 mkdir -m 0700 "$root/staging" "$root/staging/objects" "$root/archives"
+# Two distinct private enrolled directories, not archive copies. No schedule
+# or worker is configured before browser tests; the UI chooses the vault.
+for index in 1 2; do
+  mkdir -m 0700 "$root/vault-$index"
+  RUSTOK_BACKUP_VAULT_ROOT="$root/vault-$index" \
+    RUSTOK_BACKUP_VAULT_ID="00000000-0000-0000-0000-00000000000$index" \
+    "$archive_bin" vault-enroll --confirm > /dev/null
+done
+"$control_bin" schedule-status > "$root/schedule-before.json"
+python3 - "$root/schedule-before.json" <<'PY_INIT'
+import json, pathlib, sys
+status = json.loads(pathlib.Path(sys.argv[1]).read_text())
+assert status["schedule"] is None and status["outstanding"] is None
+assert status["due_epoch"] is None and status["capture_authorized"] is False
+PY_INIT
+
 export PGHOST=127.0.0.1 PGPORT=5432 PGUSER="$RUSTOK_BROWSER_DATABASE_ROLE" PGDATABASE="$RUSTOK_BROWSER_DATABASE" PGPASSWORD="$RUSTOK_BROWSER_DATABASE_PASSWORD"
 pg_dump --no-password --format=custom --no-owner --no-privileges --file="$root/staging/postgres.dump"
 "$archive_bin" observe-migration-journal > "$root/staging/migration-journal.json"
