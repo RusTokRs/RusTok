@@ -204,7 +204,7 @@ keeps this library and standalone CLI runnable independently of the server.
 The target native Backup module is mandatory Core; it will manage schedules,
 recovery inventory, retention, authorization and operation receipts via the same
 typed archive implementation, with connected CLI and both Admin clients.
-The module, schedule/retention control plane and mounted UI do not yet exist.
+The independent schedule, catalog, holds and retention review backend exists. Runtime module registration, automatic fence/staging and mounted UI remain pending.
 
 The intended operator experience is install the required RusTok composition,
 select a recovery point, preview the replacement, and restore its data. The
@@ -872,3 +872,27 @@ and referenced objects before switching traffic, keep target deployment
 settings rather than source topology, and must never treat archive contents
 as credentials or instructions. Protect archives as production data. This
 utility does not perform unattended live capture, activate an installation, or expose admin actions.
+
+
+### One-shot scheduled capture (Unix, catalog-control)
+
+The privileged offline adapter requires a previously configured schedule and
+vault, independent Backup control configuration, the same explicit libpq
+source connection as ordinary capture, and trusted
+`RUSTOK_BACKUP_CAPTURE_SOURCE` JSON:
+`{"database":"app","identity":{"system_identifier":"<decimal cluster id>","database_oid":123}}`.
+The source role requires permission to observe `pg_control_system()`.
+The operator must independently drain writers and stage the complete owner
+Storage inventory, and maintain exclusive source/staging/vault and mount
+control throughout. This command does not establish those fences itself.
+
+    rustok-backup-archive capture-due --writers-drained --claim-id <uuid> --worker-id <uuid> --revision <n> <storage-staging-dir>
+
+The adapter checks the physical source pin before and after capture, uses
+the existing quiesced PostgreSQL + Storage implementation, then registers
+the exact verified digest, publishes through the enrolled local vault and
+records a terminal receipt only after readback. Duplicate or lost responses
+do not rerun capture. A recorded successful retry re-verifies the actual
+copy; an unresolved failure requires independent operator reconciliation.
+No timer, automatic writer drain, RBAC, remote vault or serving authority is
+provided by this command. Targeted disposable-source CI pending.

@@ -193,6 +193,7 @@ jobs:
           target/debug/rustok-backup-control init-vaults --confirm
           target/debug/rustok-backup-control init-retention --confirm
           target/debug/rustok-backup-control init-schedule --confirm
+          target/debug/rustok-backup-control init-capture-publication --confirm
       - name: Forward migration of restored historical data with canonical runner
         shell: bash
         run: |
@@ -286,6 +287,12 @@ jobs:
           set -euo pipefail
           cargo test --locked -p rustok-backup --test schedule schedule_revisions_and_claims_survive_restart_without_replay -- --ignored --exact | tee "$RUNNER_TEMP/backup-schedule.log"
           grep -Fq 'test result: ok. 1 passed; 0 failed;' "$RUNNER_TEMP/backup-schedule.log"
+      - name: Execute one actual scheduled capture and verify durable vault receipt
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --locked -p rustok-backup-archive --features catalog-control --test forward_roundtrip scheduled_capture_publishes_actual_archive_once -- --ignored --exact | tee "$RUNNER_TEMP/backup-scheduled-capture.log"
+          grep -Fq 'test result: ok. 1 passed; 0 failed;' "$RUNNER_TEMP/backup-scheduled-capture.log"
       - name: Verify stock Standard scope review without database access
         shell: bash
         run: |

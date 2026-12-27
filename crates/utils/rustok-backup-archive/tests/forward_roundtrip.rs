@@ -3042,3 +3042,170 @@ async fn older_archive_forward_migrates_on_newer_composition() {
     }
     println!("backup-forward: {evidence}");
 }
+
+#[cfg(all(feature = "catalog-control", unix))]
+#[tokio::test]
+#[ignore = "requires completed disposable forward, retention and schedule fixtures"]
+async fn scheduled_capture_publishes_actual_archive_once() {
+    use rustok_backup::{
+        CaptureSource, ControlDatabaseConfig, RecoveryLedger, ScheduleChange, ScheduledPublication,
+        VaultPin,
+    };
+    use std::os::unix::fs::PermissionsExt;
+    use std::time::Duration;
+    assert_eq!(
+        std::env::var("RUSTOK_BACKUP_ROUNDTRIP_CI").as_deref(),
+        Ok("1")
+    );
+    assert_eq!(std::env::var("CI").as_deref(), Ok("true"));
+    let control = RecoveryLedger::connect(ControlDatabaseConfig::from_env().unwrap())
+        .await
+        .unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let staging = root.path().join("storage-stage");
+    fs::create_dir_all(staging.join("objects")).unwrap();
+    create_composition(&staging, false);
+    stage_identity(&staging, false, false);
+    let payload = b"historical object";
+    fs::write(staging.join("objects/00000000"), payload).unwrap();
+    fs::write(staging.join("capture.json"),serde_json::to_vec(&json!({"postgres_major":16,"objects":[{"store":"media","key":"restore/file.bin","source_version":null}]})).unwrap()).unwrap();
+    let vault = root.path().join("capture-vault");
+    fs::create_dir(&vault).unwrap();
+    fs::set_permissions(&vault, fs::Permissions::from_mode(0o700)).unwrap();
+    let vault_id = "00000000-0000-0000-0000-000000000091";
+    let pin: VaultPin = serde_json::from_str(&success(
+        Command::new(BINARY)
+            .env("RUSTOK_BACKUP_VAULT_ROOT", &vault)
+            .env("RUSTOK_BACKUP_VAULT_ID", vault_id)
+            .args(["vault-enroll", "--confirm"])
+            .output()
+            .unwrap(),
+        "enroll capture vault",
+    ))
+    .unwrap();
+    sql(
+        SOURCE,
+        "postgres",
+        "postgres",
+        "GRANT EXECUTE ON FUNCTION pg_catalog.pg_control_system() TO forward_backup",
+    );
+    let source_json = sql(
+        SOURCE,
+        "forward_backup",
+        "forward_source",
+        "SELECT json_build_object('database',current_database(),'identity',json_build_object('system_identifier',system_identifier::text,'database_oid',(SELECT oid::bigint FROM pg_catalog.pg_database WHERE datname=current_database()))) FROM pg_catalog.pg_control_system()",
+    );
+    let source: CaptureSource = serde_json::from_str(&source_json).unwrap();
+    let current = control.schedule_status().await.unwrap();
+    let revision = current.schedule.unwrap().revision;
+    let change = ScheduleChange {
+        request_id: "00000000-0000-0000-0000-000000000092".parse().unwrap(),
+        actor_id: "00000000-0000-0000-0000-000000000093".parse().unwrap(),
+        expected_revision: revision,
+        enabled: true,
+        first_due_epoch: current.observed_epoch + 5,
+        interval_hours: 24,
+        vault_id: pin.vault_id,
+    };
+    let schedule = control.change_schedule(&change).await.unwrap();
+    let revision = schedule.revision.to_string();
+    let claim_id = "00000000-0000-0000-0000-000000000094";
+    let worker_id = "00000000-0000-0000-0000-000000000095";
+    let call = |source: &str, id: &str| {
+        command(BINARY, SOURCE, "forward_backup", "forward_source")
+            .env("RUSTOK_BACKUP_VAULT_ROOT", &vault)
+            .env("RUSTOK_BACKUP_VAULT_ID", vault_id)
+            .env("RUSTOK_BACKUP_CAPTURE_SOURCE", source)
+            .args([
+                "capture-due",
+                "--writers-drained",
+                "--claim-id",
+                id,
+                "--worker-id",
+                worker_id,
+                "--revision",
+                &revision,
+                path(&staging),
+            ])
+            .output()
+            .unwrap()
+    };
+    let mut wrong = source.clone();
+    wrong.identity.database_oid = wrong.identity.database_oid.checked_add(1).unwrap();
+    assert!(
+        !call(&serde_json::to_string(&wrong).unwrap(), claim_id)
+            .status
+            .success()
+    );
+    assert!(
+        control
+            .schedule_status()
+            .await
+            .unwrap()
+            .outstanding
+            .is_none()
+    );
+    for _ in 0..80 {
+        if control.schedule_status().await.unwrap().observed_epoch >= change.first_due_epoch {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let result: serde_json::Value = serde_json::from_str(&success(
+        call(&source_json, claim_id),
+        "capture actual due archive",
+    ))
+    .unwrap();
+    assert_eq!(result["state"], "published");
+    let receipt: ScheduledPublication =
+        serde_json::from_value(result["publication"].clone()).unwrap();
+    assert_eq!(receipt.vault_id, pin.vault_id);
+    assert_eq!(receipt.claim_id.to_string(), claim_id);
+    assert_eq!(
+        control
+            .scheduled_publication(receipt.claim_id)
+            .await
+            .unwrap(),
+        Some(receipt.clone())
+    );
+    assert!(
+        control
+            .schedule_status()
+            .await
+            .unwrap()
+            .outstanding
+            .is_none()
+    );
+    let archived = vault.join(format!("{}.tar", receipt.archive_sha256));
+    let manifest = rustok_backup_archive::verify(fs::File::open(&archived).unwrap()).unwrap();
+    assert_eq!(manifest.migration_journal.entries.len(), 2);
+    assert_eq!(manifest.objects.len(), 1);
+    assert_eq!(manifest.objects[0].payload.sha256, digest(payload));
+    assert_eq!(
+        digest(&fs::read(&archived).unwrap()),
+        receipt.archive_sha256
+    );
+    let replay: serde_json::Value = serde_json::from_str(&success(
+        call(&source_json, claim_id),
+        "exact publication replay",
+    ))
+    .unwrap();
+    assert_eq!(replay, result);
+    let another: serde_json::Value = serde_json::from_str(&success(
+        call(&source_json, "00000000-0000-0000-0000-000000000096"),
+        "no duplicate firing",
+    ))
+    .unwrap();
+    assert_eq!(another["state"], "not_due");
+    assert!(
+        control
+            .abandon_claim(receipt.claim_id, change.actor_id)
+            .await
+            .is_err()
+    );
+    // A lost copy is not silently recreated by a retry.
+    fs::remove_file(&archived).unwrap();
+    assert!(!call(&source_json, claim_id).status.success());
+    assert!(!archived.exists());
+    control.close().await.unwrap();
+}

@@ -8,6 +8,8 @@ pub use retention::{
     ArchiveHold, HoldPage, HoldReason, HoldRelease, HoldRequest, RetentionEntry, RetentionPolicy,
     RetentionReview,
 };
+mod publication;
+pub use publication::{CaptureSource, CaptureStart, ScheduledCaptureRequest, ScheduledPublication};
 mod schedule;
 pub use schedule::{BackupSchedule, ClaimOutcome, ScheduleChange, ScheduleClaim, ScheduleStatus};
 mod vault;
