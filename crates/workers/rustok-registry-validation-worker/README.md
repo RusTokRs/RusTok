@@ -10,7 +10,9 @@ result and treats that delivery as complete rather than retrying an already
 settled job in the host loop.
 
 Platform-built and external-prebuilt artifacts use the metadata publish-bundle
-contract. Alloy-authored artifacts use the bounded canonical Rhai workspace
+contract, but an external bundle must also pin the exact OCI registry,
+repository, manifest digest, payload digest and finalized descriptor digest.
+The attachment SHA-256 is never an executable identity. Alloy-authored artifacts use the bounded canonical Rhai workspace
 contract; their exact checksum is later required to match the reviewed source
 revision before owner staging and final promotion.
 
@@ -38,6 +40,18 @@ does it record the immutable build-service attestation and platform-admission
 contract through owner operations. Registry credentials and trust roots are not
 exposed to the server, Alloy, MCP, AI, or module runtime. The shared publication broker and Cosign require Linux process-group observation; the lease is bounded by the original monotonic ceiling and exact wire expiry. Interrupted signers cannot reuse an old trust-cache generation. These local observations do not prove external OCI/KMS quiescence.
 
+For external-prebuilt publication, the worker reloads the current owner-reviewed
+OCI identity and compares it to the attached metadata before any pull. The
+separate mTLS pull worker uses its own repository-scoped pull-only credential
+broker; the registry-validation worker neither obtains external publication
+credentials nor signs the package. The separate verifier checks the exact
+executable, descriptor, signature, provenance, SBOM, license and vulnerability
+policy. The verified provenance reference/digest must equal the immutable
+quarantine-stage review, at precisely the selected trust/capability policy
+revisions. Only a current validation claim can commit that platform admission.
+No build-service attestation is created. Missing source evidence or a legacy
+metadata-only stage cannot authorize a new validation job or publication.
+
 It has no HTTP server dependency and does not use a server-local background
 task. Configure `RUSTOK_INSTANCE_ROOT`, its database connection, storage driver
 JSON, worker ID, and polling delay through the
@@ -56,6 +70,24 @@ Production platform-build evidence additionally requires:
   `RUSTOK_REGISTRY_VALIDATION_CAPABILITY_POLICY_REVISION`;
 - `RUSTOK_REGISTRY_VALIDATION_BUILD_SERVICE_ISSUER_IDENTITY` and
   `RUSTOK_REGISTRY_VALIDATION_BUILD_SERVICE_POLICY_REVISION`.
+
+External-prebuilt publication is disabled unless all of the following are
+configured (partial configuration fails startup):
+
+- `RUSTOK_REGISTRY_VALIDATION_EXTERNAL_REGISTRY`,
+  `RUSTOK_REGISTRY_VALIDATION_EXTERNAL_REPOSITORY` (one exact allowed target,
+  distinct from the Alloy signing target);
+- `RUSTOK_REGISTRY_VALIDATION_EXTERNAL_REGISTRY_ID`,
+  `RUSTOK_REGISTRY_VALIDATION_EXTERNAL_TRUST_POLICY_REVISION` and
+  `RUSTOK_REGISTRY_VALIDATION_EXTERNAL_CAPABILITY_POLICY_REVISION`;
+- `RUSTOK_REGISTRY_VALIDATION_EXTERNAL_PULL_ENDPOINT` and
+  `RUSTOK_REGISTRY_VALIDATION_EXTERNAL_PULL_CLIENT_CERT_PEM`,
+  `RUSTOK_REGISTRY_VALIDATION_EXTERNAL_PULL_CLIENT_KEY_PEM`,
+  `RUSTOK_REGISTRY_VALIDATION_EXTERNAL_PULL_SERVER_CA_PEM`,
+  `RUSTOK_REGISTRY_VALIDATION_EXTERNAL_PULL_SERVER_DOMAIN`.
+  Configure the independent [pull worker](#isolated-initial-admission-pull-worker)
+  to authorize this client's fingerprint for the exact external repository;
+  the independent verifier must also select the exact external policy.
 
 Alloy OCI publication additionally requires:
 
@@ -81,14 +113,14 @@ The selected verifier policy must allow the Alloy publication builder
 SLSA fields, not accepted from worker configuration.
 
 The publication-evidence worker carries the exact reviewed request revision
-from its claimed validation job into platform and Alloy verification. The
+from its claimed validation job into platform, external and Alloy verification. The
 producer pins the selected committed stage through all external IO and returns
 the settled owner revision; the job finalizer uses that receipt, not a fresh
 status lookup or the pre-evidence revision. If admission fails after the build
 fact commits, only that fact's settled revision can be used to report failure.
 
 The worker carries the single owner-issued claim token through artifact retry,
-platform/Alloy evidence writes and result settlement. The owner checks the
+platform/external/Alloy evidence writes and result settlement. The owner checks the
 principal, reviewed revision and fixed database-clock 15-minute deadline
 under the request/job lock; late work cannot record evidence or settle the
 request. The deadline does not itself interrupt an external IO operation.
@@ -194,6 +226,42 @@ production broker delivery, repository IAM, author PKI or public transparency
 evidence. The actual owner commands and Outbox events are exercised without
 starting a real Iggy subscription or server authorization transport.
 
+
+## External-prebuilt mounted fixture
+
+The runner's opt-in `--external-publication` mode prepares and compiles the
+external author's WASI component before creating any registry, KMS or owner
+state. It is separate from the platform build path: the actual independent
+publisher creates the signed OCI artifact, the operator pins its verified
+provenance and identity, and the registry worker obtains its executable only
+through the separate mTLS pull worker. The runner checks that validation never
+uses the publication broker or the signer, and checks owner rejection/retry
+and independent marketplace approval against a fresh migrated PostgreSQL
+catalog. No platform build request is allowed.
+
+Use the same verified SDK candidate, pinned tools and RustSec snapshot as the
+platform fixture. Build the additional pull executable and select the external
+mode (without a build-worker or local build supervisor):
+
+```sh
+cargo build --locked -p rustok-registry-validation-worker --bin rustok-registry-pull-worker
+python3 scripts/verify/run-kms-publication-fixture.py \
+  /path/to/docker-registry /path/to/cosign /path/to/vault \
+  --external-publication --owner-worker target/debug/rustok-registry-validation-worker \
+  --pull-worker target/debug/rustok-registry-pull-worker \
+  --verification-worker target/debug/rustok-verification-worker \
+  --migrate target/debug/rustok-migrate --pg-bindir /path/to/postgres/bin \
+  --pg-sharedir /path/to/postgres/share --cargo /path/to/1.100.1/bin/cargo \
+  --rustc /path/to/1.100.1/bin/rustc --wasm-tools /path/to/wasm-tools \
+  --cargo-audit /path/to/cargo-audit --advisory-db /path/to/advisory-db \
+  --sdk-package target/package/rustok-module-sdk-0.1.0.crate
+```
+
+The source lineage and quarantine are explicit trusted operator review facts;
+the fixture independently verifies the reviewed provenance hash and reference,
+not a production author identity or a reproducible-build service. A local
+authenticated Distribution fixture does not prove production repository IAM,
+public transparency, or external provider access.
 
 ## Isolated initial-admission pull worker
 

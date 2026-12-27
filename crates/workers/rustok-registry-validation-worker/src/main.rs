@@ -10,15 +10,17 @@ use rustok_build_publication::{
 };
 use rustok_modules::{
     ModuleAlloyPublicationEvidenceProducer, ModuleControlPlane,
-    ModulePlatformPublicationEvidenceProducer, OciArtifactPublicationTarget,
-    SeaOrmModuleGovernanceService,
+    ModuleExternalPublicationEvidenceProducer, ModulePlatformPublicationEvidenceProducer,
+    ModulePublicationArtifactRegistryProvider, ModulePublicationRegistryError,
+    OciArtifactPublicationTarget, OciArtifactReference, SeaOrmModuleGovernanceService,
 };
 use rustok_registry_validation_worker::{
     CredentialedOciRegistryProvider, RegistryValidationAlloyPublication,
-    RegistryValidationPublicationPolicy, RegistryValidationWorker,
+    RegistryValidationExternalPublication, RegistryValidationPublicationPolicy,
+    RegistryValidationWorker,
 };
 use rustok_storage::{StorageConfig, StorageRuntime};
-use rustok_verification_transport::GrpcTrustVerifier;
+use rustok_verification_transport::{GrpcArtifactRegistry, GrpcTrustVerifier};
 use rustok_worker_transport::MutualTlsClientConfig;
 use sea_orm::{ConnectOptions, Database, DatabaseConnection};
 use tonic::transport::Endpoint;
@@ -116,6 +118,7 @@ async fn init_worker(
         registry_provider.clone(),
         verifier.clone(),
     ));
+    let external_publication = build_external_publication(&owner, verifier.clone()).await?;
     let alloy_publication = build_alloy_publication(
         layout,
         &owner,
@@ -130,8 +133,85 @@ async fn init_worker(
         actor_id,
         publication_evidence,
         alloy_publication,
+        external_publication,
         publication_policy,
     )?)
+}
+
+struct ExternalPullRegistryProvider {
+    target: OciArtifactPublicationTarget,
+    registry: Arc<GrpcArtifactRegistry>,
+}
+
+#[async_trait::async_trait]
+impl ModulePublicationArtifactRegistryProvider for ExternalPullRegistryProvider {
+    async fn registry_for(
+        &self,
+        reference: &OciArtifactReference,
+    ) -> Result<Arc<dyn rustok_modules::ArtifactRegistry>, ModulePublicationRegistryError> {
+        reference
+            .validate()
+            .map_err(|error| ModulePublicationRegistryError::InvalidRequest(error.to_string()))?;
+        if self.target.registry != reference.registry
+            || self.target.repository != reference.repository
+        {
+            return Err(ModulePublicationRegistryError::Denied(
+                "external pull target is not approved".into(),
+            ));
+        }
+        Ok(self.registry.clone())
+    }
+}
+
+async fn build_external_publication(
+    owner: &SeaOrmModuleGovernanceService,
+    verifier: Arc<GrpcTrustVerifier>,
+) -> Result<Option<RegistryValidationExternalPublication>, Box<dyn std::error::Error>> {
+    const NAMES: [&str; 6] = [
+        "RUSTOK_REGISTRY_VALIDATION_EXTERNAL_REGISTRY",
+        "RUSTOK_REGISTRY_VALIDATION_EXTERNAL_REPOSITORY",
+        "RUSTOK_REGISTRY_VALIDATION_EXTERNAL_REGISTRY_ID",
+        "RUSTOK_REGISTRY_VALIDATION_EXTERNAL_TRUST_POLICY_REVISION",
+        "RUSTOK_REGISTRY_VALIDATION_EXTERNAL_CAPABILITY_POLICY_REVISION",
+        "RUSTOK_REGISTRY_VALIDATION_EXTERNAL_PULL_ENDPOINT",
+    ];
+    if NAMES.iter().all(|name| env::var_os(name).is_none()) {
+        return Ok(None);
+    }
+    let target = OciArtifactPublicationTarget {
+        registry: required_env(NAMES[0])?,
+        repository: required_env(NAMES[1])?,
+    };
+    if target.registry == required_env("RUSTOK_REGISTRY_VALIDATION_ALLOY_PUBLICATION_REGISTRY")?
+        && target.repository
+            == required_env("RUSTOK_REGISTRY_VALIDATION_ALLOY_PUBLICATION_REPOSITORY")?
+    {
+        return Err("external prebuilt repository must not share the Alloy signing route".into());
+    }
+    target.validate()?;
+    let endpoint = required_https_endpoint(NAMES[5], required_env(NAMES[5])?)?;
+    let tls = MutualTlsClientConfig::from_env_prefix("RUSTOK_REGISTRY_VALIDATION_EXTERNAL_PULL")?;
+    let registry = Arc::new(
+        GrpcArtifactRegistry::connect_with_tls(Endpoint::from_shared(endpoint)?, tls.tls_config())
+            .await?,
+    );
+    let registry_provider = Arc::new(ExternalPullRegistryProvider {
+        target: target.clone(),
+        registry,
+    });
+    let producer = Arc::new(ModuleExternalPublicationEvidenceProducer::new(
+        Arc::new(owner.clone()),
+        registry_provider,
+        verifier,
+        target.registry,
+        target.repository,
+    )?);
+    Ok(Some(RegistryValidationExternalPublication::new(
+        producer,
+        required_env(NAMES[2])?,
+        required_u64(NAMES[3])?,
+        required_u64(NAMES[4])?,
+    )?))
 }
 
 fn build_alloy_publication(

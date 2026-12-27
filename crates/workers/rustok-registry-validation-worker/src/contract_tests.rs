@@ -112,7 +112,12 @@ fn validation_checks_structure() {
 
     let prebuilt_checks =
         successful_validation_checks(ModulePublicationArtifactOrigin::ExternalPrebuilt);
-    assert_eq!(prebuilt_checks.len(), 1);
+    assert_eq!(prebuilt_checks.len(), 2);
+    assert_eq!(prebuilt_checks[1].key, "external_platform_admission");
+    assert_eq!(
+        failed_validation_checks(ModulePublicationArtifactOrigin::ExternalPrebuilt, true)[1].status,
+        "failed"
+    );
 
     let failed_checks =
         failed_validation_checks(ModulePublicationArtifactOrigin::AlloyAuthored, false);

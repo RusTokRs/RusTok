@@ -7991,3 +7991,21 @@ let saved = submissions.insert(row, Some(limit)).await?.ok_or_else(rate_limited)
 
 Find separate checks with `rg -n 'enforce_rate_limit|\.count\(' crates/modules/rustok-forms/src`.
 See [bound storage](../../crates/libs/rustok-api/src/bound_table.rs).
+
+### P-EXTERNAL-PUBLICATION-IDENTITY — metadata occurrence is not the executable
+
+- **Observed defect:** External-prebuilt staging compared the JSON attachment
+  checksum to the executable digest, while its worker branch could report
+  delivery validation success without calling the independent verifier. A real
+  separately built OCI artifact could not satisfy the publication contract.
+- **Remediation:** Preserve each immutable identity (attachment generation,
+  metadata checksum, canonical OCI manifest, payload and finalized descriptor).
+  Bind the reviewed owner stage to the author metadata, exact repository and
+  independently verified provenance under the current validation claim. Require
+  the resulting witness before success. Never manufacture a build-service
+  attestation for an external build, and never grant its validation worker a
+  publication lease; use the isolated pull credential contract.
+- **Detection:** Compare every origin's worker branch, owner stage lookup,
+  admission subject, migration guard and final contract projection. Test a
+  correct package with deliberately different metadata/payload hashes, wrong
+  repository/descriptor/provenance, missing claim and legacy unbound stages.

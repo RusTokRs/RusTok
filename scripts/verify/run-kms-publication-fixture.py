@@ -111,6 +111,7 @@ def run_owner_publication(args, root, env, registry_host, test_binary):
         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     verifier = None
     denied_verifier = None
+    pull_worker = None
     try:
         subprocess.run([str(args.pg_bindir / "pg_ctl"), "-D", str(pg_data), "-l", str(root / "pg.log"),
             "-o", f"-h 127.0.0.1 -p {pg_port} -c unix_socket_directories=''", "-w", "start"], check=True)
@@ -167,10 +168,10 @@ def run_owner_publication(args, root, env, registry_host, test_binary):
         test_env.pop("DOCKER_CONFIG", None)
         test_env.pop("RUSTOK_COSIGN_ENV_NAMES_JSON", None)
         test_args = [str(test_binary), "--ignored", "--nocapture"]
-        if args.platform_publication:
+        if args.platform_publication or args.external_publication:
             denied_port = fixture.free_port()
             denied_policy = json.loads((root / "policy.json").read_bytes())
-            denied_policy["trust_policy_revision"] = 2
+            denied_policy["trust_policy_revision"] = 3 if args.external_publication else 2
             denied_policy["allowed_builders"] = ["https://fixture.rustok.invalid/foreign-builder"]
             denied_env = {**verify_env, "RUSTOK_VERIFICATION_LISTEN_ADDR": f"127.0.0.1:{denied_port}",
                 "RUSTOK_VERIFICATION_POLICIES_JSON": json.dumps([denied_policy])}
@@ -181,12 +182,57 @@ def run_owner_publication(args, root, env, registry_host, test_binary):
                     return True
             wait_ready(denied_verifier, denied_probe)
             test_env["RUSTOK_PLATFORM_DENIED_VERIFY_ENDPOINT"] = f"https://127.0.0.1:{denied_port}"
-            test_env.update(platform_fixture.build_environment(
-                args, root, registry_host, REPOSITORY, KEY, fixture.free_port(), args.platform_image))
-            test_args += ["--exact", "platform_built_owner_publication_recovers_worker_reply_and_requires_separate_authority"]
+            if args.platform_publication:
+                test_env.update(platform_fixture.build_environment(
+                    args, root, registry_host, REPOSITORY, KEY, fixture.free_port(), args.platform_image))
+                test_args += ["--exact", "platform_built_owner_publication_recovers_worker_reply_and_requires_separate_authority"]
+            else:
+                pull_port = fixture.free_port()
+                pull_root = root / "pull-instance"
+                pull_root.mkdir()
+                (pull_root / "pull-broker").write_bytes((root / "pull-broker").read_bytes())
+                (pull_root / "pull-broker").chmod(0o700)
+                # The second CA-issued client is approved only on this
+                # pull endpoint; verifier calls retain the first identity.
+                client_fingerprint = fixture.digest(subprocess.check_output(["openssl", "x509", "-in", str(root / "denied.pem"), "-outform", "DER"]))
+                pull_env = {**env, "RUSTOK_INSTANCE_ROOT": str(pull_root),
+                    "RUSTOK_REGISTRY_PULL_CREDENTIAL_BROKER": "pull-broker",
+                    "RUSTOK_REGISTRY_PULL_CREDENTIAL_BROKER_DIGEST": fixture.digest((pull_root / "pull-broker").read_bytes()),
+                    "RUSTOK_REGISTRY_PULL_LISTEN_ADDR": f"127.0.0.1:{pull_port}",
+                    "RUSTOK_REGISTRY_PULL_SERVER_CERT_PEM": str(root / "worker.pem"),
+                    "RUSTOK_REGISTRY_PULL_SERVER_KEY_PEM": str(root / "worker.key"),
+                    "RUSTOK_REGISTRY_PULL_CLIENT_CA_PEM": str(root / "ca.pem"),
+                    "RUSTOK_REGISTRY_PULL_MAX_MESSAGE_SIZE": "524288",
+                    "RUSTOK_REGISTRY_PULL_CONCURRENCY_LIMIT": "2",
+                    "RUSTOK_REGISTRY_PULL_REQUEST_TIMEOUT_MS": "360000",
+                    "RUSTOK_REGISTRY_PULL_PEER_POLICY_JSON": json.dumps([{"peer_fingerprint":client_fingerprint,"repositories":[{"registry":registry_host,"repository":REPOSITORY}]}]),
+                }
+                with (root / "pull-worker.log").open("wb") as log:
+                    pull_worker = subprocess.Popen([str(args.pull_worker)], env=pull_env, stdout=log, stderr=log)
+                def pull_probe():
+                    with socket.create_connection(("127.0.0.1", pull_port), timeout=0.5):
+                        return True
+                wait_ready(pull_worker, pull_probe)
+                test_env.update({
+                    "RUSTOK_PLATFORM_FIXTURE_SOURCE": str(root / "platform-source"),
+                    "RUSTOK_REGISTRY_VALIDATION_EXTERNAL_PULL_ENDPOINT": f"https://127.0.0.1:{pull_port}",
+                    "RUSTOK_REGISTRY_VALIDATION_EXTERNAL_PULL_CLIENT_CERT_PEM": str(root / "denied.pem"),
+                    "RUSTOK_REGISTRY_VALIDATION_EXTERNAL_PULL_CLIENT_KEY_PEM": str(root / "denied.key"),
+                    "RUSTOK_REGISTRY_VALIDATION_EXTERNAL_PULL_SERVER_CA_PEM": str(root / "ca.pem"),
+                    "RUSTOK_REGISTRY_VALIDATION_EXTERNAL_PULL_SERVER_DOMAIN": "localhost",
+                    "RUSTOK_REGISTRY_VALIDATION_ALLOY_PUBLICATION_REPOSITORY": "rustok/unused-alloy-fixture",
+                    "RUSTOK_REGISTRY_VALIDATION_EXTERNAL_REGISTRY": registry_host,
+                    "RUSTOK_REGISTRY_VALIDATION_EXTERNAL_REPOSITORY": REPOSITORY,
+                    "RUSTOK_REGISTRY_VALIDATION_EXTERNAL_REGISTRY_ID": "fixture-external-registry",
+                    "RUSTOK_REGISTRY_VALIDATION_EXTERNAL_TRUST_POLICY_REVISION": "3",
+                    "RUSTOK_REGISTRY_VALIDATION_EXTERNAL_CAPABILITY_POLICY_REVISION": "5",
+                })
+                test_args += ["--exact", "external_prebuilt_owner_publication_requires_verified_exact_oci_identity"]
         result = subprocess.run(test_args, cwd=REPO, env=test_env)
         if result.returncode != 0:
             names = ["worker-authorized.log", "worker-denied.log", "verifier.log"]
+            if args.external_publication:
+                names += ["denied-verifier.log", "pull-worker.log"]
             if args.platform_publication:
                 names += ["build-denied.log", "build-authorized.log", "denied-verifier.log"]
                 names += [path.name for path in root.glob("launcher-*.log")]
@@ -199,10 +245,15 @@ def run_owner_publication(args, root, env, registry_host, test_binary):
             assert len((root / "broker.calls").read_text().splitlines()) == 4, "expected two build publication leases and two independent read leases"
             launches = (root / "platform-launch.calls").read_text().splitlines()
             assert len(launches) == len(set(launches)) == 2, "recovery must not relaunch the successful build"
+        elif args.external_publication:
+            assert (root / "broker.calls").read_text().splitlines() == ["publish"], "only independent external publisher may obtain a publication lease"
+            assert (root / "pull.calls").read_text().splitlines() == ["pull", "pull"], "expected two independent read leases"
         else:
             assert len((root / "broker.calls").read_text().splitlines()) == 5, "expected two publication/read leases per successful job and one denied signing lease"
         return json.loads((root / "owner-published.json").read_bytes())
     finally:
+        if pull_worker is not None:
+            stop(pull_worker)
         if denied_verifier is not None:
             stop(denied_verifier)
         if verifier is not None:
@@ -220,7 +271,8 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--owner-publication", action="store_true")
     mode.add_argument("--platform-publication", action="store_true")
-    for name in ("build-worker", "cargo", "rustc", "wasm-tools", "cargo-audit", "advisory-db", "sdk-package"):
+    mode.add_argument("--external-publication", action="store_true")
+    for name in ("build-worker", "pull-worker", "cargo", "rustc", "wasm-tools", "cargo-audit", "advisory-db", "sdk-package"):
         parser.add_argument("--" + name, type=lambda x: Path(x).resolve(strict=True))
     for name in ("owner-test-binary", "owner-worker", "verification-worker", "migrate", "pg-bindir", "pg-sharedir"):
         parser.add_argument("--" + name, type=lambda x: Path(x).resolve(strict=True))
@@ -228,21 +280,24 @@ def main():
     if args.platform_publication and not all((args.build_worker, args.cargo, args.rustc,
             args.wasm_tools, args.cargo_audit, args.advisory_db, args.sdk_package)):
         parser.error("platform publication needs --build-worker, --cargo, --rustc, --wasm-tools, --cargo-audit, --advisory-db and --sdk-package")
-    args.owner_publication = args.owner_publication or args.platform_publication
+    if args.external_publication and not all((args.pull_worker, args.cargo, args.rustc, args.wasm_tools,
+            args.cargo_audit, args.advisory_db, args.sdk_package)):
+        parser.error("external publication needs --pull-worker, --cargo, --rustc, --wasm-tools, --cargo-audit, --advisory-db and --sdk-package")
+    args.owner_publication = args.owner_publication or args.platform_publication or args.external_publication
     if args.owner_publication and not all((args.owner_worker, args.verification_worker, args.migrate, args.pg_bindir, args.pg_sharedir)):
         parser.error("owner publication needs --owner-worker, --verification-worker, --migrate, --pg-bindir and --pg-sharedir")
     # Compile before starting credential leases or services (or use exact
     # caller-supplied binaries previously built for this fixture).
     if args.owner_publication:
         owner_test_binary = args.owner_test_binary or build_test_binary("rustok-registry-validation-worker",
-            "platform_publication_live" if args.platform_publication else "owner_publication_live",
-            "platform-publication-fixture" if args.platform_publication else None)
+            "platform_publication_live" if args.platform_publication or args.external_publication else "owner_publication_live",
+            "platform-publication-fixture" if args.platform_publication or args.external_publication else None)
     else:
         test_binaries = [args.publication_test_binary or build_test_binary("rustok-build-publication"),
                          args.verification_test_binary or build_test_binary("rustok-verification-worker")]
     with tempfile.TemporaryDirectory(prefix="rustok-kms-publication-") as directory:
         root = Path(directory)
-        if args.platform_publication:
+        if args.platform_publication or args.external_publication:
             args.platform_image = platform_fixture.prepare(args, root, owner_test_binary, REPO)
         fixture.generate_tls(root)
         username, password = "kms-fixture", secrets.token_hex(24)
@@ -255,6 +310,11 @@ def main():
             with (root / "htpasswd").open("ab") as file:
                 file.write((root / "verify.htpasswd").read_bytes())
             verification_credential = "fixture-verifier:" + verifier_password
+        if args.external_publication:
+            pull_password = secrets.token_hex(24)
+            fixture.make_htpasswd(root / "pull.htpasswd", "fixture-pull", pull_password)
+            with (root / "htpasswd").open("ab") as file:
+                file.write((root / "pull.htpasswd").read_bytes())
         registry_port, vault_port = fixture.free_port(), fixture.free_port()
         registry_host = f"127.0.0.1:{registry_port}"
         registry_config = {
@@ -315,17 +375,28 @@ with open({str(root / "broker.calls")!r}, "a") as calls:
 json.dump({{"contract":"rustok.registry_credential.response", "registry":{registry_host!r}, "repository":{REPOSITORY!r}, "username":{username!r}, "password":{password!r}, "expires_at_unix_seconds":int(time.time())+{900 if args.owner_publication else 600}}}, sys.stdout)
 ''')
                     broker.chmod(0o700)
+                    if args.external_publication:
+                        pull_broker = root / "pull-broker"
+                        pull_broker.write_text(f'''#!{sys.executable}
+import json, sys, time
+request = json.load(sys.stdin)
+assert request == {{"contract":"rustok.registry_credential.pull.request","registry":{registry_host!r},"repository":{REPOSITORY!r},"minimum_ttl_seconds":360}}
+with open({str(root / "pull.calls")!r}, "a") as calls:
+    calls.write("pull\\n")
+json.dump({{"contract":"rustok.registry_credential.pull.response","registry":{registry_host!r},"repository":{REPOSITORY!r},"username":"fixture-pull","password":{pull_password!r},"expires_at_unix_seconds":int(time.time())+600}}, sys.stdout)
+''')
+                        pull_broker.chmod(0o700)
                     target = {"registry": registry_host, "repository": REPOSITORY}
                     write_json(root / "publication.json", {"target": target, "cosign": str(args.cosign),
                         "cosign_digest": fixture.digest(args.cosign.read_bytes()), "broker": str(broker),
                         "broker_digest": fixture.digest(broker.read_bytes()), "key_reference": f"hashivault://{KEY}"})
                     write_json(root / "policy.json", {"repositories": [target], "trust_policy_revision": 3, "capability_policy_revision": 5,
                         "trust_root": {"active": {"kind": "private_kms_key", "key_reference": str(root / "transit.pub"), "signer_identity": "fixture-transit"}},
-                        "allowed_builders": [platform_fixture.BUILDER] if args.platform_publication else (["https://rustok.dev/registry-validation-worker"] if args.owner_publication else ["https://fixture.rustok.invalid/builder"]),
-                        "allowed_source_repositories": [platform_fixture.SOURCE] if args.platform_publication else (["https://rustok.dev/alloy/reviewed-workspace"] if args.owner_publication else ["https://fixture.rustok.invalid/source"]),
-                        "allowed_source_refs": [platform_fixture.SOURCE_REF] if args.platform_publication else (["owner-receipted"] if args.owner_publication else ["refs/heads/main"]),
-                        "allowed_build_types": [platform_fixture.BUILD_TYPE] if args.platform_publication else (["https://rustok.dev/build/rhai-workspace/v1"] if args.owner_publication else ["https://rustok.dev/build/wasm/v1"]),
-                        "allowed_licenses": platform_fixture.LICENCES if args.platform_publication else ["MIT"], "allowed_cyclonedx_spec_versions": ["1.6"], "maximum_vulnerability_severity": "medium"})
+                        "allowed_builders": [platform_fixture.EXTERNAL_BUILDER] if args.external_publication else [platform_fixture.BUILDER] if args.platform_publication else (["https://rustok.dev/registry-validation-worker"] if args.owner_publication else ["https://fixture.rustok.invalid/builder"]),
+                        "allowed_source_repositories": [platform_fixture.EXTERNAL_SOURCE] if args.external_publication else [platform_fixture.SOURCE] if args.platform_publication else (["https://rustok.dev/alloy/reviewed-workspace"] if args.owner_publication else ["https://fixture.rustok.invalid/source"]),
+                        "allowed_source_refs": [platform_fixture.EXTERNAL_REF] if args.external_publication else [platform_fixture.SOURCE_REF] if args.platform_publication else (["owner-receipted"] if args.owner_publication else ["refs/heads/main"]),
+                        "allowed_build_types": [platform_fixture.EXTERNAL_BUILD_TYPE] if args.external_publication else [platform_fixture.BUILD_TYPE] if args.platform_publication else (["https://rustok.dev/build/rhai-workspace/v1"] if args.owner_publication else ["https://rustok.dev/build/wasm/v1"]),
+                        "allowed_licenses": platform_fixture.LICENCES if args.platform_publication or args.external_publication else ["MIT"], "allowed_cyclonedx_spec_versions": ["1.6"], "maximum_vulnerability_severity": "medium"})
                     docker = root / "verification-docker"
                     docker.mkdir(mode=0o700)
                     write_json(docker / "config.json", {"auths": {registry_host: {"auth": base64.b64encode(verification_credential.encode()).decode()}}})
@@ -360,13 +431,17 @@ json.dump({{"contract":"rustok.registry_credential.response", "registry":{regist
                     signed = [event for event in events if event.get("type") == "response"
                         and event.get("request", {}).get("path", "").startswith(f"transit/sign/{KEY}")
                         and not event.get("error")]
-                    assert len(signed) >= (6 if args.owner_publication and not args.platform_publication else 3), "expected real Transit signing for each signature and both attestations"
+                    assert len(signed) >= (6 if args.owner_publication and not (args.platform_publication or args.external_publication) else 3), "expected real Transit signing for each signature and both attestations"
                     if args.owner_publication:
                         denied = [event for event in events if event.get("type") == "response"
                             and event.get("request", {}).get("path", "").startswith(f"transit/sign/{KEY}")
                             and event.get("error")]
-                        assert denied, "expected a real remote Transit sign denial"
-                        if args.platform_publication:
+                        if not args.external_publication:
+                            assert denied, "expected a real remote Transit sign denial"
+                        if args.external_publication:
+                            assert len(signed) == 3, "validation must never sign the external artifact"
+                            print("Live external-prebuilt publication: one real PostgreSQL catalog release, two exact OCI manifests, three independent external KMS signing responses; policy denial and permitted owner retry proved.", flush=True)
+                        elif args.platform_publication:
                             assert len(signed) == 3, "recovery must not sign a second time"
                             print("Live platform-built publication: one real PostgreSQL catalog release, two exact OCI manifests, three remote KMS signing responses; denied build, lost-response recovery and independent policy denial/retry proved.", flush=True)
                         else:

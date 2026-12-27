@@ -38,7 +38,7 @@ fn native_release_qualification_input_policy_is_exact_and_order_independent() {
     );
     assert_ne!(
         expected,
-        native_build_input_set_digest(&[root.clone()]).unwrap()
+        native_build_input_set_digest(std::slice::from_ref(&root)).unwrap()
     );
     let mut changed = registry.clone();
     changed.checksum = Some(sha256_digest(b"foreign"));

@@ -20,6 +20,10 @@ BUILDER = "https://fixture.rustok.invalid/local-build-supervisor"
 SOURCE = "https://fixture.rustok.invalid/reviewed-source"
 SOURCE_REF = "owner-receipted"
 BUILD_TYPE = "https://fixture.rustok.invalid/wasm-component"
+EXTERNAL_BUILDER = "https://fixture.rustok.invalid/external-author"
+EXTERNAL_SOURCE = "https://fixture.rustok.invalid/external-source"
+EXTERNAL_REF = "externally-built"
+EXTERNAL_BUILD_TYPE = "https://fixture.rustok.invalid/external-wasm"
 LICENCES = ["MIT", "Apache-2.0", "BUSL-1.1"]
 CACHE_DIRECTORY = "index.crates.io-1949cf8c6b5b557f"
 
@@ -73,6 +77,12 @@ def prepare(args, root, test_binary, repo):
     for command in (["generate-lockfile"], ["fetch", "--locked"]):
         subprocess.run([str(args.cargo), "--config", patch, *command],
                        cwd=source, env=cargo_env, check=True)
+    if args.external_publication:
+        # External author builds before any platform request, using the actual
+        # verified SDK candidate patch and exact generated lock; unlike the
+        # platform cold-cache fixture, this does not rewrite the candidate lock.
+        prepare_external_component(args, root, source, patch, cargo_env, test_binary)
+        return None
     lock_path = source / "Cargo.lock"
     original_lock = lock_path.read_text()
     sections = original_lock.split("[[package]]")
@@ -140,6 +150,48 @@ def prepare(args, root, test_binary, repo):
     # Do not reuse it as evidence of runtime isolation.
     (root / "platform-local-attestation.json").write_bytes(compact(attestation))
     return image
+
+
+def prepare_external_component(args, root, source, patch, cargo_env, test_binary):
+    output = root / "external-output"
+    output.mkdir()
+    target_dir = root / "external-compile-target"
+    cargo_env = {**cargo_env, "CARGO_TARGET_DIR": str(target_dir), "CARGO_BUILD_JOBS": "2"}
+    lock = source / "Cargo.lock"
+    target = "wasm32-wasip2"
+    def cargo(command, *flags, capture=False):
+        return subprocess.run([str(args.cargo), command, "--config", patch, *flags],
+            cwd=source, env=cargo_env, stdout=subprocess.PIPE if capture else None, check=True).stdout
+    subprocess.run([str(args.cargo), "fmt", "--all", "--", "--check"], cwd=source, env=cargo_env, check=True)
+    cargo("check", "--locked", "--offline", "--target", target)
+    cargo("clippy", "--locked", "--offline", "--target", target, "--lib", "--", "-D", "warnings")
+    cargo("test", "--locked", "--offline", "--test", "contract")
+    cargo("build", "--locked", "--offline", "--release", "--target", target)
+    component_path = target_dir / target / "release" / "owner_platform_module.wasm"
+    shutil.copyfile(component_path, output / "component.wasm")
+    wit = subprocess.check_output([str(args.wasm_tools), "component", "wit", str(output / "component.wasm")])
+    assert b"import rustok:module/host@1.0.0" in wit and b"export run:" in wit
+    subprocess.run([str(test_binary), "--ignored", "--exact", "execute_platform_scenario"],
+                   env={**os.environ, "RUSTOK_MODULE_BUILD_SOURCE_DIR": str(source),
+                       "RUSTOK_MODULE_BUILD_OUTPUT_DIR": str(output)}, check=True)
+    metadata = json.loads(cargo("metadata", "--locked", "--offline", "--format-version", "1", capture=True))
+    audit = json.loads(subprocess.check_output([str(args.cargo_audit), "audit", "--db", str(args.advisory_db),
+        "--no-fetch", "--no-yanked", "--deny", "warnings", "--file", str(lock), "--json"], cwd=source))
+    assert audit["vulnerabilities"]["count"] == 0 and not audit["vulnerabilities"]["found"]
+    def component(row):
+        return {"type": "library", "name": row["name"], "version": row["version"], "licenses": licenses(row["license"])}
+    root_package = next(row for row in metadata["packages"] if row["name"] == "owner-platform-module")
+    bom = {"bomFormat":"CycloneDX","specVersion":"1.6","version":1,
+           "metadata":{"component":component(root_package)},
+           "components":[component(row) for row in metadata["packages"] if row["id"] != root_package["id"]],
+           "vulnerabilities":[]}
+    (output / "sbom.cdx.json").write_bytes(compact(bom))
+    (output / "external-build-evidence.json").write_bytes(compact({
+        "lock_digest": digest(lock.read_bytes()), "component_digest": digest((output / "component.wasm").read_bytes()),
+        "sdk_candidate_sha256": digest(args.sdk_package.read_bytes()),
+        "advisory_revision": subprocess.check_output(["git","-C",str(args.advisory_db),"rev-parse","HEAD"],text=True).strip(),
+        "audit": audit,
+    }))
 
 
 def build_environment(args, root, registry, repository, key, port, image):

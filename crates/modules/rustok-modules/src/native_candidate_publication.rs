@@ -455,7 +455,7 @@ pub(crate) fn check_inventory(
         .cargo_features
         .iter()
         .any(|f| f == "embed-admin");
-    if &identity.binding != &source.admission().binding
+    if identity.binding != source.admission().binding
         || identity.overlay_digest != source.admission().overlay_digest
         || identity.lease_id != lease.lease_id
         || identity.worker_id != lease.worker_id

@@ -819,3 +819,475 @@ async fn platform_built_owner_publication_recovers_worker_reply_and_requires_sep
     )
     .unwrap();
 }
+
+#[tokio::test]
+#[ignore = "requires independently compiled external WASM, migrated PostgreSQL, HTTPS OCI, Vault Transit and independent mTLS verifiers"]
+async fn external_prebuilt_owner_publication_requires_verified_exact_oci_identity() {
+    use rustok_build_publication::{
+        CommandRegistryCredentialBroker, CosignArtifactSigner, CosignSigningEnvironment,
+        CosignSigningMode, publish_signed_oci_artifact,
+    };
+    use rustok_modules::{
+        ArtifactAdmissionLimits, ArtifactVerificationEvidence, ControlPlaneInfrastructure,
+        ModuleArtifactSourceManifest, ModuleExternalArtifactIdentity,
+        ModuleExternalPrebuiltStageCommand, ModuleExternalSourceEvidence,
+        ModulePlatformAdmissionCommand, ModulePublishValidationContract, OciArtifactEvidence,
+        OciArtifactPublicationBundle, OciArtifactPublicationTarget, TrustEvidenceKind,
+        TrustVerificationRequest, TrustVerifier, build_external_module_publish_bundle,
+        canonical_artifact_descriptor_digest,
+    };
+    use rustok_verification_transport::GrpcTrustVerifier;
+
+    let root = env_path("RUSTOK_KMS_PUBLICATION_FIXTURE");
+    let source = env_path("RUSTOK_PLATFORM_FIXTURE_SOURCE");
+    let output = root.join("external-output");
+    let db_url = std::env::var("RUSTOK_REGISTRY_VALIDATION_DATABASE_URL").unwrap();
+    let db = Database::connect(db_url.clone()).await.unwrap();
+    assert_eq!(db.get_database_backend(), DbBackend::Postgres);
+    let owner = ModuleControlPlane::new(db.clone()).publication();
+    assert!(
+        owner
+            .published_artifact_contracts()
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    let fixture: Value =
+        serde_json::from_slice(&fs::read(root.join("publication.json")).unwrap()).unwrap();
+    let string = |key: &str| fixture[key].as_str().unwrap().to_owned();
+    let target: OciArtifactPublicationTarget =
+        serde_json::from_value(fixture["target"].clone()).unwrap();
+    let layout = rustok_runtime::resolve_instance_layout_from_environment().unwrap();
+    rustok_runtime::prepare_instance_layout(&layout).unwrap();
+    fs::copy(root.join("broker"), layout.root().join("broker")).unwrap();
+    fs::copy(string("cosign"), layout.root().join("cosign")).unwrap();
+    let mut storage_config = StorageConfig::default();
+    storage_config.bind_local_base_dir(layout.storage());
+    let storage = StorageRuntime::from_config(&storage_config).await.unwrap();
+
+    // The independent author has already compiled and run the exact component.
+    // The publication worker never launches or signs this build.
+    let archive = ModuleAuthoringSourceArchiveBuilder::new()
+        .unwrap()
+        .prepare(&source, &root.join("external-source.tar"))
+        .unwrap();
+    let source_digest = archive.source_digest().to_owned();
+    let source_manifest = fs::read(source.join(MODULE_ARTIFACT_SOURCE_MANIFEST_FILE)).unwrap();
+    let payload = fs::read(output.join("component.wasm")).unwrap();
+    let payload_digest = digest(&payload);
+    let build: Value =
+        serde_json::from_slice(&fs::read(output.join("external-build-evidence.json")).unwrap())
+            .unwrap();
+    assert_eq!(build["component_digest"], payload_digest);
+    assert_eq!(
+        build["lock_digest"],
+        digest(&fs::read(source.join("Cargo.lock")).unwrap())
+    );
+    let descriptor = ModuleArtifactSourceManifest::parse(&source_manifest)
+        .unwrap()
+        .finalize(payload_digest.clone())
+        .unwrap();
+    let evidence = |bytes: Vec<u8>| OciArtifactEvidence {
+        digest: digest(&bytes),
+        bytes,
+    };
+    let provenance = evidence(serde_json::to_vec(&json!({
+        "_type":"https://in-toto.io/Statement/v1",
+        "predicateType":"https://slsa.dev/provenance/v1",
+        "subject":[{"name":"component.wasm","digest":{"sha256":payload_digest.trim_start_matches("sha256:")}}],
+        "predicate":{"buildDefinition":{"buildType":"https://fixture.rustok.invalid/external-wasm",
+            "externalParameters":{"source":{"uri":"https://fixture.rustok.invalid/external-source","ref":"externally-built","digest":source_digest}},
+            "resolvedDependencies":[{"uri":"https://fixture.rustok.invalid/external-source","digest":{"sha256":source_digest.trim_start_matches("sha256:")}}]},
+            "runDetails":{"builder":{"id":"https://fixture.rustok.invalid/external-author"}}}
+    })).unwrap());
+    let broker = CommandRegistryCredentialBroker::new(
+        PathBuf::from(string("broker")),
+        string("broker_digest"),
+    )
+    .unwrap();
+    let signer = CosignArtifactSigner::new(
+        PathBuf::from(string("cosign")),
+        string("cosign_digest"),
+        string("key_reference"),
+        target.clone(),
+        CosignSigningMode::PrivateKeyOnly,
+        CosignSigningEnvironment::from_mount(Some(&root.join("signer-env.json"))).unwrap(),
+    )
+    .unwrap();
+    let publication = publish_signed_oci_artifact(
+        &broker,
+        &signer,
+        &target,
+        OciArtifactPublicationBundle {
+            descriptor: descriptor.clone(),
+            payload_media_type: MODULE_ARTIFACT_WASM_COMPONENT_MEDIA_TYPE.into(),
+            payload,
+            sbom: evidence(fs::read(output.join("sbom.cdx.json")).unwrap()),
+            provenance,
+        },
+        ArtifactAdmissionLimits::default(),
+        Duration::from_secs(90),
+        Duration::from_secs(10),
+    )
+    .await
+    .unwrap();
+
+    let tls =
+        MutualTlsClientConfig::from_env_prefix("RUSTOK_REGISTRY_VALIDATION_VERIFICATION").unwrap();
+    let verifier = GrpcTrustVerifier::connect_with_tls(
+        Endpoint::from_shared(
+            std::env::var("RUSTOK_REGISTRY_VALIDATION_VERIFICATION_ENDPOINT").unwrap(),
+        )
+        .unwrap(),
+        tls.tls_config(),
+    )
+    .await
+    .unwrap();
+    verifier.check_readiness().await.unwrap();
+    let trust_request = TrustVerificationRequest {
+        reference: publication.artifact.clone(),
+        descriptor: descriptor.clone(),
+        trust_policy_revision: 3,
+        capability_policy_revision: 5,
+        expected_alloy_workspace_provenance: None,
+    };
+    let verified = verifier.verify(trust_request.clone()).await.unwrap();
+    assert!(verified.admitted_for(&trust_request));
+    let provenance = verified
+        .evidence
+        .iter()
+        .find(|e| e.kind == TrustEvidenceKind::Provenance)
+        .unwrap()
+        .clone();
+    let identity = ModuleExternalArtifactIdentity {
+        reference: publication.artifact.clone(),
+        payload_digest: payload_digest.clone(),
+        descriptor_digest: canonical_artifact_descriptor_digest(&descriptor),
+    };
+    let validation_contract = ModulePublishValidationContract {
+        slug: SLUG.into(),
+        version: VERSION.into(),
+        crate_name: SLUG.replace('_', "-"),
+        module_name: "Owner Platform Fixture".into(),
+        module_description: "An independently compiled external fixture.".into(),
+        ownership: "third_party".into(),
+        trust_level: "sandboxed".into(),
+        license: "MIT".into(),
+        entry_type: None,
+        marketplace_category: Some("utilities".into()),
+        marketplace_tags: vec![],
+        admin_ui_crate_name: None,
+        storefront_ui_crate_name: None,
+        admin_support_crate_name: None,
+        storefront_support_crate_name: None,
+    };
+    let files = ModulePublishBundleFiles {
+        source_manifest: String::from_utf8(source_manifest).unwrap(),
+        crate_manifest: fs::read_to_string(source.join("Cargo.toml")).unwrap(),
+        admin_manifest: None,
+        storefront_manifest: None,
+    };
+    let bundle =
+        build_external_module_publish_bundle(&validation_contract, files, identity.clone())
+            .unwrap();
+    let attachment_digest = digest(&bundle);
+    assert_ne!(attachment_digest, payload_digest);
+    assert_ne!(attachment_digest, identity.reference.digest);
+
+    let author = Uuid::new_v4();
+    let operator = Uuid::new_v4();
+    let reviewer = Uuid::new_v4();
+    let request_id = owner
+        .create_publish_request(ModulePublishRequestCreateCommand {
+            slug: SLUG.into(),
+            version: VERSION.into(),
+            crate_name: validation_contract.crate_name.clone(),
+            default_locale: "en".into(),
+            ownership: validation_contract.ownership.clone(),
+            trust_level: validation_contract.trust_level.clone(),
+            license: validation_contract.license.clone(),
+            entry_type: None,
+            artifact_origin: ModulePublicationArtifactOrigin::ExternalPrebuilt,
+            marketplace: json!({"category":"utilities","tags":[]}),
+            ui_packages: json!({"admin":null,"storefront":null}),
+            name: validation_contract.module_name,
+            description: validation_contract.module_description,
+            context: context(author, None),
+            actor_principal: principal(author),
+            actor_can_manage_modules: true,
+        })
+        .await
+        .unwrap();
+    let draft = snapshot(&owner, &request_id, author).await;
+    owner
+        .upload_publish_artifact_bytes(
+            ModulePublishArtifactAttachCommand {
+                request_id: request_id.clone(),
+                expected_revision: draft.request.revision,
+                context: context(author, None),
+                actor_principal: principal(author),
+                actor_can_manage_modules: false,
+                checksum_sha256: hex::encode(Sha256::digest(&bundle)),
+                artifact_size: bundle.len() as i64,
+                content_type: MODULE_PUBLISH_BUNDLE_CONTENT_TYPE.into(),
+            },
+            &storage,
+            bundle.clone().into(),
+        )
+        .await
+        .unwrap();
+    let submitted = snapshot(&owner, &request_id, author).await;
+    assert_eq!(
+        submitted.next_action,
+        Some(rustok_modules::ModuleGovernancePublishRequestNextAction::StageExternalPrebuilt)
+    );
+    assert!(
+        owner
+            .enqueue_validation_job(ModuleValidationJobEnqueueCommand {
+                request_id: request_id.clone(),
+                expected_revision: submitted.request.revision,
+                context: context(author, None),
+                actor_principal: principal(author),
+                actor_can_manage_modules: false,
+                allow_rejected_retry: false,
+            })
+            .await
+            .is_err()
+    );
+
+    let stage = ModuleExternalPrebuiltStageCommand {
+        request_id: request_id.clone(),
+        expected_revision: submitted.request.revision,
+        context: context(operator, None),
+        artifact_digest: attachment_digest,
+        external_artifact: identity.clone(),
+        source_evidence: ModuleExternalSourceEvidence::Reproducible {
+            reference: "https://fixture.rustok.invalid/external-source".into(),
+            digest: source_digest.clone(),
+        },
+        provenance_reference: provenance.reference,
+        provenance_digest: provenance.digest,
+        provenance_policy_revision: "trust:3;capability:5".into(),
+        quarantine_review_reference: "fixture://external/isolated-review".into(),
+        quarantine_policy_revision: "fixture-quarantine".into(),
+        quarantine_approved_by_principal: principal(operator),
+        actor_principal: principal(operator),
+        actor_can_manage_modules: true,
+    };
+    let mut invalid = stage.clone();
+    invalid.actor_can_manage_modules = false;
+    assert!(owner.stage_external_prebuilt(invalid).await.is_err());
+    let mut invalid = stage.clone();
+    invalid.artifact_digest = payload_digest.clone();
+    assert!(owner.stage_external_prebuilt(invalid).await.is_err());
+    let staged = owner.stage_external_prebuilt(stage.clone()).await.unwrap();
+    let replay = owner.stage_external_prebuilt(stage.clone()).await.unwrap();
+    assert_eq!(staged.staging_id, replay.staging_id);
+    assert!(!replay.created);
+    let mut changed = stage;
+    changed.external_artifact.descriptor_digest = digest(b"foreign descriptor");
+    assert!(owner.stage_external_prebuilt(changed).await.is_err());
+    let signed = owner
+        .record_author_signature_evidence(ModuleAuthorSignatureEvidenceCommand {
+            request_id: request_id.clone(),
+            expected_revision: staged.request_revision,
+            context: context(author, None),
+            actor_can_manage_modules: false,
+            evidence_reference: "fixture://external/author-signature".into(),
+            signature_digest_sha256: author_signature(&root, &bundle),
+            signer_identity: format!("fixture-author:{author}"),
+            policy_revision: "fixture-ed25519".into(),
+            actor_principal: principal(author),
+        })
+        .await
+        .unwrap();
+    let enqueue = ModuleValidationJobEnqueueCommand {
+        request_id: request_id.clone(),
+        expected_revision: signed.request_revision,
+        context: context(author, None),
+        actor_principal: principal(author),
+        actor_can_manage_modules: false,
+        allow_rejected_retry: false,
+    };
+    let queued = owner.enqueue_validation_job(enqueue.clone()).await.unwrap();
+    assert_eq!(owner.enqueue_validation_job(enqueue).await.unwrap(), queued);
+    let pending = snapshot(&owner, &request_id, author).await;
+    // Real verifier evidence alone must not bypass the current validation-job fence.
+    assert!(
+        owner
+            .record_platform_admission(ModulePlatformAdmissionCommand {
+                request_id: request_id.clone(),
+                validation_claim: None,
+                expected_revision: pending.request.revision,
+                stage_revision: staged.stage_revision,
+                registry_id: "fixture-external-registry".into(),
+                reference: identity.reference.clone(),
+                descriptor: descriptor.clone(),
+                evidence: ArtifactVerificationEvidence {
+                    manifest_digest: identity.reference.digest.clone(),
+                    payload_digest: payload_digest.clone(),
+                    media_type: MODULE_ARTIFACT_WASM_COMPONENT_MEDIA_TYPE.into(),
+                    signer_identity: verified.signer_identity,
+                    trust_policy_revision: verified.trust_policy_revision,
+                    capability_policy_revision: verified.capability_policy_revision,
+                    signature_verified: verified.signature_verified,
+                    provenance_verified: verified.provenance_verified,
+                    sbom_verified: verified.sbom_verified,
+                    license_policy_verified: verified.license_policy_verified,
+                    vulnerability_policy_verified: verified.vulnerability_policy_verified,
+                    evidence: verified.evidence,
+                    verified_at: ControlPlaneInfrastructure::default().now()
+                },
+                actor_principal: json!({"kind":"service","id":"fixture-validation-worker"})
+            })
+            .await
+            .is_err()
+    );
+
+    assert!(
+        owner
+            .publish_request(publish_command(
+                &request_id,
+                pending.request.revision,
+                author,
+                reviewer
+            ))
+            .await
+            .is_err()
+    );
+
+    let signing = Some((
+        "RUSTOK_REGISTRY_VALIDATION_COSIGN_SIGNING_ENV_FILE",
+        "denied-env.json",
+    ));
+    let mut denied = spawn_worker(
+        &root,
+        "RUSTOK_OWNER_PUBLICATION_WORKER",
+        "worker-denied",
+        signing,
+    );
+    let refused = wait_status(&owner, &request_id, reviewer, &mut denied, "rejected").await;
+    drop(denied);
+    assert!(
+        owner
+            .publish_request(publish_command(
+                &request_id,
+                refused.request.revision,
+                author,
+                reviewer
+            ))
+            .await
+            .is_err()
+    );
+    assert!(
+        owner
+            .published_artifact_contracts()
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(count(&db, "SELECT count(*) AS count FROM registry_publication_evidence WHERE request_id=$1 AND authority='platform_admission'", vec![request_id.clone().into()]).await, 0);
+    let retry = owner
+        .enqueue_validation_job(ModuleValidationJobEnqueueCommand {
+            request_id: request_id.clone(),
+            expected_revision: refused.request.revision,
+            context: context(author, None),
+            actor_principal: principal(author),
+            actor_can_manage_modules: false,
+            allow_rejected_retry: true,
+        })
+        .await
+        .unwrap();
+    assert!(retry.queued);
+    assert_ne!(retry.validation_job_id, queued.validation_job_id);
+    let mut allowed = spawn_worker(
+        &root,
+        "RUSTOK_OWNER_PUBLICATION_WORKER",
+        "worker-authorized",
+        signing,
+    );
+    let approved = wait_status(&owner, &request_id, reviewer, &mut allowed, "approved").await;
+    assert!(!approved.approval_override_required);
+    assert!(
+        owner
+            .published_artifact_contracts()
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        owner
+            .publish_request(publish_command(
+                &request_id,
+                approved.request.revision,
+                author,
+                author
+            ))
+            .await
+            .is_err()
+    );
+    let publish = publish_command(&request_id, approved.request.revision, author, reviewer);
+    let decision = owner.publish_request(publish.clone()).await.unwrap();
+    assert_eq!(decision.resulting_status, "published");
+    assert_eq!(owner.publish_request(publish).await.unwrap(), decision);
+    drop(allowed);
+    assert_eq!(
+        count(
+            &db,
+            "SELECT count(*) AS count FROM module_build_requests",
+            vec![]
+        )
+        .await,
+        0
+    );
+    assert_eq!(count(&db, "SELECT count(*) AS count FROM registry_publication_evidence WHERE request_id=$1 AND authority='build_service_attestation'", vec![request_id.clone().into()]).await, 0);
+    assert_eq!(count(&db, "SELECT count(*) AS count FROM registry_governance_events WHERE request_id=$1 AND event_type='release_published'", vec![request_id.into()]).await, 1);
+    let reopened = ModuleControlPlane::new(Database::connect(db_url).await.unwrap()).publication();
+    let contracts = reopened.published_artifact_contracts().await.unwrap();
+    assert_eq!(contracts.len(), 1);
+    let contract = &contracts[0];
+    assert_eq!(contract.descriptor, descriptor);
+    assert_eq!(
+        contract.artifact.origin,
+        ModuleMarketplaceArtifactOrigin::ExternalPrebuilt
+    );
+    assert_eq!(
+        contract.artifact.runtime_kind,
+        ModuleMarketplaceRuntimeKind::WasmComponent
+    );
+    assert_eq!(contract.artifact.source_digest, source_digest);
+    assert_eq!(contract.artifact.registry_id, "fixture-external-registry");
+    assert_eq!(
+        contract.artifact.descriptor_digest,
+        identity.descriptor_digest
+    );
+    assert_eq!(contract.artifact.payload_digest, payload_digest);
+    assert_eq!(
+        contract.artifact.oci_manifest_digest,
+        identity.reference.digest
+    );
+    assert_eq!(contract.artifact.repository, identity.reference.repository);
+    assert_eq!(contract.artifact.evidence.len(), 5);
+    for kind in [
+        ModuleMarketplaceEvidenceKind::AuthorSignature,
+        ModuleMarketplaceEvidenceKind::Sbom,
+        ModuleMarketplaceEvidenceKind::Provenance,
+        ModuleMarketplaceEvidenceKind::PlatformAdmission,
+        ModuleMarketplaceEvidenceKind::MarketplaceApproval,
+    ] {
+        assert_eq!(
+            contract
+                .artifact
+                .evidence
+                .iter()
+                .filter(|e| e.kind == kind)
+                .count(),
+            1
+        );
+    }
+    fs::write(
+        root.join("owner-published.json"),
+        serde_json::to_vec(&vec![publication.artifact, publication.signature_manifest]).unwrap(),
+    )
+    .unwrap();
+}

@@ -75,7 +75,9 @@ impl SeaOrmModuleGovernanceService {
             .try_get("", "artifact_checksum_sha256")
             .map_err(store_error)?;
         if artifact_origin != ModulePublicationArtifactOrigin::ExternalPrebuilt.as_str()
-            || !matches!(status.as_str(), "submitted" | "validating" | "approved")
+            || !(matches!(status.as_str(), "submitted" | "validating" | "approved")
+                || (status == "rejected"
+                    && rejected_request_retry_allowed(&tx, backend, &command.request_id).await?))
             || checksum.as_deref() != receipt_digest_sha256(&command.artifact_digest).ok()
         {
             return Err(ModuleGovernanceError::InvalidExternalPrebuiltStageCommand);
@@ -110,8 +112,9 @@ impl SeaOrmModuleGovernanceService {
                       source_digest, source_absence_reason, provenance_reference, provenance_digest, \
                       provenance_policy_revision, quarantine_review_reference, quarantine_policy_revision, \
                       quarantine_approved_by_principal, staged_by_principal, actor_id, trace_id, correlation_id, \
-                      actor_can_manage_modules, idempotency_key, staged_at) \
-                     VALUES ({}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {now}) \
+                      actor_can_manage_modules, idempotency_key, artifact_registry, artifact_repository, \
+                      artifact_manifest_digest, payload_digest, descriptor_digest, staged_at) \
+                     VALUES ({}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {now}) \
                      ON CONFLICT (request_id, idempotency_key) DO NOTHING",
                     mark(1),
                     mark(2),
@@ -132,7 +135,7 @@ impl SeaOrmModuleGovernanceService {
                     mark(17),
                     mark(18),
                     mark(19),
-                    mark(20),
+                    mark(20), mark(21), mark(22), mark(23), mark(24), mark(25),
                 ),
                 vec![
                     staging_id.clone().into(),
@@ -157,6 +160,11 @@ impl SeaOrmModuleGovernanceService {
                     backend.uuid_value(command.context.correlation_id),
                     Value::Bool(Some(command.actor_can_manage_modules)),
                     backend.uuid_value(command.context.idempotency_key),
+                    command.external_artifact.reference.registry.clone().into(),
+                    command.external_artifact.reference.repository.clone().into(),
+                    command.external_artifact.reference.digest.clone().into(),
+                    command.external_artifact.payload_digest.clone().into(),
+                    command.external_artifact.descriptor_digest.clone().into(),
                 ],
             ))
             .await
@@ -174,7 +182,8 @@ impl SeaOrmModuleGovernanceService {
                          CAST(quarantine_approved_by_principal AS TEXT) AS quarantine_approved_by_principal, \
                          CAST(staged_by_principal AS TEXT) AS staged_by_principal, \
                          CAST(actor_id AS TEXT) AS actor_id, trace_id, \
-                         CAST(correlation_id AS TEXT) AS correlation_id, actor_can_manage_modules \
+                         CAST(correlation_id AS TEXT) AS correlation_id, actor_can_manage_modules, artifact_registry, artifact_repository, \
+                         artifact_manifest_digest, payload_digest, descriptor_digest \
                          FROM registry_publish_external_staging \
                          WHERE request_id = {} AND idempotency_key = {}",
                         mark(1),
@@ -242,6 +251,8 @@ impl SeaOrmModuleGovernanceService {
                 .map_err(store_error)?;
             if existing_expected_revision != command.expected_revision
                 || existing_artifact_digest != command.artifact_digest
+                || external_identity_from_row(&existing).ok().as_ref()
+                    != Some(&command.external_artifact)
                 || existing_source_evidence_kind != source_evidence_kind
                 || existing_source_reference != source_reference
                 || existing_source_digest != source_digest
@@ -336,6 +347,7 @@ impl SeaOrmModuleGovernanceService {
                     "attachment_revision": attachment_revision,
                     "stage_revision": command.expected_revision + 1,
                     "artifact_digest": command.artifact_digest.clone(),
+                    "external_artifact": command.external_artifact.clone(),
                     "source_evidence_kind": source_evidence_kind,
                     "source_absence_reason": source_absence_reason,
                     "provenance_digest": command.provenance_digest.clone(),
@@ -371,6 +383,66 @@ impl SeaOrmModuleGovernanceService {
             request_revision: request_revision + 1,
         })
     }
+    /// Load the immutable source reviewed for a leased external-prebuilt job.
+    pub async fn load_external_publication_source(
+        &self,
+        request_id: &str,
+    ) -> Result<ModuleExternalPublicationSource, ModuleGovernanceError> {
+        load_current_external_publication_source(&self.db, request_id).await
+    }
+}
+
+fn external_identity_from_row(
+    row: &sea_orm::QueryResult,
+) -> Result<ModuleExternalArtifactIdentity, ModuleGovernanceError> {
+    let artifact = ModuleExternalArtifactIdentity {
+        reference: crate::OciArtifactReference {
+            registry: required_column(row, "artifact_registry")?,
+            repository: required_column(row, "artifact_repository")?,
+            digest: required_column(row, "artifact_manifest_digest")?,
+        },
+        payload_digest: required_column(row, "payload_digest")?,
+        descriptor_digest: required_column(row, "descriptor_digest")?,
+    };
+    artifact.validate()?;
+    Ok(artifact)
+}
+
+pub(crate) async fn load_current_external_publication_source<C: ConnectionTrait>(
+    connection: &C,
+    request_id: &str,
+) -> Result<ModuleExternalPublicationSource, ModuleGovernanceError> {
+    if request_id.trim().is_empty() || request_id.len() > MAX_PUBLICATION_REQUEST_ID_BYTES {
+        return Err(ModuleGovernanceError::ExternalPublicationEvidenceSourceUnavailable);
+    }
+    let backend = SupportedBackend::new(connection.get_database_backend()).map_err(store_error)?;
+    let current = super::receipts::current_publication_stage_sql(
+        ModulePublicationArtifactOrigin::ExternalPrebuilt,
+        "stage",
+        "request",
+    );
+    let row = connection.query_one_raw(Statement::from_sql_and_values(
+        backend.db_backend(),
+        format!("SELECT request.slug, request.version, request.revision, CAST(stage.expected_revision + 1 AS BIGINT) AS stage_revision, stage.artifact_registry, stage.artifact_repository, stage.artifact_manifest_digest, stage.payload_digest, stage.descriptor_digest, stage.provenance_reference, stage.provenance_digest, stage.provenance_policy_revision
+            FROM registry_publish_requests request JOIN registry_publish_external_staging stage ON stage.request_id=request.id
+            WHERE request.id={} AND request.status IN ('submitted','validating','approved','rejected','published') AND request.artifact_checksum_sha256 IS NOT NULL
+              AND stage.artifact_digest=('sha256:' || request.artifact_checksum_sha256) AND stage.source_evidence_kind='reproducible'
+              AND stage.source_reference IS NOT NULL AND stage.source_digest IS NOT NULL AND ({current})", backend.placeholder(1)),
+        vec![request_id.to_string().into()],
+    )).await.map_err(store_error)?.ok_or(ModuleGovernanceError::ExternalPublicationEvidenceSourceUnavailable)?;
+    let artifact = external_identity_from_row(&row)
+        .map_err(|_| ModuleGovernanceError::ExternalPublicationEvidenceSourceUnavailable)?;
+    Ok(ModuleExternalPublicationSource {
+        request_id: request_id.to_string(),
+        request_revision: required_column(&row, "revision")?,
+        stage_revision: required_column(&row, "stage_revision")?,
+        slug: required_column(&row, "slug")?,
+        version: required_column(&row, "version")?,
+        artifact,
+        provenance_reference: required_column(&row, "provenance_reference")?,
+        provenance_digest: required_column(&row, "provenance_digest")?,
+        provenance_policy_revision: required_column(&row, "provenance_policy_revision")?,
+    })
 }
 
 pub(crate) async fn external_prebuilt_supply_chain_evidence(
@@ -397,7 +469,6 @@ pub(crate) async fn external_prebuilt_supply_chain_evidence(
                  EXISTS (SELECT 1 FROM registry_publication_evidence AS admission \
                     WHERE admission.request_id = request.id \
                       AND admission.authority = 'platform_admission' \
-                      AND admission.subject_digest_sha256 = request.artifact_checksum_sha256 \
                       AND ({current_admission})) AS platform_admission_current \
                  FROM registry_publish_requests AS request WHERE request.id = {} \
                    AND request.submitted_at IS NOT NULL \

@@ -453,7 +453,7 @@ async fn engagement_writes_keep_provider_transaction_and_refuse_inherited_denial
     let read_state = rustok_forum::ForumVisibilityScopedReadStateService::new(db.clone())
         .with_taxonomy_port(Arc::new(port.clone()));
     assert!(
-        matches!(read_state.get_topic_read_state_with_audience_context(port.tenant, topic, security.clone(), context.clone()).await, Err(ForumError::TopicNotFound(id)) if id == topic)
+        matches!(read_state.get_topic_read_state_with_audience_context(rustok_api::StorageScope::try_from(port.tenant).unwrap(), topic, security.clone(), context.clone()).await, Err(ForumError::TopicNotFound(id)) if id == topic)
     );
 
     let mut transactional = port.clone();

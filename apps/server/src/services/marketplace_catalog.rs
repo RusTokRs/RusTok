@@ -808,8 +808,19 @@ pub struct RegistryExternalPrebuiltStageRequest {
     pub schema_version: u32,
     #[serde(default)]
     pub dry_run: bool,
+    /// Digest of the uploaded author-signed JSON metadata bundle.
     #[serde(rename = "artifactDigest")]
     pub artifact_digest: String,
+    #[serde(rename = "artifactRegistry")]
+    pub artifact_registry: String,
+    #[serde(rename = "artifactRepository")]
+    pub artifact_repository: String,
+    #[serde(rename = "artifactManifestDigest")]
+    pub artifact_manifest_digest: String,
+    #[serde(rename = "payloadDigest")]
+    pub payload_digest: String,
+    #[serde(rename = "descriptorDigest")]
+    pub descriptor_digest: String,
     #[serde(default, rename = "sourceReference")]
     pub source_reference: Option<String>,
     #[serde(default, rename = "sourceDigest")]

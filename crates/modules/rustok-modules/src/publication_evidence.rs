@@ -7,7 +7,8 @@ use thiserror::Error;
 use crate::{
     ArtifactAdmissionLimits, ArtifactPayloadKind, ArtifactVerificationEvidence,
     ControlPlaneInfrastructure, ModuleAlloyPublicationSource, ModuleArtifactPackage,
-    ModuleBuildServiceAttestationCommand, ModuleGovernanceError, ModulePlatformAdmissionCommand,
+    ModuleBuildServiceAttestationCommand, ModuleExternalArtifactIdentity,
+    ModuleExternalPublicationSource, ModuleGovernanceError, ModulePlatformAdmissionCommand,
     ModulePlatformPublicationSource, ModulePublicationEvidenceResult,
     ModuleValidationJobClaimIdentity, OciArtifactReference, SeaOrmModuleGovernanceService,
     TrustVerificationError, TrustVerificationRequest, TrustVerifier, normalize_module_registry_id,
@@ -221,6 +222,202 @@ impl ModuleAlloyPublicationEvidenceOwner for SeaOrmModuleGovernanceService {
     }
 }
 
+/// External artifacts obtain only platform admission, never a build-service
+/// receipt. The source is reloaded from the current immutable owner review.
+#[async_trait]
+pub trait ModuleExternalPublicationEvidenceOwner: Send + Sync {
+    async fn load_external_source(
+        &self,
+        request_id: &str,
+    ) -> Result<ModuleExternalPublicationSource, ModuleGovernanceError>;
+    async fn record_platform_admission(
+        &self,
+        command: ModulePlatformAdmissionCommand,
+    ) -> Result<ModulePublicationEvidenceResult, ModuleGovernanceError>;
+}
+
+#[async_trait]
+impl ModuleExternalPublicationEvidenceOwner for SeaOrmModuleGovernanceService {
+    async fn load_external_source(
+        &self,
+        request_id: &str,
+    ) -> Result<ModuleExternalPublicationSource, ModuleGovernanceError> {
+        self.load_external_publication_source(request_id).await
+    }
+    async fn record_platform_admission(
+        &self,
+        command: ModulePlatformAdmissionCommand,
+    ) -> Result<ModulePublicationEvidenceResult, ModuleGovernanceError> {
+        SeaOrmModuleGovernanceService::record_platform_admission(self, command).await
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ModuleExternalPublicationEvidenceCommand {
+    pub request_id: String,
+    pub validation_claim: ModuleValidationJobClaimIdentity,
+    pub expected_request_revision: i64,
+    /// Identity extracted from the exact author-signed validated bundle.
+    pub artifact: ModuleExternalArtifactIdentity,
+    pub registry_id: String,
+    pub trust_policy_revision: u64,
+    pub capability_policy_revision: u64,
+    pub actor_principal: serde_json::Value,
+}
+
+#[derive(Debug, Error)]
+pub enum ModuleExternalPublicationEvidenceError {
+    #[error("external publication command or configured repository is invalid")]
+    InvalidCommand,
+    #[error("external publication source is unavailable: {0}")]
+    Source(#[source] ModuleGovernanceError),
+    #[error(
+        "external artifact, reviewed provenance or repository does not match the immutable publication"
+    )]
+    IdentityMismatch,
+    #[error("external OCI registry is unavailable: {0}")]
+    Registry(#[source] ModulePublicationRegistryError),
+    #[error("external OCI artifact fetch failed: {0}")]
+    Fetch(#[source] crate::ModuleInstallationError),
+    #[error("external OCI package verification failed: {0}")]
+    Package(#[source] crate::ModuleInstallationError),
+    #[error("external isolated verification failed: {0}")]
+    Verification(#[source] TrustVerificationError),
+    #[error("external isolated verifier rejected the selected artifact")]
+    Rejected,
+    #[error("external platform admission could not be recorded: {0}")]
+    Record(#[source] ModuleGovernanceError),
+}
+
+pub struct ModuleExternalPublicationEvidenceProducer {
+    owner: Arc<dyn ModuleExternalPublicationEvidenceOwner>,
+    registries: Arc<dyn ModulePublicationArtifactRegistryProvider>,
+    verifier: Arc<dyn TrustVerifier>,
+    registry: String,
+    repository: String,
+    limits: ArtifactAdmissionLimits,
+    infrastructure: ControlPlaneInfrastructure,
+}
+
+impl ModuleExternalPublicationEvidenceProducer {
+    pub fn new(
+        owner: Arc<dyn ModuleExternalPublicationEvidenceOwner>,
+        registries: Arc<dyn ModulePublicationArtifactRegistryProvider>,
+        verifier: Arc<dyn TrustVerifier>,
+        registry: String,
+        repository: String,
+    ) -> Result<Self, ModuleExternalPublicationEvidenceError> {
+        // The owner accepts a neutral canonical selector, independently of
+        // the optional OCI Distribution publishing implementation.
+        OciArtifactReference::validate_canonical_repository(&registry, &repository)
+            .map_err(|_| ModuleExternalPublicationEvidenceError::InvalidCommand)?;
+        Ok(Self {
+            owner,
+            registries,
+            verifier,
+            registry,
+            repository,
+            limits: ArtifactAdmissionLimits::default(),
+            infrastructure: ControlPlaneInfrastructure::default(),
+        })
+    }
+
+    pub async fn produce(
+        &self,
+        command: ModuleExternalPublicationEvidenceCommand,
+    ) -> Result<ModulePublicationEvidenceResult, ModuleExternalPublicationEvidenceError> {
+        use ModuleExternalPublicationEvidenceError as Error;
+        if command.request_id.trim().is_empty()
+            || !(1..i64::MAX).contains(&command.expected_request_revision)
+            || command.artifact.validate().is_err()
+            || normalize_module_registry_id(&command.registry_id).as_deref()
+                != Some(command.registry_id.as_str())
+            || command.trust_policy_revision == 0
+            || command.capability_policy_revision == 0
+            || !command.actor_principal.is_object()
+        {
+            return Err(Error::InvalidCommand);
+        }
+        // Reject unapproved destinations before credential acquisition or network IO.
+        if command.artifact.reference.registry != self.registry
+            || command.artifact.reference.repository != self.repository
+        {
+            return Err(Error::IdentityMismatch);
+        }
+        let source = self
+            .owner
+            .load_external_source(&command.request_id)
+            .await
+            .map_err(Error::Source)?;
+        let policy = format!(
+            "trust:{};capability:{}",
+            command.trust_policy_revision, command.capability_policy_revision
+        );
+        if source.request_id != command.request_id
+            || source.request_revision != command.expected_request_revision
+            || source.artifact != command.artifact
+            || source.provenance_policy_revision != policy
+        {
+            return Err(Error::IdentityMismatch);
+        }
+        let verified = verify_published_artifact(
+            self.registries.as_ref(),
+            self.verifier.as_ref(),
+            self.limits,
+            &self.infrastructure,
+            PublishedArtifactVerificationInput {
+                reference: &source.artifact.reference,
+                expected_slug: &source.slug,
+                expected_version: &source.version,
+                expected_payload_digest: &source.artifact.payload_digest,
+                expected_descriptor: None,
+                expected_descriptor_digest: Some(&source.artifact.descriptor_digest),
+                trust_policy_revision: command.trust_policy_revision,
+                capability_policy_revision: command.capability_policy_revision,
+                expected_media_type: None,
+                expected_alloy_workspace_provenance: None,
+            },
+        )
+        .await
+        .map_err(|error| match error {
+            PublishedArtifactVerificationError::RegistryProvider(error) => Error::Registry(error),
+            PublishedArtifactVerificationError::RegistryFetch(error) => Error::Fetch(error),
+            PublishedArtifactVerificationError::PackageVerification(error) => Error::Package(error),
+            PublishedArtifactVerificationError::IdentityMismatch => Error::IdentityMismatch,
+            PublishedArtifactVerificationError::Verification(error) => Error::Verification(error),
+            PublishedArtifactVerificationError::Rejected => Error::Rejected,
+        })?;
+        if !verified.evidence.evidence.iter().any(|evidence| {
+            evidence.kind == crate::TrustEvidenceKind::Provenance
+                && evidence.reference == source.provenance_reference
+                && evidence.digest == source.provenance_digest
+        }) {
+            return Err(Error::IdentityMismatch);
+        }
+        let result = self
+            .owner
+            .record_platform_admission(ModulePlatformAdmissionCommand {
+                request_id: source.request_id,
+                validation_claim: Some(command.validation_claim),
+                expected_revision: source.request_revision,
+                stage_revision: source.stage_revision,
+                registry_id: command.registry_id,
+                reference: verified.reference,
+                descriptor: verified.descriptor,
+                evidence: verified.evidence,
+                actor_principal: command.actor_principal,
+            })
+            .await
+            .map_err(Error::Record)?;
+        if result.stage_revision != Some(source.stage_revision)
+            || result.attachment_revision.is_none()
+        {
+            return Err(Error::IdentityMismatch);
+        }
+        Ok(result)
+    }
+}
+
 /// Credential-owning adapter that creates an exact digest-pinned registry
 /// reader. Production implementations acquire only a short-lived lease for
 /// the registry/repository carried by `reference`.
@@ -264,6 +461,7 @@ struct PublishedArtifactVerificationInput<'a> {
     expected_version: &'a str,
     expected_payload_digest: &'a str,
     expected_descriptor: Option<&'a crate::ModuleArtifactDescriptor>,
+    expected_descriptor_digest: Option<&'a str>,
     trust_policy_revision: u64,
     capability_policy_revision: u64,
     expected_media_type: Option<&'a str>,
@@ -318,6 +516,9 @@ async fn verify_fetched_published_artifact(
         || input
             .expected_descriptor
             .is_some_and(|descriptor| package.descriptor != *descriptor)
+        || input.expected_descriptor_digest.is_some_and(|expected| {
+            crate::canonical_artifact_descriptor_digest(&package.descriptor) != expected
+        })
         || package.descriptor.payload_kind == ArtifactPayloadKind::StaticPromoted
         || input
             .expected_media_type
@@ -425,6 +626,7 @@ impl ModulePlatformPublicationEvidenceProducer {
                 expected_version: &source.version,
                 expected_payload_digest: &source.component_digest,
                 expected_descriptor: None,
+                expected_descriptor_digest: None,
                 trust_policy_revision: command.trust_policy_revision,
                 capability_policy_revision: command.capability_policy_revision,
                 expected_media_type: None,
@@ -575,6 +777,7 @@ impl ModuleAlloyPublicationEvidenceProducer {
                 expected_version: &source.version,
                 expected_payload_digest: &source.source_digest,
                 expected_descriptor: Some(&source.descriptor),
+                expected_descriptor_digest: None,
                 trust_policy_revision: command.trust_policy_revision,
                 capability_policy_revision: command.capability_policy_revision,
                 expected_media_type: Some(rustok_sandbox::RHAI_WORKSPACE_MEDIA_TYPE),
@@ -1093,5 +1296,172 @@ mod tests {
             requests[0].expected_alloy_workspace_provenance,
             Some(source.trust_provenance())
         );
+    }
+    struct ExternalOwner {
+        source: ModuleExternalPublicationSource,
+        admissions: Mutex<Vec<ModulePlatformAdmissionCommand>>,
+    }
+
+    #[async_trait]
+    impl ModuleExternalPublicationEvidenceOwner for ExternalOwner {
+        async fn load_external_source(
+            &self,
+            _: &str,
+        ) -> Result<ModuleExternalPublicationSource, ModuleGovernanceError> {
+            Ok(self.source.clone())
+        }
+        async fn record_platform_admission(
+            &self,
+            command: ModulePlatformAdmissionCommand,
+        ) -> Result<ModulePublicationEvidenceResult, ModuleGovernanceError> {
+            let request_revision = command.expected_revision + 1;
+            let stage_revision = command.stage_revision;
+            self.admissions.lock().unwrap().push(command);
+            Ok(ModulePublicationEvidenceResult {
+                evidence_id: "external-admission".into(),
+                recorded: true,
+                attachment_revision: Some(2),
+                stage_revision: Some(stage_revision),
+                request_revision,
+            })
+        }
+    }
+
+    struct CountedRegistryProvider {
+        inner: RegistryProvider,
+        requests: Mutex<Vec<OciArtifactReference>>,
+    }
+    #[async_trait]
+    impl ModulePublicationArtifactRegistryProvider for CountedRegistryProvider {
+        async fn registry_for(
+            &self,
+            reference: &OciArtifactReference,
+        ) -> Result<Arc<dyn ArtifactRegistry>, ModulePublicationRegistryError> {
+            self.requests.lock().unwrap().push(reference.clone());
+            self.inner.registry_for(reference).await
+        }
+    }
+
+    #[tokio::test]
+    async fn external_producer_denies_unreviewed_identity_before_credentials_and_binds_provenance()
+    {
+        let payload = b"external executable".to_vec();
+        let descriptor = descriptor(&payload);
+        let reference = reference('8');
+        let identity = ModuleExternalArtifactIdentity {
+            reference: reference.clone(),
+            payload_digest: descriptor.artifact_digest.clone(),
+            descriptor_digest: canonical_artifact_descriptor_digest(&descriptor),
+        };
+        let source = ModuleExternalPublicationSource {
+            request_id: "request-1".into(),
+            request_revision: 4,
+            stage_revision: 3,
+            slug: descriptor.slug.clone(),
+            version: descriptor.version.clone(),
+            artifact: identity.clone(),
+            provenance_reference: format!("oci://{}#Provenance", reference.canonical()),
+            provenance_digest: digest('6'),
+            provenance_policy_revision: "trust:7;capability:9".into(),
+        };
+        let provider = Arc::new(CountedRegistryProvider {
+            inner: RegistryProvider {
+                package: ModuleArtifactPackage {
+                    reference: reference.clone(),
+                    descriptor: descriptor.clone(),
+                    media_type: crate::MODULE_ARTIFACT_WASM_COMPONENT_MEDIA_TYPE.into(),
+                    payload: ArtifactPayloadSource::Bytes(payload),
+                },
+            },
+            requests: Mutex::new(vec![]),
+        });
+        let owner = Arc::new(ExternalOwner {
+            source: source.clone(),
+            admissions: Mutex::new(vec![]),
+        });
+        let verifier = Arc::new(AlloyVerifier {
+            requests: Mutex::new(vec![]),
+        });
+        assert!(matches!(
+            ModuleExternalPublicationEvidenceProducer::new(
+                owner.clone(),
+                provider.clone(),
+                verifier.clone(),
+                "Registry.example".into(),
+                reference.repository.clone(),
+            ),
+            Err(ModuleExternalPublicationEvidenceError::InvalidCommand)
+        ));
+        let producer = ModuleExternalPublicationEvidenceProducer::new(
+            owner.clone(),
+            provider.clone(),
+            verifier.clone(),
+            reference.registry.clone(),
+            reference.repository.clone(),
+        )
+        .unwrap();
+        let command = ModuleExternalPublicationEvidenceCommand {
+            request_id: source.request_id,
+            validation_claim: ModuleValidationJobClaimIdentity {
+                validation_job_id: "job".into(),
+                claim_token: "token".into(),
+            },
+            expected_request_revision: 4,
+            artifact: identity,
+            registry_id: "local".into(),
+            trust_policy_revision: 7,
+            capability_policy_revision: 9,
+            actor_principal: serde_json::json!({"kind":"service","id":"worker"}),
+        };
+        let mut foreign = command.clone();
+        foreign.artifact.reference.repository = "modules/foreign".into();
+        assert!(matches!(
+            producer.produce(foreign).await,
+            Err(ModuleExternalPublicationEvidenceError::IdentityMismatch)
+        ));
+        let mut changed = command.clone();
+        changed.artifact.reference.digest = digest('9');
+        assert!(matches!(
+            producer.produce(changed).await,
+            Err(ModuleExternalPublicationEvidenceError::IdentityMismatch)
+        ));
+        let mut stale = command.clone();
+        stale.trust_policy_revision = 8;
+        assert!(matches!(
+            producer.produce(stale).await,
+            Err(ModuleExternalPublicationEvidenceError::IdentityMismatch)
+        ));
+        assert!(provider.requests.lock().unwrap().is_empty());
+        let mut unreviewed = owner.source.clone();
+        unreviewed.provenance_digest = digest('f');
+        let wrong_owner = Arc::new(ExternalOwner {
+            source: unreviewed,
+            admissions: Mutex::new(vec![]),
+        });
+        let denied = ModuleExternalPublicationEvidenceProducer::new(
+            wrong_owner.clone(),
+            provider.clone(),
+            verifier.clone(),
+            reference.registry.clone(),
+            reference.repository.clone(),
+        )
+        .unwrap();
+        assert!(matches!(
+            denied.produce(command.clone()).await,
+            Err(ModuleExternalPublicationEvidenceError::IdentityMismatch)
+        ));
+        assert!(wrong_owner.admissions.lock().unwrap().is_empty());
+        let result = producer.produce(command.clone()).await.unwrap();
+        assert_eq!(result.request_revision, 5);
+        let records = owner.admissions.lock().unwrap();
+        assert_eq!(records.len(), 1);
+        assert_eq!(
+            records[0].validation_claim.as_ref(),
+            Some(&command.validation_claim)
+        );
+        assert_eq!(records[0].reference, reference);
+        assert_eq!(records[0].descriptor, descriptor);
+        assert_eq!(provider.requests.lock().unwrap().len(), 2);
+        assert_eq!(verifier.requests.lock().unwrap().len(), 2);
     }
 }

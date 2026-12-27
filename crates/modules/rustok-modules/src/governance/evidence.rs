@@ -263,13 +263,20 @@ impl SeaOrmModuleGovernanceService {
                     mark(3),
                     mark(4)
                 ),
-                _ => format!("stage.artifact_digest = {}", mark(3)),
+                ModulePublicationArtifactOrigin::ExternalPrebuilt => format!(
+                    "stage.artifact_manifest_digest = {} AND stage.payload_digest = {}",
+                    mark(3),
+                    mark(4)
+                ),
+                ModulePublicationArtifactOrigin::AlloyAuthored => {
+                    format!("stage.artifact_digest = {}", mark(3))
+                }
             };
             let mut values = vec![
                 command.request_id.clone().into(),
                 (admission.stage_revision - 1).into(),
             ];
-            if origin == ModulePublicationArtifactOrigin::PlatformBuilt {
+            if origin != ModulePublicationArtifactOrigin::AlloyAuthored {
                 values.push(admission.reference.digest.clone().into());
             }
             values.push(admission.evidence.payload_digest.clone().into());
@@ -319,14 +326,32 @@ impl SeaOrmModuleGovernanceService {
                     }
                 }
                 origin if origin == ModulePublicationArtifactOrigin::ExternalPrebuilt.as_str() => {
-                    let checksum = request
-                        .try_get::<Option<String>>("", "artifact_checksum_sha256")
-                        .map_err(store_error)?
-                        .filter(|checksum| is_sha256_hex(checksum))
-                        .ok_or(ModuleGovernanceError::PublishRequestMissingArtifactChecksum)?;
-                    let artifact_digest = format!("sha256:{checksum}");
-                    if platform_admission.evidence.payload_digest != artifact_digest
-                        || platform_admission.descriptor.artifact_digest != artifact_digest
+                    let source = super::staging_external::load_current_external_publication_source(
+                        &tx,
+                        &command.request_id,
+                    )
+                    .await?;
+                    let provenance_matches =
+                        platform_admission.evidence.evidence.iter().any(|evidence| {
+                            evidence.kind == crate::TrustEvidenceKind::Provenance
+                                && evidence.reference == source.provenance_reference
+                                && evidence.digest == source.provenance_digest
+                        });
+                    if platform_admission.validation_claim.is_none()
+                        || source.stage_revision != platform_admission.stage_revision
+                        || source.request_revision != request_revision
+                        || source.artifact.reference != platform_admission.reference
+                        || source.artifact.payload_digest
+                            != platform_admission.evidence.payload_digest
+                        || source.artifact.descriptor_digest
+                            != crate::canonical_artifact_descriptor_digest(
+                                &platform_admission.descriptor,
+                            )
+                        || source.provenance_policy_revision
+                            != super::helpers::platform_admission_policy_revision(
+                                &platform_admission.evidence,
+                            )
+                        || !provenance_matches
                     {
                         return Err(ModuleGovernanceError::InvalidPlatformAdmissionCommand);
                     }

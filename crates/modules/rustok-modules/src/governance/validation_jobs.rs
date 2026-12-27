@@ -106,6 +106,20 @@ impl SeaOrmModuleGovernanceService {
                 status,
             ));
         }
+        if artifact_origin == ModulePublicationArtifactOrigin::ExternalPrebuilt {
+            match super::staging_external::load_current_external_publication_source(
+                &tx,
+                &request_id,
+            )
+            .await
+            {
+                Ok(_) => {}
+                Err(ModuleGovernanceError::ExternalPublicationEvidenceSourceUnavailable) => {
+                    return Err(ModuleGovernanceError::PublishRequestMissingExternalPrebuiltStage);
+                }
+                Err(error) => return Err(error),
+            }
+        }
         let actor = validation_stage_actor_label(&command.actor_principal)?;
         let actor_json = command.actor_principal.clone();
         if status != "validating" {

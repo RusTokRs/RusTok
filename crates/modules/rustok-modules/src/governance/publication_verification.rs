@@ -325,18 +325,13 @@ pub(crate) async fn verify_publish_request_prerequisites(
                         "SELECT 1 FROM registry_publication_evidence AS platform \
                              WHERE platform.request_id = {} \
                                AND platform.authority = 'platform_admission' \
-                               AND platform.subject_digest_sha256 = {} \
                                AND ({current_platform}) \
                              LIMIT 1",
                         mark(1),
-                        mark(2),
                         current_platform =
                             current_platform_admission_exists_sql(artifact_origin, "platform"),
                     ),
-                    vec![
-                        command.request_id.clone().into(),
-                        checksum_sha256.clone().into(),
-                    ],
+                    vec![command.request_id.clone().into()],
                 ))
                 .await
                 .map_err(store_error)?
