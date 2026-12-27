@@ -278,6 +278,15 @@ Standalone managed schedule worker now consumes the database due-slot
 contract and preserves the in-flight capture on cooperative shutdown.
 [Run 52081093376](https://github.com/RusTokRs/RusTok/actions/runs/52081093376) on `73f3e978` passed all 26 exact targeted invocations and scoped formatting. The real standalone worker waited on the database clock, acquired the due claim, received SIGTERM while the claim was outstanding and completed archive publication and writer resumption before exiting successfully. Idle and blocked ticks accepted deliberately invalid source configuration without invoking capture. [Redacted roundtrip evidence](https://github.com/RusTokRs/RusTok/actions/runs/52081093376/artifacts/17965096807).
 
+The same exact scheduled capture CI fixture now also requires a cold restore
+of its byte-identical published archive into a newer synthetic composition,
+with the original vault copy absent and both disposable source and control
+databases refusing connections. The new target must preserve historical
+journal rows and object hashes, apply only the two reviewed new migrations,
+and exclude later source data and objects. The original source and control
+publication must survive unchanged. The new redacted evidence is pending CI;
+this does not authorize serving, cutover or production recovery.
+
 Required Backup registration and independent health evidence:
 [Platform Backup Core run 52084753845](https://github.com/RusTokRs/RusTok/actions/runs/52084753845)
 on `97c86f943` passed three exact invocations, including the compiled

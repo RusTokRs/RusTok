@@ -3101,6 +3101,14 @@ async fn scheduled_capture_publishes_actual_archive_once() {
         "SELECT json_build_object('database',current_database(),'identity',json_build_object('system_identifier',system_identifier::text,'database_oid',(SELECT oid::bigint FROM pg_catalog.pg_database WHERE datname=current_database()))) FROM pg_catalog.pg_control_system()",
     );
     let source: CaptureSource = serde_json::from_str(&source_json).unwrap();
+    // The earlier forward fixture deliberately emptied the optional owner.
+    // Populate a distinct capture-point row in the actual scheduled backup.
+    sql(
+        SOURCE,
+        "forward_backup",
+        "forward_source",
+        "INSERT INTO business_notes VALUES (100,1,'scheduled capture point')",
+    );
     let current = control.schedule_status().await.unwrap();
     let revision = current.schedule.unwrap().revision;
     let change = ScheduleChange {
@@ -3360,6 +3368,30 @@ async fn scheduled_capture_publishes_actual_archive_once() {
             .await
             .is_err()
     );
+    // Transfer the scheduler's exact published bytes out of the vault. No
+    // re-packing, file-list reconstruction or catalog-derived substitute.
+    let cold_root = tempfile::tempdir().unwrap();
+    let transferred = cold_root.path().join("published.tar");
+    assert_eq!(
+        fs::copy(&archived, &transferred).unwrap(),
+        fs::metadata(&archived).unwrap().len()
+    );
+    assert_eq!(
+        digest(&fs::read(&transferred).unwrap()),
+        receipt.archive_sha256
+    );
+    let later = b"not present at the scheduled capture point";
+    fs::write(local_root.join("restore/later.bin"), later).unwrap();
+    sql(
+        SOURCE,
+        "forward_backup",
+        "forward_source",
+        &format!(
+            "INSERT INTO recovery_records VALUES (2,'Later','restore/later.bin','{}',{}); INSERT INTO business_notes VALUES (101,2,'after scheduled capture')",
+            digest(later),
+            later.len()
+        ),
+    );
     // A lost copy is not silently recreated by a retry.
     fs::remove_file(&archived).unwrap();
     assert!(!call(&source_json, &claim_id).status.success());
@@ -3514,4 +3546,305 @@ async fn scheduled_capture_publishes_actual_archive_once() {
             .is_some()
     );
     control.close().await.unwrap();
+
+    // Disaster rehearsal: both original application and control databases are
+    // unreachable, even to their original owners. These are exclusively the
+    // named disposable CI databases. The recovered installation only receives
+    // the transferred archive and its own executable inventory/credentials.
+    assert_eq!(
+        std::env::var("RUSTOK_BACKUP_CONTROL_DATABASE").as_deref(),
+        Ok("rustok_backup_control_ci")
+    );
+    for (port, database, owner) in [
+        (SOURCE, "forward_source", "forward_backup"),
+        (5434, "rustok_backup_control_ci", "backup_control_operator"),
+    ] {
+        assert_eq!(
+            sql(
+                port,
+                "postgres",
+                "postgres",
+                &format!("SELECT count(*) FROM pg_stat_activity WHERE datname='{database}'")
+            ),
+            "0"
+        );
+        sql(
+            port,
+            "postgres",
+            "postgres",
+            &format!("ALTER DATABASE {database} ALLOW_CONNECTIONS false"),
+        );
+        let refused = command("psql", port, owner, database)
+            .args(["-XAtq", "--no-password", "--command", "SELECT 1"])
+            .output()
+            .unwrap();
+        assert!(!refused.status.success());
+        assert!(
+            String::from_utf8_lossy(&refused.stderr)
+                .contains("not currently accepting connections")
+        );
+    }
+
+    assert!(!archived.exists());
+    let cold = |args: &[&str]| invoke(TARGET, "forward_restore", "postgres", args);
+    success(
+        cold(&["verify", path(&transferred)]),
+        "offline verification of scheduled archive",
+    );
+    let newer = cold_root.path().join("newer");
+    let target_plan = stage_identity(&newer, true, false);
+    let target_modules = create_composition(&newer, true);
+    let parent = cold_root.path().join("isolated");
+    fs::create_dir(&parent).unwrap();
+    let preview: Value = serde_json::from_str(&success(
+        cold(&[
+            "preview-restore",
+            path(&transferred),
+            path(&target_modules),
+            path(&target_plan),
+            path(&newer),
+        ]),
+        "offline comparison to newer owner inventory",
+    ))
+    .unwrap();
+    assert_eq!(
+        preview["additional_target_modules"],
+        json!(["fixture_extra"])
+    );
+    assert_eq!(
+        preview["identity_preview"]["changed_module_versions"],
+        json!([{"slug":"fixture_base","source_version":"0.1.0","target_version":"0.2.0"}])
+    );
+    assert_eq!(preview["forward_review"]["candidate_available"], true);
+    assert_eq!(preview["forward_review"]["execution_authorized"], false);
+    assert_eq!(preview["restore_authorized"], false);
+    let reviewed: Value = serde_json::from_str(&success(
+        cold(&[
+            "preview-full-restore",
+            path(&transferred),
+            path(&target_modules),
+        ]),
+        "review exact scheduled archive",
+    ))
+    .unwrap();
+    assert_eq!(reviewed["plan"]["archive_sha256"], receipt.archive_sha256);
+    assert_eq!(reviewed["plan"]["excluded_modules"], json!([]));
+    assert_eq!(reviewed["plan"]["serving_authorized"], false);
+    let ack = reviewed["acknowledgement_sha256"].as_str().unwrap();
+    let imported: Value = serde_json::from_str(&success(
+        cold(&[
+            "restore-db-full",
+            "--isolated-target",
+            "--trusted-archive",
+            "--acknowledge",
+            ack,
+            path(&transferred),
+            path(&parent),
+            path(&target_modules),
+        ]),
+        "isolated import without original server or catalog",
+    ))
+    .unwrap();
+    assert_eq!(imported["serving_authorized"], false);
+    assert_eq!(imported["migration_authorized"], false);
+    let db = imported["database"].as_str().unwrap();
+    let staged = imported["staging"].as_str().unwrap();
+    let journal = || -> rustok_backup_archive::MigrationJournal {
+        serde_json::from_str(&success(
+            invoke(
+                TARGET,
+                "forward_restore",
+                db,
+                &["observe-migration-journal"],
+            ),
+            "observe actual recovered journal",
+        ))
+        .unwrap()
+    };
+    assert_eq!(journal(), manifest.migration_journal);
+    let request = RestoredPhasePreview::read(
+        success(
+            cold(&[
+                "prepare-full-migrations",
+                path(&transferred),
+                staged,
+                path(&target_modules),
+                path(&target_plan),
+                path(&newer),
+            ]),
+            "prepare exact scheduled archive forward phase",
+        )
+        .as_bytes(),
+    )
+    .unwrap();
+    assert_eq!(request.request.archive_sha256, receipt.archive_sha256);
+    assert_eq!(request.request.phase.isolated_database, db);
+    assert_eq!(request.request.phase.steps, [BACKFILL, EXTRA]);
+    let target_url = url(TARGET, "forward_restore", db);
+    let mut runner = StepRunner::connect_acknowledged_restored_phase(
+        &target_url,
+        inventory(true, false, false),
+        request.clone(),
+        &request.acknowledgement_sha256,
+    )
+    .await
+    .unwrap();
+    for step in [BACKFILL, EXTRA] {
+        assert_eq!(runner.apply_next().await.unwrap().as_deref(), Some(step));
+    }
+    assert!(runner.apply_next().await.unwrap().is_none());
+    runner.close().await.unwrap();
+    let finished = journal();
+    assert_eq!(finished.entries.len(), 4);
+    for row in &manifest.migration_journal.entries {
+        assert!(finished.entries.contains(row));
+    }
+    let mut replay = StepRunner::connect_acknowledged_restored_phase(
+        &target_url,
+        inventory(true, false, false),
+        request.clone(),
+        &request.acknowledgement_sha256,
+    )
+    .await
+    .unwrap();
+    assert!(replay.apply_next().await.unwrap().is_none());
+    replay.close().await.unwrap();
+    assert_eq!(journal(), finished);
+
+    let restored_root = PathBuf::from(
+        success(
+            cold(&["restore-local-storage", path(&transferred), path(&parent)]),
+            "restore exact scheduled archive Storage",
+        )
+        .trim(),
+    );
+    let storage: rustok_backup_archive::LocalStorageVerification = serde_json::from_str(&success(
+        cold(&[
+            "verify-local-storage",
+            "--writers-drained",
+            "--archive-sha256",
+            &receipt.archive_sha256,
+            path(&transferred),
+            path(&restored_root),
+        ]),
+        "independently verify recovered Storage",
+    ))
+    .unwrap();
+    assert!(storage.archive_objects_match);
+    assert!(!storage.serving_authorized);
+    assert_eq!(storage.archive_sha256, receipt.archive_sha256);
+    assert_eq!(storage.object_count, 2);
+    let restored_payload = fs::read(restored_root.join("restore/file.bin")).unwrap();
+    assert_eq!(restored_payload, payload);
+    assert_eq!(
+        fs::read(restored_root.join("restore/empty.bin")).unwrap(),
+        b""
+    );
+    assert!(!restored_root.join("restore/later.bin").exists());
+    assert_eq!(
+        sql(
+            TARGET,
+            "forward_restore",
+            db,
+            "SELECT id,normalized_label,object_key,object_sha256,object_bytes FROM recovery_records ORDER BY id"
+        ),
+        format!(
+            "1|historical|restore/file.bin|{}|{}",
+            digest(&restored_payload),
+            restored_payload.len()
+        )
+    );
+    assert_eq!(
+        sql(
+            TARGET,
+            "forward_restore",
+            db,
+            "SELECT id,note FROM business_notes ORDER BY id"
+        ),
+        "100|scheduled capture point"
+    );
+    assert_eq!(
+        sql(
+            TARGET,
+            "forward_restore",
+            db,
+            "SELECT id,value FROM extra_preferences"
+        ),
+        "1|default"
+    );
+    let denied = command("psql", TARGET, "forward_reader", db)
+        .args(["-XAtq", "--no-password", "--command", "SELECT 1"])
+        .output()
+        .unwrap();
+    assert!(!denied.status.success());
+    assert!(String::from_utf8_lossy(&denied.stderr).contains("permission denied"));
+    assert_eq!(
+        digest(&fs::read(&transferred).unwrap()),
+        receipt.archive_sha256
+    );
+
+    // Re-open only the disposable original databases after the isolated
+    // verification; verify the later data/objects and publication persisted.
+    for (port, database, _) in [
+        (SOURCE, "forward_source", "forward_backup"),
+        (5434, "rustok_backup_control_ci", "backup_control_operator"),
+    ] {
+        sql(
+            port,
+            "postgres",
+            "postgres",
+            &format!("ALTER DATABASE {database} ALLOW_CONNECTIONS true"),
+        );
+    }
+    assert_eq!(
+        sql(
+            SOURCE,
+            "forward_backup",
+            "forward_source",
+            "SELECT id,note FROM business_notes ORDER BY id"
+        ),
+        "100|scheduled capture point\n101|after scheduled capture"
+    );
+    assert_eq!(
+        sql(
+            SOURCE,
+            "forward_backup",
+            "forward_source",
+            "SELECT count(*) FROM recovery_records"
+        ),
+        "2"
+    );
+    assert_eq!(
+        fs::read(local_root.join("restore/later.bin")).unwrap(),
+        later
+    );
+    let control = RecoveryLedger::connect(ControlDatabaseConfig::from_env().unwrap())
+        .await
+        .unwrap();
+    assert_eq!(
+        control
+            .scheduled_publication(receipt.claim_id)
+            .await
+            .unwrap(),
+        Some(receipt)
+    );
+    control.close().await.unwrap();
+
+    println!(
+        "backup-scheduled-cold: {}",
+        json!({
+            "scope": "disposable-scheduler-vault-cold-restore",
+            "exact_publication_digest": true,
+            "original_archive_absent": true,
+            "source_and_control_connections_refused": true,
+            "captured_journal_rows": manifest.migration_journal.entries.len(),
+            "restored_journal_rows": finished.entries.len(),
+            "restored_objects": storage.object_count,
+            "post_capture_row_and_object_excluded": true,
+            "source_post_capture_data_preserved": true,
+            "original_publication_preserved": true,
+            "forward_phase_replay_noop": true,
+            "serving_authorized": false
+        })
+    );
 }

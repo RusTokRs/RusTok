@@ -154,10 +154,20 @@ passed all 29 exact invocations. Repeat [Admin 52115344557](https://github.com/R
 on `dd44dfc` is pending; the two-client and catalog immutability gate is not
 yet established.
 
-After connected CLI/Admin parity, join existing scheduled-vault publication
-and offline restore evidence: transfer the exact scheduler-published archive
-digest to an independent scratch root; verify/preview without the old app or
-live catalog; restore into fresh PostgreSQL and Local Storage with compatible
-changed owner membership, recheck journal/file hashes and exclude one
-post-capture row and file. Keep serving and external effects fenced and label
-synthetic target evidence as fixture-only. No remote replication is inferred.
+The scheduled-vault cold-restore acceptance is now implemented in the
+existing exact scheduled capture CI case, independently of browser acceptance.
+It transfers the exact scheduler-published bytes to a separate private scratch
+root before the original vault copy is removed. After the worker and
+reconciliation finish, the two named disposable source/control databases
+refuse connections, including to their owners. The offline archive utility
+verifies and previews the transferred bytes against a newer synthetic owner
+composition, then imports into a fresh PostgreSQL database and Local Storage
+root. The canonical acknowledged migration runner applies only the two new
+steps, checks historical journal timestamps and no-op replay, and checks
+database-referenced bytes against the restored objects. A later source
+row and file must be absent from the restored copy and preserved at the
+source. The durable original publication must still match after the control
+database is reopened. The focused workflow requires a separate redacted
+cold-restore receipt. CI evidence is pending; no remote replication,
+production database shutdown, installed release compatibility or serving
+authority is inferred.
