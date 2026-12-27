@@ -64,6 +64,24 @@ check of concurrent pending-intent admission, immutable replay,
 cancellation, durable expiry and unchanged schedule/catalog, before the
 worker claim or connected Create action is admitted. Evidence pending.
 
+[Admin 52120431685](https://github.com/RusTokRs/RusTok/actions/runs/52120431685)
+on `aa887ae` passed both owner jobs, eight exact Leptos/portable invocations,
+CSR/hydrate WASM, four Next owner API/model checks and shared grid rendering,
+host typecheck and lint. Roundtrip 52120431544 passed 30 exact checks and
+Core 52120431644 passed both jobs. Actual browser schedule mutation is still
+pending.
+
+The shared capture-claim increment requires an explicit independent schema
+upgrade and distinct manual versus scheduled origin under one exclusive
+lock. A direct contention fixture checks manual/scheduled conflict,
+cancellation/expiry after claim refusal, same-attempt replay and preservation
+of the scheduled slot. The standalone worker then consumes an actual manual
+request with the schedule disabled, using the same fenced archive pipeline.
+CI requires the restored later PostgreSQL row and three verified Local Storage
+objects, exact publication digest, resumed writers, unchanged disabled schedule,
+no repeated capture and a redacted manual-capture receipt. Evidence pending.
+No production deployment or connected Create admission is inferred.
+
 The [Platform Backup Roundtrip workflow](../../.github/workflows/platform-backup-roundtrip.yml)
 runs exact archive/refusal and module composition preview controls and the real isolated PostgreSQL +
 Local Storage roundtrip (two disposable PostgreSQL 16 clusters, synthetic

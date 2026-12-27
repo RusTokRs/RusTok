@@ -228,3 +228,204 @@ async fn manual_request_is_immutable_expires_and_never_changes_schedule() {
     left.close().await.unwrap();
     right.close().await.unwrap();
 }
+
+#[tokio::test]
+#[ignore = "requires disposable independent PostgreSQL after the manual request fixture"]
+async fn manual_and_scheduled_claims_share_one_exclusive_execution_gate() {
+    use rustok_backup::{CaptureOrigin, ClaimOutcome, ScheduleChange};
+    assert_eq!(
+        std::env::var("RUSTOK_BACKUP_ROUNDTRIP_CI").as_deref(),
+        Ok("1")
+    );
+    let left = RecoveryLedger::connect(ControlDatabaseConfig::from_env().unwrap())
+        .await
+        .unwrap();
+    let right = RecoveryLedger::connect(ControlDatabaseConfig::from_env().unwrap())
+        .await
+        .unwrap();
+    assert!(!left.manual_claims_enabled().await.unwrap());
+    let init = std::process::Command::new(env!("CARGO_BIN_EXE_rustok-backup-control"))
+        .args(["init-manual-claims", "--confirm"])
+        .output()
+        .unwrap();
+    assert!(init.status.success(), "manual claim schema initialization");
+    assert!(left.manual_claims_enabled().await.unwrap());
+    assert!(matches!(
+        left.initialize_manual_claims().await,
+        Err(LedgerError::ManualClaimsAlreadyInitialized)
+    ));
+
+    let initial = left.schedule_status().await.unwrap();
+    let current = initial.schedule.as_ref().unwrap();
+    let actor = Uuid::new_v4();
+    let vault_id = current.change.vault_id;
+    let change = ScheduleChange {
+        request_id: Uuid::new_v4(),
+        actor_id: actor,
+        expected_revision: current.revision,
+        enabled: true,
+        first_due_epoch: initial.observed_epoch + 4,
+        interval_hours: 24,
+        vault_id,
+    };
+    let schedule = left.change_schedule(&change).await.unwrap();
+    let request = ManualCaptureIntent {
+        request_id: Uuid::new_v4(),
+        actor_id: actor,
+        vault_id,
+    };
+    assert_eq!(
+        right.request_manual_capture(&request).await.unwrap().state,
+        ManualCaptureState::Pending
+    );
+    for _ in 0..100 {
+        if left.schedule_status().await.unwrap().due_epoch.is_some() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    assert_eq!(
+        left.schedule_status().await.unwrap().due_epoch,
+        Some(change.first_due_epoch)
+    );
+    let scheduled_id = Uuid::new_v4();
+    let manual_id = Uuid::new_v4();
+    let scheduled_worker = Uuid::new_v4();
+    let manual_worker = Uuid::new_v4();
+    let (a, b) = tokio::join!(
+        left.claim_due(scheduled_id, scheduled_worker, schedule.revision),
+        right.claim_manual_capture(manual_id, manual_worker, request.request_id, vault_id)
+    );
+    let winner = match (a.unwrap(), b.unwrap()) {
+        (ClaimOutcome::Acquired { claim }, ClaimOutcome::Blocked { claim: blocked })
+        | (ClaimOutcome::Blocked { claim: blocked }, ClaimOutcome::Acquired { claim }) => {
+            assert_eq!(claim, blocked);
+            claim
+        }
+        other => panic!("expected exactly one capture claim, got {other:?}"),
+    };
+    assert_eq!(
+        left.schedule_status().await.unwrap().outstanding,
+        Some(winner.clone())
+    );
+    assert!(left.schedule_status().await.unwrap().due_epoch.is_none());
+    let manual = if matches!(winner.origin, CaptureOrigin::Manual { .. }) {
+        assert_eq!(
+            winner.origin,
+            CaptureOrigin::Manual {
+                request_id: request.request_id
+            }
+        );
+        winner
+    } else {
+        assert_eq!(
+            winner.origin,
+            CaptureOrigin::Scheduled {
+                revision: schedule.revision,
+                due_epoch: change.first_due_epoch
+            }
+        );
+        left.abandon_claim(winner.claim_id, actor).await.unwrap();
+        let ClaimOutcome::Acquired { claim } = right
+            .claim_manual_capture(manual_id, manual_worker, request.request_id, vault_id)
+            .await
+            .unwrap()
+        else {
+            panic!("pending manual intent was not acquired after schedule abandonment")
+        };
+        claim
+    };
+    assert_eq!(manual.claim_id, manual_id);
+    assert_eq!(
+        manual.origin,
+        CaptureOrigin::Manual {
+            request_id: request.request_id
+        }
+    );
+    let status = left
+        .manual_capture_status(request.request_id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(status.state, ManualCaptureState::Claimed);
+    assert_eq!(status.claim_id, Some(manual_id));
+    assert!(status.claimed_epoch.is_some());
+    assert_eq!(left.pending_manual_capture().await.unwrap(), None);
+    assert!(matches!(
+        left.cancel_manual_capture(request.request_id, actor).await,
+        Err(LedgerError::Conflict)
+    ));
+    assert_eq!(
+        right
+            .claim_manual_capture(manual_id, manual_worker, request.request_id, vault_id)
+            .await
+            .unwrap(),
+        ClaimOutcome::Existing {
+            claim: manual.clone()
+        }
+    );
+    assert!(matches!(
+        right
+            .claim_manual_capture(manual_id, Uuid::new_v4(), request.request_id, vault_id)
+            .await,
+        Err(LedgerError::Conflict)
+    ));
+    assert!(matches!(
+        right
+            .claim_manual_capture(Uuid::new_v4(), manual_worker, request.request_id, vault_id)
+            .await,
+        Err(LedgerError::Conflict)
+    ));
+    assert_eq!(
+        left.claim_due(Uuid::new_v4(), scheduled_worker, schedule.revision)
+            .await
+            .unwrap(),
+        ClaimOutcome::Blocked {
+            claim: manual.clone()
+        }
+    );
+    left.abandon_claim(manual_id, actor).await.unwrap();
+    assert_eq!(
+        left.manual_capture_status(request.request_id)
+            .await
+            .unwrap()
+            .unwrap()
+            .state,
+        ManualCaptureState::Abandoned
+    );
+    assert!(matches!(
+        right
+            .claim_manual_capture(Uuid::new_v4(), manual_worker, request.request_id, vault_id)
+            .await,
+        Err(LedgerError::Conflict)
+    ));
+    assert!(left.schedule_status().await.unwrap().outstanding.is_none());
+    // A manual attempt cannot consume an unclaimed schedule slot.
+    if left.schedule_status().await.unwrap().due_epoch.is_some() {
+        let ClaimOutcome::Acquired { claim } = left
+            .claim_due(Uuid::new_v4(), scheduled_worker, schedule.revision)
+            .await
+            .unwrap()
+        else {
+            panic!("manual claim consumed the scheduled slot")
+        };
+        assert_eq!(
+            claim.origin,
+            CaptureOrigin::Scheduled {
+                revision: schedule.revision,
+                due_epoch: change.first_due_epoch
+            }
+        );
+        left.abandon_claim(claim.claim_id, actor).await.unwrap();
+    }
+    let disabled = ScheduleChange {
+        request_id: Uuid::new_v4(),
+        expected_revision: schedule.revision,
+        enabled: false,
+        ..change
+    };
+    left.change_schedule(&disabled).await.unwrap();
+    assert!(left.schedule_status().await.unwrap().outstanding.is_none());
+    left.close().await.unwrap();
+    right.close().await.unwrap();
+}

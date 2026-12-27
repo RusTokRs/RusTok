@@ -1,6 +1,6 @@
 //! Immutable actual capture start and durable copy publication evidence.
 
-use super::schedule::{LOCK, ScheduleClaim, claim, finish_tx};
+use super::schedule::{CaptureClaim, LOCK, claim, finish_tx};
 use super::{
     ConnectionTrait, LedgerError, RecoveryLedger, RestoredDatabaseIdentity, Result,
     TransactionTrait, VaultPin, stmt, valid_sha256, verify_pin,
@@ -65,7 +65,7 @@ pub struct CaptureStart {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ScheduledPublication {
+pub struct CapturePublication {
     pub claim_id: Uuid,
     pub archive_sha256: String,
     pub vault_id: Uuid,
@@ -75,9 +75,9 @@ pub struct ScheduledPublication {
 pub(super) async fn load_publication(
     tx: &impl ConnectionTrait,
     id: Uuid,
-) -> Result<Option<ScheduledPublication>> {
+) -> Result<Option<CapturePublication>> {
     tx.query_one_raw(stmt("SELECT claim_id,archive_sha256,vault_id,pg_catalog.to_char(published_at AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') AS published_at FROM backup_control.schedule_publications WHERE claim_id=$1",[id.into()])).await?
-        .map(|row| Ok(ScheduledPublication {claim_id:row.try_get("","claim_id")?,archive_sha256:row.try_get("","archive_sha256")?,vault_id:row.try_get("","vault_id")?,published_at:row.try_get("","published_at")?})).transpose()
+        .map(|row| Ok(CapturePublication {claim_id:row.try_get("","claim_id")?,archive_sha256:row.try_get("","archive_sha256")?,vault_id:row.try_get("","vault_id")?,published_at:row.try_get("","published_at")?})).transpose()
 }
 
 impl RecoveryLedger {
@@ -109,9 +109,9 @@ impl RecoveryLedger {
 
     /// First start only, after the trusted adapter verifies the actual source
     /// and current writer fence. A retry must not start capture again.
-    pub async fn start_scheduled_capture(
+    pub async fn start_capture(
         &self,
-        expected: &ScheduleClaim,
+        expected: &CaptureClaim,
         source: &CaptureSource,
     ) -> Result<CaptureStart> {
         self.require_capture_source(source)?;
@@ -140,13 +140,13 @@ impl RecoveryLedger {
 
     /// Trusted capture adapter calls only after canonically verified durable
     /// vault readback. The immutable copy record alone does not prove capture.
-    pub async fn finish_scheduled_capture(
+    pub async fn finish_capture(
         &self,
         start: &CaptureStart,
-        expected: &ScheduleClaim,
+        expected: &CaptureClaim,
         sha: &str,
         vault: &VaultPin,
-    ) -> Result<ScheduledPublication> {
+    ) -> Result<CapturePublication> {
         self.require_capture_source(&start.source)?;
         if !valid_sha256(sha)
             || start.claim_id != expected.claim_id
@@ -159,7 +159,7 @@ impl RecoveryLedger {
             .await?
             .ok_or(LedgerError::Prerequisite)?;
         let tx = self.db.begin().await?;
-        let outcome: Result<ScheduledPublication> = async {
+        let outcome: Result<CapturePublication> = async {
         verify_pin(&tx, &self.pin).await?;
         tx.execute_unprepared("SET LOCAL lock_timeout = '10s'; SET LOCAL statement_timeout = '15s'").await?;
         tx.execute_unprepared(LOCK).await?;
@@ -191,7 +191,7 @@ impl RecoveryLedger {
         finish_tx(tx, outcome).await
     }
 
-    pub async fn scheduled_publication(&self, id: Uuid) -> Result<Option<ScheduledPublication>> {
+    pub async fn capture_publication(&self, id: Uuid) -> Result<Option<CapturePublication>> {
         let tx = self.db.begin().await?;
         verify_pin(&tx, &self.pin).await?;
         let receipt = load_publication(&tx, id).await?;

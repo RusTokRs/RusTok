@@ -1,6 +1,6 @@
 //! Immutable, short-lived create-now requests. The serving owner never
-//! acquires execution authority from this queue. Capture claim integration
-//! must consume this state under the same installation-wide schedule lock.
+//! acquires execution authority from this queue. The standalone worker
+//! consumes this state through the shared installation-wide capture lock.
 
 use super::{
     AccessMode, ConnectionTrait, DatabaseTransaction, IsolationLevel, LedgerError, QueryResult,
@@ -49,6 +49,9 @@ pub struct ManualCaptureIntent {
 #[serde(rename_all = "snake_case")]
 pub enum ManualCaptureState {
     Pending,
+    Claimed,
+    Published,
+    Abandoned,
     Cancelled,
     Expired,
 }
@@ -63,10 +66,14 @@ pub struct ManualCaptureRequest {
     pub state: ManualCaptureState,
     pub resolved_epoch: Option<i64>,
     pub cancelled_by: Option<Uuid>,
+    pub claim_id: Option<Uuid>,
+    pub claimed_epoch: Option<i64>,
+    pub archive_sha256: Option<String>,
     pub capture_authorized: bool,
 }
 
-const SELECT: &str = "SELECT r.request_id,r.actor_id,r.vault_id,r.accepted_epoch,r.expires_epoch,x.kind,x.actor_id AS cancelled_by,x.resolved_epoch FROM backup_control.manual_capture_requests r LEFT JOIN backup_control.manual_capture_resolutions x USING(request_id)";
+const SELECT_CLAIMED: &str = "SELECT r.request_id,r.actor_id,r.vault_id,r.accepted_epoch,r.expires_epoch,x.kind,x.actor_id AS cancelled_by,x.resolved_epoch,c.claim_id,floor(extract(epoch FROM c.claimed_at))::bigint AS claimed_epoch,a.actor_id AS abandoned_by,p.archive_sha256 FROM backup_control.manual_capture_requests r LEFT JOIN backup_control.manual_capture_resolutions x USING(request_id) LEFT JOIN backup_control.schedule_claims c ON c.manual_request_id=r.request_id LEFT JOIN backup_control.schedule_abandonments a ON a.claim_id=c.claim_id LEFT JOIN backup_control.schedule_publications p ON p.claim_id=c.claim_id";
+const SELECT_UNCLAIMED_SCHEMA: &str = "SELECT r.request_id,r.actor_id,r.vault_id,r.accepted_epoch,r.expires_epoch,x.kind,x.actor_id AS cancelled_by,x.resolved_epoch,NULL::uuid AS claim_id,NULL::bigint AS claimed_epoch,NULL::uuid AS abandoned_by,NULL::text AS archive_sha256 FROM backup_control.manual_capture_requests r LEFT JOIN backup_control.manual_capture_resolutions x USING(request_id)";
 
 fn request_from_row(row: QueryResult, observed_epoch: i64) -> Result<ManualCaptureRequest> {
     let accepted_epoch: i64 = row.try_get("", "accepted_epoch")?;
@@ -74,31 +81,59 @@ fn request_from_row(row: QueryResult, observed_epoch: i64) -> Result<ManualCaptu
     let resolved_epoch: Option<i64> = row.try_get("", "resolved_epoch")?;
     let cancelled_by: Option<Uuid> = row.try_get("", "cancelled_by")?;
     let kind: Option<String> = row.try_get("", "kind")?;
-    let state = match kind.as_deref() {
-        Some("cancelled")
-            if cancelled_by.is_some()
-                && resolved_epoch
-                    .is_some_and(|time| (accepted_epoch..expires_epoch).contains(&time)) =>
+    let claim_id: Option<Uuid> = row.try_get("", "claim_id")?;
+    let claimed_epoch: Option<i64> = row.try_get("", "claimed_epoch")?;
+    let abandoned_by: Option<Uuid> = row.try_get("", "abandoned_by")?;
+    let archive_sha256: Option<String> = row.try_get("", "archive_sha256")?;
+    let state = if claim_id.is_some() {
+        if kind.is_some()
+            || cancelled_by.is_some()
+            || resolved_epoch.is_some()
+            || !claimed_epoch.is_some_and(|epoch| (accepted_epoch..expires_epoch).contains(&epoch))
+            || (abandoned_by.is_some() && archive_sha256.is_some())
         {
-            ManualCaptureState::Cancelled
+            return Err(LedgerError::Placement);
         }
-        Some("expired")
-            if cancelled_by.is_none()
-                && resolved_epoch.is_some_and(|time| time >= expires_epoch) =>
-        {
-            ManualCaptureState::Expired
-        }
-        None if cancelled_by.is_none()
-            && resolved_epoch.is_none()
-            && observed_epoch >= accepted_epoch =>
-        {
-            if observed_epoch >= expires_epoch {
-                ManualCaptureState::Expired
-            } else {
-                ManualCaptureState::Pending
+        if let Some(digest) = &archive_sha256 {
+            if !crate::valid_sha256(digest) {
+                return Err(LedgerError::Placement);
             }
+            ManualCaptureState::Published
+        } else if abandoned_by.is_some() {
+            ManualCaptureState::Abandoned
+        } else {
+            ManualCaptureState::Claimed
         }
-        _ => return Err(LedgerError::Placement),
+    } else {
+        if claimed_epoch.is_some() || abandoned_by.is_some() || archive_sha256.is_some() {
+            return Err(LedgerError::Placement);
+        }
+        match kind.as_deref() {
+            Some("cancelled")
+                if cancelled_by.is_some()
+                    && resolved_epoch
+                        .is_some_and(|time| (accepted_epoch..expires_epoch).contains(&time)) =>
+            {
+                ManualCaptureState::Cancelled
+            }
+            Some("expired")
+                if cancelled_by.is_none()
+                    && resolved_epoch.is_some_and(|time| time >= expires_epoch) =>
+            {
+                ManualCaptureState::Expired
+            }
+            None if cancelled_by.is_none()
+                && resolved_epoch.is_none()
+                && observed_epoch >= accepted_epoch =>
+            {
+                if observed_epoch >= expires_epoch {
+                    ManualCaptureState::Expired
+                } else {
+                    ManualCaptureState::Pending
+                }
+            }
+            _ => return Err(LedgerError::Placement),
+        }
     };
     Ok(ManualCaptureRequest {
         intent: ManualCaptureIntent {
@@ -111,6 +146,9 @@ fn request_from_row(row: QueryResult, observed_epoch: i64) -> Result<ManualCaptu
         state,
         resolved_epoch,
         cancelled_by,
+        claim_id,
+        claimed_epoch,
+        archive_sha256,
         capture_authorized: false,
     })
 }
@@ -120,8 +158,13 @@ async fn by_id(
     id: Uuid,
     observed_epoch: i64,
 ) -> Result<Option<ManualCaptureRequest>> {
+    let select = if manual_claim_schema_present(tx).await? {
+        SELECT_CLAIMED
+    } else {
+        SELECT_UNCLAIMED_SCHEMA
+    };
     tx.query_one_raw(stmt(
-        &format!("{SELECT} WHERE r.request_id=$1"),
+        &format!("{select} WHERE r.request_id=$1"),
         [id.into()],
     ))
     .await?
@@ -133,10 +176,15 @@ async fn unresolved(
     tx: &impl ConnectionTrait,
     observed_epoch: i64,
 ) -> Result<Option<ManualCaptureRequest>> {
+    let (select, unclaimed) = if manual_claim_schema_present(tx).await? {
+        (SELECT_CLAIMED, " AND c.claim_id IS NULL")
+    } else {
+        (SELECT_UNCLAIMED_SCHEMA, "")
+    };
     let rows = tx
         .query_all_raw(stmt(
             &format!(
-                "{SELECT} WHERE x.request_id IS NULL ORDER BY r.accepted_epoch,r.request_id LIMIT 2"
+                "{select} WHERE x.request_id IS NULL{unclaimed} ORDER BY r.accepted_epoch,r.request_id LIMIT 2"
             ),
             [],
         ))
@@ -176,7 +224,105 @@ async fn lock(tx: &DatabaseTransaction, ledger: &RecoveryLedger) -> Result<i64> 
     schedule::now(tx).await
 }
 
+const MANUAL_CLAIM_SCHEMA: &str = r#"
+ALTER TABLE backup_control.schedule_claims
+  ALTER COLUMN revision DROP NOT NULL,
+  ALTER COLUMN due_epoch DROP NOT NULL,
+  ADD COLUMN manual_request_id uuid UNIQUE,
+  ADD FOREIGN KEY(manual_request_id,vault_id) REFERENCES backup_control.manual_capture_requests(request_id,vault_id),
+  ADD CONSTRAINT capture_claim_origin CHECK (
+     (manual_request_id IS NULL AND revision IS NOT NULL AND due_epoch IS NOT NULL)
+     OR (manual_request_id IS NOT NULL AND revision IS NULL AND due_epoch IS NULL)
+  );
+"#;
+
+async fn manual_claim_schema_present(tx: &impl ConnectionTrait) -> Result<bool> {
+    let row = tx.query_one_raw(stmt("SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_attribute WHERE attrelid=pg_catalog.to_regclass('backup_control.schedule_claims') AND attname='manual_request_id' AND NOT attisdropped) AS present",[])).await?.ok_or(LedgerError::Placement)?;
+    Ok(row.try_get("", "present")?)
+}
+
 impl RecoveryLedger {
+    /// Upgrade the shared claim table in the independent control database.
+    /// Scheduled rows retain their revision/due slot. A manual row must bind
+    /// a real request and has neither a revision nor a due slot.
+    pub async fn initialize_manual_claims(&self) -> Result<()> {
+        let tx = self.db.begin().await?;
+        let result: Result<()> = async {
+            lock(&tx,self).await?;
+            tx.execute_unprepared("SELECT pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtext('rustok-backup-control-init'),1)").await?;
+            if manual_claim_schema_present(&tx).await? {return Err(LedgerError::ManualClaimsAlreadyInitialized);}
+            if schedule::outstanding(&tx).await?.is_some() {return Err(LedgerError::Conflict);}
+            tx.execute_unprepared(MANUAL_CLAIM_SCHEMA).await?;
+            Ok(())
+        }.await;
+        schedule::finish_tx(tx, result).await
+    }
+
+    /// A schedule-only deployment remains operational without the optional
+    /// manual schema. The standalone worker checks the explicit upgrade.
+    pub async fn manual_claims_enabled(&self) -> Result<bool> {
+        let tx = self
+            .db
+            .begin_with_config(
+                Some(IsolationLevel::RepeatableRead),
+                Some(AccessMode::ReadOnly),
+            )
+            .await?;
+        let result = async {
+            verify_pin(&tx, &self.pin).await?;
+            manual_claim_schema_present(&tx).await
+        }
+        .await;
+        schedule::finish_tx(tx, result).await
+    }
+
+    /// Under the same schedule claim lock, bind one unexpired pending intent
+    /// to this exact worker attempt. Replay of the same acquired claim is
+    /// Existing, not a second execution. A scheduled or manual outstanding
+    /// capture prevents acquisition irrespective of which origin requested it.
+    pub async fn claim_manual_capture(
+        &self,
+        claim_id: Uuid,
+        worker_id: Uuid,
+        request_id: Uuid,
+        vault_id: Uuid,
+    ) -> Result<crate::ClaimOutcome> {
+        use crate::{CaptureOrigin, ClaimOutcome};
+        if [claim_id, worker_id, request_id, vault_id]
+            .into_iter()
+            .any(|id| id.is_nil())
+        {
+            return Err(LedgerError::Invalid);
+        }
+        let tx = self.db.begin().await?;
+        let result: Result<ClaimOutcome> = async {
+            let now = lock(&tx,self).await?;
+            if !manual_claim_schema_present(&tx).await? {return Err(LedgerError::Prerequisite);}
+            if let Some(existing) = schedule::claim(&tx,claim_id).await? {
+                if existing.worker_id != worker_id || existing.vault_id != vault_id || existing.origin != (CaptureOrigin::Manual {request_id}) {
+                    return Err(LedgerError::Conflict);
+                }
+                return Ok(ClaimOutcome::Existing {claim:existing});
+            }
+            let pending = settle_expiry(&tx,now).await?;
+            let request = by_id(&tx,request_id,now).await?.ok_or(LedgerError::Missing)?;
+            if request.intent.vault_id != vault_id {return Err(LedgerError::Conflict);}
+            match request.state {
+                ManualCaptureState::Cancelled | ManualCaptureState::Expired => return Ok(ClaimOutcome::NotDue),
+                ManualCaptureState::Claimed | ManualCaptureState::Published | ManualCaptureState::Abandoned => return Err(LedgerError::Conflict),
+                ManualCaptureState::Pending => {}
+            }
+            if pending.as_ref().map(|r| r.intent.request_id) != Some(request_id) {return Err(LedgerError::Conflict);}
+            if let Some(claim) = schedule::outstanding(&tx).await? {return Ok(ClaimOutcome::Blocked {claim});}
+            // Record the actual clock observation used for admission; no
+            // fabricated schedule due instant or revision is needed.
+            tx.execute_raw(stmt("INSERT INTO backup_control.schedule_claims(claim_id,worker_id,vault_id,manual_request_id,claimed_at) VALUES($1,$2,$3,$4,pg_catalog.to_timestamp($5::double precision))",
+                [claim_id.into(),worker_id.into(),vault_id.into(),request_id.into(),now.into()])).await?;
+            Ok(ClaimOutcome::Acquired {claim:schedule::claim(&tx,claim_id).await?.ok_or(LedgerError::Missing)?})
+        }.await;
+        schedule::finish_tx(tx, result).await
+    }
+
     /// Explicit, additive independent schema provision. Does not enable a
     /// worker or change any schedule, application schema, or archive.
     pub async fn initialize_manual_requests(&self) -> Result<()> {

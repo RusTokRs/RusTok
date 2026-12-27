@@ -13,7 +13,7 @@ use crate::{
 };
 use anyhow::{Context, Result, ensure};
 use rustok_backup::{
-    CaptureSource, ClaimOutcome, RecoveryLedger, ScheduledCaptureRequest, ScheduledPublication,
+    CapturePublication, CaptureSource, ClaimOutcome, RecoveryLedger, ScheduledCaptureRequest,
 };
 use serde::Serialize;
 use std::{
@@ -24,11 +24,11 @@ use std::{
 
 #[derive(Debug, Serialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
-pub enum ScheduledCaptureOutcome {
+pub enum CaptureOutcome {
     NotDue,
-    Blocked { claim: rustok_backup::ScheduleClaim },
-    Existing { claim: rustok_backup::ScheduleClaim },
-    Published { publication: ScheduledPublication },
+    Blocked { claim: rustok_backup::CaptureClaim },
+    Existing { claim: rustok_backup::CaptureClaim },
+    Published { publication: CapturePublication },
 }
 
 pub fn configured_source() -> Result<CaptureSource> {
@@ -65,10 +65,10 @@ pub async fn capture_due_quiesced(
     source: CaptureSource,
     staging: PathBuf,
     vault: LocalVault,
-) -> Result<ScheduledCaptureOutcome> {
-    capture_due(
+) -> Result<CaptureOutcome> {
+    capture_selected(
         control,
-        request,
+        CaptureSelection::Scheduled(request),
         source,
         CaptureInput::Staged(staging),
         vault,
@@ -97,14 +97,14 @@ pub async fn capture_due_local_quiesced(
     evidence: PathBuf,
     postgres_major: u16,
     vault: LocalVault,
-) -> Result<ScheduledCaptureOutcome> {
+) -> Result<CaptureOutcome> {
     ensure!(
         !root.path().starts_with(vault.root()) && !vault.root().starts_with(root.path()),
         "source Local Storage and Backup vault must be disjoint"
     );
-    capture_due(
+    capture_selected(
         control,
-        request,
+        CaptureSelection::Scheduled(request),
         source,
         CaptureInput::Local {
             root,
@@ -126,14 +126,14 @@ pub async fn capture_due_managed_local(
     postgres_major: u16,
     vault: LocalVault,
     config: DockerWriterConfig,
-) -> Result<ScheduledCaptureOutcome> {
+) -> Result<CaptureOutcome> {
     ensure!(
         !root.path().starts_with(vault.root()) && !vault.root().starts_with(root.path()),
         "source Local Storage and Backup vault must be disjoint"
     );
-    capture_due(
+    capture_selected(
         control,
-        request,
+        CaptureSelection::Scheduled(request),
         source,
         CaptureInput::Local {
             root,
@@ -146,22 +146,81 @@ pub async fn capture_due_managed_local(
     .await
 }
 
-async fn capture_due(
+enum CaptureSelection<'a> {
+    Scheduled(&'a ScheduledCaptureRequest),
+    Manual {
+        claim_id: uuid::Uuid,
+        worker_id: uuid::Uuid,
+        request_id: uuid::Uuid,
+    },
+}
+
+pub async fn capture_manual_managed_local(
     control: &RecoveryLedger,
-    request: &ScheduledCaptureRequest,
+    claim_id: uuid::Uuid,
+    worker_id: uuid::Uuid,
+    request_id: uuid::Uuid,
+    source: CaptureSource,
+    root: LocalCaptureRoot,
+    evidence: PathBuf,
+    postgres_major: u16,
+    vault: LocalVault,
+    config: DockerWriterConfig,
+) -> Result<CaptureOutcome> {
+    ensure!(
+        !root.path().starts_with(vault.root()) && !vault.root().starts_with(root.path()),
+        "source Local Storage and Backup vault must be disjoint"
+    );
+    capture_selected(
+        control,
+        CaptureSelection::Manual {
+            claim_id,
+            worker_id,
+            request_id,
+        },
+        source,
+        CaptureInput::Local {
+            root,
+            evidence,
+            postgres_major,
+        },
+        vault,
+        Some(config),
+    )
+    .await
+}
+
+async fn capture_selected(
+    control: &RecoveryLedger,
+    selection: CaptureSelection<'_>,
     source: CaptureSource,
     input: CaptureInput,
     vault: LocalVault,
     managed: Option<DockerWriterConfig>,
-) -> Result<ScheduledCaptureOutcome> {
+) -> Result<CaptureOutcome> {
     control.require_capture_source(&source)?;
     control.require_vault(vault.pin()).await?;
-    let status = control.schedule_status().await?;
-    let schedule = status.schedule.context("schedule not configured")?;
-    ensure!(
-        schedule.revision == request.revision && schedule.change.vault_id == vault.pin().vault_id,
-        "schedule revision or vault mismatch"
-    );
+    match &selection {
+        CaptureSelection::Scheduled(request) => {
+            let status = control.schedule_status().await?;
+            let schedule = status.schedule.context("schedule not configured")?;
+            ensure!(
+                schedule.revision == request.revision
+                    && schedule.change.vault_id == vault.pin().vault_id,
+                "schedule revision or vault mismatch"
+            );
+        }
+        CaptureSelection::Manual { request_id, .. } => {
+            let request = control
+                .manual_capture_status(*request_id)
+                .await?
+                .context("manual capture request not found")?;
+            ensure!(
+                request.intent.vault_id == vault.pin().vault_id,
+                "manual request vault differs from independently configured worker vault"
+            );
+        }
+    }
     let source_check = source.clone();
     let input_check = input.clone();
     tokio::task::spawn_blocking(move || -> Result<()> {
@@ -172,14 +231,27 @@ async fn capture_due(
         Ok(())
     })
     .await??;
-    let claim = match control
-        .claim_due(request.claim_id, request.worker_id, request.revision)
-        .await?
-    {
-        ClaimOutcome::NotDue => return Ok(ScheduledCaptureOutcome::NotDue),
-        ClaimOutcome::Blocked { claim } => return Ok(ScheduledCaptureOutcome::Blocked { claim }),
+    let acquired = match selection {
+        CaptureSelection::Scheduled(request) => {
+            control
+                .claim_due(request.claim_id, request.worker_id, request.revision)
+                .await?
+        }
+        CaptureSelection::Manual {
+            claim_id,
+            worker_id,
+            request_id,
+        } => {
+            control
+                .claim_manual_capture(claim_id, worker_id, request_id, vault.pin().vault_id)
+                .await?
+        }
+    };
+    let claim = match acquired {
+        ClaimOutcome::NotDue => return Ok(CaptureOutcome::NotDue),
+        ClaimOutcome::Blocked { claim } => return Ok(CaptureOutcome::Blocked { claim }),
         ClaimOutcome::Existing { claim } => {
-            if let Some(publication) = control.scheduled_publication(claim.claim_id).await? {
+            if let Some(publication) = control.capture_publication(claim.claim_id).await? {
                 let facts = control
                     .archive(&publication.archive_sha256)
                     .await?
@@ -190,9 +262,9 @@ async fn capture_due(
                     "published vault mismatch"
                 );
                 tokio::task::spawn_blocking(move || vault.verify(&facts)).await??;
-                return Ok(ScheduledCaptureOutcome::Published { publication });
+                return Ok(CaptureOutcome::Published { publication });
             }
-            return Ok(ScheduledCaptureOutcome::Existing { claim });
+            return Ok(CaptureOutcome::Existing { claim });
         }
         ClaimOutcome::Acquired { claim } => claim,
     };
@@ -201,7 +273,7 @@ async fn capture_due(
     } else {
         None
     };
-    let start = control.start_scheduled_capture(&claim, &source).await?;
+    let start = control.start_capture(&claim, &source).await?;
     // Persist exact initial states before external stop. A partial/uncertain
     // stop leaves a durable unresolved intent for operator reconciliation.
     let drain = if let Some(config) = managed {
@@ -302,7 +374,7 @@ async fn capture_due(
     .await??;
     control.record_copy(&digest, &pin).await?;
     let publication = control
-        .finish_scheduled_capture(&start, &claim, &digest, &pin)
+        .finish_capture(&start, &claim, &digest, &pin)
         .await?;
-    Ok(ScheduledCaptureOutcome::Published { publication })
+    Ok(CaptureOutcome::Published { publication })
 }

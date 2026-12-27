@@ -4,7 +4,9 @@
 use crate::{
     docker_drain::DockerWriterConfig,
     local_capture::LocalCaptureRoot,
-    scheduled_capture::{ScheduledCaptureOutcome, capture_due_managed_local, configured_source},
+    scheduled_capture::{
+        CaptureOutcome, capture_due_managed_local, capture_manual_managed_local, configured_source,
+    },
     vault::LocalVault,
 };
 use anyhow::{Context, Result, ensure};
@@ -22,13 +24,32 @@ pub async fn tick(
     control: &RecoveryLedger,
     worker: &str,
     evidence: &Path,
-) -> Result<ScheduledCaptureOutcome> {
+) -> Result<CaptureOutcome> {
     let status = control.schedule_status().await?;
     if let Some(claim) = status.outstanding {
-        return Ok(ScheduledCaptureOutcome::Blocked { claim });
+        return Ok(CaptureOutcome::Blocked { claim });
+    }
+    if control.manual_claims_enabled().await? {
+        if let Some(request) = control.pending_manual_capture().await? {
+            let worker_id = uuid::Uuid::parse_str(worker)?;
+            ensure!(!worker_id.is_nil(), "invalid worker identity");
+            return capture_manual_managed_local(
+                control,
+                uuid::Uuid::new_v4(),
+                worker_id,
+                request.intent.request_id,
+                configured_source()?,
+                LocalCaptureRoot::from_env()?,
+                evidence.to_path_buf(),
+                std::env::var("RUSTOK_BACKUP_CAPTURE_POSTGRES_MAJOR")?.parse()?,
+                LocalVault::from_env()?,
+                DockerWriterConfig::from_env()?,
+            )
+            .await;
+        }
     }
     if status.due_epoch.is_none() {
-        return Ok(ScheduledCaptureOutcome::NotDue);
+        return Ok(CaptureOutcome::NotDue);
     }
     let schedule = status.schedule.context("missing eligible schedule")?;
     let request = ScheduledCaptureRequest::for_worker(worker, schedule.revision)?;
@@ -45,7 +66,7 @@ pub async fn tick(
     .await
 }
 
-pub fn emit(outcome: &ScheduledCaptureOutcome) -> Result<String> {
+pub fn emit(outcome: &CaptureOutcome) -> Result<String> {
     let line = serde_json::to_string(outcome)?;
     let mut output = io::stdout().lock();
     writeln!(output, "{line}")?;

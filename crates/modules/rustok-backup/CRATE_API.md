@@ -48,16 +48,21 @@ checkpoints, not cutover or serving permission.
   `manual_capture_status`, `pending_manual_capture`, `cancel_manual_capture`:
   independent immutable unclaimed manual intent and cancellation/expiry
   resolution, fixed database-clock deadline, exact replay and a single
-  pending request under the shared schedule lock. No claim, archive I/O
-  or serving authority. Connected writes await the unified worker path.
+  pending request under the shared schedule lock. `initialize_manual_claims`
+  explicitly upgrades the shared claim table; `claim_manual_capture` binds
+  the exact request/vault and worker ID under the same lock as `claim_due`.
+  `CaptureClaim` origin is either Scheduled (revision and due epoch) or Manual
+  (request UUID), without inventing a schedule firing. No lease takeover or
+  unconditional execution authority. The standalone executor uses the
+  shared capture/publication and writer reconciliation path.
 
 - `initialize_schedule`, `change_schedule`, `schedule_status`: independent
   append-only UTC interval configuration, request replay and revision CAS.
 - `claim_due`, `abandon_claim`: serialized per-slot claim and explicit
   no-running-capture reconciliation, never execution authority or automatic replay.
 
-- `initialize_capture_publication`, `start_scheduled_capture`, `finish_scheduled_capture`,
-  `scheduled_publication`: exact immutable source identity/start and terminal
+- `initialize_capture_publication`, `start_capture`, `finish_capture`,
+  `capture_publication`: exact immutable source identity/start and terminal
   archive/vault receipt following trusted physical readback. No automatic replay.
 
 - `initialize_writer_drain`, `record_writer_drain_plan`, `record_writer_drain_phase`,

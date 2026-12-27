@@ -235,7 +235,37 @@ competing connections, reopen/status, same-actor replay, unknown vault and
 changed actor refusal, cancellation and a SQL-seeded historical expiry
 fixture; it asserts unchanged schedule, outstanding claim and catalog.
 CI evidence pending. No connected Create button or write endpoint is exposed
-until the independent worker can atomically consume a manual intent under
+until the independent worker acceptance is verified. The worker now atomically consumes a manual intent under
 the shared claim gate, preserve distinct manual origin, and use the existing
 physical capture/fence/writer reconciliation/publication path. No fake
 scheduled firing or duplicate archive implementation.
+
+Owner schedule client evidence on `aa887ae`:
+[Admin 52120431685](https://github.com/RusTokRs/RusTok/actions/runs/52120431685)
+passed both owner jobs (eight exact Leptos/portable invocations, CSR/hydrate
+WASM and scoped formatting; four Next owner API/model invocations, grid render,
+host typecheck/lint). [Roundtrip 52120431544](https://github.com/RusTokRs/RusTok/actions/runs/52120431544)
+passed all 30 exact invocations and [Core 52120431644](https://github.com/RusTokRs/RusTok/actions/runs/52120431644)
+passed both jobs. Actual schedule browser mutation scenarios remain pending.
+The unrelated global UI table-host source verifier reported Channel's adapter
+dependency declaration, not a Backup owner failure.
+
+Unified capture origin increment: an explicit additive independent claim
+schema upgrade refuses an outstanding capture, retains all historical
+scheduled rows, and admits a manual origin only with an existing request
+and its exact vault, null schedule revision/due slot. Both origins use
+the same advisory lock and unresolved-claim gate. Claim replay returns
+Existing by exact attempt/worker/origin, without reacquisition; a manual
+request cannot be claimed twice, cancelled or expired after acquisition.
+The current worker prioritizes an unexpired explicit manual request when
+idle; only its independently pinned matching vault is allowed. It calls the
+same actual capture, drain/resume, database fence, archive verification and
+publication path; it does not edit the repeating schedule. The control
+status reports manual pending/claimed/published/abandoned separately.
+The focused CI now races real manual/scheduled claims, checks exclusion and
+slot retention, then runs the actual standalone worker with a disabled
+schedule and a new manual request. It requires a verified archive, restored
+PostgreSQL later row and 3 Storage objects, unchanged disabled schedule,
+exact replay without second capture, original Docker writer state resumed
+and redacted manual evidence. These are disposable fixtures only. CI
+evidence pending; connected Manage request/creation UI remains next.

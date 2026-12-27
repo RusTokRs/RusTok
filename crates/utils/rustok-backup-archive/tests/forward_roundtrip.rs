@@ -3048,7 +3048,7 @@ async fn older_archive_forward_migrates_on_newer_composition() {
 #[ignore = "requires completed disposable forward, retention and schedule fixtures"]
 async fn scheduled_capture_publishes_actual_archive_once() {
     use rustok_backup::{
-        CaptureSource, ControlDatabaseConfig, RecoveryLedger, ScheduleChange, ScheduledPublication,
+        CapturePublication, CaptureSource, ControlDatabaseConfig, RecoveryLedger, ScheduleChange,
         VaultPin,
     };
     use std::os::unix::fs::{MetadataExt, PermissionsExt};
@@ -3250,7 +3250,7 @@ async fn scheduled_capture_publishes_actual_archive_once() {
             .unwrap()
             .success()
     );
-    let receipt: ScheduledPublication =
+    let receipt: CapturePublication =
         serde_json::from_value(result["publication"].clone()).unwrap();
     assert_ne!(receipt.claim_id.to_string(), claim_id);
     assert_eq!(receipt.claim_id, active.claim_id);
@@ -3315,10 +3315,7 @@ async fn scheduled_capture_publishes_actual_archive_once() {
     assert_eq!(receipt.vault_id, pin.vault_id);
     assert_eq!(receipt.claim_id.to_string(), claim_id);
     assert_eq!(
-        control
-            .scheduled_publication(receipt.claim_id)
-            .await
-            .unwrap(),
+        control.capture_publication(receipt.claim_id).await.unwrap(),
         Some(receipt.clone())
     );
     assert!(
@@ -3431,10 +3428,7 @@ async fn scheduled_capture_publishes_actual_archive_once() {
         .acquire_writer_operation(interrupted_id)
         .await
         .unwrap();
-    let start = control
-        .start_scheduled_capture(&interrupted, &source)
-        .await
-        .unwrap();
+    let start = control.start_capture(&interrupted, &source).await.unwrap();
     let supervisor = rustok_backup_archive::docker_drain::DockerWriterConfig::from_env().unwrap();
     let plan = supervisor.prepare(&start).unwrap();
     control.record_writer_drain_plan(&plan).await.unwrap();
@@ -3526,13 +3520,13 @@ async fn scheduled_capture_publishes_actual_archive_once() {
     // Reconciliation proves writer state, not a completed backup.
     assert!(
         control
-            .finish_scheduled_capture(&start, &interrupted, &receipt.archive_sha256, &pin)
+            .finish_capture(&start, &interrupted, &receipt.archive_sha256, &pin)
             .await
             .is_err()
     );
     assert!(
         control
-            .scheduled_publication(interrupted_id)
+            .capture_publication(interrupted_id)
             .await
             .unwrap()
             .is_none()
@@ -3822,13 +3816,213 @@ async fn scheduled_capture_publishes_actual_archive_once() {
         .await
         .unwrap();
     assert_eq!(
-        control
-            .scheduled_publication(receipt.claim_id)
-            .await
-            .unwrap(),
+        control.capture_publication(receipt.claim_id).await.unwrap(),
         Some(receipt)
     );
+    // Same independent executor, source and vault, but a manual origin.
+    // Disable the repeating schedule first; the manual request must not
+    // manufacture a due slot or create a schedule revision.
+    use rustok_backup::{CaptureOrigin, ManualCaptureIntent, ManualCaptureState};
+    assert!(control.manual_claims_enabled().await.unwrap());
+    let before = control.schedule_status().await.unwrap().schedule.unwrap();
+    let disabled = control
+        .change_schedule(&ScheduleChange {
+            request_id: uuid::Uuid::new_v4(),
+            actor_id: change.actor_id,
+            expected_revision: before.revision,
+            enabled: false,
+            ..before.change
+        })
+        .await
+        .unwrap();
+    let manual = ManualCaptureIntent {
+        request_id: uuid::Uuid::new_v4(),
+        actor_id: change.actor_id,
+        vault_id: pin.vault_id,
+    };
+    assert_eq!(
+        control.request_manual_capture(&manual).await.unwrap().state,
+        ManualCaptureState::Pending
+    );
+    let manual_outcome: Value = serde_json::from_str(&success(
+        configured_command(&source_json)
+            .args([
+                "schedule-tick",
+                "--external-writers-fenced",
+                "--worker-id",
+                worker_id,
+                path(&staging),
+            ])
+            .output()
+            .unwrap(),
+        "standalone worker captures the explicit manual request while schedule disabled",
+    ))
+    .unwrap();
+    assert_eq!(manual_outcome["state"], "published");
+    let manual_publication: CapturePublication =
+        serde_json::from_value(manual_outcome["publication"].clone()).unwrap();
+    let manual_status = control
+        .manual_capture_status(manual.request_id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(manual_status.state, ManualCaptureState::Published);
+    assert_eq!(manual_status.claim_id, Some(manual_publication.claim_id));
+    assert_eq!(
+        manual_status.archive_sha256.as_deref(),
+        Some(manual_publication.archive_sha256.as_str())
+    );
+    assert!(!manual_status.capture_authorized);
+    let duplicate = control
+        .claim_manual_capture(
+            manual_publication.claim_id,
+            worker_id.parse().unwrap(),
+            manual.request_id,
+            pin.vault_id,
+        )
+        .await
+        .unwrap();
+    let rustok_backup::ClaimOutcome::Existing { claim } = duplicate else {
+        panic!("manual replay must return the existing claim")
+    };
+    assert_eq!(
+        claim.origin,
+        CaptureOrigin::Manual {
+            request_id: manual.request_id
+        }
+    );
+    assert_eq!(
+        control.capture_publication(claim.claim_id).await.unwrap(),
+        Some(manual_publication.clone())
+    );
+    assert!(
+        control
+            .claim_manual_capture(
+                uuid::Uuid::new_v4(),
+                worker_id.parse().unwrap(),
+                manual.request_id,
+                pin.vault_id
+            )
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        control.request_manual_capture(&manual).await.unwrap(),
+        manual_status
+    );
+    let drain = control
+        .writer_drain_status(claim.claim_id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(drain.drained && drain.resumed);
+    assert_eq!(inspect(&original_running), "running");
+    assert_eq!(inspect(&original_stopped), "created");
+    let manual_archive = vault.join(format!("{}.tar", manual_publication.archive_sha256));
+    assert_eq!(
+        digest(&fs::read(&manual_archive).unwrap()),
+        manual_publication.archive_sha256
+    );
+    let manual_manifest =
+        rustok_backup_archive::verify(fs::File::open(&manual_archive).unwrap()).unwrap();
+    assert_eq!(manual_manifest.objects.len(), 3);
+    assert_eq!(
+        manual_manifest.migration_journal,
+        manifest.migration_journal
+    );
+    let manual_parent = cold_root.path().join("manual-restore");
+    fs::create_dir(&manual_parent).unwrap();
+    let restored = success(
+        invoke(
+            TARGET,
+            "forward_restore",
+            "postgres",
+            &[
+                "restore-db",
+                "--isolated-target",
+                "--trusted-archive",
+                path(&manual_archive),
+                path(&manual_parent),
+            ],
+        ),
+        "restore manually captured snapshot",
+    );
+    let manual_db = restored
+        .lines()
+        .find_map(|line| line.strip_prefix("Database: "))
+        .unwrap()
+        .to_owned();
+    assert_eq!(
+        sql(
+            TARGET,
+            "forward_restore",
+            &manual_db,
+            "SELECT id,note FROM business_notes ORDER BY id"
+        ),
+        "100|scheduled capture point\n101|after scheduled capture"
+    );
+    let manual_storage = PathBuf::from(
+        success(
+            invoke(
+                TARGET,
+                "forward_restore",
+                "postgres",
+                &[
+                    "restore-local-storage",
+                    path(&manual_archive),
+                    path(&manual_parent),
+                ],
+            ),
+            "restore manual capture Storage",
+        )
+        .trim()
+        .to_owned(),
+    );
+    assert_eq!(
+        fs::read(manual_storage.join("restore/later.bin")).unwrap(),
+        later
+    );
+    let manual_storage_report = rustok_backup_archive::verify_local_storage(
+        fs::File::open(&manual_archive).unwrap(),
+        &manual_storage,
+        &manual_publication.archive_sha256,
+    )
+    .await
+    .unwrap();
+    assert!(
+        manual_storage_report.archive_objects_match && !manual_storage_report.serving_authorized
+    );
+    assert_eq!(manual_storage_report.object_count, 3);
+    let unchanged = control.schedule_status().await.unwrap();
+    assert_eq!(unchanged.schedule, Some(disabled));
+    assert!(unchanged.outstanding.is_none() && unchanged.due_epoch.is_none());
+    let idle: Value = serde_json::from_str(&success(
+        configured_command("invalid-source-json")
+            .args([
+                "schedule-tick",
+                "--external-writers-fenced",
+                "--worker-id",
+                worker_id,
+                path(&staging),
+            ])
+            .output()
+            .unwrap(),
+        "manual publication does not replay on idle worker poll",
+    ))
+    .unwrap();
+    assert_eq!(idle["state"], "not_due");
+    assert_eq!(control.pending_manual_capture().await.unwrap(), None);
     control.close().await.unwrap();
+    println!(
+        "backup-manual-capture: {}",
+        json!({
+            "scope":"disposable-shared-worker-manual-capture",
+            "manual_origin":true,"schedule_disabled_and_unchanged":true,"archive_digest_verified":true,
+            "writer_roster_resumed":true,"manual_request_terminal":true,"replay_no_second_claim":true,
+            "actual_postgres_restore_verified":true,"restored_objects":manual_storage_report.object_count,
+            "serving_authorized":false
+        })
+    );
 
     println!(
         "backup-scheduled-cold: {}",
