@@ -837,6 +837,7 @@ async fn external_prebuilt_owner_publication_requires_verified_exact_oci_identit
         canonical_artifact_descriptor_digest,
     };
     use rustok_verification_transport::GrpcTrustVerifier;
+    use sea_orm::TransactionTrait;
 
     let root = env_path("RUSTOK_KMS_PUBLICATION_FIXTURE");
     let source = env_path("RUSTOK_PLATFORM_FIXTURE_SOURCE");
@@ -1084,7 +1085,7 @@ async fn external_prebuilt_owner_publication_requires_verified_exact_oci_identit
     let replay = owner.stage_external_prebuilt(stage.clone()).await.unwrap();
     assert_eq!(staged.staging_id, replay.staging_id);
     assert!(!replay.created);
-    let mut changed = stage;
+    let mut changed = stage.clone();
     changed.external_artifact.descriptor_digest = digest(b"foreign descriptor");
     assert!(owner.stage_external_prebuilt(changed).await.is_err());
     let signed = owner
@@ -1200,6 +1201,111 @@ async fn external_prebuilt_owner_publication_requires_verified_exact_oci_identit
         .unwrap();
     assert!(retry.queued);
     assert_ne!(retry.validation_job_id, queued.validation_job_id);
+    // Fault injection on the disposable PostgreSQL fixture: admission commits
+    // in its own transaction, but the job-result transaction cannot commit.
+    // This deterministically places worker loss in the exact crash window.
+    db.execute_unprepared("CREATE FUNCTION fixture_interrupt_validation_settlement() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.status='succeeded' THEN RAISE EXCEPTION 'fixture: interrupted validation settlement'; END IF; RETURN NEW; END $$;
+        CREATE TRIGGER fixture_interrupt_validation_settlement BEFORE UPDATE ON registry_validation_jobs FOR EACH ROW EXECUTE FUNCTION fixture_interrupt_validation_settlement()").await.unwrap();
+    let mut interrupted = spawn_worker(
+        &root,
+        "RUSTOK_OWNER_PUBLICATION_WORKER",
+        "worker-interrupted",
+        signing,
+    );
+    let deadline = Instant::now() + Duration::from_secs(120);
+    loop {
+        assert!(
+            interrupted.0.try_wait().unwrap().is_none(),
+            "validation worker exited before admission"
+        );
+        if count(&db, "SELECT count(*) AS count FROM registry_publication_evidence WHERE request_id=$1 AND authority='platform_admission'", vec![request_id.clone().into()]).await == 1 {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "worker never committed external admission"
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    drop(interrupted);
+    let crashed = snapshot(&owner, &request_id, reviewer).await;
+    assert_eq!(crashed.request.status, "validating");
+    assert_eq!(
+        crashed.next_action,
+        Some(rustok_modules::ModuleGovernancePublishRequestNextAction::PollStatus)
+    );
+    assert!(
+        owner
+            .published_artifact_contracts()
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    db.execute_unprepared("DROP TRIGGER fixture_interrupt_validation_settlement ON registry_validation_jobs; DROP FUNCTION fixture_interrupt_validation_settlement()").await.unwrap();
+
+    // Advance the age of the existing claim on the disposable database only.
+    // Prove that the original database guard rejects this mutation, temporarily
+    // disable that single test-fixture guard, and restore it atomically.
+    let expiry = "UPDATE registry_validation_jobs SET started_at=clock_timestamp()-INTERVAL '16 minutes' WHERE status='running'";
+    assert!(db.execute_unprepared(expiry).await.is_err());
+    let tx = db.begin().await.unwrap();
+    tx.execute_unprepared(
+        "ALTER TABLE registry_validation_jobs DISABLE TRIGGER registry_validation_job_claim_guard",
+    )
+    .await
+    .unwrap();
+    tx.execute_unprepared(expiry).await.unwrap();
+    tx.execute_unprepared(
+        "ALTER TABLE registry_validation_jobs ENABLE TRIGGER registry_validation_job_claim_guard",
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    let expired = snapshot(&owner, &request_id, reviewer).await;
+    assert_eq!(
+        expired.next_action,
+        Some(rustok_modules::ModuleGovernancePublishRequestNextAction::StageExternalPrebuilt)
+    );
+    assert_eq!(
+        owner
+            .enqueue_validation_job(ModuleValidationJobEnqueueCommand {
+                request_id: request_id.clone(),
+                expected_revision: expired.request.revision,
+                context: context(author, None),
+                actor_principal: principal(author),
+                actor_can_manage_modules: false,
+                allow_rejected_retry: false,
+            })
+            .await,
+        Err(rustok_modules::ModuleGovernanceError::PublishRequestMissingExternalPrebuiltStage)
+    );
+    let mut restage = stage;
+    restage.expected_revision = expired.request.revision;
+    restage.context = context(operator, None);
+    let recovered_stage = owner.stage_external_prebuilt(restage).await.unwrap();
+    assert_eq!(
+        recovered_stage.attachment_revision,
+        staged.attachment_revision
+    );
+    assert_ne!(recovered_stage.stage_revision, staged.stage_revision);
+    let restaged = snapshot(&owner, &request_id, author).await;
+    assert_eq!(
+        restaged.next_action,
+        Some(rustok_modules::ModuleGovernancePublishRequestNextAction::TriggerValidation)
+    );
+    let recovered_job = owner
+        .enqueue_validation_job(ModuleValidationJobEnqueueCommand {
+            request_id: request_id.clone(),
+            expected_revision: restaged.request.revision,
+            context: context(author, None),
+            actor_principal: principal(author),
+            actor_can_manage_modules: false,
+            allow_rejected_retry: false,
+        })
+        .await
+        .unwrap();
+    assert!(recovered_job.queued);
+    assert_ne!(recovered_job.validation_job_id, retry.validation_job_id);
     let mut allowed = spawn_worker(
         &root,
         "RUSTOK_OWNER_PUBLICATION_WORKER",
@@ -1208,6 +1314,14 @@ async fn external_prebuilt_owner_publication_requires_verified_exact_oci_identit
     );
     let approved = wait_status(&owner, &request_id, reviewer, &mut allowed, "approved").await;
     assert!(!approved.approval_override_required);
+    assert_eq!(count(&db, "SELECT count(*) AS count FROM registry_publication_evidence WHERE request_id=$1 AND authority='platform_admission'", vec![request_id.clone().into()]).await, 2);
+    assert_eq!(count(&db, "SELECT count(*) AS count FROM registry_validation_jobs WHERE request_id=$1 AND status='failed' AND last_error='validation_worker_lease_expired'", vec![request_id.clone().into()]).await, 1);
+    let recovered_admission = db.query_one_raw(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        "SELECT admission_digest FROM registry_publish_platform_admissions WHERE request_id=$1 AND stage_revision=$2",
+        vec![request_id.clone().into(), recovered_stage.stage_revision.into()],
+    )).await.unwrap().unwrap().try_get::<String>("", "admission_digest").unwrap();
+
     assert!(
         owner
             .published_artifact_contracts()
@@ -1268,6 +1382,16 @@ async fn external_prebuilt_owner_publication_requires_verified_exact_oci_identit
     );
     assert_eq!(contract.artifact.repository, identity.reference.repository);
     assert_eq!(contract.artifact.evidence.len(), 5);
+    assert_eq!(
+        contract
+            .artifact
+            .evidence
+            .iter()
+            .find(|fact| fact.kind == ModuleMarketplaceEvidenceKind::PlatformAdmission)
+            .unwrap()
+            .digest,
+        format!("sha256:{recovered_admission}")
+    );
     for kind in [
         ModuleMarketplaceEvidenceKind::AuthorSignature,
         ModuleMarketplaceEvidenceKind::Sbom,

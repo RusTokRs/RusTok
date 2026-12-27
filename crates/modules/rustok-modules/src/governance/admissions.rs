@@ -439,6 +439,20 @@ pub(crate) async fn persist_published_artifact_contract(
     Ok(())
 }
 
+/// Each reviewed stage may have at most one immutable admission contract.
+pub(crate) async fn platform_admission_exists_for_stage<C: ConnectionTrait>(
+    connection: &C,
+    backend: SupportedBackend,
+    request_id: &str,
+    stage_revision: i64,
+) -> Result<bool, ModuleGovernanceError> {
+    Ok(connection.query_one_raw(Statement::from_sql_and_values(
+        backend.db_backend(),
+        format!("SELECT 1 FROM registry_publish_platform_admissions WHERE request_id={} AND stage_revision={}", backend.placeholder(1), backend.placeholder(2)),
+        vec![request_id.to_string().into(), stage_revision.into()],
+    )).await.map_err(store_error)?.is_some())
+}
+
 pub(crate) async fn persist_platform_admission_contract(
     transaction: &DatabaseTransaction,
     backend: SupportedBackend,
@@ -471,10 +485,13 @@ pub(crate) async fn persist_platform_admission_contract(
     let descriptor = serde_json::to_value(&command.descriptor).map_err(store_error)?;
     let mark = |position| backend.placeholder(position);
     let now = backend.now_sql();
-    let exists = transaction.query_one_raw(Statement::from_sql_and_values(
-        backend.db_backend(), format!("SELECT 1 FROM registry_publish_platform_admissions WHERE request_id = {} AND stage_revision = {}", mark(1), mark(2)),
-        vec![command.request_id.clone().into(), command.stage_revision.into()],
-    )).await.map_err(store_error)?.is_some();
+    let exists = platform_admission_exists_for_stage(
+        transaction,
+        backend,
+        &command.request_id,
+        command.stage_revision,
+    )
+    .await?;
     if !exists {
         if !inserted_evidence {
             return Err(ModuleGovernanceError::PublishRequestMissingCanonicalArtifactContract);

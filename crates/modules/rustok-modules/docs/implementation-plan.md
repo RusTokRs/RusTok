@@ -1368,7 +1368,12 @@ Still outside the owner boundary:
   use owner transactions. A later authorized enqueue marks a validation job
   still running after 15 minutes as failed with the stable
   `validation_worker_lease_expired` reason and creates the next durable attempt
-  atomically. A successful claim now also returns an immutable delivery work
+  atomically. An external-prebuilt stage with a committed admission cannot be
+  used for such a replacement claim. After expiry the owner requires fresh
+  operator staging (same pinned artifact, no upload/signing), then a fresh
+  enqueue and independent verification. The request and lifecycle projections
+  distinguish live polling, required restage and fresh enqueue. A successful
+  claim now also returns an immutable delivery work
   item containing the exact storage key, SHA-256, size, and content type; if
   those immutable delivery facts cannot be assembled, the owner atomically
   rejects the request and fails the job with content-free audit evidence rather

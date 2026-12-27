@@ -480,13 +480,27 @@ impl SeaOrmModuleGovernanceService {
                     &actor.principal,
                     actor.can_manage_modules,
                 );
-                actions.extend(derive_governance_request_actions(
+                let mut request_actions = derive_governance_request_actions(
                     request,
                     &authorization,
                     approval_override_required,
                     rejected_retry_allowed,
                     can_approve,
-                ));
+                );
+                let external_action = external_validation_next_action(
+                    connection,
+                    backend,
+                    request,
+                    rejected_retry_allowed,
+                )
+                .await?;
+                adjust_external_validation_actions(
+                    &mut request_actions,
+                    request,
+                    authorization.can_manage,
+                    external_action.as_ref(),
+                );
+                actions.extend(request_actions);
             }
             if full_slug_access && owner_binding.is_some() {
                 actions.push(governance_action(
@@ -518,12 +532,23 @@ impl SeaOrmModuleGovernanceService {
             }
             actions
         } else {
-            derive_governance_actions(
+            let mut actions = derive_governance_actions(
                 latest_request.as_ref().map(|request| &request.snapshot),
                 latest_release.as_ref(),
                 owner_binding.as_ref(),
                 &validation_stages,
-            )
+            );
+            if let Some(request) = latest_request.as_ref().map(|request| &request.snapshot) {
+                let external_action =
+                    external_validation_next_action(connection, backend, request, false).await?;
+                adjust_external_validation_actions(
+                    &mut actions,
+                    request,
+                    true,
+                    external_action.as_ref(),
+                );
+            }
+            actions
         };
 
         Ok(Some(ModuleGovernanceLifecycleSnapshot {
@@ -809,23 +834,15 @@ impl SeaOrmModuleGovernanceService {
             approval_override_required,
             rejected_retry_allowed,
         )?;
-        // External OCI verification requires an operator-reviewed, exact
-        // source and identity before queueing, not after automated approval.
-        if request.snapshot.artifact_origin == "external_prebuilt"
-            && (request.snapshot.status == "submitted" || rejected_retry_allowed)
+        if let Some(action) = external_validation_next_action(
+            connection,
+            backend,
+            &request.snapshot,
+            rejected_retry_allowed,
+        )
+        .await?
         {
-            match super::staging_external::load_current_external_publication_source(
-                connection, request_id,
-            )
-            .await
-            {
-                Ok(_) => {}
-                Err(ModuleGovernanceError::ExternalPublicationEvidenceSourceUnavailable) => {
-                    next_action =
-                        Some(ModuleGovernancePublishRequestNextAction::StageExternalPrebuilt);
-                }
-                Err(error) => return Err(error),
-            }
+            next_action = Some(action);
         }
         let can_approve = actor.is_some_and(|actor| {
             governance_actor_can_approve_publication(
@@ -844,12 +861,18 @@ impl SeaOrmModuleGovernanceService {
         } else {
             None
         };
-        let governance_actions = derive_governance_request_actions(
+        let mut governance_actions = derive_governance_request_actions(
             &request.snapshot,
             &authorization,
             approval_override_required,
             rejected_retry_allowed,
             can_approve,
+        );
+        adjust_external_validation_actions(
+            &mut governance_actions,
+            &request.snapshot,
+            authorization.can_manage,
+            next_action.as_ref(),
         );
         let accepted = request.snapshot.status != "rejected";
 
@@ -872,5 +895,77 @@ impl SeaOrmModuleGovernanceService {
             accepted,
             next_action,
         }))
+    }
+}
+
+/// Resolve recovery guidance once for both the request status and module
+/// lifecycle projections. The mutation repeats its check under the owner lock.
+async fn external_validation_next_action<C: ConnectionTrait>(
+    connection: &C,
+    backend: SupportedBackend,
+    request: &ModuleGovernanceRequestSnapshot,
+    rejected_retry_allowed: bool,
+) -> Result<Option<ModuleGovernancePublishRequestNextAction>, ModuleGovernanceError> {
+    use ModuleGovernancePublishRequestNextAction as Action;
+    if request.artifact_origin != "external_prebuilt"
+        || !(matches!(request.status.as_str(), "submitted" | "validating")
+            || rejected_retry_allowed)
+    {
+        return Ok(None);
+    }
+    let live = super::validation_results::validation_job_lease_live_sql(backend, "");
+    let active = request.status == "validating"
+        && connection.query_one_raw(Statement::from_sql_and_values(
+            backend.db_backend(),
+            format!("SELECT 1 FROM registry_validation_jobs WHERE request_id={} AND (status='queued' OR (status='running' AND ({live}))) LIMIT 1", backend.placeholder(1)),
+            vec![request.id.clone().into()],
+        )).await.map_err(store_error)?.is_some();
+    if active {
+        return Ok(Some(Action::PollStatus));
+    }
+    match super::staging_external::load_current_external_publication_source(connection, &request.id)
+        .await
+    {
+        Ok(source)
+            if !super::admissions::platform_admission_exists_for_stage(
+                connection,
+                backend,
+                &source.request_id,
+                source.stage_revision,
+            )
+            .await? =>
+        {
+            Ok(Some(if request.status == "rejected" {
+                Action::RetryRejected
+            } else {
+                Action::TriggerValidation
+            }))
+        }
+        Ok(_) | Err(ModuleGovernanceError::ExternalPublicationEvidenceSourceUnavailable) => {
+            Ok(Some(Action::StageExternalPrebuilt))
+        }
+        Err(error) => Err(error),
+    }
+}
+
+fn adjust_external_validation_actions(
+    actions: &mut Vec<ModuleGovernanceAction>,
+    request: &ModuleGovernanceRequestSnapshot,
+    can_manage: bool,
+    next_action: Option<&ModuleGovernancePublishRequestNextAction>,
+) {
+    if request.artifact_origin != "external_prebuilt" {
+        return;
+    }
+    match next_action {
+        Some(ModuleGovernancePublishRequestNextAction::StageExternalPrebuilt) => {
+            actions.retain(|action| action.key != "validate");
+        }
+        Some(ModuleGovernancePublishRequestNextAction::TriggerValidation)
+            if request.status == "validating" && can_manage =>
+        {
+            actions.push(governance_action("validate", false, false, &[], false));
+        }
+        _ => {}
     }
 }

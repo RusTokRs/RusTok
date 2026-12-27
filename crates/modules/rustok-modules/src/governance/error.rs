@@ -281,7 +281,7 @@ pub enum ModuleGovernanceError {
     PublishRequestMissingArtifactSize,
     #[error("registry publish request is missing a current platform build stage")]
     PublishRequestMissingPlatformBuildStage,
-    #[error("registry publish request is missing a current external prebuilt stage")]
+    #[error("registry publish request requires a fresh reviewed external prebuilt stage")]
     PublishRequestMissingExternalPrebuiltStage,
     #[error("registry publish request is missing a current reviewed Alloy-authored stage")]
     PublishRequestMissingAlloyAuthoredStage,

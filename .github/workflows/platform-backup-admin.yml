@@ -43,6 +43,7 @@ jobs:
         with:
           toolchain: '1.100.1'
           targets: wasm32-unknown-unknown
+          components: rustfmt
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
         with:
           shared-key: platform-backup-admin
