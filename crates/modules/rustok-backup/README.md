@@ -66,6 +66,28 @@ executor; open claims are not abandoned or rewound. Both receipt and settings
 explicitly deny capture/restore authority. The real owner GraphQL/native
 port passed [Roundtrip 52117187064](https://github.com/RusTokRs/RusTok/actions/runs/52117187064) on `e9efc3c`; all 30 exact invocations and scoped formatting passed. [Core 52117187104](https://github.com/RusTokRs/RusTok/actions/runs/52117187104) passed both jobs (six exact invocations including the compiled Core mount and guard). Connected client forms now consume this contract; their client/browser verification, deployment controls, connected CLI mutation and create-now workflow remain open.
 
+## Manual capture request ledger
+
+The create-now foundation is an explicitly initialized independent request
+ledger (`rustok-backup-control init-manual-requests --confirm`). It is not a
+schedule edit. The trusted owner adapter supplies immutable request and
+actor UUIDs plus an enrolled vault UUID. The database clock gives a
+five-minute claim-admission deadline; exact replay never renews it. At most
+one unclaimed request is pending; a distinct request conflicts rather than
+replaces it. A separate immutable cancellation or expiry resolution closes
+the unclaimed intent; expiry reconciliation uses the shared schedule lock.
+Read-only `manual-request-status --request-id <uuid>` reports the exact
+intent and diagnostic state. A deadline observed as passed may precede its
+durable expiry resolution; a trusted pending observation settles it under
+the lock so it cannot revive. None of these operations creates, changes or
+claims a schedule, starts/stops writers, captures or registers archives,
+or grants execution authority. Manual creation is deliberately not exposed
+through an operator write API or button until the same independent worker
+claim/publication/reconciliation chain admits the new origin. Current
+schedule health and execution remain independent of this additive schema.
+Targeted PostgreSQL concurrent admission, replay, cancellation and expiry
+evidence is pending.
+
 ## Interactions
 
 The compiled distribution registers Backup as Core; Modules admission protects

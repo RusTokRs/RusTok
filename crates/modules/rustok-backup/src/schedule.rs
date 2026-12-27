@@ -151,7 +151,7 @@ pub(super) async fn claim(tx: &impl ConnectionTrait, id: Uuid) -> Result<Option<
     .transpose()
 }
 
-async fn now(tx: &impl ConnectionTrait) -> Result<i64> {
+pub(super) async fn now(tx: &impl ConnectionTrait) -> Result<i64> {
     Ok(tx
         .query_one_raw(stmt(
             "SELECT floor(extract(epoch FROM pg_catalog.clock_timestamp()))::bigint AS seconds",

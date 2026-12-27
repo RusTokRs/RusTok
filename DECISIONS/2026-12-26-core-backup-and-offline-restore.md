@@ -35,6 +35,34 @@ A module-local CLI adapter can expose connected operations through
 `rustok-cli`; both Leptos and Next Admin use the same typed Backup owner
 operations. The server does not link the CLI runner.
 
+### Manual capture intent versus a scheduled firing
+
+A Create Backup action is an explicit, one-shot installation-wide operator
+intent, not a temporary edit of the repeating schedule or a fabricated due
+slot. The serving request authenticates current host Manage authority and
+records a unique request ID, its attributed actor and an already enrolled
+vault ID in the independent Backup control database. It accepts no source
+database, credentials, path, writer roster or executable from the caller.
+The ledger clock sets a five-minute admission deadline; this is the time in
+which an independent worker may claim the request, not a limit on a running
+capture. Exact same-actor/payload retry preserves the original lifetime
+and state; another request cannot overwrite the sole unclaimed pending
+intent. Before claiming, explicitly cancel or append a terminal expiry
+record under the installation-wide capture coordination lock. Expiry or
+cancellation cannot interrupt an already-started capture or authorize retry.
+An expired request requires a new deliberate operator request.
+
+Use the same exclusive capture claim, writer drain/reconciliation, source
+and vault pins, PostgreSQL write fence, canonical archive and catalog
+publication pipeline as scheduled captures, with distinct manual versus
+scheduled claim origin. Never invent a schedule revision or due epoch for a
+manual operation. The worker must recheck the exact live unexpired intent
+and current independent execution policy under the shared claim lock
+before any privileged effect. No automatic lease takeover, capture replay,
+serving cutover or claim admission from an operator HTTP response. Until
+that worker path is available, do not expose a connected Create action
+that would merely queue an unexecutable request or report a completed backup.
+
 ### Module-level restore compatibility
 
 The ordinary full-restore rules below remain the default. The later

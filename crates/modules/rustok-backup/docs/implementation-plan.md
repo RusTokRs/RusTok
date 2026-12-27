@@ -221,3 +221,21 @@ actor, no claims/publications/archive copies, and the physical catalog must
 be byte-identical. CI retains only redacted outcome evidence, no credentials,
 archives, screenshots or traces. Four real Chromium scenarios are required;
 evidence is pending. No worker or real deployment is run.
+
+Manual create-now foundation: a separately initialized append-only request
+ledger records one exact operator/request/vault intent with five-minute
+database-clock admission lifetime and no artificial schedule revision. A
+second distinct unclaimed intent is rejected; exact retries preserve the
+original acceptance and deadline. Explicit cancellation and durable expiry
+resolution are separate immutable records; the shared installation-wide
+schedule lock serializes them. The exact status is readable by the standalone
+control CLI; trusted pending observation reconciles elapsed requests without
+executing them. The focused CI test uses actual independent PostgreSQL, two
+competing connections, reopen/status, same-actor replay, unknown vault and
+changed actor refusal, cancellation and a SQL-seeded historical expiry
+fixture; it asserts unchanged schedule, outstanding claim and catalog.
+CI evidence pending. No connected Create button or write endpoint is exposed
+until the independent worker can atomically consume a manual intent under
+the shared claim gate, preserve distinct manual origin, and use the existing
+physical capture/fence/writer reconciliation/publication path. No fake
+scheduled firing or duplicate archive implementation.

@@ -44,6 +44,13 @@ checkpoints, not cutover or serving permission.
 - `retention_review`: bounded snapshot with count, registration age, active
   hold, recovery-reference and copy-record guards; no physical deletion.
 
+- `initialize_manual_requests`, `request_manual_capture`,
+  `manual_capture_status`, `pending_manual_capture`, `cancel_manual_capture`:
+  independent immutable unclaimed manual intent and cancellation/expiry
+  resolution, fixed database-clock deadline, exact replay and a single
+  pending request under the shared schedule lock. No claim, archive I/O
+  or serving authority. Connected writes await the unified worker path.
+
 - `initialize_schedule`, `change_schedule`, `schedule_status`: independent
   append-only UTC interval configuration, request replay and revision CAS.
 - `claim_due`, `abandon_claim`: serialized per-slot claim and explicit

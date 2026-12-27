@@ -14,6 +14,8 @@ mod operator_schedule;
 pub use operator_schedule::BackupScheduleManager;
 pub use rustok_backup_ports as ports;
 
+mod manual;
+pub use manual::{ManualCaptureIntent, ManualCaptureRequest, ManualCaptureState};
 mod module;
 pub use module::BackupModule;
 mod catalog;
@@ -59,6 +61,8 @@ pub enum LedgerError {
     RetentionAlreadyInitialized,
     #[error("Backup schedule schema is already initialized")]
     ScheduleAlreadyInitialized,
+    #[error("Backup manual request schema is already initialized")]
+    ManualRequestsAlreadyInitialized,
     #[error("invalid Backup identity or evidence")]
     Invalid,
     #[error("recovery operation does not exist")]

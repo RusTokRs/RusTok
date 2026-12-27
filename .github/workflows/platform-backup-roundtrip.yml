@@ -290,6 +290,12 @@ jobs:
           set -euo pipefail
           cargo test --locked -p rustok-backup --test schedule schedule_revisions_and_claims_survive_restart_without_replay -- --ignored --exact | tee "$RUNNER_TEMP/backup-schedule.log"
           grep -Fq 'test result: ok. 1 passed; 0 failed;' "$RUNNER_TEMP/backup-schedule.log"
+      - name: Verify immutable expiring manual capture requests without schedule or archive effects
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --locked -p rustok-backup --test manual_requests manual_request_is_immutable_expires_and_never_changes_schedule -- --ignored --exact | tee "$RUNNER_TEMP/backup-manual-requests.log"
+          grep -Fq 'test result: ok. 1 passed; 0 failed;' "$RUNNER_TEMP/backup-manual-requests.log"
       - name: Verify authenticated Backup operator overview through real GraphQL and native owner port
         shell: bash
         run: |
