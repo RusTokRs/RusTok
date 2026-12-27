@@ -219,7 +219,7 @@ poll). The control database reports the latest eligible slot; idle and
 blocked polls never invoke capture. The worker does not cancel active
 capture on cooperative shutdown or replay a failed/ambiguous claim.
 See [independent managed schedule executor](../../utils/rustok-backup-archive/README.md#independent-managed-schedule-executor).
-Targeted standalone worker CI pending.
+[Run 52081093376](https://github.com/RusTokRs/RusTok/actions/runs/52081093376) on `73f3e978` passed all 26 exact targeted invocations and scoped formatting. The real standalone worker waited on the database clock, acquired the due claim, received SIGTERM while the claim was outstanding and completed archive publication and writer resumption before exiting successfully. Idle and blocked ticks accepted deliberately invalid source configuration without invoking capture. [Redacted roundtrip evidence](https://github.com/RusTokRs/RusTok/actions/runs/52081093376/artifacts/17965096807).
 
 ## Known limitations / pending implementation
 

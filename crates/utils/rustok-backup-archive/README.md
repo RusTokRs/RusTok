@@ -1040,4 +1040,4 @@ logic is available:
 
 No timer in an application web request, production service installation,
 automatic external fleet authority, RBAC or serving admission is implied.
-Targeted standalone scheduler and SIGTERM-in-flight fixture CI pending.
+[Run 52081093376](https://github.com/RusTokRs/RusTok/actions/runs/52081093376) on `73f3e978` passed all 26 exact targeted invocations and scoped formatting. The real standalone worker waited on the database clock, acquired the due claim, received SIGTERM while the claim was outstanding and completed archive publication and writer resumption before exiting successfully. Idle and blocked ticks accepted deliberately invalid source configuration without invoking capture. [Redacted roundtrip evidence](https://github.com/RusTokRs/RusTok/actions/runs/52081093376/artifacts/17965096807).
