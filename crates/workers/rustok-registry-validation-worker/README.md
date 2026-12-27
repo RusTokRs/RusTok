@@ -252,9 +252,11 @@ and independent marketplace approval against a fresh migrated PostgreSQL
 catalog. The external scenario also injects a failed terminal transaction after
 admission, kills the validation process, advances only the test claim's age
 and restores its database guard, then runs the real replacement worker after
-operator restage. The expected broker trace is one publication and three
-pull-only leases (denied, interrupted, recovered); three KMS responses remain
-from the independent author alone. No platform build request is allowed.
+operator restage. The mounted run on `5b68f389` observed one publication and
+three pull-only leases (denied, interrupted, recovered), exactly three remote
+KMS responses from the independent author alone, and one catalog release
+bound to the newly admitted stage. No platform build request was created.
+The age advance is fixture-only; it is not a physical fifteen-minute wait.
 
 Use the same verified SDK candidate, pinned tools and RustSec snapshot as the
 platform fixture. Build the additional pull executable and select the external
