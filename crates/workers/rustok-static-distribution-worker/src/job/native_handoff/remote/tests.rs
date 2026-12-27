@@ -120,8 +120,10 @@ impl Scenario {
             lease: self.work.lease.clone(),
         };
         assert!(matches!(
-            journal.open_or_reserve().unwrap(),
-            JournalState::Reserved
+            journal
+                .open_or_reserve(self.fixture.receipt.command.attempt_id)
+                .unwrap(),
+            JournalState::Reserved(_)
         ));
         journal
             .store_signed(&SignedCommand {
@@ -183,6 +185,24 @@ impl NativeBuildOwnerPort for OwnerFixture {
         self.renewals.fetch_add(1, Ordering::SeqCst);
         lease.expires_at_ms += 1;
         Ok(lease.clone())
+    }
+    async fn reserve_server(
+        &self,
+        _: &PeerCertificateFingerprint,
+        _: rustok_modules::NativeServerPublicationIntent,
+    ) -> Result<rustok_modules::NativeServerPublicationConfirmation, Status> {
+        Err(Status::failed_precondition(
+            "fixture signed replay must never reserve again",
+        ))
+    }
+    async fn check_server(
+        &self,
+        _: &PeerCertificateFingerprint,
+        _: rustok_modules::NativeServerPublicationIntent,
+    ) -> Result<rustok_modules::NativeServerPublicationConfirmation, Status> {
+        Err(Status::failed_precondition(
+            "fixture signed replay must never sign again",
+        ))
     }
     async fn record_server(
         &self,

@@ -944,4 +944,40 @@ Idle transaction expiry (15 minutes) fails closed rather than holding a
 lost session indefinitely. This is not a DDL, sequence, large-object,
 external effect, complete owner roster or global process/mount fence.
 Operators must still drain all application and external writers and preserve
-the source mount throughout capture. Targeted table-fence CI pending.
+the source mount throughout capture. [Run 52073085894](https://github.com/RusTokRs/RusTok/actions/runs/52073085894) on `deda7cbc` passed 26 exact targeted invocations and scoped formatting. The actual PostgreSQL capture held the fence; an independent writer was blocked, reads remained available, existing contention refused within the bounded wait and rollback/session exit released the locks. [Redacted roundtrip evidence](https://github.com/RusTokRs/RusTok/actions/runs/52073085894/artifacts/17962150340).
+
+
+### Explicit managed local Docker writers
+
+For a deployment with an independently admitted local Docker daemon and
+writer container roster, `capture-due-managed-local` can stop those writers
+gracefully before the table fence and Local Storage staging, then resume only
+the containers that were running. Configure `RUSTOK_BACKUP_DOCKER_WRITERS`
+from trusted deployment configuration (not restored data):
+
+    {"daemon_id":"<docker info ID>","installation_id":"<uuid>","writer_ids":["<64-character exact container ID>"],"stop_timeout_seconds":60}
+
+Each nominated container must have `io.rustok.backup.writer=true` and
+`io.rustok.backup.installation=<uuid>` labels and the standard SIGTERM stop
+signal. The adapter uses the local Unix socket, checks the daemon ID and
+exact labeled roster before every transition, uses bounded direct Docker
+commands (no shell), and checks original process start/restart evidence,
+clean exit status and absence of OOM kill. It never runs Compose up/recreate
+or changes container configuration. Previously stopped writers are not started.
+
+    rustok-backup-control init-writer-drain --confirm
+    rustok-backup-archive capture-due-managed-local --external-writers-drained --claim-id <uuid> --worker-id <uuid> --revision <n> <source-evidence-dir>
+    rustok-backup-control writer-drain-status --claim-id <uuid>
+
+The exact initial plan is committed in the independent Backup control
+database before any stop. Observed clean drain and resumption are separate
+immutable checkpoints. Capture failures after a fully observed clean drain
+attempt to resume the exact original running set; partial stop, daemon loss,
+unexpected restart or uncertain resumption leave an unresolved intent and
+block new claims/abandonment/publication until reconciled. No automatic
+retry or takeover of an ambiguous intent is provided yet. Explicit operator
+reconciliation after a failed stop/resume is a remaining implementation gate.
+This adapter does not prove fleet completeness, provider/external quiescence,
+mount authority, current operator RBAC or service health. All non-nominated
+writers and external effects must independently be fenced. Targeted real
+disposable Docker fixture CI pending.

@@ -126,6 +126,7 @@ async fn signed_fixture(
 
 fn command(reader: &FixtureRegistry) -> NativeServerPublicationCommand {
     NativeServerPublicationCommand {
+        attempt_id: uuid::Uuid::new_v4(),
         publication_id: Uuid::new_v4(),
         lease_request: NativeCandidateLeaseRequest {
             build_id: Uuid::new_v4(),

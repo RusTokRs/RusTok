@@ -2025,6 +2025,59 @@ Migration-harness structural check, scoped rustfmt/diff and Doctor 0 new
 findings passed. No general suite.
 
 
+### Durable native server signing intent
+
+The worker must reserve one immutable signing attempt at the publication
+owner **before** it can obtain registry/KMS broker credentials. The owner
+requires the exact admitted build, current lease and assigned server
+publication grant, then pins the unique attempt UUID, approved registry,
+repository and policy, and canonical inventory (including actual executable
+digests, source/overlay, worker, publisher/toolchain and lockfile). The
+current mTLS owner protocol exposes `ReserveServer` and `CheckServer`.
+Both confirmations bind the exact intent digest; a check cannot create a
+reservation. The owner rechecks the live assignment and lease at each
+external publisher boundary while renewal remains independent.
+
+The worker durably writes its attempt UUID before signing. A separate
+journal or changed inventory cannot reuse the reservation. Recovery after
+signed coordinates are durable submits only the original record command;
+an incomplete attempt fails closed. An owner restart retains the immutable
+reservation. The final publication owner independently verifies signed
+inventory and executable layers, and requires the exact attempt and
+reservation in the settlement transaction. Missing, mismatched or settled
+reservations refuse new signing; withdrawing the server grant denies
+further checks even if renewal remains permitted. Database triggers prohibit
+reservation mutation/deletion and reject receipts without matching intent.
+The new table starts empty; there is no parallel legacy wire or journal
+shape. This gates the trusted worker's orchestrated external actions; it
+does not revoke credentials already issued by a provider or cancel an
+external operation already in flight.
+
+
+Focused verification, 2026-12-27, synchronized main `04dff628` (incoming
+Backup-only changes). The combined exact transport/worker library profiles
+passed **22/22** (3 transport, 19 worker), including the real mTLS SQLite
+owner, restart and intent persistence, rival attempt, mismatched inventory,
+authority withdrawal, independent renewal, database mutation/rollback
+guards, exact signed replay, and a real local broker process whose marker
+cannot be touched before owner reservation and recheck. Log SHA-256
+`dfbab2802c57f730d0030a9300c75fb7349ec2eb2b9c45bb04245b9cbf9d5d30`.
+Explicit PostgreSQL 18.7 fixture **1/1** (same owner contract with real
+transactional locking), log
+`88689167e17758c3e205493a09cfcf12d138531a9bcc3390b1ec28b897b2d122`.
+The actual independently built host/operator **1/1** and worker launcher
+**1/1** process profiles passed; logs
+`9106cd0f3762b4069660d457b2c391946474778cec775cb514be6586fcc225ed`
+and
+`f9628dbcaf39299d40ea1f0501930b13c907fe650799f8659551c48bd15814fb`.
+The owner process uses the strict real Cosign public-key verifier
+composition and denies a check after actual operator grant withdrawal;
+the worker process exercises exact signed recovery. No production OCI/KMS
+signing, installation or serving activation was exercised. Scoped rustfmt,
+migration-harness structural check and Doctor (0 new findings) passed.
+No general suite.
+
+
 ## Module authoring sequence
 
 1. In parallel with isolation, close applicable [registration and consumer

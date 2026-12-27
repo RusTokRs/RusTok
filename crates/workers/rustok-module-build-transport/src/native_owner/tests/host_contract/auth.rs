@@ -51,6 +51,23 @@ impl NativeCandidateLeaseAuthorizer for Auth {
 }
 #[async_trait]
 impl NativeServerPublicationAuthorizer for Auth {
+    async fn authorize_publication_intent(
+        &self,
+        _: &DatabaseTransaction,
+        intent: &rustok_modules::NativeServerPublicationIntent,
+    ) -> Result<NativeServerPublicationAuthority, NativeServerPublicationError> {
+        if !self.0.live.load(Ordering::SeqCst) || intent.lease_request.build_id != self.0.candidate
+        {
+            return Err(NativeServerPublicationError::Unauthorized);
+        }
+        self.0
+            .policy
+            .lock()
+            .unwrap()
+            .as_ref()
+            .map(|p| p.publication.clone())
+            .ok_or(NativeServerPublicationError::Unauthorized)
+    }
     async fn authorize_publication(
         &self,
         _: &DatabaseTransaction,

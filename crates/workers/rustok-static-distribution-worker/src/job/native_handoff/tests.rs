@@ -35,6 +35,7 @@ fn fixture() -> (tempfile::TempDir, Journal, SignedCommand) {
         digest: format!("sha256:{}", byte.to_string().repeat(64)),
     };
     let command = NativeServerPublicationCommand {
+        attempt_id: uuid::Uuid::new_v4(),
         publication_id: request.publication_id,
         lease_request: request.lease_request.clone(),
         lease_id: lease.lease_id,
@@ -65,14 +66,17 @@ fn fixture() -> (tempfile::TempDir, Journal, SignedCommand) {
 fn native_release_test_handoff_journal_preserves_exact_signed_command() {
     let (_dir, mut journal, command) = fixture();
     assert!(matches!(
-        journal.open_or_reserve().unwrap(),
-        JournalState::Reserved
+        journal.open_or_reserve(command.command.attempt_id).unwrap(),
+        JournalState::Reserved(_)
     ));
     assert!(matches!(
-        journal.open_or_reserve(),
+        journal.open_or_reserve(Uuid::new_v4()),
         Err(NativeServerHandoffError::UnsettledAttempt)
     ));
 
+    let mut wrong_attempt = command.clone();
+    wrong_attempt.command.attempt_id = Uuid::new_v4();
+    assert!(journal.store_signed(&wrong_attempt).is_err());
     let mut foreign = command.clone();
     foreign.command.lease_id = Uuid::new_v4();
     assert!(journal.store_signed(&foreign).is_err());
@@ -85,37 +89,37 @@ fn native_release_test_handoff_journal_preserves_exact_signed_command() {
     journal.store_signed(&command).unwrap();
     // A renewed lease changes its deadline only, not journal identity.
     journal.lease.expires_at_ms += 30_000;
-    let JournalState::Signed(recovered) = journal.open_or_reserve().unwrap() else {
+    let JournalState::Signed(recovered) = journal.open_or_reserve(Uuid::new_v4()).unwrap() else {
         panic!("lost-response retry must recover the exact signed command");
     };
     assert_eq!(recovered, command);
     foreign = command.clone();
     foreign.build_evidence.signature.digest = format!("sha256:{}", "e".repeat(64));
     assert!(journal.store_signed(&foreign).is_err());
-    let JournalState::Signed(recovered) = journal.open_or_reserve().unwrap() else {
+    let JournalState::Signed(recovered) = journal.open_or_reserve(Uuid::new_v4()).unwrap() else {
         panic!("signed command missing")
     };
     assert_eq!(recovered, command);
     journal.lease.worker_id = Uuid::new_v4();
-    assert!(journal.open_or_reserve().is_err());
+    assert!(journal.open_or_reserve(Uuid::new_v4()).is_err());
 }
 
 #[test]
 fn native_release_test_handoff_journal_refuses_torn_or_foreign_attempt() {
     let (dir, journal, _) = fixture();
     fs::write(dir.path().join("foreign-workspace"), b"foreign").unwrap();
-    assert!(journal.open_or_reserve().is_err());
+    assert!(journal.open_or_reserve(Uuid::new_v4()).is_err());
     fs::remove_file(dir.path().join("foreign-workspace")).unwrap();
     assert!(matches!(
-        journal.open_or_reserve().unwrap(),
-        JournalState::Reserved
+        journal.open_or_reserve(Uuid::new_v4()).unwrap(),
+        JournalState::Reserved(_)
     ));
     fs::write(
         dir.path().join("native-signed-publication.json"),
         b"{\"publication_id\":",
     )
     .unwrap();
-    assert!(journal.open_or_reserve().is_err());
+    assert!(journal.open_or_reserve(Uuid::new_v4()).is_err());
 }
 
 #[tokio::test]

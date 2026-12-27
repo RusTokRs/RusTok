@@ -82,7 +82,10 @@ an instruction to replay execution.
 ## Native owner transport
 
 `native_owner::GrpcNativeBuildOwner` is the worker-side HTTPS/mTLS client
-for claim, renew, record server, prepare/recheck bundle and admit bundle.
+for claim, renew, reserve/check/record server, prepare/recheck bundle and admit bundle.
+Server reservation pins the exact attempt and canonical inventory at the owner;
+check requires the same durable reservation, independent server grant and live
+lease. Both replies match the intent digest and carry no signing credential.
 `NativeBuildOwnerGrpcService` requires the TLS leaf fingerprint and separate
 admission bounds for normal RPCs and renewal; configure the listener message
 ceiling to `NATIVE_OWNER_MAX_MESSAGE_BYTES` (4 MiB).

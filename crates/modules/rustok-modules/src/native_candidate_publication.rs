@@ -21,12 +21,88 @@ use crate::{
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct NativeServerPublicationCommand {
+    pub attempt_id: Uuid,
     pub publication_id: Uuid,
     pub lease_request: NativeCandidateLeaseRequest,
     pub lease_id: Uuid,
     pub artifact: OciArtifactReference,
     pub signature: OciArtifactReference,
     pub policy_revision: String,
+}
+
+/// Exact worker signing intent, before any registry credential or OCI/KMS
+/// action. Inventory is derived from the actual bounded build outputs; the
+/// owner binds it to its reviewed source, lease, publisher and policy.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NativeServerPublicationIntent {
+    pub attempt_id: Uuid,
+    pub publication_id: Uuid,
+    pub lease_request: NativeCandidateLeaseRequest,
+    pub lease_id: Uuid,
+    pub policy_revision: String,
+    pub registry: String,
+    pub repository: String,
+    pub inventory: NativeServerInventory,
+}
+
+impl NativeServerPublicationIntent {
+    pub fn validate(&self) -> Result<(), NativeServerPublicationError> {
+        if self.attempt_id.is_nil()
+            || self.publication_id.is_nil()
+            || self.lease_request.build_id.is_nil()
+            || self.lease_request.request_id.is_nil()
+            || self.lease_id.is_nil()
+            || !valid_text(&self.policy_revision, 128)
+            || OciArtifactReference::validate_canonical_repository(&self.registry, &self.repository)
+                .is_err()
+            || self.inventory.validate().is_err()
+            || self.inventory.identity.binding.build_id != self.lease_request.build_id
+            || self.inventory.identity.lease_id != self.lease_id
+        {
+            return Err(NativeServerPublicationError::InvalidCommand);
+        }
+        Ok(())
+    }
+
+    pub fn digest(&self) -> Result<String, NativeServerPublicationError> {
+        self.validate()?;
+        let bytes =
+            serde_json::to_vec(self).map_err(|_| NativeServerPublicationError::InvalidCommand)?;
+        Ok(crate::trust::sha256_digest(&bytes))
+    }
+
+    fn matches_command(&self, command: &NativeServerPublicationCommand) -> bool {
+        self.attempt_id == command.attempt_id
+            && self.publication_id == command.publication_id
+            && self.lease_request == command.lease_request
+            && self.lease_id == command.lease_id
+            && self.policy_revision == command.policy_revision
+            && self.registry == command.artifact.registry
+            && self.repository == command.artifact.repository
+            && self.registry == command.signature.registry
+            && self.repository == command.signature.repository
+    }
+}
+
+/// A freshness acknowledgement, not a transferable signing credential.
+/// Recheck the immutable intent before each externally visible operation.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NativeServerPublicationConfirmation {
+    pub attempt_id: Uuid,
+    pub intent_digest: String,
+}
+impl NativeServerPublicationConfirmation {
+    pub fn validate_for(
+        &self,
+        intent: &NativeServerPublicationIntent,
+    ) -> Result<(), NativeServerPublicationError> {
+        if self.attempt_id != intent.attempt_id || self.intent_digest != intent.digest()? {
+            return Err(NativeServerPublicationError::Unauthorized);
+        }
+        Ok(())
+    }
 }
 
 /// Independent host-owned selection, not a policy supplied by the worker.
@@ -47,6 +123,14 @@ pub struct NativeServerPublicationAuthority {
 
 #[async_trait]
 pub trait NativeServerPublicationAuthorizer: Send + Sync {
+    /// Check the exact prepublication intent under the independent server
+    /// publication grant. A live lease alone cannot authorize signing.
+    async fn authorize_publication_intent(
+        &self,
+        transaction: &DatabaseTransaction,
+        intent: &NativeServerPublicationIntent,
+    ) -> Result<NativeServerPublicationAuthority, NativeServerPublicationError>;
+
     /// Authenticate the worker and select the reviewed deployment policy
     /// while retaining authority through the supplied transaction's commit.
     async fn authorize_publication(
@@ -115,6 +199,8 @@ pub enum NativeServerPublicationError {
     VerificationRejected,
     #[error("native server signature verification unavailable")]
     VerificationUnavailable,
+    #[error("native server signing intent is missing, different or already settled")]
+    IntentConflict,
     #[error("different verified server publication already recorded for the candidate")]
     Conflict,
     #[error("different verified native release admission already recorded for the candidate")]
@@ -126,6 +212,9 @@ pub enum NativeServerPublicationError {
     #[error(transparent)]
     Source(#[from] NativeCandidateBuildAdmissionError),
 }
+
+mod intent;
+use intent::ReservedServerPublication;
 
 pub struct NativeServerPublicationService<A, V> {
     db: DatabaseConnection,
@@ -159,7 +248,7 @@ impl<A: NativeServerPublicationAuthorizer, V: NativeServerPublicationVerifier>
         command: NativeServerPublicationCommand,
     ) -> Result<NativeServerPublicationReceipt, NativeServerPublicationError> {
         validate_command(&command)?;
-        let (tx, authority, source, lease) = self.fenced_input(&command, false).await?;
+        let (tx, authority, source, lease, reserved) = self.fenced_input(&command, false).await?;
         tx.commit().await?;
         verify_source_overlay(&self.source_cas, &source).await?;
         let verified = self.verifier.verify(&command, &authority).await?;
@@ -181,10 +270,16 @@ impl<A: NativeServerPublicationAuthorizer, V: NativeServerPublicationVerifier>
             return Err(NativeServerPublicationError::VerificationRejected);
         }
         check_inventory(&authority, &source, &lease, &inventory)?;
+        if inventory != reserved.intent.inventory {
+            return Err(NativeServerPublicationError::VerificationRejected);
+        }
 
-        let (tx, current_authority, current_source, current_lease) =
+        let (tx, current_authority, current_source, current_lease, current_reserved) =
             self.fenced_input(&command, true).await?;
-        if current_authority != authority || current_source.admission() != source.admission() {
+        if current_authority != authority
+            || current_source.admission() != source.admission()
+            || current_reserved != reserved
+        {
             return Err(NativeServerPublicationError::Unauthorized);
         }
         check_inventory(
@@ -225,48 +320,102 @@ impl<A: NativeServerPublicationAuthorizer, V: NativeServerPublicationVerifier>
             NativeServerPublicationAuthority,
             NativeCandidateSource,
             NativeCandidateLease,
+            ReservedServerPublication,
         ),
         NativeServerPublicationError,
     > {
         let tx = begin_fenced_transaction(&self.db).await?;
         set_platform_scope(&tx).await?;
         let authority = self.authorizer.authorize_publication(&tx, command).await?;
-        if authority.worker_id.is_nil()
-            || authority.policy_revision != command.policy_revision
-            || authority.registry != command.artifact.registry
-            || authority.repository != command.artifact.repository
-            || !valid_text(&authority.signer_identity, 256)
-            || ![
-                &authority.source_lock_digest,
-                &authority.toolchain_digest,
-                &authority.publisher_config_digest,
-            ]
-            .iter()
-            .all(|v| is_sha256_digest(v))
-        {
-            return Err(NativeServerPublicationError::Unauthorized);
-        }
-        let source = read_bound_source(&tx, command.lease_request.build_id, reserve).await?;
-        let plan = source.release_input().execution_plan();
-        if plan.cargo_package != "rustok-server"
-            || !plan.cargo_no_default_features
-            || plan.cargo_target.as_deref() != Some(authority.target.as_str())
-        {
-            return Err(NativeServerPublicationError::Unauthorized);
-        }
-        let backend =
-            SupportedBackend::new(tx.get_database_backend()).map_err(sea_orm::DbErr::from)?;
-        let lease = current_lease(&tx, backend, command.lease_request.build_id)
+        let (source, lease) =
+            fenced_source(&tx, &authority, PublicationFence::from(command), reserve).await?;
+        let reserved = intent::read_reservation(&tx, command.lease_request.build_id)
             .await?
-            .filter(|l| {
-                l.lease_id == command.lease_id
-                    && l.request_id == command.lease_request.request_id
-                    && l.worker_id == authority.worker_id
-            })
-            .ok_or(NativeCandidateLeaseError::Expired)?;
-        ensure_lease_live(&tx, backend, &lease).await?;
-        Ok((tx, authority, source, lease))
+            .ok_or(NativeServerPublicationError::IntentConflict)?;
+        if !reserved.intent.matches_command(command) || reserved.authority != authority {
+            return Err(NativeServerPublicationError::IntentConflict);
+        }
+        check_inventory(&authority, &source, &lease, &reserved.intent.inventory)?;
+        Ok((tx, authority, source, lease, reserved))
     }
+}
+
+/// Shared exact assignment coordinates, never an authorization verdict.
+struct PublicationFence<'a> {
+    request: &'a NativeCandidateLeaseRequest,
+    lease_id: Uuid,
+    policy_revision: &'a str,
+    registry: &'a str,
+    repository: &'a str,
+}
+impl<'a> From<&'a NativeServerPublicationCommand> for PublicationFence<'a> {
+    fn from(command: &'a NativeServerPublicationCommand) -> Self {
+        Self {
+            request: &command.lease_request,
+            lease_id: command.lease_id,
+            policy_revision: &command.policy_revision,
+            registry: &command.artifact.registry,
+            repository: &command.artifact.repository,
+        }
+    }
+}
+impl<'a> From<&'a NativeServerPublicationIntent> for PublicationFence<'a> {
+    fn from(intent: &'a NativeServerPublicationIntent) -> Self {
+        Self {
+            request: &intent.lease_request,
+            lease_id: intent.lease_id,
+            policy_revision: &intent.policy_revision,
+            registry: &intent.registry,
+            repository: &intent.repository,
+        }
+    }
+}
+
+/// Same lock order and current source/lease policy for initial intent,
+/// per-stage rechecks and final independently verified receipt.
+async fn fenced_source(
+    tx: &DatabaseTransaction,
+    authority: &NativeServerPublicationAuthority,
+    fence: PublicationFence<'_>,
+    reserve: bool,
+) -> Result<(NativeCandidateSource, NativeCandidateLease), NativeServerPublicationError> {
+    let PublicationFence {
+        request,
+        lease_id,
+        policy_revision,
+        registry,
+        repository,
+    } = fence;
+    if authority.worker_id.is_nil()
+        || authority.policy_revision != policy_revision
+        || authority.registry != registry
+        || authority.repository != repository
+        || !valid_text(&authority.signer_identity, 256)
+        || ![
+            &authority.source_lock_digest,
+            &authority.toolchain_digest,
+            &authority.publisher_config_digest,
+        ]
+        .iter()
+        .all(|v| is_sha256_digest(v))
+    {
+        return Err(NativeServerPublicationError::Unauthorized);
+    }
+    let source = read_bound_source(tx, request.build_id, reserve).await?;
+    let plan = source.release_input().execution_plan();
+    crate::native_server_build_cargo_args(plan, &authority.target)
+        .map_err(|_| NativeServerPublicationError::Unauthorized)?;
+    let backend = SupportedBackend::new(tx.get_database_backend()).map_err(sea_orm::DbErr::from)?;
+    let lease = current_lease(tx, backend, request.build_id)
+        .await?
+        .filter(|l| {
+            l.lease_id == lease_id
+                && l.request_id == request.request_id
+                && l.worker_id == authority.worker_id
+        })
+        .ok_or(NativeCandidateLeaseError::Expired)?;
+    ensure_lease_live(tx, backend, &lease).await?;
+    Ok((source, lease))
 }
 
 fn valid_text(value: &str, max: usize) -> bool {
@@ -276,7 +425,8 @@ fn valid_text(value: &str, max: usize) -> bool {
 pub(crate) fn validate_command(
     command: &NativeServerPublicationCommand,
 ) -> Result<(), NativeServerPublicationError> {
-    if command.publication_id.is_nil()
+    if command.attempt_id.is_nil()
+        || command.publication_id.is_nil()
         || command.lease_request.build_id.is_nil()
         || command.lease_request.request_id.is_nil()
         || command.lease_id.is_nil()

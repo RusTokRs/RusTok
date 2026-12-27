@@ -10,6 +10,8 @@ pub use retention::{
 };
 mod publication;
 pub use publication::{CaptureSource, CaptureStart, ScheduledCaptureRequest, ScheduledPublication};
+mod writer_drain;
+pub use writer_drain::{DockerWriter, WriterDrainPlan, WriterDrainStatus};
 mod schedule;
 pub use schedule::{BackupSchedule, ClaimOutcome, ScheduleChange, ScheduleClaim, ScheduleStatus};
 mod vault;

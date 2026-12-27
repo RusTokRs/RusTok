@@ -14,8 +14,9 @@ use rustok_modules::{
     ModuleStaticDistributionBuildEvidence, ModuleStaticDistributionRole,
     ModuleStaticDistributionRoleArtifact, NATIVE_IGGY_LAYER_MEDIA_TYPE,
     NATIVE_SERVER_CONFIG_MEDIA_TYPE, NATIVE_SERVER_LAYER_MEDIA_TYPE, NativeServerBuildIdentity,
-    NativeServerFile, NativeServerInventory, OciArtifactPublicationTarget, OciArtifactReference,
-    OciBuildPublicationArtifact, OciBuildPublicationBlob, OciDistributionArtifactPublisher,
+    NativeServerFile, NativeServerInventory, NativeServerPublicationIntent,
+    OciArtifactPublicationTarget, OciArtifactReference, OciBuildPublicationArtifact,
+    OciBuildPublicationBlob, OciDistributionArtifactPublisher,
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -23,8 +24,9 @@ use thiserror::Error;
 use tokio::time::{Instant, timeout_at};
 
 use crate::{
-    NativeCandidateServerArtifact, StaticDistributionPublicationReceipt,
-    StaticDistributionPublisherRequest, StaticDistributionTestEvidence,
+    NativeCandidateServerArtifact, NativeServerHandoffRequest,
+    StaticDistributionPublicationReceipt, StaticDistributionPublisherRequest,
+    StaticDistributionTestEvidence,
 };
 
 mod evidence;
@@ -473,14 +475,19 @@ fn prepare_native_server_files(
 /// Publish and sign the server and optional broker under one immutable OCI
 /// digest. The caller must still attach release evidence and obtain owner
 /// admission before handing the artifact to the installer.
-pub(crate) async fn publish_signed_native_server<F, Fut>(
+pub(crate) async fn publish_signed_native_server<R, RFut, F, Fut>(
     candidate: &NativeCandidateServerArtifact,
     release_tests: &crate::NativeReleaseTestObservation,
     publisher_config_path: &Path,
+    request: &NativeServerHandoffRequest,
+    attempt_id: uuid::Uuid,
+    reserve: R,
     fence: F,
 ) -> Result<SignedNativeServerArtifact, StaticDistributionPublisherError>
 where
-    F: Fn() -> Fut,
+    R: FnOnce(NativeServerPublicationIntent) -> RFut,
+    RFut: std::future::Future<Output = Result<(), StaticDistributionPublisherError>>,
+    F: Fn(NativeServerPublicationIntent) -> Fut,
     Fut: std::future::Future<Output = Result<(), StaticDistributionPublisherError>>,
 {
     if !release_tests.matches_candidate(candidate) {
@@ -505,14 +512,29 @@ where
         let (artifact_config, layers) =
             prepare_native_server(candidate, config.max_artifact_bytes).await?;
         let target = config.publication_target();
-        fence().await?;
+        let inventory: NativeServerInventory = serde_json::from_slice(&artifact_config.bytes)
+            .map_err(|_| {
+                StaticDistributionPublisherError::InvalidInput(
+                    "signed native inventory could not be decoded".into(),
+                )
+            })?;
+        let intent = NativeServerPublicationIntent {
+            attempt_id,
+            publication_id: request.publication_id,
+            lease_request: request.lease_request.clone(),
+            lease_id: inventory.identity.lease_id,
+            policy_revision: request.policy_revision.clone(),
+            registry: target.registry.clone(),
+            repository: target.repository.clone(),
+            inventory: inventory.clone(),
+        };
         let (publisher, signer, credentials) =
-            setup_publisher_and_signer(&config, &target, deadline).await?;
+            setup_authorized_native_publisher(&config, &intent, deadline, reserve, &fence).await?;
         let authority = PublicationAuthority {
             credentials: &credentials,
             deadline,
         };
-        fence().await?;
+        fence(intent.clone()).await?;
         authority.ensure()?;
         let artifact = publisher
             .publish_build_artifact_layers(
@@ -524,13 +546,13 @@ where
             .await
             .map_err(|error| StaticDistributionPublisherError::Publication(error.to_string()))?;
         ensure_native_subject(&target, &artifact, &[])?;
-        fence().await?;
+        fence(intent.clone()).await?;
         authority.ensure()?;
         let bundle = signer
             .sign_native_server_bundle_until(&artifact, &credentials, deadline)
             .await
             .map_err(|error| StaticDistributionPublisherError::Publication(error.to_string()))?;
-        fence().await?;
+        fence(intent.clone()).await?;
         authority.ensure()?;
         let signature = publisher
             .publish_build_referrer(
@@ -544,14 +566,9 @@ where
             .await
             .map_err(|error| StaticDistributionPublisherError::Publication(error.to_string()))?;
         ensure_native_subject(&target, &signature, &[&artifact])?;
-        fence().await?;
+        fence(intent.clone()).await?;
         authority.ensure()?;
-        let evidence_inventory: NativeServerInventory =
-            serde_json::from_slice(&artifact_config.bytes).map_err(|_| {
-                StaticDistributionPublisherError::InvalidInput(
-                    "signed native inventory could not be decoded".into(),
-                )
-            })?;
+        let evidence_inventory = inventory.clone();
         let observed = candidate.observation().clone();
         let evidence_server = artifact.clone();
         let evidence_server_signature = signature.clone();
@@ -571,7 +588,7 @@ where
                 "native evidence preparation did not settle".into(),
             )
         })??;
-        fence().await?;
+        fence(intent.clone()).await?;
         authority.ensure()?;
         let evidence = publisher
             .publish_build_referrer(
@@ -586,7 +603,7 @@ where
             .await
             .map_err(|error| StaticDistributionPublisherError::Publication(error.to_string()))?;
         ensure_native_subject(&target, &evidence, &[&artifact, &signature])?;
-        fence().await?;
+        fence(intent.clone()).await?;
         authority.ensure()?;
         // Native signing uses the complete immutable OCI reference. This
         // signs the distinct evidence manifest (and therefore its subject
@@ -595,7 +612,7 @@ where
             .sign_native_server_bundle_until(&evidence, &credentials, deadline)
             .await
             .map_err(|error| StaticDistributionPublisherError::Publication(error.to_string()))?;
-        fence().await?;
+        fence(intent.clone()).await?;
         authority.ensure()?;
         let evidence_signature = publisher
             .publish_build_referrer(
@@ -618,14 +635,9 @@ where
         build_evidence
             .validate_for(&artifact, &signature)
             .map_err(|error| StaticDistributionPublisherError::InvalidInput(error.to_string()))?;
-        fence().await?;
+        fence(intent.clone()).await?;
         authority.ensure()?;
-        let test_inventory: NativeServerInventory = serde_json::from_slice(&artifact_config.bytes)
-            .map_err(|_| {
-                StaticDistributionPublisherError::InvalidInput(
-                    "invalid signed native inventory".into(),
-                )
-            })?;
+        let test_inventory = inventory;
         let tests = release_tests
             .evidence(
                 test_inventory,
@@ -636,7 +648,7 @@ where
             .map_err(|error| StaticDistributionPublisherError::InvalidInput(error.to_string()))?
             .encode()
             .map_err(|error| StaticDistributionPublisherError::InvalidInput(error.to_string()))?;
-        fence().await?;
+        fence(intent.clone()).await?;
         authority.ensure()?;
         let test_artifact = publisher
             .publish_build_referrer(
@@ -660,13 +672,13 @@ where
                 &build_evidence.signature,
             ],
         )?;
-        fence().await?;
+        fence(intent.clone()).await?;
         authority.ensure()?;
         let test_bundle = signer
             .sign_native_server_bundle_until(&test_artifact, &credentials, deadline)
             .await
             .map_err(|error| StaticDistributionPublisherError::Publication(error.to_string()))?;
-        fence().await?;
+        fence(intent.clone()).await?;
         authority.ensure()?;
         let test_signature = publisher
             .publish_build_referrer(
@@ -689,7 +701,7 @@ where
         release_tests
             .validate_for(&artifact, &signature, &build_evidence)
             .map_err(|error| StaticDistributionPublisherError::InvalidInput(error.to_string()))?;
-        fence().await?;
+        fence(intent.clone()).await?;
         authority.ensure()?;
         Ok::<_, StaticDistributionPublisherError>(SignedNativeServerArtifact {
             artifact,
@@ -850,6 +862,41 @@ async fn sign_and_resolve_signature(
         .map_err(|error| StaticDistributionPublisherError::Publication(error.to_string()))?;
     authority.ensure()?;
     Ok(signature)
+}
+
+/// Reserve the exact signing attempt and recheck the independent grant
+/// before acquiring any external credentials. The same intent is passed to
+/// every subsequent fence (including immediately after the broker returns).
+async fn setup_authorized_native_publisher<R, RFut, F, Fut>(
+    config: &StaticDistributionPublisherConfig,
+    intent: &NativeServerPublicationIntent,
+    deadline: Instant,
+    reserve: R,
+    fence: &F,
+) -> Result<
+    (
+        OciDistributionArtifactPublisher,
+        CosignArtifactSigner,
+        RegistryCredentialLease,
+    ),
+    StaticDistributionPublisherError,
+>
+where
+    R: FnOnce(NativeServerPublicationIntent) -> RFut,
+    RFut: std::future::Future<Output = Result<(), StaticDistributionPublisherError>>,
+    F: Fn(NativeServerPublicationIntent) -> Fut,
+    Fut: std::future::Future<Output = Result<(), StaticDistributionPublisherError>>,
+{
+    intent.validate()?;
+    let target = config.publication_target();
+    if intent.registry != target.registry || intent.repository != target.repository {
+        return Err(StaticDistributionPublisherError::InvalidInput(
+            "native publication intent target changed".into(),
+        ));
+    }
+    reserve(intent.clone()).await?;
+    fence(intent.clone()).await?;
+    setup_publisher_and_signer(config, &target, deadline).await
 }
 
 async fn setup_publisher_and_signer(
@@ -1360,6 +1407,65 @@ fn io_error(error: impl std::fmt::Display) -> StaticDistributionPublisherError {
 #[cfg(test)]
 mod manifest_binding_tests {
     use super::*;
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn native_server_handoff_intent_refusal_precedes_real_credential_broker() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let mut config = crate::contract_tests::sample_publisher_config();
+        let mark = dir.path().join("broker-invoked");
+        let script = format!("#!/bin/sh\n/usr/bin/touch '{}'\nexit 97\n", mark.display());
+        let broker = dir.path().join("broker");
+        fs::write(&broker, script.as_bytes()).unwrap();
+        fs::set_permissions(&broker, fs::Permissions::from_mode(0o700)).unwrap();
+        config.credential_broker_path = broker.clone();
+        config.credential_broker_digest = digest_bytes(script.as_bytes());
+        config.cosign_path = broker;
+        config.cosign_digest = config.credential_broker_digest.clone();
+        let fixture = crate::native_release_fixture::Fixture::new();
+        let command = &fixture.receipt.command;
+        let intent = NativeServerPublicationIntent {
+            attempt_id: command.attempt_id,
+            publication_id: command.publication_id,
+            lease_request: command.lease_request.clone(),
+            lease_id: command.lease_id,
+            policy_revision: command.policy_revision.clone(),
+            registry: config.registry.clone(),
+            repository: config.repository.clone(),
+            inventory: fixture.receipt.inventory.clone(),
+        };
+        let deadline = || Instant::now() + Duration::from_secs(3);
+        let deny = |_: NativeServerPublicationIntent| {
+            std::future::ready(Err(
+                rustok_modules::NativeServerPublicationError::Unauthorized.into(),
+            ))
+        };
+        let allow = |_: NativeServerPublicationIntent| std::future::ready(Ok(()));
+        assert!(matches!(
+            setup_authorized_native_publisher(&config, &intent, deadline(), deny, &allow).await,
+            Err(StaticDistributionPublisherError::Owner(
+                rustok_modules::NativeServerPublicationError::Unauthorized
+            ))
+        ));
+        assert!(!mark.exists());
+        assert!(matches!(
+            setup_authorized_native_publisher(&config, &intent, deadline(), allow, &deny).await,
+            Err(StaticDistributionPublisherError::Owner(
+                rustok_modules::NativeServerPublicationError::Unauthorized
+            ))
+        ));
+        assert!(!mark.exists());
+        assert!(
+            setup_authorized_native_publisher(&config, &intent, deadline(), allow, &allow)
+                .await
+                .is_err()
+        );
+        assert!(
+            mark.exists(),
+            "the actual broker ran only after both owner checks"
+        );
+    }
 
     #[cfg(target_os = "linux")]
     #[tokio::test]

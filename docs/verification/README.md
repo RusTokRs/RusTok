@@ -237,8 +237,10 @@ The due-capture adapter now constructs private Local Storage staging from a
 pinned complete physical tree and refuses observed source drift, links or
 unsafe entries. [Run 52071281207](https://github.com/RusTokRs/RusTok/actions/runs/52071281207) on `7f7fedd` passed all 25 exact targeted invocations and scoped formatting. Exact Local Storage staging accepted regular and zero-length files, refused wrong root, symlinks, hardlinks, hidden entries and observed same-length change; the scheduled PostgreSQL capture copied the real pinned root without a caller object list and independently matched the archived keys and bytes against that root. [Redacted roundtrip evidence](https://github.com/RusTokRs/RusTok/actions/runs/52071281207/artifacts/17959974142). Owner and external Storage completeness are not inferred.
 The native path now holds an actual PostgreSQL table-write fence through staging
-and database capture, with bounded wait and verified release; targeted fence
-CI pending. Global writer and external effects remain separate.
+and database capture, with bounded wait and verified release.
+[Run 52073085894](https://github.com/RusTokRs/RusTok/actions/runs/52073085894) on `deda7cbc` passed 26 exact targeted invocations and scoped formatting. The actual PostgreSQL capture held the fence; an independent writer was blocked, reads remained available, existing contention refused within the bounded wait and rollback/session exit released the locks. [Redacted roundtrip evidence](https://github.com/RusTokRs/RusTok/actions/runs/52073085894/artifacts/17962150340). Global writer and external effects remain separate.
+Explicit local Docker managed capture now records exact writer intent, observed
+clean stop and resumption; targeted disposable Docker evidence pending.
 
 ## Main Documents
 

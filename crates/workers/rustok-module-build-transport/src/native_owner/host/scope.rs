@@ -49,6 +49,18 @@ impl<A: NativeCandidateLeaseAuthorizer> NativeCandidateLeaseAuthorizer for Bound
 impl<A: NativeServerPublicationAuthorizer> NativeServerPublicationAuthorizer
     for BoundAuthorizer<A>
 {
+    async fn authorize_publication_intent(
+        &self,
+        tx: &DatabaseTransaction,
+        intent: &NativeServerPublicationIntent,
+    ) -> Result<NativeServerPublicationAuthority, NativeServerPublicationError> {
+        self.check(
+            self.0
+                .authorizer
+                .authorize_publication_intent(tx, intent)
+                .await?,
+        )
+    }
     async fn authorize_publication(
         &self,
         tx: &DatabaseTransaction,

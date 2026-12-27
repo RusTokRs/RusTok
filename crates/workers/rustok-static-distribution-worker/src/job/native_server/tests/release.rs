@@ -191,6 +191,7 @@ async fn native_release_test_real_selected_libtest_and_binary_probe_bind_evidenc
     .unwrap();
     let receipt = NativeServerPublicationReceipt {
         command: NativeServerPublicationCommand {
+            attempt_id: uuid::Uuid::new_v4(),
             publication_id: uuid::Uuid::new_v4(),
             lease_request: NativeCandidateLeaseRequest {
                 build_id: identity.binding.build_id,

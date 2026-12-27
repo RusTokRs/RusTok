@@ -195,6 +195,7 @@ jobs:
           target/debug/rustok-backup-control init-retention --confirm
           target/debug/rustok-backup-control init-schedule --confirm
           target/debug/rustok-backup-control init-capture-publication --confirm
+          target/debug/rustok-backup-control init-writer-drain --confirm
       - name: Forward migration of restored historical data with canonical runner
         shell: bash
         run: |
@@ -288,12 +289,28 @@ jobs:
           set -euo pipefail
           cargo test --locked -p rustok-backup --test schedule schedule_revisions_and_claims_survive_restart_without_replay -- --ignored --exact | tee "$RUNNER_TEMP/backup-schedule.log"
           grep -Fq 'test result: ok. 1 passed; 0 failed;' "$RUNNER_TEMP/backup-schedule.log"
+      - name: Prepare real disposable Docker writer roster
+        shell: bash
+        run: |
+          set -euo pipefail
+          installation=00000000-0000-0000-0000-000000000098
+          image=postgres:16-bookworm@sha256:05bb94c3949035f4da16815d91b389443f3dbc5db95d65e2cb9b1abbf8565974
+          running=$(docker run -d --name "backup-writer-$GITHUB_RUN_ID" --label io.rustok.backup.writer=true --label "io.rustok.backup.installation=$installation" --stop-signal SIGTERM --entrypoint /bin/sh "$image" -c 'trap "exit 0" TERM; while :; do sleep 1 & wait $!; done')
+          stopped=$(docker create --name "backup-stopped-$GITHUB_RUN_ID" --label io.rustok.backup.writer=true --label "io.rustok.backup.installation=$installation" --stop-signal SIGTERM --entrypoint /bin/sh "$image" -c 'exit 0')
+          echo "RUSTOK_BACKUP_DOCKER_WRITERS=$(python3 -c 'import json,sys; print(json.dumps(dict(daemon_id=sys.argv[1],installation_id=sys.argv[2],writer_ids=[sys.argv[3],sys.argv[4]],stop_timeout_seconds=10)))' "$(docker info --format '{{.ID}}')" "$installation" "$running" "$stopped")" >> "$GITHUB_ENV"
+          echo "BACKUP_WRITER_RUNNING=$running" >> "$GITHUB_ENV"
+          echo "BACKUP_WRITER_STOPPED=$stopped" >> "$GITHUB_ENV"
       - name: Execute one actual scheduled capture and verify durable vault receipt
         shell: bash
         run: |
           set -euo pipefail
           cargo test --locked -p rustok-backup-archive --features catalog-control --test forward_roundtrip scheduled_capture_publishes_actual_archive_once -- --ignored --exact | tee "$RUNNER_TEMP/backup-scheduled-capture.log"
           grep -Fq 'test result: ok. 1 passed; 0 failed;' "$RUNNER_TEMP/backup-scheduled-capture.log"
+      - name: Clean up disposable Docker writers
+        if: always()
+        shell: bash
+        run: |
+          docker rm -f "backup-writer-$GITHUB_RUN_ID" "backup-stopped-$GITHUB_RUN_ID" || true
       - name: Verify real PostgreSQL table writer exclusion and release
         shell: bash
         run: |

@@ -54,16 +54,22 @@ fn main() -> Result<()> {
             revision_flag,
             revision,
             staging,
-        ] if (command == "capture-due" || command == "capture-due-local")
-            && drained == "--writers-drained"
+        ] if (command == "capture-due"
+            || command == "capture-due-local"
+            || command == "capture-due-managed-local")
+            && ((command == "capture-due-managed-local"
+                && drained == "--external-writers-drained")
+                || (command != "capture-due-managed-local" && drained == "--writers-drained"))
             && claim_flag == "--claim-id"
             && worker_flag == "--worker-id"
             && revision_flag == "--revision" =>
         {
             use rustok_backup_archive::{
+                docker_drain::DockerWriterConfig,
                 local_capture::LocalCaptureRoot,
                 scheduled_capture::{
-                    capture_due_local_quiesced, capture_due_quiesced, configured_source,
+                    capture_due_local_quiesced, capture_due_managed_local, capture_due_quiesced,
+                    configured_source,
                 },
                 vault::LocalVault,
             };
@@ -86,7 +92,19 @@ fn main() -> Result<()> {
                     rustok_backup::ControlDatabaseConfig::from_env()?,
                 )
                 .await?;
-                let result = if command == "capture-due-local" {
+                let result = if command == "capture-due-managed-local" {
+                    capture_due_managed_local(
+                        &ledger,
+                        &request,
+                        configured_source()?,
+                        LocalCaptureRoot::from_env()?,
+                        Path::new(staging).to_path_buf(),
+                        std::env::var("RUSTOK_BACKUP_CAPTURE_POSTGRES_MAJOR")?.parse()?,
+                        LocalVault::from_env()?,
+                        DockerWriterConfig::from_env()?,
+                    )
+                    .await
+                } else if command == "capture-due-local" {
                     capture_due_local_quiesced(
                         &ledger,
                         &request,
@@ -514,7 +532,7 @@ fn main() -> Result<()> {
             )
         }
         _ => bail!(
-            "usage: rustok-backup-archive observe-migration-journal | verify <archive.tar> | preview-restore <archive.tar> <target-modules.toml> [target-migration-plan.json [target-evidence-dir]] | prepare-standard-scope-review --full|--partial <archive.tar> <receipt-staging-dir> <target-modules.toml> <target-migration-plan.json> <target-evidence-dir> | preview-full-restore <archive.tar> <target-modules.toml> | restore-db-full --isolated-target --trusted-archive --acknowledge <sha256> <archive.tar> <private-parent> <target-modules.toml> | prepare-full-migrations <archive.tar> <receipt-staging-dir> <target-modules.toml> <target-migration-plan.json> <target-evidence-dir> | preview-partial-restore <archive.tar> <target-modules.toml> <missing-module>... | prepare-partial-migrations <archive.tar> <receipt-staging-dir> <target-modules.toml> <target-migration-plan.json> <target-evidence-dir> | restore-db-partial --isolated-target --trusted-archive --acknowledge <sha256> <archive.tar> <private-parent> <target-modules.toml> <missing-module>... | stage-restore <archive.tar> <private-parent> | restore-db --isolated-target --trusted-archive <archive.tar> <private-parent> | restore-local-storage <archive.tar> <private-parent> | verify-local-storage --writers-drained --archive-sha256 <sha256> <archive.tar> <existing-private-root> | pack <staging-dir> <archive.tar> | capture --writers-drained <storage-staging-dir> <archive.tar> | capture-due --writers-drained --claim-id <uuid> --worker-id <uuid> --revision <n> <storage-staging-dir> | capture-due-local --writers-drained --claim-id <uuid> --worker-id <uuid> --revision <n> <source-evidence-dir> | catalog-register --archive-sha256 <sha256> <archive.tar> (requires catalog-control feature) | vault-enroll --confirm | catalog-store --archive-sha256 <sha256> <archive.tar> | catalog-verify-copy --archive-sha256 <sha256> (Unix, catalog-control feature)"
+            "usage: rustok-backup-archive observe-migration-journal | verify <archive.tar> | preview-restore <archive.tar> <target-modules.toml> [target-migration-plan.json [target-evidence-dir]] | prepare-standard-scope-review --full|--partial <archive.tar> <receipt-staging-dir> <target-modules.toml> <target-migration-plan.json> <target-evidence-dir> | preview-full-restore <archive.tar> <target-modules.toml> | restore-db-full --isolated-target --trusted-archive --acknowledge <sha256> <archive.tar> <private-parent> <target-modules.toml> | prepare-full-migrations <archive.tar> <receipt-staging-dir> <target-modules.toml> <target-migration-plan.json> <target-evidence-dir> | preview-partial-restore <archive.tar> <target-modules.toml> <missing-module>... | prepare-partial-migrations <archive.tar> <receipt-staging-dir> <target-modules.toml> <target-migration-plan.json> <target-evidence-dir> | restore-db-partial --isolated-target --trusted-archive --acknowledge <sha256> <archive.tar> <private-parent> <target-modules.toml> <missing-module>... | stage-restore <archive.tar> <private-parent> | restore-db --isolated-target --trusted-archive <archive.tar> <private-parent> | restore-local-storage <archive.tar> <private-parent> | verify-local-storage --writers-drained --archive-sha256 <sha256> <archive.tar> <existing-private-root> | pack <staging-dir> <archive.tar> | capture --writers-drained <storage-staging-dir> <archive.tar> | capture-due --writers-drained --claim-id <uuid> --worker-id <uuid> --revision <n> <storage-staging-dir> | capture-due-local --writers-drained --claim-id <uuid> --worker-id <uuid> --revision <n> <source-evidence-dir> | capture-due-managed-local --external-writers-drained --claim-id <uuid> --worker-id <uuid> --revision <n> <source-evidence-dir> | catalog-register --archive-sha256 <sha256> <archive.tar> (requires catalog-control feature) | vault-enroll --confirm | catalog-store --archive-sha256 <sha256> <archive.tar> | catalog-verify-copy --archive-sha256 <sha256> (Unix, catalog-control feature)"
         ),
     };
     writeln!(

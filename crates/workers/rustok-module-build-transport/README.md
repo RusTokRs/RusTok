@@ -30,6 +30,12 @@ resolver binds certificate fingerprints to workers and host-assigned release
 contexts. External workers use `GrpcNativeBuildOwner` without that feature.
 See [CRATE_API.md](CRATE_API.md#native-owner-transport).
 
+Before a worker obtains external publisher credentials, the owner must
+reserve one exact server signing attempt and confirm its canonical inventory.
+The worker checks the same reservation at each external publisher boundary;
+a valid lease by itself is insufficient. The separate server grant and live
+lease are rechecked, and the verified receipt must settle the same attempt.
+
 ## Trusted native owner host
 
 Build the standalone trusted listener explicitly:

@@ -49,6 +49,16 @@ and makes injected clock/ID/event-writer infrastructure request-dependent.
 
 ## Primary Public Types and Operations
 
+- `NativeServerPublicationService::reserve_publication` persists one exact
+  `NativeServerPublicationIntent` with the independently authorized worker,
+  assignment, lease, attempt UUID and canonical output inventory.
+  `check_publication` rechecks that existing intent and live authority
+  without creating a reservation. `record_verified` independently verifies
+  all signed inventory and executable bytes, then requires the same saved
+  attempt before settlement. Missing, changed or already settled intents
+  cannot start signing. An exact signed receipt replay remains read-only
+  and independently verified. No installation or serving activation.
+
 - `ModuleControlPlane::native_release_qualification` composes the independent
   `NativeReleaseQualificationAuthorizer` and `NativeReleaseEvidenceVerifier`
   with the owner DB and source CAS. `qualify` accepts only immutable IDs and

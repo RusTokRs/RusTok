@@ -96,7 +96,8 @@ pub use native_candidate_lease::{
 };
 pub use native_candidate_publication::{
     NativeServerPublicationAuthority, NativeServerPublicationAuthorizer,
-    NativeServerPublicationCommand, NativeServerPublicationError, NativeServerPublicationReceipt,
+    NativeServerPublicationCommand, NativeServerPublicationConfirmation,
+    NativeServerPublicationError, NativeServerPublicationIntent, NativeServerPublicationReceipt,
     NativeServerPublicationService, NativeServerPublicationVerification,
     NativeServerPublicationVerifier,
 };

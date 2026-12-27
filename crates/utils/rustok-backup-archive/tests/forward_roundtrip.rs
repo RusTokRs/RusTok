@@ -3142,9 +3142,13 @@ async fn scheduled_capture_publishes_actual_archive_once() {
                 local_meta.ino().to_string(),
             )
             .env("RUSTOK_BACKUP_CAPTURE_POSTGRES_MAJOR", "16")
+            .env(
+                "RUSTOK_BACKUP_DOCKER_WRITERS",
+                std::env::var_os("RUSTOK_BACKUP_DOCKER_WRITERS").unwrap(),
+            )
             .args([
-                "capture-due-local",
-                "--writers-drained",
+                "capture-due-managed-local",
+                "--external-writers-drained",
                 "--claim-id",
                 id,
                 "--worker-id",
@@ -3186,6 +3190,48 @@ async fn scheduled_capture_publishes_actual_archive_once() {
     assert_eq!(result["state"], "published");
     let receipt: ScheduledPublication =
         serde_json::from_value(result["publication"].clone()).unwrap();
+    let drain = control
+        .writer_drain_status(receipt.claim_id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(drain.drained && drain.resumed);
+    assert_eq!(drain.plan.writers.len(), 2);
+    let original_running = std::env::var("BACKUP_WRITER_RUNNING").unwrap();
+    let original_stopped = std::env::var("BACKUP_WRITER_STOPPED").unwrap();
+    assert_eq!(
+        drain
+            .plan
+            .writers
+            .iter()
+            .find(|w| w.id == original_running)
+            .unwrap()
+            .status,
+        "running"
+    );
+    assert_eq!(
+        drain
+            .plan
+            .writers
+            .iter()
+            .find(|w| w.id == original_stopped)
+            .unwrap()
+            .status,
+        "created"
+    );
+    let inspect = |id: &str| {
+        success(
+            Command::new("docker")
+                .args(["inspect", "--format", "{{.State.Status}}", id])
+                .output()
+                .unwrap(),
+            "inspect disposable writer",
+        )
+        .trim()
+        .to_owned()
+    };
+    assert_eq!(inspect(&original_running), "running");
+    assert_eq!(inspect(&original_stopped), "created");
     assert_eq!(receipt.vault_id, pin.vault_id);
     assert_eq!(receipt.claim_id.to_string(), claim_id);
     assert_eq!(

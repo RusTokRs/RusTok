@@ -5,6 +5,7 @@ use rustok_modules::{
     NativeCandidateLease, NativeCandidateLeaseRequest, NativeCandidateWorkDescriptor,
     NativeReleaseBundleReference, NativeReleaseTestEvidenceReference,
     NativeServerBuildEvidenceReference, NativeServerPublicationCommand,
+    NativeServerPublicationConfirmation, NativeServerPublicationIntent,
     NativeServerPublicationReceipt,
 };
 use rustok_worker_transport::PeerCertificateFingerprint;
@@ -171,6 +172,16 @@ pub trait NativeBuildOwnerPort: Send + Sync + 'static {
         peer: &PeerCertificateFingerprint,
         request: NativeOwnerRenewRequest,
     ) -> Result<NativeCandidateLease, Status>;
+    async fn reserve_server(
+        &self,
+        peer: &PeerCertificateFingerprint,
+        intent: NativeServerPublicationIntent,
+    ) -> Result<NativeServerPublicationConfirmation, Status>;
+    async fn check_server(
+        &self,
+        peer: &PeerCertificateFingerprint,
+        intent: NativeServerPublicationIntent,
+    ) -> Result<NativeServerPublicationConfirmation, Status>;
     async fn record_server(
         &self,
         peer: &PeerCertificateFingerprint,

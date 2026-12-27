@@ -74,6 +74,14 @@ compiler and selected release profile as the in-process owner handoff. The
 external launcher now maintains the current owner lease and publication
 fences and the private signing-attempt journal.
 
+The server stage generates and durably journals one attempt UUID. It
+reserves the canonical inventory with the owner before obtaining publisher
+credentials, checks the same exact intent before every external OCI/KMS
+stage, then independently settles the verified receipt. Neither another
+journal/attempt nor a live lease alone grants signing authority. Signed
+replay sends the original command without new signing; incomplete attempts
+remain fail closed.
+
 ### External native release handoff
 
 `NativeRemoteLauncherConfig::load` validates the deployment-pinned bounded

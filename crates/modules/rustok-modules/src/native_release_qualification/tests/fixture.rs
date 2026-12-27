@@ -17,6 +17,13 @@ pub(super) fn reference(data: &[u8]) -> OciArtifactReference {
 pub(super) struct PublicationAuthority(pub(super) NativeServerPublicationAuthority);
 #[async_trait]
 impl NativeServerPublicationAuthorizer for PublicationAuthority {
+    async fn authorize_publication_intent(
+        &self,
+        _: &DatabaseTransaction,
+        _: &crate::NativeServerPublicationIntent,
+    ) -> Result<NativeServerPublicationAuthority, NativeServerPublicationError> {
+        Ok(self.0.clone())
+    }
     async fn authorize_publication(
         &self,
         _: &DatabaseTransaction,

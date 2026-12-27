@@ -260,6 +260,30 @@ where
             .await
             .map_err(lease_status)
     }
+    async fn reserve_server(
+        &self,
+        peer: &PeerCertificateFingerprint,
+        intent: NativeServerPublicationIntent,
+    ) -> Result<NativeServerPublicationConfirmation, Status> {
+        let scope = self.scope(peer).await?;
+        self.plane
+            .native_server_publication(scope, Arc::clone(&self.verifier), self.source.clone())
+            .reserve_publication(intent)
+            .await
+            .map_err(publication_status)
+    }
+    async fn check_server(
+        &self,
+        peer: &PeerCertificateFingerprint,
+        intent: NativeServerPublicationIntent,
+    ) -> Result<NativeServerPublicationConfirmation, Status> {
+        let scope = self.scope(peer).await?;
+        self.plane
+            .native_server_publication(scope, Arc::clone(&self.verifier), self.source.clone())
+            .check_publication(intent)
+            .await
+            .map_err(publication_status)
+    }
     async fn record_server(
         &self,
         peer: &PeerCertificateFingerprint,
@@ -391,7 +415,11 @@ fn publication_status(error: NativeServerPublicationError) -> Status {
     match error {
         E::InvalidCommand => Status::invalid_argument("invalid native publication command"),
         E::Unauthorized => Status::permission_denied("native publication authority unavailable"),
-        E::VerificationRejected | E::Conflict | E::ReleaseConflict | E::Source(_) => {
+        E::VerificationRejected
+        | E::IntentConflict
+        | E::Conflict
+        | E::ReleaseConflict
+        | E::Source(_) => {
             Status::failed_precondition("native evidence or current candidate rejected")
         }
         E::Store(_) | E::VerificationUnavailable => {

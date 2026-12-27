@@ -25,6 +25,7 @@ pub(super) struct Journal {
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct AttemptMarker {
+    attempt_id: Uuid,
     request: NativeServerHandoffRequest,
     lease_id: Uuid,
     worker_id: Uuid,
@@ -39,20 +40,24 @@ pub(super) struct SignedCommand {
 }
 
 pub(super) enum JournalState {
-    Reserved,
+    Reserved(Uuid),
     Signed(SignedCommand),
 }
 
 impl Journal {
-    fn marker(&self) -> AttemptMarker {
+    fn marker(&self, attempt_id: Uuid) -> AttemptMarker {
         AttemptMarker {
+            attempt_id,
             request: self.request.clone(),
             lease_id: self.lease.lease_id,
             worker_id: self.lease.worker_id,
         }
     }
 
-    pub(super) fn open_or_reserve(&self) -> Result<JournalState, NativeServerHandoffError> {
+    pub(super) fn open_or_reserve(
+        &self,
+        new_attempt_id: Uuid,
+    ) -> Result<JournalState, NativeServerHandoffError> {
         validate_directory(&self.dir, "native publication attempt directory")?;
         #[cfg(unix)]
         {
@@ -72,13 +77,13 @@ impl Journal {
         match fs::symlink_metadata(&marker) {
             Ok(_) => {
                 let stored: AttemptMarker = read_json(&marker)?;
-                if stored != self.marker() {
+                if stored.attempt_id.is_nil() || stored != self.marker(stored.attempt_id) {
                     return Err(NativeServerHandoffError::InvalidAttempt);
                 }
                 match fs::symlink_metadata(&signed) {
                     Ok(_) => {
                         let command = read_json(&signed)?;
-                        self.check_command(&command)?;
+                        self.check_command(&command, stored.attempt_id)?;
                         // A replay after a crash must establish durability
                         // before it calls the owner again.
                         fs::File::open(&signed)
@@ -105,14 +110,21 @@ impl Journal {
                 {
                     return Err(NativeServerHandoffError::InvalidAttempt);
                 }
-                write_json_new(&marker, &self.marker())?;
-                Ok(JournalState::Reserved)
+                if new_attempt_id.is_nil() {
+                    return Err(NativeServerHandoffError::InvalidAttempt);
+                }
+                write_json_new(&marker, &self.marker(new_attempt_id))?;
+                Ok(JournalState::Reserved(new_attempt_id))
             }
             Err(error) => Err(crate::job::io_error(error).into()),
         }
     }
 
-    fn check_command(&self, signed: &SignedCommand) -> Result<(), NativeServerHandoffError> {
+    fn check_command(
+        &self,
+        signed: &SignedCommand,
+        attempt_id: Uuid,
+    ) -> Result<(), NativeServerHandoffError> {
         let command = &signed.command;
         if signed
             .release_tests
@@ -125,7 +137,9 @@ impl Journal {
         {
             return Err(NativeServerHandoffError::InvalidAttempt);
         }
-        if command.publication_id != self.request.publication_id
+        if command.attempt_id != attempt_id
+            || attempt_id.is_nil()
+            || command.publication_id != self.request.publication_id
             || command.lease_request != self.request.lease_request
             || command.lease_id != self.lease.lease_id
             || command.policy_revision != self.request.policy_revision
@@ -144,11 +158,11 @@ impl Journal {
         &self,
         signed: &SignedCommand,
     ) -> Result<(), NativeServerHandoffError> {
-        self.check_command(signed)?;
         let marker: AttemptMarker = read_json(&self.dir.join(ATTEMPT))?;
-        if marker != self.marker() {
+        if marker != self.marker(marker.attempt_id) {
             return Err(NativeServerHandoffError::InvalidAttempt);
         }
+        self.check_command(signed, marker.attempt_id)?;
         write_json_new(&self.dir.join(SIGNED), signed)
     }
 }

@@ -100,6 +100,24 @@ async fn run_registry(db: DatabaseConnection) {
         .unwrap();
     tx.commit().await.unwrap();
     registry.validate_ready().await.unwrap();
+    let intent_migration = rustok_modules::migrations::migrations()
+        .into_iter()
+        .find(|m| m.name() == "m20261227_000359_native_server_publication_intents")
+        .unwrap();
+    let tx = db.begin().await.unwrap();
+    intent_migration
+        .down(&sea_orm_migration::SchemaManager::new(&tx))
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    assert!(registry.validate_ready().await.is_err());
+    let tx = db.begin().await.unwrap();
+    intent_migration
+        .up(&sea_orm_migration::SchemaManager::new(&tx))
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    registry.validate_ready().await.unwrap();
     let tls = tls::TlsFixture::new();
     let peer = NativeOwnerPeerBinding {
         worker_id: Uuid::new_v4(),
@@ -225,7 +243,7 @@ async fn run_registry(db: DatabaseConnection) {
     }
     let work = primary.claim(request.clone()).await.unwrap();
     assert_eq!(work.lease.worker_id, peer.worker_id);
-    let (mut command, policy) = verifier.create_server(&work, request.clone());
+    let (mut command, policy, inventory) = verifier.create_server(&work, request.clone());
     command.publication_id = assignment.identity.publication_id;
     assert_eq!(policy, assignment.identity.authority.publication);
     let mut wrong = command.clone();
@@ -260,7 +278,136 @@ async fn run_registry(db: DatabaseConnection) {
         .change_grants(candidate.build_id, no_server, original_grants)
         .await
         .unwrap();
+    let intent = server_intent(&command, inventory.clone());
+    // Lease is live and assignment is exact, but there is no reserving grant
+    // or verified receipt without an independently authorized signing intent.
+    assert!(primary.record_server(command.clone()).await.is_err());
+    assert!(primary.check_server(intent.clone()).await.is_err());
+    registry
+        .change_grants(candidate.build_id, original_grants, no_server)
+        .await
+        .unwrap();
+    assert_eq!(
+        primary
+            .reserve_server(intent.clone())
+            .await
+            .unwrap_err()
+            .code(),
+        tonic::Code::PermissionDenied
+    );
+    registry
+        .change_grants(candidate.build_id, no_server, original_grants)
+        .await
+        .unwrap();
+    let mut wrong_intent = intent.clone();
+    wrong_intent.lease_request.request_id = Uuid::new_v4();
+    assert_eq!(
+        primary
+            .reserve_server(wrong_intent)
+            .await
+            .unwrap_err()
+            .code(),
+        tonic::Code::PermissionDenied
+    );
+    let mut wrong_inventory = intent.clone();
+    wrong_inventory.inventory.identity.publisher_config_digest =
+        sha2_local::digest(b"wrong config");
+    assert!(primary.reserve_server(wrong_inventory).await.is_err());
+    primary.reserve_server(intent.clone()).await.unwrap();
+    primary.reserve_server(intent.clone()).await.unwrap();
+    let mut other_attempt = intent.clone();
+    other_attempt.attempt_id = Uuid::new_v4();
+    assert!(primary.reserve_server(other_attempt.clone()).await.is_err());
+    assert!(primary.check_server(other_attempt).await.is_err());
+    let mut tampered = intent.clone();
+    tampered.inventory.files[0].digest = sha2_local::digest(b"substituted executable");
+    assert!(primary.check_server(tampered).await.is_err());
+    registry
+        .change_grants(candidate.build_id, original_grants, no_server)
+        .await
+        .unwrap();
+    assert_eq!(
+        primary
+            .check_server(intent.clone())
+            .await
+            .unwrap_err()
+            .code(),
+        tonic::Code::PermissionDenied
+    );
+    // Heartbeat/claim remains permitted despite distinct server grant loss.
+    primary.claim(request.clone()).await.unwrap();
+    registry
+        .change_grants(candidate.build_id, no_server, original_grants)
+        .await
+        .unwrap();
+    primary.check_server(intent.clone()).await.unwrap();
+    // Replace the entire owner host/service (including all in-memory ticket
+    // caches). The durable attempt remains authoritative across restart.
+    task.abort();
+    let restarted = Arc::new(NativeBuildOwnerHost::new(
+        ModuleControlPlane::new(db.clone()),
+        RegistryNativeOwnerResolver::new(registry.clone()),
+        verifier.clone(),
+        CasArchiveStore::new(cas.path().to_owned()).unwrap(),
+    ));
+    let (endpoint, task) = tls.serve(restarted).await;
+    let primary = GrpcNativeBuildOwner::connect_with_tls(
+        endpoint.clone(),
+        &tls.client("worker"),
+        Duration::from_secs(15),
+    )
+    .await
+    .unwrap();
+    let other = GrpcNativeBuildOwner::connect_with_tls(
+        endpoint,
+        &tls.client("other"),
+        Duration::from_secs(15),
+    )
+    .await
+    .unwrap();
+    primary.check_server(intent.clone()).await.unwrap();
+    let mut rival = intent.clone();
+    rival.attempt_id = Uuid::new_v4();
+    assert!(primary.reserve_server(rival).await.is_err());
+    let mut wrong_command = command.clone();
+    wrong_command.attempt_id = Uuid::new_v4();
+    assert!(primary.record_server(wrong_command).await.is_err());
     let receipt = primary.record_server(command.clone()).await.unwrap();
+    assert!(primary.check_server(intent.clone()).await.is_err());
+    assert!(primary.reserve_server(intent).await.is_err());
+    // The owner-durable intent is not a mutable ticket cache.
+    assert!(
+        db.execute_unprepared(
+            "UPDATE module_native_server_publication_intents SET intent_json=intent_json"
+        )
+        .await
+        .is_err()
+    );
+    assert!(
+        db.execute_unprepared("DELETE FROM module_native_server_publication_intents")
+            .await
+            .is_err()
+    );
+    let count: i64 = db
+        .query_one_raw(Statement::from_string(
+            db.get_database_backend(),
+            "SELECT count(*) AS count FROM module_native_server_publication_intents",
+        ))
+        .await
+        .unwrap()
+        .unwrap()
+        .try_get("", "count")
+        .unwrap();
+    assert_eq!(count, 1);
+    let tx = db.begin().await.unwrap();
+    assert!(
+        intent_migration
+            .down(&sea_orm_migration::SchemaManager::new(&tx))
+            .await
+            .is_err()
+    );
+    tx.rollback().await.unwrap();
+
     assert_eq!(primary.record_server(command).await.unwrap(), receipt);
 
     let (artifact, signature) =
@@ -622,6 +769,38 @@ async fn native_owner_registry_actual_owner_host_process_and_operator_revocation
         .await
         .unwrap();
     assert_eq!(renewed.worker_id, peer.worker_id);
+    let (mut command, _, inventory) = verifier.create_server(&work, request.clone());
+    command.publication_id = assignment.identity.publication_id;
+    let intent = server_intent(&command, inventory);
+    client.reserve_server(intent.clone()).await.unwrap();
+    client.check_server(intent.clone()).await.unwrap();
+    let no_server = NativeOwnerGrants {
+        server_publication: false,
+        ..assignment.grants
+    };
+    let grant_revoke = admin(
+        json!({"action":"change_grants","build_id":candidate.build_id,
+        "expected":assignment.grants,"desired":no_server}),
+        "server-revoke.json",
+    )
+    .await;
+    assert!(
+        grant_revoke.status.success(),
+        "{}",
+        String::from_utf8_lossy(&grant_revoke.stderr)
+    );
+    assert_eq!(
+        client.check_server(intent).await.unwrap_err().code(),
+        tonic::Code::PermissionDenied
+    );
+    let renewed = client
+        .renew(NativeOwnerRenewRequest {
+            request: request.clone(),
+            lease_id: renewed.lease_id,
+            observed_expires_at_ms: renewed.expires_at_ms,
+        })
+        .await
+        .unwrap();
     let disabled = NativeOwnerPeerBinding {
         enabled: false,
         ..peer.clone()

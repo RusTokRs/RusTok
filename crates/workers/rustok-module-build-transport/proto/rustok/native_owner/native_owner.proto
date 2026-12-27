@@ -9,6 +9,8 @@ package rustok.native_owner;
 service NativeBuildOwnerService {
   rpc Claim(ClaimRequest) returns (ClaimResponse);
   rpc Renew(RenewRequest) returns (RenewResponse);
+  rpc ReserveServer(ReserveServerRequest) returns (ServerIntentConfirmation);
+  rpc CheckServer(CheckServerRequest) returns (ServerIntentConfirmation);
   rpc RecordServer(RecordServerRequest) returns (RecordServerResponse);
   rpc PrepareBundle(PrepareBundleRequest) returns (PrepareBundleResponse);
   rpc RecheckBundle(RecheckBundleRequest) returns (RecheckBundleResponse);
@@ -19,6 +21,9 @@ message ClaimRequest { bytes request_json = 1; }
 message ClaimResponse { bytes work_json = 1; }
 message RenewRequest { bytes request_json = 1; }
 message RenewResponse { bytes lease_json = 1; }
+message ReserveServerRequest { bytes intent_json = 1; }
+message CheckServerRequest { bytes intent_json = 1; }
+message ServerIntentConfirmation { bytes confirmation_json = 1; }
 message RecordServerRequest { bytes command_json = 1; }
 message RecordServerResponse { bytes receipt_json = 1; }
 message PrepareBundleRequest { bytes request_json = 1; }

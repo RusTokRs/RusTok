@@ -34,6 +34,7 @@ impl Fixture {
             expires_at_ms: 900_100,
         };
         let command = NativeServerPublicationCommand {
+            attempt_id: uuid::Uuid::new_v4(),
             publication_id: Uuid::new_v4(),
             lease_request: NativeCandidateLeaseRequest {
                 build_id: lease.build_id,

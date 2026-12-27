@@ -80,6 +80,36 @@ impl<P: NativeBuildOwnerPort> NativeBuildOwnerService for NativeBuildOwnerGrpcSe
         }))
     }
 
+    async fn reserve_server(
+        &self,
+        request: Request<ReserveServerRequest>,
+    ) -> Result<Response<ServerIntentConfirmation>, Status> {
+        let peer = peer_certificate_fingerprint(&request)?;
+        let intent: NativeServerPublicationIntent = decode(&request.into_inner().intent_json)?;
+        intent
+            .validate()
+            .map_err(|_| Status::invalid_argument("invalid native server intent"))?;
+        let _permit = self.operations.acquire().await?;
+        let proof = self.port.reserve_server(&peer, intent).await?;
+        Ok(Response::new(ServerIntentConfirmation {
+            confirmation_json: encode(&proof)?,
+        }))
+    }
+    async fn check_server(
+        &self,
+        request: Request<CheckServerRequest>,
+    ) -> Result<Response<ServerIntentConfirmation>, Status> {
+        let peer = peer_certificate_fingerprint(&request)?;
+        let intent: NativeServerPublicationIntent = decode(&request.into_inner().intent_json)?;
+        intent
+            .validate()
+            .map_err(|_| Status::invalid_argument("invalid native server intent"))?;
+        let _permit = self.operations.acquire().await?;
+        let proof = self.port.check_server(&peer, intent).await?;
+        Ok(Response::new(ServerIntentConfirmation {
+            confirmation_json: encode(&proof)?,
+        }))
+    }
     async fn record_server(
         &self,
         request: Request<RecordServerRequest>,

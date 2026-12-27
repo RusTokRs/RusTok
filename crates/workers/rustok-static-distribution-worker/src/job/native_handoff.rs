@@ -10,8 +10,8 @@ use rustok_modules::{
     NativeCandidateLeaseRequest, NativeCandidateLeaseService, NativeCandidateWorkDescriptor,
     NativeReleaseTestEvidenceReference, NativeServerBuildEvidenceReference,
     NativeServerPublicationAuthorizer, NativeServerPublicationCommand,
-    NativeServerPublicationError, NativeServerPublicationReceipt, NativeServerPublicationService,
-    NativeServerPublicationVerifier,
+    NativeServerPublicationError, NativeServerPublicationIntent, NativeServerPublicationReceipt,
+    NativeServerPublicationService, NativeServerPublicationVerifier,
 };
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -112,6 +112,14 @@ trait ServerOwner: Sync {
         &self,
         lease: NativeCandidateLease,
     ) -> Result<NativeCandidateLease, NativeServerHandoffError>;
+    async fn reserve_server(
+        &self,
+        intent: NativeServerPublicationIntent,
+    ) -> Result<(), NativeServerHandoffError>;
+    async fn check_server(
+        &self,
+        intent: NativeServerPublicationIntent,
+    ) -> Result<(), NativeServerHandoffError>;
     async fn record(
         &self,
         command: NativeServerPublicationCommand,
@@ -150,6 +158,26 @@ impl<
             )
             .await?)
     }
+    async fn reserve_server(
+        &self,
+        intent: NativeServerPublicationIntent,
+    ) -> Result<(), NativeServerHandoffError> {
+        self.publications
+            .reserve_publication(intent.clone())
+            .await?
+            .validate_for(&intent)?;
+        Ok(())
+    }
+    async fn check_server(
+        &self,
+        intent: NativeServerPublicationIntent,
+    ) -> Result<(), NativeServerHandoffError> {
+        self.publications
+            .check_publication(intent.clone())
+            .await?
+            .validate_for(&intent)?;
+        Ok(())
+    }
     async fn record(
         &self,
         command: NativeServerPublicationCommand,
@@ -179,6 +207,18 @@ impl ServerOwner for GrpcNativeBuildOwner {
                 observed_expires_at_ms: lease.expires_at_ms,
             })
             .await?)
+    }
+    async fn reserve_server(
+        &self,
+        intent: NativeServerPublicationIntent,
+    ) -> Result<(), NativeServerHandoffError> {
+        Ok(GrpcNativeBuildOwner::reserve_server(self, intent).await?)
+    }
+    async fn check_server(
+        &self,
+        intent: NativeServerPublicationIntent,
+    ) -> Result<(), NativeServerHandoffError> {
+        Ok(GrpcNativeBuildOwner::check_server(self, intent).await?)
     }
     async fn record(
         &self,
@@ -242,12 +282,12 @@ impl NativeServerHandoff<'_> {
         renew_once(&mut lease, &renew).await?;
         let state = blocking({
             let journal = journal.clone();
-            move || journal.open_or_reserve()
+            move || journal.open_or_reserve(Uuid::new_v4())
         })
         .await?;
         let signed = match state {
             JournalState::Signed(existing) => existing,
-            JournalState::Reserved => {
+            JournalState::Reserved(attempt_id) => {
                 let prepared = with_heartbeat(
                     &mut lease,
                     &renew,
@@ -289,18 +329,25 @@ impl NativeServerHandoff<'_> {
                 // A completed build and successful tests are not signing authority. Check current
                 // lease ownership again before starting any registry/KMS work.
                 renew_once(&mut lease, &renew).await?;
-                // A stage fence uses the original live lease observation;
-                // owner renewal replay is idempotent and checks current worker,
-                // source and deadline even if the heartbeat already renewed.
-                let observed = lease.clone();
+                // Owner-durable reservation binds the exact local inventory
+                // and attempt UUID before credentials; every external stage
+                // requires the independent server grant and same live lease.
                 let published = with_heartbeat(&mut lease, &renew, HEARTBEAT, async {
                     Ok(publish_signed_native_server(
                         &candidate,
                         &release_tests,
                         &self.config.publisher_config_path,
-                        || async {
-                            let mut current = observed.clone();
-                            renew_once(&mut current, &renew)
+                        &journal.request,
+                        attempt_id,
+                        |intent| async move {
+                            owner
+                                .reserve_server(intent)
+                                .await
+                                .map_err(publication_fence_error)
+                        },
+                        |intent| async move {
+                            owner
+                                .check_server(intent)
                                 .await
                                 .map_err(publication_fence_error)
                         },
@@ -309,6 +356,7 @@ impl NativeServerHandoff<'_> {
                 })
                 .await?;
                 let command = NativeServerPublicationCommand {
+                    attempt_id,
                     publication_id: journal.request.publication_id,
                     lease_request: journal.request.lease_request.clone(),
                     lease_id: lease.lease_id,
@@ -361,8 +409,9 @@ fn publication_fence_error(error: NativeServerHandoffError) -> StaticDistributio
             StaticDistributionPublisherError::RemoteOwner(status)
         }
         NativeServerHandoffError::Lease(lease) => NativeServerPublicationError::Lease(lease).into(),
+        NativeServerHandoffError::Publication(error) => error.into(),
         _ => StaticDistributionPublisherError::Publication(
-            "native server lease fence refused".into(),
+            "native server publication fence refused".into(),
         ),
     }
 }

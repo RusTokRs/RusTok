@@ -589,6 +589,10 @@ authority, receipt conflicts and immutable-row mutations fail closed. This
 does not compile production Core, contact a registry, use KMS/Cosign, authorize
 installation, or change serving state.
 
+The publication profile also exercises the mandatory owner reservation and
+exact signing attempt, refusal before reservation, checks of the same
+inventory and authority, and immutable settlement.
+
 Use `cargo xtask module verify-scaffold --generated-selected-fba-public-projection-api-tests-only --postgres`
 for the actual selected **remote FBA** public projection composition. A
 supervised generated service on loopback owns one PostgreSQL database and

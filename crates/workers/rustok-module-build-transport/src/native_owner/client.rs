@@ -107,6 +107,45 @@ impl GrpcNativeBuildOwner {
         Ok(lease)
     }
 
+    pub async fn reserve_server(
+        &self,
+        intent: NativeServerPublicationIntent,
+    ) -> Result<(), Status> {
+        intent
+            .validate()
+            .map_err(|_| Status::invalid_argument("invalid native server intent"))?;
+        let mut client = self.client.clone();
+        let proof: NativeServerPublicationConfirmation = decode(
+            &client
+                .reserve_server(self.request(ReserveServerRequest {
+                    intent_json: encode(&intent)?,
+                }))
+                .await?
+                .into_inner()
+                .confirmation_json,
+        )?;
+        proof
+            .validate_for(&intent)
+            .map_err(|_| Status::data_loss("native server reservation changed"))
+    }
+    pub async fn check_server(&self, intent: NativeServerPublicationIntent) -> Result<(), Status> {
+        intent
+            .validate()
+            .map_err(|_| Status::invalid_argument("invalid native server intent"))?;
+        let mut client = self.client.clone();
+        let proof: NativeServerPublicationConfirmation = decode(
+            &client
+                .check_server(self.request(CheckServerRequest {
+                    intent_json: encode(&intent)?,
+                }))
+                .await?
+                .into_inner()
+                .confirmation_json,
+        )?;
+        proof
+            .validate_for(&intent)
+            .map_err(|_| Status::data_loss("native server authorization changed"))
+    }
     pub async fn record_server(
         &self,
         command: NativeServerPublicationCommand,

@@ -15,7 +15,8 @@ use crate::{
     NativeReleaseBundlePublicationAuthorizer, NativeReleaseQualificationAuthority,
     NativeReleaseQualificationAuthorizer, NativeReleaseQualificationCommand,
     NativeServerPublicationAuthority, NativeServerPublicationAuthorizer,
-    NativeServerPublicationCommand, NativeServerPublicationError, OciArtifactReference,
+    NativeServerPublicationCommand, NativeServerPublicationError, NativeServerPublicationIntent,
+    OciArtifactReference,
     backend::{SupportedBackend, begin_fenced_transaction, set_platform_scope},
     native_candidate_admission::read_bound_source,
     native_candidate_lease::database_time_ms,
@@ -226,6 +227,7 @@ impl NativeOwnerAuthorityRegistry {
             "SELECT build_id,worker_id,lease_request_id,publication_id,release_request_id,expires_at_ms,identity_json,grant_mask FROM module_native_owner_assignments LIMIT 0",
             "SELECT build_id,input_json FROM module_native_candidate_build_inputs LIMIT 0",
             "SELECT build_id,receipt_json FROM module_native_server_publications LIMIT 0",
+            "SELECT build_id,intent_json,authority_json FROM module_native_server_publication_intents LIMIT 0",
             "SELECT build_id,receipt_json FROM module_native_release_admissions LIMIT 0",
         ] {
             tx.query_all_raw(Statement::from_string(backend.db_backend(), sql))
@@ -603,6 +605,27 @@ impl NativeCandidateLeaseAuthorizer for NativeOwnerAssignmentAuthorizer {
 }
 #[async_trait]
 impl NativeServerPublicationAuthorizer for NativeOwnerAssignmentAuthorizer {
+    async fn authorize_publication_intent(
+        &self,
+        tx: &DatabaseTransaction,
+        intent: &NativeServerPublicationIntent,
+    ) -> Result<NativeServerPublicationAuthority, NativeServerPublicationError> {
+        let assignment = self
+            .current(tx, intent.lease_request.build_id, LEASE | SERVER)
+            .await?;
+        let identity = assignment.identity;
+        let publication = &identity.authority.publication;
+        if identity.lease_request() != intent.lease_request
+            || identity.publication_id != intent.publication_id
+            || publication.policy_revision != intent.policy_revision
+            || publication.registry != intent.registry
+            || publication.repository != intent.repository
+        {
+            return Err(NativeServerPublicationError::Unauthorized);
+        }
+        Ok(identity.authority.publication)
+    }
+
     async fn authorize_publication(
         &self,
         tx: &DatabaseTransaction,

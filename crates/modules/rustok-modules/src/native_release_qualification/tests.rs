@@ -107,6 +107,11 @@ async fn owner_contract(db: DatabaseConnection, base_hash: String) {
         .await
         .unwrap();
     tx.commit().await.unwrap();
+    let intent_migration = crate::migrations::migrations()
+        .into_iter()
+        .find(|m| m.name() == "m20261227_000359_native_server_publication_intents")
+        .unwrap();
+    intent_migration.up(&SchemaManager::new(&db)).await.unwrap();
     let cas = tempfile::tempdir().unwrap();
     let candidate = candidate_with_target(
         &db,
@@ -165,6 +170,7 @@ async fn owner_contract(db: DatabaseConnection, base_hash: String) {
     let artifact = reference(&manifest);
     let signature = key.sign(&crate::native_server_signature_payload(&artifact).unwrap());
     let publication_command = NativeServerPublicationCommand {
+        attempt_id: uuid::Uuid::new_v4(),
         publication_id: Uuid::new_v4(),
         lease_request: request,
         lease_id: lease.lease_id,
@@ -196,6 +202,23 @@ async fn owner_contract(db: DatabaseConnection, base_hash: String) {
         },
         CasArchiveStore::new(cas.path().to_path_buf()).unwrap(),
     );
+    let intent = crate::NativeServerPublicationIntent {
+        attempt_id: publication_command.attempt_id,
+        publication_id: publication_command.publication_id,
+        lease_request: publication_command.lease_request.clone(),
+        lease_id: publication_command.lease_id,
+        policy_revision: publication_command.policy_revision.clone(),
+        registry: publication_command.artifact.registry.clone(),
+        repository: publication_command.artifact.repository.clone(),
+        inventory: inventory.clone(),
+    };
+    publisher
+        .reserve_publication(intent.clone())
+        .await
+        .unwrap()
+        .validate_for(&intent)
+        .unwrap();
+    publisher.check_publication(intent).await.unwrap();
     let receipt = publisher
         .record_verified(publication_command.clone())
         .await

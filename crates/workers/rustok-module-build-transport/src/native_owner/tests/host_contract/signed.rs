@@ -82,6 +82,7 @@ impl Verifier {
     ) -> (
         NativeServerPublicationCommand,
         NativeServerPublicationAuthority,
+        NativeServerInventory,
     ) {
         let file = b"fixture server bytes".to_vec();
         let id = NativeServerBuildIdentity {
@@ -114,6 +115,7 @@ impl Verifier {
         })).unwrap();
         let manifest = SignedDocument::new(manifest, &self.key);
         let command = NativeServerPublicationCommand {
+            attempt_id: uuid::Uuid::new_v4(),
             publication_id: Uuid::new_v4(),
             lease_request: request,
             lease_id: descriptor.lease.lease_id,
@@ -138,7 +140,7 @@ impl Verifier {
             config,
             file,
         });
-        (command, authority)
+        (command, authority, inventory)
     }
     pub(super) fn sign(&self, bytes: Vec<u8>) -> (OciArtifactReference, OciArtifactReference) {
         let doc = SignedDocument::new(bytes, &self.key);

@@ -507,6 +507,13 @@
       "mode": "none",
       "owner": "rustok-modules",
       "reason": "Creates empty current peer and exact assignment authorization tables; existing candidate or publication records never imply a deployment grant and are not backfilled"
+    },
+    {
+      "id": "modules-native-server-publication-intents",
+      "migration": "m20261227_000359_native_server_publication_intents",
+      "mode": "none",
+      "owner": "rustok-modules",
+      "reason": "Creates empty immutable signing intent records and exact receipt guard; existing receipts never confer signing permission and are not backfilled"
     }
   ]
 }

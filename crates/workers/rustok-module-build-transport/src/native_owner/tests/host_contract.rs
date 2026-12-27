@@ -126,7 +126,7 @@ async fn native_owner_mtls_real_owner_claim_publish_ticket_and_admission() {
         tonic::Code::PermissionDenied
     );
 
-    let (server_command, publication) = verifier.create_server(&work, request.clone());
+    let (server_command, publication, inventory) = verifier.create_server(&work, request.clone());
     let entries = vec![
         input(
             "rustok-server",
@@ -160,6 +160,18 @@ async fn native_owner_mtls_real_owner_claim_publish_ticket_and_admission() {
             .code(),
         tonic::Code::PermissionDenied
     );
+    let intent = server_intent(&server_command, inventory);
+    assert_eq!(
+        other
+            .reserve_server(intent.clone())
+            .await
+            .unwrap_err()
+            .code(),
+        tonic::Code::PermissionDenied
+    );
+    assert!(primary.record_server(server_command.clone()).await.is_err());
+    primary.reserve_server(intent.clone()).await.unwrap();
+    primary.check_server(intent).await.unwrap();
     let receipt = primary.record_server(server_command.clone()).await.unwrap();
     assert_eq!(receipt.command, server_command);
     assert_eq!(
@@ -304,4 +316,20 @@ async fn native_owner_mtls_real_owner_claim_publish_ticket_and_admission() {
         .unwrap();
     assert_eq!(active.revision, 4);
     server.abort();
+}
+
+fn server_intent(
+    command: &NativeServerPublicationCommand,
+    inventory: NativeServerInventory,
+) -> NativeServerPublicationIntent {
+    NativeServerPublicationIntent {
+        attempt_id: command.attempt_id,
+        publication_id: command.publication_id,
+        lease_request: command.lease_request.clone(),
+        lease_id: command.lease_id,
+        policy_revision: command.policy_revision.clone(),
+        registry: command.artifact.registry.clone(),
+        repository: command.artifact.repository.clone(),
+        inventory,
+    }
 }

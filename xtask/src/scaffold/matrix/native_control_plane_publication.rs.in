@@ -43,6 +43,17 @@ struct Authority {
 }
 #[async_trait]
 impl NativeServerPublicationAuthorizer for Authority {
+    async fn authorize_publication_intent(
+        &self,
+        _: &DatabaseTransaction,
+        _: &rustok_modules::NativeServerPublicationIntent,
+    ) -> Result<NativeServerPublicationAuthority, NativeServerPublicationError> {
+        if self.live.load(Ordering::SeqCst) {
+            Ok(self.value.clone())
+        } else {
+            Err(NativeServerPublicationError::Unauthorized)
+        }
+    }
     async fn authorize_publication(
         &self,
         _: &DatabaseTransaction,
@@ -230,8 +241,11 @@ pub(super) async fn check(
         false,
     );
     let wrong_layer = package(&key, &inventory, true);
+    let publication_id = Uuid::new_v4();
+    let attempt_id = Uuid::new_v4();
     let command = |p: &SignedPackage| NativeServerPublicationCommand {
-        publication_id: Uuid::new_v4(),
+        attempt_id,
+        publication_id,
         lease_request: NativeCandidateLeaseRequest {
             build_id: lease.build_id,
             request_id: lease.request_id,
@@ -298,6 +312,27 @@ pub(super) async fn check(
     ));
     assert_eq!(calls.load(Ordering::SeqCst), 0);
     authority.live.store(true, Ordering::SeqCst);
+    let intent = rustok_modules::NativeServerPublicationIntent {
+        attempt_id,
+        publication_id,
+        lease_request: good_command.lease_request.clone(),
+        lease_id: lease.lease_id,
+        policy_revision: good_command.policy_revision.clone(),
+        registry: good_command.artifact.registry.clone(),
+        repository: good_command.artifact.repository.clone(),
+        inventory: inventory.clone(),
+    };
+    assert!(matches!(
+        service.record_verified(good_command.clone()).await,
+        Err(NativeServerPublicationError::IntentConflict)
+    ));
+    service
+        .reserve_publication(intent.clone())
+        .await
+        .unwrap()
+        .validate_for(&intent)
+        .unwrap();
+    service.check_publication(intent.clone()).await.unwrap();
     for command in commands {
         assert!(matches!(
             service.record_verified(command).await,
@@ -338,7 +373,7 @@ pub(super) async fn check(
     conflict.publication_id = Uuid::new_v4();
     assert!(matches!(
         service.record_verified(conflict).await,
-        Err(NativeServerPublicationError::Conflict)
+        Err(NativeServerPublicationError::IntentConflict)
     ));
     assert!(
         db.execute_unprepared(
