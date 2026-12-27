@@ -731,8 +731,11 @@ structurally rather than through a broad text allowlist.
      [Run 52073085894](https://github.com/RusTokRs/RusTok/actions/runs/52073085894) on `deda7cbc` passed 26 exact targeted invocations and scoped formatting. The actual PostgreSQL capture held the fence; an independent writer was blocked, reads remained available, existing contention refused within the bounded wait and rollback/session exit released the locks. [Redacted roundtrip evidence](https://github.com/RusTokRs/RusTok/actions/runs/52073085894/artifacts/17962150340). This does not fence DDL, sequences, large objects or external writers.
      The explicit local Docker adapter now records exact nominated writer states
      before stopping, verifies clean exit and resumes only previously running
-     IDs. Targeted Docker fixture CI pending; unresolved intent blocks publication
-     and abandonment; fleet admission and explicit reconciliation remain open.
+     IDs. [Run 52075225629](https://github.com/RusTokRs/RusTok/actions/runs/52075225629) on `04dff628` passed all 26 exact targeted invocations and scoped formatting. The disposable Docker fixture stopped the initially running container, retained the previously created/stopped container, captured the actual PostgreSQL + Local Storage bytes and resumed only the original running writer with durable stop/resume checkpoints. [Redacted roundtrip evidence](https://github.com/RusTokRs/RusTok/actions/runs/52075225629/artifacts/17962561563).
+     Explicit interrupted writer reconciliation records independent intent and
+     observed original running/stopped state, refuses concurrent operations and
+     permits abandonment but not successful publication. Targeted actual Docker
+     interruption CI pending; external authority and fleet admission remain open.
      Automatic external owner staging, global writer fencing and scheduler runtime remain open.
      Production issuer and authenticated placement, complete roster,
      revocation, control-store rollback protection, external reconciliation,

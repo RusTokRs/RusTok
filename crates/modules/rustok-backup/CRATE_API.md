@@ -47,3 +47,8 @@ checkpoints, not cutover or serving permission.
   `writer_drain_status`: independent exact deployment writer intent and
   immutable observed stop/resume checkpoints. Unresolved intent blocks
   schedule abandonment and terminal publication.
+
+- `initialize_writer_reconciliation`, `acquire_writer_operation`,
+  `begin_writer_reconciliation`, `finish_writer_reconciliation`: guarded
+  explicit interrupted writer recovery, original-state observation, no
+  capture publication or automatic replay authority.

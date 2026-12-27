@@ -331,7 +331,7 @@ impl RecoveryLedger {
         tx.execute_unprepared("SET LOCAL lock_timeout = '10s'; SET LOCAL statement_timeout = '15s'").await?;
         tx.execute_unprepared(LOCK).await?;
         let old = claim(&tx, id).await?.ok_or(LedgerError::Missing)?;
-        if super::writer_drain::load_drain(&tx,id).await?.is_some_and(|d|!d.resumed) { return Err(LedgerError::Conflict); }
+        if super::writer_drain::load_drain(&tx,id).await?.is_some_and(|d|!d.resolved()) { return Err(LedgerError::Conflict); }
         if super::publication::load_publication(&tx, id)
             .await?
             .is_some()

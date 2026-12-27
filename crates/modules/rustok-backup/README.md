@@ -24,6 +24,7 @@ application backup/restore domains. Use trusted deployment configuration
     rustok-backup-control init-schedule --confirm
     rustok-backup-control init-capture-publication --confirm
     rustok-backup-control init-writer-drain --confirm
+    rustok-backup-control init-writer-reconciliation --confirm
     rustok-backup-control status --operation-id <uuid>
 
 Initialize explicitly once, never during application recovery. The ledger
@@ -202,8 +203,15 @@ drain and resumption separately, and refuses publication/abandonment while
 a drain is unresolved. Only originally running, cleanly stopped exact IDs
 are restarted. The new writer-drain schema must be initialized before
 schedule mutation/publication. See [managed local Docker writers](../../utils/rustok-backup-archive/README.md#explicit-managed-local-docker-writers).
-Full external/fleet admission and explicit ambiguous-intent reconciliation
-remain open. Targeted real Docker fixture CI pending.
+Full external/fleet admission remains open. [Run 52075225629](https://github.com/RusTokRs/RusTok/actions/runs/52075225629) on `04dff628` passed all 26 exact targeted invocations and scoped formatting. The disposable Docker fixture stopped the initially running container, retained the previously created/stopped container, captured the actual PostgreSQL + Local Storage bytes and resumed only the original running writer with durable stop/resume checkpoints. [Redacted roundtrip evidence](https://github.com/RusTokRs/RusTok/actions/runs/52075225629/artifacts/17962561563).
+
+Interrupted managed writer drains now support explicit independent
+reconciliation intent and observation in the control database. A claim-scoped
+operation lock refuses a concurrent live adapter; independent confirmation
+that the original capture/delayed commands stopped is mandatory. Exact
+clean stop recovery resumes only originally running writers, and a completed
+receipt permits explicit abandonment without granting successful publication.
+Targeted crash/reconciliation fixture CI pending.
 
 ## Known limitations / pending implementation
 
