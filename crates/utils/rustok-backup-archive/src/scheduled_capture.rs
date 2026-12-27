@@ -4,6 +4,7 @@
 use crate::{
     capture_quiesced,
     catalog::catalog_facts,
+    database_fence::DatabaseWriteFence,
     local_capture::{LocalCaptureRoot, stage_local_storage},
     pack::read_capture,
     private_tempdir,
@@ -177,10 +178,13 @@ async fn capture_due(
                 evidence,
                 postgres_major,
             } => {
+                let mut fence = DatabaseWriteFence::acquire(&source)?;
                 let staged =
                     stage_local_storage(root, &evidence, postgres_major, temporary.path())?;
+                fence.verify_held()?;
                 capture_quiesced(staged.path(), &archive)?;
                 staged.verify_unchanged()?;
+                fence.release()?;
             }
         }
         observe_source(&source)?;
