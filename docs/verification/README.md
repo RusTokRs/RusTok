@@ -57,7 +57,7 @@ configuration and revision-CAS verification through the owner GraphQL and
 native port, including competing writes, historical replay and actor
 substitution refusal. The actual Core schema must deny the mounted
 management query and mutation without host scope. Neither API grants
-capture/restore authority. [Roundtrip 52117187064](https://github.com/RusTokRs/RusTok/actions/runs/52117187064) on `e9efc3c` passed all 30 exact invocations, including the real PostgreSQL schedule change case, and scoped formatting. [Workflow Quality 52117187083](https://github.com/RusTokRs/RusTok/actions/runs/52117187083) passed. [Core 52117187104](https://github.com/RusTokRs/RusTok/actions/runs/52117187104) passed both jobs (six exact invocations, including the mounted Core denial and owner Manage guard). The connected Leptos and Next schedule forms now consume the owner API, with targeted wire-contract, draft validation, native denial and portable profile checks recorded below. Actual authenticated browser mutation verification extends the catalog profile with two independent enrolled fixture vaults and a distinct Manage credential/actor. Both real clients deny tenant/Read settings and Read mutation, then use the actual owner to persist one revision and lose its response; only the exact UUID/payload retry is allowed. The Leptos mounted native settings/change functions separately deny/allow and replay the already-admitted revision. The final real ledger must contain exactly two revisions, no claim/publication/copy, and an unchanged catalog; browser CI evidence is pending.
+capture/restore authority. [Roundtrip 52117187064](https://github.com/RusTokRs/RusTok/actions/runs/52117187064) on `e9efc3c` passed all 30 exact invocations, including the real PostgreSQL schedule change case, and scoped formatting. [Workflow Quality 52117187083](https://github.com/RusTokRs/RusTok/actions/runs/52117187083) passed. [Core 52117187104](https://github.com/RusTokRs/RusTok/actions/runs/52117187104) passed both jobs (six exact invocations, including the mounted Core denial and owner Manage guard). The connected Leptos and Next schedule forms now consume the owner API, with targeted wire-contract, draft validation, native denial and portable profile checks recorded below. Actual authenticated browser mutation verification extends the catalog profile with two independent enrolled fixture vaults and a distinct Manage credential/actor. Both real clients deny tenant/Read settings and Read mutation, then use the actual owner to persist one revision and lose its response; only the exact UUID/payload retry is allowed. The Leptos mounted native settings/change functions separately deny/allow and replay the already-admitted revision. The final real ledger must contain exactly two revisions, no claim/publication/copy, and an unchanged catalog; the CI evidence is recorded below.
 
 The manual create-now request foundation adds an exact independent PostgreSQL
 check of concurrent pending-intent admission, immutable replay,
@@ -68,8 +68,7 @@ worker claim or connected Create action is admitted. The exact case passed in bo
 on `aa887ae` passed both owner jobs, eight exact Leptos/portable invocations,
 CSR/hydrate WASM, four Next owner API/model checks and shared grid rendering,
 host typecheck and lint. Roundtrip 52120431544 passed 30 exact checks and
-Core 52120431644 passed both jobs. Actual browser schedule mutation is still
-pending. [Admin 52121744273](https://github.com/RusTokRs/RusTok/actions/runs/52121744273)
+Core 52120431644 passed both jobs. Actual browser schedule mutation acceptance follows. [Admin 52121744273](https://github.com/RusTokRs/RusTok/actions/runs/52121744273)
 passed both catalog browser cases but not the schedule cases: the Leptos
 harness matched the real denied automatic settings re-observation as its
 next explicit Manage read, so the dependent Next case saw revision zero.
@@ -81,7 +80,9 @@ the full Leptos schedule/native replay scenario. Next committed revision 2
 but the fixture's raw wire equality omitted Apollo's exact schema
 `__typename` metadata. The expected Next receipt and final configuration
 now include those type names; both complete receipt equality and the final
-independent ledger assertions remain required. The four-case rerun is pending.
+independent ledger assertions remain required. [Admin 52137531707](https://github.com/RusTokRs/RusTok/actions/runs/52137531707) on `bf425bd` passed all three jobs and all four real Chromium cases (44.7 seconds). Both clients traversed 26 catalog rows, denied tenant/Read schedule management, committed one exact revision after Manage admission, observed the lost response and repeated only its original request UUID/payload. The mounted native Leptos settings/change routes independently denied unauthorized requests and replayed the exact admitted revision. The separate PostgreSQL ledger contained exactly two Manage-attributed revisions with distinct request IDs, the reviewed UTC times, intervals and vaults, final disabled state, zero claims/publications/copies and an unchanged catalog. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52137531707/artifacts/17989042937). Hydrated/scriptless standalone browser acceptance and production credential provisioning are not inferred.
+
+[Roundtrip 52137531714](https://github.com/RusTokRs/RusTok/actions/runs/52137531714) repeated all 32 exact invocations and scoped formatting, including the actual manual capture/restore with three objects, disabled schedule unchanged and no second claim. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52137531714/artifacts/17987728605).
 
 The shared capture-claim increment requires an explicit independent schema
 upgrade and distinct manual versus scheduled origin under one exclusive

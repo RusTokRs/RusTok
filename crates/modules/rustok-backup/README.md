@@ -39,8 +39,7 @@ and [Next Backup workspace](../../../apps/next-admin/packages/backup/README.md)
 use the existing shared grids and cursor pagination. They read the catalog and schedule via the independently authorized owner.
 The separate schedule editor is now implemented in both interactive Admin
 clients using existing UI controls and explicitly admitted Manage operations.
-UI runtime mutation verification, scriptless standalone parity and connected
-CLI mutation remain pending.
+Both embedded CSR and external Next catalog/schedule browser profiles are verified; scriptless standalone and hydrated browser parity and connected CLI mutation remain pending.
 
 ## Connected schedule management
 
@@ -64,7 +63,9 @@ configuration. A lost/failed response is not proof that no write occurred;
 retry only the exact request identity. The server never calls the capture
 executor; open claims are not abandoned or rewound. Both receipt and settings
 explicitly deny capture/restore authority. The real owner GraphQL/native
-port passed [Roundtrip 52117187064](https://github.com/RusTokRs/RusTok/actions/runs/52117187064) on `e9efc3c`; all 30 exact invocations and scoped formatting passed. [Core 52117187104](https://github.com/RusTokRs/RusTok/actions/runs/52117187104) passed both jobs (six exact invocations including the compiled Core mount and guard). Connected client forms now consume this contract; their client/browser verification, deployment controls, connected CLI mutation and create-now workflow remain open.
+port passed [Roundtrip 52117187064](https://github.com/RusTokRs/RusTok/actions/runs/52117187064) on `e9efc3c`; all 30 exact invocations and scoped formatting passed. [Core 52117187104](https://github.com/RusTokRs/RusTok/actions/runs/52117187104) passed both jobs (six exact invocations including the compiled Core mount and guard). Connected client forms consume this contract. Deployment controls, connected CLI mutation and create-now workflow remain open.
+
+[Admin 52137531707](https://github.com/RusTokRs/RusTok/actions/runs/52137531707) on `bf425bd` passed all three jobs and all four real Chromium cases (44.7 seconds). Both clients traversed 26 catalog rows, denied tenant/Read schedule management, committed one exact revision after Manage admission, observed the lost response and repeated only its original request UUID/payload. The mounted native Leptos settings/change routes independently denied unauthorized requests and replayed the exact admitted revision. The separate PostgreSQL ledger contained exactly two Manage-attributed revisions with distinct request IDs, the reviewed UTC times, intervals and vaults, final disabled state, zero claims/publications/copies and an unchanged catalog. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52137531707/artifacts/17989042937). Hydrated/scriptless standalone browser acceptance and production credential provisioning are not inferred.
 
 ## Manual capture request ledger
 
@@ -95,8 +96,7 @@ or abandonment; cancellation and expiry are only for unclaimed requests.
 No lease takeover, duplicate capture or fabricated scheduled slot. The
 overview's unresolved scheduled claim remains a schedule-only projection;
 manual status is separately observable. Connected Create actions remain
-unpublished until the worker proof is verified. Concurrent claim and actual
-manual archive/restore evidence is pending.
+unexposed; concurrent claim and actual manual archive/restore evidence is verified below.
 
 ## Interactions
 
@@ -354,7 +354,7 @@ alone does not establish a live eligible worker or production readiness.
 
 ## Known limitations / pending implementation
 
-Admin runtime/browser parity and operator actions, full writer fencing coverage and production scheduler deployment,
+Hydrated/scriptless standalone browser parity, connected create/retention/restore actions, full writer fencing coverage and production scheduler deployment,
 remote archive location/retention execution/hold authorization/operation claims, current operator authorization,
 issuer revocation, authenticated endpoint and independent rollback
 protection, external effect reconciliation and explicit cutover remain open.

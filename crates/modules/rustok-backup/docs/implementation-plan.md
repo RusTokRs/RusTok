@@ -10,7 +10,7 @@
   diagnostic are verified. Host-authorized read-only operator overview is
   implemented through the published ports package and mandatory Core GraphQL
   root; targeted runtime evidence for the new overview and CLI is verified. Both
-  Admin read-only packages are now wired; UI CI and browser evidence pending.
+  Admin packages are wired; catalog and schedule browser evidence is verified.
   No application migrations.
 - Public operator entry through typed owner ledger and independent recovery
   adapter. The execution adapter must authenticate the signed reviewed
@@ -109,7 +109,7 @@ claim. The native hydrated server function calls BackupReader under the
 current request scope, and CSR and Next use the published GraphQL operation.
 No browser-supplied host identity, embedded host token or SSR-serialized
 privileged data is introduced. The scriptless standalone document still
-needs a supported operator workspace and actual browser acceptance remains
+needs a supported operator workspace; hydrated browser acceptance remains
 open. Do not substitute tenant roles for host authority.
 
 Evidence on `31ee68c4618d47c0dbc4ab618c33dc9d5461f458`:
@@ -199,9 +199,7 @@ revision/identity/fields and false execution flags, followed by a fresh
 settings and catalog read. Denial and unavailable settings do not expose
 editing controls. A changed authenticated session discards the prior UI
 state. Owner transport/model/native denial and portable graph/host type
-checks are targeted in CI. Actual Manage browser interaction and mounted
-native acceptance, scriptless standalone, connected CLI change, create-now,
-retention actions and restore workflow remain pending. No serving authority.
+checks are targeted in CI. Actual Manage browser interaction and mounted native acceptance are verified below. Scriptless standalone, hydrated browser, connected CLI change, create-now, retention actions and restore workflow remain pending. No serving authority.
 
 The next browser acceptance extends the verified catalog profile without
 replacing its two existing cases. Two private fixture vaults are enrolled
@@ -220,7 +218,7 @@ PostgreSQL ledger must contain precisely two revisions bound to the Manage
 actor, no claims/publications/archive copies, and the physical catalog must
 be byte-identical. CI retains only redacted outcome evidence, no credentials,
 archives, screenshots or traces. Four real Chromium scenarios are required;
-evidence is pending. No worker or real deployment is run.
+the evidence is recorded below. No worker or real deployment is run.
 
 Manual create-now foundation: a separately initialized append-only request
 ledger records one exact operator/request/vault intent with five-minute
@@ -246,7 +244,7 @@ passed both owner jobs (eight exact Leptos/portable invocations, CSR/hydrate
 WASM and scoped formatting; four Next owner API/model invocations, grid render,
 host typecheck/lint). [Roundtrip 52120431544](https://github.com/RusTokRs/RusTok/actions/runs/52120431544)
 passed all 30 exact invocations and [Core 52120431644](https://github.com/RusTokRs/RusTok/actions/runs/52120431644)
-passed both jobs. Actual schedule browser mutation scenarios remain pending.
+passed both jobs. Actual schedule browser mutation scenarios are verified at the later revision below.
 The unrelated global UI table-host source verifier reported Channel's adapter
 dependency declaration, not a Backup owner failure.
 
@@ -285,4 +283,6 @@ receipt assertion omitted the type metadata inserted by the shared Apollo
 client. The browser fixture now expects the exact schema type names in
 Next's receipt and its nested configuration, including the final settings
 observation; business fields and complete replay equality remain mandatory.
-The all-four browser and independent final ledger acceptance remain pending.
+[Admin 52137531707](https://github.com/RusTokRs/RusTok/actions/runs/52137531707) on `bf425bd` passed all three jobs and all four real Chromium cases (44.7 seconds). Both clients traversed 26 catalog rows, denied tenant/Read schedule management, committed one exact revision after Manage admission, observed the lost response and repeated only its original request UUID/payload. The mounted native Leptos settings/change routes independently denied unauthorized requests and replayed the exact admitted revision. The separate PostgreSQL ledger contained exactly two Manage-attributed revisions with distinct request IDs, the reviewed UTC times, intervals and vaults, final disabled state, zero claims/publications/copies and an unchanged catalog. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52137531707/artifacts/17989042937). Hydrated/scriptless standalone browser acceptance and production credential provisioning are not inferred.
+
+[Roundtrip 52137531714](https://github.com/RusTokRs/RusTok/actions/runs/52137531714) repeated all 32 exact invocations and scoped formatting, including the actual manual capture/restore with three objects, disabled schedule unchanged and no second claim. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52137531714/artifacts/17987728605).
