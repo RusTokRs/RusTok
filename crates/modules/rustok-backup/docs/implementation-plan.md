@@ -171,3 +171,19 @@ database is reopened. The focused workflow requires a separate redacted
 cold-restore receipt. CI evidence is pending; no remote replication,
 production database shutdown, installed release compatibility or serving
 authority is inferred.
+
+
+Manage-only connected schedule increment: the portable schedule port, owner
+implementation and mounted GraphQL query/mutation now expose configuration
+and opaque enrolled vault identifiers, no mount paths or credentials.
+An operator-supplied request UUID and observed revision bind the same
+immutable schedule transaction; the actor is resolved from trusted Manage
+scope. The enabled first due time must be future according to the database
+clock. Exact same-actor replay returns the historical receipt; stale
+revision, changed request/actor or unenrolled vault cannot change state.
+An unavailable result is uncertain, not a retry with a new UUID. The API
+never claims a slot or triggers capture; it preserves existing claim and
+catalog state. CI checks owner scope before configuration, real PostgreSQL
+mutation/denial/concurrent CAS/replay and actual compiled Core mounting.
+Evidence pending; connected Next/Leptos schedule forms and native/CLI
+consumers remain next, and deployment/capture/restore authority stays separate.

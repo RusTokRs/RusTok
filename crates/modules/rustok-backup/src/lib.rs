@@ -8,6 +8,10 @@ pub mod graphql;
 mod operator;
 #[cfg(feature = "operator-read")]
 pub use operator::BackupReader;
+#[cfg(feature = "operator-control")]
+mod operator_schedule;
+#[cfg(feature = "operator-control")]
+pub use operator_schedule::BackupScheduleManager;
 pub use rustok_backup_ports as ports;
 
 mod module;

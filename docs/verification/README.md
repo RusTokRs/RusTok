@@ -53,6 +53,13 @@ on `dd44dfc`. Browser parity and the final catalog immutability assertion
 remain unverified. [Roundtrip 52106522489](https://github.com/RusTokRs/RusTok/actions/runs/52106522489)
 passed all 29 exact invocations.
 
+The connected schedule management increment adds targeted Manage-only
+configuration and revision-CAS verification through the owner GraphQL and
+native port, including competing writes, historical replay and actor
+substitution refusal. The actual Core schema must deny the mounted
+management query and mutation without host scope. Neither API grants
+capture/restore authority; connected forms remain pending. Evidence pending.
+
 The [Platform Backup Roundtrip workflow](../../.github/workflows/platform-backup-roundtrip.yml)
 runs exact archive/refusal and module composition preview controls and the real isolated PostgreSQL +
 Local Storage roundtrip (two disposable PostgreSQL 16 clusters, synthetic

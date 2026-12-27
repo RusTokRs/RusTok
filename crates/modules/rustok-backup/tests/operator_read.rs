@@ -169,13 +169,233 @@ async fn operator_graphql_reads_catalog_and_schedule_without_tenant_or_execution
     for forbidden in [
         "actorId",
         "workerId",
-        "vaultId",
         "databaseUrl",
         "systemIdentifier",
         "databaseOid",
         "restoreBackup",
     ] {
         assert!(!sdl.contains(forbidden), "{forbidden} exposed");
+    }
+    ledger.close().await.unwrap();
+}
+
+const SETTINGS: &str = include_str!("../contracts/graphql/schedule-settings.graphql");
+const CHANGE: &str = include_str!("../contracts/graphql/change-schedule.graphql");
+
+#[tokio::test]
+#[ignore = "requires disposable independent control database after the schedule fixture"]
+async fn operator_graphql_changes_only_reviewed_schedule_revision() {
+    use rustok_backup::{BackupScheduleManager, graphql::BackupMutation};
+    use rustok_backup_ports::{BackupScheduleChangeRequest, BackupSchedulePort};
+
+    assert_eq!(
+        std::env::var("RUSTOK_BACKUP_ROUNDTRIP_CI").as_deref(),
+        Ok("1")
+    );
+    let schema = Schema::build(BackupQuery, BackupMutation, EmptySubscription).finish();
+    let ledger = RecoveryLedger::connect(ControlDatabaseConfig::from_env().unwrap())
+        .await
+        .unwrap();
+    let initial = ledger.schedule_status().await.unwrap();
+    let archives = ledger.archives(None, 100).await.unwrap();
+    let current = initial.schedule.as_ref().unwrap();
+    let actor = Uuid::new_v4();
+    let manage = HostAuthorityContext::manage(actor).unwrap();
+    let other = HostAuthorityContext::manage(Uuid::new_v4()).unwrap();
+    let read = HostAuthorityContext::read(Uuid::new_v4()).unwrap();
+    let request = BackupScheduleChangeRequest {
+        request_id: Uuid::new_v4(),
+        expected_revision: current.revision.to_string(),
+        enabled: true,
+        first_due_epoch: (initial.observed_epoch + 7200).to_string(),
+        interval_hours: 12,
+        vault_id: current.change.vault_id,
+    };
+    let mutation = |request: &BackupScheduleChangeRequest| {
+        Request::new(CHANGE).variables(async_graphql::Variables::from_json(json!({"input": {
+            "requestId": request.request_id,
+            "expectedRevision": request.expected_revision,
+            "enabled": request.enabled,
+            "firstDueEpoch": request.first_due_epoch,
+            "intervalHours": request.interval_hours,
+            "vaultId": request.vault_id
+        }})))
+    };
+    for request in [
+        mutation(&request),
+        mutation(&request).data(tenant_admin()),
+        mutation(&request).data(manage),
+    ] {
+        assert_error(schema.execute(request).await, "PERMISSION_DENIED");
+    }
+    assert_error(
+        with_host_authority_scope(Some(read), schema.execute(mutation(&request))).await,
+        "PERMISSION_DENIED",
+    );
+    assert_error(
+        with_host_authority_scope(Some(read), schema.execute(SETTINGS)).await,
+        "PERMISSION_DENIED",
+    );
+    assert_eq!(
+        ledger.schedule_status().await.unwrap().schedule,
+        initial.schedule
+    );
+
+    let settings = with_host_authority_scope(Some(manage), schema.execute(SETTINGS)).await;
+    assert!(settings.errors.is_empty(), "{settings:?}");
+    let settings = settings.data.into_json().unwrap();
+    let settings = &settings["backupScheduleSettings"];
+    assert_eq!(
+        settings["schedule"]["revision"],
+        current.revision.to_string()
+    );
+    assert_eq!(
+        settings["schedule"]["vaultId"],
+        json!(current.change.vault_id)
+    );
+    assert!(
+        settings["enrolledVaultIds"]
+            .as_array()
+            .unwrap()
+            .contains(&json!(current.change.vault_id))
+    );
+    assert_eq!(settings["captureAuthorized"], false);
+    assert_eq!(settings["restoreAuthorized"], false);
+    let native = with_host_authority_scope(Some(manage), BackupScheduleManager.settings())
+        .await
+        .unwrap();
+    assert_eq!(
+        settings["enrolledVaultIds"],
+        json!(native.enrolled_vault_ids)
+    );
+
+    for invalid in [
+        BackupScheduleChangeRequest {
+            expected_revision: "00".into(),
+            ..request.clone()
+        },
+        BackupScheduleChangeRequest {
+            first_due_epoch: initial.observed_epoch.to_string(),
+            ..request.clone()
+        },
+        BackupScheduleChangeRequest {
+            vault_id: Uuid::new_v4(),
+            ..request.clone()
+        },
+    ] {
+        assert_error(
+            with_host_authority_scope(Some(manage), schema.execute(mutation(&invalid))).await,
+            "BAD_USER_INPUT",
+        );
+    }
+    assert_eq!(
+        ledger.schedule_status().await.unwrap().schedule,
+        initial.schedule
+    );
+
+    let result = with_host_authority_scope(Some(manage), schema.execute(mutation(&request))).await;
+    assert!(result.errors.is_empty(), "{result:?}");
+    let result = result.data.into_json().unwrap();
+    let receipt = &result["backupChangeSchedule"];
+    let next_revision = current.revision + 1;
+    assert_eq!(
+        receipt,
+        &json!({
+            "requestId": request.request_id,
+            "schedule": {
+                "revision": next_revision.to_string(),
+                "enabled": true,
+                "firstDueEpoch": request.first_due_epoch,
+                "intervalHours": request.interval_hours,
+                "vaultId": request.vault_id
+            },
+            "captureAuthorized": false,
+            "restoreAuthorized": false
+        })
+    );
+    let accepted = ledger.schedule_status().await.unwrap();
+    assert_eq!(accepted.schedule.as_ref().unwrap().change.actor_id, actor);
+    assert_eq!(accepted.schedule.as_ref().unwrap().revision, next_revision);
+    assert_eq!(accepted.outstanding, initial.outstanding);
+
+    let native_replay = with_host_authority_scope(
+        Some(manage),
+        BackupScheduleManager.change_schedule(request.clone()),
+    )
+    .await
+    .unwrap();
+    assert_eq!(native_replay.request_id, request.request_id);
+    assert_eq!(native_replay.schedule.revision, next_revision.to_string());
+    assert!(!native_replay.capture_authorized && !native_replay.restore_authorized);
+    assert_error(
+        with_host_authority_scope(Some(other), schema.execute(mutation(&request))).await,
+        "CONFLICT",
+    );
+    for invalid in [
+        BackupScheduleChangeRequest {
+            enabled: false,
+            ..request.clone()
+        },
+        BackupScheduleChangeRequest {
+            request_id: Uuid::new_v4(),
+            ..request.clone()
+        },
+    ] {
+        assert_error(
+            with_host_authority_scope(Some(manage), schema.execute(mutation(&invalid))).await,
+            "CONFLICT",
+        );
+    }
+
+    // Concurrent independent changes from one observed revision: one winner.
+    let disable = BackupScheduleChangeRequest {
+        request_id: Uuid::new_v4(),
+        expected_revision: next_revision.to_string(),
+        enabled: false,
+        ..request.clone()
+    };
+    let competitor = BackupScheduleChangeRequest {
+        request_id: Uuid::new_v4(),
+        ..disable.clone()
+    };
+    let (left, right) = tokio::join!(
+        with_host_authority_scope(Some(manage), schema.execute(mutation(&disable))),
+        with_host_authority_scope(Some(other), schema.execute(mutation(&competitor))),
+    );
+    assert_ne!(left.errors.is_empty(), right.errors.is_empty());
+    let (winner, refused) = if left.errors.is_empty() {
+        (disable, right)
+    } else {
+        (competitor, left)
+    };
+    assert_error(refused, "CONFLICT");
+    // The earlier exact request still returns its historical receipt, not the
+    // new configuration or a new attempt; read back the winner separately.
+    let replay = with_host_authority_scope(Some(manage), schema.execute(mutation(&request))).await;
+    assert!(replay.errors.is_empty(), "{replay:?}");
+    assert_eq!(replay.data.into_json().unwrap(), result);
+    let final_state = ledger.schedule_status().await.unwrap();
+    let final_schedule = final_state.schedule.as_ref().unwrap();
+    assert_eq!(final_schedule.revision, next_revision + 1);
+    assert_eq!(final_schedule.change.request_id, winner.request_id);
+    assert!(!final_schedule.change.enabled);
+    assert_eq!(final_state.outstanding, initial.outstanding);
+    assert!(final_state.due_epoch.is_none());
+    assert_eq!(ledger.archives(None, 100).await.unwrap(), archives);
+
+    let sdl = schema.sdl();
+    for field in [
+        "actorId",
+        "workerId",
+        "databaseUrl",
+        "systemIdentifier",
+        "databaseOid",
+        "rootDevice",
+        "rootInode",
+        "restoreBackup",
+        "claimDue",
+    ] {
+        assert!(!sdl.contains(field), "{field} exposed");
     }
     ledger.close().await.unwrap();
 }

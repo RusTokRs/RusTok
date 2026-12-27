@@ -13,7 +13,8 @@ workspace = true
 
 [features]
 operator-read = ["dep:rustok-api"]
-graphql = ["operator-read", "dep:async-graphql"]
+operator-control = ["operator-read"]
+graphql = ["operator-control", "dep:async-graphql"]
 
 [dependencies]
 rustok-backup-ports.workspace = true

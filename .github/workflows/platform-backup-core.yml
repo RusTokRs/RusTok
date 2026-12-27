@@ -76,6 +76,12 @@ jobs:
           set -euo pipefail
           cargo test --locked -p rustok-backup --features operator-read --lib operator::tests::read_requires_host_scope_before_configuration_and_validates_bounds -- --exact | tee "$RUNNER_TEMP/backup-operator-guard.log"
           grep -Fq 'test result: ok. 1 passed; 0 failed;' "$RUNNER_TEMP/backup-operator-guard.log"
+      - name: Refuse non-Manage scope and invalid schedule before database access
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --locked -p rustok-backup --features operator-control --lib operator_schedule::tests::schedule_manage_scope_precedes_validation_and_configuration -- --exact | tee "$RUNNER_TEMP/backup-schedule-guard.log"
+          grep -Fq 'test result: ok. 1 passed; 0 failed;' "$RUNNER_TEMP/backup-schedule-guard.log"
   core-graphql:
     runs-on: ubuntu-latest
     timeout-minutes: 60

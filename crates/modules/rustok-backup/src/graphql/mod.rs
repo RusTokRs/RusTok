@@ -1,11 +1,15 @@
-//! Module-owned, read-only GraphQL projection. Credentials and authority are
+//! Module-owned GraphQL operator surface. Credentials and authority are
 //! resolved by the trusted host and the Backup owner, not from input fields.
-use async_graphql::{FieldError, Object, Result, SimpleObject};
+use async_graphql::{FieldError, InputObject, Object, Result, SimpleObject};
 use rustok_api::graphql::GraphQLError;
 use rustok_backup_ports::{BackupOverview, BackupOverviewRequest, BackupReadError, BackupReadPort};
 use uuid::Uuid;
 
-use crate::BackupReader;
+use crate::{BackupReader, BackupScheduleManager};
+use rustok_backup_ports::{
+    BackupScheduleChangeRequest, BackupScheduleConfiguration, BackupScheduleError,
+    BackupSchedulePort, BackupScheduleReceipt, BackupScheduleSettings,
+};
 
 #[derive(Default)]
 pub struct BackupQuery;
@@ -84,6 +88,15 @@ impl From<BackupOverview> for BackupOverviewPayload {
 
 #[Object]
 impl BackupQuery {
+    /// Manage-only enrollment and configuration snapshot, not worker availability.
+    async fn backup_schedule_settings(&self) -> Result<BackupScheduleSettingsPayload> {
+        BackupScheduleManager
+            .settings()
+            .await
+            .map(Into::into)
+            .map_err(schedule_error)
+    }
+
     /// Whole-installation inventory, not tenant export or proof of recovery.
     async fn backup_overview(
         &self,
@@ -108,5 +121,119 @@ impl BackupQuery {
                     "Independent Backup control is unavailable",
                 ),
             })
+    }
+}
+
+#[derive(Default)]
+pub struct BackupMutation;
+
+#[derive(InputObject)]
+pub struct BackupScheduleChangeInput {
+    pub request_id: Uuid,
+    pub expected_revision: String,
+    pub enabled: bool,
+    pub first_due_epoch: String,
+    pub interval_hours: i32,
+    pub vault_id: Uuid,
+}
+
+#[derive(SimpleObject)]
+pub struct BackupScheduleConfigurationPayload {
+    pub revision: String,
+    pub enabled: bool,
+    pub first_due_epoch: String,
+    pub interval_hours: i32,
+    pub vault_id: Uuid,
+}
+
+#[derive(SimpleObject)]
+pub struct BackupScheduleSettingsPayload {
+    pub schedule: Option<BackupScheduleConfigurationPayload>,
+    pub observed_epoch: String,
+    pub enrolled_vault_ids: Vec<Uuid>,
+    pub capture_authorized: bool,
+    pub restore_authorized: bool,
+}
+
+#[derive(SimpleObject)]
+pub struct BackupScheduleReceiptPayload {
+    pub request_id: Uuid,
+    pub schedule: BackupScheduleConfigurationPayload,
+    pub capture_authorized: bool,
+    pub restore_authorized: bool,
+}
+
+impl From<BackupScheduleConfiguration> for BackupScheduleConfigurationPayload {
+    fn from(value: BackupScheduleConfiguration) -> Self {
+        Self {
+            revision: value.revision,
+            enabled: value.enabled,
+            first_due_epoch: value.first_due_epoch,
+            interval_hours: value.interval_hours,
+            vault_id: value.vault_id,
+        }
+    }
+}
+
+impl From<BackupScheduleSettings> for BackupScheduleSettingsPayload {
+    fn from(value: BackupScheduleSettings) -> Self {
+        Self {
+            schedule: value.schedule.map(Into::into),
+            observed_epoch: value.observed_epoch,
+            enrolled_vault_ids: value.enrolled_vault_ids,
+            capture_authorized: value.capture_authorized,
+            restore_authorized: value.restore_authorized,
+        }
+    }
+}
+
+impl From<BackupScheduleReceipt> for BackupScheduleReceiptPayload {
+    fn from(value: BackupScheduleReceipt) -> Self {
+        Self {
+            request_id: value.request_id,
+            schedule: value.schedule.into(),
+            capture_authorized: value.capture_authorized,
+            restore_authorized: value.restore_authorized,
+        }
+    }
+}
+
+fn schedule_error(error: BackupScheduleError) -> FieldError {
+    match error {
+        BackupScheduleError::Forbidden => {
+            <FieldError as GraphQLError>::permission_denied(rustok_api::HOST_AUTHORITY_REQUIRED)
+        }
+        BackupScheduleError::InvalidRequest => <FieldError as GraphQLError>::bad_user_input(
+            "Invalid Backup schedule or unenrolled vault",
+        ),
+        BackupScheduleError::Conflict => <FieldError as GraphQLError>::conflict(
+            "Backup schedule revision or request identity conflicts",
+        ),
+        BackupScheduleError::Unavailable => <FieldError as GraphQLError>::internal_error(
+            "Independent Backup control is unavailable; re-observe and retry only the identical request",
+        ),
+    }
+}
+
+#[Object]
+impl BackupMutation {
+    /// Persist one revision only. No serving request may claim a firing,
+    /// start/stop writers, capture files or execute restoration.
+    async fn backup_change_schedule(
+        &self,
+        input: BackupScheduleChangeInput,
+    ) -> Result<BackupScheduleReceiptPayload> {
+        BackupScheduleManager
+            .change_schedule(BackupScheduleChangeRequest {
+                request_id: input.request_id,
+                expected_revision: input.expected_revision,
+                enabled: input.enabled,
+                first_due_epoch: input.first_due_epoch,
+                interval_hours: input.interval_hours,
+                vault_id: input.vault_id,
+            })
+            .await
+            .map(Into::into)
+            .map_err(schedule_error)
     }
 }

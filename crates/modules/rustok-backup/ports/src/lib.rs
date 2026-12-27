@@ -1,4 +1,4 @@
-//! Installation-wide Backup read contract. No owner runtime dependencies.
+//! Installation-wide Backup operator contracts. No owner runtime dependencies.
 pub mod graphql;
 
 use async_trait::async_trait;
@@ -95,4 +95,95 @@ pub trait BackupReadPort: Send + Sync {
         &self,
         request: BackupOverviewRequest,
     ) -> Result<BackupOverview, BackupReadError>;
+}
+
+/// Manage-only configuration view. Vault identifiers describe enrolled
+/// destinations, not a live mount, worker or availability observation.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BackupScheduleSettings {
+    pub schedule: Option<BackupScheduleConfiguration>,
+    pub observed_epoch: String,
+    pub enrolled_vault_ids: Vec<Uuid>,
+    pub capture_authorized: bool,
+    pub restore_authorized: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BackupScheduleConfiguration {
+    pub revision: String,
+    pub enabled: bool,
+    pub first_due_epoch: String,
+    pub interval_hours: i32,
+    pub vault_id: Uuid,
+}
+
+/// Request identity is retained for an exact retry after an uncertain reply.
+/// The authenticated operator is supplied by the owner, never by the caller.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BackupScheduleChangeRequest {
+    pub request_id: Uuid,
+    pub expected_revision: String,
+    pub enabled: bool,
+    pub first_due_epoch: String,
+    pub interval_hours: i32,
+    pub vault_id: Uuid,
+}
+
+impl BackupScheduleChangeRequest {
+    /// Validate transport-independent, lossless decimal representation.
+    /// The owner checks the live clock, vault enrollment and revision atomically.
+    pub fn validated_numbers(&self) -> Result<(i64, i64), BackupScheduleError> {
+        fn decimal(value: &str) -> Option<i64> {
+            value.parse::<i64>().ok().filter(|n| n.to_string() == value)
+        }
+        let revision = decimal(&self.expected_revision)
+            .filter(|value| (0..i64::MAX).contains(value))
+            .ok_or(BackupScheduleError::InvalidRequest)?;
+        let epoch = decimal(&self.first_due_epoch)
+            .filter(|value| (1..=253402300799).contains(value))
+            .ok_or(BackupScheduleError::InvalidRequest)?;
+        if self.request_id.is_nil()
+            || self.vault_id.is_nil()
+            || !(1..=168).contains(&self.interval_hours)
+        {
+            return Err(BackupScheduleError::InvalidRequest);
+        }
+        Ok((revision, epoch))
+    }
+}
+
+/// Immutable receipt for the submitted request, not necessarily the latest
+/// revision after another operator writes. Always re-observe settings.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BackupScheduleReceipt {
+    pub request_id: Uuid,
+    pub schedule: BackupScheduleConfiguration,
+    pub capture_authorized: bool,
+    pub restore_authorized: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, thiserror::Error)]
+pub enum BackupScheduleError {
+    #[error("Host-global manage authority required")]
+    Forbidden,
+    #[error("Invalid Backup schedule or unenrolled vault")]
+    InvalidRequest,
+    #[error("Backup schedule revision or request identity conflicts")]
+    Conflict,
+    #[error(
+        "Independent Backup control unavailable; re-observe and retry only the identical request"
+    )]
+    Unavailable,
+}
+
+/// Manage-only schedule control, deliberately separate from the worker's
+/// claim, capture, abandonment and restore operations.
+#[async_trait]
+pub trait BackupSchedulePort: Send + Sync {
+    async fn settings(&self) -> Result<BackupScheduleSettings, BackupScheduleError>;
+    async fn change_schedule(
+        &self,
+        request: BackupScheduleChangeRequest,
+    ) -> Result<BackupScheduleReceipt, BackupScheduleError>;
 }
