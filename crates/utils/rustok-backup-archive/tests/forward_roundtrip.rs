@@ -3051,7 +3051,7 @@ async fn scheduled_capture_publishes_actual_archive_once() {
         CaptureSource, ControlDatabaseConfig, RecoveryLedger, ScheduleChange, ScheduledPublication,
         VaultPin,
     };
-    use std::os::unix::fs::PermissionsExt;
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
     use std::time::Duration;
     assert_eq!(
         std::env::var("RUSTOK_BACKUP_ROUNDTRIP_CI").as_deref(),
@@ -3063,12 +3063,17 @@ async fn scheduled_capture_publishes_actual_archive_once() {
         .unwrap();
     let root = tempfile::tempdir().unwrap();
     let staging = root.path().join("storage-stage");
-    fs::create_dir_all(staging.join("objects")).unwrap();
+    fs::create_dir(&staging).unwrap();
     create_composition(&staging, false);
     stage_identity(&staging, false, false);
     let payload = b"historical object";
-    fs::write(staging.join("objects/00000000"), payload).unwrap();
-    fs::write(staging.join("capture.json"),serde_json::to_vec(&json!({"postgres_major":16,"objects":[{"store":"media","key":"restore/file.bin","source_version":null}]})).unwrap()).unwrap();
+    let local_root = root.path().join("source-local");
+    fs::create_dir(&local_root).unwrap();
+    fs::set_permissions(&local_root, fs::Permissions::from_mode(0o700)).unwrap();
+    fs::create_dir(local_root.join("restore")).unwrap();
+    fs::write(local_root.join("restore/file.bin"), payload).unwrap();
+    fs::write(local_root.join("restore/empty.bin"), []).unwrap();
+    let local_meta = fs::metadata(&local_root).unwrap();
     let vault = root.path().join("capture-vault");
     fs::create_dir(&vault).unwrap();
     fs::set_permissions(&vault, fs::Permissions::from_mode(0o700)).unwrap();
@@ -3127,8 +3132,18 @@ async fn scheduled_capture_publishes_actual_archive_once() {
             .env("RUSTOK_BACKUP_VAULT_ROOT", &vault)
             .env("RUSTOK_BACKUP_VAULT_ID", vault_id)
             .env("RUSTOK_BACKUP_CAPTURE_SOURCE", source)
+            .env("RUSTOK_BACKUP_CAPTURE_LOCAL_ROOT", &local_root)
+            .env(
+                "RUSTOK_BACKUP_CAPTURE_LOCAL_DEVICE",
+                local_meta.dev().to_string(),
+            )
+            .env(
+                "RUSTOK_BACKUP_CAPTURE_LOCAL_INODE",
+                local_meta.ino().to_string(),
+            )
+            .env("RUSTOK_BACKUP_CAPTURE_POSTGRES_MAJOR", "16")
             .args([
-                "capture-due",
+                "capture-due-local",
                 "--writers-drained",
                 "--claim-id",
                 id,
@@ -3191,8 +3206,20 @@ async fn scheduled_capture_publishes_actual_archive_once() {
     let archived = vault.join(format!("{}.tar", receipt.archive_sha256));
     let manifest = rustok_backup_archive::verify(fs::File::open(&archived).unwrap()).unwrap();
     assert_eq!(manifest.migration_journal.entries.len(), 2);
-    assert_eq!(manifest.objects.len(), 1);
-    assert_eq!(manifest.objects[0].payload.sha256, digest(payload));
+    assert_eq!(manifest.objects.len(), 2);
+    assert_eq!(manifest.objects[0].key, "restore/empty.bin");
+    assert_eq!(manifest.objects[0].payload.bytes, 0);
+    assert_eq!(manifest.objects[1].key, "restore/file.bin");
+    assert_eq!(manifest.objects[1].payload.sha256, digest(payload));
+    let observed = rustok_backup_archive::verify_local_storage(
+        fs::File::open(&archived).unwrap(),
+        &local_root,
+        &receipt.archive_sha256,
+    )
+    .await
+    .unwrap();
+    assert_eq!(observed.object_count, 2);
+    assert!(observed.archive_objects_match);
     assert_eq!(
         digest(&fs::read(&archived).unwrap()),
         receipt.archive_sha256

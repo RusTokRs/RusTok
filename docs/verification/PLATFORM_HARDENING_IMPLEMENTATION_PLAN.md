@@ -723,7 +723,10 @@ structurally rather than through a broad text allowlist.
      authority. The one-shot privileged archive adapter performs operator-drained
      capture using a pinned separate source, and journals terminal vault publication
      only after durable verified readback. The following targeted evidence is verified: [Run 52067350241](https://github.com/RusTokRs/RusTok/actions/runs/52067350241) on `8989e5b3` passed all 24 exact targeted invocations and scoped formatting. The independent PostgreSQL schedule fixture verified concurrent claims, revision conflict refusal and restart replay. The one-shot fixture refused a substituted source identity, captured the actual PostgreSQL dump and staged Storage object, verified its durable vault copy and immutable publication, replayed the receipt without a second capture, refused another claim for the same slot and refused to silently recreate a missing published copy. [Redacted roundtrip evidence](https://github.com/RusTokRs/RusTok/actions/runs/52067350241/artifacts/17959164923).
-     Automatic complete owner staging, writer fencing and scheduler runtime remain open.
+     Native Local Storage staging now copies an exact pinned physical tree,
+     re-observes metadata after copying and the PostgreSQL dump, and refuses
+     unsafe or changed entries. Targeted staging/capture CI pending.
+     Automatic external owner staging, global writer fencing and scheduler runtime remain open.
      Production issuer and authenticated placement, complete roster,
      revocation, control-store rollback protection, external reconciliation,
      operation claims, full Core registration and serving remain separate.

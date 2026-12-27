@@ -13,6 +13,8 @@ mod capture;
 mod composition;
 mod identity;
 mod journal;
+#[cfg(unix)]
+pub mod local_capture;
 mod pack;
 mod restore_db;
 mod restore_storage;

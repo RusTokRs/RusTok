@@ -181,6 +181,14 @@ claim API and one-shot offline capture adapter, not a running scheduler or RBAC 
 
 [Run 52067350241](https://github.com/RusTokRs/RusTok/actions/runs/52067350241) on `8989e5b3` passed all 24 exact targeted invocations and scoped formatting. The independent PostgreSQL schedule fixture verified concurrent claims, revision conflict refusal and restart replay. The one-shot fixture refused a substituted source identity, captured the actual PostgreSQL dump and staged Storage object, verified its durable vault copy and immutable publication, replayed the receipt without a second capture, refused another claim for the same slot and refused to silently recreate a missing published copy. [Redacted roundtrip evidence](https://github.com/RusTokRs/RusTok/actions/runs/52067350241/artifacts/17959164923).
 
+A second archive adapter entry point, `capture-due-local`, automatically
+stages the exact pinned private Local Storage tree after acquiring a due
+claim, checks for observed changes after staging and PostgreSQL capture,
+and uses the same catalog and durable vault publication path. No caller
+object list is required. See [archive utility](../../utils/rustok-backup-archive/README.md#automatic-local-storage-staging-for-a-due-capture)
+for environment configuration and limits. Global drain, external owner
+coverage and scheduler runtime are still not inferred. Targeted CI pending.
+
 ## Known limitations / pending implementation
 
 Actual Core composition, connected CLI and both Admin UIs, automatic writer fencing/staging and scheduler runtime,

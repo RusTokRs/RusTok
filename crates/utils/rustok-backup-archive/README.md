@@ -896,3 +896,32 @@ do not rerun capture. A recorded successful retry re-verifies the actual
 copy; an unresolved failure requires independent operator reconciliation.
 No timer, automatic writer drain, RBAC, remote vault or serving authority is
 provided by this command. [Run 52067350241](https://github.com/RusTokRs/RusTok/actions/runs/52067350241) on `8989e5b3` passed all 24 exact targeted invocations and scoped formatting. The independent PostgreSQL schedule fixture verified concurrent claims, revision conflict refusal and restart replay. The one-shot fixture refused a substituted source identity, captured the actual PostgreSQL dump and staged Storage object, verified its durable vault copy and immutable publication, replayed the receipt without a second capture, refused another claim for the same slot and refused to silently recreate a missing published copy. [Redacted roundtrip evidence](https://github.com/RusTokRs/RusTok/actions/runs/52067350241/artifacts/17959164923).
+
+### Automatic Local Storage staging for a due capture
+
+For a drained installation with native Local Storage, the adapter can
+construct its own private staging tree instead of taking a caller-prepared
+object list. Configure the independent physical source root with
+`RUSTOK_BACKUP_CAPTURE_LOCAL_ROOT` (existing canonical private directory),
+`RUSTOK_BACKUP_CAPTURE_LOCAL_DEVICE`, `RUSTOK_BACKUP_CAPTURE_LOCAL_INODE`
+and `RUSTOK_BACKUP_CAPTURE_POSTGRES_MAJOR`. Provide a separate canonical
+directory containing `modules.toml` and, when available, the canonical
+`module-registry.json`, `migration-plan.json` and
+`migration-source-report.json` identity evidence.
+
+    rustok-backup-archive capture-due-local --writers-drained --claim-id <uuid> --worker-id <uuid> --revision <n> <source-evidence-dir>
+
+The due claim is acquired before copying. The walker includes all canonical
+regular objects, including unreferenced bytes, under the pinned root. It
+preserves exact keys (the shared logical store label is `local`), including
+zero-length objects. Empty directories are not Storage objects. Hidden,
+noncanonical, linked, special, cross-device or group/other-writable entries
+are refused; object count, path index and description bytes are bounded.
+The private stage is built with create-only files and checked against the
+archive inventory. Re-observe the full source tree and metadata after
+staging and again after the PostgreSQL dump; any observed change refuses
+publication and leaves an unresolved claim. Source root and vault must be
+disjoint. Source identity evidence is copied from bounded allowlisted regular
+files. No owner completeness, external/S3 coverage, storage mount authority
+or global writer drain is implied. A trusted deployment operator still owns
+the drain and mount fence for the whole backup. Targeted CI pending.
