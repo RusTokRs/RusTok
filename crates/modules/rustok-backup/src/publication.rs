@@ -164,6 +164,7 @@ impl RecoveryLedger {
         {
             return Err(LedgerError::Conflict);
         }
+        if super::writer_drain::load_drain(&tx,start.claim_id).await?.is_some_and(|d|!d.resumed) {return Err(LedgerError::Conflict);}
         tx.execute_raw(stmt("INSERT INTO backup_control.schedule_publications(claim_id,archive_sha256,vault_id) VALUES($1,$2,$3) ON CONFLICT DO NOTHING",[start.claim_id.into(),sha.to_owned().into(),vault.vault_id.into()])).await?;
         let receipt = load_publication(&tx, start.claim_id)
             .await?

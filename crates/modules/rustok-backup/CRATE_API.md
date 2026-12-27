@@ -42,3 +42,8 @@ checkpoints, not cutover or serving permission.
 - `initialize_capture_publication`, `start_scheduled_capture`, `finish_scheduled_capture`,
   `scheduled_publication`: exact immutable source identity/start and terminal
   archive/vault receipt following trusted physical readback. No automatic replay.
+
+- `initialize_writer_drain`, `record_writer_drain_plan`, `record_writer_drain_phase`,
+  `writer_drain_status`: independent exact deployment writer intent and
+  immutable observed stop/resume checkpoints. Unresolved intent blocks
+  schedule abandonment and terminal publication.

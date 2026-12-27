@@ -5,6 +5,7 @@ use crate::{
     capture_quiesced,
     catalog::catalog_facts,
     database_fence::DatabaseWriteFence,
+    docker_drain::DockerWriterConfig,
     local_capture::{LocalCaptureRoot, stage_local_storage},
     pack::read_capture,
     private_tempdir,
@@ -71,6 +72,7 @@ pub async fn capture_due_quiesced(
         source,
         CaptureInput::Staged(staging),
         vault,
+        None,
     )
     .await
 }
@@ -110,6 +112,36 @@ pub async fn capture_due_local_quiesced(
             postgres_major,
         },
         vault,
+        None,
+    )
+    .await
+}
+
+pub async fn capture_due_managed_local(
+    control: &RecoveryLedger,
+    request: &ScheduledCaptureRequest,
+    source: CaptureSource,
+    root: LocalCaptureRoot,
+    evidence: PathBuf,
+    postgres_major: u16,
+    vault: LocalVault,
+    config: DockerWriterConfig,
+) -> Result<ScheduledCaptureOutcome> {
+    ensure!(
+        !root.path().starts_with(vault.root()) && !vault.root().starts_with(root.path()),
+        "source Local Storage and Backup vault must be disjoint"
+    );
+    capture_due(
+        control,
+        request,
+        source,
+        CaptureInput::Local {
+            root,
+            evidence,
+            postgres_major,
+        },
+        vault,
+        Some(config),
     )
     .await
 }
@@ -120,6 +152,7 @@ async fn capture_due(
     source: CaptureSource,
     input: CaptureInput,
     vault: LocalVault,
+    managed: Option<DockerWriterConfig>,
 ) -> Result<ScheduledCaptureOutcome> {
     control.require_capture_source(&source)?;
     control.require_vault(vault.pin()).await?;
@@ -164,11 +197,30 @@ async fn capture_due(
         ClaimOutcome::Acquired { claim } => claim,
     };
     let start = control.start_scheduled_capture(&claim, &source).await?;
+    // Persist exact initial states before external stop. A partial/uncertain
+    // stop leaves a durable unresolved intent for operator reconciliation.
+    let drain = if let Some(config) = managed {
+        let prepare = config.clone();
+        let capture_start = start.clone();
+        let plan = tokio::task::spawn_blocking(move || prepare.prepare(&capture_start)).await??;
+        control.record_writer_drain_plan(&plan).await?;
+        let stop = config.clone();
+        let pending = plan.clone();
+        tokio::task::spawn_blocking(move || stop.stop(&pending)).await??;
+        control.record_writer_drain_phase(&plan, false).await?;
+        Some((config, plan))
+    } else {
+        None
+    };
+    let live_drain = drain.clone();
     // Any failure from here leaves an unresolved claim; never auto-replay.
-    let (temporary, archive, facts) = tokio::task::spawn_blocking(move || -> Result<_> {
+    let captured = tokio::task::spawn_blocking(move || -> Result<_> {
         let temporary = private_tempdir(&std::env::temp_dir(), ".rustok-scheduled-capture-")?;
         let archive = temporary.path().join("capture.tar");
         observe_source(&source)?;
+        if let Some((config, plan)) = &live_drain {
+            config.verify_stopped(plan)?;
+        }
         match input {
             CaptureInput::Staged(staging) => {
                 capture_quiesced(Path::new(&staging), &archive)?;
@@ -187,11 +239,22 @@ async fn capture_due(
                 fence.release()?;
             }
         }
+        if let Some((config, plan)) = &live_drain {
+            config.verify_stopped(plan)?;
+        }
         observe_source(&source)?;
         let facts = catalog_facts(File::open(&archive)?)?;
         Ok((temporary, archive, facts))
     })
-    .await??;
+    .await;
+    // Even if archive capture fails, resume only the exact cleanly drained
+    // originally running writers; unresolved supervisor failures stay visible.
+    if let Some((config, plan)) = drain {
+        let resume_plan = plan.clone();
+        tokio::task::spawn_blocking(move || config.resume(&resume_plan)).await??;
+        control.record_writer_drain_phase(&plan, true).await?;
+    }
+    let (temporary, archive, facts) = captured??;
     control.register_archive(&facts).await?;
     let pin = vault.pin().clone();
     let existing = control

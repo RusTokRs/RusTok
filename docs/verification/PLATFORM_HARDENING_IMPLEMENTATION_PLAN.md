@@ -727,8 +727,12 @@ structurally rather than through a broad text allowlist.
      re-observes metadata after copying and the PostgreSQL dump, and refuses
      unsafe or changed entries. [Run 52071281207](https://github.com/RusTokRs/RusTok/actions/runs/52071281207) on `7f7fedd` passed all 25 exact targeted invocations and scoped formatting. Exact Local Storage staging accepted regular and zero-length files, refused wrong root, symlinks, hardlinks, hidden entries and observed same-length change; the scheduled PostgreSQL capture copied the real pinned root without a caller object list and independently matched the archived keys and bytes against that root. [Redacted roundtrip evidence](https://github.com/RusTokRs/RusTok/actions/runs/52071281207/artifacts/17959974142).
      Scoped transactional PostgreSQL table locks now fence ordinary DML through
-     staging and dump, recheck live roster and release by rollback. Targeted fence
-     CI pending; this does not fence DDL, sequences, large objects or external writers.
+     staging and dump, recheck live roster and release by rollback.
+     [Run 52073085894](https://github.com/RusTokRs/RusTok/actions/runs/52073085894) on `deda7cbc` passed 26 exact targeted invocations and scoped formatting. The actual PostgreSQL capture held the fence; an independent writer was blocked, reads remained available, existing contention refused within the bounded wait and rollback/session exit released the locks. [Redacted roundtrip evidence](https://github.com/RusTokRs/RusTok/actions/runs/52073085894/artifacts/17962150340). This does not fence DDL, sequences, large objects or external writers.
+     The explicit local Docker adapter now records exact nominated writer states
+     before stopping, verifies clean exit and resumes only previously running
+     IDs. Targeted Docker fixture CI pending; unresolved intent blocks publication
+     and abandonment; fleet admission and explicit reconciliation remain open.
      Automatic external owner staging, global writer fencing and scheduler runtime remain open.
      Production issuer and authenticated placement, complete roster,
      revocation, control-store rollback protection, external reconciliation,

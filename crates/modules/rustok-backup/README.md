@@ -23,6 +23,7 @@ application backup/restore domains. Use trusted deployment configuration
     rustok-backup-control init-retention --confirm
     rustok-backup-control init-schedule --confirm
     rustok-backup-control init-capture-publication --confirm
+    rustok-backup-control init-writer-drain --confirm
     rustok-backup-control status --operation-id <uuid>
 
 Initialize explicitly once, never during application recovery. The ledger
@@ -193,7 +194,16 @@ The native Local Storage path additionally holds and rechecks a scoped
 PostgreSQL table-write fence from before staging through database capture,
 then explicitly rolls back the fence transaction. It refuses incomplete
 locks or loss of the fence and never changes persistent grants. The global
-process and external-writer drain is separate. Targeted fence CI pending.
+process and external-writer drain is separate. [Run 52073085894](https://github.com/RusTokRs/RusTok/actions/runs/52073085894) on `deda7cbc` passed 26 exact targeted invocations and scoped formatting. The actual PostgreSQL capture held the fence; an independent writer was blocked, reads remained available, existing contention refused within the bounded wait and rollback/session exit released the locks. [Redacted roundtrip evidence](https://github.com/RusTokRs/RusTok/actions/runs/52073085894/artifacts/17962150340).
+
+The explicit managed Docker capture entry point persists a durable exact
+writer roster/initial state before stopping containers, records clean
+drain and resumption separately, and refuses publication/abandonment while
+a drain is unresolved. Only originally running, cleanly stopped exact IDs
+are restarted. The new writer-drain schema must be initialized before
+schedule mutation/publication. See [managed local Docker writers](../../utils/rustok-backup-archive/README.md#explicit-managed-local-docker-writers).
+Full external/fleet admission and explicit ambiguous-intent reconciliation
+remain open. Targeted real Docker fixture CI pending.
 
 ## Known limitations / pending implementation
 
