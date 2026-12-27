@@ -8,6 +8,7 @@ use rustok_accounting::AccountingModule;
 use alloy::AlloyModule;
 use rustok_auth::AuthModule;
 use rustok_automation::AutomationModule;
+use rustok_backup::BackupModule;
 use rustok_billing::BillingModule;
 use rustok_blog::BlogModule;
 use rustok_brand::BrandModule;
@@ -79,6 +80,9 @@ pub fn build_registry() -> ModuleRegistry {
 
     // Register automation module
     registry.register(Box::new(AutomationModule::new()));
+
+    // Register backup module
+    registry.register(Box::new(BackupModule::new()));
 
     // Register billing module
     registry.register(Box::new(BillingModule::new()));

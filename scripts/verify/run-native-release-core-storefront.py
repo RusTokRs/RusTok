@@ -31,7 +31,7 @@ def sha(path):
 def fixture(work):
     original = (ROOT / "modules.browser-smoke.toml").read_text()
     initial = tomllib.loads(original)
-    require(len(initial["modules"]) == 13 and all(
+    require(len(initial["modules"]) == 14 and all(
         spec.get("required") is True for spec in initial["modules"].values()
     ), "Expected the reviewed Core-only module snapshot")
     require(initial["settings"]["default_enabled"] == [], "Core fixture must not auto-enable optional owners")

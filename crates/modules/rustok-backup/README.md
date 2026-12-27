@@ -1,9 +1,32 @@
 # rustok-backup
 
-Owner backend slice for the required future Core Backup module. The independent
-recovery control ledger is a separate PostgreSQL database outside the
-application restore domain. This crate does not yet register a Core module,
-schedule backups or expose Admin UI. It cannot authorize serving or cutover.
+## Purpose
+
+The mandatory native Core Backup module owns the installation-wide independent
+recovery control ledger, archive catalog, retention review and schedule. It is
+registered in the distribution irrespective of tenant or optional features.
+
+## Responsibilities
+
+The independent control database remains outside the application restore domain.
+Backup has no application migrations. Its runtime health hook checks the pinned
+existing database and initialized control schemas in a bounded read-only probe.
+Absent configuration, unreachable database, wrong pin or absent schema reports
+degraded without refusing platform startup. Healthy means only the diagnostic
+probe succeeded, not that a scheduler is running or an archive is recoverable.
+The serving module provides no mutation or backup metadata endpoint yet.
+
+## Entry points
+
+The standalone control CLI and archive utility remain independent of the
+application server. Connected CLI and both Admin workspaces are pending.
+
+## Interactions
+
+The compiled distribution registers Backup as Core; Modules admission protects
+its membership and tenant lifecycle. Offline capture/restore uses the owner
+ledger and archive utility; the serving runtime never launches the worker.
+Neither the health probe nor a ledger receipt authorizes serving or cutover.
 
 ## Provision and inspect
 

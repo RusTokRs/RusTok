@@ -227,7 +227,7 @@ fn builtin_catalog_covers_shipped_inventory_and_all_preset_roots() {
         "Security is not admitted"
     );
     let required = catalog.values().filter(|spec| spec.required).count();
-    assert_eq!(required, 13);
+    assert_eq!(required, 14);
     rustok_modules::module_preset_catalog()
         .validate_against(catalog.iter().map(|(slug, spec)| (*slug, spec.required)))
         .unwrap();
@@ -296,6 +296,7 @@ fn required_kernel_cannot_be_removed_from_manifest() {
         "tenant",
         "rbac",
         "translation",
+        "backup",
     ] {
         let mut candidate = manifest.clone();
         assert!(matches!(

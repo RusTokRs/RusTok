@@ -95,6 +95,7 @@ rustok-modules.workspace = true
 rustok-manifest.workspace = true
 rustok-settings.workspace = true
 rustok-auth.workspace = true
+rustok-backup.workspace = true
 rustok-cache.workspace = true
 rustok-channel.workspace = true
 rustok-channel-ports = { workspace = true, features = ["postgres-projection", "embedded-read"] }

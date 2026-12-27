@@ -284,6 +284,7 @@ pub fn build_registry() -> ModuleRegistry {
     let registry = ModuleRegistry::new()
         .register_package(ModulesModule, package!("rustok-modules"))
         .register_package(AuthModule, package!("rustok-auth"))
+        .register_package(rustok_backup::BackupModule, package!("rustok-backup"))
         .register_package(CacheModule::new(), package!("rustok-cache"))
         .register_package(ChannelModule, package!("rustok-channel"))
         .register_package(EmailModule, package!("rustok-email"))

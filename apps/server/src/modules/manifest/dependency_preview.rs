@@ -490,12 +490,12 @@ mod tests {
         let mut selection = module_preset_catalog().initial_selection();
         selection.presets.clear();
         let ai_only = ManifestManager::preview_initial_presets(&template, &selection).unwrap();
-        assert_eq!(ai_only.modules.len(), 14);
+        assert_eq!(ai_only.modules.len(), 15);
         assert!(ai_only.modules.contains_key("ai"));
         selection.include.clear();
         selection.exclude.insert("ai".to_owned());
         let core = ManifestManager::preview_initial_presets(&template, &selection).unwrap();
-        assert_eq!(core.modules.len(), 13);
+        assert_eq!(core.modules.len(), 14);
         let exported = toml::to_string_pretty(&core.candidate_manifest).unwrap();
         let reconstructed: rustok_manifest::ModulesManifest = toml::from_str(&exported).unwrap();
         rustok_manifest::validate_modules_manifest(&reconstructed).unwrap();
@@ -516,7 +516,7 @@ mod tests {
         let preview = ManifestManager::preview_initial_presets(&template, &selection).unwrap();
         // Commerce includes Customer through the canonical catalog edge.
         // Neither independent Automation nor Digital Case belongs to this union.
-        assert_eq!(preview.modules.len(), 37);
+        assert_eq!(preview.modules.len(), 38);
         assert!(
             preview.reasons["customer"]
                 .contains(&ModulePresetReason::Dependency("commerce".into()))
@@ -884,7 +884,7 @@ mod tests {
             assert!(!store.modules.contains_key(slug), "{slug}");
             assert!(!market.modules.contains_key(slug), "{slug}");
         }
-        assert_eq!(core.modules.len(), 13);
+        assert_eq!(core.modules.len(), 14);
     }
 
     #[test]

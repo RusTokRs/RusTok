@@ -1,8 +1,9 @@
 # Backup recovery operation storage
 
 The owner backend provides a separate PostgreSQL append-only recovery
-ledger. It is not a registered Core module yet and never opens the restored
-application database. Trusted execution adapters verify signatures/current
+ledger. Mandatory native `BackupModule` registers the owner with no application
+migrations and a bounded, coarse control-database health probe. It never opens the
+restored application database or executes offline capture. Trusted execution adapters verify signatures/current
 operator authority before calling it. Records are immutable diagnostic
 checkpoints, not cutover or serving permission.
 

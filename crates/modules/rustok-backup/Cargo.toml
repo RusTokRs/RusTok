@@ -12,6 +12,8 @@ readme = "README.md"
 workspace = true
 
 [dependencies]
+async-trait.workspace = true
+sea-orm-migration.workspace = true
 rustok-core.workspace = true
 sea-orm.workspace = true
 serde.workspace = true

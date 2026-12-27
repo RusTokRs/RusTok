@@ -5,8 +5,10 @@
 - Canonical target owner: required native Backup (backup, rustok-backup).
 - Current scope: independent PostgreSQL recovery operation journal and
   standalone owner initialize/status CLI plus immutable archive byte index and
-  bounded lookup/list CLI backed by the optional typed archive adapter. No runtime module registration;
-  no application migrations, no module-owned UI yet.
+  bounded lookup/list CLI backed by the optional typed archive adapter.
+  Mandatory Core registration and the bounded independent control-schema health
+  diagnostic are implemented; targeted runtime evidence is pending. No
+  application migrations, no module-owned UI yet.
 - Public operator entry through typed owner ledger and independent recovery
   adapter. The execution adapter must authenticate the signed reviewed
   inputs and operator before calling write methods.
@@ -15,8 +17,9 @@
   dependencies and no event replay.
 - Pending: current platform operator/RBAC, authenticated controller
   placement/revocation and rollback evidence, durable request/attempt
-  claims, complete recovery/capture, remote vault, hold authorization and retention execution, automatic capture fencing/staging and scheduler execution,
-  then Core registration and parity of connected CLI, Leptos and Next Admin.
+  claims, complete recovery/capture, remote vault, hold authorization and retention execution,
+  production deployment of the standalone schedule executor and external writer
+  coverage, authenticated connected CLI, Leptos and Next Admin parity.
   Do not declare serving or perform cutover solely from the ledger.
 
 Follow the [Core Backup decision](../../../../DECISIONS/2026-12-26-core-backup-and-offline-restore.md)
@@ -39,4 +42,4 @@ Explicit local Docker writer roster and immutable stop/resume checkpoints are in
 
 The explicit interrupted managed-writer reconciliation path records intent and observed restored running/stopped state, refuses concurrent claim operations, and allows abandonment only after verified reconciliation, never archive publication. [Run 52078878572](https://github.com/RusTokRs/RusTok/actions/runs/52078878572) on `24c87420` passed all 26 exact targeted invocations and scoped formatting. The real disposable Docker fixture interrupted after clean stop and before the drain checkpoint, refused concurrent reconciliation and premature abandonment, restored only the original running writer, retained the stopped writer, replayed the immutable observation without a second start and refused successful publication before explicit abandonment. [Redacted roundtrip evidence](https://github.com/RusTokRs/RusTok/actions/runs/52078878572/artifacts/17963579697).
 
-Standalone managed Backup schedule worker and one-poll timer entry point now consume the same due-slot authority and reject automatic replay. Cooperative SIGTERM waits for an in-flight attempt to finish. Runtime deployment admission, full external coverage, operator authorization and module/clients remain open; [Run 52081093376](https://github.com/RusTokRs/RusTok/actions/runs/52081093376) on `73f3e978` passed all 26 exact targeted invocations and scoped formatting. The real standalone worker waited on the database clock, acquired the due claim, received SIGTERM while the claim was outstanding and completed archive publication and writer resumption before exiting successfully. Idle and blocked ticks accepted deliberately invalid source configuration without invoking capture. [Redacted roundtrip evidence](https://github.com/RusTokRs/RusTok/actions/runs/52081093376/artifacts/17965096807).
+Standalone managed Backup schedule worker and one-poll timer entry point now consume the same due-slot authority and reject automatic replay. Cooperative SIGTERM waits for an in-flight attempt to finish. Runtime deployment admission, full external coverage, operator authorization and connected clients remain open; [Run 52081093376](https://github.com/RusTokRs/RusTok/actions/runs/52081093376) on `73f3e978` passed all 26 exact targeted invocations and scoped formatting. The real standalone worker waited on the database clock, acquired the due claim, received SIGTERM while the claim was outstanding and completed archive publication and writer resumption before exiting successfully. Idle and blocked ticks accepted deliberately invalid source configuration without invoking capture. [Redacted roundtrip evidence](https://github.com/RusTokRs/RusTok/actions/runs/52081093376/artifacts/17965096807).

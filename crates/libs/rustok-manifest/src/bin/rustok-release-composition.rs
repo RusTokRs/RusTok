@@ -649,8 +649,8 @@ mod tests {
             "flex",
             "media",
         ];
-        assert_eq!(core.modules.len(), 13);
-        assert_eq!(case.modules.len(), 18);
+        assert_eq!(core.modules.len(), 14);
+        assert_eq!(case.modules.len(), 19);
         for (slug, spec) in &core.modules {
             assert_eq!(case.modules.get(slug), Some(spec), "{slug}");
         }

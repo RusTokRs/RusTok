@@ -31,6 +31,7 @@ outbox = { crate = "rustok-outbox", source = "path", path = "crates/modules/rust
 tenant = { crate = "rustok-tenant", source = "path", path = "crates/modules/rustok-tenant", required = true }
 rbac = { crate = "rustok-rbac", source = "path", path = "crates/modules/rustok-rbac", required = true }
 translation = { crate = "rustok-translation", source = "path", path = "crates/modules/rustok-translation", required = true }
+backup = { crate = "rustok-backup", source = "path", path = "crates/modules/rustok-backup", required = true }
 modules = { crate = "rustok-modules", source = "path", path = "crates/modules/rustok-modules", required = true }
 events = { crate = "rustok-events-module", source = "path", path = "crates/modules/rustok-events-module", required = true }
 iggy_connector = { crate = "rustok-iggy-connector", source = "path", path = "crates/modules/rustok-iggy-connector", required = true }

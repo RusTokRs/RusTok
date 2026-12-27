@@ -1,0 +1,60 @@
+name: Platform Backup Core
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/platform-backup-core.yml'
+      - 'crates/modules/rustok-backup/src/module.rs'
+      - 'crates/modules/rustok-backup/rustok-module.toml'
+      - 'crates/modules/rustok-distribution/src/contract_tests.rs'
+      - 'crates/modules/rustok-distribution/src/lib.rs'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: platform-backup-core-${{ github.sha }}
+  cancel-in-progress: false
+
+env:
+  RUSTUP_TOOLCHAIN: '1.100.1'
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_TERM_COLOR: never
+  CARGO_BUILD_JOBS: '2'
+
+jobs:
+  core-membership:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
+        with:
+          toolchain: '1.100.1'
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          shared-key: platform-backup-core
+      - name: Mandatory Backup without independent configuration
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --locked -p rustok-backup --lib module::tests::backup_is_core_even_without_control_configuration -- --exact | tee "$RUNNER_TEMP/backup-module.log"
+          grep -Fq 'test result: ok. 1 passed; 0 failed;' "$RUNNER_TEMP/backup-module.log"
+      - name: Compiled Core registry and canonical tenant policy refusal
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --locked -p rustok-distribution --no-default-features --lib contract_tests::backup_required_membership_and_tenant_disable_refusal -- --exact | tee "$RUNNER_TEMP/backup-membership.log"
+          grep -Fq 'test result: ok. 1 passed; 0 failed;' "$RUNNER_TEMP/backup-membership.log"
+      - name: Exact Digital Case and Core manifest compositions
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --locked -p rustok-manifest --bin rustok-release-composition tests::digital_case_enables_stock_accounting_fields_and_delivery -- --exact | tee "$RUNNER_TEMP/backup-selection.log"
+          grep -Fq 'test result: ok. 1 passed; 0 failed;' "$RUNNER_TEMP/backup-selection.log"

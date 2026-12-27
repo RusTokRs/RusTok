@@ -1347,6 +1347,17 @@ pub fn builtin_module_catalog() -> HashMap<&'static str, ManifestModuleSpec> {
             ),
         ),
         (
+            "backup",
+            first_party_module(
+                "rustok-backup",
+                "crates/modules/rustok-backup",
+                true,
+                &[],
+                &[],
+                &[],
+            ),
+        ),
+        (
             "translation",
             first_party_module(
                 "rustok-translation",

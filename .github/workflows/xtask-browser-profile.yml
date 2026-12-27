@@ -55,7 +55,7 @@ jobs:
           from pathlib import Path
           plan = json.loads((Path(os.environ["RUNNER_TEMP"]) / "browser-plan.json").read_text())
           manifest = tomllib.loads(plan["host_manifest_toml"])
-          assert len(plan["selected_owners"]) == 13
+          assert len(plan["selected_owners"]) == 14
           assert manifest["build"]["server"] == {"embed_admin": True, "embed_storefront": False}
           assert "storefront" not in manifest["build"]
           assert plan["client"] == "leptos-admin"
@@ -73,7 +73,7 @@ jobs:
           from pathlib import Path
           plan = json.loads((Path(os.environ["RUNNER_TEMP"]) / "next-browser-plan.json").read_text())
           manifest = tomllib.loads(plan["host_manifest_toml"])
-          assert len(plan["selected_owners"]) == 13
+          assert len(plan["selected_owners"]) == 14
           assert manifest["build"]["server"] == {"embed_admin": False, "embed_storefront": False}
           assert manifest["build"]["admin"]["stack"] == "next" and "storefront" not in manifest["build"]
           assert plan["client"] == "next-admin" and plan["base_url"] == "http://127.0.0.1:3517"
