@@ -58,7 +58,7 @@ configuration and revision-CAS verification through the owner GraphQL and
 native port, including competing writes, historical replay and actor
 substitution refusal. The actual Core schema must deny the mounted
 management query and mutation without host scope. Neither API grants
-capture/restore authority; connected forms remain pending. Evidence pending.
+capture/restore authority; connected forms remain pending. [Roundtrip 52117187064](https://github.com/RusTokRs/RusTok/actions/runs/52117187064) on `e9efc3c` passed all 30 exact invocations, including the real PostgreSQL schedule change case, and scoped formatting. [Workflow Quality 52117187083](https://github.com/RusTokRs/RusTok/actions/runs/52117187083) passed. [Core 52117187104](https://github.com/RusTokRs/RusTok/actions/runs/52117187104) is pending.
 
 The [Platform Backup Roundtrip workflow](../../.github/workflows/platform-backup-roundtrip.yml)
 runs exact archive/refusal and module composition preview controls and the real isolated PostgreSQL +
@@ -291,8 +291,7 @@ with the original vault copy absent and both disposable source and control
 databases refusing connections. The new target must preserve historical
 journal rows and object hashes, apply only the two reviewed new migrations,
 and exclude later source data and objects. The original source and control
-publication must survive unchanged. The new redacted evidence is pending CI;
-this does not authorize serving, cutover or production recovery.
+publication must survive unchanged. [Roundtrip 52116387575](https://github.com/RusTokRs/RusTok/actions/runs/52116387575) on `88e5dbb` passed all 29 exact invocations and scoped formatting, including the cold-restore receipt (2 captured journal rows, 4 restored rows, 2 verified objects, unchanged original publication and source, no serving authority). [Roundtrip 52117187064](https://github.com/RusTokRs/RusTok/actions/runs/52117187064) on `e9efc3c` repeated the same successful proof among all 30 exact invocations. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52117187064/artifacts/17978893873). This does not authorize serving, cutover or production recovery.
 
 Required Backup registration and independent health evidence:
 [Platform Backup Core run 52084753845](https://github.com/RusTokRs/RusTok/actions/runs/52084753845)
