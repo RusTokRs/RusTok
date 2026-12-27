@@ -329,6 +329,29 @@ journal rows and object hashes, apply only the two reviewed new migrations,
 and exclude later source data and objects. The original source and control
 publication must survive unchanged. [Roundtrip 52116387575](https://github.com/RusTokRs/RusTok/actions/runs/52116387575) on `88e5dbb` passed all 29 exact invocations and scoped formatting, including the cold-restore receipt (2 captured journal rows, 4 restored rows, 2 verified objects, unchanged original publication and source, no serving authority). [Roundtrip 52117187064](https://github.com/RusTokRs/RusTok/actions/runs/52117187064) on `e9efc3c` repeated the same successful proof among all 30 exact invocations. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52117187064/artifacts/17978893873). This does not authorize serving, cutover or production recovery.
 
+## Manual capture request and shared worker
+
+The explicit independent `init-manual-requests --confirm` and
+`init-manual-claims --confirm` schema steps enable the immutable one-shot
+intent and shared claim origin. Inspect an exact request with
+`rustok-backup-control manual-request-status --request-id <uuid>`.
+An unclaimed request has a five-minute database-clock admission window;
+exact retries do not extend it, and cancellation or expiry cannot race a
+claimed capture. The worker prioritizes a pending request while idle and
+uses the same pinned source/vault, writer fencing, archive publication and
+reconciliation path as a scheduled firing. Manual origin never consumes a
+scheduled slot or changes the repeating schedule.
+
+[Roundtrip 52124718130](https://github.com/RusTokRs/RusTok/actions/runs/52124718130)
+on `f290ef9` passed all 32 targeted invocations and scoped formatting.
+The actual standalone worker created, published and independently restored a
+manual archive with the schedule disabled: the later database row and three
+exact Storage objects were restored; writers resumed, the schedule was
+unchanged, and replay did not claim or publish again.
+[Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52124718130/artifacts/17984040305).
+Connected Manage admission and Create UI remain pending; schema initialization
+alone does not establish a live eligible worker or production readiness.
+
 ## Known limitations / pending implementation
 
 Admin runtime/browser parity and operator actions, full writer fencing coverage and production scheduler deployment,

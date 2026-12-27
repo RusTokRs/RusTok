@@ -234,8 +234,8 @@ executing them. The focused CI test uses actual independent PostgreSQL, two
 competing connections, reopen/status, same-actor replay, unknown vault and
 changed actor refusal, cancellation and a SQL-seeded historical expiry
 fixture; it asserts unchanged schedule, outstanding claim and catalog.
-The exact manual request PostgreSQL case passed in [Roundtrip 52122986120](https://github.com/RusTokRs/RusTok/actions/runs/52122986120) on `777ea31` and repeated in [Roundtrip 52124718130](https://github.com/RusTokRs/RusTok/actions/runs/52124718130) on `f290ef9`; both jobs are still running later checks. [Core 52122986039](https://github.com/RusTokRs/RusTok/actions/runs/52122986039) passed both jobs. No connected Create button or write endpoint is exposed
-until the independent worker acceptance is verified. The worker now atomically consumes a manual intent under
+The exact manual request PostgreSQL case passed in [Roundtrip 52122986120](https://github.com/RusTokRs/RusTok/actions/runs/52122986120) on `777ea31` and repeated in [Roundtrip 52124718130](https://github.com/RusTokRs/RusTok/actions/runs/52124718130) on `f290ef9`; both jobs completed successfully. [Core 52122986039](https://github.com/RusTokRs/RusTok/actions/runs/52122986039) passed both jobs. No connected Create button or write endpoint is exposed
+yet; the independent worker acceptance is now verified below. The worker now atomically consumes a manual intent under
 the shared claim gate, preserves distinct manual origin, and uses the existing
 physical capture/fence/writer reconciliation/publication path. No fake
 scheduled firing or duplicate archive implementation.
@@ -267,4 +267,14 @@ slot retention, then runs the actual standalone worker with a disabled
 schedule and a new manual request. It requires a verified archive, restored
 PostgreSQL later row and 3 Storage objects, unchanged disabled schedule,
 exact replay without second capture, original Docker writer state resumed
-and redacted manual evidence. These are disposable fixtures only. The exact contention case passed in [Roundtrip 52124718130](https://github.com/RusTokRs/RusTok/actions/runs/52124718130); the physical manual capture/restore case and the final formatting/artifact gates remain pending. Connected Manage request/creation UI remains next.
+and redacted manual evidence. These are disposable fixtures only. [Roundtrip 52124718130](https://github.com/RusTokRs/RusTok/actions/runs/52124718130) on `f290ef9` passed all 32 exact invocations and scoped formatting, including the actual manual capture and restore, all three object hashes, resumed writers, unchanged disabled schedule and no second claim. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52124718130/artifacts/17984040305). [Core 52124718080](https://github.com/RusTokRs/RusTok/actions/runs/52124718080) passed both jobs. Connected Manage request/creation UI remains next.
+
+Browser schedule acceptance: [Admin 52121744273](https://github.com/RusTokRs/RusTok/actions/runs/52121744273)
+passed both owner jobs and both catalog scenarios, but the Leptos schedule
+test subscribed to the automatic settings re-observation after a denied
+mutation before switching to Manage. That real Read response was correctly
+denied; Next then observed revision zero because Leptos never created revision
+one. The harness now requires both denied responses, waits for the editor
+lease to release, and observes a fresh explicit Manage request. The exact
+mutation/receipt and independent two-revision ledger checks remain unchanged.
+Repeat browser acceptance is pending.
