@@ -12,6 +12,10 @@ pub use operator::BackupReader;
 mod operator_schedule;
 #[cfg(feature = "operator-control")]
 pub use operator_schedule::BackupScheduleManager;
+#[cfg(feature = "operator-control")]
+mod operator_manual;
+#[cfg(feature = "operator-control")]
+pub use operator_manual::BackupManualCaptureManager;
 pub use rustok_backup_ports as ports;
 
 mod manual;

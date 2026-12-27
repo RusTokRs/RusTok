@@ -437,3 +437,403 @@ async fn operator_graphql_changes_only_reviewed_schedule_revision() {
     }
     ledger.close().await.unwrap();
 }
+
+const MANUAL_SETTINGS: &str = include_str!("../contracts/graphql/manual-capture-settings.graphql");
+const MANUAL_STATUS: &str = include_str!("../contracts/graphql/manual-capture-status.graphql");
+const MANUAL_REQUEST: &str = include_str!("../contracts/graphql/manual-capture-request.graphql");
+const MANUAL_CANCEL: &str = include_str!("../contracts/graphql/manual-capture-cancel.graphql");
+
+fn manual_request(request_id: Uuid, vault_id: Uuid) -> Request {
+    Request::new(MANUAL_REQUEST).variables(async_graphql::Variables::from_json(json!({
+        "input": {"requestId": request_id, "vaultId": vault_id}
+    })))
+}
+
+fn exact_manual(operation: &str, request_id: Uuid) -> Request {
+    Request::new(operation).variables(async_graphql::Variables::from_json(
+        json!({"requestId":request_id}),
+    ))
+}
+
+#[tokio::test]
+#[ignore = "requires disposable control database before the manual claim schema is initialized"]
+async fn operator_graphql_refuses_uninstalled_manual_claim_schema() {
+    use rustok_backup::graphql::BackupMutation;
+    assert_eq!(
+        std::env::var("RUSTOK_BACKUP_ROUNDTRIP_CI").as_deref(),
+        Ok("1")
+    );
+    let ledger = RecoveryLedger::connect(ControlDatabaseConfig::from_env().unwrap())
+        .await
+        .unwrap();
+    assert!(!ledger.manual_claims_enabled().await.unwrap());
+    let initial = ledger.schedule_status().await.unwrap();
+    let vault = initial.schedule.as_ref().unwrap().change.vault_id;
+    assert_eq!(
+        std::env::var("RUSTOK_BACKUP_MANUAL_VAULT_ID").unwrap(),
+        vault.to_string()
+    );
+    let request_id = Uuid::new_v4();
+    let schema = Schema::build(BackupQuery, BackupMutation, EmptySubscription).finish();
+    let manage = HostAuthorityContext::manage(Uuid::new_v4()).unwrap();
+    for request in [
+        Request::new(MANUAL_SETTINGS),
+        manual_request(request_id, vault),
+    ] {
+        assert_error(
+            with_host_authority_scope(Some(manage), schema.execute(request)).await,
+            "INTERNAL_ERROR",
+        );
+    }
+    assert!(
+        ledger
+            .manual_capture_status(request_id)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(
+        ledger.schedule_status().await.unwrap().schedule,
+        initial.schedule
+    );
+    ledger.close().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires disposable independent control database after the schedule and manual claim fixtures"]
+async fn operator_graphql_admits_only_exact_manual_capture_intents() {
+    use rustok_backup::{
+        BackupManualCaptureManager, ClaimOutcome, ManualCaptureState, graphql::BackupMutation,
+    };
+    use rustok_backup_ports::{BackupManualCapturePort, BackupManualCaptureRequest};
+    assert_eq!(
+        std::env::var("RUSTOK_BACKUP_ROUNDTRIP_CI").as_deref(),
+        Ok("1")
+    );
+    let ledger = RecoveryLedger::connect(ControlDatabaseConfig::from_env().unwrap())
+        .await
+        .unwrap();
+    assert!(ledger.manual_claims_enabled().await.unwrap());
+    let initial = ledger.schedule_status().await.unwrap();
+    let archives = ledger.archives(None, 100).await.unwrap();
+    assert!(!initial.schedule.as_ref().unwrap().change.enabled);
+    assert!(initial.outstanding.is_none());
+    let vault = initial.schedule.as_ref().unwrap().change.vault_id;
+    assert_eq!(
+        std::env::var("RUSTOK_BACKUP_MANUAL_VAULT_ID").unwrap(),
+        vault.to_string()
+    );
+    let schema = Schema::build(BackupQuery, BackupMutation, EmptySubscription).finish();
+    let actor = Uuid::new_v4();
+    let manage = HostAuthorityContext::manage(actor).unwrap();
+    let other = HostAuthorityContext::manage(Uuid::new_v4()).unwrap();
+    let read = HostAuthorityContext::read(Uuid::new_v4()).unwrap();
+    let request_id = Uuid::new_v4();
+    for request in [
+        Request::new(MANUAL_SETTINGS),
+        manual_request(request_id, vault).data(tenant_admin()),
+        manual_request(request_id, vault).data(manage),
+        exact_manual(MANUAL_STATUS, request_id),
+        exact_manual(MANUAL_CANCEL, request_id),
+    ] {
+        assert_error(schema.execute(request).await, "PERMISSION_DENIED");
+    }
+    for request in [
+        Request::new(MANUAL_SETTINGS),
+        manual_request(request_id, vault),
+        exact_manual(MANUAL_STATUS, request_id),
+        exact_manual(MANUAL_CANCEL, request_id),
+    ] {
+        assert_error(
+            with_host_authority_scope(Some(read), schema.execute(request)).await,
+            "PERMISSION_DENIED",
+        );
+    }
+    for request in [
+        manual_request(Uuid::nil(), vault),
+        manual_request(request_id, Uuid::new_v4()),
+        exact_manual(MANUAL_STATUS, Uuid::nil()),
+        exact_manual(MANUAL_CANCEL, Uuid::nil()),
+    ] {
+        assert_error(
+            with_host_authority_scope(Some(manage), schema.execute(request)).await,
+            "BAD_USER_INPUT",
+        );
+    }
+    assert!(
+        ledger
+            .manual_capture_status(request_id)
+            .await
+            .unwrap()
+            .is_none()
+    );
+
+    let settings = with_host_authority_scope(Some(manage), schema.execute(MANUAL_SETTINGS)).await;
+    assert!(settings.errors.is_empty(), "{settings:?}");
+    assert_eq!(
+        settings.data.into_json().unwrap()["backupManualCaptureSettings"],
+        json!({
+            "vaultId": vault, "captureAuthorized":false, "restoreAuthorized":false
+        })
+    );
+    assert_error(
+        with_host_authority_scope(
+            Some(manage),
+            schema.execute(exact_manual(MANUAL_STATUS, request_id)),
+        )
+        .await,
+        "NOT_FOUND",
+    );
+    assert_error(
+        with_host_authority_scope(
+            Some(manage),
+            schema.execute(exact_manual(MANUAL_CANCEL, request_id)),
+        )
+        .await,
+        "NOT_FOUND",
+    );
+
+    let result = with_host_authority_scope(
+        Some(manage),
+        schema.execute(manual_request(request_id, vault)),
+    )
+    .await;
+    assert!(result.errors.is_empty(), "{result:?}");
+    let result = result.data.into_json().unwrap();
+    let receipt = &result["backupRequestCapture"];
+    let record = ledger
+        .manual_capture_status(request_id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(record.intent.actor_id, actor);
+    assert_eq!(record.state, ManualCaptureState::Pending);
+    assert_eq!(record.expires_epoch - record.accepted_epoch, 300);
+    assert_eq!(
+        receipt,
+        &json!({
+            "requestId":request_id,"vaultId":vault,"state":"PENDING",
+            "acceptedEpoch":record.accepted_epoch.to_string(),"expiresEpoch":record.expires_epoch.to_string(),
+            "resolvedEpoch":null,"claimId":null,"claimedEpoch":null,"archiveSha256":null,
+            "captureAuthorized":false,"restoreAuthorized":false
+        })
+    );
+    let native = with_host_authority_scope(
+        Some(manage),
+        BackupManualCaptureManager.request_capture(BackupManualCaptureRequest {
+            request_id,
+            vault_id: vault,
+        }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(native.request_id, request_id);
+    assert_eq!(native.expires_epoch, record.expires_epoch.to_string());
+    assert_eq!(native.state, ManualCaptureState::Pending);
+    let replay = with_host_authority_scope(
+        Some(manage),
+        schema.execute(manual_request(request_id, vault)),
+    )
+    .await;
+    assert!(replay.errors.is_empty(), "{replay:?}");
+    assert_eq!(replay.data.into_json().unwrap(), result);
+    assert_error(
+        with_host_authority_scope(
+            Some(other),
+            schema.execute(manual_request(request_id, vault)),
+        )
+        .await,
+        "CONFLICT",
+    );
+    assert_error(
+        with_host_authority_scope(
+            Some(manage),
+            schema.execute(manual_request(Uuid::new_v4(), vault)),
+        )
+        .await,
+        "CONFLICT",
+    );
+    let observed = with_host_authority_scope(
+        Some(manage),
+        schema.execute(exact_manual(MANUAL_STATUS, request_id)),
+    )
+    .await;
+    assert!(observed.errors.is_empty(), "{observed:?}");
+    assert_eq!(
+        &observed.data.into_json().unwrap()["backupManualCaptureStatus"],
+        receipt
+    );
+
+    let cancelled = with_host_authority_scope(
+        Some(manage),
+        schema.execute(exact_manual(MANUAL_CANCEL, request_id)),
+    )
+    .await;
+    assert!(cancelled.errors.is_empty(), "{cancelled:?}");
+    let cancelled = cancelled.data.into_json().unwrap();
+    assert_eq!(cancelled["backupCancelCapture"]["state"], "CANCELLED");
+    let cancellation = ledger
+        .manual_capture_status(request_id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(cancellation.cancelled_by, Some(actor));
+    assert_eq!(cancellation.intent, record.intent);
+    assert_eq!(cancellation.expires_epoch, record.expires_epoch);
+    let repeat_cancel = with_host_authority_scope(
+        Some(manage),
+        schema.execute(exact_manual(MANUAL_CANCEL, request_id)),
+    )
+    .await;
+    assert!(repeat_cancel.errors.is_empty(), "{repeat_cancel:?}");
+    assert_eq!(repeat_cancel.data.into_json().unwrap(), cancelled);
+    assert_error(
+        with_host_authority_scope(
+            Some(other),
+            schema.execute(exact_manual(MANUAL_CANCEL, request_id)),
+        )
+        .await,
+        "CONFLICT",
+    );
+    let terminal_replay = with_host_authority_scope(
+        Some(manage),
+        schema.execute(manual_request(request_id, vault)),
+    )
+    .await;
+    assert!(terminal_replay.errors.is_empty(), "{terminal_replay:?}");
+    assert_eq!(
+        terminal_replay.data.into_json().unwrap()["backupRequestCapture"],
+        cancelled["backupCancelCapture"]
+    );
+
+    // Only the independent worker can acquire a claim. Connected cancellation
+    // refuses it and the exact status shows the claim, never execution authority.
+    let second = Uuid::new_v4();
+    let accepted =
+        with_host_authority_scope(Some(manage), schema.execute(manual_request(second, vault)))
+            .await;
+    assert!(accepted.errors.is_empty(), "{accepted:?}");
+    assert!(
+        ledger
+            .schedule_status()
+            .await
+            .unwrap()
+            .outstanding
+            .is_none()
+    );
+    let claim_id = Uuid::new_v4();
+    let outcome = ledger
+        .claim_manual_capture(claim_id, Uuid::new_v4(), second, vault)
+        .await
+        .unwrap();
+    assert!(matches!(outcome, ClaimOutcome::Acquired { .. }));
+    assert_error(
+        with_host_authority_scope(
+            Some(manage),
+            schema.execute(exact_manual(MANUAL_CANCEL, second)),
+        )
+        .await,
+        "CONFLICT",
+    );
+    let claimed = with_host_authority_scope(
+        Some(manage),
+        BackupManualCaptureManager.capture_status(second),
+    )
+    .await
+    .unwrap();
+    assert_eq!(claimed.state, ManualCaptureState::Claimed);
+    assert_eq!(claimed.claim_id, Some(claim_id));
+    assert!(claimed.archive_sha256.is_none());
+    assert!(!claimed.capture_authorized && !claimed.restore_authorized);
+    ledger.abandon_claim(claim_id, actor).await.unwrap();
+    let abandoned = with_host_authority_scope(
+        Some(manage),
+        schema.execute(exact_manual(MANUAL_STATUS, second)),
+    )
+    .await;
+    assert!(abandoned.errors.is_empty(), "{abandoned:?}");
+    assert_eq!(
+        abandoned.data.into_json().unwrap()["backupManualCaptureStatus"]["state"],
+        "ABANDONED"
+    );
+
+    let final_state = ledger.schedule_status().await.unwrap();
+    assert_eq!(final_state.schedule, initial.schedule);
+    assert_eq!(final_state.outstanding, initial.outstanding);
+    assert_eq!(final_state.due_epoch, initial.due_epoch);
+    assert_eq!(ledger.archives(None, 100).await.unwrap(), archives);
+    assert!(ledger.pending_manual_capture().await.unwrap().is_none());
+    let sdl = schema.sdl();
+    for forbidden in [
+        "actorId",
+        "workerId",
+        "databaseUrl",
+        "systemIdentifier",
+        "databaseOid",
+        "rootDevice",
+        "rootInode",
+        "restoreBackup",
+        "claimDue",
+    ] {
+        assert!(!sdl.contains(forbidden), "{forbidden} exposed");
+    }
+    ledger.close().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires disposable physical manual capture and publication fixture"]
+async fn operator_graphql_observes_actual_manual_publication_without_authority() {
+    use rustok_backup::{ManualCaptureState, graphql::BackupMutation};
+    assert_eq!(
+        std::env::var("RUSTOK_BACKUP_ROUNDTRIP_CI").as_deref(),
+        Ok("1")
+    );
+    let db = Database::connect(std::env::var("RUSTOK_BACKUP_CONTROL_DATABASE_URL").unwrap())
+        .await
+        .unwrap();
+    let rows = db.query_all_raw(sea_orm::Statement::from_string(sea_orm::DbBackend::Postgres,
+        "SELECT c.manual_request_id,p.archive_sha256 FROM backup_control.schedule_claims c JOIN backup_control.schedule_publications p USING(claim_id) WHERE c.manual_request_id IS NOT NULL"
+    )).await.unwrap();
+    assert_eq!(rows.len(), 1);
+    let id: Uuid = rows[0].try_get("", "manual_request_id").unwrap();
+    let digest: String = rows[0].try_get("", "archive_sha256").unwrap();
+    let ledger = RecoveryLedger::connect(ControlDatabaseConfig::from_env().unwrap())
+        .await
+        .unwrap();
+    let original = ledger.manual_capture_status(id).await.unwrap().unwrap();
+    assert_eq!(original.state, ManualCaptureState::Published);
+    assert_eq!(original.archive_sha256.as_deref(), Some(digest.as_str()));
+    let schema = Schema::build(BackupQuery, BackupMutation, EmptySubscription).finish();
+    let manage = HostAuthorityContext::manage(original.intent.actor_id).unwrap();
+    let observed = with_host_authority_scope(
+        Some(manage),
+        schema.execute(exact_manual(MANUAL_STATUS, id)),
+    )
+    .await;
+    assert!(observed.errors.is_empty(), "{observed:?}");
+    let observed = observed.data.into_json().unwrap();
+    assert_eq!(
+        observed["backupManualCaptureStatus"],
+        json!({
+            "requestId": id, "vaultId":original.intent.vault_id,
+            "acceptedEpoch":original.accepted_epoch.to_string(),"expiresEpoch":original.expires_epoch.to_string(),
+            "state":"PUBLISHED","resolvedEpoch":null,
+            "claimId":original.claim_id,"claimedEpoch":original.claimed_epoch.unwrap().to_string(),
+            "archiveSha256":digest,"captureAuthorized":false,"restoreAuthorized":false
+        })
+    );
+    assert_error(
+        with_host_authority_scope(
+            Some(manage),
+            schema.execute(exact_manual(MANUAL_CANCEL, id)),
+        )
+        .await,
+        "CONFLICT",
+    );
+    assert_eq!(
+        ledger.manual_capture_status(id).await.unwrap(),
+        Some(original)
+    );
+    ledger.close().await.unwrap();
+    db.close().await.unwrap();
+}

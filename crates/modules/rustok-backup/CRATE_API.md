@@ -16,6 +16,12 @@ checkpoints, not cutover or serving permission.
   snapshot and exact revision command. Returns only enrolled vault UUIDs,
   current configuration or immutable request receipt; no actor input,
   physical pin or execution authority. Uses the same owner schedule CAS.
+- `rustok-backup-ports::BackupManualCapturePort`: host Manage-only manual
+  settings, exact intent, status and cancellation. Serving admission requires
+  the explicitly configured enrolled manual vault and installed execution
+  schema. Status/cancellation remain available with admission disabled.
+  Only the independently configured worker claims the request; no claim,
+  source or mount parameters are accepted by connected callers.
 - `ControlDatabaseConfig`: independently configured private control database
   URI and pinned physical identity.
 - `RecoveryLedger::initialize`: explicit initialization of a new empty

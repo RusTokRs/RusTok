@@ -475,6 +475,10 @@ mod backup_contract_tests {
         for operation in [
             "{ backupOverview { captureAuthorized } }",
             "{ backupScheduleSettings { enrolledVaultIds } }",
+            "{ backupManualCaptureSettings { vaultId } }",
+            r#"{ backupManualCaptureStatus(requestId:"00000000-0000-0000-0000-000000000001") { state } }"#,
+            r#"mutation { backupRequestCapture(input:{requestId:"00000000-0000-0000-0000-000000000001",vaultId:"00000000-0000-0000-0000-000000000002"}) { state } }"#,
+            r#"mutation { backupCancelCapture(requestId:"00000000-0000-0000-0000-000000000001") { state } }"#,
             r#"mutation { backupChangeSchedule(input:{requestId:"00000000-0000-0000-0000-000000000001",expectedRevision:"0", enabled:false, firstDueEpoch:"1",intervalHours:24,vaultId:"00000000-0000-0000-0000-000000000002"}) { requestId } }"#,
         ] {
             let response = schema.execute(operation).await;

@@ -22,7 +22,7 @@
   placement/revocation and rollback evidence, durable request/attempt
   claims, complete recovery/capture, remote vault, hold authorization and retention execution,
   production deployment of the standalone schedule executor and external writer
-  coverage, connected Leptos and Next Admin runtime/browser parity and operator mutations.
+  coverage, hydrated/scriptless browser parity and connected create/retention/restore UI and CLI.
   Do not declare serving or perform cutover solely from the ledger.
 
 Follow the [Core Backup decision](../../../../DECISIONS/2026-12-26-core-backup-and-offline-restore.md)
@@ -286,3 +286,21 @@ observation; business fields and complete replay equality remain mandatory.
 [Admin 52137531707](https://github.com/RusTokRs/RusTok/actions/runs/52137531707) on `bf425bd` passed all three jobs and all four real Chromium cases (44.7 seconds). Both clients traversed 26 catalog rows, denied tenant/Read schedule management, committed one exact revision after Manage admission, observed the lost response and repeated only its original request UUID/payload. The mounted native Leptos settings/change routes independently denied unauthorized requests and replayed the exact admitted revision. The separate PostgreSQL ledger contained exactly two Manage-attributed revisions with distinct request IDs, the reviewed UTC times, intervals and vaults, final disabled state, zero claims/publications/copies and an unchanged catalog. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52137531707/artifacts/17989042937). Hydrated/scriptless standalone browser acceptance and production credential provisioning are not inferred.
 
 [Roundtrip 52137531714](https://github.com/RusTokRs/RusTok/actions/runs/52137531714) repeated all 32 exact invocations and scoped formatting, including the actual manual capture/restore with three objects, disabled schedule unchanged and no second claim. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52137531714/artifacts/17987728605).
+
+Connected manual capture admission: the portable Manage-only owner port and
+four module-owned GraphQL operations expose the configured manual vault,
+exact request, exact status and cancellation. The serving process must
+explicitly opt in with its opaque manual vault UUID matching the independently
+deployed worker; both enrollment and manual claim schema are checked, with
+schema admission rechecked under the same capture lock. No source/worker/actor
+input, no schedule selection or revision, no inferred worker liveness and no
+execution/restore authority. Status/cancellation remain available when new
+admission is disabled. The existing immutable lifetime and exact actor replay
+are preserved. API output differentiates pending from claimed and published,
+with a digest only after actual publication. Targeted Core checks scope
+before configuration, real mounted GraphQL denial, real control PostgreSQL
+pre-schema refusal, unknown/changed IDs and vault refusal, same request replay,
+cancellation, claim/abandonment status and refusal to cancel a claimed request,
+and observation of the actual independently published archive after physical
+capture. That physical fixture now submits through the connected Manage port, then invokes the real independent worker and re-observes its published digest. Evidence pending; both shared-grid Admin Create actions and connected
+CLI remain subsequent work, not production execution authority.

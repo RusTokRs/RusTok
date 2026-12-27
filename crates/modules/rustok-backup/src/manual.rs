@@ -45,16 +45,7 @@ pub struct ManualCaptureIntent {
     pub vault_id: Uuid,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ManualCaptureState {
-    Pending,
-    Claimed,
-    Published,
-    Abandoned,
-    Cancelled,
-    Expired,
-}
+pub use rustok_backup_ports::ManualCaptureState;
 
 /// Request identity and current diagnostic status, never an executable
 /// capture permit. The request lifetime is fixed by the owner database clock.
@@ -236,7 +227,7 @@ ALTER TABLE backup_control.schedule_claims
   );
 "#;
 
-async fn manual_claim_schema_present(tx: &impl ConnectionTrait) -> Result<bool> {
+pub(crate) async fn manual_claim_schema_present(tx: &impl ConnectionTrait) -> Result<bool> {
     let row = tx.query_one_raw(stmt("SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_attribute WHERE attrelid=pg_catalog.to_regclass('backup_control.schedule_claims') AND attname='manual_request_id' AND NOT attisdropped) AS present",[])).await?.ok_or(LedgerError::Placement)?;
     Ok(row.try_get("", "present")?)
 }
@@ -347,12 +338,33 @@ impl RecoveryLedger {
         &self,
         intent: &ManualCaptureIntent,
     ) -> Result<ManualCaptureRequest> {
+        self.admit_manual_capture(intent, false).await
+    }
+
+    /// The connected operator must use an installed manual execution schema.
+    /// Internal offline intent preparation may precede schema admission.
+    #[cfg(feature = "operator-control")]
+    pub(crate) async fn request_manual_capture_for_operator(
+        &self,
+        intent: &ManualCaptureIntent,
+    ) -> Result<ManualCaptureRequest> {
+        self.admit_manual_capture(intent, true).await
+    }
+
+    async fn admit_manual_capture(
+        &self,
+        intent: &ManualCaptureIntent,
+        require_execution_schema: bool,
+    ) -> Result<ManualCaptureRequest> {
         if intent.request_id.is_nil() || intent.actor_id.is_nil() || intent.vault_id.is_nil() {
             return Err(LedgerError::Invalid);
         }
         let tx = self.db.begin().await?;
         let result: Result<ManualCaptureRequest> = async {
             let now = lock(&tx,self).await?;
+            if require_execution_schema && !manual_claim_schema_present(&tx).await? {
+                return Err(LedgerError::Prerequisite);
+            }
             let pending = settle_expiry(&tx,now).await?;
             if let Some(existing) = by_id(&tx,intent.request_id,now).await? {
                 if existing.intent != *intent {return Err(LedgerError::Conflict);}

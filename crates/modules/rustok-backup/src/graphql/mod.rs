@@ -1,14 +1,16 @@
 //! Module-owned GraphQL operator surface. Credentials and authority are
 //! resolved by the trusted host and the Backup owner, not from input fields.
-use async_graphql::{FieldError, InputObject, Object, Result, SimpleObject};
+use async_graphql::{Enum, FieldError, InputObject, Object, Result, SimpleObject};
 use rustok_api::graphql::GraphQLError;
 use rustok_backup_ports::{BackupOverview, BackupOverviewRequest, BackupReadError, BackupReadPort};
 use uuid::Uuid;
 
-use crate::{BackupReader, BackupScheduleManager};
+use crate::{BackupManualCaptureManager, BackupReader, BackupScheduleManager};
 use rustok_backup_ports::{
-    BackupScheduleChangeRequest, BackupScheduleConfiguration, BackupScheduleError,
-    BackupSchedulePort, BackupScheduleReceipt, BackupScheduleSettings,
+    BackupManualCaptureError, BackupManualCapturePort, BackupManualCaptureRequest,
+    BackupManualCaptureSettings, BackupManualCaptureStatus, BackupScheduleChangeRequest,
+    BackupScheduleConfiguration, BackupScheduleError, BackupSchedulePort, BackupScheduleReceipt,
+    BackupScheduleSettings, ManualCaptureState,
 };
 
 #[derive(Default)]
@@ -88,6 +90,27 @@ impl From<BackupOverview> for BackupOverviewPayload {
 
 #[Object]
 impl BackupQuery {
+    /// Only the explicitly configured manual destination, not worker liveness.
+    async fn backup_manual_capture_settings(&self) -> Result<BackupManualCaptureSettingsPayload> {
+        BackupManualCaptureManager
+            .manual_settings()
+            .await
+            .map(Into::into)
+            .map_err(manual_error)
+    }
+
+    /// Exact Manage-only request observation, independently of current admission configuration.
+    async fn backup_manual_capture_status(
+        &self,
+        request_id: Uuid,
+    ) -> Result<BackupManualCaptureStatusPayload> {
+        BackupManualCaptureManager
+            .capture_status(request_id)
+            .await
+            .map(Into::into)
+            .map_err(manual_error)
+    }
+
     /// Manage-only enrollment and configuration snapshot, not worker availability.
     async fn backup_schedule_settings(&self) -> Result<BackupScheduleSettingsPayload> {
         BackupScheduleManager
@@ -217,6 +240,33 @@ fn schedule_error(error: BackupScheduleError) -> FieldError {
 
 #[Object]
 impl BackupMutation {
+    /// Accept one bounded manual intent. This never claims or executes capture.
+    async fn backup_request_capture(
+        &self,
+        input: BackupManualCaptureInput,
+    ) -> Result<BackupManualCaptureStatusPayload> {
+        BackupManualCaptureManager
+            .request_capture(BackupManualCaptureRequest {
+                request_id: input.request_id,
+                vault_id: input.vault_id,
+            })
+            .await
+            .map(Into::into)
+            .map_err(manual_error)
+    }
+
+    /// Cancel only an unclaimed intent; never stop the executing worker.
+    async fn backup_cancel_capture(
+        &self,
+        request_id: Uuid,
+    ) -> Result<BackupManualCaptureStatusPayload> {
+        BackupManualCaptureManager
+            .cancel_capture(request_id)
+            .await
+            .map(Into::into)
+            .map_err(manual_error)
+    }
+
     /// Persist one revision only. No serving request may claim a firing,
     /// start/stop writers, capture files or execute restoration.
     async fn backup_change_schedule(
@@ -235,5 +285,104 @@ impl BackupMutation {
             .await
             .map(Into::into)
             .map_err(schedule_error)
+    }
+}
+
+#[derive(InputObject)]
+pub struct BackupManualCaptureInput {
+    pub request_id: Uuid,
+    pub vault_id: Uuid,
+}
+
+#[derive(Enum, Copy, Clone, Eq, PartialEq)]
+pub enum BackupManualCaptureState {
+    Pending,
+    Claimed,
+    Published,
+    Abandoned,
+    Cancelled,
+    Expired,
+}
+
+impl From<ManualCaptureState> for BackupManualCaptureState {
+    fn from(value: ManualCaptureState) -> Self {
+        match value {
+            ManualCaptureState::Pending => Self::Pending,
+            ManualCaptureState::Claimed => Self::Claimed,
+            ManualCaptureState::Published => Self::Published,
+            ManualCaptureState::Abandoned => Self::Abandoned,
+            ManualCaptureState::Cancelled => Self::Cancelled,
+            ManualCaptureState::Expired => Self::Expired,
+        }
+    }
+}
+
+#[derive(SimpleObject)]
+pub struct BackupManualCaptureSettingsPayload {
+    pub vault_id: Uuid,
+    pub capture_authorized: bool,
+    pub restore_authorized: bool,
+}
+
+impl From<BackupManualCaptureSettings> for BackupManualCaptureSettingsPayload {
+    fn from(value: BackupManualCaptureSettings) -> Self {
+        Self {
+            vault_id: value.vault_id,
+            capture_authorized: value.capture_authorized,
+            restore_authorized: value.restore_authorized,
+        }
+    }
+}
+
+#[derive(SimpleObject)]
+pub struct BackupManualCaptureStatusPayload {
+    pub request_id: Uuid,
+    pub vault_id: Uuid,
+    pub accepted_epoch: String,
+    pub expires_epoch: String,
+    pub state: BackupManualCaptureState,
+    pub resolved_epoch: Option<String>,
+    pub claim_id: Option<Uuid>,
+    pub claimed_epoch: Option<String>,
+    pub archive_sha256: Option<String>,
+    pub capture_authorized: bool,
+    pub restore_authorized: bool,
+}
+
+impl From<BackupManualCaptureStatus> for BackupManualCaptureStatusPayload {
+    fn from(value: BackupManualCaptureStatus) -> Self {
+        Self {
+            request_id: value.request_id,
+            vault_id: value.vault_id,
+            accepted_epoch: value.accepted_epoch,
+            expires_epoch: value.expires_epoch,
+            state: value.state.into(),
+            resolved_epoch: value.resolved_epoch,
+            claim_id: value.claim_id,
+            claimed_epoch: value.claimed_epoch,
+            archive_sha256: value.archive_sha256,
+            capture_authorized: value.capture_authorized,
+            restore_authorized: value.restore_authorized,
+        }
+    }
+}
+
+fn manual_error(error: BackupManualCaptureError) -> FieldError {
+    match error {
+        BackupManualCaptureError::Forbidden => {
+            <FieldError as GraphQLError>::permission_denied(rustok_api::HOST_AUTHORITY_REQUIRED)
+        }
+        BackupManualCaptureError::InvalidRequest => <FieldError as GraphQLError>::bad_user_input(
+            "Invalid manual Backup request or destination",
+        ),
+        BackupManualCaptureError::NotFound => {
+            <FieldError as GraphQLError>::not_found("Manual Backup request not found")
+        }
+        BackupManualCaptureError::Conflict => <FieldError as GraphQLError>::conflict(
+            "Manual Backup request conflicts with its existing state",
+        ),
+        BackupManualCaptureError::Unavailable => <FieldError as GraphQLError>::internal_error(
+            "Independent manual Backup admission or control is unavailable; observe the exact request before retry",
+        ),
     }
 }

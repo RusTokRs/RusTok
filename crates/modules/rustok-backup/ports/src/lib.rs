@@ -187,3 +187,94 @@ pub trait BackupSchedulePort: Send + Sync {
         request: BackupScheduleChangeRequest,
     ) -> Result<BackupScheduleReceipt, BackupScheduleError>;
 }
+
+/// The immutable request identity and its currently observed disposition.
+/// A pending intent is not a successful capture, a live-worker observation,
+/// or a restoration permit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ManualCaptureState {
+    Pending,
+    Claimed,
+    Published,
+    Abandoned,
+    Cancelled,
+    Expired,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BackupManualCaptureRequest {
+    pub request_id: Uuid,
+    pub vault_id: Uuid,
+}
+
+impl BackupManualCaptureRequest {
+    pub fn validate(&self) -> Result<(), BackupManualCaptureError> {
+        if self.request_id.is_nil() || self.vault_id.is_nil() {
+            return Err(BackupManualCaptureError::InvalidRequest);
+        }
+        Ok(())
+    }
+}
+
+/// Only the independently configured, enrolled manual worker destination.
+/// This configuration does not attest that a worker is online.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BackupManualCaptureSettings {
+    pub vault_id: Uuid,
+    pub capture_authorized: bool,
+    pub restore_authorized: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BackupManualCaptureStatus {
+    pub request_id: Uuid,
+    pub vault_id: Uuid,
+    pub accepted_epoch: String,
+    pub expires_epoch: String,
+    pub state: ManualCaptureState,
+    pub resolved_epoch: Option<String>,
+    pub claim_id: Option<Uuid>,
+    pub claimed_epoch: Option<String>,
+    pub archive_sha256: Option<String>,
+    pub capture_authorized: bool,
+    pub restore_authorized: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, thiserror::Error)]
+pub enum BackupManualCaptureError {
+    #[error("Host-global manage authority required")]
+    Forbidden,
+    #[error("Invalid manual Backup request or destination")]
+    InvalidRequest,
+    #[error("Manual Backup request not found")]
+    NotFound,
+    #[error("Manual Backup request conflicts with its existing state")]
+    Conflict,
+    #[error(
+        "Independent manual Backup admission or control is unavailable; observe the exact request before retry"
+    )]
+    Unavailable,
+}
+
+/// Only Manage may submit, inspect or cancel an explicit manual request.
+/// Cancellation applies to the unclaimed intent; it is never a worker stop.
+#[async_trait]
+pub trait BackupManualCapturePort: Send + Sync {
+    async fn manual_settings(
+        &self,
+    ) -> Result<BackupManualCaptureSettings, BackupManualCaptureError>;
+    async fn request_capture(
+        &self,
+        request: BackupManualCaptureRequest,
+    ) -> Result<BackupManualCaptureStatus, BackupManualCaptureError>;
+    async fn capture_status(
+        &self,
+        request_id: Uuid,
+    ) -> Result<BackupManualCaptureStatus, BackupManualCaptureError>;
+    async fn cancel_capture(
+        &self,
+        request_id: Uuid,
+    ) -> Result<BackupManualCaptureStatus, BackupManualCaptureError>;
+}

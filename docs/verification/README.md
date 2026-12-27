@@ -103,6 +103,14 @@ claim. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52124
 passed both jobs.
 No production deployment or connected Create admission is inferred.
 
+Connected manual capture admission adds the exact Manage guard to Core and
+three targeted real independent PostgreSQL GraphQL cases to Roundtrip:
+pre-upgrade schema refusal before request insertion, exact request/status/
+cancel with unchanged schedule/catalog and refusal after claim, and observation
+of the actual published manual archive by digest after the physical worker
+capture/restore case. The physical fixture now submits the request through the same authenticated owner port and reads its terminal status before checking restored bytes. The fixture opts into its exact enrolled vault only;
+no production worker deployment or connected UI action is inferred. Evidence pending.
+
 The [Platform Backup Roundtrip workflow](../../.github/workflows/platform-backup-roundtrip.yml)
 runs exact archive/refusal and module composition preview controls and the real isolated PostgreSQL +
 Local Storage roundtrip (two disposable PostgreSQL 16 clusters, synthetic

@@ -3822,7 +3822,11 @@ async fn scheduled_capture_publishes_actual_archive_once() {
     // Same independent executor, source and vault, but a manual origin.
     // Disable the repeating schedule first; the manual request must not
     // manufacture a due slot or create a schedule revision.
-    use rustok_backup::{CaptureOrigin, ManualCaptureIntent, ManualCaptureState};
+    use rustok_api::{HostAuthorityContext, with_host_authority_scope};
+    use rustok_backup::ports::{BackupManualCapturePort, BackupManualCaptureRequest};
+    use rustok_backup::{
+        BackupManualCaptureManager, CaptureOrigin, ManualCaptureIntent, ManualCaptureState,
+    };
     assert!(control.manual_claims_enabled().await.unwrap());
     let before = control.schedule_status().await.unwrap().schedule.unwrap();
     let disabled = control
@@ -3840,9 +3844,32 @@ async fn scheduled_capture_publishes_actual_archive_once() {
         actor_id: change.actor_id,
         vault_id: pin.vault_id,
     };
+    // Use the connected serving-side owner port to admit the intent, not a
+    // fabricated queue row. The independent worker still owns physical work.
     assert_eq!(
-        control.request_manual_capture(&manual).await.unwrap().state,
-        ManualCaptureState::Pending
+        std::env::var("RUSTOK_BACKUP_MANUAL_VAULT_ID").unwrap(),
+        pin.vault_id.to_string()
+    );
+    let authority = HostAuthorityContext::manage(manual.actor_id).unwrap();
+    let connected = with_host_authority_scope(
+        Some(authority),
+        BackupManualCaptureManager.request_capture(BackupManualCaptureRequest {
+            request_id: manual.request_id,
+            vault_id: manual.vault_id,
+        }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(connected.state, ManualCaptureState::Pending);
+    assert!(!connected.capture_authorized && !connected.restore_authorized);
+    assert_eq!(
+        control
+            .manual_capture_status(manual.request_id)
+            .await
+            .unwrap()
+            .unwrap()
+            .intent,
+        manual
     );
     let manual_outcome: Value = serde_json::from_str(&success(
         configured_command(&source_json)
@@ -3873,6 +3900,20 @@ async fn scheduled_capture_publishes_actual_archive_once() {
         Some(manual_publication.archive_sha256.as_str())
     );
     assert!(!manual_status.capture_authorized);
+    let connected_status = with_host_authority_scope(
+        Some(authority),
+        BackupManualCaptureManager.capture_status(manual.request_id),
+    )
+    .await
+    .unwrap();
+    assert_eq!(connected_status.state, ManualCaptureState::Published);
+    assert_eq!(
+        connected_status.archive_sha256,
+        manual_status.archive_sha256
+    );
+    assert_eq!(connected_status.accepted_epoch, connected.accepted_epoch);
+    assert_eq!(connected_status.expires_epoch, connected.expires_epoch);
+    assert!(!connected_status.capture_authorized && !connected_status.restore_authorized);
     let duplicate = control
         .claim_manual_capture(
             manual_publication.claim_id,
@@ -4016,7 +4057,7 @@ async fn scheduled_capture_publishes_actual_archive_once() {
     println!(
         "backup-manual-capture: {}",
         json!({
-            "scope":"disposable-shared-worker-manual-capture",
+            "scope":"disposable-shared-worker-manual-capture","connected_manage_intent_and_status_verified":true,
             "manual_origin":true,"schedule_disabled_and_unchanged":true,"archive_digest_verified":true,
             "writer_roster_resumed":true,"manual_request_terminal":true,"replay_no_second_claim":true,
             "actual_postgres_restore_verified":true,"restored_objects":manual_storage_report.object_count,

@@ -15,7 +15,7 @@ Absent configuration, unreachable database, wrong pin or absent schema reports
 degraded without refusing platform startup. Healthy means only the diagnostic
 probe succeeded, not that a scheduler is running or an archive is recoverable.
 The serving module provides a host-authorized read-only operator overview
-and Manage-only schedule configuration. It does not expose archive-byte
+and Manage-only schedule configuration and manual request admission/status/cancellation. It does not expose archive-byte
 download, capture execution, abandonment or restore endpoints.
 
 ## Entry points
@@ -63,7 +63,7 @@ configuration. A lost/failed response is not proof that no write occurred;
 retry only the exact request identity. The server never calls the capture
 executor; open claims are not abandoned or rewound. Both receipt and settings
 explicitly deny capture/restore authority. The real owner GraphQL/native
-port passed [Roundtrip 52117187064](https://github.com/RusTokRs/RusTok/actions/runs/52117187064) on `e9efc3c`; all 30 exact invocations and scoped formatting passed. [Core 52117187104](https://github.com/RusTokRs/RusTok/actions/runs/52117187104) passed both jobs (six exact invocations including the compiled Core mount and guard). Connected client forms consume this contract. Deployment controls, connected CLI mutation and create-now workflow remain open.
+port passed [Roundtrip 52117187064](https://github.com/RusTokRs/RusTok/actions/runs/52117187064) on `e9efc3c`; all 30 exact invocations and scoped formatting passed. [Core 52117187104](https://github.com/RusTokRs/RusTok/actions/runs/52117187104) passed both jobs (six exact invocations including the compiled Core mount and guard). Connected client forms consume this contract. Deployment controls and connected CLI schedule mutation remain open.
 
 [Admin 52137531707](https://github.com/RusTokRs/RusTok/actions/runs/52137531707) on `bf425bd` passed all three jobs and all four real Chromium cases (44.7 seconds). Both clients traversed 26 catalog rows, denied tenant/Read schedule management, committed one exact revision after Manage admission, observed the lost response and repeated only its original request UUID/payload. The mounted native Leptos settings/change routes independently denied unauthorized requests and replayed the exact admitted revision. The separate PostgreSQL ledger contained exactly two Manage-attributed revisions with distinct request IDs, the reviewed UTC times, intervals and vaults, final disabled state, zero claims/publications/copies and an unchanged catalog. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52137531707/artifacts/17989042937). Hydrated/scriptless standalone browser acceptance and production credential provisioning are not inferred.
 
@@ -95,8 +95,7 @@ disabled. The exact manual status includes its claim and publication digest
 or abandonment; cancellation and expiry are only for unclaimed requests.
 No lease takeover, duplicate capture or fabricated scheduled slot. The
 overview's unresolved scheduled claim remains a schedule-only projection;
-manual status is separately observable. Connected Create actions remain
-unexposed; concurrent claim and actual manual archive/restore evidence is verified below.
+manual status is separately observable. Connected manual request admission is separately gated; concurrent claim and actual manual archive/restore evidence is verified below.
 
 ## Interactions
 
@@ -349,12 +348,38 @@ manual archive with the schedule disabled: the later database row and three
 exact Storage objects were restored; writers resumed, the schedule was
 unchanged, and replay did not claim or publish again.
 [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52124718130/artifacts/17984040305).
-Connected Manage admission and Create UI remain pending; schema initialization
-alone does not establish a live eligible worker or production readiness.
+Connected Manage admission now exposes a separate portable port and GraphQL
+operations:
+- [Manual capture settings](contracts/graphql/manual-capture-settings.graphql)
+  returns the single opaque, enrolled manual destination.
+- [Request capture](contracts/graphql/manual-capture-request.graphql) accepts
+  only request UUID and that vault UUID. Actor comes from current host Manage.
+- [Capture status](contracts/graphql/manual-capture-status.graphql) returns
+  exact pending/claimed/published/abandoned/cancelled/expired status (including
+  the immutable archive digest only after publication).
+- [Cancel capture](contracts/graphql/manual-capture-cancel.graphql) cancels
+  only an unclaimed request, not a running backup.
+
+For deployments with the verified independent manual-capable worker,
+explicitly initialize the manual request/claim schemas and configure the
+serving process with `RUSTOK_BACKUP_MANUAL_VAULT_ID=<uuid>`, matching the
+independently configured worker's `RUSTOK_BACKUP_VAULT_ID`. Do not enable
+this admission until the worker and writer/source/vault policy are deployed.
+The serving process has no mount path or source credentials. The worker must
+poll within the admission lifetime. Missing, malformed or unenrolled
+configuration and an unupgraded schema fail closed; request vault mismatches
+are invalid. The repeating schedule is not referenced for selection or edited.
+The configuration is not a live-worker attestation. Status and cancellation
+remain available to Manage without the admission opt-in. Exact retry retains
+the original five-minute admission deadline and current state. Pending is not
+success; an expired request needs a fresh deliberate request. The API never
+claims, executes, abandons or restores. Targeted owner/actual mounted Core
+and independent PostgreSQL verification are pending. Connected Create UI and
+CLI are not yet wired.
 
 ## Known limitations / pending implementation
 
-Hydrated/scriptless standalone browser parity, connected create/retention/restore actions, full writer fencing coverage and production scheduler deployment,
+Hydrated/scriptless standalone browser parity, connected Create UI/CLI, retention/restore actions, full writer fencing coverage and production scheduler deployment,
 remote archive location/retention execution/hold authorization/operation claims, current operator authorization,
 issuer revocation, authenticated endpoint and independent rollback
 protection, external effect reconciliation and explicit cutover remain open.

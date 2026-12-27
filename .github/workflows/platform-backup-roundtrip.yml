@@ -296,6 +296,14 @@ jobs:
           set -euo pipefail
           cargo test --locked -p rustok-backup --test manual_requests manual_request_is_immutable_expires_and_never_changes_schedule -- --ignored --exact | tee "$RUNNER_TEMP/backup-manual-requests.log"
           grep -Fq 'test result: ok. 1 passed; 0 failed;' "$RUNNER_TEMP/backup-manual-requests.log"
+      - name: Refuse connected manual capture on pre-upgrade control schema
+        shell: bash
+        env:
+          RUSTOK_BACKUP_MANUAL_VAULT_ID: 00000000-0000-0000-0000-000000000072
+        run: |
+          set -euo pipefail
+          cargo test --locked -p rustok-backup --features graphql --test operator_read operator_graphql_refuses_uninstalled_manual_claim_schema -- --ignored --exact | tee "$RUNNER_TEMP/backup-manual-before-schema.log"
+          grep -Fq 'test result: ok. 1 passed; 0 failed;' "$RUNNER_TEMP/backup-manual-before-schema.log"
       - name: Verify manual and scheduled claims share the same exclusive execution gate
         shell: bash
         run: |
@@ -314,6 +322,14 @@ jobs:
           set -euo pipefail
           cargo test --locked -p rustok-backup --features graphql --test operator_read operator_graphql_changes_only_reviewed_schedule_revision -- --ignored --exact | tee "$RUNNER_TEMP/backup-operator-schedule.log"
           grep -Fq 'test result: ok. 1 passed; 0 failed;' "$RUNNER_TEMP/backup-operator-schedule.log"
+      - name: Verify connected Manage manual Backup request and exact non-execution status
+        shell: bash
+        env:
+          RUSTOK_BACKUP_MANUAL_VAULT_ID: 00000000-0000-0000-0000-000000000072
+        run: |
+          set -euo pipefail
+          cargo test --locked -p rustok-backup --features graphql --test operator_read operator_graphql_admits_only_exact_manual_capture_intents -- --ignored --exact | tee "$RUNNER_TEMP/backup-operator-manual.log"
+          grep -Fq 'test result: ok. 1 passed; 0 failed;' "$RUNNER_TEMP/backup-operator-manual.log"
       - name: Verify connected stock Core CLI against real Backup operator data
         shell: bash
         run: |
@@ -335,8 +351,10 @@ jobs:
           echo "RUSTOK_BACKUP_DOCKER_WRITERS=$(python3 -c 'import json,sys; print(json.dumps(dict(daemon_id=sys.argv[1],installation_id=sys.argv[2],writer_ids=[sys.argv[3],sys.argv[4]],stop_timeout_seconds=10)))' "$(docker info --format '{{.ID}}')" "$installation" "$running" "$stopped")" >> "$GITHUB_ENV"
           echo "BACKUP_WRITER_RUNNING=$running" >> "$GITHUB_ENV"
           echo "BACKUP_WRITER_STOPPED=$stopped" >> "$GITHUB_ENV"
-      - name: Execute scheduled capture and restore its exact published bytes offline
+      - name: Execute scheduled and connected manual capture and restore exact published bytes offline
         shell: bash
+        env:
+          RUSTOK_BACKUP_MANUAL_VAULT_ID: 00000000-0000-0000-0000-000000000091
         run: |
           set -euo pipefail
           cargo test --locked -p rustok-backup-archive --features catalog-control --test forward_roundtrip scheduled_capture_publishes_actual_archive_once -- --ignored --exact --nocapture | tee "$RUNNER_TEMP/backup-scheduled-capture.log"
@@ -371,11 +389,17 @@ jobs:
           assert manual["restored_objects"] == 3 and manual["serving_authorized"] is False
           for key in ("manual_origin", "schedule_disabled_and_unchanged", "archive_digest_verified",
                       "writer_roster_resumed", "manual_request_terminal", "replay_no_second_claim",
-                      "actual_postgres_restore_verified"):
+                      "actual_postgres_restore_verified", "connected_manage_intent_and_status_verified"):
               assert manual[key] is True
           manual["revision"] = os.environ["GITHUB_SHA"]
           (temp / "backup-manual-capture-evidence.json").write_text(json.dumps(manual, indent=2) + "\n")
           PY_COLD
+      - name: Observe the actual published manual archive through the authenticated Backup API
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --locked -p rustok-backup --features graphql --test operator_read operator_graphql_observes_actual_manual_publication_without_authority -- --ignored --exact | tee "$RUNNER_TEMP/backup-operator-manual-publication.log"
+          grep -Fq 'test result: ok. 1 passed; 0 failed;' "$RUNNER_TEMP/backup-operator-manual-publication.log"
       - name: Clean up disposable Docker writers
         if: always()
         shell: bash

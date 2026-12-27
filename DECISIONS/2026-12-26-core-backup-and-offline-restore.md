@@ -62,6 +62,16 @@ before any privileged effect. No automatic lease takeover, capture replay,
 serving cutover or claim admission from an operator HTTP response. Until
 that worker path is available, do not expose a connected Create action
 that would merely queue an unexecutable request or report a completed backup.
+After the independent worker path is verified, connected admission still
+requires explicit deployment opt-in: a serving-side opaque manual destination
+UUID matching the independent worker's pinned vault and the installed manual
+claim schema. Enrollment alone does not select a destination; schedule state
+does not select it either. The deployer must run the matching independent
+worker with adequate polling cadence and current writer/source/vault policy.
+Configuration is not a heartbeat or guarantee that a worker is online, and
+the five-minute admission expiry remains authoritative. Exact status and
+unclaimed cancellation remain accessible to Manage even if the deployment
+disables new admission. No caller-supplied worker, actor or physical binding.
 
 ### Module-level restore compatibility
 

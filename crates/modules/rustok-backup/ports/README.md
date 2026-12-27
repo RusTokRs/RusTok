@@ -13,3 +13,10 @@ reviewed expected revision and bounded schedule fields. No caller-supplied
 actor, worker, mount or connection. Exact historical receipt is distinct
 from the current state; conflicts and uncertain/unavailable results are
 typed. Configuration is not capture or restore authority. See the [owner implementation](../README.md).
+
+`BackupManualCapturePort` admits only an exact request UUID and configured
+enrolled destination, exposes its exact status with lossless epoch strings,
+and permits cancellation of an unclaimed request. All operations require
+current host Manage authority. The settings projection is not worker
+liveness. A published state carries the archive digest, never execution or
+restore authority. Actor, source, worker and physical paths remain private.
