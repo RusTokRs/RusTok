@@ -201,9 +201,10 @@ production provider identity.
 
 The runner's opt-in `--platform-publication` mode uses the same disposable
 PostgreSQL, HTTPS OCI, Vault Transit and mTLS boundaries, plus the actual
-module-build-worker. It generates the canonical Rust template, verifies an
-unpublished SDK package candidate and its exact locked archive closure, then
-submits the source archive and a real durable build request. A test-only local
+module-build-worker. It generates two versions (1.0.0 and 2.0.0) of the
+same canonical Rust template, verifies one unpublished SDK package candidate
+and each exact locked archive closure, then submits the source archives and
+real durable build requests. A test-only local
 supervisor copies the worker-verified cold seed and runs pinned Cargo format,
 check, Clippy, host contract test, WASI compilation, actual Wasmtime scenario
 (including one brokered event call), metadata and RustSec advisory scan.
@@ -211,13 +212,15 @@ The worker independently inspects WIT/component, SBOM and SLSA before KMS
 publication. A read-only Vault token denies signing; the terminal failed build
 cannot stage a release. A new successful request intentionally loses its remote
 reply and recovers the exact worker receipt without a second launch/signature.
-The owner records exactly two queue and two completion events. An independent
+For each version the owner records exactly two queue and two completion events. An independent
 verifier with a denied builder policy rejects the signed artifact, leaving no
 build-service or platform-admission evidence; an authorized owner retry under
 the reviewed policy passes. Author signature and separate marketplace approval
-are still required. The reopened PostgreSQL catalog sees one exact release and
-six typed evidence references; two immutable OCI manifests independently match
-their digests, and Vault audits three successful remote signing responses.
+are still required. The reopened PostgreSQL catalog sees two exact releases
+and six typed evidence references per release. Four immutable OCI manifests
+independently match their digests, and Vault audits six successful remote
+signing responses. Four distinct worker launches and eight publication/read
+leases prove recovery does not redispatch or sign again.
 
 Reproduce the platform path with the independently checksum-verified
 `wasm-tools` 1.263.0 and `cargo-audit` 0.23.0, a fresh local RustSec advisory-db
@@ -292,20 +295,26 @@ python3 scripts/verify/run-kms-publication-fixture.py \
   --sdk-package target/package/rustok-module-sdk-0.1.0.crate
 ```
 
-Both WASM fixture modes extend the generated example with a fixture-author
+Both WASM fixture modes extend each generated version with a fixture-author
 capability-free activation-smoke binding before compilation and signing; the
-original brokered build-test command remains intact. After marketplace
+original brokered build-test command remains intact. The same author and
+namespace are used across versions, a foreign publication request is denied,
+and the second publication requires no host namespace-bootstrap privilege.
+Each failed publication leaves the previously published catalog intact. After marketplace
 publication the same tenant admission and governed-transition fixture used by
 Alloy opens the actual PostgreSQL catalog, downloads the exact component from
 the independently authenticated pull worker, verifies it, saves it in durable
 CAS, registers RBAC permissions, and executes the capability-free binding
 through the local Wasmtime executor. It verifies initial admission and
 activation replay, rejects foreign receipt replay, explicitly finalizes the
-first activation and checks the exact version-specific smoke receipt. The
-installation adds one pull-only lease in either mode, with no additional
-publication or KMS signing. These modes exercise one actual release per
-origin; a separately published WASM successor and governed rollback, server
-authentication and production executor placement remain additional work.
+first activation and checks version-specific smoke receipts for the successor
+and the exact retained predecessor. A denied rollback preserves the successor;
+an authorized rollback and exact replay restore the original installation ID.
+Each origin adds exactly two pull-only installation leases, with no additional
+publication or KMS signing. External-prebuilt repeats its three validation
+pulls per release, with eight total pulls including installation and two
+author-only publication leases. Server authentication and production executor
+placement remain additional work.
 The fixture supplies only host authority/policy and a local default-deny
 Events route for the declared command, not a production capability grant.
 

@@ -2137,6 +2137,47 @@ rollback without relying on workspace source composition.
   actual published WASM releases. Server direct-session/GraphQL authority,
   production isolated placement, full fleet and live IAM/transparency
   remain open; the full workspace suite was not run.
+- [x] Prove governed upgrade and rollback for two actually published WASM
+  versions of the same namespace from each origin. On base `870108b1`,
+  both mounted fixtures generated and independently compiled versions
+  1.0.0 and 2.0.0, with exact separately checked dependency locks, source,
+  descriptor and payload identities. Each used the verified unpublished
+  SDK candidate from that revision
+  (`46bdf3e19d6e0662960603dd0899833e683ea8c04910adf4231bd14a1c1c8d9c`),
+  Rust 1.100.1, wasm-tools 1.263.0, cargo-audit 0.23.0 and RustSec
+  `a2b2d223778c83426a56eee2f20ae3eb3127c50e`.
+  The same fixture author and namespace published both versions; only
+  first-slug bootstrap required host management, foreign create requests
+  were denied and independent marketplace approval remained mandatory.
+  The platform-built path repeated denial and lost-response recovery for
+  each exact build: four distinct launches, four queue/completion event
+  pairs, eight publication/read leases and six successful remote Transit
+  signing responses. The external-prebuilt path repeated policy denial,
+  post-admission crash and fresh owner-authorized restage for both
+  versions: two external author publication leases, six validation pull
+  leases, six remote signatures and zero platform build requests.
+  Each failed or interrupted operation left the prior published catalog
+  unchanged. The independent HTTPS OCI readback matched four immutable
+  manifests per origin. The shared lifecycle fixture exercised installation
+  of both exact published versions with two additional independent mTLS
+  pulls, durable CAS, RBAC registration and actual in-process Wasmtime
+  smoke execution. It finalized the first activation, checked successor
+  and predecessor version-specific receipts, and proved denial under a
+  withdrawn predecessor policy leaves version 2 serving. Authorized
+  rollback and exact replay restored the original version 1 installation
+  ID and RecoveredToPredecessor checkpoint; exactly two admissions, two
+  activations and one rollback remained. Installation replay, activation
+  and rollback neither fetched nor republished nor signed the artifacts
+  again. Both mounted scenarios passed (59 and 64 seconds). The five
+  registry-worker unit tests, Alloy regression and independent private
+  pull-worker regression passed: nine distinct targeted tests, excluding
+  subprocesses for guest preparation and build validation. Strict optional
+  WASM Clippy and the remediation Gatekeeper passed. The same canonical
+  owner and fixture consumer are used for every origin; no production
+  lifecycle path was forked. Server authentication/GraphQL entry,
+  production isolated placement, actual author PKI, public transparency
+  and fleet acceptance remain separate boundaries; full workspace tests
+  were not run.
 - [ ] Deliver private authenticated registry initial admission and mounted
   platform-specific verification. The 2026-12-25 expanded verification on `ccb5204c17` exercised
   71 PostgreSQL owner/integration cases (including real migration and lock

@@ -50,15 +50,6 @@ def read_packages(lock):
 
 def prepare(args, root, test_binary, repo):
     """Prepare source and lock before starting provider credentials or jobs."""
-    source = root / "platform-source"
-    subprocess.run([str(test_binary), "--ignored", "--exact", "prepare_platform_source"],
-                   env={**os.environ, "RUSTOK_PLATFORM_FIXTURE_SOURCE": str(source)}, check=True)
-    # The fixture author explicitly licenses its own source. The SDK candidate
-    # and every locked dependency retain their actual package licenses.
-    manifest = source / "Cargo.toml"
-    contents = manifest.read_text()
-    assert contents.count("publish = false\n") == 1
-    manifest.write_text(contents.replace("publish = false\n", 'publish = false\nlicense = "MIT"\n'))
     sdk_output = root / "sdk-unpacked"
     revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=repo, text=True).strip()
     evidence = subprocess.check_output([
@@ -74,56 +65,70 @@ def prepare(args, root, test_binary, repo):
     # patch/path dependency and carries the independently checked package hash.
     cargo_env = {**os.environ, "RUSTC": str(args.rustc)}
     patch = f'patch.crates-io.rustok-module-sdk.path={json.dumps(str(candidate))}'
-    for command in (["generate-lockfile"], ["fetch", "--locked"]):
-        subprocess.run([str(args.cargo), "--config", patch, *command],
-                       cwd=source, env=cargo_env, check=True)
-    if args.external_publication:
-        # External author builds before any platform request, using the actual
-        # verified SDK candidate patch and exact generated lock; unlike the
-        # platform cold-cache fixture, this does not rewrite the candidate lock.
-        prepare_external_component(args, root, source, patch, cargo_env, test_binary)
-        return None
-    lock_path = source / "Cargo.lock"
-    original_lock = lock_path.read_text()
-    sections = original_lock.split("[[package]]")
-    matching = [i for i, section in enumerate(sections) if section.startswith('\nname = "rustok-module-sdk"\n')]
-    assert len(matching) == 1
-    index = matching[0]
-    assert "source =" not in sections[index] and "checksum =" not in sections[index]
-    version_line = 'version = ' + json.dumps(sdk["version"]) + '\n'
-    assert sections[index].count(version_line) == 1
-    sections[index] = sections[index].replace(
-        version_line, version_line + 'source = "registry+https://github.com/rust-lang/crates.io-index"\n'
-        + 'checksum = ' + json.dumps(sdk["archive_sha256"]) + '\n', 1)
-    lock_path.write_text("[[package]]".join(sections))
     # The provider is deliberately local: it supplies exact checksum-verified
     # archives only, including the unpublished SDK candidate, never a fabricated
     # claim that crates.io published it. The worker independently validates all
     # archive contents and reconstructs the cold sparse index/seed.
     provider = root / "fixture-provider"
     cache = provider / "registry/cache" / CACHE_DIRECTORY
-    cache.mkdir(parents=True)
+    cache.mkdir(parents=True, exist_ok=True)
     cargo_home = Path(os.environ.get("CARGO_HOME", Path.home() / ".cargo"))
-    for package in read_packages(lock_path.read_bytes()):
-        if "source" not in package:
+    lock_digests = {}
+    for version in ("1.0.0", "2.0.0"):
+        source = root / f"platform-source-{version}"
+        subprocess.run([str(test_binary), "--ignored", "--exact", "prepare_platform_source"],
+                       env={**os.environ, "RUSTOK_PLATFORM_FIXTURE_SOURCE": str(source), "RUSTOK_PLATFORM_FIXTURE_VERSION": version}, check=True)
+        # The fixture author explicitly licenses its own source. The SDK candidate
+        # and every locked dependency retain their actual package licenses.
+        manifest = source / "Cargo.toml"
+        contents = manifest.read_text()
+        assert contents.count("publish = false\n") == 1
+        manifest.write_text(contents.replace("publish = false\n", 'publish = false\nlicense = "MIT"\n'))
+        for command in (["generate-lockfile"], ["fetch", "--locked"]):
+            subprocess.run([str(args.cargo), "--config", patch, *command],
+                           cwd=source, env=cargo_env, check=True)
+        if args.external_publication:
+            # External author builds before any platform request, using the actual
+            # verified SDK candidate patch and exact generated lock; unlike the
+            # platform cold-cache fixture, this does not rewrite the candidate lock.
+            prepare_external_component(args, root, source, version, patch, cargo_env, test_binary)
             continue
-        assert package["source"] == "registry+https://github.com/rust-lang/crates.io-index"
-        filename = f'{package["name"]}-{package["version"]}.crate'
-        if package["name"] == "rustok-module-sdk":
-            archive = args.sdk_package
-        else:
-            candidates = [p for p in (cargo_home / "registry/cache").glob("*/" + filename)
-                          if p.is_file() and digest(p.read_bytes()) == "sha256:" + package["checksum"]]
-            assert candidates, f"missing checksum-verified fixture archive {filename}"
-            archive = candidates[0]
-        assert digest(archive.read_bytes()) == "sha256:" + package["checksum"]
-        shutil.copyfile(archive, cache / filename)
+        lock_path = source / "Cargo.lock"
+        original_lock = lock_path.read_text()
+        sections = original_lock.split("[[package]]")
+        matching = [i for i, section in enumerate(sections) if section.startswith('\nname = "rustok-module-sdk"\n')]
+        assert len(matching) == 1
+        index = matching[0]
+        assert "source =" not in sections[index] and "checksum =" not in sections[index]
+        version_line = 'version = ' + json.dumps(sdk["version"]) + '\n'
+        assert sections[index].count(version_line) == 1
+        sections[index] = sections[index].replace(
+            version_line, version_line + 'source = "registry+https://github.com/rust-lang/crates.io-index"\n'
+            + 'checksum = ' + json.dumps(sdk["archive_sha256"]) + '\n', 1)
+        lock_path.write_text("[[package]]".join(sections))
+        for package in read_packages(lock_path.read_bytes()):
+            if "source" not in package:
+                continue
+            assert package["source"] == "registry+https://github.com/rust-lang/crates.io-index"
+            filename = f'{package["name"]}-{package["version"]}.crate'
+            if package["name"] == "rustok-module-sdk":
+                archive = args.sdk_package
+            else:
+                candidates = [p for p in (cargo_home / "registry/cache").glob("*/" + filename)
+                              if p.is_file() and digest(p.read_bytes()) == "sha256:" + package["checksum"]]
+                assert candidates, f"missing checksum-verified fixture archive {filename}"
+                archive = candidates[0]
+            assert digest(archive.read_bytes()) == "sha256:" + package["checksum"]
+            shutil.copyfile(archive, cache / filename)
+        lock_digests[version] = digest(lock_path.read_bytes())
+    if args.external_publication:
+        return None
     advisory_revision = subprocess.check_output(["git", "-C", str(args.advisory_db), "rev-parse", "HEAD"], text=True).strip()
     config = {
         "root": str(root), "provider": str(provider), "test": str(test_binary),
         "audit": str(args.cargo_audit), "audit_db": str(args.advisory_db),
         "advisory_revision": advisory_revision,
-        "lock_digest": digest(lock_path.read_bytes()),
+        "lock_digests": lock_digests,
         "sdk_archive": sdk["archive_sha256"],
     }
     # Generate a self-contained exact launcher/materializer executable. The
@@ -152,10 +157,10 @@ def prepare(args, root, test_binary, repo):
     return image
 
 
-def prepare_external_component(args, root, source, patch, cargo_env, test_binary):
-    output = root / "external-output"
+def prepare_external_component(args, root, source, version, patch, cargo_env, test_binary):
+    output = root / f"external-output-{version}"
     output.mkdir()
-    target_dir = root / "external-compile-target"
+    target_dir = root / f"external-compile-target-{version}"
     cargo_env = {**cargo_env, "CARGO_TARGET_DIR": str(target_dir), "CARGO_BUILD_JOBS": "2"}
     lock = source / "Cargo.lock"
     target = "wasm32-wasip2"
@@ -196,7 +201,6 @@ def prepare_external_component(args, root, source, patch, cargo_env, test_binary
 
 def build_environment(args, root, registry, repository, key, port, image):
     return {
-        "RUSTOK_PLATFORM_FIXTURE_SOURCE": str(root / "platform-source"),
         "RUSTOK_PLATFORM_BUILD_WORKER": str(args.build_worker),
         "RUSTOK_PLATFORM_BUILD_ENDPOINT": f"https://127.0.0.1:{port}",
         "RUSTOK_PLATFORM_BUILD_CLIENT_CLIENT_CERT_PEM": str(root / "allowed.pem"),
@@ -245,7 +249,8 @@ def materialize(config):
     request_identity = request_digest("rustok.module.build.materializer-request.v1", raw)
     assert request_identity == env["RUSTOK_MODULE_DEPENDENCY_MATERIALIZER_REQUEST_DIGEST"]
     source = Path(env["RUSTOK_MODULE_DEPENDENCY_MATERIALIZER_SOURCE_DIR"])
-    assert digest((source / "Cargo.lock").read_bytes()) == config["lock_digest"] == request["dependency_policy"]["lock_digest"]
+    lock_digest = digest((source / "Cargo.lock").read_bytes())
+    assert lock_digest in config["lock_digests"].values() and lock_digest == request["dependency_policy"]["lock_digest"]
     home = Path(env["RUSTOK_MODULE_DEPENDENCY_MATERIALIZER_CARGO_HOME"])
     assert not list(home.iterdir())
     shutil.copytree(Path(config["provider"]) / "registry", home / "registry")
@@ -255,7 +260,7 @@ def materialize(config):
         "protocol_version": 3, "request_digest": request_identity,
         "execution_fence_digest": env["RUSTOK_MODULE_DEPENDENCY_MATERIALIZER_EXECUTION_FENCE_DIGEST"],
         "request_id": request["request_id"], "attempt": request["attempt"],
-        "source_digest": request["source"]["digest"], "dependency_lock_digest": config["lock_digest"],
+        "source_digest": request["source"]["digest"], "dependency_lock_digest": lock_digest,
         "endpoints": endpoints, "outcome": "materialized",
     }))
 
@@ -281,7 +286,8 @@ def launch(config):
         calls.write(request["request_id"] + "\n")
     source, output = (Path(env[key]) for key in ("RUSTOK_MODULE_BUILD_SOURCE_DIR", "RUSTOK_MODULE_BUILD_OUTPUT_DIR"))
     lock = source / "Cargo.lock"
-    assert digest(lock.read_bytes()) == config["lock_digest"] == request["dependency_policy"]["lock_digest"]
+    lock_digest = digest(lock.read_bytes())
+    assert lock_digest == config["lock_digests"][request["expected_version"]] == request["dependency_policy"]["lock_digest"]
     seed, home = Path(env["RUSTOK_MODULE_BUILD_CARGO_CACHE_SEED"]), Path(env["CARGO_HOME"])
     assert seed != home and not list(home.iterdir())
     shutil.copytree(seed, home, dirs_exist_ok=True)
@@ -337,7 +343,7 @@ def launch(config):
                             "--no-yanked", "--deny", "warnings", "--file", lock, "--json"], capture=True))
     assert audit["vulnerabilities"]["count"] == 0 and not audit["vulnerabilities"]["found"], audit
     (root / ("policy-" + request["request_id"] + ".json")).write_bytes(compact({
-        "lock_digest": config["lock_digest"], "sdk_candidate_sha256": config["sdk_archive"],
+        "lock_digest": lock_digest, "sdk_candidate_sha256": config["sdk_archive"],
         "advisory_revision": config["advisory_revision"], "audit": audit,
         "packages": [{"name": row["name"], "version": row["version"], "license": row["license"]}
                      for row in metadata["packages"]],
@@ -358,7 +364,7 @@ def launch(config):
     toolchain = protocol_digest("rustok.module.build.toolchain.v1", request["toolchain"]["rust_toolchain"], target)
     wit = protocol_digest("rustok.module.build.wit.v1", request["wit"]["world"], request["wit"]["version"])
     rustok = {
-        "sourceDigest": request["source"]["digest"], "dependencyLockDigest": config["lock_digest"],
+        "sourceDigest": request["source"]["digest"], "dependencyLockDigest": lock_digest,
         "toolchainDigest": toolchain, "witDigest": wit, "scenarioDigest": comparison["scenario_digest"],
         "scenarioResult": comparison["result"], "sdkVersion": request["authoring"]["sdk_version"],
         "templateVersion": request["authoring"]["template_version"], "expectedModuleSlug": request["expected_module_slug"],
@@ -378,7 +384,7 @@ def launch(config):
     result = {
         "protocol_version": request["protocol_version"], "request_id": request["request_id"],
         "tenant_id": request["context"]["tenant_id"], "attempt": request["attempt"], "outcome": "succeeded",
-        "source_digest": request["source"]["digest"], "dependency_lock_digest": config["lock_digest"],
+        "source_digest": request["source"]["digest"], "dependency_lock_digest": lock_digest,
         "toolchain_digest": toolchain, "wit_digest": wit, "component_digest": payload_digest,
         "sbom_digest": digest(sbom_bytes), "provenance_digest": digest(provenance_bytes),
         "component_interface": {"exports": ["run"], "imports": ["rustok:module/host@1.0.0"]},
@@ -393,7 +399,7 @@ def launch(config):
     raw_result = compact(result)
     receipt = {
         "protocol_version": 8, "request_id": request["request_id"], "source_digest": request["source"]["digest"],
-        "scenario_digest": comparison["scenario_digest"], "attempt": request["attempt"], "dependency_lock_digest": config["lock_digest"],
+        "scenario_digest": comparison["scenario_digest"], "attempt": request["attempt"], "dependency_lock_digest": lock_digest,
         "toolchain_digest": toolchain, "wit_digest": wit, "component_target": target, "cargo_digest": env["RUSTOK_MODULE_BUILD_CARGO_DIGEST"],
         "rustc_digest": env["RUSTOK_MODULE_BUILD_RUSTC_DIGEST"], "request_digest": identity,
         "execution_fence_digest": env["RUSTOK_MODULE_BUILD_EXECUTION_FENCE_DIGEST"],
