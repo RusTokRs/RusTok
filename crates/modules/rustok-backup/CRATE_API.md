@@ -33,3 +33,8 @@ checkpoints, not cutover or serving permission.
   current operator; no serving or deletion authority.
 - `retention_review`: bounded snapshot with count, registration age, active
   hold, recovery-reference and copy-record guards; no physical deletion.
+
+- `initialize_schedule`, `change_schedule`, `schedule_status`: independent
+  append-only UTC interval configuration, request replay and revision CAS.
+- `claim_due`, `abandon_claim`: serialized per-slot claim and explicit
+  no-running-capture reconciliation, never execution authority or automatic replay.

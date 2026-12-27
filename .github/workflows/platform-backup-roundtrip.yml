@@ -192,6 +192,7 @@ jobs:
           target/debug/rustok-backup-control init-catalog --confirm
           target/debug/rustok-backup-control init-vaults --confirm
           target/debug/rustok-backup-control init-retention --confirm
+          target/debug/rustok-backup-control init-schedule --confirm
       - name: Forward migration of restored historical data with canonical runner
         shell: bash
         run: |
@@ -279,6 +280,12 @@ jobs:
           set -euo pipefail
           cargo test --locked -p rustok-backup --test retention retention_holds_and_recovery_references_guard_review -- --ignored --exact | tee "$RUNNER_TEMP/backup-retention.log"
           grep -Fq 'test result: ok. 1 passed; 0 failed;' "$RUNNER_TEMP/backup-retention.log"
+      - name: Verify independent Backup schedule and exclusive firing claims
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --locked -p rustok-backup --test schedule schedule_revisions_and_claims_survive_restart_without_replay -- --ignored --exact | tee "$RUNNER_TEMP/backup-schedule.log"
+          grep -Fq 'test result: ok. 1 passed; 0 failed;' "$RUNNER_TEMP/backup-schedule.log"
       - name: Verify stock Standard scope review without database access
         shell: bash
         run: |

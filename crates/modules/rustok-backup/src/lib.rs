@@ -8,6 +8,8 @@ pub use retention::{
     ArchiveHold, HoldPage, HoldReason, HoldRelease, HoldRequest, RetentionEntry, RetentionPolicy,
     RetentionReview,
 };
+mod schedule;
+pub use schedule::{BackupSchedule, ClaimOutcome, ScheduleChange, ScheduleClaim, ScheduleStatus};
 mod vault;
 pub use catalog::{ArchiveFacts, ArchivePage, ArchiveRecord};
 pub use vault::{ArchiveCopy, VaultPin};
@@ -34,6 +36,8 @@ pub enum LedgerError {
     CatalogAlreadyInitialized,
     #[error("Backup retention schema is already initialized")]
     RetentionAlreadyInitialized,
+    #[error("Backup schedule schema is already initialized")]
+    ScheduleAlreadyInitialized,
     #[error("invalid Backup identity or evidence")]
     Invalid,
     #[error("recovery operation does not exist")]

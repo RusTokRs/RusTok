@@ -715,9 +715,12 @@ structurally rather than through a broad text allowlist.
      remain separate.
      Manual archive holds with immutable exact release and current diagnostic
      retention review protect the newest recorded managed copies, registration
-     age, active holds and every recovery journal reference. Targeted CI pending;
-     current operator authority, transactional deletion fence and actual
+     age, active holds and every recovery journal reference. [Run 52058458408](https://github.com/RusTokRs/RusTok/actions/runs/52058458408) on `5d3a8e63` passed all 22 targeted invocations and scoped formatting. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52058458408/artifacts/17954973371).
+     Current operator authority, transactional deletion fence and actual
      physical retention execution remain open.
+     Independent UTC interval schedule revisions, exclusive due-slot claims and
+     explicit abandonment record scheduling state; no automatic replay or capture
+     authority. Targeted schedule CI pending; worker and terminal capture remain open.
      Production issuer and authenticated placement, complete roster,
      revocation, control-store rollback protection, external reconciliation,
      operation claims, full Core registration and serving remain separate.
