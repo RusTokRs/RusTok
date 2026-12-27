@@ -16,7 +16,8 @@ not execute binding generators or depend on their build scripts.
 - Generate Rust imports, the guest `Guest` trait, and the public component
   export macro from that source.
 - Provide the opt-in capability-only WASI P2 guest runtime for `no_std`
-  authors, without ambient WASI host services.
+  authors, without ambient WASI host services. Its local byte comparison
+  satisfies the compiler's string/slice equality lowering without libc.
 - Expose stable package/world identity constants for author tooling.
 
 ## Interactions
