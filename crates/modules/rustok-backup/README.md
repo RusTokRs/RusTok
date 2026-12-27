@@ -20,7 +20,10 @@ It does not expose a mutation or archive-byte download endpoint.
 ## Entry points
 
 The standalone control CLI and archive utility remain independent of the
-application server. The mandatory Core GraphQL root exposes
+application server. The connected [Backup CLI adapter](cli/README.md) uses
+`rustok-cli backup overview --endpoint https://rustok.example/api/graphql
+--limit 25` with a host credential from the process environment. It calls
+the same GraphQL document and never opens a local database or executes a backup. The mandatory Core GraphQL root exposes
 [`BackupOverview`](contracts/graphql/overview.graphql) via the
 [`rustok-backup-ports`](ports/README.md) owner read contract. Host credentials
 are admitted by existing trusted host ingress; ordinary tenant sessions,
@@ -30,8 +33,8 @@ digest cursor; each page returns a single pinned read-only snapshot of catalog
 metadata and schedule state. Byte lengths, revisions and UTC epoch seconds
 are lossless decimal strings. A missing schedule is distinct from an
 unavailable control store; active worker and physical archive availability
-are not inferred. No capture or restore authority is returned. Connected CLI
-and both Admin workspaces are pending.
+are not inferred. No capture or restore authority is returned. Connected CLI is available in source; both Admin workspaces and privileged
+operator mutations remain pending.
 
 ## Interactions
 

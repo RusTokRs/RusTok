@@ -10,7 +10,7 @@ checkpoints, not cutover or serving permission.
 - `rustok-backup-ports::BackupReadPort::overview`: host-only bounded catalog
   and schedule observation, typed redacted errors; the embedded provider
   checks canonical request-scoped host authority before reading configuration.
-  The GraphQL root maps the same port; no tenant ID, actor ID, raw database
+  The GraphQL root and connected `rustok-backup-cli` use the same port; no tenant ID, actor ID, raw database
   error, archive bytes, path, credential or mutation capability is exposed.
 - `ControlDatabaseConfig`: independently configured private control database
   URI and pinned physical identity.

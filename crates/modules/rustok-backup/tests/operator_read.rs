@@ -53,7 +53,8 @@ async fn operator_graphql_reads_catalog_and_schedule_without_tenant_or_execution
         .await
         .unwrap();
     let expected = ledger.archives(None, 100).await.unwrap();
-    assert_eq!(expected.records.len(), 2);
+    // Retention fixture registers three additional archive catalog facts.
+    assert_eq!(expected.records.len(), 5);
     let schedule = ledger.schedule_status().await.unwrap();
     for request in [
         page(None),
@@ -106,18 +107,25 @@ async fn operator_graphql_reads_catalog_and_schedule_without_tenant_or_execution
         })
     );
     let manage = HostAuthorityContext::manage(Uuid::new_v4()).unwrap();
-    let second = with_host_authority_scope(
-        Some(manage),
-        schema.execute(page(Some(record.facts.archive_sha256.as_str()))),
-    )
-    .await;
-    assert!(second.errors.is_empty(), "{second:?}");
-    let second = second.data.into_json().unwrap();
-    assert_eq!(
-        second["backupOverview"]["records"][0]["archiveSha256"],
-        expected.records[1].facts.archive_sha256
-    );
-    assert!(second["backupOverview"]["nextAfter"].is_null());
+    let mut cursor = record.facts.archive_sha256.as_str();
+    for (index, expected_record) in expected.records.iter().enumerate().skip(1) {
+        let response =
+            with_host_authority_scope(Some(manage), schema.execute(page(Some(cursor)))).await;
+        assert!(response.errors.is_empty(), "{response:?}");
+        let response = response.data.into_json().unwrap();
+        let page = &response["backupOverview"];
+        assert_eq!(page["records"].as_array().unwrap().len(), 1);
+        assert_eq!(
+            page["records"][0]["archiveSha256"],
+            expected_record.facts.archive_sha256
+        );
+        if index + 1 == expected.records.len() {
+            assert!(page["nextAfter"].is_null());
+        } else {
+            assert_eq!(page["nextAfter"], expected_record.facts.archive_sha256);
+        }
+        cursor = expected_record.facts.archive_sha256.as_str();
+    }
     let native = with_host_authority_scope(
         Some(read),
         BackupReader.overview(BackupOverviewRequest {

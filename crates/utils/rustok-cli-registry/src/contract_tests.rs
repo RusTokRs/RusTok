@@ -69,11 +69,11 @@ fn test_selected_distribution_registry_integration() {
     assert_eq!(
         registry.len(),
         if cfg!(any(feature = "full-distribution", feature = "content")) {
-            9
+            10
         } else if cfg!(feature = "digital-case") {
-            6
+            7
         } else {
-            5
+            6
         }
     );
     assert!(!registry.is_empty());
@@ -85,6 +85,13 @@ fn test_selected_distribution_registry_integration() {
     let namespaces: std::collections::BTreeSet<_> =
         commands.iter().map(|c| c.namespace.as_str()).collect();
     assert!(namespaces.contains("core"));
+    assert!(
+        commands
+            .iter()
+            .any(|command| command.matches("backup", "overview")
+                && command.uses_explicit_target
+                && !command.requires_workspace)
+    );
     assert_eq!(
         namespaces.contains("blog"),
         cfg!(any(feature = "full-distribution", feature = "content"))

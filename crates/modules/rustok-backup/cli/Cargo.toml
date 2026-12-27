@@ -1,0 +1,29 @@
+[package]
+name = "rustok-backup-cli"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+readme = "README.md"
+description = "Connected operator CLI adapter for the Backup owner"
+
+[lints]
+workspace = true
+
+[dependencies]
+async-trait.workspace = true
+reqwest.workspace = true
+rustok-backup-ports.workspace = true
+rustok-cli-core.workspace = true
+rustok-runtime.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+async-graphql.workspace = true
+axum.workspace = true
+rustok-api = { workspace = true, features = ["server"] }
+rustok-backup = { workspace = true, features = ["graphql"] }
+tokio.workspace = true
