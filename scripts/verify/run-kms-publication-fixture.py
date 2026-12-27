@@ -101,7 +101,8 @@ def build_test_binary(package, test_name="kms_publication_live", features=None):
 def run_owner_publication(args, root, env, registry_host, test_binary):
     """Mount the actual registry worker and verifier on one migrated database.
 
-    The Rust test drives owner commands and never writes governance rows via SQL.
+    The Rust test drives owner commands. The external crash scenario injects a
+    failed result transaction and advances the disposable claim clock age only.
     """
     pg_data = root / "pg-data"
     pg_port = fixture.free_port()
@@ -232,7 +233,7 @@ def run_owner_publication(args, root, env, registry_host, test_binary):
         if result.returncode != 0:
             names = ["worker-authorized.log", "worker-denied.log", "verifier.log"]
             if args.external_publication:
-                names += ["denied-verifier.log", "pull-worker.log"]
+                names += ["denied-verifier.log", "pull-worker.log", "worker-interrupted.log"]
             if args.platform_publication:
                 names += ["build-denied.log", "build-authorized.log", "denied-verifier.log"]
                 names += [path.name for path in root.glob("launcher-*.log")]
@@ -247,7 +248,7 @@ def run_owner_publication(args, root, env, registry_host, test_binary):
             assert len(launches) == len(set(launches)) == 2, "recovery must not relaunch the successful build"
         elif args.external_publication:
             assert (root / "broker.calls").read_text().splitlines() == ["publish"], "only independent external publisher may obtain a publication lease"
-            assert (root / "pull.calls").read_text().splitlines() == ["pull", "pull"], "expected two independent read leases"
+            assert (root / "pull.calls").read_text().splitlines() == ["pull", "pull", "pull"], "expected denial, interrupted admission, and recovered admission read leases"
         else:
             assert len((root / "broker.calls").read_text().splitlines()) == 5, "expected two publication/read leases per successful job and one denied signing lease"
         return json.loads((root / "owner-published.json").read_bytes())
@@ -440,7 +441,7 @@ json.dump({{"contract":"rustok.registry_credential.pull.response","registry":{re
                             assert denied, "expected a real remote Transit sign denial"
                         if args.external_publication:
                             assert len(signed) == 3, "validation must never sign the external artifact"
-                            print("Live external-prebuilt publication: one real PostgreSQL catalog release, two exact OCI manifests, three independent external KMS signing responses; policy denial and permitted owner retry proved.", flush=True)
+                            print("Live external-prebuilt publication: one real PostgreSQL catalog release, two exact OCI manifests, three independent external KMS signing responses; policy denial, post-admission interruption and fresh owner review/retry proved.", flush=True)
                         elif args.platform_publication:
                             assert len(signed) == 3, "recovery must not sign a second time"
                             print("Live platform-built publication: one real PostgreSQL catalog release, two exact OCI manifests, three remote KMS signing responses; denied build, lost-response recovery and independent policy denial/retry proved.", flush=True)

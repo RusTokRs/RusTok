@@ -471,7 +471,7 @@ impl SeaOrmModuleGovernanceService {
                 .query_one_raw(Statement::from_sql_and_values(
                     backend.db_backend(),
                     format!(
-                        "SELECT id, recorded_request_revision, attachment_revision, stage_revision FROM registry_publication_evidence \
+                        "SELECT id, recorded_request_revision, attachment_revision, stage_revision, validation_job_id FROM registry_publication_evidence \
                          WHERE request_id = {} AND evidence_digest_sha256 = {}",
                         mark(1),
                         mark(2),
@@ -489,6 +489,16 @@ impl SeaOrmModuleGovernanceService {
                             .to_string(),
                     )
                 })?;
+            // An external admission is not a job-independent success receipt.
+            // Even an identical verifier fingerprint cannot be replayed by a
+            // successor claim; the stage must be explicitly re-reviewed.
+            if artifact_origin == ModulePublicationArtifactOrigin::ExternalPrebuilt.as_str()
+                && platform_admission.is_some()
+                && optional_column::<String>(&existing, "validation_job_id")?.as_ref()
+                    != validation_claim.map(|claim| &claim.validation_job_id)
+            {
+                return Err(ModuleGovernanceError::PublishRequestMissingExternalPrebuiltStage);
+            }
             let evidence_id: String = existing.try_get("", "id").map_err(store_error)?;
             // A staged duplicate may return only the reviewed current
             // revision or the original settled revision. It must never

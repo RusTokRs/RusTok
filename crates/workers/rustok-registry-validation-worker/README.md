@@ -127,6 +127,18 @@ request. The deadline does not itself interrupt an external IO operation.
 Only current contiguous evidence revisions attributed to that exact job can
 advance its reviewed revision. Terminal replay is exact and read-only.
 
+If an external-prebuilt job dies after its admission transaction commits but
+before the result transaction, the admission is immutable history, not a
+replacement claim's pass witness. Poll while the original lease is live. After
+expiry, the owner reports `stage_external_prebuilt`: a platform module manager
+must re-review the same metadata/OCI identity and create a fresh stage using
+the latest request revision. The request then exposes `trigger_validation`.
+A new enqueue retires the expired job and issues a new validation claim; the
+replacement worker pulls and independently verifies the already published
+artifact, with no publication credentials or KMS operations. Only the new
+stage's admission may settle the new claim. A successful result still requires
+separate marketplace approval before release publication.
+
 
 ## Known Limitations / Pending Implementation
 
@@ -237,7 +249,12 @@ provenance and identity, and the registry worker obtains its executable only
 through the separate mTLS pull worker. The runner checks that validation never
 uses the publication broker or the signer, and checks owner rejection/retry
 and independent marketplace approval against a fresh migrated PostgreSQL
-catalog. No platform build request is allowed.
+catalog. The external scenario also injects a failed terminal transaction after
+admission, kills the validation process, advances only the test claim's age
+and restores its database guard, then runs the real replacement worker after
+operator restage. The expected broker trace is one publication and three
+pull-only leases (denied, interrupted, recovered); three KMS responses remain
+from the independent author alone. No platform build request is allowed.
 
 Use the same verified SDK candidate, pinned tools and RustSec snapshot as the
 platform fixture. Build the additional pull executable and select the external

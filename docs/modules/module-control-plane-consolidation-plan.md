@@ -2001,6 +2001,39 @@ rollback without relying on workspace source composition.
   admission transaction but before job-result settlement, followed by claim
   expiry/recovery, remains a separate crash-reconciliation gate. A new claim
   must never inherit the prior claim's admission as its own result witness.
+  The owner now rejects requeueing a consumed external stage and projects
+  fresh operator review after lease expiry. After authorized staging of the
+  same attachment and OCI identity, a new job retires the expired attempt and
+  obtains independent admission without external publication or signing.
+  The old claim and admission are retained; neither can settle its successor.
+  Separate mounted process-loss and follow-on installation acceptance remain
+  required.
+- [x] Prove owner-level external-prebuilt recovery after admission commits and
+  the validation worker loses its result. On base `1f5919fc` the new
+  [recovery integration tests](../../crates/modules/rustok-modules/tests/external_publication_recovery_tests.rs)
+  ran the registry migration chain and real owner upload, review, queue,
+  admission and result commands on SQLite and PostgreSQL 17.12. The test
+  advances only the fixture claim's age, restoring the original immutable
+  claim guard before owner calls; it does not wait a physical 15 minutes.
+  The live job is pollable; expiry denies the old claim and fresh enqueue on
+  the consumed stage. Only platform-authorized restage of the same attachment
+  and exact OCI identity permits another claim. The replacement cannot pass
+  without its own admission, cannot write against the old stage, and can
+  settle and replay only its own exact terminal result. Both lifecycle
+  projections recover validation guidance, one author signature remains,
+  both admissions remain immutable, exactly one expired and one successful
+  job remain, and no release is automatically published. On the same owner
+  source 61 governance and five producer/evidence local tests plus five
+  existing live PostgreSQL regressions passed: 73 distinct targeted checks
+  including the two new migration-backed cases. Both new tests passed again
+  on combined base `31ee68c4`; the concurrent Backup Admin changes do not
+  modify the external owner or validation-worker contracts. The strict
+  remediation Gatekeeper passed both affected packages on that combined base;
+  the optional mounted test binary compiled with `platform-publication-fixture`.
+  The mounted external publication fixture now also contains deterministic terminal-transaction
+  fault injection, real worker process loss and restored claim guards; it
+  must separately be executed against the full provider stack to prove
+  unchanged external publication/signature counts and catalog readback.
 - [ ] Deliver private authenticated registry initial admission and mounted
   platform-specific verification. The 2026-12-25 expanded verification on `ccb5204c17` exercised
   71 PostgreSQL owner/integration cases (including real migration and lock
