@@ -25,3 +25,45 @@ pub async fn fetch_overview(
             .map_err(|_| BackupReadError::Unavailable)?,
     }
 }
+
+use rustok_backup_ports::{
+    BackupScheduleChangeRequest, BackupScheduleError, BackupScheduleReceipt,
+    BackupScheduleSettings,
+    graphql::{validate_schedule_receipt, validate_schedule_settings},
+};
+
+pub async fn fetch_schedule_settings(
+    path: UiTransportPath,
+    token: Option<String>,
+    tenant: Option<String>,
+    locale: Option<String>,
+) -> Result<BackupScheduleSettings, BackupScheduleError> {
+    match path {
+        UiTransportPath::Graphql => graphql_adapter::schedule_settings(token, tenant, locale).await,
+        UiTransportPath::NativeServer => validate_schedule_settings(
+            native_server_adapter::backup_schedule_settings_native()
+                .await
+                .map_err(|_| BackupScheduleError::Unavailable)??,
+        ),
+    }
+}
+
+pub async fn change_schedule(
+    path: UiTransportPath,
+    request: BackupScheduleChangeRequest,
+    token: Option<String>,
+    tenant: Option<String>,
+    locale: Option<String>,
+) -> Result<BackupScheduleReceipt, BackupScheduleError> {
+    match path {
+        UiTransportPath::Graphql => {
+            graphql_adapter::change_schedule(request, token, tenant, locale).await
+        }
+        UiTransportPath::NativeServer => validate_schedule_receipt(
+            native_server_adapter::backup_change_schedule_native(request.clone())
+                .await
+                .map_err(|_| BackupScheduleError::Unavailable)??,
+            &request,
+        ),
+    }
+}

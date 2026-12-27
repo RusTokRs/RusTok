@@ -16,9 +16,11 @@ hydrate = ["leptos/hydrate", "rustok-auth-ui/hydrate", "rustok-grid-leptos/hydra
 ssr = ["leptos/ssr", "rustok-auth-ui/ssr", "rustok-grid-leptos/ssr", "rustok-ui-leptos/ssr", "dep:rustok-backup"]
 
 [dependencies]
+chrono.workspace = true
+uuid.workspace = true
 leptos.workspace = true
 rustok-auth-ui = { workspace = true, default-features = false }
-rustok-backup = { workspace = true, optional = true, features = ["operator-read"] }
+rustok-backup = { workspace = true, optional = true, features = ["operator-control"] }
 rustok-backup-ports.workspace = true
 rustok-graphql.workspace = true
 rustok-grid.workspace = true

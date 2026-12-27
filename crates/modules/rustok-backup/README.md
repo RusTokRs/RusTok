@@ -36,10 +36,11 @@ are lossless decimal strings. A missing schedule is distinct from an
 unavailable control store; active worker and physical archive availability
 are not inferred. No capture or restore authority is returned. Connected CLI has passed targeted CI. The [Leptos Backup workspace](admin/README.md)
 and [Next Backup workspace](../../../apps/next-admin/packages/backup/README.md)
-use the existing shared grids and cursor pagination. They only read the catalog
-and schedule via the independently authorized owner. UI runtime verification and scriptless standalone parity remain pending.
-Schedule configuration is a separate Manage-only operation; connected
-CLI and UI mutation consumers remain pending.
+use the existing shared grids and cursor pagination. They read the catalog and schedule via the independently authorized owner.
+The separate schedule editor is now implemented in both interactive Admin
+clients using existing UI controls and explicitly admitted Manage operations.
+UI runtime mutation verification, scriptless standalone parity and connected
+CLI mutation remain pending.
 
 ## Connected schedule management
 
@@ -63,9 +64,7 @@ configuration. A lost/failed response is not proof that no write occurred;
 retry only the exact request identity. The server never calls the capture
 executor; open claims are not abandoned or rewound. Both receipt and settings
 explicitly deny capture/restore authority. The real owner GraphQL/native
-port passed [Roundtrip 52117187064](https://github.com/RusTokRs/RusTok/actions/runs/52117187064) on `e9efc3c`; all 30 exact invocations and scoped formatting passed. The compiled Core mount check is pending in [Core 52117187104](https://github.com/RusTokRs/RusTok/actions/runs/52117187104). Connected
-client forms, schedule deployment controls and create-now workflow remain
-outside this increment.
+port passed [Roundtrip 52117187064](https://github.com/RusTokRs/RusTok/actions/runs/52117187064) on `e9efc3c`; all 30 exact invocations and scoped formatting passed. [Core 52117187104](https://github.com/RusTokRs/RusTok/actions/runs/52117187104) passed both jobs (six exact invocations including the compiled Core mount and guard). Connected client forms now consume this contract; their client/browser verification, deployment controls, connected CLI mutation and create-now workflow remain open.
 
 ## Interactions
 

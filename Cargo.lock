@@ -13194,6 +13194,7 @@ name = "rustok-backup-admin"
 version = "0.1.0"
 dependencies = [
  "any_spawner",
+ "chrono",
  "leptos",
  "rustok-auth-ui",
  "rustok-backup",
@@ -13208,6 +13209,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tokio",
+ "uuid",
 ]
 
 [[package]]

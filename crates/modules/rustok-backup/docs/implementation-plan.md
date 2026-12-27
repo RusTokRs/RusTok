@@ -183,4 +183,23 @@ An unavailable result is uncertain, not a retry with a new UUID. The API
 never claims a slot or triggers capture; it preserves existing claim and
 catalog state. CI checks owner scope before configuration, real PostgreSQL
 mutation/denial/concurrent CAS/replay and actual compiled Core mounting.
-[Roundtrip 52117187064](https://github.com/RusTokRs/RusTok/actions/runs/52117187064) on `e9efc3c` passed all 30 exact invocations including the real PostgreSQL `operator_graphql_changes_only_reviewed_schedule_revision` case and scoped formatting; [Workflow Quality 52117187083](https://github.com/RusTokRs/RusTok/actions/runs/52117187083) passed. The compiled Core scope and mounting check is still running in [Core 52117187104](https://github.com/RusTokRs/RusTok/actions/runs/52117187104). Connected Next/Leptos schedule forms and native/CLI consumers remain next, and deployment/capture/restore authority stays separate.
+[Roundtrip 52117187064](https://github.com/RusTokRs/RusTok/actions/runs/52117187064) on `e9efc3c` passed all 30 exact invocations including the real PostgreSQL `operator_graphql_changes_only_reviewed_schedule_revision` case and scoped formatting; [Workflow Quality 52117187083](https://github.com/RusTokRs/RusTok/actions/runs/52117187083) passed. [Core 52117187104](https://github.com/RusTokRs/RusTok/actions/runs/52117187104) passed both jobs and six exact invocations including the Manage scope guard and actual compiled Core mounting/denial. Deployment/capture/restore authority stays separate.
+
+Both interactive Admin implementations now provide the separate Manage-only
+schedule editor below the primary shared-grid backup catalog. Existing
+platform Card, Button, Label, Checkbox, Input and Select controls and
+localized EN/RU messages are reused. Next uses the shared GraphQL gateway;
+Leptos CSR uses the canonical documents and hydrated native calls use the
+same owner schedule port. Settings require an explicit read before editing.
+UTC first due time and bounded interval are validated by the model and owner;
+only enrolled vault IDs can be selected. A synchronous session-scoped lease
+retains exact request UUID/payload on an uncertain result; retry uses only
+those bytes, and discard after reviewing a fresh current configuration does
+not undo a possible earlier commit. Every mutation response requires exact
+revision/identity/fields and false execution flags, followed by a fresh
+settings and catalog read. Denial and unavailable settings do not expose
+editing controls. A changed authenticated session discards the prior UI
+state. Owner transport/model/native denial and portable graph/host type
+checks are targeted in CI. Actual Manage browser interaction and mounted
+native acceptance, scriptless standalone, connected CLI change, create-now,
+retention actions and restore workflow remain pending. No serving authority.

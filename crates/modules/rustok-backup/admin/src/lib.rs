@@ -1,4 +1,4 @@
-//! Installation-wide, read-only Backup Admin workspace.
+//! Installation-wide Backup Admin catalog and schedule workspace.
 pub mod core;
 mod i18n;
 pub mod model;
