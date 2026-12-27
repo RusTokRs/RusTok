@@ -77,6 +77,7 @@ pub(super) struct Review {
     pub(super) live: Arc<AtomicBool>,
     pub(super) actor: Uuid,
     pub(super) admission_live: Arc<AtomicBool>,
+    pub(super) publication_live: Arc<AtomicBool>,
 }
 #[async_trait]
 impl NativeReleaseQualificationAuthorizer for Review {
@@ -104,6 +105,20 @@ impl NativeReleaseAdmissionAuthorizer for Review {
         }
         self.authorize_qualification(tx, &command.qualification)
             .await
+    }
+}
+
+#[async_trait]
+impl NativeReleaseBundlePublicationAuthorizer for Review {
+    async fn authorize_bundle_publication(
+        &self,
+        tx: &DatabaseTransaction,
+        command: &NativeReleaseQualificationCommand,
+    ) -> Result<NativeReleaseQualificationAuthority, NativeServerPublicationError> {
+        if !self.publication_live.load(Ordering::SeqCst) {
+            return Err(NativeServerPublicationError::Unauthorized);
+        }
+        self.authorize_qualification(tx, command).await
     }
 }
 
@@ -157,6 +172,8 @@ pub(super) struct FixtureEvidenceVerifier {
     pub(super) bundle: Option<SignedDocument>,
     pub(super) admission_live: Arc<AtomicBool>,
     pub(super) revoke_bundle: Arc<AtomicBool>,
+    pub(super) publication_live: Arc<AtomicBool>,
+    pub(super) revoke_publication: Arc<AtomicBool>,
 }
 
 #[async_trait]
@@ -173,6 +190,9 @@ impl NativeReleaseEvidenceVerifier for FixtureEvidenceVerifier {
         assert_eq!(&receipt.authority, authority);
         if self.revoke.swap(false, Ordering::SeqCst) {
             self.live.store(false, Ordering::SeqCst);
+        }
+        if self.revoke_publication.swap(false, Ordering::SeqCst) {
+            self.publication_live.store(false, Ordering::SeqCst);
         }
         Ok(NativeReleaseEvidenceDocuments {
             build: self

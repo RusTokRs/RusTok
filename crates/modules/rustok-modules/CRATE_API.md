@@ -56,6 +56,12 @@ and makes injected clock/ID/event-writer infrastructure request-dependent.
   checks all evidence and independently selected observed Cargo input-set
   digest and role coverage, and rechecks authority and the live lease. The
   sealed qualification derives the canonical complete bundle payload.
+  `prepare_bundle_publication` additionally requires a distinct
+  `NativeReleaseBundlePublicationAuthorizer`, issues a sealed ephemeral
+  `NativeReleaseBundlePublication`, and
+  `ensure_bundle_publication_current` fences each subsequent external
+  credential/registry/KMS boundary against the same owner-reviewed source,
+  publication, policy and live lease. No JSON verdict may issue a permit.
   `admit` additionally requires `NativeReleaseAdmissionAuthorizer` and
   `NativeReleaseBundleVerifier`, the exact fourth signed referrer, and current
   authority before recording one immutable native admission receipt. Exact

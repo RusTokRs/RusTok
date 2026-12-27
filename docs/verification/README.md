@@ -230,7 +230,9 @@ registration age and the newest historically recorded managed copies.
 [Run 52058458408](https://github.com/RusTokRs/RusTok/actions/runs/52058458408) on `5d3a8e63` passed all 22 targeted invocations and scoped formatting. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52058458408/artifacts/17954973371). No removal or current authority implied.
 Independent schedule revisions and per-slot claims now record UTC interval
 configuration, revision CAS, no automatic replay and explicit abandonment.
-Targeted schedule CI pending; automatic physical capture is not yet wired.
+The one-shot quiesced adapter now connects an exclusive due slot to actual
+PostgreSQL + Storage capture and terminal vault publication after readback.
+Targeted schedule/capture CI pending; automatic fencing and runtime remain open.
 
 ## Main Documents
 

@@ -38,3 +38,7 @@ checkpoints, not cutover or serving permission.
   append-only UTC interval configuration, request replay and revision CAS.
 - `claim_due`, `abandon_claim`: serialized per-slot claim and explicit
   no-running-capture reconciliation, never execution authority or automatic replay.
+
+- `initialize_capture_publication`, `start_scheduled_capture`, `finish_scheduled_capture`,
+  `scheduled_publication`: exact immutable source identity/start and terminal
+  archive/vault receipt following trusted physical readback. No automatic replay.

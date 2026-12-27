@@ -11,11 +11,13 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 mod admission;
+mod publication;
 pub use admission::{
     MAX_NATIVE_RELEASE_BUNDLE_BYTES, NATIVE_RELEASE_BUNDLE_MEDIA_TYPE,
     NativeReleaseAdmissionAuthorizer, NativeReleaseAdmissionCommand, NativeReleaseAdmissionReceipt,
     NativeReleaseBundlePayload, NativeReleaseBundleReference, NativeReleaseBundleVerifier,
 };
+pub use publication::{NativeReleaseBundlePublication, NativeReleaseBundlePublicationAuthorizer};
 
 use crate::{
     ModuleCommandContext, ModuleStaticDistributionRole, NativeCandidateLease,

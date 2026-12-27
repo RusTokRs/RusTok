@@ -720,7 +720,10 @@ structurally rather than through a broad text allowlist.
      physical retention execution remain open.
      Independent UTC interval schedule revisions, exclusive due-slot claims and
      explicit abandonment record scheduling state; no automatic replay or capture
-     authority. Targeted schedule CI pending; worker and terminal capture remain open.
+     authority. The one-shot privileged archive adapter performs operator-drained
+     capture using a pinned separate source, and journals terminal vault publication
+     only after durable verified readback. Targeted schedule/capture CI pending;
+     automatic complete owner staging, writer fencing and scheduler runtime remain open.
      Production issuer and authenticated placement, complete roster,
      revocation, control-store rollback protection, external reconciliation,
      operation claims, full Core registration and serving remain separate.

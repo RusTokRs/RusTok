@@ -56,14 +56,14 @@ fn native_release_qualification_input_policy_is_exact_and_order_independent() {
 }
 
 #[tokio::test]
-async fn native_release_qualification_owner_reads_receipt_and_rechecks_live_policy() {
+async fn native_release_qualification_native_release_handoff_owner_fences() {
     let (db, base_hash) = setup().await;
     owner_contract(db, base_hash).await;
 }
 
 #[tokio::test]
 #[ignore = "requires an explicitly disposable PostgreSQL server"]
-async fn native_release_qualification_postgres_owner_contract() {
+async fn native_release_qualification_native_release_handoff_postgres_owner_contract() {
     let url = std::env::var("RUSTOK_NATIVE_RELEASE_TEST_DATABASE_URL")
         .expect("set explicit disposable PostgreSQL URL");
     let name = rustok_test_utils::unique_postgres_database_name("native_release_qualification");
@@ -233,6 +233,7 @@ async fn owner_contract(db: DatabaseConnection, base_hash: String) {
     };
     let live = Arc::new(AtomicBool::new(true));
     let admission_live = Arc::new(AtomicBool::new(true));
+    let publication_live = Arc::new(AtomicBool::new(true));
     let review = Review {
         authority: NativeReleaseQualificationAuthority {
             publication: publication_authority,
@@ -244,6 +245,7 @@ async fn owner_contract(db: DatabaseConnection, base_hash: String) {
         live: live.clone(),
         actor: command.context.actor_id,
         admission_live: admission_live.clone(),
+        publication_live: publication_live.clone(),
     };
     let verifier = FixtureEvidenceVerifier {
         key: key.verifying_key(),
@@ -255,6 +257,8 @@ async fn owner_contract(db: DatabaseConnection, base_hash: String) {
         bundle: None,
         admission_live: admission_live.clone(),
         revoke_bundle: Arc::new(AtomicBool::new(false)),
+        publication_live: publication_live.clone(),
+        revoke_publication: Arc::new(AtomicBool::new(false)),
     };
     let service = |review: Review, verifier: FixtureEvidenceVerifier| {
         plane.native_release_qualification(
@@ -357,6 +361,52 @@ async fn owner_contract(db: DatabaseConnection, base_hash: String) {
     ));
     live.store(true, Ordering::SeqCst);
     assert!(authority.qualify(command.clone()).await.is_ok());
+    // A successful qualification alone cannot acquire signing permission.
+    publication_live.store(false, Ordering::SeqCst);
+    let before = verifier.calls.load(Ordering::SeqCst);
+    assert!(matches!(
+        authority.prepare_bundle_publication(command.clone()).await,
+        Err(NativeServerPublicationError::Unauthorized)
+    ));
+    assert_eq!(verifier.calls.load(Ordering::SeqCst), before);
+    publication_live.store(true, Ordering::SeqCst);
+    // Revoke the independent publication grant during evidence verification.
+    verifier.revoke_publication.store(true, Ordering::SeqCst);
+    assert!(matches!(
+        authority.prepare_bundle_publication(command.clone()).await,
+        Err(NativeServerPublicationError::Unauthorized)
+    ));
+    publication_live.store(true, Ordering::SeqCst);
+    let permit = authority
+        .prepare_bundle_publication(command.clone())
+        .await
+        .unwrap();
+    assert_eq!(permit.payload(), first.bundle_payload());
+    authority
+        .ensure_bundle_publication_current(&permit)
+        .await
+        .unwrap();
+    let calls = verifier.calls.load(Ordering::SeqCst);
+    // Multiple side-effect fences do not repeat the expensive evidence transfer.
+    authority
+        .ensure_bundle_publication_current(&permit)
+        .await
+        .unwrap();
+    assert_eq!(verifier.calls.load(Ordering::SeqCst), calls);
+    publication_live.store(false, Ordering::SeqCst);
+    assert!(matches!(
+        authority.ensure_bundle_publication_current(&permit).await,
+        Err(NativeServerPublicationError::Unauthorized)
+    ));
+    publication_live.store(true, Ordering::SeqCst);
+    let mut changed = review.clone();
+    changed.authority.policy_revision = "changed-release-policy".into();
+    assert!(matches!(
+        service(changed, verifier.clone())
+            .ensure_bundle_publication_current(&permit)
+            .await,
+        Err(NativeServerPublicationError::Unauthorized)
+    ));
     admission::check(
         &db,
         &plane,
@@ -368,6 +418,16 @@ async fn owner_contract(db: DatabaseConnection, base_hash: String) {
         &first,
     )
     .await;
+    // Publication permission cannot be reused after immutable admission,
+    // even when the original private journal is absent.
+    assert!(matches!(
+        authority.prepare_bundle_publication(command.clone()).await,
+        Err(NativeServerPublicationError::ReleaseConflict)
+    ));
+    assert!(matches!(
+        authority.ensure_bundle_publication_current(&permit).await,
+        Err(NativeServerPublicationError::ReleaseConflict)
+    ));
     let tx = db.begin().await.unwrap();
     let error = admission_migration
         .down(&SchemaManager::new(&tx))
@@ -388,4 +448,10 @@ async fn owner_contract(db: DatabaseConnection, base_hash: String) {
         .await
         .unwrap();
     assert!(authority.qualify(command).await.is_err());
+    assert!(
+        authority
+            .ensure_bundle_publication_current(&permit)
+            .await
+            .is_err()
+    );
 }

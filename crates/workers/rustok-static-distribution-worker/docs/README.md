@@ -261,9 +261,18 @@ The new owner qualification and admission service derives a separate canonical
 complete-role manifest from the immutable owner receipt, verified SBOM/test
 evidence, independent exact input policy and current role selection. It only
 records a release after the fourth distinct signed referrer matches those
-exact canonical bytes. External publisher handoff for that manifest must
-preserve live qualification and signing authority; the current server handoff
-does not publish or admit it automatically.
+exact canonical bytes. The separate `NativeServerHandoff::run_release` now composes the actual
+owner qualification/publication/admission services and concrete immutable
+bundle publisher under the same live lease. The publisher requires the
+sealed owner permit and rechecks the separate publication grant and exact
+server/source/plan/policy before credentials and every registry/KMS side
+effect (no paused owner lock during I/O). A distinct create-new fsynced
+release-attempt marker binds the payload digest, exact command and lease;
+the signed journal retains the full fourth artifact/signature and admission
+intent. Exact replay never builds or signs again; an incomplete attempt
+requires reconciliation. The server-only handoff is unchanged and never
+adopts a full release. External transport/launcher and installer readiness
+remain separate; no production rollout is done by this worker.
 
 The rollout controller must still verify this inventory and materialize the
 companion at the configured executable path. A successful native build or

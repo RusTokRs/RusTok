@@ -53,3 +53,14 @@ Trusted CI executor and evidence publisher boundary for reviewed native module p
 
 ## Verification & Test Coverage
 - Unit tests verify Cargo manifest standards, API contract completeness, job/publisher configuration validation invariants, debug formatting, and CycloneDX/SLSA generation logic.
+
+The host-composed `NativeServerHandoff::run_release` consumes an exact
+`NativeReleaseHandoffRequest` (original server request and independent
+platform context). It requires the actual lease/publication owner and
+qualification/publication/admission service, drives the fourth signed
+manifest with the current sealed publication permit, and durably journals
+the exact complete release admission command before attempting settlement.
+Replay uses the exact immutable coordinates and current authority, never
+another signature. Returns the immutable `NativeReleaseAdmissionReceipt`,
+not installation or serving activation. The existing promoted-worker
+transport remains separate; external native transport/launcher is not wired.

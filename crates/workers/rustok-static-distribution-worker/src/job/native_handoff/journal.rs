@@ -153,12 +153,17 @@ impl Journal {
     }
 }
 
-fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T, NativeServerHandoffError> {
+pub(super) fn read_json<T: serde::de::DeserializeOwned>(
+    path: &Path,
+) -> Result<T, NativeServerHandoffError> {
     let bytes = read_bounded_regular(path, MAX_JOURNAL_BYTES)?;
     serde_json::from_slice(&bytes).map_err(|_| NativeServerHandoffError::InvalidAttempt)
 }
 
-fn write_json_new<T: Serialize>(path: &Path, contents: &T) -> Result<(), NativeServerHandoffError> {
+pub(super) fn write_json_new<T: Serialize>(
+    path: &Path,
+    contents: &T,
+) -> Result<(), NativeServerHandoffError> {
     let bytes =
         serde_json::to_vec(contents).map_err(|_| NativeServerHandoffError::InvalidAttempt)?;
     if bytes.len() as u64 > MAX_JOURNAL_BYTES {

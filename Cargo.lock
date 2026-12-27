@@ -17746,6 +17746,7 @@ dependencies = [
  "rustok-build-publication",
  "rustok-modules",
  "rustok-runtime",
+ "rustok-sandbox",
  "rustok-storage",
  "rustok-verification-transport",
  "rustok-worker-transport",
@@ -17755,6 +17756,7 @@ dependencies = [
  "tokio",
  "tonic",
  "tracing",
+ "uuid",
 ]
 
 [[package]]

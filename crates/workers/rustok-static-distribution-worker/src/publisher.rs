@@ -28,6 +28,8 @@ use crate::{
 };
 
 mod evidence;
+mod native_bundle;
+pub(crate) use native_bundle::publish_qualified_native_bundle;
 pub(crate) mod native_evidence;
 pub(crate) use evidence::{build_cyclonedx_sbom, build_slsa_provenance};
 
@@ -182,6 +184,8 @@ pub enum StaticDistributionPublisherError {
     InvalidInput(String),
     #[error("static distribution publisher operation failed: {0}")]
     Publication(String),
+    #[error(transparent)]
+    Owner(#[from] rustok_modules::NativeServerPublicationError),
     #[error("static distribution publisher I/O failed: {0}")]
     Io(String),
 }
@@ -647,7 +651,7 @@ pub async fn publish_signed_native_server(
             .validate_for(&artifact, &signature, &build_evidence)
             .map_err(|error| StaticDistributionPublisherError::InvalidInput(error.to_string()))?;
         authority.ensure()?;
-        Ok(SignedNativeServerArtifact {
+        Ok::<_, StaticDistributionPublisherError>(SignedNativeServerArtifact {
             artifact,
             signature,
             build_evidence,

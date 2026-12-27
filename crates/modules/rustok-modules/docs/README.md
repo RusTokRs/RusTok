@@ -2180,9 +2180,12 @@ signed complete bundle bytes and all eight distinct coordinates are required
 before recording `module_native_release_admissions`. The ledger is immutable,
 fenced against the current publication/base/live lease, and re-verifies
 exact replay; empty rollback only. It is not a rollout or installation.
-Production publication of the complete signed manifest, Core/UI release
-qualification, deployment-owned KMS/registry and verified installer/serving
-remain separate. The observed Cargo input set is not a frontend, broker or
+The independent bundle publication authorizer now issues a sealed ephemeral
+permit, and revalidates it before each external credential/registry/KMS
+boundary. The worker's full in-process handoff publishes the fourth signed
+manifest and journals the exact admission command before independent owner
+settlement. External launch/transport, actual Core/UI release qualification,
+deployment-owned KMS/registry and verified installer/serving remain separate. The observed Cargo input set is not a frontend, broker or
 runtime linkage SBOM.
 
 Publish-request identities retain the complete `rpr_` plus SHA-256

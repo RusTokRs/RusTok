@@ -1,6 +1,7 @@
 //! Orchestration for an admitted native candidate, separate from promotion jobs.
 //! A signed publication is journaled before contacting the Modules owner. The
-//! return value is only a verified server publication, not release admission.
+//! server-only return value is a verified publication. The separate complete
+//! release handoff requires independent qualification, signing and admission.
 
 use std::{future::Future, path::Path, sync::Arc, time::Duration};
 
@@ -25,7 +26,9 @@ use crate::{StaticDistributionPublisherError, publish_signed_native_server};
 const HEARTBEAT: Duration = Duration::from_secs(60);
 const RENEW_TIMEOUT: Duration = Duration::from_secs(30);
 mod journal;
+mod release;
 use journal::{Journal, JournalState, SignedCommand};
+pub use release::NativeReleaseHandoffRequest;
 
 #[cfg(test)]
 mod tests;

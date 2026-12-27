@@ -1687,6 +1687,91 @@ Actual targeted execution is therefore reported against its tested base,
 not claimed as re-executed after the final main sync. Doctor and scoped
 formatting/diff checks run on the final integration.
 
+### Live native complete-bundle publication handoff
+
+The owner now issues a sealed ephemeral complete-bundle publication permit
+only after a distinct publisher action authorization, independent release
+qualification, and a current source/receipt/lease/policy fence. Qualification
+alone is neither signing authority nor permission to admit. The publication
+permit cannot be constructed or deserialized from worker-provided bytes. The
+concrete native publisher reads the exact receipt-pinned configuration,
+requires the reviewed repository and private-key-only KMS mode, and encodes
+only the owner-selected canonical manifest. Before acquiring credentials,
+before publishing that manifest as a fourth server-attached OCI referrer,
+before KMS signing that exact distinct manifest, before publishing its
+signature referrer, and before returning coordinates, recheck the independent
+owner publication grant, original receipt/plan/base and live lease plus
+credential/deadline fences. Reject an aliased prior server/evidence subject
+before signing, and all eight coordinate aliases at settlement. Neither an
+already in-flight external action nor an orphaned artifact is an admission.
+
+`NativeServerHandoff::run_release` composes the real server handoff, owner
+qualification/publication/admission services, complete-bundle OCI/KMS
+producer and same live lease heartbeat. The independent release operation
+context supplies no role or policy verdict. A separate create-new fsynced
+marker commits the canonical payload digest and exact server/lease/release
+context before external signing work. A second create-new fsynced record
+stores the exact fourth manifest/signature and original admission command.
+After a lost admission response the same attempt reuses the signed intent,
+re-verifies the server and independently admits/replays without recompiling,
+republishing or resigning. An incomplete marker, torn or orphaned signed
+record, foreign identity or digest fails closed and requires reconciliation.
+An already recorded release admission prevents acquiring/reusing a new
+publication permit, even if the local journal is lost; a durable signed
+journal goes directly through exact owner admission replay. The private
+attempt directory is the worker's serialization point before admission.
+The owner still requalifies, verifies the signed complete bundle, and checks
+separate admission permission before an immutable admission receipt. No
+installer/activation action occurs. The in-process deployment-host
+composition now has a concrete full handoff; the external native worker
+transport/launcher and actual production registry/KMS/selected Core/UI and
+installer/deployment evidence remain separate gates.
+
+To preserve the previously interrupted real Core/Storefront experiment when
+a local executor resets, the path-filtered Native Release Core Storefront
+Contract workflow checks out the exact PR head. It resolves the existing
+13-required-owner Core fixture with the selected Linux release and embedded
+Leptos Storefront topology, extracts the same closed case constants from the
+production Rust contract (fails on unknown declaration shape), primes only
+the selected library graph without running tests, builds the actual server,
+issues the nonce startup probe and runs only the ten exact release library
+cases offline. It requires every expected success line, no extra or ignored
+case, unchanged binary/manifest/lock, and outputs the unsigned fixture
+identity/transcript/probe hashes. It is explicitly not a production
+candidate qualification or deployment receipt. A local fixture-only check
+selected ten cases, manifest SHA-256
+`a2e30061609d070899bf5a6b3e5eef54263e18d4de494621419f8deb1ab36ecf`;
+synthetic transcript parser rejected wrong count, ignored, substituted and
+missing case lines. The actual reviewed manifest plan resolver selected all
+13 required Core modules and precisely `redis-cache,mod-translation,embed-storefront`
+on the Linux release target. The workflow retains a running exact-head
+verification during continued PR work and skips unrelated synchronize diffs
+instead of repeatedly canceling/restarting the same profile. Actual
+Core/Storefront execution remains pending CI.
+
+Focused verification: actual SQLite and PostgreSQL 18.7 owner tests 2/2
+(764 filtered). A qualification-only actor is denied before evidence I/O;
+revoked publication authority during qualification, revocation and changed
+policy after permit issuance, stale serving base and already-admitted release
+all reject publication. Repeated per-side-effect authority checks do not
+re-download evidence. Local signed fixture admission tests still settle one
+immutable receipt with separate admission permission. Log SHA-256
+`f2d037d6b69c187f1708639f075f20f66c324388594c5bc2d8e186e07893913b`
+contains these successful owner results and three originally refused
+test-only non-private attempt directories. Corrected the fixtures to mode
+0700, without relaxing the production journal gate. Final worker selected
+profile 7/7 (43 filtered): replay no new qualification/signing, refused
+qualification leaves no marker, incomplete signing is never repeated,
+torn/orphaned/foreign or aliased records and every authorization fence
+refusal fail closed. Log SHA-256
+`6c513d3cbea0bcb39965a5905b1a0ba6d95aa2af7c4b10205a63a79ed7dd5c4b`.
+Owner tests were not repeated in the worker-only retest. The worker
+sequencing fixture does not contact production registry or KMS. Actual plan
+resolver log SHA-256
+`faea347cee0ed0ba8e4eee8b7f109d433953d09468bccb6fab9c12ca33c55448`.
+The focused run began at main `4fc31cb9` and synced `715dfbbc` (backup-only
+changes); no general tests. The separate Core/Storefront CI job is pending.
+
 ## Module authoring sequence
 
 1. In parallel with isolation, close applicable [registration and consumer

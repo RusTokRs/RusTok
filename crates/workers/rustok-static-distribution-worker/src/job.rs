@@ -22,8 +22,8 @@ mod native_build_evidence;
 pub(crate) use native_build_evidence::NativeBuildObservation;
 mod native_handoff;
 pub use native_handoff::{
-    NativeServerHandoff, NativeServerHandoffError, NativeServerHandoffReceipt,
-    NativeServerHandoffRequest,
+    NativeReleaseHandoffRequest, NativeServerHandoff, NativeServerHandoffError,
+    NativeServerHandoffReceipt, NativeServerHandoffRequest,
 };
 mod native_plan;
 mod native_release_test;

@@ -101,10 +101,12 @@ pub use native_candidate_publication::{
 pub use native_release_qualification::{
     MAX_NATIVE_RELEASE_BUNDLE_BYTES, NATIVE_RELEASE_BUNDLE_MEDIA_TYPE,
     NativeReleaseAdmissionAuthorizer, NativeReleaseAdmissionCommand, NativeReleaseAdmissionReceipt,
-    NativeReleaseBundlePayload, NativeReleaseBundleReference, NativeReleaseBundleVerifier,
-    NativeReleaseEvidenceDocuments, NativeReleaseEvidenceVerifier, NativeReleaseQualification,
-    NativeReleaseQualificationAuthority, NativeReleaseQualificationAuthorizer,
-    NativeReleaseQualificationCommand, NativeReleaseQualificationService,
+    NativeReleaseBundlePayload, NativeReleaseBundlePublication,
+    NativeReleaseBundlePublicationAuthorizer, NativeReleaseBundleReference,
+    NativeReleaseBundleVerifier, NativeReleaseEvidenceDocuments, NativeReleaseEvidenceVerifier,
+    NativeReleaseQualification, NativeReleaseQualificationAuthority,
+    NativeReleaseQualificationAuthorizer, NativeReleaseQualificationCommand,
+    NativeReleaseQualificationService,
 };
 pub use native_release_test_evidence::{
     MAX_NATIVE_RELEASE_TEST_EVIDENCE_BYTES, MAX_NATIVE_RELEASE_TEST_TRANSCRIPT_BYTES,

@@ -15,7 +15,7 @@
   dependencies and no event replay.
 - Pending: current platform operator/RBAC, authenticated controller
   placement/revocation and rollback evidence, durable request/attempt
-  claims, complete recovery/capture, remote vault, hold authorization and retention execution, capture execution and terminal schedule receipts,
+  claims, complete recovery/capture, remote vault, hold authorization and retention execution, automatic capture fencing/staging and scheduler execution,
   then Core registration and parity of connected CLI, Leptos and Next Admin.
   Do not declare serving or perform cutover solely from the ledger.
 
@@ -29,4 +29,4 @@ Managed local Unix vault enrollment and create-only archive publication with dur
 
 Immutable manual hold identity/release history and bounded read-only retention candidate review are implemented. Historical managed-copy count, registration age, active holds and every recovery journal reference protect review; deletion authority is always false. [Run 52058458408](https://github.com/RusTokRs/RusTok/actions/runs/52058458408) on `5d3a8e63` passed all 22 targeted invocations and scoped formatting. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52058458408/artifacts/17954973371).
 
-Installation-wide UTC interval schedule revisions and exclusive durable firing claims are implemented; disabling does not disable Backup. Pending physical capture adapter, authenticated operator/worker, terminal success evidence and scheduling runtime. Targeted schedule CI pending.
+Installation-wide UTC interval schedule revisions and exclusive durable firing claims are implemented; disabling does not disable Backup. The one-shot quiesced adapter now binds a new claim to a pinned source, captures actual archive bytes through the canonical utility, and writes terminal publication evidence after durable vault readback. Pending automated complete owner staging/writer fencing, authenticated operator/worker and scheduling runtime. Targeted schedule and capture CI pending.

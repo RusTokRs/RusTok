@@ -22,6 +22,7 @@ application backup/restore domains. Use trusted deployment configuration
     rustok-backup-control init-vaults --confirm
     rustok-backup-control init-retention --confirm
     rustok-backup-control init-schedule --confirm
+    rustok-backup-control init-capture-publication --confirm
     rustok-backup-control status --operation-id <uuid>
 
 Initialize explicitly once, never during application recovery. The ledger
@@ -174,13 +175,15 @@ after independently confirming no capture is running:
     rustok-backup-control schedule-abandon --claim-id <uuid> --actor-id <uuid> --confirm-no-capture-running
 
 Abandonment never rewinds a slot or deletes data. This slice provides a typed
-claim API, not a running scheduler, capture-success journal, RBAC grant or
-permission to execute archive I/O. A real capture adapter and its verified
-terminal receipt must be wired before automatic backup runs. Targeted CI pending.
+claim API and one-shot offline capture adapter, not a running scheduler or RBAC grant. Initialize publication schema explicitly before schedule operations. The adapter verifies the independently configured PostgreSQL source identity (distinct from the control cluster), the admitted vault and current revision; it only executes a new claim, records the exact capture start, invokes the existing archive utility, registers verified bytes, durably publishes the local vault copy and records a terminal receipt. A failed or ambiguous attempt remains unresolved; no automatic replay. Exact successful retry rechecks live copy integrity. The operator must establish and maintain the writer and mount fence and stage complete owner files before invocation.
+
+    rustok-backup-control schedule-publication --claim-id <uuid>
+
+Targeted schedule and actual capture CI pending.
 
 ## Known limitations / pending implementation
 
-Actual Core composition, connected CLI and both Admin UIs, schedule execution and terminal capture receipts,
+Actual Core composition, connected CLI and both Admin UIs, automatic writer fencing/staging and scheduler runtime,
 remote archive location/retention execution/hold authorization/operation claims, current operator authorization,
 issuer revocation, authenticated endpoint and independent rollback
 protection, external effect reconciliation and explicit cutover remain open.
