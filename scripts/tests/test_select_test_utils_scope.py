@@ -28,7 +28,9 @@ def workflow(*, routed, moderation=True, command="cargo test --locked -p rustok-
     ) + f"env:\n  CARGO_INCREMENTAL: {global_env}\njobs:\n"
     jobs = []
     if routed:
-        jobs.append("  scope:\n    name: route jobs\n")
+        outputs = ("run_contracts", "profiles", *scope.STANDALONE.values())
+        output_lines = "".join(f"      {key}: ${{{{ steps.select.outputs.{key} }}}}\n" for key in outputs)
+        jobs.append("  scope:\n    name: route jobs\n    outputs:\n" + output_lines)
     for job in scope.ROUTES:
         if job == "moderation-postgres" and not moderation:
             continue
@@ -92,7 +94,7 @@ class ScopeTests(unittest.TestCase):
                        "posting_rate_concurrency_postgres", "topic_read_state_postgres"):
             self.assertEqual(
                 scope.select([f"crates/modules/rustok-forum/tests/{target}.rs"], None, None),
-                {"forum-moderation-postgres"},
+                {"forum-tenant-child-postgres"},
             )
 
     def test_forum_revision_uses_existing_focused_job(self):
@@ -104,7 +106,7 @@ class ScopeTests(unittest.TestCase):
         self.assertEqual(scope.select(paths, None, None), {"forum-moderation-postgres"})
         self.assertEqual(scope.lock_scope(lock(["tokio"], name="rustok-forum"),
                          lock(["tokio", "rustok-test-utils"], name="rustok-forum")),
-                         {"forum-moderation-postgres"})
+                         {"forum-moderation-postgres", "forum-tenant-child-postgres"})
         self.assertEqual(scope.select(["crates/modules/rustok-forum/tests/unknown.rs"], None, None), scope.ALL)
 
     def test_forum_alias_repair_only_routes_its_owner(self):
@@ -169,7 +171,7 @@ class ScopeTests(unittest.TestCase):
             "crates/modules/rustok-forum/tests/support/postgres.rs",
             "scripts/verify/verify-forum-moderation-revision-concurrency-postgres.mjs",
             "scripts/verify/verify-forum-moderation-terminal-concurrency-postgres.mjs",
-        ], None, None), {"forum-moderation-postgres"})
+        ], None, None), {"forum-moderation-postgres", "forum-tenant-child-postgres"})
 
     def test_dedicated_browser_and_registry_source_checks_do_not_build_rust(self):
         paths = [
@@ -245,6 +247,29 @@ class ScopeTests(unittest.TestCase):
         scope.validate_routing(good)
         with self.assertRaisesRegex(ValueError, "missing exact routing gate"):
             scope.validate_routing(good.replace(scope.route_line("moderation-postgres"), "    if: false"))
+
+    def test_checked_in_workflow_inventory_and_output_mapping(self):
+        actual = (Path(__file__).resolve().parents[2] / scope.WORKFLOW).read_text()
+        scope.validate_routing(actual)
+        self.assertIn("forum-tenant-child-postgres", scope.ROUTES)
+        bad = actual.replace("      forum_tenant_child_postgres: ${{ steps.select.outputs.forum_tenant_child_postgres }}", "")
+        with self.assertRaisesRegex(ValueError, "missing exact scope output"):
+            scope.validate_routing(bad)
+
+    def test_forum_tenant_and_taxonomy_integrity_are_separately_routed(self):
+        for path in ("crates/modules/rustok-forum/tests/tenant_child_integrity_postgres.rs",
+                     "crates/modules/rustok-taxonomy/tests/localized_tenant_integrity.rs",
+                     "scripts/verify/verify-forum-read-state-runtime-proof.mjs"):
+            self.assertEqual(scope.select([path], None, None), {"forum-tenant-child-postgres"})
+        self.assertEqual(scope.select(["crates/modules/rustok-forum/tests/support/postgres.rs"], None, None),
+                         {"forum-tenant-child-postgres", "forum-moderation-postgres"})
+
+    def test_neutral_channel_admin_grid_manifest_does_not_expand_fixture_suite(self):
+        name = "crates/modules/rustok-channel/admin/Cargo.toml"
+        before = "[dependencies]\nrustok-grid-leptos.workspace = true\n"
+        after = '[dependencies]\nrustok-grid-leptos = { workspace = true, default-features = false }\n'
+        self.assertEqual(scope.select([name], lambda _: before, lambda _: after), set())
+        self.assertEqual(scope.select([name], lambda _: before, lambda _: after + 'axum = "1"\n'), scope.ALL)
 
     def test_unavailable_git_or_bad_lock_falls_back_to_all(self):
         with patch.object(scope, "git", side_effect=scope.subprocess.CalledProcessError(1, ["git"])):
