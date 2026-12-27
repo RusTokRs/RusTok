@@ -843,3 +843,21 @@ under the same complete-visibility maintenance requirement. Valid records
 expose the observed attempt and lifecycle times; invalid records do not
 certify those values. Neither result grants settlement authority, and the
 complete fenced settlement read continues to fail above its total budget.
+
+
+### Native worker owner authority
+
+`NativeOwnerAuthorityRegistry` is a deployment-owner-only database
+registry for `NativeOwnerPeerBinding`, immutable
+`NativeOwnerAssignmentIdentity` and mutable compare-and-set
+`NativeOwnerGrants` (lease, server receipt, qualification, bundle
+publication, admission). No historical-format compatibility, automatic
+grants or backfill. The actual lease/publication/qualification/admission
+authorizer is `NativeOwnerAssignmentAuthorizer`, created by preliminary
+authenticated fingerprint resolution, and independently rechecks the
+current peer and exact assigned request/context/policy, DB-clock expiry
+and specific grants in the supplied owner transaction while retaining
+row locks through settlement. PostgreSQL and SQLite are explicit
+supported backends. Revocation and rotation are separate trusted
+operator operations; a provision replay cannot modify existing grants.
+This boundary creates no installation or serving authority.

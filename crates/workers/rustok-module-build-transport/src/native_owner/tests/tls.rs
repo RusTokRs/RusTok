@@ -89,6 +89,9 @@ impl TlsFixture {
         }
         Self { dir }
     }
+    pub(super) fn file_path(&self, name: &str) -> std::path::PathBuf {
+        self.dir.path().join(name)
+    }
     fn read(&self, name: &str) -> Vec<u8> {
         std::fs::read(self.dir.path().join(name)).unwrap()
     }

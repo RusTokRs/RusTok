@@ -16,18 +16,40 @@ pub(super) async fn candidate(
     db: &DatabaseConnection,
     cas: &Path,
 ) -> NativeCandidateBuildAdmissionCommand {
-    db.execute_unprepared("CREATE TABLE platform_state (id TEXT PRIMARY KEY, revision INTEGER NOT NULL, manifest_json TEXT NOT NULL, manifest_hash TEXT NOT NULL, updated_by TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)").await.unwrap();
+    let backend = db.get_database_backend();
+    let schema = match backend {
+        DbBackend::Sqlite => {
+            "CREATE TABLE platform_state (id TEXT PRIMARY KEY, revision INTEGER NOT NULL, manifest_json TEXT NOT NULL, manifest_hash TEXT NOT NULL, updated_by TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)"
+        }
+        DbBackend::Postgres => {
+            "CREATE TABLE platform_state (id TEXT PRIMARY KEY, revision BIGINT NOT NULL, manifest_json JSONB NOT NULL, manifest_hash TEXT NOT NULL, updated_by TEXT, created_at TIMESTAMPTZ NOT NULL, updated_at TIMESTAMPTZ NOT NULL)"
+        }
+        _ => panic!("unsupported fixture backend"),
+    };
+    db.execute_unprepared(schema).await.unwrap();
     let base = json!({"modules":{"forum":{"source":"path"}}});
     let base_hash = hash_manifest_snapshot(&base);
-    db.execute_raw(Statement::from_sql_and_values(DbBackend::Sqlite,
-        "INSERT INTO platform_state VALUES ('active', 4, ?1, ?2, NULL, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)",
-        [base.to_string().into(),base_hash.clone().into()])).await.unwrap();
+    let (insert, base_value) = match backend {
+        DbBackend::Postgres => (
+            "INSERT INTO platform_state VALUES ('active', 4, $1, $2, NULL, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)",
+            base.into(),
+        ),
+        DbBackend::Sqlite => (
+            "INSERT INTO platform_state VALUES ('active', 4, ?1, ?2, NULL, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)",
+            base.to_string().into(),
+        ),
+        _ => panic!("unsupported fixture backend"),
+    };
+    db.execute_raw(Statement::from_sql_and_values(
+        backend,
+        insert,
+        [base_value, base_hash.clone().into()],
+    ))
+    .await
+    .unwrap();
     db.execute_unprepared(
-        &DbBackend::Sqlite
-            .build(
-                &Schema::new(DbBackend::Sqlite)
-                    .create_table_from_entity(rustok_build::build::Entity),
-            )
+        &backend
+            .build(&Schema::new(backend).create_table_from_entity(rustok_build::build::Entity))
             .sql,
     )
     .await
@@ -39,6 +61,7 @@ pub(super) async fn candidate(
         "m20261210_000001_native_candidate_lease_renewals",
         "m20261226_000356_native_server_publications",
         "m20261227_000357_native_release_admissions",
+        "m20261227_000358_native_owner_assignments",
     ] {
         let migration = rustok_modules::migrations::migrations()
             .into_iter()

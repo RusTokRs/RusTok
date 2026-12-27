@@ -29,3 +29,97 @@ The separate native owner gRPC service uses worker-to-owner mTLS. The
 resolver binds certificate fingerprints to workers and host-assigned release
 contexts. External workers use `GrpcNativeBuildOwner` without that feature.
 See [CRATE_API.md](CRATE_API.md#native-owner-transport).
+
+## Trusted native owner host
+
+Build the standalone trusted listener explicitly:
+
+```text
+cargo build --locked -p rustok-module-build-transport --features native-owner-host --bin rustok-native-owner-host
+rustok-native-owner-host serve --config /etc/rustok/native-owner.json --config-digest sha256:<digest>
+```
+
+The pinned host file has one current shape (replace placeholders with the
+actual deployment trust material, paths and reviewed registry):
+
+```json
+{
+  "contract": "rustok.native-owner.host",
+  "cas_root": "/srv/rustok/source-cas",
+  "signature_policy": {
+    "policy_revision": "approved-native-policy",
+    "registry": "registry.example.invalid",
+    "repository": "native/candidates",
+    "signer_identity": "reviewed-public-key",
+    "public_key_path": "/etc/rustok/native-signer.pub",
+    "public_key_digest": "sha256:<digest>",
+    "trusted_root_path": "/etc/rustok/trust.json",
+    "trusted_root_digest": "sha256:<digest>",
+    "require_transparency_log": false,
+    "require_signed_timestamp": false
+  },
+  "cosign_program": "/opt/rustok/bin/cosign",
+  "cosign_digest": "sha256:<digest>",
+  "verification_timeout_ms": 120000,
+  "renewal_concurrency": 4,
+  "registry_credentials": {"mode": "anonymous"}
+}
+```
+
+Select transparency/timestamp requirements from the actual independent
+review, not from the worker. For private registry reads use
+`{"mode":"basic_files","username_file":"/run/secrets/registry-user","password_file":"/run/secrets/registry-token"}`
+with private file modes and read-only repository-scoped credentials; the
+verifier uses the reviewed key and never needs a private signing key.
+Mount the source CAS, pinned trust files and executable. Apply the Modules
+owner migrations before starting. Supply `RUSTOK_NATIVE_OWNER_DATABASE_URL`
+only to this trusted host, and the listener env variables
+`RUSTOK_NATIVE_OWNER_LISTEN_ADDR`, `SERVER_CERT_PEM`, `SERVER_KEY_PEM`,
+`CLIENT_CA_PEM`, `REQUEST_TIMEOUT_MS`, `ADMISSION_TIMEOUT_MS`,
+`CONCURRENCY_LIMIT`, `MAX_MESSAGE_SIZE` (all with that prefix).
+Select a request deadline sufficient for the exact artifact/evidence
+verification; use the native 4 MiB message ceiling for full descriptors.
+The worker uses separately provisioned client certificate/key, CA and
+server domain. A CA-trusted but unregistered leaf is not authorized.
+
+Provision grants with the trusted operator, not the worker or automatic
+startup:
+
+```text
+rustok-native-owner-host authorize --config /etc/rustok/reviewed-operation.json --config-digest sha256:<digest>
+```
+
+The file contract is `rustok.native-owner.authorization` and its
+`command` is one tagged operation. For example register the exact
+SHA-256 DER leaf fingerprint as a worker:
+
+```json
+{
+  "contract": "rustok.native-owner.authorization",
+  "command": {"action":"register_peer","peer":{
+    "worker_id":"<worker-uuid>","fingerprint":"sha256:<leaf-der-digest>","enabled":true
+  }}
+}
+```
+
+An `assign` operation contains `assignment.identity` (admitted
+`build_id`, `lease_request_id`, `publication_id`, platform
+`context` with release `idempotency_key`, database-wall-clock
+`expires_at_ms`, independently reviewed `authority` including
+`publication` authority, exact required roles and expected build-input
+digest), and explicit `assignment.grants` booleans
+`lease`, `server_publication`, `qualification`,
+`bundle_publication`, `admission`. These values are deployment-owner
+decisions, not copied from worker evidence. The actual Rust contract
+is `NativeOwnerAssignment` in rustok-modules. Change grants with
+`change_grants` (build UUID, expected and desired complete grants);
+revoke or rotate a leaf with `change_peer` (expected and desired
+complete peer binding). An exact registration replay never reenables
+a revoked certificate; an assignment replay returns existing current
+grants and never updates its reviewed identity or expiry. The operator
+should have a separately restricted DB credential; the listening
+process needs authorization table reads/locks, not provisioning rights.
+For PostgreSQL a role with SELECT and UPDATE privilege on an immutable
+identity column can acquire the row lock without permission to alter
+grant/fingerprint columns. SQLite is confined to the trusted owner
+process/file boundary. No worker-facing RPC accepts these commands.

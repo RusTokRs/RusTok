@@ -1922,6 +1922,109 @@ No broad suite or manual broad rerun was initiated.
 
 
 
+### Deployment-owned native owner host
+
+The trusted owner now has a deployable separate
+`rustok-native-owner-host` entry point behind the `native-owner-host`
+feature. The default worker client does not build this executable or get
+the database/verification configuration. It uses a pinned owner config,
+explicit mTLS listener settings and one reviewed registry/repository/key
+policy with the real strict OCI layer/referrer verifier and digest-pinned
+public-key Cosign adapter. Private signing/KMS keys and provider
+credentials are not needed by the owner verifier. Registry credentials
+(if required) are read-only deployment-owned secret files; anonymous access
+must be selected explicitly. No plaintext fallback, automatic migration
+or permission provisioning at listener startup. Independent bounded
+operation and renewal lanes and bounded tonic framing are retained.
+
+A new owner-only authorization registry holds one current certificate
+fingerprint per worker UUID and one immutable assignment per admitted build,
+with exact lease-request/publication/release UUIDs, owner-selected audit
+context, reviewed signature/role/input policy, database-clock expiry and
+distinct lease, server-receipt, qualification, complete-bundle-publication
+and admission grants. Existing candidate/publication records imply no
+grant; the migration creates empty tables and does not backfill. The
+separate trusted operator command `authorize` accepts a digest-pinned
+current provisioning operation (register peer, assign, compare-and-set
+peer, compare-and-set grants); it never runs from a worker request or on
+listener startup. Exact provision replay never reenables withdrawn
+permissions or extends an assignment. Peer rotation requires the expected
+current binding; assignment identity/policy/expiry cannot be overwritten.
+A new independent review requires a new admitted candidate, not a parallel
+or legacy contract.
+
+Preliminary leaf-to-worker and release-context resolution is not a grant.
+Every actual owner transaction rechecks and holds the current peer then
+assignment lock, matching the exact request/context/worker and independent
+action grant and owner wall-clock expiry, before the existing serving/source/
+lease fences. PostgreSQL row locks serialize concurrent revocation through
+settlement; SQLite acquires its writer reservation before the same read.
+An already authenticated channel does not survive leaf revocation/rotation
+as authority. An issued ticket is rejected after a signing withdrawal or
+peer change; a correctly signed existing bundle may still be independently
+admitted only with the live expected worker/assignment/qualification and
+separate admission grant. A lease grant withdrawal stops all operations.
+The immutable receipt, current policy and serving guards remain in force.
+The server publication action is independently authorized at the owner
+receipt boundary; the existing worker-side live lease checks gate external
+server publication stages. This does not imply installation or activation.
+
+The operator must provision real reviewed assignments and TLS/registry trust
+scopes in the trusted environment. Actual external fresh candidate
+compilation, production OCI/KMS signing and installation/serving change
+are distinct pending deployment gates.
+
+Focused verification, 2026-12-27, synchronized fresh main `deda7cbc`
+(initial build began at `7f7fedd`, incoming Backup-only diff). The host
+binary built with
+`cargo build --locked -p rustok-module-build-transport --features native-owner-host --bin rustok-native-owner-host`;
+executable SHA-256
+`827c2cdcdb0dccd39ca5e50585facb85eb62f4fbf08b81fa9463531b5c691172`.
+`cargo test --locked -p rustok-module-build-transport --features native-owner-host --lib native_owner -- --test-threads=1 --nocapture`
+passed 3/3 (8 filtered, two explicit fixture profiles ignored in this
+invocation), SHA-256 log
+`cc2f3ac6055071cabae16506f2f39b0fc43d8b7bfc05faaea7fcc3927e289e7e`.
+The real SQLite mTLS owner-registry fixture exercised absent grants,
+exact assignment replay, refusal of wrong certificate/request/publication/
+release identity, independent permission withdrawal/restoration, exact
+ticket invalidation, certificate rotation on existing connections, admission/
+replay using the same worker, one immutable admission with unchanged
+serving composition, lease revocation, forbidden identity replacement/delete,
+empty downgrade/reapply and nonempty rollback refusal.
+
+Explicit disposable PostgreSQL 18.7 profile
+`native_owner_registry_real_mtls_current_peer_assignment_and_revocation_postgres -- --ignored --nocapture`
+passed **1/1** (12 filtered), with `RUSTOK_NATIVE_OWNER_TEST_POSTGRES`
+set to the disposable database. Log SHA-256
+`3859ef835ed0e8ab112733f6aaa3fbf760af7523bf9d8c659013079efeffe02d`.
+Same actual owner services and signed local fixture; the additionally held
+authorization transaction blocked a concurrent grant withdrawal until
+commit, after which the exact claim was denied until explicitly restored.
+Both real database dialects verified empty migration rollback/reapply and
+nonempty rollback refusal. PostgreSQL shut down after the test.
+
+Explicit executable profile
+`native_owner_registry_actual_owner_host_process_and_operator_revocation -- --ignored --nocapture`
+passed **1/1** (12 filtered), with actual built host, real Cosign v3.0.2
+(verified release SHA-256
+`46dbdcb5467a3dfec2526923d0b3365e40c8d9dc00ec23d5aca3437449e8cbfd`),
+disposable generated public key/trusted root, SQLite and actual separate
+operator/serve processes. Set `RUSTOK_NATIVE_OWNER_TEST_EXECUTABLE`,
+`RUSTOK_NATIVE_OWNER_TEST_COSIGN`, and
+`RUSTOK_NATIVE_OWNER_TEST_COSIGN_DIGEST` explicitly for that fixture.
+Log SHA-256
+`cc7d7c65b93caba6ce99a887caef5472727bc5609195a695d29a289c2bb28e22`.
+Separate administrator processes registered/assigned, real host opened its
+mTLS endpoint and served exact claim/renewal; explicit peer revocation
+denied renewal on the existing connection, and provisioning replay could
+not restore access. Real strict OCI/Cosign verifier is composed at startup
+but no external artifact/registry signing or verification is claimed by
+this process test. Owner full admission fixture used local synthetic signed
+bytes; production credentials, compilation and installation remain pending.
+Migration-harness structural check, scoped rustfmt/diff and Doctor 0 new
+findings passed. No general suite.
+
+
 ## Module authoring sequence
 
 1. In parallel with isolation, close applicable [registration and consumer

@@ -19,6 +19,7 @@ use std::{
 
 mod auth;
 mod fixture;
+mod registry;
 mod signed;
 use auth::{Auth, Grants, Resolver};
 use signed::{Verifier, build_document, input, test_document};

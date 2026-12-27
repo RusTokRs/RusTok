@@ -1,0 +1,38 @@
+//! Trusted native owner endpoint or explicit deployment authorization command.
+//! The standalone external worker does not build this feature or connect to DB.
+use rustok_module_build_transport::native_owner::launcher::{
+    NativeOwnerAuthorizationConfig, NativeOwnerHostConfig, run_native_owner_authorization,
+    serve_native_owner_host,
+};
+use std::{ffi::OsStr, path::PathBuf};
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut args = std::env::args_os().skip(1);
+    let action = args.next().ok_or("expected serve or authorize")?;
+    if args.next().as_deref() != Some(OsStr::new("--config")) {
+        return Err("expected --config".into());
+    }
+    let path = PathBuf::from(args.next().ok_or("missing absolute config path")?);
+    if args.next().as_deref() != Some(OsStr::new("--config-digest")) {
+        return Err("expected --config-digest".into());
+    }
+    let digest = args
+        .next()
+        .ok_or("missing config digest")?
+        .into_string()
+        .map_err(|_| "config digest must be UTF-8")?;
+    if args.next().is_some() {
+        return Err("unexpected native owner argument".into());
+    }
+    if action == "serve" {
+        serve_native_owner_host(NativeOwnerHostConfig::load(&path, &digest)?).await?;
+    } else if action == "authorize" {
+        run_native_owner_authorization(NativeOwnerAuthorizationConfig::load(&path, &digest)?)
+            .await?;
+        println!("native owner authorization command applied");
+    } else {
+        return Err("expected serve or authorize".into());
+    }
+    Ok(())
+}

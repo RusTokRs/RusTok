@@ -500,6 +500,13 @@
       "mode": "none",
       "owner": "rustok-modules",
       "reason": "Creates an empty immutable owner admission ledger for independently qualified signed native role manifests; existing server publication receipts do not imply release admission and are not backfilled"
+    },
+    {
+      "id": "modules-native-owner-assignments",
+      "migration": "m20261227_000358_native_owner_assignments",
+      "mode": "none",
+      "owner": "rustok-modules",
+      "reason": "Creates empty current peer and exact assignment authorization tables; existing candidate or publication records never imply a deployment grant and are not backfilled"
     }
   ]
 }

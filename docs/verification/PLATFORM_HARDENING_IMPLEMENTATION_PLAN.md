@@ -725,7 +725,10 @@ structurally rather than through a broad text allowlist.
      only after durable verified readback. The following targeted evidence is verified: [Run 52067350241](https://github.com/RusTokRs/RusTok/actions/runs/52067350241) on `8989e5b3` passed all 24 exact targeted invocations and scoped formatting. The independent PostgreSQL schedule fixture verified concurrent claims, revision conflict refusal and restart replay. The one-shot fixture refused a substituted source identity, captured the actual PostgreSQL dump and staged Storage object, verified its durable vault copy and immutable publication, replayed the receipt without a second capture, refused another claim for the same slot and refused to silently recreate a missing published copy. [Redacted roundtrip evidence](https://github.com/RusTokRs/RusTok/actions/runs/52067350241/artifacts/17959164923).
      Native Local Storage staging now copies an exact pinned physical tree,
      re-observes metadata after copying and the PostgreSQL dump, and refuses
-     unsafe or changed entries. Targeted staging/capture CI pending.
+     unsafe or changed entries. [Run 52071281207](https://github.com/RusTokRs/RusTok/actions/runs/52071281207) on `7f7fedd` passed all 25 exact targeted invocations and scoped formatting. Exact Local Storage staging accepted regular and zero-length files, refused wrong root, symlinks, hardlinks, hidden entries and observed same-length change; the scheduled PostgreSQL capture copied the real pinned root without a caller object list and independently matched the archived keys and bytes against that root. [Redacted roundtrip evidence](https://github.com/RusTokRs/RusTok/actions/runs/52071281207/artifacts/17959974142).
+     Scoped transactional PostgreSQL table locks now fence ordinary DML through
+     staging and dump, recheck live roster and release by rollback. Targeted fence
+     CI pending; this does not fence DDL, sequences, large objects or external writers.
      Automatic external owner staging, global writer fencing and scheduler runtime remain open.
      Production issuer and authenticated placement, complete roster,
      revocation, control-store rollback protection, external reconciliation,

@@ -924,4 +924,24 @@ publication and leaves an unresolved claim. Source root and vault must be
 disjoint. Source identity evidence is copied from bounded allowlisted regular
 files. No owner completeness, external/S3 coverage, storage mount authority
 or global writer drain is implied. A trusted deployment operator still owns
-the drain and mount fence for the whole backup. Targeted CI pending.
+the drain and mount fence for the whole backup. [Run 52071281207](https://github.com/RusTokRs/RusTok/actions/runs/52071281207) on `7f7fedd` passed all 25 exact targeted invocations and scoped formatting. Exact Local Storage staging accepted regular and zero-length files, refused wrong root, symlinks, hardlinks, hidden entries and observed same-length change; the scheduled PostgreSQL capture copied the real pinned root without a caller object list and independently matched the archived keys and bytes against that root. [Redacted roundtrip evidence](https://github.com/RusTokRs/RusTok/actions/runs/52071281207/artifacts/17959974142).
+
+
+### PostgreSQL table-write exclusion during native Local Storage capture
+
+The `capture-due-local` path now holds a dedicated PostgreSQL transaction
+with SHARE locks on an exact bounded roster of non-system ordinary,
+partitioned and materialized tables. The role needs the actual lock
+privileges and the source identity observation grant. Existing writers must
+finish within the bounded lock wait (5 seconds per lock, 30 seconds for
+acquisition); refusal leaves the claim unresolved. Ordinary table DML from
+other sessions conflicts with this fence while reads remain possible.
+Foreign tables are refused. Verify the pinned database and the live granted
+lock roster before capture and after staging/dump; publication refuses if
+the session or roster changed. Release by rollback before catalog/vault I/O;
+process exit also releases the transaction without altering grants or data.
+Idle transaction expiry (15 minutes) fails closed rather than holding a
+lost session indefinitely. This is not a DDL, sequence, large-object,
+external effect, complete owner roster or global process/mount fence.
+Operators must still drain all application and external writers and preserve
+the source mount throughout capture. Targeted table-fence CI pending.

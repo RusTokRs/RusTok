@@ -309,7 +309,7 @@ impl<A: NativeCandidateLeaseAuthorizer> NativeCandidateLeaseService<A> {
     }
 }
 
-async fn database_time_ms(
+pub(crate) async fn database_time_ms(
     transaction: &DatabaseTransaction,
     backend: SupportedBackend,
 ) -> Result<i64, NativeCandidateLeaseError> {

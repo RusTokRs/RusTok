@@ -115,3 +115,18 @@ signing and uses `recheck_bundle` at each external bundle boundary. A
 durable signed admission command replays directly without a prior ticket.
 The owner host must still be provisioned with a trusted deployment resolver
 and mTLS listener; the worker never instantiates the host-only feature.
+
+
+The `native-owner-host` feature now includes
+`RegistryNativeOwnerResolver` over the owner database's
+`NativeOwnerAuthorityRegistry`. Preliminary peer/context resolution is
+not authorization. Its authorizer locks the current peer/assignment
+and rechecks exact lease/publication/release identity, expiry and distinct
+grants within the actual owner transaction. The explicit operator
+`authorize` command provisions or compare-and-sets current assignments
+and peer bindings; the mTLS listener has no such RPC. Host-only
+`launcher::NativeOwnerHostConfig` and
+`serve_native_owner_host` compose real strict OCI and pinned public-key
+Cosign verification, receipt services and independent renewal admission.
+The default worker client has no host executable feature or operator DB
+configuration. No serving/install action is included.

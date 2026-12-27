@@ -15,7 +15,9 @@ use rustok_modules::{
 use std::{collections::BTreeMap, sync::Arc, time::Duration};
 use tokio::{sync::Mutex, time::Instant};
 
+mod registry;
 mod scope;
+pub use registry::RegistryNativeOwnerResolver;
 use scope::BoundAuthorizer;
 
 const MAX_TICKETS: usize = 256;

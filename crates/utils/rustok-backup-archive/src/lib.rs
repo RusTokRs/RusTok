@@ -5,6 +5,8 @@ mod catalog;
 #[cfg(feature = "catalog-control")]
 pub use catalog::verified_catalog_facts;
 #[cfg(all(feature = "catalog-control", unix))]
+mod database_fence;
+#[cfg(all(feature = "catalog-control", unix))]
 pub mod scheduled_capture;
 #[cfg(all(feature = "catalog-control", unix))]
 pub mod vault;

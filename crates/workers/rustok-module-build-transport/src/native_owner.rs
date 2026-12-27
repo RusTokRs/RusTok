@@ -18,7 +18,12 @@ mod host;
 mod server;
 pub use client::{GrpcNativeBuildOwner, NativeOwnerConnectError};
 #[cfg(feature = "native-owner-host")]
-pub use host::{NativeBuildOwnerHost, NativeOwnerPeerResolver, NativeOwnerPeerScope};
+pub use host::{
+    NativeBuildOwnerHost, NativeOwnerPeerResolver, NativeOwnerPeerScope,
+    RegistryNativeOwnerResolver,
+};
+#[cfg(feature = "native-owner-host")]
+pub mod launcher;
 pub use server::NativeBuildOwnerGrpcService;
 
 /// Separate unary framing bound; source manifest is at most two MiB but

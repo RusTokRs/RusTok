@@ -187,7 +187,13 @@ claim, checks for observed changes after staging and PostgreSQL capture,
 and uses the same catalog and durable vault publication path. No caller
 object list is required. See [archive utility](../../utils/rustok-backup-archive/README.md#automatic-local-storage-staging-for-a-due-capture)
 for environment configuration and limits. Global drain, external owner
-coverage and scheduler runtime are still not inferred. Targeted CI pending.
+coverage and scheduler runtime are still not inferred. [Run 52071281207](https://github.com/RusTokRs/RusTok/actions/runs/52071281207) on `7f7fedd` passed all 25 exact targeted invocations and scoped formatting. Exact Local Storage staging accepted regular and zero-length files, refused wrong root, symlinks, hardlinks, hidden entries and observed same-length change; the scheduled PostgreSQL capture copied the real pinned root without a caller object list and independently matched the archived keys and bytes against that root. [Redacted roundtrip evidence](https://github.com/RusTokRs/RusTok/actions/runs/52071281207/artifacts/17959974142).
+
+The native Local Storage path additionally holds and rechecks a scoped
+PostgreSQL table-write fence from before staging through database capture,
+then explicitly rolls back the fence transaction. It refuses incomplete
+locks or loss of the fence and never changes persistent grants. The global
+process and external-writer drain is separate. Targeted fence CI pending.
 
 ## Known limitations / pending implementation
 

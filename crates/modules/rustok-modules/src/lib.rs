@@ -70,6 +70,7 @@ mod native_build_evidence;
 mod native_candidate_admission;
 mod native_candidate_lease;
 mod native_candidate_publication;
+mod native_owner_assignments;
 mod native_release_qualification;
 mod native_release_test_evidence;
 mod native_server_inventory;
@@ -98,6 +99,11 @@ pub use native_candidate_publication::{
     NativeServerPublicationCommand, NativeServerPublicationError, NativeServerPublicationReceipt,
     NativeServerPublicationService, NativeServerPublicationVerification,
     NativeServerPublicationVerifier,
+};
+pub use native_owner_assignments::{
+    NativeOwnerAssignment, NativeOwnerAssignmentAuthorizer, NativeOwnerAssignmentIdentity,
+    NativeOwnerAuthorityRegistry, NativeOwnerGrants, NativeOwnerPeerBinding,
+    NativeOwnerRegistryError,
 };
 pub use native_release_qualification::{
     MAX_NATIVE_RELEASE_BUNDLE_BYTES, NATIVE_RELEASE_BUNDLE_MEDIA_TYPE,

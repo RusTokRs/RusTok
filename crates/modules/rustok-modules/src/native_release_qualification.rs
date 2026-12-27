@@ -45,7 +45,8 @@ pub struct NativeReleaseQualificationCommand {
 
 /// This value comes only from an independent host-owned review and current
 /// authorization fence, not from the command or a result uploaded by a worker.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct NativeReleaseQualificationAuthority {
     pub publication: NativeServerPublicationAuthority,
     pub policy_revision: String,
