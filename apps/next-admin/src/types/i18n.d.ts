@@ -440,6 +440,58 @@ export type AppMessageKey =
   | 'backup.invalid'
   | 'backup-loading'
   | 'backup.loading'
+  | 'backup-manual-abandoned'
+  | 'backup.manual.abandoned'
+  | 'backup-manual-accepted'
+  | 'backup.manual.accepted'
+  | 'backup-manual-archive'
+  | 'backup.manual.archive'
+  | 'backup-manual-cancel'
+  | 'backup.manual.cancel'
+  | 'backup-manual-cancelled'
+  | 'backup.manual.cancelled'
+  | 'backup-manual-check'
+  | 'backup.manual.check'
+  | 'backup-manual-claim'
+  | 'backup.manual.claim'
+  | 'backup-manual-claimed'
+  | 'backup.manual.claimed'
+  | 'backup-manual-clear'
+  | 'backup.manual.clear'
+  | 'backup-manual-conflict'
+  | 'backup.manual.conflict'
+  | 'backup-manual-create'
+  | 'backup.manual.create'
+  | 'backup-manual-expired'
+  | 'backup.manual.expired'
+  | 'backup-manual-expires'
+  | 'backup.manual.expires'
+  | 'backup-manual-id'
+  | 'backup.manual.id'
+  | 'backup-manual-invalid'
+  | 'backup.manual.invalid'
+  | 'backup-manual-keep-id'
+  | 'backup.manual.keep.id'
+  | 'backup-manual-load'
+  | 'backup.manual.load'
+  | 'backup-manual-not-found'
+  | 'backup.manual.not.found'
+  | 'backup-manual-note'
+  | 'backup.manual.note'
+  | 'backup-manual-pending'
+  | 'backup.manual.pending'
+  | 'backup-manual-published'
+  | 'backup.manual.published'
+  | 'backup-manual-retry'
+  | 'backup.manual.retry'
+  | 'backup-manual-title'
+  | 'backup.manual.title'
+  | 'backup-manual-unavailable'
+  | 'backup.manual.unavailable'
+  | 'backup-manual-uncertain'
+  | 'backup.manual.uncertain'
+  | 'backup-manual-vault'
+  | 'backup.manual.vault'
   | 'backup-modules'
   | 'backup.modules'
   | 'backup-objects'
@@ -4676,6 +4728,58 @@ export interface AppMessageArgs {
   'backup.invalid'?: Record<string, never>;
   'backup-loading'?: Record<string, never>;
   'backup.loading'?: Record<string, never>;
+  'backup-manual-abandoned'?: Record<string, never>;
+  'backup.manual.abandoned'?: Record<string, never>;
+  'backup-manual-accepted'?: Record<string, never>;
+  'backup.manual.accepted'?: Record<string, never>;
+  'backup-manual-archive'?: Record<string, never>;
+  'backup.manual.archive'?: Record<string, never>;
+  'backup-manual-cancel'?: Record<string, never>;
+  'backup.manual.cancel'?: Record<string, never>;
+  'backup-manual-cancelled'?: Record<string, never>;
+  'backup.manual.cancelled'?: Record<string, never>;
+  'backup-manual-check'?: Record<string, never>;
+  'backup.manual.check'?: Record<string, never>;
+  'backup-manual-claim'?: Record<string, never>;
+  'backup.manual.claim'?: Record<string, never>;
+  'backup-manual-claimed'?: Record<string, never>;
+  'backup.manual.claimed'?: Record<string, never>;
+  'backup-manual-clear'?: Record<string, never>;
+  'backup.manual.clear'?: Record<string, never>;
+  'backup-manual-conflict'?: Record<string, never>;
+  'backup.manual.conflict'?: Record<string, never>;
+  'backup-manual-create'?: Record<string, never>;
+  'backup.manual.create'?: Record<string, never>;
+  'backup-manual-expired'?: Record<string, never>;
+  'backup.manual.expired'?: Record<string, never>;
+  'backup-manual-expires'?: Record<string, never>;
+  'backup.manual.expires'?: Record<string, never>;
+  'backup-manual-id'?: Record<string, never>;
+  'backup.manual.id'?: Record<string, never>;
+  'backup-manual-invalid'?: Record<string, never>;
+  'backup.manual.invalid'?: Record<string, never>;
+  'backup-manual-keep-id'?: Record<string, never>;
+  'backup.manual.keep.id'?: Record<string, never>;
+  'backup-manual-load'?: Record<string, never>;
+  'backup.manual.load'?: Record<string, never>;
+  'backup-manual-not-found'?: Record<string, never>;
+  'backup.manual.not.found'?: Record<string, never>;
+  'backup-manual-note'?: Record<string, never>;
+  'backup.manual.note'?: Record<string, never>;
+  'backup-manual-pending'?: Record<string, never>;
+  'backup.manual.pending'?: Record<string, never>;
+  'backup-manual-published'?: Record<string, never>;
+  'backup.manual.published'?: Record<string, never>;
+  'backup-manual-retry'?: Record<string, never>;
+  'backup.manual.retry'?: Record<string, never>;
+  'backup-manual-title'?: Record<string, never>;
+  'backup.manual.title'?: Record<string, never>;
+  'backup-manual-unavailable'?: Record<string, never>;
+  'backup.manual.unavailable'?: Record<string, never>;
+  'backup-manual-uncertain'?: Record<string, never>;
+  'backup.manual.uncertain'?: Record<string, never>;
+  'backup-manual-vault'?: Record<string, never>;
+  'backup.manual.vault'?: Record<string, never>;
   'backup-modules'?: Record<string, never>;
   'backup.modules'?: Record<string, never>;
   'backup-objects'?: Record<string, never>;
@@ -8913,6 +9017,58 @@ export interface AppMessages {
   'backup.invalid': Record<string, never>;
   'backup-loading': Record<string, never>;
   'backup.loading': Record<string, never>;
+  'backup-manual-abandoned': Record<string, never>;
+  'backup.manual.abandoned': Record<string, never>;
+  'backup-manual-accepted': Record<string, never>;
+  'backup.manual.accepted': Record<string, never>;
+  'backup-manual-archive': Record<string, never>;
+  'backup.manual.archive': Record<string, never>;
+  'backup-manual-cancel': Record<string, never>;
+  'backup.manual.cancel': Record<string, never>;
+  'backup-manual-cancelled': Record<string, never>;
+  'backup.manual.cancelled': Record<string, never>;
+  'backup-manual-check': Record<string, never>;
+  'backup.manual.check': Record<string, never>;
+  'backup-manual-claim': Record<string, never>;
+  'backup.manual.claim': Record<string, never>;
+  'backup-manual-claimed': Record<string, never>;
+  'backup.manual.claimed': Record<string, never>;
+  'backup-manual-clear': Record<string, never>;
+  'backup.manual.clear': Record<string, never>;
+  'backup-manual-conflict': Record<string, never>;
+  'backup.manual.conflict': Record<string, never>;
+  'backup-manual-create': Record<string, never>;
+  'backup.manual.create': Record<string, never>;
+  'backup-manual-expired': Record<string, never>;
+  'backup.manual.expired': Record<string, never>;
+  'backup-manual-expires': Record<string, never>;
+  'backup.manual.expires': Record<string, never>;
+  'backup-manual-id': Record<string, never>;
+  'backup.manual.id': Record<string, never>;
+  'backup-manual-invalid': Record<string, never>;
+  'backup.manual.invalid': Record<string, never>;
+  'backup-manual-keep-id': Record<string, never>;
+  'backup.manual.keep.id': Record<string, never>;
+  'backup-manual-load': Record<string, never>;
+  'backup.manual.load': Record<string, never>;
+  'backup-manual-not-found': Record<string, never>;
+  'backup.manual.not.found': Record<string, never>;
+  'backup-manual-note': Record<string, never>;
+  'backup.manual.note': Record<string, never>;
+  'backup-manual-pending': Record<string, never>;
+  'backup.manual.pending': Record<string, never>;
+  'backup-manual-published': Record<string, never>;
+  'backup.manual.published': Record<string, never>;
+  'backup-manual-retry': Record<string, never>;
+  'backup.manual.retry': Record<string, never>;
+  'backup-manual-title': Record<string, never>;
+  'backup.manual.title': Record<string, never>;
+  'backup-manual-unavailable': Record<string, never>;
+  'backup.manual.unavailable': Record<string, never>;
+  'backup-manual-uncertain': Record<string, never>;
+  'backup.manual.uncertain': Record<string, never>;
+  'backup-manual-vault': Record<string, never>;
+  'backup.manual.vault': Record<string, never>;
   'backup-modules': Record<string, never>;
   'backup.modules': Record<string, never>;
   'backup-objects': Record<string, never>;

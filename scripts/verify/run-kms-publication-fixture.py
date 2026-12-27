@@ -8,6 +8,7 @@ Usage: python3 scripts/verify/run-kms-publication-fixture.py \
   /absolute/path/to/docker-registry /absolute/path/to/cosign /absolute/path/to/vault
 """
 import argparse
+import asyncio
 import base64
 import importlib.util
 import http.client
@@ -33,6 +34,10 @@ PLATFORM_SUPPORT = SUPPORT.with_name("platform_build_fixture.py")
 PLATFORM_SPEC = importlib.util.spec_from_file_location("platform_fixture", PLATFORM_SUPPORT)
 platform_fixture = importlib.util.module_from_spec(PLATFORM_SPEC)
 PLATFORM_SPEC.loader.exec_module(platform_fixture)
+SANDBOX_SUPPORT = SUPPORT.with_name("sandbox_worker_fixture.py")
+SANDBOX_SPEC = importlib.util.spec_from_file_location("sandbox_worker_fixture", SANDBOX_SUPPORT)
+sandbox_fixture = importlib.util.module_from_spec(SANDBOX_SPEC)
+SANDBOX_SPEC.loader.exec_module(sandbox_fixture)
 REPOSITORY = "rustok/kms-fixture"
 KEY = "rustok-fixture-release"
 
@@ -151,7 +156,7 @@ def run_owner_publication(args, root, env, registry_host, test_binary):
             "-o", f"-h 127.0.0.1 -p {pg_port} -c unix_socket_directories=''", "-w", "start"], check=True)
         # Run the real, linked Core installation migration inventory, not
         # hand-authored fixture tables or SQL seeds.
-        migrate_env = {**os.environ, "DATABASE_URL": pg_url}
+        migrate_env = {**sandbox_fixture.without_sandbox_environment(os.environ), "DATABASE_URL": pg_url}
         with (root / "migration.log").open("wb") as log:
             result = subprocess.run([str(args.migrate), "up"], env=migrate_env, cwd=REPO, stdout=log, stderr=log)
         if result.returncode != 0:
@@ -237,6 +242,7 @@ def run_owner_publication(args, root, env, registry_host, test_binary):
                     "RUSTOK_REGISTRY_VALIDATION_EXTERNAL_CAPABILITY_POLICY_REVISION": "5",
                 })
                 test_args += ["--exact", "external_prebuilt_owner_publication_requires_verified_exact_oci_identity"]
+        test_env.pop("RUSTOK_OWNER_SERVER_INGRESS", None)
         if args.server_test_binary:
             test_env["RUSTOK_OWNER_SERVER_INGRESS"] = "1"
         result = subprocess.run(test_args, cwd=REPO, env=test_env)
@@ -265,13 +271,13 @@ def run_owner_publication(args, root, env, registry_host, test_binary):
             assert pulls == ["pull"] * (6 if args.server_test_binary else 8), "expected denial, interrupted admission, recovered admission, and standalone installation leases"
         else:
             assert len((root / "broker.calls").read_text().splitlines()) == 5, "expected two publication/read leases per successful job and one denied signing lease"
-            assert (root / "pull.calls").read_text().splitlines() == ["pull", "pull"], "exact two installation reads; replay/activation/rollback must not pull again"
+            assert pulls == ([] if args.server_test_binary else ["pull", "pull"]), "owner installation reads occur only in standalone lifecycle mode"
         if args.server_test_binary:
             # Actual server transport consumes the published catalog before
             # any tenant installation or synthetic native snapshot. No
             # publisher broker, signer env or verifier Docker config is passed.
             before = len(pulls)
-            server_env = {**os.environ,
+            server_env = {**sandbox_fixture.without_sandbox_environment(os.environ),
                 "RUSTOK_KMS_PUBLICATION_FIXTURE": str(root),
                 "RUSTOK_OWNER_SERVER_POSTGRES_URL": pg_url,
                 "RUSTOK_OWNER_SERVER_PULL_ENDPOINT": pull_endpoint,
@@ -282,13 +288,18 @@ def run_owner_publication(args, root, env, registry_host, test_binary):
                 "RUSTOK_MODULES_MANIFEST": str(REPO / "modules.browser-smoke.toml"),
                 "RUSTOK_ARTIFACT_NODE_ID": "2766910b-4451-4f19-9b11-2f22cb24934c",
                 "RUSTOK_GOVERNED_PLACEMENT_POLICY_REVISION": "1",
-                "RUSTOK_GOVERNED_REQUIRED_PLACEMENT": "in_process",
-                "RUSTOK_GOVERNED_ALLOW_IN_PROCESS_FALLBACK": "false"}
-            server_result = subprocess.run([
+                "RUSTOK_GOVERNED_REQUIRED_PLACEMENT": "isolated_worker" if args.sandbox_upstream else "in_process",
+                "RUSTOK_GOVERNED_ALLOW_IN_PROCESS_FALLBACK": "false",
+                "RUSTOK_OWNER_SERVER_PAYLOAD_KIND": "rhai" if args.sandbox_upstream else "wasm_component"}
+            server_command = [
                 str(args.server_test_binary), "--ignored", "--nocapture", "--exact",
-                "services::artifact_initial_admission::mounted_tests::published_wasm_through_authenticated_http_and_graphql"],
-                cwd=REPO, env=server_env)
-            server_result.check_returncode()
+                sandbox_fixture.TEST_PREFIX + "published_artifacts_through_authenticated_http_and_graphql"]
+            if args.sandbox_upstream:
+                asyncio.run(sandbox_fixture.run_ingress(
+                    server_command, sandbox_fixture.worker_environment(args, server_env),
+                    REPO, root, args.sandbox_upstream))
+            else:
+                subprocess.run(server_command, cwd=REPO, env=server_env, check=True)
             assert len((root / "pull.calls").read_text().splitlines()) == before + 2, "server must fetch each exact version once, never on replay or rollback"
         return json.loads((root / "owner-published.json").read_bytes())
     finally:
@@ -316,20 +327,29 @@ def main():
         parser.add_argument("--" + name, type=lambda x: Path(x).resolve(strict=True))
     for name in ("owner-test-binary", "owner-worker", "verification-worker", "migrate", "pg-bindir", "pg-sharedir", "server-test-binary"):
         parser.add_argument("--" + name, type=lambda x: Path(x).resolve(strict=True))
+    sandbox_fixture.add_options(parser)
     args = parser.parse_args()
+    args.sandbox_upstream = sandbox_fixture.validate_options(parser, args)
     if args.platform_publication and not all((args.build_worker, args.cargo, args.rustc,
             args.wasm_tools, args.cargo_audit, args.advisory_db, args.sdk_package)):
         parser.error("platform publication needs --build-worker, --cargo, --rustc, --wasm-tools, --cargo-audit, --advisory-db and --sdk-package")
     if args.external_publication and not all((args.pull_worker, args.cargo, args.rustc, args.wasm_tools,
             args.cargo_audit, args.advisory_db, args.sdk_package)):
         parser.error("external publication needs --pull-worker, --cargo, --rustc, --wasm-tools, --cargo-audit, --advisory-db and --sdk-package")
-    if args.server_test_binary and not (args.platform_publication or args.external_publication):
-        parser.error("server ingress fixture currently requires a WASM publication origin")
+    if args.server_test_binary and not (args.owner_publication or args.platform_publication or args.external_publication):
+        parser.error("server ingress requires an owner publication origin")
     args.owner_publication = args.owner_publication or args.platform_publication or args.external_publication
     if args.owner_publication and not args.pull_worker:
         parser.error("owner lifecycle publication needs --pull-worker for independent installation")
     if args.owner_publication and not all((args.owner_worker, args.verification_worker, args.migrate, args.pg_bindir, args.pg_sharedir)):
         parser.error("owner publication needs --owner-worker, --verification-worker, --migrate, --pg-bindir and --pg-sharedir")
+    if args.server_test_binary:
+        sandbox_fixture.require_exact_test(
+            args.server_test_binary,
+            sandbox_fixture.TEST_PREFIX + "published_artifacts_through_authenticated_http_and_graphql",
+            sandbox_fixture.without_sandbox_environment(os.environ), REPO)
+    if args.sandbox_upstream:
+        sandbox_fixture.preflight(args, os.environ, REPO)
     # Compile before starting credential leases or services (or use exact
     # caller-supplied binaries previously built for this fixture).
     if args.owner_publication:
@@ -444,7 +464,7 @@ json.dump({{"contract":"rustok.registry_credential.pull.response","registry":{re
                     docker = root / "verification-docker"
                     docker.mkdir(mode=0o700)
                     write_json(docker / "config.json", {"auths": {registry_host: {"auth": base64.b64encode(verification_credential.encode()).decode()}}})
-                    env = os.environ.copy()
+                    env = sandbox_fixture.without_sandbox_environment(os.environ)
                     # Only the publisher's own TLS stack sees the registry CA;
                     # the separate child mounts the same CA and scoped Vault token.
                     env.update({"RUSTOK_KMS_PUBLICATION_FIXTURE": str(root), "SSL_CERT_FILE": str(root / "ca.pem"),

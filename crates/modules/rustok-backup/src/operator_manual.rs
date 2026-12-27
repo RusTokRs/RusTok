@@ -209,6 +209,7 @@ impl RecoveryLedger {
                 "SET LOCAL lock_timeout = '2s'; SET LOCAL statement_timeout = '3s'",
             )
             .await?;
+            crate::catalog::require_passport_schema(&tx).await?;
             if !crate::manual::manual_claim_schema_present(&tx).await? {
                 return Err(LedgerError::Prerequisite);
             }

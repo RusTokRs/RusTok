@@ -38,6 +38,14 @@ a read-only root, and finite CPU, memory, PID, ephemeral-storage, file, and
 wall-clock limits. Unknown fields, unbounded values, mismatch, replacement by
 symlink, deletion, or malformed JSON make readiness and execution fail closed.
 
+The transport protocol is revision 2, independently of the deployment
+attestation schema revision 1 above. A governed host sends the exact identity it
+registered for the executor pool. The receiving worker revalidates its own
+identity before guest execution and, if execution succeeded, before returning
+the result. Replacing a digest-pinned worker or changing its isolation envelope
+cannot produce a successful readiness receipt for the previous fingerprint.
+Deploy the revision 2 host, worker, probe and node agent together.
+
 The worker verifies that every request's memory, output, wall-clock, and
 concurrency limits fit inside the current attested envelope. The hardened
 runtime, not Rust application code, enforces OS/container limits.

@@ -159,7 +159,10 @@ The nested request must exactly match the operator grant. The host config
 is the existing reviewed OCI/Cosign trust configuration; this action needs
 only the trusted DB and read-only registry access, no listener or signing
 key. It re-verifies the admitted artifact, full executable inventory and
-all signed evidence, then checks the live grant again. The JSON it prints
+all signed evidence under the existing live independent-grant monitor and
+conservative database-clock deadline, then checks the grant again. A stalled
+preflight does not wait for an unresponsive registry after withdrawal or
+expiry, and no sealed selection escapes. The JSON it prints
 is a descriptive binding, not a credential or an installed/active release.
 
 On a prepared target, explicitly stage the admitted bytes (not start or

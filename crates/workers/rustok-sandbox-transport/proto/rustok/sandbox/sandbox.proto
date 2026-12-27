@@ -26,6 +26,8 @@ message SandboxRequestPayload {
   bytes request_json = 1;
   // Artifact bytes remain native protobuf bytes and are never base64-expanded.
   bytes artifact_bytes = 2;
+  // Required for a governed pool that recorded this exact worker identity.
+  WorkerIdentity expected_worker_identity = 3;
 }
 
 message WorkerFrame {
@@ -59,16 +61,19 @@ message ReadinessResponse {
   bool ready = 1;
   string executor = 2;
   uint32 protocol_revision = 3;
-  // Deployment identity evidence consumed by the governed
-  // executor-readiness fingerprint. Digests are canonical
-  // `sha256:<hex>` strings. A worker that cannot prove an identity
-  // leaves the fields empty; hosts must fail closed instead of
-  // composing a governed pool from an empty value.
-  string executor_binary_digest = 4;
-  string engine_build_digest = 5;
-  string worker_image_digest = 6;
-  string engine_config_digest = 7;
-  string target_cpu_contract = 8;
-  string runtime_abi = 9;
-  string isolation_runtime = 10;
+  // Revision 1 used separate identity fields here. They must not be reused.
+  reserved 4 to 10;
+  WorkerIdentity worker_identity = 11;
+}
+
+// The same deployment evidence is reported by readiness and bound to governed
+// execution. The worker must not execute a request for a different identity.
+message WorkerIdentity {
+  string executor_binary_digest = 1;
+  string engine_build_digest = 2;
+  string worker_image_digest = 3;
+  string engine_config_digest = 4;
+  string target_cpu_contract = 5;
+  string runtime_abi = 6;
+  string isolation_runtime = 7;
 }

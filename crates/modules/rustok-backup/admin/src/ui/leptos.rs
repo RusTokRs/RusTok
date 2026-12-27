@@ -99,6 +99,7 @@ pub fn BackupAdmin() -> impl IntoView {
                 }
             }}
             </Suspense>
+            <super::manual::ManualCapturePanel scope=scope path=path locale=locale.get_value() on_published=Callback::new(move |()| { page.set(CatalogPage::default()); revision.update(|n| *n = n.saturating_add(1)); }) />
             <super::schedule::ScheduleEditor scope=scope path=path locale=locale.get_value() on_changed=Callback::new(move |()| revision.update(|n| *n = n.saturating_add(1))) />
         </section>
     }

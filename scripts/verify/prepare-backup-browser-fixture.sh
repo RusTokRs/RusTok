@@ -43,7 +43,7 @@ cargo build --locked -p rustok-backup -p rustok-backup-archive \
 control_bin="$CARGO_TARGET_DIR/debug/rustok-backup-control"
 archive_bin="$CARGO_TARGET_DIR/debug/rustok-backup-archive"
 "$control_bin" init --confirm
-for phase in init-catalog init-vaults init-retention init-schedule init-capture-publication init-writer-drain init-writer-reconciliation; do
+for phase in init-catalog init-vaults init-retention init-schedule init-capture-publication init-writer-drain init-writer-reconciliation init-manual-requests init-manual-claims; do
   "$control_bin" "$phase" --confirm
 done
 
@@ -54,13 +54,14 @@ root="$RUNNER_TEMP/backup-browser-fixture"
 mkdir -m 0700 "$root"
 mkdir -m 0700 "$root/staging" "$root/staging/objects" "$root/archives"
 # Two distinct private enrolled directories, not archive copies. No schedule
-# or worker is configured before browser tests; the UI chooses the vault.
+# or physical worker is running before browser tests; schedule UI chooses the vault, manual admission is explicitly configured for vault 1.
 for index in 1 2; do
   mkdir -m 0700 "$root/vault-$index"
   RUSTOK_BACKUP_VAULT_ROOT="$root/vault-$index" \
     RUSTOK_BACKUP_VAULT_ID="00000000-0000-0000-0000-00000000000$index" \
     "$archive_bin" vault-enroll --confirm > /dev/null
 done
+printf 'RUSTOK_BACKUP_MANUAL_VAULT_ID=00000000-0000-0000-0000-000000000001\n' >> "$GITHUB_ENV"
 "$control_bin" schedule-status > "$root/schedule-before.json"
 python3 - "$root/schedule-before.json" <<'PY_INIT'
 import json, pathlib, sys

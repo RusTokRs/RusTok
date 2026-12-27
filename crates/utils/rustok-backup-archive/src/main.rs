@@ -311,7 +311,7 @@ fn main() -> Result<()> {
             if command == "catalog-register" && flag == "--archive-sha256" =>
         {
             let expected = expected.to_str().context("archive SHA-256 must be UTF-8")?;
-            let facts = rustok_backup_archive::verified_catalog_facts(
+            let (facts, passport) = rustok_backup_archive::verified_catalog_entry(
                 open_archive(Path::new(path))?,
                 expected,
             )?;
@@ -320,7 +320,7 @@ fn main() -> Result<()> {
                     rustok_backup::ControlDatabaseConfig::from_env()?,
                 )
                 .await?;
-                let result = ledger.register_archive(&facts).await;
+                let result = ledger.register_archive(&facts, &passport).await;
                 ledger.close().await?;
                 result
             })?;

@@ -54,7 +54,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          for test in model::tests::cursor_history_uses_exact_previous_pages core::tests::catalog_columns_and_error_states_are_localized transport::native_server_adapter::tests::native_overview_requires_real_host_scope ui::leptos::tests::shared_grid_renders_exact_catalog_page_and_russian_labels model::schedule_tests::schedule_draft_uses_utc_review_and_exact_request_identity transport::native_server_adapter::schedule_native_refuses_missing_manage_scope; do
+          for test in model::tests::cursor_history_uses_exact_previous_pages core::tests::catalog_columns_and_error_states_are_localized transport::native_server_adapter::tests::native_overview_requires_real_host_scope ui::leptos::tests::shared_grid_renders_exact_catalog_page_and_russian_labels model::schedule_tests::schedule_draft_uses_utc_review_and_exact_request_identity transport::native_server_adapter::schedule_native_refuses_missing_manage_scope transport::native_server_adapter::manual_native_refuses_missing_manage_scope manual::tests::lost_response_retains_exact_id_until_observed_terminal; do
             cargo test --locked -p rustok-backup-admin --features ssr --lib "$test" -- --exact | tee "$RUNNER_TEMP/backup-admin.log"
             grep -Fq 'test result: ok. 1 passed; 0 failed;' "$RUNNER_TEMP/backup-admin.log"
           done
@@ -64,6 +64,12 @@ jobs:
           set -euo pipefail
           cargo test --locked -p rustok-backup-ports --lib graphql::schedule_tests::settings_and_receipt_refuse_partial_or_redirected_evidence -- --exact | tee "$RUNNER_TEMP/backup-schedule-wire.log"
           grep -Fq 'test result: ok. 1 passed; 0 failed;' "$RUNNER_TEMP/backup-schedule-wire.log"
+      - name: Match exact manual admission and publication status
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --locked -p rustok-backup-ports --lib graphql::manual_tests::manual_status_rejects_redirected_or_incomplete_publication -- --exact | tee "$RUNNER_TEMP/backup-manual-wire.log"
+          grep -Fq 'test result: ok. 1 passed; 0 failed;' "$RUNNER_TEMP/backup-manual-wire.log"
       - name: Verify CSR and hydration compile without owner database runtime
         shell: bash
         run: |

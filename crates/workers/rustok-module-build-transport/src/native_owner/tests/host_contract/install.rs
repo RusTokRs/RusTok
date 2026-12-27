@@ -427,6 +427,35 @@ pub(super) async fn check_install(
     let replay = restarted.prepare(request.clone()).await.unwrap();
     assert_eq!(replay.binding(), selection.binding());
 
+    // No sealed installation selection can be returned by a permanently
+    // stalled signed-document verifier after the reviewed grant expires.
+    let mut preflight_expiry = grant.clone();
+    preflight_expiry.request.context.idempotency_key = Uuid::new_v4();
+    preflight_expiry.request.target_id = Uuid::new_v4();
+    preflight_expiry.expires_at_ms = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as i64
+        + 5_000;
+    assert!(registry.approve(preflight_expiry.clone()).await.unwrap());
+    let preflight_service = make_service();
+    verifier.stall.store(true, Ordering::SeqCst);
+    let pending_preflight = tokio::spawn({
+        let request = preflight_expiry.request.clone();
+        async move { preflight_service.prepare(request).await }
+    });
+    tokio::time::timeout(Duration::from_secs(3), verifier.entered.notified())
+        .await
+        .expect("signed verification must begin while the grant is live");
+    assert!(matches!(
+        tokio::time::timeout(Duration::from_secs(7), pending_preflight)
+            .await
+            .expect("database-clock expiry must cancel stalled preflight")
+            .unwrap(),
+        Err(NativeServerPublicationError::Unauthorized)
+    ));
+    registry.revoke(preflight_expiry).await.unwrap();
+
     // A revoked installation grant must invalidate in-flight verification
     // without holding a DB lock across the external verifier boundary.
     verifier.stall.store(true, Ordering::SeqCst);
@@ -438,8 +467,10 @@ pub(super) async fn check_install(
         .await
         .unwrap();
     registry.revoke(grant.clone()).await.unwrap();
-    verifier.resume.notify_one();
-    let result = pending.await.unwrap();
+    let result = tokio::time::timeout(Duration::from_secs(5), pending)
+        .await
+        .expect("withdrawal must cancel preflight without verifier cooperation")
+        .unwrap();
     assert!(matches!(
         result,
         Err(NativeServerPublicationError::Unauthorized)
@@ -500,7 +531,7 @@ pub(super) async fn check_install(
         .unwrap()
         .try_get("", "count")
         .unwrap();
-    assert_eq!(count, if cfg!(target_os = "linux") { 4 } else { 3 });
+    assert_eq!(count, if cfg!(target_os = "linux") { 5 } else { 4 });
     let remaining: i64 = db
         .query_one_raw(Statement::from_string(
             db.get_database_backend(),

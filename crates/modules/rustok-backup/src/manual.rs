@@ -362,8 +362,11 @@ impl RecoveryLedger {
         let tx = self.db.begin().await?;
         let result: Result<ManualCaptureRequest> = async {
             let now = lock(&tx,self).await?;
-            if require_execution_schema && !manual_claim_schema_present(&tx).await? {
-                return Err(LedgerError::Prerequisite);
+            if require_execution_schema {
+                crate::catalog::require_passport_schema(&tx).await?;
+                if !manual_claim_schema_present(&tx).await? {
+                    return Err(LedgerError::Prerequisite);
+                }
             }
             let pending = settle_expiry(&tx,now).await?;
             if let Some(existing) = by_id(&tx,intent.request_id,now).await? {

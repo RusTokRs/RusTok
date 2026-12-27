@@ -684,6 +684,28 @@ mod tests {
     }
 
     #[test]
+    fn worker_identity_changes_with_exact_isolation_envelope_and_disappears_on_loss() {
+        let digest = format!("sha256:{}", "a".repeat(64));
+        let path = attestation_path();
+        std::fs::write(&path, valid_attestation(&digest, 134_217_728)).expect("write attestation");
+        let policy = IsolationPolicy::load(HardenedRuntime::Gvisor, digest.clone(), path.clone())
+            .expect("valid policy");
+        let original = policy.worker_identity().expect("worker identity");
+        assert_eq!(original.worker_image_digest, digest);
+        assert_eq!(original.isolation_runtime, "gvisor");
+        std::fs::write(&path, valid_attestation(&digest, 201_326_592)).expect("replace envelope");
+        let changed = policy.worker_identity().expect("replacement identity");
+        assert_ne!(changed.engine_config_digest, original.engine_config_digest);
+        assert_eq!(changed.worker_image_digest, original.worker_image_digest);
+        assert_eq!(
+            changed.executor_binary_digest,
+            original.executor_binary_digest
+        );
+        std::fs::remove_file(path).expect("remove attestation");
+        assert!(policy.worker_identity().is_none());
+    }
+
+    #[test]
     fn policy_rejects_unbounded_memory() {
         let digest = format!("sha256:{}", "b".repeat(64));
         let path = attestation_path();

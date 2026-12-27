@@ -372,7 +372,7 @@ jobs:
           cargo run --quiet --locked -p xtask -- module test auth --profile browser --client next-admin --case core_admin_session_recovery | tee "$RUNNER_TEMP/core-next-admin-auth.log"
           grep -Fxq 'Browser profile: 1 passed; 0 failed; 0 skipped' "$RUNNER_TEMP/core-next-admin-auth.log"
 
-      - name: Run exactly four Core Backup catalog and schedule browser cases
+      - name: Run exactly six Core Backup catalog, schedule and manual request browser cases
         if: ${{ inputs.core_backup_catalog }}
         env:
           RUSTOK_BACKUP_BROWSER_DISPOSABLE: "1"
@@ -384,11 +384,11 @@ jobs:
           export RUSTOK_BACKUP_BROWSER_MANAGE_TOKEN="$(<"$RUNNER_TEMP/rustok-jwt/backup-manage-token")"
           export RUSTOK_BACKUP_BROWSER_EXPECTED="$RUNNER_TEMP/backup-browser-fixture/catalog-before.json"
           npx --no-install playwright test --config playwright.backup-admin.config.ts | tee "$RUNNER_TEMP/backup-browser.log"
-          grep -Eq '^[[:space:]]*4 passed' "$RUNNER_TEMP/backup-browser.log"
+          grep -Eq '^[[:space:]]*6 passed' "$RUNNER_TEMP/backup-browser.log"
           "$GITHUB_WORKSPACE/target/browser-server/debug/rustok-backup-control" archives > "$RUNNER_TEMP/backup-browser-fixture/catalog-after.json"
           cmp "$RUSTOK_BACKUP_BROWSER_EXPECTED" "$RUNNER_TEMP/backup-browser-fixture/catalog-after.json"
           "$GITHUB_WORKSPACE/target/browser-server/debug/rustok-backup-control" schedule-status > "$RUNNER_TEMP/backup-browser-fixture/schedule-after.json"
-          psql "$RUSTOK_BACKUP_CONTROL_DATABASE_URL" -XAtq -v ON_ERROR_STOP=1 -c "SELECT json_build_object('revisions',(SELECT json_agg(row_to_json(s) ORDER BY s.revision) FROM backup_control.schedule_revisions s),'claims',(SELECT count(*) FROM backup_control.schedule_claims),'publications',(SELECT count(*) FROM backup_control.schedule_publications),'copies',(SELECT count(*) FROM backup_control.archive_copies))" > "$RUNNER_TEMP/backup-browser-fixture/schedule-ledger.json"
+          psql "$RUSTOK_BACKUP_CONTROL_DATABASE_URL" -XAtq -v ON_ERROR_STOP=1 -c "SELECT json_build_object('revisions',(SELECT json_agg(row_to_json(s) ORDER BY s.revision) FROM backup_control.schedule_revisions s),'claims',(SELECT count(*) FROM backup_control.schedule_claims),'publications',(SELECT count(*) FROM backup_control.schedule_publications),'copies',(SELECT count(*) FROM backup_control.archive_copies),'manual_requests',(SELECT json_agg(row_to_json(r) ORDER BY r.request_id) FROM backup_control.manual_capture_requests r),'manual_resolutions',(SELECT json_agg(row_to_json(r) ORDER BY r.request_id) FROM backup_control.manual_capture_resolutions r))" > "$RUNNER_TEMP/backup-browser-fixture/schedule-ledger.json"
           python3 - <<'PY_SCHEDULE'
           import json, os
           from pathlib import Path
@@ -409,6 +409,16 @@ jobs:
               assert row["first_due_epoch"] == int(due.timestamp())
               assert row["vault_id"] == f"00000000-0000-0000-0000-00000000000{i}"
           assert revisions[0]["request_id"] != revisions[1]["request_id"]
+          requests, resolutions = ledger["manual_requests"], ledger["manual_resolutions"]
+          assert len(requests) == len(resolutions) == 2
+          assert requests[0]["request_id"] != requests[1]["request_id"]
+          for request, resolution in zip(requests, resolutions):
+              assert request["actor_id"] == resolution["actor_id"] == manage
+              assert request["request_id"] == resolution["request_id"]
+              assert request["vault_id"] == "00000000-0000-0000-0000-000000000001"
+              assert request["expires_epoch"] - request["accepted_epoch"] == 300
+              assert resolution["kind"] == "cancelled"
+              assert request["accepted_epoch"] <= resolution["resolved_epoch"] < request["expires_epoch"]
           assert ledger["claims"] == ledger["publications"] == ledger["copies"] == 0
           assert state["schedule"]["revision"] == 2 and state["schedule"]["change"]["enabled"] is False
           assert state["schedule"]["change"]["request_id"] == revisions[1]["request_id"]
@@ -416,7 +426,8 @@ jobs:
           result = dict(scope="disposable-core-backup-browser",clients=2,verified_archives=26,
                         read_only_catalog_unchanged=True, schedule_revisions=2,
                         actual_browser_manage_denials=True, lost_response_exact_replays=True,
-                        native_schedule_replay=True, schedule_disabled=True, claims=0,
+                        native_schedule_replay=True, schedule_disabled=True, manual_requests=2,
+                        manual_cancelled=2, manual_browser_exact_replay=True, native_manual_replay=True, claims=0,
                         publications=0, archive_copies=0)
           (temp / "backup-browser-result.json").write_text(json.dumps(result)+"\n")
           PY_SCHEDULE

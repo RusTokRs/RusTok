@@ -40,7 +40,9 @@ pub use schedule::{
     BackupSchedule, CaptureClaim, CaptureOrigin, ClaimOutcome, ScheduleChange, ScheduleStatus,
 };
 mod vault;
-pub use catalog::{ArchiveFacts, ArchivePage, ArchiveRecord};
+pub use catalog::{
+    ArchiveFacts, ArchiveOwnerDeclaration, ArchivePage, ArchivePassport, ArchiveRecord,
+};
 pub use vault::{ArchiveCopy, VaultPin};
 
 use rustok_core::migrations::{

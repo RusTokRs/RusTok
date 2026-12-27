@@ -225,12 +225,24 @@ impl<
         request: NativeReleaseInstallRequest,
     ) -> Result<NativeReleaseInstallSelection, NativeServerPublicationError> {
         request.validate()?;
+        let started = tokio::time::Instant::now();
         let tx = transaction(&self.db).await?;
         let grant = require_grant(&tx, &request).await?;
         let input = read_input(&tx, &grant).await?;
-        tx.commit().await?;
-        verify_source_overlay(&self.source_cas, &input.source).await?;
-        let expected_startup = self.verify_exact(&input, &grant).await?;
+        let deadline = commit_live_deadline(tx, &grant, started).await?;
+        // The owner snapshot is only descriptive until all signed subjects
+        // have been verified. Fence that read-only external work as well as
+        // later installation steps; no transaction remains open during I/O.
+        let verification = async {
+            verify_source_overlay(&self.source_cas, &input.source).await?;
+            self.verify_exact(&input, &grant).await
+        };
+        let expected_startup = tokio::select! {
+            biased;
+            _ = tokio::time::sleep_until(deadline) => return Err(NativeServerPublicationError::Unauthorized),
+            error = self.wait_for_withdrawal(&grant, &input.admission) => return Err(error),
+            result = verification => result?,
+        };
         let selection = NativeReleaseInstallSelection {
             binding: NativeReleaseInstallBinding {
                 request,
@@ -250,7 +262,9 @@ impl<
         &self,
         selection: &NativeReleaseInstallSelection,
     ) -> Result<(), NativeServerPublicationError> {
-        self.current_deadline(selection).await.map(|_| ())
+        self.current_deadline(&selection.grant, &selection.binding.admission)
+            .await
+            .map(|_| ())
     }
 
     /// Bound local execution with the authoritative DB clock. Using the
@@ -258,46 +272,35 @@ impl<
     /// including lock waits and commit latency.
     async fn current_deadline(
         &self,
-        selection: &NativeReleaseInstallSelection,
+        grant: &NativeReleaseInstallGrant,
+        admission: &NativeReleaseAdmissionReceipt,
     ) -> Result<tokio::time::Instant, NativeServerPublicationError> {
         let started = tokio::time::Instant::now();
         let tx = transaction(&self.db).await?;
-        let current = require_grant(&tx, &selection.binding.request).await?;
+        let current = require_grant(&tx, &grant.request).await?;
         let input = read_input(&tx, &current).await?;
-        if current != selection.grant || input.admission != selection.binding.admission {
+        if current != *grant || input.admission != *admission {
             return Err(NativeServerPublicationError::Unauthorized);
         }
-        let backend =
-            SupportedBackend::new(tx.get_database_backend()).map_err(sea_orm::DbErr::from)?;
-        let now = database_time_ms(&tx, backend).await?;
-        let remaining = current
-            .expires_at_ms
-            .checked_sub(now)
-            .and_then(|value| u64::try_from(value).ok())
-            .filter(|value| *value > 0)
-            .ok_or(NativeServerPublicationError::Unauthorized)?;
-        let deadline = started
-            .checked_add(Duration::from_millis(remaining))
-            .ok_or(NativeServerPublicationError::Unauthorized)?;
-        tx.commit().await?;
-        if tokio::time::Instant::now() >= deadline {
-            return Err(NativeServerPublicationError::Unauthorized);
-        }
-        Ok(deadline)
+        commit_live_deadline(tx, &current, started).await
     }
 
     /// A stalled registry or child must not hide withdrawal or let a slow
     /// owner read extend the independently approved execution window.
     async fn wait_for_withdrawal(
         &self,
-        selection: &NativeReleaseInstallSelection,
+        grant: &NativeReleaseInstallGrant,
+        admission: &NativeReleaseAdmissionReceipt,
     ) -> NativeServerPublicationError {
         loop {
             tokio::time::sleep(Duration::from_millis(200)).await;
-            match tokio::time::timeout(Duration::from_millis(800), self.check_current(selection))
-                .await
+            match tokio::time::timeout(
+                Duration::from_millis(800),
+                self.current_deadline(grant, admission),
+            )
+            .await
             {
-                Ok(Ok(())) => {}
+                Ok(Ok(_)) => {}
                 Ok(Err(error)) => return error,
                 Err(_) => return NativeServerPublicationError::Unauthorized,
             }
@@ -329,7 +332,9 @@ impl<
             {
                 continue;
             }
-            let deadline = self.current_deadline(selection).await?;
+            let deadline = self
+                .current_deadline(&selection.grant, &selection.binding.admission)
+                .await?;
             let transfer = tokio::time::timeout(Duration::from_secs(300), async {
                 let mut stage = NativeArtifactStage::begin(&layout, &file.digest, file.bytes)
                     .map_err(|_| NativeServerPublicationError::Materialization)?;
@@ -354,7 +359,7 @@ impl<
             let stage = tokio::select! {
                 biased;
                 _ = tokio::time::sleep_until(deadline) => return Err(NativeServerPublicationError::Unauthorized),
-                error = self.wait_for_withdrawal(selection) => return Err(error),
+                error = self.wait_for_withdrawal(&selection.grant, &selection.binding.admission) => return Err(error),
                 result = transfer => result.map_err(|_| NativeServerPublicationError::VerificationUnavailable)??,
             };
             verified.push(stage);
@@ -469,7 +474,9 @@ impl<
         if install_layout(selection, instance_root)? != layout {
             return Err(NativeServerPublicationError::Unauthorized);
         }
-        let deadline = self.current_deadline(selection).await?;
+        let deadline = self
+            .current_deadline(&selection.grant, &selection.binding.admission)
+            .await?;
         let mut probe = NativeStartupProbe::start(snapshot)
             .await
             .map_err(|_| NativeServerPublicationError::VerificationRejected)?;
@@ -477,7 +484,7 @@ impl<
         // stalls, expiry or withdrawal still fails closed and settles it.
         let result = {
             let observe = probe.observe();
-            let watch = self.wait_for_withdrawal(selection);
+            let watch = self.wait_for_withdrawal(&selection.grant, &selection.binding.admission);
             tokio::pin!(observe, watch);
             tokio::select! {
                 biased;
@@ -631,6 +638,32 @@ fn selected_role_requests(
         return Err(NativeServerPublicationError::VerificationRejected);
     }
     Ok(requests)
+}
+
+/// Compute one conservative monotonic deadline from the authoritative DB
+/// clock and the sample taken before owner lock acquisition. A commit that
+/// finishes after the deadline can never authorize external work.
+async fn commit_live_deadline(
+    tx: DatabaseTransaction,
+    grant: &NativeReleaseInstallGrant,
+    started: tokio::time::Instant,
+) -> Result<tokio::time::Instant, NativeServerPublicationError> {
+    let backend = SupportedBackend::new(tx.get_database_backend()).map_err(sea_orm::DbErr::from)?;
+    let now = database_time_ms(&tx, backend).await?;
+    let remaining = grant
+        .expires_at_ms
+        .checked_sub(now)
+        .and_then(|value| u64::try_from(value).ok())
+        .filter(|value| *value > 0)
+        .ok_or(NativeServerPublicationError::Unauthorized)?;
+    let deadline = started
+        .checked_add(Duration::from_millis(remaining))
+        .ok_or(NativeServerPublicationError::Unauthorized)?;
+    tx.commit().await?;
+    if tokio::time::Instant::now() >= deadline {
+        return Err(NativeServerPublicationError::Unauthorized);
+    }
+    Ok(deadline)
 }
 
 async fn transaction(

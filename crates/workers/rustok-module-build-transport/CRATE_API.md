@@ -142,7 +142,9 @@ The host-only operator `authorize` command supports `approve_install` and
 `prepare-install` executable action uses the same strict verifier and
 `NativeReleaseInstallService`; it rechecks the actual immutable native
 admission and current grant after verifying all evidence and layer bytes.
-The worker wire protocol exposes no installation grant or installation
+The same live grant monitor and database-clock deadline bound all preflight
+source/signature/evidence reads before a sealed selection exists. Withdrawal
+or expiry aborts verification even if the external reader stalls. The worker wire protocol exposes no installation grant or installation
 operation. Output is a read-only binding, not an activation or install receipt.
 
 `stage-install` composes the same independently sealed preflight with

@@ -2154,9 +2154,13 @@ does not require a builder to keep a lease live after completed admission.
 Source and all four signed OCI subjects (server, build evidence, test
 evidence, complete-role bundle) are independently verified, including full
 ordered executable layer hashes, role selection, dependency policy and
-exact canonical payload. It reacquires the target-bound grant and stored
-coordinates after external I/O to refuse revoked, expired or changed
-inputs. Only the sealed selection is a proof; `check_current` fences each
+exact canonical payload. The same owner-clock deadline and bounded live
+grant monitor used by the later transfer and process-only checks now cover
+source and signed-evidence preflight itself, before a sealed selection exists.
+No owner transaction is held across external I/O, and a stalled verifier
+cannot delay withdrawal or expiry. The owner reacquires the target-bound
+grant and stored coordinates after external I/O to refuse revoked, expired
+or changed inputs. Only the sealed selection is a proof; `check_current` fences each
 later consumer action. A JSON description cannot reconstruct the proof.
 
 The trusted host binary uses the existing operator `authorize` entry point

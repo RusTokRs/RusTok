@@ -806,7 +806,11 @@ pub async fn compose_governed_readiness(
         .await?;
         let mut executors = ExecutorRegistry::new();
         executors
-            .register_isolated_worker(rhai)
+            .register_isolated_worker(rhai.with_expected_worker_identity(worker).map_err(
+                |error| {
+                    Error::Message(format!("artifact Rhai worker identity is invalid: {error}"))
+                },
+            )?)
             .map_err(|error| Error::Message(format!("artifact Rhai executor failed: {error}")))?;
         readiness_services.push(build_pool_readiness_service(
             ctx,
@@ -831,8 +835,10 @@ pub async fn compose_governed_readiness(
 struct SharedGovernedReadiness(Arc<GovernedReadinessComposition>);
 
 /// Returns the process-wide governed readiness composition, composing it on
-/// first use. Pool fingerprints are processes-lifetime facts, so the binary
-/// hashing and worker identity exchange happen once, not per transition.
+/// first use. Pool fingerprints are process-lifetime facts: the Rhai
+/// adapter sends its bound identity on every governed execution, so a
+/// replacement worker cannot produce smoke evidence for this cached pool.
+/// Recompose the host after a deliberate worker fingerprint change.
 pub async fn governed_readiness(
     ctx: &ServerRuntimeContext,
 ) -> Result<Arc<GovernedReadinessComposition>> {

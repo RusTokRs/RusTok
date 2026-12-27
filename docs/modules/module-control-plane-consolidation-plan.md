@@ -1004,6 +1004,31 @@ It does not create a second sandbox API.
   the workspace `tonic`/`prost` generated contract over a custom codec. The
   exact revision and execution UUID are checked on every streaming protobuf
   frame; metadata uses the current JSON model and artifact bytes stay native.
+  The governed Rhai readiness adapter binds the exact worker identity used
+  to register its pool to each Execute stream. Transport revision 2 uses one
+  typed identity in readiness and request admission; the worker rejects
+  missing/mismatched current identity before guest code and rechecks it before
+  returning successful smoke evidence. A worker replacement under the same
+  endpoint or changed attestation cannot mint a readiness receipt for a stale
+  fingerprint. Hosts must recompose after a deliberate fingerprint change;
+  deploy the revision 2 host, worker, probe and node agent together. The
+  deployment attestation remains schema revision 1. On combined base
+  `9419ed9c`, the transport and worker passed 28 targeted tests, including
+  real capability-free Rhai workspace execution for both fixture module
+  versions over local gRPC, denial of replacement/missing identity before
+  guest execution, denial of success after mid-execution identity change,
+  and actual attestation-envelope identity drift. Strict all-target Clippy
+  passed for both worker packages. The actual new worker executable also
+  failed closed at startup with valid fixture mTLS inputs and no cgroup v2
+  memory observer; no runtime or memory observation was substituted. On
+  combined base `db022b35`, both test binaries passed again and focused Core
+  server library Clippy (`--no-default-features --no-deps --lib -D warnings`)
+  and the artifact-node-agent package compilation passed. Dependency-wide strict Clippy was blocked at the independent native
+  staging cleanup lint in `rustok-runtime` from the concurrent native merge;
+  that implementation was not duplicated or modified here. This is local
+  transport and worker-policy evidence, not a production cgroup, gVisor/Kata,
+  mounted authenticated Alloy server lifecycle, or fleet acceptance. The open cluster-isolation and
+  fleet checks below remain open.
 - [x] Route worker capability requests back through the same host broker without
   giving the worker network, database, filesystem, secret, or MCP clients. The
   neutral worker depends on none of those clients and the host re-applies the
@@ -2226,6 +2251,39 @@ rollback without relying on workspace source composition.
   Forum integration targets importing their disabled optional crate;
   those unrelated tests were not modified. The full workspace/default
   optional-module suite was not run.
+  The same owner-publication/server fixture now has an explicit external
+  Alloy worker mode: the operator supplies a directly reachable hardened
+  protocol-revision-2 worker, disposable mTLS files and exact runtime,
+  image/binary/attestation digests. It preflights the actual identity before
+  publication, consumes the real Alloy catalog instead of the standalone
+  test host, and exercises the same authentication/admission/lifecycle
+  assertions. It additionally requires exact version-specific readiness
+  receipts from the expected pool and a transport-loss attempt that cannot
+  change the serving selection or mint smoke receipts; restoration resumes
+  the same staged operation. The transparent TLS relay affects only the
+  fixture's own connection, not the worker or other clients. On base
+  `ec90f264`, nine Python option/relay/runner tests passed, including real
+  loopback mTLS against an echo endpoint with connection interruption,
+  restoration and an independent unaffected client; this endpoint is not
+  a simulated sandbox worker. The actual Core Rust test binary compiled
+  with Rust 1.100.1, 45 distinct adjacent server tests passed, and its explicit
+  worker preflight rejected an unreachable worker before any provider
+  process was started. The standalone Alloy owner regression passed in
+  37.50 seconds; the external-prebuilt WASM owner publication passed in
+  47.50 seconds and the shared mounted server test in 10.22 seconds, on
+  disposable PostgreSQL 17.12, Distribution 2.8.3, Cosign 3.1.7 and Vault
+  Transit 1.20.4 with independent mTLS workers. The external author used
+  the exact clean SDK candidate from `ec90f264`
+  (`cd853a77cb044032ef4aa42aec26c163908e16d2b0b0b1bf55ef0c5b29276f2f`),
+  wasm-tools 1.263.0, cargo-audit 0.23.0 and RustSec snapshot
+  `a2b2d223778c83426a56eee2f20ae3eb3127c50e`. Both versions'
+  real smoke receipts matched the exact digests, pool/generation, tenant
+  and policy; rollback/replay preserved the two installation pulls and six
+  KMS responses. The five registry-worker unit tests also passed: 62
+  distinct targeted Python, Rust and mounted checks, not counting guest
+  preparation subprocesses or the expected preflight rejection. The
+  platform-built owner mode and actual external Alloy mounted run were
+  not rerun; production placement evidence remains open.
 - [ ] Deliver private authenticated registry initial admission and mounted
   platform-specific verification. The 2026-12-25 expanded verification on `ccb5204c17` exercised
   71 PostgreSQL owner/integration cases (including real migration and lock

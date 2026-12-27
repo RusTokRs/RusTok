@@ -63,7 +63,6 @@ pub(super) struct Verifier {
     docs: Mutex<HashMap<String, SignedDocument>>,
     pub(super) stall: AtomicBool,
     pub(super) entered: Arc<Notify>,
-    pub(super) resume: Notify,
 }
 impl Verifier {
     pub(super) fn new() -> Self {
@@ -73,7 +72,6 @@ impl Verifier {
             docs: Mutex::new(HashMap::new()),
             stall: AtomicBool::new(false),
             entered: Arc::new(Notify::new()),
-            resume: Notify::new(),
         }
     }
     pub(super) fn replace_server_file(&self, file: Vec<u8>) -> Vec<u8> {
@@ -301,7 +299,7 @@ impl NativeReleaseEvidenceVerifier for Verifier {
         assert_eq!(&receipt.authority, authority);
         if self.stall.swap(false, Ordering::SeqCst) {
             self.entered.notify_one();
-            self.resume.notified().await;
+            std::future::pending::<()>().await;
         }
         Ok(NativeReleaseEvidenceDocuments {
             build: self.doc(&build.artifact, &build.signature)?,

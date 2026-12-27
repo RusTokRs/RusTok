@@ -13,6 +13,9 @@ RusToK host and the separately deployed Rhai sandbox worker.
 - Route worker capability requests back through the request-scoped host broker.
 - Propagate cancellation and deadlines without selecting an in-process fallback.
 - Expose authenticated readiness for the exact Rhai executor contract.
+- Bind governed executions to the worker identity recorded for the pool;
+  reject a replacement or changed isolation envelope rather than return stale
+  smoke evidence.
 
 ## Interactions
 

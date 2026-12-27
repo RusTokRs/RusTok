@@ -344,3 +344,213 @@ mod schedule_tests {
         );
     }
 }
+
+use crate::{
+    BackupManualCaptureError, BackupManualCaptureSettings, BackupManualCaptureStatus,
+    ManualCaptureState,
+};
+
+/// A configured vault is an admission choice, not an execution grant.
+pub fn validate_manual_settings(
+    settings: BackupManualCaptureSettings,
+) -> Result<BackupManualCaptureSettings, BackupManualCaptureError> {
+    if settings.vault_id.is_nil() || settings.capture_authorized || settings.restore_authorized {
+        return Err(BackupManualCaptureError::Unavailable);
+    }
+    Ok(settings)
+}
+
+/// Validate the complete observed state, immutable identity and bounded
+/// lifetime. Optional resolution is absent for a read-only expired observation
+/// until the worker settles it; publication alone supplies an archive digest.
+pub fn validate_manual_status(
+    status: BackupManualCaptureStatus,
+    request_id: Uuid,
+    expected_vault: Option<Uuid>,
+) -> Result<BackupManualCaptureStatus, BackupManualCaptureError> {
+    let seconds = |raw: &str| epoch(raw).then(|| raw.parse::<i64>().ok()).flatten();
+    let Some(accepted) = seconds(&status.accepted_epoch) else {
+        return Err(BackupManualCaptureError::Unavailable);
+    };
+    let Some(expires) = seconds(&status.expires_epoch) else {
+        return Err(BackupManualCaptureError::Unavailable);
+    };
+    let resolved = status.resolved_epoch.as_deref().and_then(seconds);
+    let claimed = status.claimed_epoch.as_deref().and_then(seconds);
+    if request_id.is_nil()
+        || status.request_id != request_id
+        || status.vault_id.is_nil()
+        || expected_vault.is_some_and(|vault| vault != status.vault_id)
+        || accepted.checked_add(300) != Some(expires)
+        || status.capture_authorized
+        || status.restore_authorized
+        || (status.resolved_epoch.is_some() && resolved.is_none())
+        || (status.claimed_epoch.is_some() && claimed.is_none())
+        || status.claim_id.is_some_and(|id| id.is_nil())
+    {
+        return Err(BackupManualCaptureError::Unavailable);
+    }
+    let no_claim =
+        status.claim_id.is_none() && claimed.is_none() && status.archive_sha256.is_none();
+    let claimed_exact = status.claim_id.is_some()
+        && claimed.is_some_and(|time| (accepted..expires).contains(&time))
+        && resolved.is_none();
+    let valid = match status.state {
+        ManualCaptureState::Pending => no_claim && resolved.is_none(),
+        ManualCaptureState::Cancelled => {
+            no_claim && resolved.is_some_and(|time| (accepted..expires).contains(&time))
+        }
+        ManualCaptureState::Expired => no_claim && resolved.is_none_or(|time| time >= expires),
+        ManualCaptureState::Claimed | ManualCaptureState::Abandoned => {
+            claimed_exact && status.archive_sha256.is_none()
+        }
+        ManualCaptureState::Published => {
+            claimed_exact
+                && status
+                    .archive_sha256
+                    .as_deref()
+                    .is_some_and(valid_archive_digest)
+        }
+    };
+    if valid {
+        Ok(status)
+    } else {
+        Err(BackupManualCaptureError::Unavailable)
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct WireManualSettings {
+    vault_id: Uuid,
+    capture_authorized: bool,
+    restore_authorized: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct WireManualStatus {
+    request_id: Uuid,
+    vault_id: Uuid,
+    accepted_epoch: String,
+    expires_epoch: String,
+    state: String,
+    resolved_epoch: Option<String>,
+    claim_id: Option<Uuid>,
+    claimed_epoch: Option<String>,
+    archive_sha256: Option<String>,
+    capture_authorized: bool,
+    restore_authorized: bool,
+}
+
+pub fn decode_manual_settings(
+    payload: Value,
+) -> Result<BackupManualCaptureSettings, BackupManualCaptureError> {
+    let wire: WireManualSettings =
+        serde_json::from_value(payload).map_err(|_| BackupManualCaptureError::Unavailable)?;
+    validate_manual_settings(BackupManualCaptureSettings {
+        vault_id: wire.vault_id,
+        capture_authorized: wire.capture_authorized,
+        restore_authorized: wire.restore_authorized,
+    })
+}
+
+pub fn decode_manual_status(
+    payload: Value,
+    request_id: Uuid,
+    expected_vault: Option<Uuid>,
+) -> Result<BackupManualCaptureStatus, BackupManualCaptureError> {
+    let fields = payload
+        .as_object()
+        .ok_or(BackupManualCaptureError::Unavailable)?;
+    for field in ["resolvedEpoch", "claimId", "claimedEpoch", "archiveSha256"] {
+        if !fields.contains_key(field) {
+            return Err(BackupManualCaptureError::Unavailable);
+        }
+    }
+    let wire: WireManualStatus =
+        serde_json::from_value(payload).map_err(|_| BackupManualCaptureError::Unavailable)?;
+    let state = match wire.state.as_str() {
+        "PENDING" => ManualCaptureState::Pending,
+        "CLAIMED" => ManualCaptureState::Claimed,
+        "PUBLISHED" => ManualCaptureState::Published,
+        "ABANDONED" => ManualCaptureState::Abandoned,
+        "CANCELLED" => ManualCaptureState::Cancelled,
+        "EXPIRED" => ManualCaptureState::Expired,
+        _ => return Err(BackupManualCaptureError::Unavailable),
+    };
+    validate_manual_status(
+        BackupManualCaptureStatus {
+            request_id: wire.request_id,
+            vault_id: wire.vault_id,
+            accepted_epoch: wire.accepted_epoch,
+            expires_epoch: wire.expires_epoch,
+            state,
+            resolved_epoch: wire.resolved_epoch,
+            claim_id: wire.claim_id,
+            claimed_epoch: wire.claimed_epoch,
+            archive_sha256: wire.archive_sha256,
+            capture_authorized: wire.capture_authorized,
+            restore_authorized: wire.restore_authorized,
+        },
+        request_id,
+        expected_vault,
+    )
+}
+
+#[cfg(test)]
+mod manual_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn manual_status_rejects_redirected_or_incomplete_publication() {
+        let id = Uuid::new_v4();
+        let vault = Uuid::new_v4();
+        let claim = Uuid::new_v4();
+        let pending = json!({"requestId":id,"vaultId":vault,"acceptedEpoch":"1000","expiresEpoch":"1300","state":"PENDING",
+            "resolvedEpoch":null,"claimId":null,"claimedEpoch":null,"archiveSha256":null,"captureAuthorized":false,"restoreAuthorized":false});
+        assert_eq!(
+            decode_manual_status(pending.clone(), id, Some(vault))
+                .unwrap()
+                .state,
+            ManualCaptureState::Pending
+        );
+        let mut published = pending.clone();
+        published["state"] = json!("PUBLISHED");
+        published["claimId"] = json!(claim);
+        published["claimedEpoch"] = json!("1100");
+        published["archiveSha256"] = json!("a".repeat(64));
+        assert_eq!(
+            decode_manual_status(published.clone(), id, Some(vault))
+                .unwrap()
+                .state,
+            ManualCaptureState::Published
+        );
+        for (field, value) in [
+            ("requestId", json!(Uuid::new_v4())),
+            ("vaultId", json!(Uuid::new_v4())),
+            ("expiresEpoch", json!("1301")),
+            ("claimId", json!(null)),
+            ("claimedEpoch", json!("1300")),
+            ("archiveSha256", json!(null)),
+            ("restoreAuthorized", json!(true)),
+        ] {
+            let mut wrong = published.clone();
+            wrong[field] = value;
+            assert_eq!(
+                decode_manual_status(wrong, id, Some(vault)),
+                Err(BackupManualCaptureError::Unavailable)
+            );
+        }
+        let mut missing = pending.clone();
+        missing.as_object_mut().unwrap().remove("archiveSha256");
+        assert_eq!(
+            decode_manual_status(missing, id, None),
+            Err(BackupManualCaptureError::Unavailable)
+        );
+        let mut expired = pending;
+        expired["state"] = json!("EXPIRED");
+        assert!(decode_manual_status(expired, id, None).is_ok());
+    }
+}

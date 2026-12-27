@@ -332,6 +332,8 @@ jobs:
           grep -Fq 'test result: ok. 1 passed; 0 failed;' "$RUNNER_TEMP/backup-operator-manual.log"
       - name: Verify connected stock Core CLI against real Backup operator data
         shell: bash
+        env:
+          RUSTOK_BACKUP_MANUAL_VAULT_ID: 00000000-0000-0000-0000-000000000072
         run: |
           set -euo pipefail
           cargo build --locked -p rustok-cli --no-default-features
@@ -340,6 +342,10 @@ jobs:
           grep -Fq 'test result: ok. 1 passed; 0 failed;' "$RUNNER_TEMP/backup-cli-guard.log"
           cargo test --locked -p rustok-backup-cli --test connected stock_cli_reads_real_operator_catalog_and_refuses_invalid_credentials_and_redirects -- --ignored --exact | tee "$RUNNER_TEMP/backup-cli-connected.log"
           grep -Fq 'test result: ok. 1 passed; 0 failed;' "$RUNNER_TEMP/backup-cli-connected.log"
+          cargo test --locked -p rustok-backup-cli --lib tests::connected_mutations_require_explicit_exact_reviewed_payloads -- --exact | tee "$RUNNER_TEMP/backup-cli-manual-guard.log"
+          grep -Fq 'test result: ok. 1 passed; 0 failed;' "$RUNNER_TEMP/backup-cli-manual-guard.log"
+          cargo test --locked -p rustok-backup-cli --test connected stock_cli_manages_schedule_and_exact_manual_requests_without_local_database -- --ignored --exact | tee "$RUNNER_TEMP/backup-cli-manual-connected.log"
+          grep -Fq 'test result: ok. 1 passed; 0 failed;' "$RUNNER_TEMP/backup-cli-manual-connected.log"
       - name: Prepare real disposable Docker writer roster
         shell: bash
         run: |
@@ -400,6 +406,16 @@ jobs:
           set -euo pipefail
           cargo test --locked -p rustok-backup --features graphql --test operator_read operator_graphql_observes_actual_manual_publication_without_authority -- --ignored --exact | tee "$RUNNER_TEMP/backup-operator-manual-publication.log"
           grep -Fq 'test result: ok. 1 passed; 0 failed;' "$RUNNER_TEMP/backup-operator-manual-publication.log"
+      - name: Verify stock CLI observes the actual published manual archive with new admission disabled
+        shell: bash
+        run: |
+          set -euo pipefail
+          export RUSTOK_BACKUP_CLI_BIN="$GITHUB_WORKSPACE/target/debug/rustok-cli"
+          export RUSTOK_BACKUP_CLI_PUBLISHED_ID="$(psql "$RUSTOK_BACKUP_CONTROL_DATABASE_URL" -XAtq -v ON_ERROR_STOP=1 -c 'SELECT c.manual_request_id FROM backup_control.schedule_claims c JOIN backup_control.schedule_publications p USING(claim_id) WHERE c.manual_request_id IS NOT NULL')"
+          [[ "$RUSTOK_BACKUP_CLI_PUBLISHED_ID" =~ ^[0-9a-f-]{36}$ ]]
+          unset RUSTOK_BACKUP_MANUAL_VAULT_ID
+          cargo test --locked -p rustok-backup-cli --test connected stock_cli_observes_exact_published_manual_backup_without_admission_enabled -- --ignored --exact | tee "$RUNNER_TEMP/backup-cli-manual-published.log"
+          grep -Fq 'test result: ok. 1 passed; 0 failed;' "$RUNNER_TEMP/backup-cli-manual-published.log"
       - name: Clean up disposable Docker writers
         if: always()
         shell: bash

@@ -57,7 +57,10 @@ and makes injected clock/ID/event-writer infrastructure request-dependent.
   admission and durable bundle intent, checks the source/serving base and
   historic build lease identity (not a live builder lease), re-verifies the
   exact signed server, executable layers, build/test evidence and complete
-  manifest, then rechecks the independent grant. `check_current` takes only
+  manifest under the live grant and its conservative database-clock deadline,
+  then rechecks the independent grant before yielding a sealed selection.
+  An unresponsive verifier cannot hold preflight open after withdrawal or
+  expiry. `check_current` takes only
   the sealed selection before additional consumer actions. The serializable
   binding is descriptive. `stage_executables` additionally requires the sealed
   selection and an existing root matching the target UUID. It reads exact

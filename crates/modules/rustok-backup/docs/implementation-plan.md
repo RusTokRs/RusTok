@@ -199,7 +199,7 @@ revision/identity/fields and false execution flags, followed by a fresh
 settings and catalog read. Denial and unavailable settings do not expose
 editing controls. A changed authenticated session discards the prior UI
 state. Owner transport/model/native denial and portable graph/host type
-checks are targeted in CI. Actual Manage browser interaction and mounted native acceptance are verified below. Scriptless standalone, hydrated browser, connected CLI change, create-now, retention actions and restore workflow remain pending. No serving authority.
+checks are targeted in CI. Actual Manage browser interaction and mounted native acceptance are verified below. Scriptless standalone, hydrated browser, connected CLI and manual Create acceptance, retention actions and restore workflow remain open. No serving authority.
 
 The next browser acceptance extends the verified catalog profile without
 replacing its two existing cases. Two private fixture vaults are enrolled
@@ -304,3 +304,72 @@ cancellation, claim/abandonment status and refusal to cancel a claimed request,
 and observation of the actual independently published archive after physical
 capture. That physical fixture now submits through the connected Manage port, then invokes the real independent worker and re-observes its published digest. Evidence pending; both shared-grid Admin Create actions and connected
 CLI remain subsequent work, not production execution authority.
+
+Connected manual UI increment: the existing Leptos and Next shared-grid
+workspaces retain their catalog/table implementation and add a separate
+manual panel using existing Card, Button, Input and Label. Both decode and
+validate exact request identity, configured destination, lossless five-minute
+lifetime, permitted claim/terminal state, archive digest and false
+capture/restore authority. The view model prevents a new ID for an uncertain
+request, retains exact retry until status settles, removes stale unauthorized
+observations, and permits cancellation only after explicit pending status.
+A published status refreshes the catalog; the request ID may be copied for
+explicit lookup across reloads. No credential storage, automatic mutation
+retry or claim authority. Both owner transports and native mounted functions
+are covered by targeted tests. The six-case actual Chromium fixture retains
+both catalog and both schedule cases, and adds two real manual admission/
+lost-response exact replay/status/cancel cases with a disposable opted-in
+destination; no worker runs there. It requires exactly two distinct
+Manage-attributed manual intents and cancellations, no claims/publications/copies,
+unchanged schedule and catalog, and separate native replay/permission refusal.
+The physical worker capture/restore remains a separate CI profile.
+[Admin 52153762356](https://github.com/RusTokRs/RusTok/actions/runs/52153762356)
+on `5c3f788` passed all three jobs and six actual Chromium cases (55.6 s);
+the final independent ledger and byte-identical catalog checks passed.
+[Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52153762356/artifacts/17995354341).
+Production deployment, hydrated/scriptless parity and restore/retention actions remain open.
+
+Connected CLI increment: the stock explicit-target Backup provider now exposes
+manual-settings/create/status/cancel and schedule-settings/schedule-set,
+in addition to the bounded overview. A creation/edit UUID is supplied before
+dispatch and must be retained; no generated identity is lost with a response.
+The parser refuses unknown, physical, actor, tenant and worker inputs before
+reading credentials. The single connected client uses the canonical GraphQL
+documents and strict portable decoders with numeric-loopback HTTP or HTTPS,
+no proxy, redirect or transport retry, bounded response and redacted typed
+errors. The stock subprocess fixture uses an unusable local runtime/DB,
+checks actual Manage and Read credentials, a real admitted create with its
+response discarded and exact replay, schedule revision CAS and historical
+receipt, exact status and cancellation, and observes the actual worker
+published digest with new admission disabled.
+[Roundtrip 52155270763](https://github.com/RusTokRs/RusTok/actions/runs/52155270763)
+on `52082f7` passed all 38 exact targeted invocations and scoped formatting;
+[Core 52155270702](https://github.com/RusTokRs/RusTok/actions/runs/52155270702)
+passed both jobs. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52155270763/artifacts/17993814995).
+
+The preceding connected backend proof is verified: [Roundtrip 52151303571](https://github.com/RusTokRs/RusTok/actions/runs/52151303571)
+on `db022b3` passed all 35 exact invocations and scoped formatting, including
+pre-upgrade refusal, Manage intent/status/cancel, and actual connected
+request -> independent worker -> published digest -> isolated PostgreSQL and
+three-object restore. The schedule was disabled and unchanged, original
+writers resumed, and replay did not claim twice.
+[Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52151303571/artifacts/17993541370).
+
+
+Restore preflight foundation: the verified archive adapter derives the
+immutable diagnostic owner passport and catalog facts in the same verified
+stream and inserts both in one transaction. It retains module identifiers,
+source declaration/optional registry versions, default and always-on
+markers, composition and exact journal digests and journal count, without
+copying paths, credentials or data. The standalone exact digest lookup
+refuses historical rows without a passport; explicit additive schema
+installation and re-registration of verified original bytes preserve the
+original registration timestamp. The worker and manual admission refuse
+missing passport schema before claims or new intent. CI extends existing
+historical registration and scheduled/manual physical fixtures, including
+rollback on missing schema, old row backfill, exact replay and immutability.
+Targeted acceptance is pending. Next: compare the selected archive with
+actual current target evidence using the existing compatibility logic;
+connected preflight transport and both Admin clients remain open. No
+restore execution, migration compatibility or serving authority follows
+from this projection.
