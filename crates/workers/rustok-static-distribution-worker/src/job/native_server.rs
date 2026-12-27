@@ -15,7 +15,8 @@ use super::{
     native_admin::{
         admin_assets_digest, build_admin_assets, requires_embedded_admin, validate_admin_plan,
     },
-    pipeline::run_fixed_cargo,
+    native_build_evidence::{MAX_CARGO_TRANSCRIPT_BYTES, NativeBuildObservation, observe_build},
+    pipeline::run_fixed_cargo_with_stdout,
     validate_directory,
     workspace::{NativeCandidateFiles, validate_native_workspace_plan},
 };
@@ -46,11 +47,14 @@ impl NativeIggyBrokerArtifact {
 pub struct NativeCandidateServerArtifact {
     binary: PathBuf,
     digest: String,
+    observation: NativeBuildObservation,
     admin_assets_digest: Option<String>,
     iggy_broker: Option<NativeIggyBrokerArtifact>,
     lock_digest: String,
     binding: NativeCandidateOverlayBinding,
     lease_id: uuid::Uuid,
+    worker_id: uuid::Uuid,
+    overlay_digest: String,
     toolchain_digest: String,
     publisher_config_digest: String,
     target: String,
@@ -62,6 +66,9 @@ impl NativeCandidateServerArtifact {
     }
     pub fn digest(&self) -> &str {
         &self.digest
+    }
+    pub(crate) fn observation(&self) -> &NativeBuildObservation {
+        &self.observation
     }
     pub fn admin_assets_digest(&self) -> Option<&str> {
         self.admin_assets_digest.as_deref()
@@ -77,6 +84,19 @@ impl NativeCandidateServerArtifact {
     }
     pub fn lease_id(&self) -> uuid::Uuid {
         self.lease_id
+    }
+    pub(crate) fn inventory_identity(&self) -> rustok_modules::NativeServerBuildIdentity {
+        rustok_modules::NativeServerBuildIdentity {
+            binding: self.binding.clone(),
+            overlay_digest: self.overlay_digest.clone(),
+            lease_id: self.lease_id,
+            worker_id: self.worker_id,
+            source_lock_digest: self.lock_digest.clone(),
+            toolchain_digest: self.toolchain_digest.clone(),
+            publisher_config_digest: self.publisher_config_digest.clone(),
+            target: self.target.clone(),
+            admin_assets_digest: self.admin_assets_digest.clone(),
+        }
     }
     pub fn toolchain_digest(&self) -> &str {
         &self.toolchain_digest
@@ -98,47 +118,64 @@ pub async fn compile_native_candidate_server(
     config: &StaticDistributionJobConfig,
     admin_tools: Option<&NativeAdminToolchain>,
 ) -> Result<NativeCandidateServerArtifact, StaticDistributionJobError> {
-    let source = work.source();
-    if source.admission().binding != prepared.binding
-        || work.lease().build_id != prepared.binding.build_id
-    {
+    let descriptor = work
+        .descriptor()
+        .map_err(|error| invalid(&error.to_string()))?;
+    compile_native_candidate_descriptor(prepared, &descriptor, config, admin_tools).await
+}
+
+/// Compile only the exact authenticated owner descriptor, still revalidating
+/// the materialized inputs and fixed toolchain before any execution.
+pub async fn compile_native_candidate_descriptor(
+    prepared: &PreparedNativeCandidateWorkspace,
+    work: &rustok_modules::NativeCandidateWorkDescriptor,
+    config: &StaticDistributionJobConfig,
+    admin_tools: Option<&NativeAdminToolchain>,
+) -> Result<NativeCandidateServerArtifact, StaticDistributionJobError> {
+    work.validate()
+        .map_err(|error| invalid(&error.to_string()))?;
+    let source = &work.binding;
+    if source != &prepared.binding || work.lease.build_id != prepared.binding.build_id {
         return Err(invalid(
             "native server stage requires the claim for the prepared candidate",
         ));
     }
-    let release = source.release_input();
-    let plan = release.execution_plan();
+    let plan = &work.execution_plan;
+    let manifest = work.manifest_toml.as_bytes();
     config.validate_runtime()?;
     let publisher = crate::publisher::StaticDistributionPublisherConfig::load(
         &config.publisher_config_path,
         &config.publisher_config_digest,
     )
     .map_err(|error| StaticDistributionJobError::InvalidConfig(error.to_string()))?;
+    publisher
+        .validate_native_signing_mode()
+        .map_err(|error| StaticDistributionJobError::InvalidConfig(error.to_string()))?;
     validate_release_plan(
         &prepared.files,
         plan,
-        release.manifest_bytes(),
+        manifest,
         &prepared.source_lock_digest,
         config,
     )?;
-    let broker_input = native_iggy_broker_input(release.manifest_bytes(), config)?;
+    let broker_input = native_iggy_broker_input(manifest, config)?;
     let artifact_limit = publisher.max_artifact_bytes.min(MAX_IGGY_BROKER_BYTES);
     // Reject missing or untrusted input before starting the costly server build.
     if let Some(input) = broker_input {
         read_native_iggy_broker(input, artifact_limit)?;
     }
     let admin_assets_digest = if requires_embedded_admin(plan) {
-        validate_admin_plan(release.manifest_bytes(), plan)?;
+        validate_admin_plan(manifest, plan)?;
         let tools = admin_tools
             .ok_or_else(|| invalid("embedded Admin requires a pinned offline toolchain"))?;
         Some(build_admin_assets(&prepared.files, config, tools).await?)
     } else {
         None
     };
-    let (binary, digest) = compile_server(
+    let (binary, digest, observation) = compile_server(
         &prepared.files,
         plan,
-        release.manifest_bytes(),
+        manifest,
         &prepared.source_lock_digest,
         config,
         publisher.max_artifact_bytes,
@@ -151,11 +188,14 @@ pub async fn compile_native_candidate_server(
     Ok(NativeCandidateServerArtifact {
         binary,
         digest,
+        observation,
         admin_assets_digest,
         iggy_broker,
         lock_digest: prepared.source_lock_digest.clone(),
         binding: prepared.binding.clone(),
-        lease_id: work.lease().lease_id,
+        lease_id: work.lease.lease_id,
+        worker_id: work.lease.worker_id,
+        overlay_digest: work.overlay_digest.clone(),
         toolchain_digest: config.toolchain_digest.clone(),
         publisher_config_digest: config.publisher_config_digest.clone(),
         target: config.build_target.clone(),
@@ -269,7 +309,7 @@ async fn compile_server(
     config: &StaticDistributionJobConfig,
     max_binary_bytes: u64,
     admin_digest: Option<&str>,
-) -> Result<(PathBuf, String), StaticDistributionJobError> {
+) -> Result<(PathBuf, String, NativeBuildObservation), StaticDistributionJobError> {
     validate_release_plan(files, plan, manifest, lock_digest, config)?;
     verify_admin_assets(&files.workspace, plan, admin_digest)?;
 
@@ -282,12 +322,15 @@ async fn compile_server(
     validate_directory(job_dir, "native candidate job directory")?;
     let execution_dir = job_dir.join("native-server-execution");
     fs::create_dir(&execution_dir).map_err(io_error)?;
-    let outcome = run_fixed_cargo(
-        &server_args(plan, &config.build_target),
+    let args = rustok_modules::native_server_build_cargo_args(plan, &config.build_target)
+        .map_err(|_| invalid("invalid reviewed Cargo build args"))?;
+    let (outcome, transcript) = run_fixed_cargo_with_stdout(
+        &args,
         &files.workspace,
         config,
         &execution_dir,
-        Some(&files.manifest_path),
+        &files.manifest_path,
+        MAX_CARGO_TRANSCRIPT_BYTES,
     )
     .await?;
     match outcome {
@@ -323,27 +366,31 @@ async fn compile_server(
     }
     #[cfg(not(unix))]
     drop(metadata);
-    let digest = digest_file(&binary)?;
-    Ok((binary, digest))
-}
-
-fn server_args(plan: &BuildExecutionPlan, target: &str) -> Vec<String> {
-    let mut args = [
-        "build",
-        "--locked",
-        "--offline",
-        "--release",
-        "-p",
-        "rustok-server",
-        "--bin",
-        "rustok-server",
-        "--target",
-        target,
-    ]
-    .map(str::to_owned)
-    .to_vec();
-    rustok_build::execution::append_cargo_selection(&mut args, true, &plan.cargo_features);
-    args
+    let workspace = files.workspace.clone();
+    let features = plan.cargo_features.clone();
+    let lock_digest = lock_digest.to_owned();
+    // Hashing a large executable, resolving lock identities and fsyncing the
+    // bounded transcript must not stall the lease heartbeat.
+    tokio::task::spawn_blocking(move || {
+        let digest = digest_file(&binary)?;
+        let observation = observe_build(
+            &workspace,
+            &binary,
+            &features,
+            args,
+            &lock_digest,
+            &transcript,
+        )?;
+        // Preserve the original transcript privately for authorized audit,
+        // not path-bearing compiler diagnostics in the published evidence.
+        super::write_attempt_marker(
+            &execution_dir.join("cargo-build-transcript.jsonl"),
+            &transcript,
+        )?;
+        Ok((binary, digest, observation))
+    })
+    .await
+    .map_err(|_| invalid("native build evidence task did not settle"))?
 }
 
 fn verify_source_lock(workspace: &Path, expected: &str) -> Result<(), StaticDistributionJobError> {
@@ -357,7 +404,7 @@ fn verify_source_lock(workspace: &Path, expected: &str) -> Result<(), StaticDist
     Ok(())
 }
 
-fn validate_release_plan(
+pub(super) fn validate_release_plan(
     files: &NativeCandidateFiles,
     plan: &BuildExecutionPlan,
     manifest: &[u8],
@@ -373,7 +420,7 @@ fn validate_release_plan(
     verify_source_lock(&files.workspace, lock_digest)
 }
 
-fn verify_admin_assets(
+pub(super) fn verify_admin_assets(
     workspace: &Path,
     plan: &BuildExecutionPlan,
     expected: Option<&str>,
@@ -612,8 +659,7 @@ ai = {{ crate = "rustok-ai", source = "path", path = "crates/ai" }}
                 cosign_digest: tool_digest.clone(),
                 cosign_key_reference:
                     "awskms:///arn:aws:kms:us-east-1:123456789012:key/uninvoked-test-only".into(),
-                cosign_signing_mode:
-                    rustok_build_publication::CosignSigningMode::TransparencyRequired,
+                cosign_signing_mode: rustok_build_publication::CosignSigningMode::PrivateKeyOnly,
                 cosign_signing_env_file: None,
                 max_artifact_bytes: 8 * 1024 * 1024,
                 max_evidence_bytes: 1024,
@@ -675,7 +721,9 @@ ai = {{ crate = "rustok-ai", source = "path", path = "crates/ai" }}
             }
         }
 
-        async fn compile(&self) -> Result<(PathBuf, String), StaticDistributionJobError> {
+        async fn compile(
+            &self,
+        ) -> Result<(PathBuf, String, NativeBuildObservation), StaticDistributionJobError> {
             compile_server(
                 &self.files,
                 &self.plan,
@@ -697,20 +745,8 @@ ai = {{ crate = "rustok-ai", source = "path", path = "crates/ai" }}
         }
     }
 
-    #[tokio::test]
-    async fn pinned_offline_cargo_links_exact_candidate_fixture_and_rejects_output_reuse() {
-        let fixture = Fixture::new(false);
-        let (binary, digest) = fixture.compile().await.unwrap();
-        assert_eq!(digest, digest_file(&binary).unwrap());
-        let output = Command::new(binary).output().unwrap();
-        assert!(output.status.success());
-        assert_eq!(output.stdout, fixture.manifest);
-        assert_eq!(
-            fs::read(fixture.files.workspace.join("modules.toml")).unwrap(),
-            SOURCE_DEFAULT
-        );
-        assert!(fixture.compile().await.is_err());
-    }
+    mod evidence;
+    mod release;
 
     #[tokio::test]
     async fn native_stage_refuses_modified_lock_and_missing_embedded_admin_before_cargo() {
@@ -831,7 +867,7 @@ printf 'fresh snippet' > apps/admin/dist/snippets/runtime.js
         fs::write(&source, program.replace(
             "fn main() {", "fn main() { assert_eq!(include_str!(\"../../admin/dist/index.html\"), \"Admin for Blog + Forum\");"
         )).unwrap();
-        let (_, _) = compile_server(
+        let (_, _, _) = compile_server(
             &fixture.files,
             &fixture.plan,
             &fixture.manifest,

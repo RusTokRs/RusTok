@@ -54,5 +54,7 @@ artifact or partial evidence; it never returns a successful signed receipt.
 - `CommandRegistryCredentialBroker` acquires one repository-scoped lease.
 - `RegistryCredentialLease` supplies scoped OCI/Cosign authentication.
 - `CosignArtifactSigner` signs one exact digest-pinned OCI subject only in its
-  deployment-pinned repository and explicit `CosignSigningMode`.
+  deployment-pinned repository and explicit `CosignSigningMode`. The native
+  bundle method requires private-key-only KMS signing and returns the bundle
+  for immutable OCI referrer publication; verification is independent.
 - See [local documentation](docs/README.md).

@@ -5,8 +5,12 @@
 - Canonical target owner: required native Backup (backup, rustok-backup).
 - Current scope: independent PostgreSQL recovery operation journal and
   standalone owner initialize/status CLI plus immutable archive byte index and
-  bounded lookup/list CLI backed by the optional typed archive adapter. No runtime module registration;
-  no application migrations, no module-owned UI yet.
+  bounded lookup/list CLI backed by the optional typed archive adapter.
+  Mandatory Core registration and the bounded independent control-schema health
+  diagnostic are verified. Host-authorized read-only operator overview is
+  implemented through the published ports package and mandatory Core GraphQL
+  root; targeted runtime evidence for the new overview is pending. No
+  application migrations, no module-owned UI yet.
 - Public operator entry through typed owner ledger and independent recovery
   adapter. The execution adapter must authenticate the signed reviewed
   inputs and operator before calling write methods.
@@ -15,8 +19,9 @@
   dependencies and no event replay.
 - Pending: current platform operator/RBAC, authenticated controller
   placement/revocation and rollback evidence, durable request/attempt
-  claims, complete recovery/capture, remote vault, hold authorization and retention execution, capture execution and terminal schedule receipts,
-  then Core registration and parity of connected CLI, Leptos and Next Admin.
+  claims, complete recovery/capture, remote vault, hold authorization and retention execution,
+  production deployment of the standalone schedule executor and external writer
+  coverage, authenticated connected CLI, Leptos and Next Admin parity.
   Do not declare serving or perform cutover solely from the ledger.
 
 Follow the [Core Backup decision](../../../../DECISIONS/2026-12-26-core-backup-and-offline-restore.md)
@@ -29,4 +34,35 @@ Managed local Unix vault enrollment and create-only archive publication with dur
 
 Immutable manual hold identity/release history and bounded read-only retention candidate review are implemented. Historical managed-copy count, registration age, active holds and every recovery journal reference protect review; deletion authority is always false. [Run 52058458408](https://github.com/RusTokRs/RusTok/actions/runs/52058458408) on `5d3a8e63` passed all 22 targeted invocations and scoped formatting. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52058458408/artifacts/17954973371).
 
-Installation-wide UTC interval schedule revisions and exclusive durable firing claims are implemented; disabling does not disable Backup. Pending physical capture adapter, authenticated operator/worker, terminal success evidence and scheduling runtime. Targeted schedule CI pending.
+Installation-wide UTC interval schedule revisions and exclusive durable firing claims are implemented; disabling does not disable Backup. The one-shot quiesced adapter now binds a new claim to a pinned source, captures actual archive bytes through the canonical utility, and writes terminal publication evidence after durable vault readback. Pending automated complete owner staging/writer fencing, authenticated operator/worker and scheduling runtime. [Run 52067350241](https://github.com/RusTokRs/RusTok/actions/runs/52067350241) on `8989e5b3` passed all 24 exact targeted invocations and scoped formatting. The independent PostgreSQL schedule fixture verified concurrent claims, revision conflict refusal and restart replay. The one-shot fixture refused a substituted source identity, captured the actual PostgreSQL dump and staged Storage object, verified its durable vault copy and immutable publication, replayed the receipt without a second capture, refused another claim for the same slot and refused to silently recreate a missing published copy. [Redacted roundtrip evidence](https://github.com/RusTokRs/RusTok/actions/runs/52067350241/artifacts/17959164923).
+
+The automatic native Local Storage staging path now copies all canonical physical objects under an independent root pin and re-observes source metadata after staging and database capture. Global writer exclusion, complete external owner staging and automatic scheduler remain open; [Run 52071281207](https://github.com/RusTokRs/RusTok/actions/runs/52071281207) on `7f7fedd` passed all 25 exact targeted invocations and scoped formatting. Exact Local Storage staging accepted regular and zero-length files, refused wrong root, symlinks, hardlinks, hidden entries and observed same-length change; the scheduled PostgreSQL capture copied the real pinned root without a caller object list and independently matched the archived keys and bytes against that root. [Redacted roundtrip evidence](https://github.com/RusTokRs/RusTok/actions/runs/52071281207/artifacts/17959974142).
+
+The native Local Storage capture path now acquires and verifies an actual PostgreSQL table-write fence through staging and dump, with bounded contention refusal and rollback release, independent of external writer/mount authority. [Run 52073085894](https://github.com/RusTokRs/RusTok/actions/runs/52073085894) on `deda7cbc` passed 26 exact targeted invocations and scoped formatting. The actual PostgreSQL capture held the fence; an independent writer was blocked, reads remained available, existing contention refused within the bounded wait and rollback/session exit released the locks. [Redacted roundtrip evidence](https://github.com/RusTokRs/RusTok/actions/runs/52073085894/artifacts/17962150340).
+
+Explicit local Docker writer roster and immutable stop/resume checkpoints are integrated into due-capture execution, retaining original running/stopped states and refusing unresolved publication or abandonment. External/fleet completeness and RBAC remain pending. [Run 52075225629](https://github.com/RusTokRs/RusTok/actions/runs/52075225629) on `04dff628` passed all 26 exact targeted invocations and scoped formatting. The disposable Docker fixture stopped the initially running container, retained the previously created/stopped container, captured the actual PostgreSQL + Local Storage bytes and resumed only the original running writer with durable stop/resume checkpoints. [Redacted roundtrip evidence](https://github.com/RusTokRs/RusTok/actions/runs/52075225629/artifacts/17962561563).
+
+The explicit interrupted managed-writer reconciliation path records intent and observed restored running/stopped state, refuses concurrent claim operations, and allows abandonment only after verified reconciliation, never archive publication. [Run 52078878572](https://github.com/RusTokRs/RusTok/actions/runs/52078878572) on `24c87420` passed all 26 exact targeted invocations and scoped formatting. The real disposable Docker fixture interrupted after clean stop and before the drain checkpoint, refused concurrent reconciliation and premature abandonment, restored only the original running writer, retained the stopped writer, replayed the immutable observation without a second start and refused successful publication before explicit abandonment. [Redacted roundtrip evidence](https://github.com/RusTokRs/RusTok/actions/runs/52078878572/artifacts/17963579697).
+
+Standalone managed Backup schedule worker and one-poll timer entry point now consume the same due-slot authority and reject automatic replay. Cooperative SIGTERM waits for an in-flight attempt to finish. Runtime deployment admission, full external coverage, operator authorization and connected clients remain open; [Run 52081093376](https://github.com/RusTokRs/RusTok/actions/runs/52081093376) on `73f3e978` passed all 26 exact targeted invocations and scoped formatting. The real standalone worker waited on the database clock, acquired the due claim, received SIGTERM while the claim was outstanding and completed archive publication and writer resumption before exiting successfully. Idle and blocked ticks accepted deliberately invalid source configuration without invoking capture. [Redacted roundtrip evidence](https://github.com/RusTokRs/RusTok/actions/runs/52081093376/artifacts/17965096807).
+
+
+Core registration on `97c86f943128d078f4d5453bead7e1be233f8a77` passed
+[Platform Backup Core run 52084753845](https://github.com/RusTokRs/RusTok/actions/runs/52084753845)
+(3 exact invocations: no configuration, compiled mandatory membership and
+tenant-disable/manifest-withdrawal refusal, Core/Digital Case composition) and
+[Platform Backup Roundtrip run 52084753971](https://github.com/RusTokRs/RusTok/actions/runs/52084753971)
+(26 invocations, formatting, actual pinned PostgreSQL control-schema health
+and wrong-pin degradation). [Digital Case composition checks](https://github.com/RusTokRs/RusTok/actions/runs/52084754036)
+also passed. These results do not establish connected operator access or serving
+authority.
+
+The new read-only operator overview accepts only an independently authenticated
+host Read or Manage scope. It returns bounded archive catalog facts and current
+schedule/claim diagnostics from one pinned repeatable-read, read-only snapshot.
+The reusable GraphQL document queries the same owner read port; unknown or
+invalid control configuration fails closed with a redacted error. No tenant
+permission, supplied identity or GraphQL context injection grants host access.
+Connected CLI/Leptos/Next consumers, mutation admission and current credential
+provisioning remain separate steps; read evidence cannot approve capture,
+deletion or restore.

@@ -1,0 +1,14 @@
+[module]
+slug = "backup"
+name = "Backup"
+version = "0.1.0"
+description = "Installation-wide independent backup and recovery control plane"
+ownership = "first_party"
+trust_level = "core"
+ui_classification = "future_ui"
+
+[crate]
+entry_type = "BackupModule"
+
+[provides.graphql]
+query = "graphql::BackupQuery"

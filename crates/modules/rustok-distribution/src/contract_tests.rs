@@ -163,6 +163,7 @@ fn test_build_registry_contains_core_modules() {
     assert!(slugs.contains(&"tenant"));
     assert!(slugs.contains(&"rbac"));
     assert!(slugs.contains(&"translation"));
+    assert!(slugs.contains(&"backup"));
     for slug in [
         "modules",
         "auth",
@@ -177,6 +178,7 @@ fn test_build_registry_contains_core_modules() {
         "tenant",
         "rbac",
         "translation",
+        "backup",
     ] {
         assert!(registry.is_core(slug), "{slug} must be Core");
     }
@@ -189,4 +191,82 @@ fn test_build_registry_contains_core_modules() {
     assert!(!registry.is_core("flex"));
     #[cfg(not(feature = "mod-ai"))]
     assert!(!registry.contains("ai"));
+}
+
+#[test]
+fn backup_required_membership_and_tenant_disable_refusal() {
+    use rustok_api::module_registry_contract::{
+        ManifestModuleContract, ModuleRegistryContractError, RegistryModuleContract,
+    };
+    use rustok_modules::{
+        ModuleDefinitionCatalog, ModuleToggleValidationError, validate_module_toggle,
+        validate_static_module_registry_contracts,
+    };
+    use std::collections::HashSet;
+
+    let registry = build_registry();
+    let module = registry.get("backup").expect("required Backup entry");
+    assert!(registry.is_core("backup"));
+    assert!(module.migrations().is_empty());
+    assert!(registry.package_manifest("backup").is_some());
+    assert!(
+        composition_identity().modules.iter().any(|module| {
+            module.slug == "backup" && module.kind == CompositionModuleKind::Core
+        })
+    );
+
+    let catalog = ModuleDefinitionCatalog::from_static_registry(&registry).unwrap();
+    assert_eq!(
+        validate_module_toggle(&catalog, &HashSet::new(), "backup", false),
+        Err(ModuleToggleValidationError::CoreModuleCannotBeDisabled(
+            "backup".into()
+        ))
+    );
+
+    let compiled = RegistryModuleContract {
+        slug: module.slug().into(),
+        core: registry.is_core(module.slug()),
+        dependencies: module
+            .dependencies()
+            .iter()
+            .map(|slug| (*slug).into())
+            .collect(),
+    };
+    for source in [
+        include_str!("../../../../modules.toml"),
+        include_str!("../../../../modules.toml.example"),
+        include_str!("../../../../modules.browser-smoke.toml"),
+        include_str!("../../../../modules.runtime-local.toml"),
+        include_str!("../../../../modules.content.toml"),
+        include_str!("../../../../modules.digital-case.toml"),
+        include_str!("../../../../modules.marketplace.toml"),
+    ] {
+        let manifest: rustok_manifest::ModulesManifest = toml::from_str(source).unwrap();
+        let backup = &manifest.modules["backup"];
+        assert!(backup.required);
+        assert_eq!(backup.crate_name, "rustok-backup");
+        let declaration = ManifestModuleContract {
+            slug: "backup".into(),
+            required: backup.required,
+            dependencies: backup
+                .depends_on
+                .clone()
+                .unwrap_or_default()
+                .into_iter()
+                .collect(),
+            has_runtime_entry: true,
+        };
+        validate_static_module_registry_contracts([declaration.clone()], [compiled.clone()])
+            .unwrap();
+        assert!(matches!(
+            validate_static_module_registry_contracts([], [compiled.clone()]),
+            Err(ModuleRegistryContractError::UnexpectedInRegistry(slugs)) if slugs == "backup"
+        ));
+        let mut optional = declaration;
+        optional.required = false;
+        assert!(matches!(
+            validate_static_module_registry_contracts([optional], [compiled.clone()]),
+            Err(ModuleRegistryContractError::RequiredMismatch(details)) if details.contains("backup")
+        ));
+    }
 }

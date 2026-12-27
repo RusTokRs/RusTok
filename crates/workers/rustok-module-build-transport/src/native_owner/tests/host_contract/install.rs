@@ -1,0 +1,161 @@
+//! Actual owner installation preflight after the independent builder grant
+//! has been withdrawn. Local signed fixture only, no deployment mutation.
+use super::*;
+use sea_orm::{DbBackend, Statement, TransactionTrait};
+use std::path::Path;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+pub(super) async fn check_install(
+    db: &DatabaseConnection,
+    cas: &Path,
+    assignment: &NativeOwnerAssignment,
+    admitted: &NativeOwnerAdmissionReceipt,
+    verifier: Arc<Verifier>,
+) {
+    let make_service = || {
+        ModuleControlPlane::new(db.clone()).native_release_installation(
+            verifier.clone(),
+            CasArchiveStore::new(cas.to_owned()).unwrap(),
+        )
+    };
+    let service = make_service();
+    let registry = NativeReleaseInstallRegistry::new(db.clone());
+    let request = NativeReleaseInstallRequest {
+        context: ModuleCommandContext {
+            actor_id: Uuid::new_v4(),
+            tenant_id: None,
+            trace_id: "independent-install-review".into(),
+            correlation_id: Uuid::new_v4(),
+            idempotency_key: Uuid::new_v4(),
+        },
+        build_id: admitted.request.build_id,
+        admission_id: admitted.request.release_request_id,
+        target_id: Uuid::new_v4(),
+        expected_payload_digest: admitted.payload_digest.clone(),
+    };
+    assert!(matches!(
+        service.prepare(request.clone()).await,
+        Err(NativeServerPublicationError::Unauthorized)
+    ));
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as i64;
+    let grant = NativeReleaseInstallGrant {
+        request: request.clone(),
+        authority: assignment.identity.authority.clone(),
+        expires_at_ms: now + 60_000,
+    };
+    let mut wrong = grant.clone();
+    wrong.expires_at_ms = now - 1;
+    assert!(registry.approve(wrong).await.is_err());
+    let mut wrong = grant.clone();
+    wrong.request.expected_payload_digest = sha2_local::digest(b"other bundle");
+    assert!(registry.approve(wrong).await.is_err());
+    let mut wrong = grant.clone();
+    wrong.authority.reviewer_identity = "wrong independent review".into();
+    assert!(registry.approve(wrong).await.is_err());
+    assert!(registry.approve(grant.clone()).await.unwrap());
+    assert!(registry.approve(grant.clone()).await.unwrap());
+    let mut wrong = request.clone();
+    wrong.target_id = Uuid::new_v4();
+    assert!(matches!(
+        service.prepare(wrong).await,
+        Err(NativeServerPublicationError::Unauthorized)
+    ));
+    let mut wrong = request.clone();
+    wrong.context.actor_id = Uuid::new_v4();
+    assert!(service.prepare(wrong).await.is_err());
+    let mut wrong = grant.clone();
+    wrong.request.target_id = Uuid::new_v4();
+    assert!(registry.approve(wrong).await.is_err());
+
+    let original = verifier.replace_server_file(b"wrong executable bytes".to_vec());
+    assert!(matches!(
+        service.prepare(request.clone()).await,
+        Err(NativeServerPublicationError::VerificationRejected)
+    ));
+    verifier.replace_server_file(original);
+    let selection = service.prepare(request.clone()).await.unwrap();
+    service.check_current(&selection).await.unwrap();
+    assert_eq!(selection.binding().request, request);
+    assert_eq!(
+        selection.binding().admission.bundle_payload,
+        admitted.bundle_payload
+    );
+    assert_eq!(
+        selection.binding().admission.command.bundle,
+        admitted.bundle
+    );
+    assert_eq!(
+        selection.binding().admission.payload_digest,
+        admitted.payload_digest
+    );
+    let restarted = make_service();
+    let replay = restarted.prepare(request.clone()).await.unwrap();
+    assert_eq!(replay.binding(), selection.binding());
+
+    // A revoked installation grant must invalidate in-flight verification
+    // without holding a DB lock across the external verifier boundary.
+    verifier.stall.store(true, Ordering::SeqCst);
+    let pending = tokio::spawn({
+        let request = request.clone();
+        async move { restarted.prepare(request).await }
+    });
+    tokio::time::timeout(Duration::from_secs(10), verifier.entered.notified())
+        .await
+        .unwrap();
+    registry.revoke(grant.clone()).await.unwrap();
+    verifier.resume.notify_one();
+    let result = pending.await.unwrap();
+    assert!(matches!(
+        result,
+        Err(NativeServerPublicationError::Unauthorized)
+    ));
+    assert!(matches!(
+        service.check_current(&selection).await,
+        Err(NativeServerPublicationError::Unauthorized)
+    ));
+    assert!(!registry.approve(grant.clone()).await.unwrap());
+    assert!(service.prepare(request).await.is_err());
+
+    for sql in [
+        "UPDATE module_native_release_install_grants SET enabled=1",
+        "UPDATE module_native_release_install_grants SET target_id='foreign'",
+        "DELETE FROM module_native_release_install_grants",
+    ] {
+        assert!(db.execute_unprepared(sql).await.is_err(), "{sql}");
+    }
+    if db.get_database_backend() == DbBackend::Sqlite {
+        assert!(db.execute_unprepared("INSERT OR REPLACE INTO module_native_release_install_grants SELECT * FROM module_native_release_install_grants").await.is_err());
+    } else {
+        assert!(
+            db.execute_unprepared("TRUNCATE module_native_release_install_grants")
+                .await
+                .is_err()
+        );
+    }
+    let migration = rustok_modules::migrations::migrations()
+        .into_iter()
+        .find(|m| m.name() == "m20261227_000361_native_release_install_grants")
+        .unwrap();
+    let tx = db.begin().await.unwrap();
+    assert!(
+        migration
+            .down(&sea_orm_migration::SchemaManager::new(&tx))
+            .await
+            .is_err()
+    );
+    tx.rollback().await.unwrap();
+    let count: i64 = db
+        .query_one_raw(Statement::from_string(
+            db.get_database_backend(),
+            "SELECT count(*) AS count FROM module_native_release_install_grants",
+        ))
+        .await
+        .unwrap()
+        .unwrap()
+        .try_get("", "count")
+        .unwrap();
+    assert_eq!(count, 1);
+}

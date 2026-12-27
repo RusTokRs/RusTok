@@ -102,7 +102,98 @@ Production provider IAM, public transparency and actual fleet rollout remain
 separate from local signer/registry verification. The shared publisher may
 leave a digest-pinned artifact or partial evidence when signing fails; only
 independent verification and owner-receipted settlement can admit a release.
-The live KMS fixture does not by itself execute the durable publication writer.
+The default live KMS fixture exercises the shared publisher and verifier but
+not the durable writer. Its `--owner-publication` mode additionally uses the
+real linked Core migration inventory on disposable PostgreSQL 17.12, a separate
+registry-validation-worker and mTLS verification-worker, HTTPS Distribution
+2.8.3, Cosign 3.1.7 and TLS Vault Transit 1.20.4. The owner creates the request,
+uploads bytes, stages reviewed source, records author signature evidence,
+enqueues validation and publishes only after independent admission and a separate
+marketplace approval. The fixture supplies the trusted Alloy review fact, runs
+the actual zero-grant Rhai smoke and verifies a separate local Ed25519 author
+signature; it does not execute the Alloy review service or production author PKI.
+It uses no SQL-seeded governance or catalog rows. Exact replays, prohibited
+self-approval, unauthorized retry, remote KMS sign denial and explicit authorized
+retry are exercised, including a reopened owner connection and digest-pinned OCI
+readback. Two catalog releases and six successful Transit signing responses were
+observed, with a real remote signing denial and no release admitted on failure.
+The local registry credentials are separate but do not establish production
+repository ACLs, transparency-log availability or full platform-built publication.
+
+To reproduce from the repository root on a disposable Linux host with the
+pinned external tools and PostgreSQL binaries/share directory:
+
+```sh
+cargo build --locked --no-default-features -p rustok-migrations \
+  --features rustok-migrations/composition-base \
+  -p rustok-registry-validation-worker -p rustok-verification-worker \
+  --bin rustok-migrate --bin rustok-registry-validation-worker --bin rustok-verification-worker
+python3 scripts/verify/run-kms-publication-fixture.py \
+  /path/to/docker-registry /path/to/cosign /path/to/vault \
+  --owner-publication --owner-worker target/debug/rustok-registry-validation-worker \
+  --verification-worker target/debug/rustok-verification-worker \
+  --migrate target/debug/rustok-migrate --pg-bindir /path/to/postgres/bin \
+  --pg-sharedir /path/to/postgres/share
+```
+
+The runner compiles the ignored owner test before issuing disposable credentials
+or accepts its exact executable via `--owner-test-binary`. It never uses a
+production provider identity.
+
+The runner's opt-in `--platform-publication` mode uses the same disposable
+PostgreSQL, HTTPS OCI, Vault Transit and mTLS boundaries, plus the actual
+module-build-worker. It generates the canonical Rust template, verifies an
+unpublished SDK package candidate and its exact locked archive closure, then
+submits the source archive and a real durable build request. A test-only local
+supervisor copies the worker-verified cold seed and runs pinned Cargo format,
+check, Clippy, host contract test, WASI compilation, actual Wasmtime scenario
+(including one brokered event call), metadata and RustSec advisory scan.
+The worker independently inspects WIT/component, SBOM and SLSA before KMS
+publication. A read-only Vault token denies signing; the terminal failed build
+cannot stage a release. A new successful request intentionally loses its remote
+reply and recovers the exact worker receipt without a second launch/signature.
+The owner records exactly two queue and two completion events. An independent
+verifier with a denied builder policy rejects the signed artifact, leaving no
+build-service or platform-admission evidence; an authorized owner retry under
+the reviewed policy passes. Author signature and separate marketplace approval
+are still required. The reopened PostgreSQL catalog sees one exact release and
+six typed evidence references; two immutable OCI manifests independently match
+their digests, and Vault audits three successful remote signing responses.
+
+Reproduce the platform path with the independently checksum-verified
+`wasm-tools` 1.263.0 and `cargo-audit` 0.23.0, a fresh local RustSec advisory-db
+checkout, real Rust 1.100.1 executables and the installed wasm32-wasip2 target:
+
+```sh
+cargo package --locked --no-verify -p rustok-module-sdk
+cargo build --locked --no-default-features -p rustok-migrations \
+  --features rustok-migrations/composition-base \
+  -p rustok-module-build-worker -p rustok-registry-validation-worker \
+  -p rustok-verification-worker --bin rustok-migrate \
+  --bin rustok-module-build-worker --bin rustok-registry-validation-worker \
+  --bin rustok-verification-worker
+python3 scripts/verify/run-kms-publication-fixture.py \
+  /path/to/docker-registry /path/to/cosign /path/to/vault \
+  --platform-publication --owner-worker target/debug/rustok-registry-validation-worker \
+  --verification-worker target/debug/rustok-verification-worker \
+  --build-worker target/debug/rustok-module-build-worker \
+  --migrate target/debug/rustok-migrate --pg-bindir /path/to/postgres/bin \
+  --pg-sharedir /path/to/postgres/share --cargo /path/to/1.100.1/bin/cargo \
+  --rustc /path/to/1.100.1/bin/rustc --wasm-tools /path/to/wasm-tools \
+  --cargo-audit /path/to/cargo-audit --advisory-db /path/to/advisory-db \
+  --sdk-package target/package/rustok-module-sdk-0.1.0.crate
+```
+
+The runner selects `platform-publication-fixture` to compile the ignored
+integration test with Wasmtime; ordinary registry worker tests do not need that
+feature. The fixture uses locally materialized, checksum-bound archives and an
+unpublished SDK candidate, not a verified crates.io SDK release. Its RustSec
+scan is against the supplied snapshot and does not assert live yanking status.
+The local supervisor/attestation is fixture-only, not gVisor/Kata isolation,
+production broker delivery, repository IAM, author PKI or public transparency
+evidence. The actual owner commands and Outbox events are exercised without
+starting a real Iggy subscription or server authorization transport.
+
 
 ## Isolated initial-admission pull worker
 

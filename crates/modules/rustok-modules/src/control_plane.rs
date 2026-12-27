@@ -245,6 +245,63 @@ impl ModuleControlPlane {
         crate::NativeCandidateLeaseService::new(self.db.clone(), authorizer, source_cas)
     }
 
+    /// Records one independently verified native server publication against an
+    /// exact still-live candidate lease; never changes serving composition.
+    pub fn native_server_publication<A, V>(
+        &self,
+        authorizer: A,
+        verifier: V,
+        source_cas: rustok_build_source::CasArchiveStore,
+    ) -> crate::NativeServerPublicationService<A, V>
+    where
+        A: crate::NativeServerPublicationAuthorizer,
+        V: crate::NativeServerPublicationVerifier,
+    {
+        crate::NativeServerPublicationService::new(
+            self.db.clone(),
+            authorizer,
+            verifier,
+            source_cas,
+        )
+    }
+
+    /// Independently qualify a native candidate using the durable server
+    /// receipt and current role/dependency policy. No installation or
+    /// release-ledger mutation is available from this service.
+    pub fn native_release_qualification<A, V>(
+        &self,
+        authorizer: A,
+        verifier: V,
+        source_cas: rustok_build_source::CasArchiveStore,
+    ) -> crate::NativeReleaseQualificationService<A, V>
+    where
+        A: crate::NativeReleaseQualificationAuthorizer,
+        V: crate::NativeReleaseEvidenceVerifier,
+    {
+        crate::NativeReleaseQualificationService::new(
+            self.db.clone(),
+            authorizer,
+            verifier,
+            source_cas,
+        )
+    }
+
+    /// Owner-only installation preflight of an exact admitted native release.
+    /// This is independent of the builder's current grant and lease. No
+    /// installer or deployment mutation is executed by preflight.
+    pub fn native_release_installation<V>(
+        &self,
+        verifier: V,
+        source_cas: rustok_build_source::CasArchiveStore,
+    ) -> crate::NativeReleaseInstallService<V>
+    where
+        V: crate::NativeServerPublicationVerifier
+            + crate::NativeReleaseEvidenceVerifier
+            + crate::NativeReleaseBundleVerifier,
+    {
+        crate::NativeReleaseInstallService::new(self.db.clone(), verifier, source_cas)
+    }
+
     /// Returns the separately authorized worker boundary for claiming,
     /// heartbeating, and completing immutable static distribution build intents.
     pub fn static_distribution_worker<A>(

@@ -1,6 +1,6 @@
 use super::*;
-use crate::test_schema as schema;
 use crate::dto::PublishedPostCursor;
+use crate::test_schema as schema;
 use std::sync::Arc;
 
 use rustok_core::{SecurityContext, UserRole};

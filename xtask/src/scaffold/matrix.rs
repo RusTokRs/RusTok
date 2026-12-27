@@ -28,7 +28,7 @@ mod selected_next_storefront_api;
 mod selected_public_projection_api;
 mod selected_standalone_form_api;
 
-pub(crate) const USAGE: &str = "cargo xtask module verify-scaffold [--offline] [--generated-api-tests-only | --generated-fba-api-tests-only | --generated-mounted-api-tests-only | --generated-public-mounted-api-tests-only | --generated-fba-public-mounted-api-tests-only | --generated-fba-public-collection-api-tests-only | --generated-port-api-tests-only | --generated-remote-port-api-tests-only | --generated-remote-tls-api-tests-only | --generated-remote-release-api-tests-only | --generated-remote-package-api-tests-only | --generated-native-control-plane-api-tests-only | --generated-selected-public-projection-api-tests-only | --generated-selected-fba-public-projection-api-tests-only | --generated-selected-fba-public-tls-projection-api-tests-only | --generated-selected-fba-broker-api-tests-only | --generated-selected-fba-admin-api-tests-only | --generated-selected-fba-tls-api-tests-only | --generated-selected-standalone-form-api-tests-only | --generated-selected-next-admin-api-tests-only | --generated-selected-next-storefront-api-tests-only | --record-ports-only | --flex-donor-only | --public-index-only | --public-search-only | --public-cache-only | --public-events-only | --standalone-outbox-only | --standalone-projections-only | --composition-only | --admin-clients-only | --storefront-browser-only] [--postgres (generated API tests only)] [--dry-run (generated API tests only)] [--compile-only (selected FBA broker profile only)]";
+pub(crate) const USAGE: &str = "cargo xtask module verify-scaffold [--offline] [--generated-api-tests-only | --generated-fba-api-tests-only | --generated-mounted-api-tests-only | --generated-public-mounted-api-tests-only | --generated-fba-public-mounted-api-tests-only | --generated-fba-public-collection-api-tests-only | --generated-port-api-tests-only | --generated-remote-port-api-tests-only | --generated-remote-tls-api-tests-only | --generated-remote-release-api-tests-only | --generated-remote-package-api-tests-only | --generated-native-control-plane-api-tests-only | --generated-native-server-publication-tests-only | --generated-selected-public-projection-api-tests-only | --generated-selected-fba-public-projection-api-tests-only | --generated-selected-fba-public-tls-projection-api-tests-only | --generated-selected-fba-broker-api-tests-only | --generated-selected-fba-admin-api-tests-only | --generated-selected-fba-tls-api-tests-only | --generated-selected-standalone-form-api-tests-only | --generated-selected-next-admin-api-tests-only | --generated-selected-next-storefront-api-tests-only | --record-ports-only | --flex-donor-only | --public-index-only | --public-search-only | --public-cache-only | --public-events-only | --standalone-outbox-only | --standalone-projections-only | --composition-only | --admin-clients-only | --storefront-browser-only] [--postgres (generated API tests only)] [--dry-run (generated API tests only)] [--compile-only (selected FBA broker profile only)]";
 
 const GENERATED_FBA_API_OWNER: &str = "rustok-scaffold-matrix-fba-api";
 const GENERATED_FBA_API_TEST: &str = "generated_fba_admin_graphql_receipts";
@@ -277,6 +277,7 @@ pub(crate) fn command(args: &[String]) -> Result<()> {
             | "--generated-remote-release-api-tests-only"
             | "--generated-remote-package-api-tests-only"
             | "--generated-native-control-plane-api-tests-only"
+            | "--generated-native-server-publication-tests-only"
             | "--generated-selected-public-projection-api-tests-only"
             | "--generated-selected-fba-public-projection-api-tests-only"
             | "--generated-selected-fba-public-tls-projection-api-tests-only"
@@ -313,8 +314,11 @@ pub(crate) fn command(args: &[String]) -> Result<()> {
     let public_mounted_api = profile == Some("--generated-public-mounted-api-tests-only");
     let remote_tls_api = profile == Some("--generated-remote-tls-api-tests-only");
     let remote_release_api = profile == Some("--generated-remote-release-api-tests-only");
-    let native_control_plane_api =
-        profile == Some("--generated-native-control-plane-api-tests-only");
+    let native_server_publication =
+        profile == Some("--generated-native-server-publication-tests-only");
+    let native_control_plane_api = profile
+        == Some("--generated-native-control-plane-api-tests-only")
+        || native_server_publication;
     let remote_package_api = profile == Some("--generated-remote-package-api-tests-only");
     ensure!(
         !remote_package_api || !offline || dry_run,
@@ -412,7 +416,11 @@ pub(crate) fn command(args: &[String]) -> Result<()> {
         } else if public_mounted_api {
             public_mounted_api::preview(offline, generated_postgres)
         } else if native_control_plane_api {
-            native_control_plane_api::preview(offline, generated_postgres)
+            native_control_plane_api::preview(
+                offline,
+                generated_postgres,
+                native_server_publication,
+            )
         } else if remote_package_api {
             remote_package_api::preview(offline, generated_postgres)
         } else if remote_release_api {
@@ -567,7 +575,8 @@ pub(crate) fn command(args: &[String]) -> Result<()> {
     } else if public_mounted_api {
         matrix.generated_public_mounted_api_tests(generated_postgres)?;
     } else if native_control_plane_api {
-        matrix.generated_native_control_plane_api_tests(&scratch.root)?;
+        matrix
+            .generated_native_control_plane_api_tests(&scratch.root, native_server_publication)?;
     } else if remote_package_api {
         matrix.generated_remote_package_api_tests(&scratch.root)?;
     } else if remote_release_api {

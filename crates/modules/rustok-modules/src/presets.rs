@@ -595,7 +595,7 @@ mod tests {
 
     #[test]
     fn shipped_manifests_preserve_exact_core_membership() {
-        // Regression fixture for the thirteen-module kernel. Production
+        // Regression fixture for the fourteen-module kernel. Production
         // membership remains sourced from the authoritative manifest/catalog.
         let expected = BTreeSet::from([
             "modules",
@@ -611,6 +611,7 @@ mod tests {
             "events",
             "iggy_connector",
             "translation",
+            "backup",
         ]);
         for content in [
             include_str!("../../../../modules.toml"),
@@ -707,10 +708,10 @@ mod tests {
         );
 
         selection.presets.clear();
-        assert_eq!(catalog.select_roots(&selection, facts()).unwrap().len(), 15);
+        assert_eq!(catalog.select_roots(&selection, facts()).unwrap().len(), 16);
         selection.include.clear();
         selection.exclude.insert("ai".to_owned());
-        assert_eq!(catalog.select_roots(&selection, facts()).unwrap().len(), 13);
+        assert_eq!(catalog.select_roots(&selection, facts()).unwrap().len(), 14);
     }
 
     #[test]

@@ -1,13 +1,13 @@
 //! Installation-wide schedule and durable firing claims, independent of restored data.
 
 use super::{
-    ConnectionTrait, LedgerError, QueryResult, RecoveryLedger, Result, TransactionTrait, stmt,
-    verify_pin,
+    ConnectionTrait, DatabaseTransaction, LedgerError, QueryResult, RecoveryLedger, Result,
+    TransactionTrait, stmt, verify_pin,
 };
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-const LOCK: &str =
+pub(super) const LOCK: &str =
     "SELECT pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtext('rustok-backup-schedule'),1)";
 const SCHEMA: &str = r#"
 CREATE TABLE backup_control.schedule_revisions (
@@ -85,6 +85,8 @@ pub enum ClaimOutcome {
 pub struct ScheduleStatus {
     pub schedule: Option<BackupSchedule>,
     pub observed_epoch: i64,
+    /// Latest eligible unclaimed firing, diagnostic until atomically claimed.
+    pub due_epoch: Option<i64>,
     pub outstanding: Option<ScheduleClaim>,
     /// No capture executor or automatic replay is admitted by this ledger.
     pub capture_authorized: bool,
@@ -131,7 +133,7 @@ async fn current(tx: &impl ConnectionTrait) -> Result<Option<BackupSchedule>> {
 
 async fn outstanding(tx: &impl ConnectionTrait) -> Result<Option<ScheduleClaim>> {
     tx.query_one_raw(stmt(
-        &format!("{CLAIM_SELECT} WHERE a.claim_id IS NULL ORDER BY c.due_epoch DESC LIMIT 1"),
+        &format!("{CLAIM_SELECT} WHERE a.claim_id IS NULL AND NOT EXISTS (SELECT 1 FROM backup_control.schedule_publications p WHERE p.claim_id=c.claim_id) ORDER BY c.due_epoch DESC LIMIT 1"),
         [],
     ))
     .await?
@@ -139,7 +141,7 @@ async fn outstanding(tx: &impl ConnectionTrait) -> Result<Option<ScheduleClaim>>
     .transpose()
 }
 
-async fn claim(tx: &impl ConnectionTrait, id: Uuid) -> Result<Option<ScheduleClaim>> {
+pub(super) async fn claim(tx: &impl ConnectionTrait, id: Uuid) -> Result<Option<ScheduleClaim>> {
     tx.query_one_raw(stmt(
         &format!("{CLAIM_SELECT} WHERE c.claim_id=$1"),
         [id.into()],
@@ -158,6 +160,65 @@ async fn now(tx: &impl ConnectionTrait) -> Result<i64> {
         .await?
         .ok_or(LedgerError::Placement)?
         .try_get("", "seconds")?)
+}
+
+async fn latest_due(
+    tx: &impl ConnectionTrait,
+    schedule: &BackupSchedule,
+    seconds: i64,
+) -> Result<Option<i64>> {
+    let first = schedule.change.first_due_epoch;
+    if !schedule.change.enabled || seconds < first {
+        return Ok(None);
+    }
+    let interval = i64::from(schedule.change.interval_hours) * 3600;
+    let due = first + ((seconds - first) / interval) * interval;
+    let last = tx
+        .query_one_raw(stmt(
+            "SELECT max(due_epoch) AS last_due FROM backup_control.schedule_claims",
+            [],
+        ))
+        .await?
+        .ok_or(LedgerError::Placement)?
+        .try_get::<Option<i64>>("", "last_due")?;
+    // A backward clock jump must never reclaim a previously passed slot.
+    Ok((!last.is_some_and(|last| last >= due)).then_some(due))
+}
+
+pub(super) async fn read_schedule_status(tx: &impl ConnectionTrait) -> Result<ScheduleStatus> {
+    let schedule = current(tx).await?;
+    let observed_epoch = now(tx).await?;
+    let outstanding = outstanding(tx).await?;
+    let due_epoch = if outstanding.is_none() {
+        if let Some(schedule) = &schedule {
+            latest_due(tx, schedule, observed_epoch).await?
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+    let status = ScheduleStatus {
+        schedule,
+        observed_epoch,
+        outstanding,
+        due_epoch,
+        capture_authorized: false,
+    };
+    Ok(status)
+}
+
+pub(super) async fn finish_tx<T>(tx: DatabaseTransaction, result: Result<T>) -> Result<T> {
+    match result {
+        Ok(value) => {
+            tx.commit().await?;
+            Ok(value)
+        }
+        Err(error) => {
+            tx.rollback().await?;
+            Err(error)
+        }
+    }
 }
 
 impl RecoveryLedger {
@@ -188,7 +249,9 @@ impl RecoveryLedger {
             return Err(LedgerError::Invalid);
         }
         let tx = self.db.begin().await?;
+        let outcome: Result<BackupSchedule> = async {
         verify_pin(&tx, &self.pin).await?;
+        tx.execute_unprepared("SET LOCAL lock_timeout = '10s'; SET LOCAL statement_timeout = '15s'").await?;
         tx.execute_unprepared(LOCK).await?;
         if let Some(row) = tx
             .query_one_raw(stmt(
@@ -201,7 +264,6 @@ impl RecoveryLedger {
             if old.change != *change {
                 return Err(LedgerError::Conflict);
             }
-            tx.commit().await?;
             return Ok(old);
         }
         if current(&tx).await?.map_or(0, |s| s.revision) != change.expected_revision {
@@ -218,25 +280,27 @@ impl RecoveryLedger {
         tx.execute_raw(stmt("INSERT INTO backup_control.schedule_revisions(revision,request_id,actor_id,enabled,first_due_epoch,interval_hours,vault_id) VALUES($1,$2,$3,$4,$5,$6,$7)", [
             revision.into(),change.request_id.into(),change.actor_id.into(),change.enabled.into(),change.first_due_epoch.into(),change.interval_hours.into(),change.vault_id.into()
         ])).await?;
-        tx.commit().await?;
         Ok(BackupSchedule {
             revision,
             change: change.clone(),
         })
+        }.await;
+        finish_tx(tx, outcome).await
     }
 
     pub async fn schedule_status(&self) -> Result<ScheduleStatus> {
         let tx = self.db.begin().await?;
-        verify_pin(&tx, &self.pin).await?;
-        tx.execute_unprepared(LOCK).await?;
-        let status = ScheduleStatus {
-            schedule: current(&tx).await?,
-            observed_epoch: now(&tx).await?,
-            outstanding: outstanding(&tx).await?,
-            capture_authorized: false,
-        };
-        tx.commit().await?;
-        Ok(status)
+        let outcome: Result<ScheduleStatus> = async {
+            verify_pin(&tx, &self.pin).await?;
+            tx.execute_unprepared(
+                "SET LOCAL lock_timeout = '10s'; SET LOCAL statement_timeout = '15s'",
+            )
+            .await?;
+            tx.execute_unprepared(LOCK).await?;
+            read_schedule_status(&tx).await
+        }
+        .await;
+        finish_tx(tx, outcome).await
     }
 
     /// Only one unresolved firing installation-wide, even across revisions.
@@ -248,7 +312,9 @@ impl RecoveryLedger {
             return Err(LedgerError::Invalid);
         }
         let tx = self.db.begin().await?;
+        let outcome: Result<ClaimOutcome> = async {
         verify_pin(&tx, &self.pin).await?;
+        tx.execute_unprepared("SET LOCAL lock_timeout = '10s'; SET LOCAL statement_timeout = '15s'").await?;
         tx.execute_unprepared(LOCK).await?;
         let result = if let Some(old) = claim(&tx, id).await? {
             if old.worker_id != worker || old.revision != revision {
@@ -263,35 +329,16 @@ impl RecoveryLedger {
             if let Some(old) = outstanding(&tx).await? {
                 ClaimOutcome::Blocked { claim: old }
             } else {
-                let seconds = now(&tx).await?;
-                let first = schedule.change.first_due_epoch;
-                if !schedule.change.enabled || seconds < first {
-                    ClaimOutcome::NotDue
-                } else {
-                    let interval = i64::from(schedule.change.interval_hours) * 3600;
-                    let due = first + ((seconds - first) / interval) * interval;
-                    // A backward clock jump must not claim a previously passed slot.
-                    let last = tx
-                        .query_one_raw(stmt(
-                            "SELECT max(due_epoch) AS last_due FROM backup_control.schedule_claims",
-                            [],
-                        ))
-                        .await?
-                        .ok_or(LedgerError::Placement)?
-                        .try_get::<Option<i64>>("", "last_due")?;
-                    if last.is_some_and(|last| last >= due) {
-                        ClaimOutcome::NotDue
-                    } else {
-                        tx.execute_raw(stmt("INSERT INTO backup_control.schedule_claims(claim_id,worker_id,revision,vault_id,due_epoch) VALUES($1,$2,$3,$4,$5)",[id.into(),worker.into(),revision.into(),schedule.change.vault_id.into(),due.into()])).await?;
-                        ClaimOutcome::Acquired {
-                            claim: claim(&tx, id).await?.ok_or(LedgerError::Missing)?,
-                        }
-                    }
-                }
+                let seconds=now(&tx).await?;
+                if let Some(due)=latest_due(&tx,&schedule,seconds).await? {
+                    tx.execute_raw(stmt("INSERT INTO backup_control.schedule_claims(claim_id,worker_id,revision,vault_id,due_epoch) VALUES($1,$2,$3,$4,$5)",[id.into(),worker.into(),revision.into(),schedule.change.vault_id.into(),due.into()])).await?;
+                    ClaimOutcome::Acquired {claim:claim(&tx,id).await?.ok_or(LedgerError::Missing)?}
+                } else {ClaimOutcome::NotDue}
             }
         };
-        tx.commit().await?;
         Ok(result)
+        }.await;
+        finish_tx(tx, outcome).await
     }
 
     /// Only after independently confirming no capture is running. Abandoning
@@ -301,15 +348,25 @@ impl RecoveryLedger {
             return Err(LedgerError::Invalid);
         }
         let tx = self.db.begin().await?;
+        let outcome: Result<ScheduleClaim> = async {
         verify_pin(&tx, &self.pin).await?;
+        tx.execute_unprepared("SET LOCAL lock_timeout = '10s'; SET LOCAL statement_timeout = '15s'").await?;
         tx.execute_unprepared(LOCK).await?;
         let old = claim(&tx, id).await?.ok_or(LedgerError::Missing)?;
+        if super::writer_drain::load_drain(&tx,id).await?.is_some_and(|d|!d.resolved()) { return Err(LedgerError::Conflict); }
+        if super::publication::load_publication(&tx, id)
+            .await?
+            .is_some()
+        {
+            return Err(LedgerError::Conflict);
+        }
         if old.abandoned_by.is_some_and(|previous| previous != actor) {
             return Err(LedgerError::Conflict);
         }
         tx.execute_raw(stmt("INSERT INTO backup_control.schedule_abandonments(claim_id,actor_id) VALUES($1,$2) ON CONFLICT DO NOTHING",[id.into(),actor.into()])).await?;
         let result = claim(&tx, id).await?.ok_or(LedgerError::Missing)?;
-        tx.commit().await?;
         Ok(result)
+        }.await;
+        finish_tx(tx, outcome).await
     }
 }

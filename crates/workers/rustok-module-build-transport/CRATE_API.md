@@ -6,9 +6,9 @@
 - `rustok_modules::ModuleBuildWorker` (untrusted module Rust builds)
 - `rustok_modules::ModuleStaticDistributionExecutor` (static storefront distribution packaging)
 
-The crate contains the single current protobuf framing definitions (`proto/rustok/module_build/module_build.proto` and `proto/rustok/static_distribution/static_distribution.proto`) plus control-plane client and worker-side server adapters.
+The crate contains the single current protobuf framing definitions (`proto/rustok/module_build/module_build.proto` and `proto/rustok/static_distribution/static_distribution.proto`) plus control-plane client and worker-side server adapters. The separate current native owner protocol is `proto/rustok/native_owner/native_owner.proto`.
 It operates strictly as a transport boundary:
-- It maintains **no Cargo binary execution capability**, **no CAS/filesystem access**, and **no database client**.
+- Default client/transport code has **no Cargo binary execution capability**, **no CAS/filesystem access**, and **no database client**. The optional `native-owner-host` feature composes owner-side Modules services using owner-provided CAS and database configuration; enable it only in the trusted host.
 - It provides **no plaintext or unauthenticated fallback**; connections require mutual TLS (`connect_with_tls`) with client certificates, CA roots, and worker domain validation.
 - It exposes readiness probes (`check_readiness`) so callers only dispatch to workers whose runtime policy and credentials are fully verified.
 
@@ -78,3 +78,69 @@ For module builds, `ExecuteClaimedBuild` executes the owner-issued claim;
 an exact validated fence and return it alongside the result; the client rejects
 a missing or different fence. Uncertain outcomes map to reconciliation, not
 an instruction to replay execution.
+
+## Native owner transport
+
+`native_owner::GrpcNativeBuildOwner` is the worker-side HTTPS/mTLS client
+for claim, renew, reserve/check/record server, prepare/recheck bundle and admit bundle.
+Server reservation pins the exact attempt and canonical inventory at the owner;
+check requires the same durable reservation, independent server grant and live
+lease. Both replies match the intent digest and carry no signing credential.
+`NativeBuildOwnerGrpcService` requires the TLS leaf fingerprint and separate
+admission bounds for normal RPCs and renewal; configure the listener message
+ceiling to `NATIVE_OWNER_MAX_MESSAGE_BYTES` (4 MiB).
+The client uses per-call deadlines and independent channel clones. The wire
+types are a checked worker description, exact immutable artifact references,
+assignment ID and a bounded owner ticket; they do not convey an actor,
+database configuration, credentials, role/policy verdict or sealed permit.
+
+With the host-only feature, `NativeBuildOwnerHost` takes the existing trusted
+`ModuleControlPlane`, verifier and CAS. `NativeOwnerPeerResolver` maps the
+actual TLS peer into a worker ID/transactional authorizer and resolves a
+release assignment to the host-owned command context. The adapter rechecks
+the mapped worker on every owner authorization. A bounded ephemeral ticket
+stores the sealed permit on the host; the immutable owner bundle intent
+binds one worker-generated attempt UUID to the exact qualified payload and
+authority across host restart. Recheck binds the peer/request/payload,
+durable reservation and current grant/lease. Admission independently verifies
+signed evidence and requires the saved attempt;
+exact replay uses the original command rather than an old ticket.
+An expired or lost ticket fails recheck. No worker-side database or activation
+operation is part of this protocol.
+
+Targeted host fixture:
+`cargo test --locked -p rustok-module-build-transport --features native-owner-host --lib native_owner`
+(exercises real TLS and SQLite owner services with local signed synthetic
+evidence; not production OCI/KMS or deployment).
+
+
+The separate `rustok-native-release-worker` executable consumes the
+`GrpcNativeBuildOwner` client, with the shared worker server/lease journal
+and native publication pipeline. It checks the exact owner receipt before
+signing and uses `recheck_bundle` at each external bundle boundary. A
+durable signed admission command replays directly without a prior ticket.
+The owner host must still be provisioned with a trusted deployment resolver
+and mTLS listener; the worker never instantiates the host-only feature.
+
+
+The `native-owner-host` feature now includes
+`RegistryNativeOwnerResolver` over the owner database's
+`NativeOwnerAuthorityRegistry`. Preliminary peer/context resolution is
+not authorization. Its authorizer locks the current peer/assignment
+and rechecks exact lease/publication/release identity, expiry and distinct
+grants within the actual owner transaction. The explicit operator
+`authorize` command provisions or compare-and-sets current assignments
+and peer bindings; the mTLS listener has no such RPC. Host-only
+`launcher::NativeOwnerHostConfig` and
+`serve_native_owner_host` compose real strict OCI and pinned public-key
+Cosign verification, receipt services and independent renewal admission.
+The default worker client has no host executable feature or operator DB
+configuration. No serving/install action is included.
+
+The host-only operator `authorize` command supports `approve_install` and
+`revoke_install` for an independent exact target-bound grant. The
+`prepare-install` executable action uses the same strict verifier and
+`NativeReleaseInstallService`; it rechecks the actual immutable native
+admission and current grant after verifying all evidence and layer bytes.
+The worker wire protocol exposes no installation grant or installation
+operation. Output is a read-only binding, not an activation or install receipt.

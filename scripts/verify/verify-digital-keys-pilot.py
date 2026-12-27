@@ -1105,7 +1105,7 @@ def pilot(bins, work, db, config, jwt, pg_bin):
         modules = tomllib.loads(manifest.read_text())["modules"]
         expected = set(modules)
         required = {"modules", "auth", "rbac", "tenant", "cache", "channel", "email",
-                    "index", "search", "outbox", "events", "iggy_connector", "translation"}
+                    "index", "search", "outbox", "events", "iggy_connector", "translation", "backup"}
         selected = required if name == "core" else required | {
             "digital_key", "accounting", "flex", "media", "digiseller_connector",
         }

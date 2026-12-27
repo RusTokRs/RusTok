@@ -1,9 +1,44 @@
 # rustok-backup
 
-Owner backend slice for the required future Core Backup module. The independent
-recovery control ledger is a separate PostgreSQL database outside the
-application restore domain. This crate does not yet register a Core module,
-schedule backups or expose Admin UI. It cannot authorize serving or cutover.
+## Purpose
+
+The mandatory native Core Backup module owns the installation-wide independent
+recovery control ledger, archive catalog, retention review and schedule. It is
+registered in the distribution irrespective of tenant or optional features.
+
+## Responsibilities
+
+The independent control database remains outside the application restore domain.
+Backup has no application migrations. Its runtime health hook checks the pinned
+existing database and initialized control schemas in a bounded read-only probe.
+Absent configuration, unreachable database, wrong pin or absent schema reports
+degraded without refusing platform startup. Healthy means only the diagnostic
+probe succeeded, not that a scheduler is running or an archive is recoverable.
+The serving module provides a read-only host-authorized operator overview.
+It does not expose a mutation or archive-byte download endpoint.
+
+## Entry points
+
+The standalone control CLI and archive utility remain independent of the
+application server. The mandatory Core GraphQL root exposes
+[`BackupOverview`](contracts/graphql/overview.graphql) via the
+[`rustok-backup-ports`](ports/README.md) owner read contract. Host credentials
+are admitted by existing trusted host ingress; ordinary tenant sessions,
+including administrators, are denied. The caller cannot supply an actor,
+tenant, DSN or path. Page size defaults to 25 (maximum 100), with exclusive
+digest cursor; each page returns a single pinned read-only snapshot of catalog
+metadata and schedule state. Byte lengths, revisions and UTC epoch seconds
+are lossless decimal strings. A missing schedule is distinct from an
+unavailable control store; active worker and physical archive availability
+are not inferred. No capture or restore authority is returned. Connected CLI
+and both Admin workspaces are pending.
+
+## Interactions
+
+The compiled distribution registers Backup as Core; Modules admission protects
+its membership and tenant lifecycle. Offline capture/restore uses the owner
+ledger and archive utility; the serving runtime never launches the worker.
+Neither the health probe nor a ledger receipt authorizes serving or cutover.
 
 ## Provision and inspect
 
@@ -22,6 +57,9 @@ application backup/restore domains. Use trusted deployment configuration
     rustok-backup-control init-vaults --confirm
     rustok-backup-control init-retention --confirm
     rustok-backup-control init-schedule --confirm
+    rustok-backup-control init-capture-publication --confirm
+    rustok-backup-control init-writer-drain --confirm
+    rustok-backup-control init-writer-reconciliation --confirm
     rustok-backup-control status --operation-id <uuid>
 
 Initialize explicitly once, never during application recovery. The ledger
@@ -174,13 +212,53 @@ after independently confirming no capture is running:
     rustok-backup-control schedule-abandon --claim-id <uuid> --actor-id <uuid> --confirm-no-capture-running
 
 Abandonment never rewinds a slot or deletes data. This slice provides a typed
-claim API, not a running scheduler, capture-success journal, RBAC grant or
-permission to execute archive I/O. A real capture adapter and its verified
-terminal receipt must be wired before automatic backup runs. Targeted CI pending.
+claim API and one-shot offline capture adapter, not a running scheduler or RBAC grant. Initialize publication schema explicitly before schedule operations. The adapter verifies the independently configured PostgreSQL source identity (distinct from the control cluster), the admitted vault and current revision; it only executes a new claim, records the exact capture start, invokes the existing archive utility, registers verified bytes, durably publishes the local vault copy and records a terminal receipt. A failed or ambiguous attempt remains unresolved; no automatic replay. Exact successful retry rechecks live copy integrity. The operator must establish and maintain the writer and mount fence and stage complete owner files before invocation.
+
+    rustok-backup-control schedule-publication --claim-id <uuid>
+
+[Run 52067350241](https://github.com/RusTokRs/RusTok/actions/runs/52067350241) on `8989e5b3` passed all 24 exact targeted invocations and scoped formatting. The independent PostgreSQL schedule fixture verified concurrent claims, revision conflict refusal and restart replay. The one-shot fixture refused a substituted source identity, captured the actual PostgreSQL dump and staged Storage object, verified its durable vault copy and immutable publication, replayed the receipt without a second capture, refused another claim for the same slot and refused to silently recreate a missing published copy. [Redacted roundtrip evidence](https://github.com/RusTokRs/RusTok/actions/runs/52067350241/artifacts/17959164923).
+
+A second archive adapter entry point, `capture-due-local`, automatically
+stages the exact pinned private Local Storage tree after acquiring a due
+claim, checks for observed changes after staging and PostgreSQL capture,
+and uses the same catalog and durable vault publication path. No caller
+object list is required. See [archive utility](../../utils/rustok-backup-archive/README.md#automatic-local-storage-staging-for-a-due-capture)
+for environment configuration and limits. Global drain, external owner
+coverage and scheduler runtime are still not inferred. [Run 52071281207](https://github.com/RusTokRs/RusTok/actions/runs/52071281207) on `7f7fedd` passed all 25 exact targeted invocations and scoped formatting. Exact Local Storage staging accepted regular and zero-length files, refused wrong root, symlinks, hardlinks, hidden entries and observed same-length change; the scheduled PostgreSQL capture copied the real pinned root without a caller object list and independently matched the archived keys and bytes against that root. [Redacted roundtrip evidence](https://github.com/RusTokRs/RusTok/actions/runs/52071281207/artifacts/17959974142).
+
+The native Local Storage path additionally holds and rechecks a scoped
+PostgreSQL table-write fence from before staging through database capture,
+then explicitly rolls back the fence transaction. It refuses incomplete
+locks or loss of the fence and never changes persistent grants. The global
+process and external-writer drain is separate. [Run 52073085894](https://github.com/RusTokRs/RusTok/actions/runs/52073085894) on `deda7cbc` passed 26 exact targeted invocations and scoped formatting. The actual PostgreSQL capture held the fence; an independent writer was blocked, reads remained available, existing contention refused within the bounded wait and rollback/session exit released the locks. [Redacted roundtrip evidence](https://github.com/RusTokRs/RusTok/actions/runs/52073085894/artifacts/17962150340).
+
+The explicit managed Docker capture entry point persists a durable exact
+writer roster/initial state before stopping containers, records clean
+drain and resumption separately, and refuses publication/abandonment while
+a drain is unresolved. Only originally running, cleanly stopped exact IDs
+are restarted. The new writer-drain schema must be initialized before
+schedule mutation/publication. See [managed local Docker writers](../../utils/rustok-backup-archive/README.md#explicit-managed-local-docker-writers).
+Full external/fleet admission remains open. [Run 52075225629](https://github.com/RusTokRs/RusTok/actions/runs/52075225629) on `04dff628` passed all 26 exact targeted invocations and scoped formatting. The disposable Docker fixture stopped the initially running container, retained the previously created/stopped container, captured the actual PostgreSQL + Local Storage bytes and resumed only the original running writer with durable stop/resume checkpoints. [Redacted roundtrip evidence](https://github.com/RusTokRs/RusTok/actions/runs/52075225629/artifacts/17962561563).
+
+Interrupted managed writer drains now support explicit independent
+reconciliation intent and observation in the control database. A claim-scoped
+operation lock refuses a concurrent live adapter; independent confirmation
+that the original capture/delayed commands stopped is mandatory. Exact
+clean stop recovery resumes only originally running writers, and a completed
+receipt permits explicit abandonment without granting successful publication.
+[Run 52078878572](https://github.com/RusTokRs/RusTok/actions/runs/52078878572) on `24c87420` passed all 26 exact targeted invocations and scoped formatting. The real disposable Docker fixture interrupted after clean stop and before the drain checkpoint, refused concurrent reconciliation and premature abandonment, restored only the original running writer, retained the stopped writer, replayed the immutable observation without a second start and refused successful publication before explicit abandonment. [Redacted roundtrip evidence](https://github.com/RusTokRs/RusTok/actions/runs/52078878572/artifacts/17963579697).
+
+Independent managed schedule execution is now available through the
+archive adapter's `schedule-worker` (poll loop) and `schedule-tick` (one
+poll). The control database reports the latest eligible slot; idle and
+blocked polls never invoke capture. The worker does not cancel active
+capture on cooperative shutdown or replay a failed/ambiguous claim.
+See [independent managed schedule executor](../../utils/rustok-backup-archive/README.md#independent-managed-schedule-executor).
+[Run 52081093376](https://github.com/RusTokRs/RusTok/actions/runs/52081093376) on `73f3e978` passed all 26 exact targeted invocations and scoped formatting. The real standalone worker waited on the database clock, acquired the due claim, received SIGTERM while the claim was outstanding and completed archive publication and writer resumption before exiting successfully. Idle and blocked ticks accepted deliberately invalid source configuration without invoking capture. [Redacted roundtrip evidence](https://github.com/RusTokRs/RusTok/actions/runs/52081093376/artifacts/17965096807).
 
 ## Known limitations / pending implementation
 
-Actual Core composition, connected CLI and both Admin UIs, schedule execution and terminal capture receipts,
+Actual Core composition, connected CLI and both Admin UIs, automatic writer fencing/staging and scheduler runtime,
 remote archive location/retention execution/hold authorization/operation claims, current operator authorization,
 issuer revocation, authenticated endpoint and independent rollback
 protection, external effect reconciliation and explicit cutover remain open.

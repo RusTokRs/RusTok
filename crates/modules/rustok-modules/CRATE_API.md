@@ -49,6 +49,56 @@ and makes injected clock/ID/event-writer infrastructure request-dependent.
 
 ## Primary Public Types and Operations
 
+- `NativeReleaseInstallRegistry::approve` / `revoke` are trusted deployment
+  operator operations on one immutable actor/target/build/admission/digest
+  review with database-clock expiry and one-way withdrawal; no worker
+  grant implies installation permission. `ModuleControlPlane::native_release_installation`
+  creates `NativeReleaseInstallService`. Its `prepare` resolves the actual
+  admission and durable bundle intent, checks the source/serving base and
+  historic build lease identity (not a live builder lease), re-verifies the
+  exact signed server, executable layers, build/test evidence and complete
+  manifest, then rechecks the independent grant. `check_current` takes only
+  the sealed selection before additional consumer actions. The serializable
+  binding is descriptive; no installer, rollout or activation is performed.
+
+- `NativeServerPublicationService::reserve_publication` persists one exact
+  `NativeServerPublicationIntent` with the independently authorized worker,
+  assignment, lease, attempt UUID and canonical output inventory.
+  `check_publication` rechecks that existing intent and live authority
+  without creating a reservation. `record_verified` independently verifies
+  all signed inventory and executable bytes, then requires the same saved
+  attempt before settlement. Missing, changed or already settled intents
+  cannot start signing. An exact signed receipt replay remains read-only
+  and independently verified. No installation or serving activation.
+
+- `ModuleControlPlane::native_release_qualification` composes the independent
+  `NativeReleaseQualificationAuthorizer` and `NativeReleaseEvidenceVerifier`
+  with the owner DB and source CAS. `qualify` accepts only immutable IDs and
+  evidence references, reads the durable publication and current candidate,
+  checks all evidence and independently selected observed Cargo input-set
+  digest and role coverage, and rechecks authority and the live lease. The
+  sealed qualification derives the canonical complete bundle payload.
+  `prepare_bundle_publication` additionally requires a distinct
+  `NativeReleaseBundlePublicationAuthorizer`, durably reserves one exact
+  attempt UUID, owner-reviewed authority and canonical complete payload,
+  then issues a sealed ephemeral `NativeReleaseBundlePublication`.
+  `ensure_bundle_publication_current` fences each subsequent external
+  credential/registry/KMS boundary against the same immutable reservation,
+  owner-reviewed source, publication, policy and live lease. A different
+  attempt cannot prepare, even after the host loses its ticket cache.
+  No JSON verdict may issue a permit. `admit` additionally requires
+  `NativeReleaseAdmissionAuthorizer` and `NativeReleaseBundleVerifier`,
+  the exact fourth signed referrer matching the saved attempt, and current
+  authority before recording one immutable native admission receipt. Exact
+  replay re-verifies all evidence; no installation or serving mutation.
+  `native_build_input_set_digest` defines the exact independently reviewed
+  Cargo identity/checksum/features commitment, not automatic review of a
+  worker-provided SBOM. `OciNativeServerPublicationVerifier` implements both
+  verification ports with digest-pinned strict transport and independent
+  signature verification. Production bundle publisher/launcher and installer
+  qualification are separate.
+
+
 - `DatabaseActiveModuleCompositionReader::shared` binds the internal
   `ActiveModuleCompositionReader` contract. An AI integration receives only
   the selected AI/target/retired identities and its inherited default from
@@ -818,3 +868,21 @@ under the same complete-visibility maintenance requirement. Valid records
 expose the observed attempt and lifecycle times; invalid records do not
 certify those values. Neither result grants settlement authority, and the
 complete fenced settlement read continues to fail above its total budget.
+
+
+### Native worker owner authority
+
+`NativeOwnerAuthorityRegistry` is a deployment-owner-only database
+registry for `NativeOwnerPeerBinding`, immutable
+`NativeOwnerAssignmentIdentity` and mutable compare-and-set
+`NativeOwnerGrants` (lease, server receipt, qualification, bundle
+publication, admission). No historical-format compatibility, automatic
+grants or backfill. The actual lease/publication/qualification/admission
+authorizer is `NativeOwnerAssignmentAuthorizer`, created by preliminary
+authenticated fingerprint resolution, and independently rechecks the
+current peer and exact assigned request/context/policy, DB-clock expiry
+and specific grants in the supplied owner transaction while retaining
+row locks through settlement. PostgreSQL and SQLite are explicit
+supported backends. Revocation and rotation are separate trusted
+operator operations; a provision replay cannot modify existing grants.
+This boundary creates no installation or serving authority.

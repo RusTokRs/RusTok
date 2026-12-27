@@ -1,5 +1,4 @@
 #![doc = include_str!("../CRATE_API.md")]
-
 #![recursion_limit = "512"]
 
 mod core;

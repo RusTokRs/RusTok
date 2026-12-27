@@ -230,7 +230,33 @@ registration age and the newest historically recorded managed copies.
 [Run 52058458408](https://github.com/RusTokRs/RusTok/actions/runs/52058458408) on `5d3a8e63` passed all 22 targeted invocations and scoped formatting. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52058458408/artifacts/17954973371). No removal or current authority implied.
 Independent schedule revisions and per-slot claims now record UTC interval
 configuration, revision CAS, no automatic replay and explicit abandonment.
-Targeted schedule CI pending; automatic physical capture is not yet wired.
+The one-shot quiesced adapter now connects an exclusive due slot to actual
+PostgreSQL + Storage capture and terminal vault publication after readback.
+[Run 52067350241](https://github.com/RusTokRs/RusTok/actions/runs/52067350241) on `8989e5b3` passed all 24 exact targeted invocations and scoped formatting. The independent PostgreSQL schedule fixture verified concurrent claims, revision conflict refusal and restart replay. The one-shot fixture refused a substituted source identity, captured the actual PostgreSQL dump and staged Storage object, verified its durable vault copy and immutable publication, replayed the receipt without a second capture, refused another claim for the same slot and refused to silently recreate a missing published copy. [Redacted roundtrip evidence](https://github.com/RusTokRs/RusTok/actions/runs/52067350241/artifacts/17959164923). Automatic fencing and runtime remain open.
+The due-capture adapter now constructs private Local Storage staging from a
+pinned complete physical tree and refuses observed source drift, links or
+unsafe entries. [Run 52071281207](https://github.com/RusTokRs/RusTok/actions/runs/52071281207) on `7f7fedd` passed all 25 exact targeted invocations and scoped formatting. Exact Local Storage staging accepted regular and zero-length files, refused wrong root, symlinks, hardlinks, hidden entries and observed same-length change; the scheduled PostgreSQL capture copied the real pinned root without a caller object list and independently matched the archived keys and bytes against that root. [Redacted roundtrip evidence](https://github.com/RusTokRs/RusTok/actions/runs/52071281207/artifacts/17959974142). Owner and external Storage completeness are not inferred.
+The native path now holds an actual PostgreSQL table-write fence through staging
+and database capture, with bounded wait and verified release.
+[Run 52073085894](https://github.com/RusTokRs/RusTok/actions/runs/52073085894) on `deda7cbc` passed 26 exact targeted invocations and scoped formatting. The actual PostgreSQL capture held the fence; an independent writer was blocked, reads remained available, existing contention refused within the bounded wait and rollback/session exit released the locks. [Redacted roundtrip evidence](https://github.com/RusTokRs/RusTok/actions/runs/52073085894/artifacts/17962150340). Global writer and external effects remain separate.
+Explicit local Docker managed capture now records exact writer intent, observed
+clean stop and resumption. [Run 52075225629](https://github.com/RusTokRs/RusTok/actions/runs/52075225629) on `04dff628` passed all 26 exact targeted invocations and scoped formatting. The disposable Docker fixture stopped the initially running container, retained the previously created/stopped container, captured the actual PostgreSQL + Local Storage bytes and resumed only the original running writer with durable stop/resume checkpoints. [Redacted roundtrip evidence](https://github.com/RusTokRs/RusTok/actions/runs/52075225629/artifacts/17962561563).
+Explicit interrupted-writer reconciliation now records actor and observed
+original running/stopped state, blocks concurrent operation and permits
+abandonment without successful publication. [Run 52078878572](https://github.com/RusTokRs/RusTok/actions/runs/52078878572) on `24c87420` passed all 26 exact targeted invocations and scoped formatting. The real disposable Docker fixture interrupted after clean stop and before the drain checkpoint, refused concurrent reconciliation and premature abandonment, restored only the original running writer, retained the stopped writer, replayed the immutable observation without a second start and refused successful publication before explicit abandonment. [Redacted roundtrip evidence](https://github.com/RusTokRs/RusTok/actions/runs/52078878572/artifacts/17963579697).
+Standalone managed schedule worker now consumes the database due-slot
+contract and preserves the in-flight capture on cooperative shutdown.
+[Run 52081093376](https://github.com/RusTokRs/RusTok/actions/runs/52081093376) on `73f3e978` passed all 26 exact targeted invocations and scoped formatting. The real standalone worker waited on the database clock, acquired the due claim, received SIGTERM while the claim was outstanding and completed archive publication and writer resumption before exiting successfully. Idle and blocked ticks accepted deliberately invalid source configuration without invoking capture. [Redacted roundtrip evidence](https://github.com/RusTokRs/RusTok/actions/runs/52081093376/artifacts/17965096807).
+
+Required Backup registration and independent health evidence:
+[Platform Backup Core run 52084753845](https://github.com/RusTokRs/RusTok/actions/runs/52084753845)
+on `97c86f943` passed three exact invocations, including the compiled
+mandatory module, tenant toggle and manifest membership refusals and
+Core/Digital Case composition. [Platform Backup Roundtrip run 52084753971](https://github.com/RusTokRs/RusTok/actions/runs/52084753971)
+on the same commit passed all 26 exact invocations and scoped formatting;
+the real independent PostgreSQL health probe accepted initialized schema
+and rejected a substituted physical pin. This proves neither live worker
+availability nor actual recovery/serving authorization.
 
 ## Main Documents
 

@@ -5,12 +5,22 @@ mod catalog;
 #[cfg(feature = "catalog-control")]
 pub use catalog::verified_catalog_facts;
 #[cfg(all(feature = "catalog-control", unix))]
+mod database_fence;
+#[cfg(all(feature = "catalog-control", unix))]
+pub mod docker_drain;
+#[cfg(all(feature = "catalog-control", unix))]
+pub mod schedule_worker;
+#[cfg(all(feature = "catalog-control", unix))]
+pub mod scheduled_capture;
+#[cfg(all(feature = "catalog-control", unix))]
 pub mod vault;
 
 mod capture;
 mod composition;
 mod identity;
 mod journal;
+#[cfg(unix)]
+pub mod local_capture;
 mod pack;
 mod restore_db;
 mod restore_storage;

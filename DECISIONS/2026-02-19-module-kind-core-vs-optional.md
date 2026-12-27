@@ -32,11 +32,12 @@ pub trait RusToKModule {
 
 Modules with `ModuleKind::Core` are registered in `ModuleRegistry` in a separate `core_modules` bucket. `ModuleLifecycleService::toggle_module()` returns `ToggleModuleError::CoreModuleCannotBeDisabled` when attempting to disable them.
 
-### Current platform membership (2026-12-08)
+### Current platform membership (2026-12-27)
 
-The required platform modules are the twelve entries declared as required in
+The required platform modules are the fourteen entries declared as required in
 `modules.toml`: modules, auth, cache, channel, email, index, search, outbox,
-events, tenant, rbac and translation. They cannot be removed from the platform
+events, iggy_connector, tenant, rbac, translation and backup. Backup follows
+the [Core Backup and offline restore decision](./2026-12-26-core-backup-and-offline-restore.md). They cannot be removed from the platform
 composition or disabled for a tenant. Translation is a platform capability even
 for a single-locale tenant; manual workflows and locale handling never require AI.
 RBAC and owner policies still apply.

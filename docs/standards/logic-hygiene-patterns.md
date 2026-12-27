@@ -1507,6 +1507,14 @@ source_partition` and cast their respective attempt counters the same way.
 The existing `i64` decoder then handles initial claims, replay and readback on
 both PostgreSQL and SQLite. Indexed identity predicates use the original columns.
 
+The live Alloy publication fixture exposed the same width error on the exact
+stage replay: `sandbox_capability_grants` is PostgreSQL `INTEGER` but its
+receipt comparison decoded `i64`. The replay projection now selects
+`CAST(sandbox_capability_grants AS BIGINT) AS sandbox_capability_grants` without
+changing the schema, receipt identity or zero-grant policy. The first successful
+write alone could not detect this failure. Exercise the exact replay after the
+real PostgreSQL migration, not only against synthetic SQLite tables.
+
 For operation receipts, completion is a boolean, not a counter. The native
 rollout replay failed before its identity check because a numeric `CASE`
 projected PostgreSQL `INT4` into an `i64` reader. Select

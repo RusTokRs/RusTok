@@ -204,7 +204,7 @@ keeps this library and standalone CLI runnable independently of the server.
 The target native Backup module is mandatory Core; it will manage schedules,
 recovery inventory, retention, authorization and operation receipts via the same
 typed archive implementation, with connected CLI and both Admin clients.
-The module, schedule/retention control plane and mounted UI do not yet exist.
+The independent schedule, catalog, holds and retention review backend exists. Runtime module registration, automatic fence/staging and mounted UI remain pending.
 
 The intended operator experience is install the required RusTok composition,
 select a recovery point, preview the replacement, and restore its data. The
@@ -872,3 +872,172 @@ and referenced objects before switching traffic, keep target deployment
 settings rather than source topology, and must never treat archive contents
 as credentials or instructions. Protect archives as production data. This
 utility does not perform unattended live capture, activate an installation, or expose admin actions.
+
+
+### One-shot scheduled capture (Unix, catalog-control)
+
+The privileged offline adapter requires a previously configured schedule and
+vault, independent Backup control configuration, the same explicit libpq
+source connection as ordinary capture, and trusted
+`RUSTOK_BACKUP_CAPTURE_SOURCE` JSON:
+`{"database":"app","identity":{"system_identifier":"<decimal cluster id>","database_oid":123}}`.
+The source role requires permission to observe `pg_control_system()`.
+The operator must independently drain writers and stage the complete owner
+Storage inventory, and maintain exclusive source/staging/vault and mount
+control throughout. This command does not establish those fences itself.
+
+    rustok-backup-archive capture-due --writers-drained --claim-id <uuid> --worker-id <uuid> --revision <n> <storage-staging-dir>
+
+The adapter checks the physical source pin before and after capture, uses
+the existing quiesced PostgreSQL + Storage implementation, then registers
+the exact verified digest, publishes through the enrolled local vault and
+records a terminal receipt only after readback. Duplicate or lost responses
+do not rerun capture. A recorded successful retry re-verifies the actual
+copy; an unresolved failure requires independent operator reconciliation.
+No timer, automatic writer drain, RBAC, remote vault or serving authority is
+provided by this command. [Run 52067350241](https://github.com/RusTokRs/RusTok/actions/runs/52067350241) on `8989e5b3` passed all 24 exact targeted invocations and scoped formatting. The independent PostgreSQL schedule fixture verified concurrent claims, revision conflict refusal and restart replay. The one-shot fixture refused a substituted source identity, captured the actual PostgreSQL dump and staged Storage object, verified its durable vault copy and immutable publication, replayed the receipt without a second capture, refused another claim for the same slot and refused to silently recreate a missing published copy. [Redacted roundtrip evidence](https://github.com/RusTokRs/RusTok/actions/runs/52067350241/artifacts/17959164923).
+
+### Automatic Local Storage staging for a due capture
+
+For a drained installation with native Local Storage, the adapter can
+construct its own private staging tree instead of taking a caller-prepared
+object list. Configure the independent physical source root with
+`RUSTOK_BACKUP_CAPTURE_LOCAL_ROOT` (existing canonical private directory),
+`RUSTOK_BACKUP_CAPTURE_LOCAL_DEVICE`, `RUSTOK_BACKUP_CAPTURE_LOCAL_INODE`
+and `RUSTOK_BACKUP_CAPTURE_POSTGRES_MAJOR`. Provide a separate canonical
+directory containing `modules.toml` and, when available, the canonical
+`module-registry.json`, `migration-plan.json` and
+`migration-source-report.json` identity evidence.
+
+    rustok-backup-archive capture-due-local --writers-drained --claim-id <uuid> --worker-id <uuid> --revision <n> <source-evidence-dir>
+
+The due claim is acquired before copying. The walker includes all canonical
+regular objects, including unreferenced bytes, under the pinned root. It
+preserves exact keys (the shared logical store label is `local`), including
+zero-length objects. Empty directories are not Storage objects. Hidden,
+noncanonical, linked, special, cross-device or group/other-writable entries
+are refused; object count, path index and description bytes are bounded.
+The private stage is built with create-only files and checked against the
+archive inventory. Re-observe the full source tree and metadata after
+staging and again after the PostgreSQL dump; any observed change refuses
+publication and leaves an unresolved claim. Source root and vault must be
+disjoint. Source identity evidence is copied from bounded allowlisted regular
+files. No owner completeness, external/S3 coverage, storage mount authority
+or global writer drain is implied. A trusted deployment operator still owns
+the drain and mount fence for the whole backup. [Run 52071281207](https://github.com/RusTokRs/RusTok/actions/runs/52071281207) on `7f7fedd` passed all 25 exact targeted invocations and scoped formatting. Exact Local Storage staging accepted regular and zero-length files, refused wrong root, symlinks, hardlinks, hidden entries and observed same-length change; the scheduled PostgreSQL capture copied the real pinned root without a caller object list and independently matched the archived keys and bytes against that root. [Redacted roundtrip evidence](https://github.com/RusTokRs/RusTok/actions/runs/52071281207/artifacts/17959974142).
+
+
+### PostgreSQL table-write exclusion during native Local Storage capture
+
+The `capture-due-local` path now holds a dedicated PostgreSQL transaction
+with SHARE locks on an exact bounded roster of non-system ordinary,
+partitioned and materialized tables. The role needs the actual lock
+privileges and the source identity observation grant. Existing writers must
+finish within the bounded lock wait (5 seconds per lock, 30 seconds for
+acquisition); refusal leaves the claim unresolved. Ordinary table DML from
+other sessions conflicts with this fence while reads remain possible.
+Foreign tables are refused. Verify the pinned database and the live granted
+lock roster before capture and after staging/dump; publication refuses if
+the session or roster changed. Release by rollback before catalog/vault I/O;
+process exit also releases the transaction without altering grants or data.
+Idle transaction expiry (15 minutes) fails closed rather than holding a
+lost session indefinitely. This is not a DDL, sequence, large-object,
+external effect, complete owner roster or global process/mount fence.
+Operators must still drain all application and external writers and preserve
+the source mount throughout capture. [Run 52073085894](https://github.com/RusTokRs/RusTok/actions/runs/52073085894) on `deda7cbc` passed 26 exact targeted invocations and scoped formatting. The actual PostgreSQL capture held the fence; an independent writer was blocked, reads remained available, existing contention refused within the bounded wait and rollback/session exit released the locks. [Redacted roundtrip evidence](https://github.com/RusTokRs/RusTok/actions/runs/52073085894/artifacts/17962150340).
+
+
+### Explicit managed local Docker writers
+
+For a deployment with an independently admitted local Docker daemon and
+writer container roster, `capture-due-managed-local` can stop those writers
+gracefully before the table fence and Local Storage staging, then resume only
+the containers that were running. Configure `RUSTOK_BACKUP_DOCKER_WRITERS`
+from trusted deployment configuration (not restored data):
+
+    {"daemon_id":"<docker info ID>","installation_id":"<uuid>","writer_ids":["<64-character exact container ID>"],"stop_timeout_seconds":60}
+
+Each nominated container must have `io.rustok.backup.writer=true` and
+`io.rustok.backup.installation=<uuid>` labels and the standard SIGTERM stop
+signal. The adapter uses the local Unix socket, checks the daemon ID and
+exact labeled roster before every transition, uses bounded direct Docker
+commands (no shell), and checks original process start/restart evidence,
+clean exit status and absence of OOM kill. It never runs Compose up/recreate
+or changes container configuration. Previously stopped writers are not started.
+
+    rustok-backup-control init-writer-drain --confirm
+    rustok-backup-archive capture-due-managed-local --external-writers-drained --claim-id <uuid> --worker-id <uuid> --revision <n> <source-evidence-dir>
+    rustok-backup-control writer-drain-status --claim-id <uuid>
+
+The exact initial plan is committed in the independent Backup control
+database before any stop. Observed clean drain and resumption are separate
+immutable checkpoints. Capture failures after a fully observed clean drain
+attempt to resume the exact original running set; partial stop, daemon loss,
+unexpected restart or uncertain resumption leave an unresolved intent and
+block new claims/abandonment/publication until reconciled. No automatic
+retry or takeover of an ambiguous intent is provided. Explicit operator
+reconciliation is available as described below.
+This adapter does not prove fleet completeness, provider/external quiescence,
+mount authority, current operator RBAC or service health. All non-nominated
+writers and external effects must independently be fenced. [Run 52075225629](https://github.com/RusTokRs/RusTok/actions/runs/52075225629) on `04dff628` passed all 26 exact targeted invocations and scoped formatting. The disposable Docker fixture stopped the initially running container, retained the previously created/stopped container, captured the actual PostgreSQL + Local Storage bytes and resumed only the original running writer with durable stop/resume checkpoints. [Redacted roundtrip evidence](https://github.com/RusTokRs/RusTok/actions/runs/52075225629/artifacts/17962561563).
+
+
+### Interrupted managed writer drain reconciliation
+
+Initialize the independent reconciliation schema before any schedule operation
+after upgrading the writer-drain schema:
+
+    rustok-backup-control init-writer-reconciliation --confirm
+    rustok-backup-control writer-drain-status --claim-id <uuid>
+    rustok-backup-archive reconcile-writers --claim-id <uuid> --actor-id <uuid> --confirm-no-capture-running
+
+The operator must independently confirm the original capture and any delayed
+supervisor command are no longer running. The normal managed capture and
+explicit reconciler also share a claim-scoped PostgreSQL transaction advisory
+lock; a second live operation is refused. A lost database session is not
+proof that the original worker stopped. The independent control ledger first
+records the exact reconciliation actor/intent, then the adapter verifies
+the same daemon and labeled roster. Already running original writers stay
+running; only original running writers with the exact cleanly exited
+incarnation can start. A forced/uncertain exit needs independent operator
+recovery; initially stopped writers must still be identical. On completion,
+record the observed original running/stopped state. Exact completed retries
+return the historical receipt without restarting, conflicting actors refuse.
+The receipt permits explicit claim abandonment without rewinding the firing;
+it never grants successful archive publication. Health, current RBAC,
+external activity and global fleet admission remain separate. [Run 52078878572](https://github.com/RusTokRs/RusTok/actions/runs/52078878572) on `24c87420` passed all 26 exact targeted invocations and scoped formatting. The real disposable Docker fixture interrupted after clean stop and before the drain checkpoint, refused concurrent reconciliation and premature abandonment, restored only the original running writer, retained the stopped writer, replayed the immutable observation without a second start and refused successful publication before explicit abandonment. [Redacted roundtrip evidence](https://github.com/RusTokRs/RusTok/actions/runs/52078878572/artifacts/17963579697).
+
+
+### Independent managed schedule executor
+
+The offline adapter can now poll the independent Backup control database
+and execute an eligible configured managed Local Storage capture itself.
+Only use this service when the deployment independently maintains the
+non-nominated/external writer and mount fences throughout its lifetime;
+the explicit flag states that operational prerequisite, not a discovery
+mechanism. Use the same independently trusted PostgreSQL, vault, Local
+Storage, Docker roster and source evidence configuration as managed capture.
+
+    rustok-backup-archive schedule-worker --external-writers-fenced --worker-id <uuid> --poll-seconds 30 <source-evidence-dir>
+
+The database clock and canonical schedule revision/claim logic are the sole
+eligibility authority. Idle/disabled or blocked ticks do not open the source,
+vault or Docker supervisor. Each actual due attempt has a new UUID, but
+the existing transaction claim admits only one firing for the slot, and an
+unresolved attempt blocks future work. There is no timed takeover or replay.
+Poll intervals 1–300 seconds are supported. The process emits changed
+outcomes as JSON lines. An error exits without blindly retrying a privileged
+effect. SIGTERM/SIGINT received during a claim do not cancel the
+stop/capture/resume future; the worker resolves it before leaving the loop.
+The deployment supervisor must signal the worker itself and allow enough
+shutdown grace for the capture, not kill child dump or Docker commands.
+A forced kill remains an interrupted intent requiring operator reconciliation.
+
+For a trusted external timer, one invocation of the same eligibility/claim
+logic is available:
+
+    rustok-backup-archive schedule-tick --external-writers-fenced --worker-id <uuid> <source-evidence-dir>
+
+No timer in an application web request, production service installation,
+automatic external fleet authority, RBAC or serving admission is implied.
+[Run 52081093376](https://github.com/RusTokRs/RusTok/actions/runs/52081093376) on `73f3e978` passed all 26 exact targeted invocations and scoped formatting. The real standalone worker waited on the database clock, acquired the due claim, received SIGTERM while the claim was outstanding and completed archive publication and writer resumption before exiting successfully. Idle and blocked ticks accepted deliberately invalid source configuration without invoking capture. [Redacted roundtrip evidence](https://github.com/RusTokRs/RusTok/actions/runs/52081093376/artifacts/17965096807).

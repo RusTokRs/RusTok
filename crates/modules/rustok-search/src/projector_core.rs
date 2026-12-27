@@ -720,9 +720,7 @@ mod tests {
         .unwrap();
 
         use rustok_core::ModuleRuntimeExtensions;
-        use rustok_search_embedded::{
-            ContentSearchConsistencyPort, ProductSearchConsistencyPort,
-        };
+        use rustok_search_embedded::{ContentSearchConsistencyPort, ProductSearchConsistencyPort};
         let mut extensions = ModuleRuntimeExtensions::default();
         extensions.insert(SearchNativeProjectionScopes::default());
         let absent = SearchDiagnosticsService::snapshot(&db, tenant_id, &extensions)

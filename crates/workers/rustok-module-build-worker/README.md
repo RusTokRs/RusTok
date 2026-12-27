@@ -86,7 +86,18 @@ stage and seed verification under unchanged strict policy. Independently
 packaged SDK archives match exactly and pass the actual bounded archive parser;
 actual guests compile from their verified extraction, not the checkout.
 Published SDK lock, full isolated worker admission and hardened deployment
-remain unverified.
+remain unverified. The mounted
+[platform publication fixture](../rustok-registry-validation-worker/README.md)
+now executes the real worker over mTLS with a **local test-only** supervisor,
+a verified unpublished SDK archive, exact worker-reconstructed cold seed,
+pinned Rust/WASI tools, actual Wasmtime brokered scenario and RustSec advisory
+snapshot, followed by real HTTPS OCI and Vault-backed Cosign publication.
+The durable PostgreSQL owner observes a denied KMS build, then recovers a
+different completed build after an intentionally lost reply without relaunching
+or re-signing it. The independent registry verifier rejects a denied builder
+policy and admits only after an explicit retry. This extends local full-path
+evidence without proving a published SDK lock, physical gVisor/Kata isolation,
+remote job quiescence, Iggy broker delivery, production IAM or transparency.
 
 See [local documentation](./docs/README.md) and the
 [control-plane plan](../../../docs/modules/module-control-plane-consolidation-plan.md).

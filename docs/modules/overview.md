@@ -80,6 +80,7 @@ The [Module presets ADR](../../DECISIONS/2026-12-08-module-presets.md) retains o
 | `tenant` | `rustok-tenant` | — |
 | `rbac` | `rustok-rbac` | — |
 | `translation` | `rustok-translation` | — |
+| `backup` | `rustok-backup` | — |
 
 ### Optional
 

@@ -109,7 +109,7 @@ jobs:
           root = Path(os.environ["RUNNER_TEMP"])
           plan = json.loads((root / "core-admin-plan.json").read_text())
           manifest = tomllib.loads(plan["host_manifest_toml"])
-          assert len(manifest["modules"]) == 13
+          assert len(manifest["modules"]) == 14
           assert all(spec["required"] for spec in manifest["modules"].values())
           assert "storefront" not in manifest["build"]
           assert plan["backend_url"] == "http://127.0.0.1:5150"

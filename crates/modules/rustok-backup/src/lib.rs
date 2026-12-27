@@ -1,12 +1,29 @@
-//! Backup-owned independent recovery operation storage. This backend slice
-//! does not register a runtime module, execute archive I/O or grant serving.
+//! Backup-owned independent recovery control storage and Core registration.
+//! The serving module never executes archive I/O or grants serving.
 #![doc = include_str!("../CRATE_API.md")]
 
+#[cfg(feature = "graphql")]
+pub mod graphql;
+#[cfg(feature = "operator-read")]
+mod operator;
+#[cfg(feature = "operator-read")]
+pub use operator::BackupReader;
+pub use rustok_backup_ports as ports;
+
+mod module;
+pub use module::BackupModule;
 mod catalog;
 mod retention;
 pub use retention::{
     ArchiveHold, HoldPage, HoldReason, HoldRelease, HoldRequest, RetentionEntry, RetentionPolicy,
     RetentionReview,
+};
+mod publication;
+pub use publication::{CaptureSource, CaptureStart, ScheduledCaptureRequest, ScheduledPublication};
+mod writer_drain;
+pub use writer_drain::{
+    DockerWriter, WriterDrainPlan, WriterDrainStatus, WriterOperationGuard, WriterReconcileRequest,
+    WriterReconciliation,
 };
 mod schedule;
 pub use schedule::{BackupSchedule, ClaimOutcome, ScheduleChange, ScheduleClaim, ScheduleStatus};
@@ -291,6 +308,57 @@ impl RecoveryLedger {
             db,
             pin: config.pin,
         })
+    }
+
+    /// Read-only connectivity and initialized schema diagnostic. No claims,
+    /// liveness of the worker, successful backup, or serving authority inferred.
+    pub(crate) async fn probe_control_schema(&self) -> Result<()> {
+        let tx = self
+            .db
+            .begin_with_config(
+                Some(IsolationLevel::RepeatableRead),
+                Some(AccessMode::ReadOnly),
+            )
+            .await?;
+        let outcome: Result<()> = async {
+            verify_pin(&tx, &self.pin).await?;
+            for table in [
+                "operations",
+                "events",
+                "archives",
+                "vaults",
+                "archive_copies",
+                "archive_holds",
+                "archive_hold_releases",
+                "schedule_revisions",
+                "schedule_claims",
+                "schedule_abandonments",
+                "schedule_capture_starts",
+                "schedule_publications",
+                "capture_writer_drains",
+                "capture_writer_drain_events",
+                "writer_reconciliation_intents",
+                "writer_reconciliation_completions",
+            ] {
+                tx.query_one_raw(stmt(
+                    &format!("SELECT 1 FROM backup_control.{table} LIMIT 1"),
+                    [],
+                ))
+                .await?;
+            }
+            Ok(())
+        }
+        .await;
+        match outcome {
+            Ok(()) => {
+                tx.commit().await?;
+                Ok(())
+            }
+            Err(error) => {
+                tx.rollback().await?;
+                Err(error)
+            }
+        }
     }
 
     pub async fn begin(&self, binding: &RecoveryOperationBinding) -> Result<RecoveryEvent> {

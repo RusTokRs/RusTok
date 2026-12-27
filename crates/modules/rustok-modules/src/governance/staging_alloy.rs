@@ -227,7 +227,7 @@ impl SeaOrmModuleGovernanceService {
                          review_digest, review_policy_revision, \
                          CAST(sandbox_execution_id AS TEXT) AS sandbox_execution_id, \
                          sandbox_test_path, sandbox_executor, sandbox_scenario_digest, sandbox_runtime_abi, sandbox_policy_digest, \
-                         sandbox_capability_grants, \
+                         CAST(sandbox_capability_grants AS BIGINT) AS sandbox_capability_grants, \
                          CAST(reviewed_by_principal AS TEXT) AS reviewed_by_principal, \
                          CAST(staged_by_principal AS TEXT) AS staged_by_principal, \
                          CAST(actor_id AS TEXT) AS actor_id, trace_id, \

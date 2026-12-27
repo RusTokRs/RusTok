@@ -42,6 +42,7 @@ graph TD
         CORE_TENANT["tenant (rustok-tenant)"]
         CORE_RBAC["rbac (rustok-rbac)"]
         CORE_TRANSLATION["translation (rustok-translation)"]
+        CORE_BACKUP["backup (rustok-backup)"]
     end
 
     subgraph Optional["Optional domain modules (tenant-managed)"]

@@ -3042,3 +3042,476 @@ async fn older_archive_forward_migrates_on_newer_composition() {
     }
     println!("backup-forward: {evidence}");
 }
+
+#[cfg(all(feature = "catalog-control", unix))]
+#[tokio::test]
+#[ignore = "requires completed disposable forward, retention and schedule fixtures"]
+async fn scheduled_capture_publishes_actual_archive_once() {
+    use rustok_backup::{
+        CaptureSource, ControlDatabaseConfig, RecoveryLedger, ScheduleChange, ScheduledPublication,
+        VaultPin,
+    };
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    use std::time::Duration;
+    assert_eq!(
+        std::env::var("RUSTOK_BACKUP_ROUNDTRIP_CI").as_deref(),
+        Ok("1")
+    );
+    assert_eq!(std::env::var("CI").as_deref(), Ok("true"));
+    let control = RecoveryLedger::connect(ControlDatabaseConfig::from_env().unwrap())
+        .await
+        .unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let staging = root.path().join("storage-stage");
+    fs::create_dir(&staging).unwrap();
+    create_composition(&staging, false);
+    stage_identity(&staging, false, false);
+    let payload = b"historical object";
+    let local_root = root.path().join("source-local");
+    fs::create_dir(&local_root).unwrap();
+    fs::set_permissions(&local_root, fs::Permissions::from_mode(0o700)).unwrap();
+    fs::create_dir(local_root.join("restore")).unwrap();
+    fs::write(local_root.join("restore/file.bin"), payload).unwrap();
+    fs::write(local_root.join("restore/empty.bin"), []).unwrap();
+    let local_meta = fs::metadata(&local_root).unwrap();
+    let vault = root.path().join("capture-vault");
+    fs::create_dir(&vault).unwrap();
+    fs::set_permissions(&vault, fs::Permissions::from_mode(0o700)).unwrap();
+    let vault_id = "00000000-0000-0000-0000-000000000091";
+    let pin: VaultPin = serde_json::from_str(&success(
+        Command::new(BINARY)
+            .env("RUSTOK_BACKUP_VAULT_ROOT", &vault)
+            .env("RUSTOK_BACKUP_VAULT_ID", vault_id)
+            .args(["vault-enroll", "--confirm"])
+            .output()
+            .unwrap(),
+        "enroll capture vault",
+    ))
+    .unwrap();
+    sql(
+        SOURCE,
+        "postgres",
+        "postgres",
+        "GRANT EXECUTE ON FUNCTION pg_catalog.pg_control_system() TO forward_backup",
+    );
+    let source_json = sql(
+        SOURCE,
+        "forward_backup",
+        "forward_source",
+        "SELECT json_build_object('database',current_database(),'identity',json_build_object('system_identifier',system_identifier::text,'database_oid',(SELECT oid::bigint FROM pg_catalog.pg_database WHERE datname=current_database()))) FROM pg_catalog.pg_control_system()",
+    );
+    let source: CaptureSource = serde_json::from_str(&source_json).unwrap();
+    let current = control.schedule_status().await.unwrap();
+    let revision = current.schedule.unwrap().revision;
+    let change = ScheduleChange {
+        request_id: "00000000-0000-0000-0000-000000000092".parse().unwrap(),
+        actor_id: "00000000-0000-0000-0000-000000000093".parse().unwrap(),
+        expected_revision: revision,
+        enabled: true,
+        first_due_epoch: current.observed_epoch + 5,
+        interval_hours: 24,
+        vault_id: pin.vault_id,
+    };
+    let schedule = control.change_schedule(&change).await.unwrap();
+    let revision = schedule.revision.to_string();
+    let claim_id = "00000000-0000-0000-0000-000000000094";
+    let worker_id = "00000000-0000-0000-0000-000000000095";
+    let configured_command = |source: &str| {
+        let mut child = command(BINARY, SOURCE, "forward_backup", "forward_source");
+        // The isolated source helper clears its environment; forward only the
+        // four independent control configuration variables this adapter needs.
+        for name in [
+            "RUSTOK_BACKUP_CONTROL_DATABASE_URL",
+            "RUSTOK_BACKUP_CONTROL_DATABASE",
+            "RUSTOK_BACKUP_CONTROL_SYSTEM_IDENTIFIER",
+            "RUSTOK_BACKUP_CONTROL_DATABASE_OID",
+        ] {
+            child.env(name, std::env::var_os(name).unwrap());
+        }
+        child
+            .env("RUSTOK_BACKUP_VAULT_ROOT", &vault)
+            .env("RUSTOK_BACKUP_VAULT_ID", vault_id)
+            .env("RUSTOK_BACKUP_CAPTURE_SOURCE", source)
+            .env("RUSTOK_BACKUP_CAPTURE_LOCAL_ROOT", &local_root)
+            .env(
+                "RUSTOK_BACKUP_CAPTURE_LOCAL_DEVICE",
+                local_meta.dev().to_string(),
+            )
+            .env(
+                "RUSTOK_BACKUP_CAPTURE_LOCAL_INODE",
+                local_meta.ino().to_string(),
+            )
+            .env("RUSTOK_BACKUP_CAPTURE_POSTGRES_MAJOR", "16")
+            .env(
+                "RUSTOK_BACKUP_DOCKER_WRITERS",
+                std::env::var_os("RUSTOK_BACKUP_DOCKER_WRITERS").unwrap(),
+            );
+        child
+    };
+    let call = |source: &str, id: &str| {
+        configured_command(source)
+            .args([
+                "capture-due-managed-local",
+                "--external-writers-drained",
+                "--claim-id",
+                id,
+                "--worker-id",
+                worker_id,
+                "--revision",
+                &revision,
+                path(&staging),
+            ])
+            .output()
+            .unwrap()
+    };
+    let mut wrong = source.clone();
+    wrong.identity.database_oid = wrong.identity.database_oid.checked_add(1).unwrap();
+    let refusal = call(&serde_json::to_string(&wrong).unwrap(), claim_id);
+    assert!(!refusal.status.success());
+    assert!(
+        String::from_utf8_lossy(&refusal.stderr).contains("source database identity changed"),
+        "wrong physical source must be refused for the expected reason"
+    );
+    assert!(
+        control
+            .schedule_status()
+            .await
+            .unwrap()
+            .outstanding
+            .is_none()
+    );
+    // A real standalone poller waits on the control database clock and
+    // executes the eligible slot itself, without a caller-assigned claim UUID.
+    use tokio::io::{AsyncBufReadExt, BufReader};
+    let mut worker_process = tokio::process::Command::from(configured_command(&source_json));
+    worker_process
+        .args([
+            "schedule-worker",
+            "--external-writers-fenced",
+            "--worker-id",
+            worker_id,
+            "--poll-seconds",
+            "1",
+            path(&staging),
+        ])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::inherit())
+        .kill_on_drop(true);
+    let mut child = worker_process.spawn().unwrap();
+    let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+    let active = tokio::time::timeout(Duration::from_secs(45), async {
+        loop {
+            if let Some(claim) = control.schedule_status().await.unwrap().outstanding {
+                break claim;
+            }
+            assert!(
+                child.try_wait().unwrap().is_none(),
+                "scheduler exited before claim"
+            );
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    })
+    .await
+    .unwrap();
+    // SIGTERM while the durable capture claim is outstanding must not
+    // cancel the stop/capture/resume future. Publication must still resolve.
+    let pid = child.id().unwrap().to_string();
+    assert!(
+        Command::new("kill")
+            .args(["-TERM", &pid])
+            .status()
+            .unwrap()
+            .success()
+    );
+    let result: serde_json::Value = tokio::time::timeout(Duration::from_secs(90), async {
+        while let Some(line) = lines.next_line().await.unwrap() {
+            let value: serde_json::Value = serde_json::from_str(&line).unwrap();
+            if value["state"] == "published" {
+                return value;
+            }
+            assert_eq!(value["state"], "not_due");
+        }
+        panic!("standalone scheduler exited before publication")
+    })
+    .await
+    .unwrap();
+    assert!(
+        tokio::time::timeout(Duration::from_secs(10), child.wait())
+            .await
+            .unwrap()
+            .unwrap()
+            .success()
+    );
+    let receipt: ScheduledPublication =
+        serde_json::from_value(result["publication"].clone()).unwrap();
+    assert_ne!(receipt.claim_id.to_string(), claim_id);
+    assert_eq!(receipt.claim_id, active.claim_id);
+    let claim_id = receipt.claim_id.to_string();
+    let idle: serde_json::Value = serde_json::from_str(&success(
+        configured_command("invalid-source-json")
+            .args([
+                "schedule-tick",
+                "--external-writers-fenced",
+                "--worker-id",
+                worker_id,
+                path(&staging),
+            ])
+            .output()
+            .unwrap(),
+        "idle scheduler tick needs no source",
+    ))
+    .unwrap();
+    assert_eq!(idle["state"], "not_due");
+    let drain = control
+        .writer_drain_status(receipt.claim_id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(drain.drained && drain.resumed);
+    assert_eq!(drain.plan.writers.len(), 2);
+    let original_running = std::env::var("BACKUP_WRITER_RUNNING").unwrap();
+    let original_stopped = std::env::var("BACKUP_WRITER_STOPPED").unwrap();
+    assert_eq!(
+        drain
+            .plan
+            .writers
+            .iter()
+            .find(|w| w.id == original_running)
+            .unwrap()
+            .status,
+        "running"
+    );
+    assert_eq!(
+        drain
+            .plan
+            .writers
+            .iter()
+            .find(|w| w.id == original_stopped)
+            .unwrap()
+            .status,
+        "created"
+    );
+    let inspect = |id: &str| {
+        success(
+            Command::new("docker")
+                .args(["inspect", "--format", "{{.State.Status}}", id])
+                .output()
+                .unwrap(),
+            "inspect disposable writer",
+        )
+        .trim()
+        .to_owned()
+    };
+    assert_eq!(inspect(&original_running), "running");
+    assert_eq!(inspect(&original_stopped), "created");
+    assert_eq!(receipt.vault_id, pin.vault_id);
+    assert_eq!(receipt.claim_id.to_string(), claim_id);
+    assert_eq!(
+        control
+            .scheduled_publication(receipt.claim_id)
+            .await
+            .unwrap(),
+        Some(receipt.clone())
+    );
+    assert!(
+        control
+            .schedule_status()
+            .await
+            .unwrap()
+            .outstanding
+            .is_none()
+    );
+    let archived = vault.join(format!("{}.tar", receipt.archive_sha256));
+    let manifest = rustok_backup_archive::verify(fs::File::open(&archived).unwrap()).unwrap();
+    assert_eq!(manifest.migration_journal.entries.len(), 2);
+    assert_eq!(manifest.objects.len(), 2);
+    assert_eq!(manifest.objects[0].key, "restore/empty.bin");
+    assert_eq!(manifest.objects[0].payload.bytes, 0);
+    assert_eq!(manifest.objects[1].key, "restore/file.bin");
+    assert_eq!(manifest.objects[1].payload.sha256, digest(payload));
+    let observed = rustok_backup_archive::verify_local_storage(
+        fs::File::open(&archived).unwrap(),
+        &local_root,
+        &receipt.archive_sha256,
+    )
+    .await
+    .unwrap();
+    assert_eq!(observed.object_count, 2);
+    assert!(observed.archive_objects_match);
+    assert_eq!(
+        digest(&fs::read(&archived).unwrap()),
+        receipt.archive_sha256
+    );
+    let replay: serde_json::Value = serde_json::from_str(&success(
+        call(&source_json, &claim_id),
+        "exact publication replay",
+    ))
+    .unwrap();
+    assert_eq!(replay, result);
+    let another: serde_json::Value = serde_json::from_str(&success(
+        call(&source_json, "00000000-0000-0000-0000-000000000096"),
+        "no duplicate firing",
+    ))
+    .unwrap();
+    assert_eq!(another["state"], "not_due");
+    assert!(
+        control
+            .abandon_claim(receipt.claim_id, change.actor_id)
+            .await
+            .is_err()
+    );
+    // A lost copy is not silently recreated by a retry.
+    fs::remove_file(&archived).unwrap();
+    assert!(!call(&source_json, &claim_id).status.success());
+    assert!(!archived.exists());
+    // Simulate interruption between actual stop and its terminal drain
+    // checkpoint. The next operator may reconcile the exact roster only
+    // after the original execution guard has gone away.
+    let now = control.schedule_status().await.unwrap();
+    let interrupted_change = ScheduleChange {
+        request_id: "00000000-0000-0000-0000-000000000101".parse().unwrap(),
+        expected_revision: now.schedule.unwrap().revision,
+        first_due_epoch: now.observed_epoch + 3,
+        ..change.clone()
+    };
+    let interrupted_schedule = control.change_schedule(&interrupted_change).await.unwrap();
+    for _ in 0..80 {
+        if control.schedule_status().await.unwrap().observed_epoch
+            >= interrupted_change.first_due_epoch
+        {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let interrupted_id = "00000000-0000-0000-0000-000000000102".parse().unwrap();
+    let rustok_backup::ClaimOutcome::Acquired { claim: interrupted } = control
+        .claim_due(
+            interrupted_id,
+            worker_id.parse().unwrap(),
+            interrupted_schedule.revision,
+        )
+        .await
+        .unwrap()
+    else {
+        panic!("expected interrupted fixture claim");
+    };
+    let guard = control
+        .acquire_writer_operation(interrupted_id)
+        .await
+        .unwrap();
+    let start = control
+        .start_scheduled_capture(&interrupted, &source)
+        .await
+        .unwrap();
+    let supervisor = rustok_backup_archive::docker_drain::DockerWriterConfig::from_env().unwrap();
+    let plan = supervisor.prepare(&start).unwrap();
+    control.record_writer_drain_plan(&plan).await.unwrap();
+    supervisor.stop(&plan).unwrap();
+    assert_eq!(inspect(&original_running), "exited");
+    assert_eq!(inspect(&original_stopped), "created");
+    let blocked: serde_json::Value = serde_json::from_str(&success(
+        configured_command("invalid-source-json")
+            .args([
+                "schedule-tick",
+                "--external-writers-fenced",
+                "--worker-id",
+                worker_id,
+                path(&staging),
+            ])
+            .output()
+            .unwrap(),
+        "unresolved claim blocks scheduler without touching source",
+    ))
+    .unwrap();
+    assert_eq!(blocked["state"], "blocked");
+    assert_eq!(blocked["claim"]["claim_id"], interrupted_id.to_string());
+    assert!(
+        control
+            .abandon_claim(interrupted_id, change.actor_id)
+            .await
+            .is_err()
+    );
+    let recover = |actor: &str| {
+        Command::new(BINARY)
+            .args([
+                "reconcile-writers",
+                "--claim-id",
+                &interrupted_id.to_string(),
+                "--actor-id",
+                actor,
+                "--confirm-no-capture-running",
+            ])
+            .output()
+            .unwrap()
+    };
+    assert!(!recover(&change.actor_id.to_string()).status.success());
+    assert_eq!(inspect(&original_running), "exited");
+    guard.release().await.unwrap();
+    let recovered: rustok_backup::WriterDrainStatus = serde_json::from_str(&success(
+        recover(&change.actor_id.to_string()),
+        "reconcile interrupted clean stop",
+    ))
+    .unwrap();
+    assert!(recovered.resolved());
+    assert!(!recovered.drained && !recovered.resumed);
+    assert!(
+        recovered
+            .reconciliation
+            .as_ref()
+            .unwrap()
+            .observed
+            .is_some()
+    );
+    assert_eq!(inspect(&original_running), "running");
+    assert_eq!(inspect(&original_stopped), "created");
+    let started = || {
+        success(
+            Command::new("docker")
+                .args([
+                    "inspect",
+                    "--format",
+                    "{{.State.StartedAt}}",
+                    &original_running,
+                ])
+                .output()
+                .unwrap(),
+            "inspect resumed writer timestamp",
+        )
+    };
+    let timestamp = started();
+    let replay: rustok_backup::WriterDrainStatus = serde_json::from_str(&success(
+        recover(&change.actor_id.to_string()),
+        "exact reconciliation replay",
+    ))
+    .unwrap();
+    assert_eq!(replay, recovered);
+    assert_eq!(timestamp, started());
+    assert!(
+        !recover("00000000-0000-0000-0000-000000000103")
+            .status
+            .success()
+    );
+    // Reconciliation proves writer state, not a completed backup.
+    assert!(
+        control
+            .finish_scheduled_capture(&start, &interrupted, &receipt.archive_sha256, &pin)
+            .await
+            .is_err()
+    );
+    assert!(
+        control
+            .scheduled_publication(interrupted_id)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        control
+            .abandon_claim(interrupted_id, change.actor_id)
+            .await
+            .unwrap()
+            .abandoned_by
+            .is_some()
+    );
+    control.close().await.unwrap();
+}

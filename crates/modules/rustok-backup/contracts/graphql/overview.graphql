@@ -1,0 +1,28 @@
+query BackupOverview($after: String, $limit: Int) {
+  backupOverview(after: $after, limit: $limit) {
+    records {
+      archiveSha256
+      archiveBytes
+      registeredAt
+      formatVersion
+      postgresMajor
+      moduleCount
+      objectCount
+    }
+    nextAfter
+    schedule {
+      revision
+      enabled
+      firstDueEpoch
+      intervalHours
+    }
+    observedEpoch
+    dueEpoch
+    outstanding {
+      claimId
+      dueEpoch
+    }
+    captureAuthorized
+    restoreAuthorized
+  }
+}

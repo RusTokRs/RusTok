@@ -296,6 +296,7 @@ rustok-media     = { workspace = true, optional = true }
 rustok-media-ports = { workspace = true, optional = true, features = ["grpc-client", "grpc-server"] }
 rustok-translation-targets = { workspace = true, features = ["native-runtime"] }
 rustok-translation = { workspace = true, optional = true }
+rustok-backup = { workspace = true, features = ["graphql"] }
 rustok-seo       = { workspace = true, optional = true, features = ["server"] }
 rustok-index = { workspace = true, features = ["admin-http"] }
 rustok-index-ports.workspace = true

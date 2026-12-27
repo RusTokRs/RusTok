@@ -9,6 +9,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         &[
             "proto/rustok/module_build/module_build.proto",
             "proto/rustok/static_distribution/static_distribution.proto",
+            "proto/rustok/native_owner/native_owner.proto",
         ],
         &["proto"],
     )?;

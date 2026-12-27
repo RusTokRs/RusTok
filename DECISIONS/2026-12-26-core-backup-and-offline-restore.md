@@ -3,7 +3,7 @@
 - Date: 2026-12-26
 - Decision status: Accepted
 - Implementation status: In progress
-- Owners: Backup (target), Installer, Modules, Storage, Distribution, Auth and RBAC
+- Owners: Backup, Installer, Modules, Storage, Distribution, Auth and RBAC
 - Extends: [Core and Optional modules](./2026-02-19-module-kind-core-vs-optional.md), [Axum runtime and platform CLI boundary](./2026-07-02-axum-runtime-and-ops-cli-boundary.md), [Module release rollback safety](./2026-08-06-module-release-rollback-safety.md)
 - Supersedes: None
 - Superseded by: None
@@ -20,7 +20,7 @@ already provides offline archive primitives, but is not a runtime module.
 
 Keep `rustok-backup-archive` as an independently usable CLI and reusable
 Rust implementation of archive capture, verification, compatibility preview
-and isolated restoration. The target required native Backup module
+and isolated restoration. The required native Backup module
 (`backup`, `rustok-backup`) is Core, not an optional tenant capability.
 It cannot be disabled or withdrawn from the installed composition.
 

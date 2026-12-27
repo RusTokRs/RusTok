@@ -47,6 +47,10 @@ impl LocalVault {
         Ok(vault)
     }
 
+    pub(crate) fn root(&self) -> &Path {
+        &self.root
+    }
+
     pub fn pin(&self) -> &VaultPin {
         &self.pin
     }

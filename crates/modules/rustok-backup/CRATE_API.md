@@ -1,11 +1,17 @@
 # Backup recovery operation storage
 
 The owner backend provides a separate PostgreSQL append-only recovery
-ledger. It is not a registered Core module yet and never opens the restored
-application database. Trusted execution adapters verify signatures/current
+ledger. Mandatory native `BackupModule` registers the owner with no application
+migrations and a bounded, coarse control-database health probe. It never opens the
+restored application database or executes offline capture. Trusted execution adapters verify signatures/current
 operator authority before calling it. Records are immutable diagnostic
 checkpoints, not cutover or serving permission.
 
+- `rustok-backup-ports::BackupReadPort::overview`: host-only bounded catalog
+  and schedule observation, typed redacted errors; the embedded provider
+  checks canonical request-scoped host authority before reading configuration.
+  The GraphQL root maps the same port; no tenant ID, actor ID, raw database
+  error, archive bytes, path, credential or mutation capability is exposed.
 - `ControlDatabaseConfig`: independently configured private control database
   URI and pinned physical identity.
 - `RecoveryLedger::initialize`: explicit initialization of a new empty
@@ -38,3 +44,17 @@ checkpoints, not cutover or serving permission.
   append-only UTC interval configuration, request replay and revision CAS.
 - `claim_due`, `abandon_claim`: serialized per-slot claim and explicit
   no-running-capture reconciliation, never execution authority or automatic replay.
+
+- `initialize_capture_publication`, `start_scheduled_capture`, `finish_scheduled_capture`,
+  `scheduled_publication`: exact immutable source identity/start and terminal
+  archive/vault receipt following trusted physical readback. No automatic replay.
+
+- `initialize_writer_drain`, `record_writer_drain_plan`, `record_writer_drain_phase`,
+  `writer_drain_status`: independent exact deployment writer intent and
+  immutable observed stop/resume checkpoints. Unresolved intent blocks
+  schedule abandonment and terminal publication.
+
+- `initialize_writer_reconciliation`, `acquire_writer_operation`,
+  `begin_writer_reconciliation`, `finish_writer_reconciliation`: guarded
+  explicit interrupted writer recovery, original-state observation, no
+  capture publication or automatic replay authority.

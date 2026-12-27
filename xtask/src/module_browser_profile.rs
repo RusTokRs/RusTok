@@ -367,7 +367,7 @@ mod tests {
         let plan = build_browser_plan(&path, &project, PROFILE_OWNER, PROFILE_CLIENT, PROFILE_CASE)
             .unwrap();
         let selected = rustok_manifest::parse_modules_manifest(&plan.host_manifest_toml).unwrap();
-        assert_eq!(selected.modules.len(), 13);
+        assert_eq!(selected.modules.len(), 14);
         assert!(selected.modules.values().all(|spec| spec.required));
         let build = selected.build.unwrap();
         let server = build.server.unwrap();
@@ -400,7 +400,7 @@ mod tests {
         let plan =
             build_browser_plan(&path, &project, PROFILE_OWNER, NEXT_CLIENT, NEXT_CASE).unwrap();
         let manifest = rustok_manifest::parse_modules_manifest(&plan.host_manifest_toml).unwrap();
-        assert_eq!(manifest.modules.len(), 13);
+        assert_eq!(manifest.modules.len(), 14);
         assert!(manifest.modules.values().all(|spec| spec.required));
         let build = manifest.build.unwrap();
         let server = build.server.unwrap();

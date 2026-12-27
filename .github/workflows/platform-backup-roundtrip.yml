@@ -118,6 +118,7 @@ jobs:
             restore_db::tests::rejects_connection_strings_and_sql_in_database_names \
             restore_db::tests::reviewed_identity_rejects_noncanonical_cluster_and_oid \
             restore_storage::tests::preserves_keys_but_rejects_local_collisions_and_versioned_objects \
+            local_capture::tests::stages_exact_local_tree_and_rejects_drift_links_and_wrong_root \
             composition::tests::reviewed_digital_case_to_content_reports_missing_and_disabled \
             composition::tests::preview_reports_definition_drift_and_rejects_invalid_projection \
             composition::tests::unknown_default_is_not_inferred_as_disabled_or_granted \
@@ -193,6 +194,9 @@ jobs:
           target/debug/rustok-backup-control init-vaults --confirm
           target/debug/rustok-backup-control init-retention --confirm
           target/debug/rustok-backup-control init-schedule --confirm
+          target/debug/rustok-backup-control init-capture-publication --confirm
+          target/debug/rustok-backup-control init-writer-drain --confirm
+          target/debug/rustok-backup-control init-writer-reconciliation --confirm
       - name: Forward migration of restored historical data with canonical runner
         shell: bash
         run: |
@@ -286,6 +290,40 @@ jobs:
           set -euo pipefail
           cargo test --locked -p rustok-backup --test schedule schedule_revisions_and_claims_survive_restart_without_replay -- --ignored --exact | tee "$RUNNER_TEMP/backup-schedule.log"
           grep -Fq 'test result: ok. 1 passed; 0 failed;' "$RUNNER_TEMP/backup-schedule.log"
+      - name: Verify authenticated Backup operator overview through real GraphQL and native owner port
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --locked -p rustok-backup --features graphql --test operator_read operator_graphql_reads_catalog_and_schedule_without_tenant_or_execution_authority -- --ignored --exact | tee "$RUNNER_TEMP/backup-operator-read.log"
+          grep -Fq 'test result: ok. 1 passed; 0 failed;' "$RUNNER_TEMP/backup-operator-read.log"
+      - name: Prepare real disposable Docker writer roster
+        shell: bash
+        run: |
+          set -euo pipefail
+          installation=00000000-0000-0000-0000-000000000098
+          image=postgres:16-bookworm@sha256:05bb94c3949035f4da16815d91b389443f3dbc5db95d65e2cb9b1abbf8565974
+          running=$(docker run -d --name "backup-writer-$GITHUB_RUN_ID" --label io.rustok.backup.writer=true --label "io.rustok.backup.installation=$installation" --stop-signal SIGTERM --entrypoint /bin/sh "$image" -c 'trap "exit 0" TERM; while :; do sleep 1 & wait $!; done')
+          stopped=$(docker create --name "backup-stopped-$GITHUB_RUN_ID" --label io.rustok.backup.writer=true --label "io.rustok.backup.installation=$installation" --stop-signal SIGTERM --entrypoint /bin/sh "$image" -c 'exit 0')
+          echo "RUSTOK_BACKUP_DOCKER_WRITERS=$(python3 -c 'import json,sys; print(json.dumps(dict(daemon_id=sys.argv[1],installation_id=sys.argv[2],writer_ids=[sys.argv[3],sys.argv[4]],stop_timeout_seconds=10)))' "$(docker info --format '{{.ID}}')" "$installation" "$running" "$stopped")" >> "$GITHUB_ENV"
+          echo "BACKUP_WRITER_RUNNING=$running" >> "$GITHUB_ENV"
+          echo "BACKUP_WRITER_STOPPED=$stopped" >> "$GITHUB_ENV"
+      - name: Execute one actual scheduled capture and verify durable vault receipt
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --locked -p rustok-backup-archive --features catalog-control --test forward_roundtrip scheduled_capture_publishes_actual_archive_once -- --ignored --exact | tee "$RUNNER_TEMP/backup-scheduled-capture.log"
+          grep -Fq 'test result: ok. 1 passed; 0 failed;' "$RUNNER_TEMP/backup-scheduled-capture.log"
+      - name: Clean up disposable Docker writers
+        if: always()
+        shell: bash
+        run: |
+          docker rm -f "backup-writer-$GITHUB_RUN_ID" "backup-stopped-$GITHUB_RUN_ID" || true
+      - name: Verify real PostgreSQL table writer exclusion and release
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --locked -p rustok-backup-archive --features catalog-control --lib database_fence::tests::table_fence_blocks_independent_writer_and_releases_on_exit -- --ignored --exact | tee "$RUNNER_TEMP/backup-table-fence.log"
+          grep -Fq 'test result: ok. 1 passed; 0 failed;' "$RUNNER_TEMP/backup-table-fence.log"
       - name: Verify stock Standard scope review without database access
         shell: bash
         run: |

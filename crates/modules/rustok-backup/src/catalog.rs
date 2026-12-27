@@ -183,27 +183,38 @@ impl RecoveryLedger {
             )
             .await?;
         verify_pin(&tx, &self.pin).await?;
-        let rows = tx.query_all_raw(stmt(&format!("SELECT {SELECT_FIELDS} FROM backup_control.archives WHERE archive_sha256 > $1 ORDER BY archive_sha256 LIMIT $2"), [
+        let page = read_archives(&tx, after, limit).await;
+        super::schedule::finish_tx(tx, page).await
+    }
+}
+
+pub(super) async fn read_archives(
+    tx: &impl ConnectionTrait,
+    after: Option<&str>,
+    limit: u16,
+) -> Result<ArchivePage> {
+    if !(1..=100).contains(&limit) || after.is_some_and(|value| !valid_sha256(value)) {
+        return Err(LedgerError::Invalid);
+    }
+    let rows = tx.query_all_raw(stmt(&format!("SELECT {SELECT_FIELDS} FROM backup_control.archives WHERE archive_sha256 > $1 ORDER BY archive_sha256 LIMIT $2"), [
             after.unwrap_or("").to_owned().into(), (i64::from(limit) + 1).into(),
         ])).await?;
-        let mut records = rows.iter().map(from_row).collect::<Result<Vec<_>>>()?;
-        let next_after = if records.len() > usize::from(limit) {
-            records.truncate(usize::from(limit));
-            Some(
-                records
-                    .last()
-                    .ok_or(LedgerError::Invalid)?
-                    .facts
-                    .archive_sha256
-                    .clone(),
-            )
-        } else {
-            None
-        };
-        tx.commit().await?;
-        Ok(ArchivePage {
-            records,
-            next_after,
-        })
-    }
+    let mut records = rows.iter().map(from_row).collect::<Result<Vec<_>>>()?;
+    let next_after = if records.len() > usize::from(limit) {
+        records.truncate(usize::from(limit));
+        Some(
+            records
+                .last()
+                .ok_or(LedgerError::Invalid)?
+                .facts
+                .archive_sha256
+                .clone(),
+        )
+    } else {
+        None
+    };
+    Ok(ArchivePage {
+        records,
+        next_after,
+    })
 }

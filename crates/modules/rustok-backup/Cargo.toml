@@ -11,7 +11,16 @@ readme = "README.md"
 [lints]
 workspace = true
 
+[features]
+operator-read = ["dep:rustok-api"]
+graphql = ["operator-read", "dep:async-graphql"]
+
 [dependencies]
+rustok-backup-ports.workspace = true
+rustok-api = { workspace = true, features = ["server"], optional = true }
+async-graphql = { workspace = true, optional = true }
+async-trait.workspace = true
+sea-orm-migration.workspace = true
 rustok-core.workspace = true
 sea-orm.workspace = true
 serde.workspace = true

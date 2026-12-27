@@ -18,18 +18,32 @@ use crate::{
 };
 
 mod native_admin;
+mod native_build_evidence;
+pub(crate) use native_build_evidence::NativeBuildObservation;
+mod native_handoff;
+pub use native_handoff::{
+    NativeReleaseHandoffRequest, NativeRemoteLauncherConfig, NativeRemoteReleaseHandoffRequest,
+    NativeServerHandoff, NativeServerHandoffError, NativeServerHandoffReceipt,
+    NativeServerHandoffRequest, run_native_remote_launcher,
+};
 mod native_plan;
+mod native_release_test;
+pub use native_release_test::{
+    NativeReleaseTestObservation, qualify_native_release_descriptor_tests,
+    qualify_native_release_tests,
+};
 mod native_server;
 pub use native_admin::NativeAdminToolchain;
 pub use native_server::{
-    NativeCandidateServerArtifact, NativeIggyBrokerArtifact, compile_native_candidate_server,
+    NativeCandidateServerArtifact, NativeIggyBrokerArtifact, compile_native_candidate_descriptor,
+    compile_native_candidate_server,
 };
 mod pipeline;
 mod workspace;
 use pipeline::{CargoPipelineEvidence, run_cargo_pipeline, validate_cargo_home};
 pub use workspace::{
-    PreparedNativeCandidateWorkspace, materialize_native_candidate_workspace,
-    materialize_static_distribution_workspace,
+    PreparedNativeCandidateWorkspace, materialize_native_candidate_descriptor,
+    materialize_native_candidate_workspace, materialize_static_distribution_workspace,
 };
 
 const JOB_CONFIG_CONTRACT: &str = "rustok.static_distribution.job_config";
@@ -80,6 +94,18 @@ pub struct StaticDistributionJobConfig {
 
 impl StaticDistributionJobConfig {
     pub fn load(path: &Path, expected_digest: &str) -> Result<Self, StaticDistributionJobError> {
+        let config = Self::load_pinned(path, expected_digest)?;
+        config.validate_runtime()?;
+        Ok(config)
+    }
+
+    /// Read the immutable configuration without executing or hashing tools.
+    /// A signed native recovery needs only its exact journal and owner. Fresh
+    /// build and publication stages independently validate runtime inputs.
+    pub(super) fn load_pinned(
+        path: &Path,
+        expected_digest: &str,
+    ) -> Result<Self, StaticDistributionJobError> {
         if !valid_digest(expected_digest) {
             return Err(StaticDistributionJobError::InvalidConfig(
                 "job config digest is invalid".to_string(),
@@ -96,7 +122,7 @@ impl StaticDistributionJobConfig {
                 "job config JSON is invalid: {error}"
             ))
         })?;
-        config.validate_runtime()?;
+        config.validate_fields()?;
         Ok(config)
     }
 

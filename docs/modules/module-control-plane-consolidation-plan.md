@@ -1863,6 +1863,66 @@ rollback without relying on workspace source composition.
   machine-readable lines consumed by the rendered-component workflow. This is local provider-backed
   publication evidence, not a production KMS/IAM/public-log, durable owner
   publication-writer, complete static-role-bundle, or fleet acceptance.
+- [x] Exercise the durable Alloy-origin publication writer against the actual
+  migrated PostgreSQL owner and isolated external signer/verifier. On base
+  `74dfe7776f`, the [owner-publication fixture](../../scripts/verify/run-kms-publication-fixture.py)
+  used PostgreSQL 17.12 with the linked Core migration inventory, the real
+  registry-validation-worker, separate mTLS verification-worker, authenticated
+  HTTPS Distribution 2.8.3, Cosign 3.1.7 and TLS Vault Transit 1.20.4. It supplies
+  the trusted Alloy review fact (not the full review service), runs a real
+  zero-grant Rhai smoke and independently verifies a local Ed25519 author
+  signature. Owner commands create, attach, stage, record signature, enqueue and
+  publish without seeded governance or catalog rows; exact stage replay exposed
+  a PostgreSQL INT4-to-i64 mismatch, corrected by normalizing the receipt SQL
+  projection. Verification alone never publishes. A different authorized reviewer
+  publishes; self-approval and foreign retry are denied. A read-only KMS identity
+  encounters a real remote sign denial and creates no admitted release; an
+  explicit owner retry with authorized signer succeeds without changing the
+  first release. Reopened owner connections see both exact artifact contracts
+  (author, SBOM, provenance, platform admission and marketplace approval, no
+  fictitious build-service evidence). Two manifest digests were independently
+  fetched from OCI, anonymous read denied, and Vault audited six successful
+  remote signing responses and a signing denial. In addition, 57 governance
+  tests, four further real PostgreSQL receipt/lock-lease tests and five worker
+  contract tests passed (67 distinct targeted tests including the live fixture).
+  This is a mounted local owner writer proof, not deployed IAM, public
+  transparency, the full Alloy review
+  service, platform-built writer parity or fleet acceptance.
+- [x] Exercise local platform-built publication from an actual owner-submitted
+  source archive through remote build execution, immutable completion, independent
+  admission and marketplace approval. On base `4fc31cb911`, the
+  [platform-publication fixture](../../scripts/verify/run-kms-publication-fixture.py)
+  used the same real migrated PostgreSQL 17.12, HTTPS Distribution 2.8.3,
+  Cosign 3.1.7 and Vault Transit 1.20.4 plus the actual mTLS module-build-worker.
+  The canonical template was generated for Rust 1.100.1 with a separately
+  verified unpublished SDK 0.1.0 archive
+  (`80d0ff9c0dc65c0ec1eb8e8096e93561003fb9ec8a11316cc2e93bef726bf688`).
+  Its exact five-archive locked closure passed the worker's cold-cache gate.
+  The local test supervisor ran real format/check/Clippy/contract test/WASI
+  compilation, the actual Wasmtime sandbox comparison with one brokered event
+  call, and cargo-audit 0.23.0 against the RustSec advisory snapshot
+  `3efcfee55d810116c8a14adfd04077b56cf006b0` (zero vulnerabilities).
+  Pinned wasm-tools 1.263.0 checked the exact WIT and worker-derived artifact
+  descriptor before KMS publication. A real remote KMS denial settled a failed
+  build and could not be staged. A fresh owner request completed successfully;
+  discarding its real response forced recovery of its exact terminal receipt.
+  Two distinct launch invocations, two transactional queue/completion event
+  pairs, and exactly three successful Transit signatures prove no redispatch or
+  signing on recovery. The signed artifact was rejected by a separate mTLS
+  verifier with a denied builder policy (no build-attestation or admission
+  evidence); an explicit owner retry with approved policy verified it. A
+  distinct Ed25519 author-signature fact, explicit first-slug host authority,
+  stage and request replays, and independent marketplace approval produced one
+  exact released catalog contract (all six evidence kinds), with anonymous
+  reads rejected and both OCI manifests independently fetched by digest.
+  The 51 build-worker unit tests, four real-Cargo/seed/receipt tests, five
+  registry-worker contract tests and both mounted owner-publication scenarios
+  (new platform-built and previous Alloy regression) passed: 62 distinct
+  targeted tests, excluding the fixture's source preparation and scenario
+  subprocesses. This is a real local owner/worker/provider path with a fixture-only local
+  supervisor and unpublished SDK candidate. It is not gVisor/Kata runtime
+  attestation, live crates.io SDK/yanking, Iggy delivery, server authentication,
+  production author PKI, provider IAM/public transparency or fleet acceptance.
 - [ ] Deliver private authenticated registry initial admission and mounted
   platform-specific verification. The 2026-12-25 expanded verification on `ccb5204c17` exercised
   71 PostgreSQL owner/integration cases (including real migration and lock

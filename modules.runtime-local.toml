@@ -45,6 +45,7 @@ iggy_connector = { crate = "rustok-iggy-connector", source = "path", path = "cra
 tenant = { crate = "rustok-tenant", source = "path", path = "crates/modules/rustok-tenant", required = true }
 rbac = { crate = "rustok-rbac", source = "path", path = "crates/modules/rustok-rbac", required = true }
 translation = { crate = "rustok-translation", source = "path", path = "crates/modules/rustok-translation", required = true }
+backup = { crate = "rustok-backup", source = "path", path = "crates/modules/rustok-backup", required = true }
 
 # Domain modules (optional)
 content = { crate = "rustok-content", source = "path", path = "crates/modules/rustok-content" }

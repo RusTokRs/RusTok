@@ -1374,6 +1374,829 @@ qualification steps; registry metadata and admission receipts cannot stand
 in for those outcomes.
 
 
+### Verified native server publication handoff
+
+Use `--generated-native-server-publication-tests-only --postgres` for the
+native candidate's next qualification gate. The worker signs a canonical OCI
+inventory with the full candidate source/overlay, request/base/target hashes,
+worker/lease, reviewed Cargo lock, toolchain, publisher policy, target, Admin
+asset digest and ordered executable layer digests. The Modules publication
+owner verifies the digest-pinned manifest/config against an independently
+configured signature verifier and authorized deployment policy; recheck the
+current candidate and live lease at the write boundary, then record one
+immutable receipt. Use the actual generated source and real owner transactions
+with a local cryptographic fixture signature on a local executable. Do not
+label this fixture as a production KMS/Cosign artifact or a commissioned
+Core build. Repeat verification, wrong signed binding, invalid signature,
+layer mismatch, revoked authority, conflicting receipt, and rollback with
+existing evidence must refuse. Signed complete role-bundle admission, SBOM,
+provenance, actual Core tests, deployment readiness and serving activation
+remain separate gates.
+
+
+**Executed native server publication evidence, 2026-12-26.** On disposable
+PostgreSQL 18.7, the exact named
+`postgres_generated_native_server_publication_contract` **PASS 1/1**
+(109.71s). The external harness was generated from the merged main
+`228b1314` and reused for the single isolated case. Production receipt,
+inventory, migration and fixture bytes match the proposed code. The selected
+graph excluded full server/admin/storefront and unrelated product/blog/forum/
+accounting owners. Source CAS
+`sha256:213fcda39b9886d666b1415be42b6c3e178d5f0d3f6ca4644b5a5a250bc1199a`;
+fixture OCI manifest
+`sha256:e4ae274b4caa0b3805e041288c38e8f12f9e872b50e30b9f44bac161ba2ca625`;
+local signature hash
+`sha256:09f9492d58b9ab5a6b160a08eeed065616bda0684ca386f192bbcb7578c6ac57`.
+One immutable verified publication, repeat cryptographic verification,
+rejected signed wrong source/lease/toolchain/layer/signer, stale lease,
+authority revoked during verification, duplicate-conflict and direct mutation
+refused. Empty migration rollback/reapply passed; rollback with the receipt
+refused. Two queued candidates and the original serving composition remained
+unchanged. This is a local signature fixture, not production KMS/Cosign
+evidence or activation. No general tests or old-format compatibility path.
+
+
+### Native signature verification of an exact OCI referrer
+
+The native worker signs the canonical domain-separated OCI reference with
+Cosign's KMS blob-signing command, publishes its keyed Sigstore bundle as an
+immutable OCI referrer, and passes that digest to the publication owner.
+The current native format has no version variant or mutable-tag fallback.
+The registry reader checks both raw manifest digests, exact subject, canonical
+empty config, and a single bounded signature layer. The independently
+configured native signature verifier checks the bundle against the policy's
+digest-pinned KMS public key and trusted root, exact authority, and explicitly
+selected transparency/timestamp policy using actual Cosign. Ordinary module
+attestations retain their separate trust boundary. Qualify with the named
+`native_signature::tests::native_server_signature_actual_cosign_bundle`
+integration under a disposable key and actual digest-pinned Cosign executable;
+no production credentials, no broad test run. Complete release admission,
+Core role-bundle evidence and activation remain downstream.
+
+
+**Executed exact-signature evidence, 2026-12-26.** The two selected worker
+tests passed: `native_server_signature_actual_cosign_bundle` and
+`native_server_signature_inventory_covers_only_verified_server_and_explicit_broker_bytes`.
+Both tests were rerun after bounded asynchronous filesystem staging and
+policy re-read changes against main `a4358b92`; final sync `0830b083`
+contains only unrelated backup/restore workflow, implementation and docs.
+Log SHA-256
+`96a72b9324a32abfc36e973c1a4fb931c00430aed0e84e27531492229d9df2e4`.
+The actual Cosign binary (official release digest
+`sha256:51c91de4d1a42872db0067b48518175e8cb08f6c1d53c21bdc8cb1c552f53afe`)
+signed and verified the canonical payload under a pinned disposable local
+public key and trust root. Fixture artifact
+`sha256:94f3028b14725dbd76774f9611dd2be761bd63de2fb3a64210170a8da6031d71`,
+signature manifest
+`sha256:d612ecf8fe359b1e279e388abdd5d7135a178739ed6daabd01278a217782e87b`
+and bundle
+`sha256:57baa7eb459cdcb933771af1fafe4a8dbfc1c9e852d4b18831eeecbfa5bb4b3a`.
+Exact replay verified; wrong key, forged signature, changed referrer,
+different repository/policy, changed pinned public key and stricter log
+requirement rejected. Real worker code including the KMS-only signing
+boundary compiled; no live KMS credential or registry contacted. The
+migration 000356 is an empty receipt ledger, not a data backfill; its
+missing mode-none registration (previous CI failure) was corrected and
+the targeted backfill-contract validator passed. No general platform tests.
+
+
+### Native server worker handoff and complete executable proof
+
+The native worker now composes the real candidate-lease and publication
+owners through `NativeServerHandoff`. Reserve a private attempt directory,
+claim the exact admitted source, keep the lease live through materialization,
+compilation and publication, and recheck it before signing and settlement.
+Persist the signed OCI artifact and referrer coordinates with the original
+publication UUID before the owner call. Replay reuses that exact signed
+command under the same live lease, not the build or signer; partial journals,
+foreign worker/lease, conflicting requests and authority loss refuse
+progression. A renewal may contend with an owner transaction, so the
+operation must continue to poll during the bounded renewal.
+
+The Modules owner now requires independently verified ordered layer
+descriptors in addition to the raw manifest/config and verified signature.
+The production registry adapter hashes each full layer in a bounded stream,
+with separate strict metadata and binary-transfer budgets. Missing, short,
+oversized, altered or unverified bytes do not establish a publication
+receipt. The generated PostgreSQL fixture also independently hashes its
+actual local executable and refuses a valid signed inventory without file
+proof. This is not evidence of deployed Core or a complete role bundle.
+External worker transport/launcher, required Storefront and Core release-test
+evidence, SBOM/provenance, full role-bundle admission, deployment and serving
+activation remain open. No alternative format or general test suite.
+
+**Executed handoff/byte verification, 2026-12-26.** The exact worker command
+`cargo test --locked -p rustok-static-distribution-worker --lib native_server_handoff -- --nocapture`
+passed 5/5 (34 filtered), log SHA-256
+`a3b9d129bcf06309905522aeeb452fb0cd7eb2b7198ef2e9ed6a9c881130ed9d`.
+Tests covered exact durable replay, torn/foreign journals, monotonic owner
+renewal, refusal and a real Linux fixed-child cancellation on revoked
+authority, and progress during renewal contending for an owner fence. The
+separate `cargo test --locked -p rustok-modules --lib native_server_layer_stream -- --nocapture`
+passed 1/1 (761 filtered; no other cases executed), log SHA-256
+`94609c976271b69866e14dd7452179071e38b2a33764c4b4da9029c9ceb97b3f`.
+Exact chunked bytes accepted; altered, short, long, missing and interrupted
+streams rejected. Source synchronized to main `4e5bb099`; the incoming
+main changes are backup/restore migration execution and docs, not the
+selected native worker/Modules code. Final sync `0c2423b3` adds the
+backup-only package and migration scope-execution dependency; the generated
+PostgreSQL 18.7 profile was started from the earlier `4e5bb099` snapshot
+with the changed native fixture. After the first compiled harness was unable to connect to the separately stopped local daemon, the exact generated test was retried with disposable PostgreSQL in the same execution session: **PASS 1/1**, 70.91s, log SHA-256 b178b384dc5758566c403d69645c29e6aa79465420edfad3de805b75dd285263. Missing file proof refused without a receipt; exact artifact reverified, serving unchanged. This requalifies the prior named case (38 historical cases), not a new Core release. No general tests, live KMS or activation.
+
+
+### Native selected Cargo build evidence and signed referrer
+
+The native worker captures the actual successful fixed Cargo invocation's
+bounded JSON compiler stream under the same owned process group and deadline.
+A missing root executable, failed or incomplete compiler completion, changed
+lock, unsupported source identity, missing reviewed feature or default
+feature activation must fail closed. Derive the CycloneDX build-input SBOM
+from observed compiler-artifact package IDs joined to the reviewed lock,
+rather than describing every workspace lock entry as built; include the
+observed features and registry checksums. Retain the private compiler
+transcript and bind its digest into SLSA provenance with the server reference,
+executable digest, source, overlay, approved lock, toolchain, candidate lease
+and actual fixed Cargo arguments. Built package evidence does not attest
+runtime linkage or passing tests.
+
+Publish a separate immutable evidence referrer of the exact server, signed
+over its own OCI reference by the native KMS-only signing protocol. Persist
+evidence and signature coordinates in the same durable native handoff
+journal before owner settlement. Independently verify the separate
+signature binding, exact referrer subject/config/layer, full bounded payload,
+the existing verified server receipt and owner-approved command plan. Neither
+the signed evidence nor a valid signature over the server substitutes for
+actual Core tests, dependency policy, selected role-set admission or
+deployment activation. No fallback to an old journal or custom versioned
+contract. Qualify the actual local Cargo fixture with one selected and one
+unselected workspace dependency, altered/missing evidence and bounded
+process output; no general suite, production registry or production KMS.
+
+
+
+**Executed build-evidence qualification, 2026-12-27 (MSK).** Targeted
+worker profile `cargo test --locked -p rustok-static-distribution-worker --lib native_build_evidence -- --nocapture`
+**PASS 5/5** (36 filtered, no general suite), log SHA-256
+`550377dd2bfa4baccf9572553f87bbaf61c9d12a672ab3f3c493efb45fdc5e2c`.
+The first compile exposed stale fixture manifests without materialized package
+evidence; fixed the local fixtures, not the production gate. Real offline
+Cargo compiled the selected fixture dependency and not the unused lock entry.
+Exact executable, command, compiler transcript, receipt/plan, SBOM and
+provenance bindings accepted; changed subject, shipped file, overlay, command,
+signature coordinate, missing components and incomplete compiler output
+rejected. Actual bounded child output overflow terminated the process group;
+journal replay retained both evidence coordinates.
+
+The selected actual Cosign integration
+`native_signature::tests::native_server_signature_actual_cosign_bundle`
+**PASS 1/1** after synchronizing main `148fa993` (38 other verifier tests
+filtered; no static worker test selected by this exact filter). Log SHA-256
+`b2be59b0a694febad41a35185cb7345da1a22ccefb4d04c60a4781ebcfe81c53`.
+Official Cosign SHA-256
+`51c91de4d1a42872db0067b48518175e8cb08f6c1d53c21bdc8cb1c552f53afe`.
+Actual disposable key signed the separate fixture evidence OCI manifest
+`sha256:167c6276764d71244110f2bf33b27417b1f5c5ebdd15804e7abc68ed1082fb74`;
+signature referrer
+`sha256:993c05c79d1a0d13a03603422f85a3071887d0efa57fc3b41e8897bf34bbb0d4`;
+bundle
+`sha256:25ceb8510afaf210661fcc9dc264828f1c0865a3e39e07a1fd2296a91287948c`.
+A real valid signature over the server substituted for the evidence signature
+was rejected even with an exact referrer for the evidence. This uses a
+synthetic OCI fixture (not a deployed registry), not actual production KMS
+or actual Core/Storefront release admission. Doctor 0 new findings.
+
+
+### Native selected release-test evidence and code-contract role coverage
+
+Before the native publisher may acquire KMS/registry authority, the live
+candidate worker runs the exact compiled server's bounded, nonce-challenged
+offline startup probe, then the fixed selected Cargo library cases under
+the same reviewed manifest, feature roots, target, release profile and lock.
+Use Cargo's exact case filters (one libtest invocation, no general workspace
+suite). Require precisely every expected success line and one complete
+successful summary: zero matches, ignored, extra/duplicate cases, malformed
+stdout, timeout, command failure or changed executable/lock/embedded Admin
+assets fail closed. The native worker records the actual nonce/probe response,
+tested code-contract roles with the executable digest and canonical role-set
+digest, exact argv/cases, and bounded successful transcript/digest. Included
+Core role cases exercise application/worker/registry host routing and readiness
+contracts; embedded Admin and Storefront add actual compiled router surface
+checks only if the reviewed feature selection contains them. This is scoped
+code-contract coverage and offline process start, not listener readiness,
+browser hydration, a production database rehearsal or a deployment topology.
+
+Publish one separate signed test-evidence OCI referrer of the exact native
+server, referencing its signature and the already signed build-evidence
+coordinates. The journal requires all three artifact/signature pairs and
+rejects aliasing; exact replay cannot recreate evidence or sign again.
+The independent verifier under current policy checks both evidence
+referrers and signatures, rechecks the owner-approved plan and exact server
+receipt/role digests, replays the strict transcript grammar, and refuses
+missing or substituted evidence. No activation, dependency-policy decision or
+complete installable release is implied. The release owner still must record
+a separately authorized full role selection and complete independent admission
+before installer rollout. The evidence verifier can derive exact digests for an independently selected, canonical covered-role subset; an absent, duplicate or unordered role is refused. This is not an admitted install binding. No old journal compatibility and no general tests.
+
+Executed scoped worker evidence on the selected source against main
+`6099701a`: `cargo test --locked -p rustok-static-distribution-worker --lib
+native_release_test -- --nocapture` (4 passed, 39 filtered). The disposable
+minimal Cargo fixture executed the real release-mode library test process
+and compiled-binary nonce probe; omitted, extra, ignored, duplicated and
+forged test results and torn journal/replayed evidence were rejected.
+Transcript log SHA-256
+`84269a54f6b59ddd8a5918af9a51130ce6d55c7f4b5f2dcd619fe9ee79b22ff7`.
+This verifies the worker gate, not a qualified production server release or
+the real Core/Storefront role bundle. Actual selected platform surface
+tests and independent release admission remain separate evidence gates.
+
+### Independent native role-bundle qualification and admission
+
+The Modules release owner now accepts only the candidate/publication IDs and
+immutable build/test evidence coordinates. It reads the existing server
+publication receipt and reviewed build plan itself, checks the live lease
+and source overlay, re-verifies the original server signature and full layer
+bytes plus both signed evidence subjects under current trust, and reconstructs
+the observed Cargo dependency input set from the verified SBOM. Whitelist
+identity is the canonical exact reviewed set (package identity, source,
+registry checksum and selected features), pinned to the reviewed source/lock
+by host policy; an unreviewed extra/absent/changed input fails. This narrowly
+covers observed Cargo inputs, not frontend or broker dependency review.
+The current independent authorizer chooses the canonical required deployment
+roles and reviewed input-set digest; never accept a worker's proposed
+selection or success boolean. Recheck authority, original receipt, candidate
+base, exact plan and live lease after external verification.
+
+A sealed owner qualification creates the canonical complete selected role
+manifest: server and full shipped inventory, server/build/test signatures
+and references, independent policy/reviewer, role set digest, input-set
+digest and exact qualification evidence digest. A fourth distinct signed
+OCI referrer is required. The separate admission authority is checked before
+verification and at settlement; the owner requalifies, checks the exact
+signed manifest bytes and all eight distinct immutable coordinates; policy
+loss, incomplete role set, substituted signature or stale candidate refuses
+admission. The immutable native release admission ledger stores one receipt
+per build/publication/idempotency key; replay re-verifies without a new row.
+Empty rollback is permitted; history cannot be discarded or rewritten.
+This is an admitted deployment candidate, not an installation or active
+composition. Production publishing of the complete signed referrer, external
+launch/transport, actual selected Core/UI release qualification, and
+installer/deployment verification remain open. No synthetic platform pass.
+
+Fresh-main integration also adopts the deployment-pinned repository and
+signing mode. The native path requires private-key-only mode before build
+and credential acquisition and fixes the Cosign blob command to explicit
+empty service signing and trust documents with ambient OIDC disabled,
+rather than relying on a default public TUF signing configuration.
+The fresh selected worker profile passed 4/4 (39 filtered), log SHA-256
+`785cd5dc1e75685b25fdba4f95bba735c9bfc470118414007fe6ac9abee88234`.
+A disposable local key with actual pinned Cosign 3.1.7 signed and verified
+a fixture blob with these empty Sigstore service documents; only public-key
+verification material was present. This is actual CLI behavior, not a live
+production KMS or OCI publication. Sign/verify log SHA-256:
+`a3fc2b85de42d5f5e10e408baafd395cf6056600ca55f2e8d42ea4e7389ee36c`,
+`b680f07e29cddf7e0d407b1c1c25dd59e11081640e66caa9f6078cb560b1e069`.
+
+Executed focused owner qualification/admission tests: Modules 4/4 (762
+filtered), including the same owner transaction, actual SQLite and actual
+PostgreSQL 18.7 disposable databases and actual Ed25519 signatures over
+synthetic fixture documents, exact dependency-set/referrer negatives and
+one immutable admission receipt. The independent owner rejects a different
+authentic component set, missing/unordered roles, foreign publication,
+forbidden actor, aliased/incomplete signed bundle, revoked authority during
+verification, stale serving base and conflicting admission. Empty migration
+down/up succeeds; admitted history resists mutation and rollback on both
+backends. Serving revision/hash remain unchanged. Build-publication signer
+command gate 1/1 (36 filtered); no general tests. The combined invocation
+selected `native_release_qualification` with `--include-ignored` on the
+explicit disposable PostgreSQL instance; the worker package executed zero
+matching tests in that invocation (43 filtered; the separate worker run
+above executed four). Log SHA-256:
+`1862fa58a0ce6d77330ee1714391103f1b0bdb8826a783d5ed52ea69f47d6ef1`.
+This is owner transaction and local cryptographic fixture evidence; not a
+claim that actual Core/UI release tests, production KMS/registry, or external
+deployment were executed.
+
+The focused owner/signer execution used main `5fea8b4c` (worker run
+started on the preceding `5d3a8e63`, backup-only delta). Final integration
+with fresh main `5b338eb5` adds separate owner module splits, workspace lock
+and additive bound-table APIs; no native qualification, publication or
+admission code changed from that incoming main diff. The exact selected
+locked offline Cargo dependency tree is byte-identical before/after
+(SHA-256 `1bb4aff1aeb52d4793a9d5e67f744cef89d6dd6393831b07e308fdeed535a4bf`).
+Actual targeted execution is therefore reported against its tested base,
+not claimed as re-executed after the final main sync. Doctor and scoped
+formatting/diff checks run on the final integration.
+
+### Live native complete-bundle publication handoff
+
+The owner now issues a sealed ephemeral complete-bundle publication permit
+only after a distinct publisher action authorization, independent release
+qualification, and a current source/receipt/lease/policy fence. Qualification
+alone is neither signing authority nor permission to admit. The publication
+permit cannot be constructed or deserialized from worker-provided bytes. The
+concrete native publisher reads the exact receipt-pinned configuration,
+requires the reviewed repository and private-key-only KMS mode, and encodes
+only the owner-selected canonical manifest. Before acquiring credentials,
+before publishing that manifest as a fourth server-attached OCI referrer,
+before KMS signing that exact distinct manifest, before publishing its
+signature referrer, and before returning coordinates, recheck the independent
+owner publication grant, original receipt/plan/base and live lease plus
+credential/deadline fences. Reject an aliased prior server/evidence subject
+before signing, and all eight coordinate aliases at settlement. Neither an
+already in-flight external action nor an orphaned artifact is an admission.
+
+`NativeServerHandoff::run_release` composes the real server handoff, owner
+qualification/publication/admission services, complete-bundle OCI/KMS
+producer and same live lease heartbeat. The independent release operation
+context supplies no role or policy verdict. A separate create-new fsynced
+marker commits the canonical payload digest and exact server/lease/release
+context before external signing work. A second create-new fsynced record
+stores the exact fourth manifest/signature and original admission command.
+After a lost admission response the same attempt reuses the signed intent,
+re-verifies the server and independently admits/replays without recompiling,
+republishing or resigning. An incomplete marker, torn or orphaned signed
+record, foreign identity or digest fails closed and requires reconciliation.
+An already recorded release admission prevents acquiring/reusing a new
+publication permit, even if the local journal is lost; a durable signed
+journal goes directly through exact owner admission replay. The private
+attempt directory is the worker's serialization point before admission.
+The owner still requalifies, verifies the signed complete bundle, and checks
+separate admission permission before an immutable admission receipt. No
+installer/activation action occurs. The in-process deployment-host
+composition now has a concrete full handoff; the external native worker
+transport/launcher and actual production registry/KMS/selected Core/UI and
+installer/deployment evidence remain separate gates.
+
+To preserve the previously interrupted real Core/Storefront experiment when
+a local executor resets, the path-filtered Native Release Core Storefront
+Contract workflow checks out the exact PR head. It resolves the existing
+13-required-owner Core fixture with the selected Linux release and embedded
+Leptos Storefront topology, extracts the same closed case constants from the
+production Rust contract (fails on unknown declaration shape), primes only
+the selected library graph without running tests, builds the actual server,
+issues the nonce startup probe and runs only the ten exact release library
+cases offline. It requires every expected success line, no extra or ignored
+case, unchanged binary/manifest/lock, and outputs the unsigned fixture
+identity/transcript/probe hashes. It is explicitly not a production
+candidate qualification or deployment receipt. A local fixture-only check
+selected ten cases, manifest SHA-256
+`a2e30061609d070899bf5a6b3e5eef54263e18d4de494621419f8deb1ab36ecf`;
+synthetic transcript parser rejected wrong count, ignored, substituted and
+missing case lines. The actual reviewed manifest plan resolver selected all
+13 required Core modules and precisely `redis-cache,mod-translation,embed-storefront`
+on the Linux release target. The workflow retains a running exact-head
+verification during continued PR work and skips unrelated synchronize diffs
+instead of repeatedly canceling/restarting the same profile. Actual
+Core/Storefront execution remains pending CI.
+
+Focused verification: actual SQLite and PostgreSQL 18.7 owner tests 2/2
+(764 filtered). A qualification-only actor is denied before evidence I/O;
+revoked publication authority during qualification, revocation and changed
+policy after permit issuance, stale serving base and already-admitted release
+all reject publication. Repeated per-side-effect authority checks do not
+re-download evidence. Local signed fixture admission tests still settle one
+immutable receipt with separate admission permission. Log SHA-256
+`f2d037d6b69c187f1708639f075f20f66c324388594c5bc2d8e186e07893913b`
+contains these successful owner results and three originally refused
+test-only non-private attempt directories. Corrected the fixtures to mode
+0700, without relaxing the production journal gate. Final worker selected
+profile 7/7 (43 filtered): replay no new qualification/signing, refused
+qualification leaves no marker, incomplete signing is never repeated,
+torn/orphaned/foreign or aliased records and every authorization fence
+refusal fail closed. Log SHA-256
+`6c513d3cbea0bcb39965a5905b1a0ba6d95aa2af7c4b10205a63a79ed7dd5c4b`.
+Owner tests were not repeated in the worker-only retest. The worker
+sequencing fixture does not contact production registry or KMS. Actual plan
+resolver log SHA-256
+`faea347cee0ed0ba8e4eee8b7f109d433953d09468bccb6fab9c12ca33c55448`.
+The focused run began at main `4fc31cb9` and synced `715dfbbc` (backup-only
+changes); no general tests. The separate Core/Storefront CI job is pending.
+
+
+### Separate native owner/worker transport
+
+The native owner has a separate current mTLS gRPC surface for claim, renewal,
+server receipt, complete bundle preparation, bundle authorization recheck,
+and admission. Its worker DTO contains only the exact lease, CAS overlay
+binding/digest, manifest and fixed execution plan; the receiver independently
+checks the manifest hash and plan and compares the bytes of the pinned
+overlay before materializing the source. The existing native server build
+and release-test runner accept that checked descriptor without manufacturing
+an owner-side source/authorization object. No platform actor, policy verdict,
+role selection, signing credentials or database access are issued to the
+worker over the wire.
+
+On the owner host only, a configured resolver maps the actual authenticated
+TLS leaf certificate fingerprint to a worker identity and transactional
+authorizer, and resolves the release assignment into the owner-selected
+operation context. The wrapper checks that the authorization actually
+returns that worker in every transaction before a write. CA trust alone
+is not a worker grant. Long owner operations and lease renewals have
+independent bounded admission lanes; the channel is cloned per operation
+and does not serialize heartbeat behind evidence verification. Requests
+and responses are bounded and checked, with no plaintext fallback.
+
+The sealed publication permit stays in the owner process, in a bounded
+short-lived ticket cache. A remote ticket is an opaque handle and exact
+canonical payload, not a portable permission or a signing credential.
+Every recheck verifies the exact assigned operation, peer, ticket and
+payload digest against the current owner grant and lease. A host restart
+or expired ticket invalidates a recheck; the cache is not a durable signing
+reservation. The signing attempt journal remains the worker's independent
+fail-closed serialization point. Admission does not trust the ticket as
+evidence: it independently re-verifies the signed references and uses the
+owner admission permission, allowing exact saved-command replay without
+requiring an old ticket. No installer or serving activation is performed.
+
+This introduces the owner-host adapter and remote worker-side client/build
+inputs, not yet an independent production worker executable or complete
+external signing orchestration. The next step is wiring the remote client
+into the lease heartbeat/journal and publication fences in a separate
+launcher, with explicit CAS access and actual remote registry/KMS evidence.
+
+Focused execution, 2026-12-27, on fresh main `8c8610b6`:
+`cargo test --locked -p rustok-module-build-transport -p rustok-static-distribution-worker --features rustok-module-build-transport/native-owner-host --lib native_owner -- --test-threads=1 --nocapture`
+passed transport 2/2 (8 filtered) and worker 1/1 (50 filtered), log SHA-256
+`36dcf27bf70955fb979b3f77bcce44bb4bfda3e83d40e5b9ff463bb1df29ab8c`.
+Actual mutually authenticated loopback TLS with ephemeral CA/server/two
+worker certificates and the production owner services on SQLite verified
+claim/replay, distinct certificate and foreign assignment refusal, server
+publication/replay, independent signing grant, concurrent lease renewal
+while verifier stalled, ticket replay/peer/substitution/revocation fencing,
+separate admission grant and exact replay with one durable admission and
+unchanged serving revision. The worker-facing admission receipt omits owner
+actor/audit context. The wire parser rejects injected authority fields and
+oversize payloads; worker materialization rejects a real CAS archive with
+a foreign binding and a changed manifest before creating a build workspace.
+Signed artifact bytes are local Ed25519 fixtures, not actual compiled
+candidate binaries or production registry/KMS execution. No general suite.
+
+
+### External native worker launcher
+
+`rustok-native-release-worker --config /absolute/launcher.json --config-digest sha256:...`
+is now a concrete one-shot worker entry point. The deployment pins the
+launcher configuration, job/publisher and optional embedded Admin tools
+separately, provisions a private dedicated attempt directory, explicitly
+mounts the admitted source/overlay CAS, and sets the mTLS client material
+and owner domain. The assigned build, lease request, server publication
+and release request UUIDs plus expected worker identity are exact inputs.
+The launcher rejects plaintext, a different worker, unpinned config or
+injected actor/policy/role fields. The owner remains responsible for policy
+and assignment resolution. Neither database settings nor platform actor
+context are needed in the external process.
+
+The in-process and gRPC paths use the same server journal, CAS descriptor
+materialization, fixed compilation and exact selected release test runner,
+lease heartbeat and owner receipt settlement. The native server producer
+checks the live lease before credentials and each registry/KMS operation,
+not merely at periodic heartbeat; the owner independently authorizes and
+verifies the final server publication. The complete-bundle producer shares
+one concrete OCI/KMS pipeline, with a host sealed-permit fence in-process
+or an authenticated remote ticket recheck before acquiring credentials,
+every write/signature and return. The remote worker checks the exact
+independently receipted server and lease/worker identities before a signing
+attempt. The owner retains the sealed permit; the ticket is not serialized
+as an authorization in the worker journal.
+
+There is one current complete-bundle journal format: the immutable
+assignment/evidence request, assignment digest, original publication/lease/
+worker identity and canonical payload digest, then the signed bundle
+references and exact admission request. The in-process caller binds its
+audit context digest; the remote worker has only the host-assigned request
+identity. No historical journal parser or fallback is included. A lost
+admission response replays the same signed intent and re-verifies it on the
+owner; an incomplete, foreign or torn signing attempt stops for explicit
+reconciliation. Recovery under a live lease uses the same UUIDs, with no
+recompilation or repeated signing. The worker prints the authenticated
+admission receipt (without owner audit context), and never installs or
+activates the candidate.
+
+The launcher and concrete stage orchestration are implemented. A deployment
+still needs the trusted owner host's actual peer/assignment resolver and
+listener wiring, scoped CAS mount and immutable tool/credential provisions,
+then an end-to-end remote fresh build with actual production registry/KMS
+and installer/deployment evidence. These are not implied by the worker
+entry point or local journal/transport fixtures.
+
+Focused verification, 2026-12-27, tested with fresh main `7f7fedd` (initial
+compilation from `27970294`; incoming changes limited to Backup and its
+verification documentation/workflow). `cargo build --locked -p
+rustok-static-distribution-worker --bin rustok-native-release-worker`
+produced the standalone executable, SHA-256
+`67bd7652dc61c47eb1169041b488acf8091f9c6cb6e497b7b6be528aaf7bea73`.
+The precise worker profile `cargo test --locked -p rustok-static-distribution-worker
+--lib -- native_remote native_release_handoff native_server_handoff
+native_release_test_handoff --test-threads=2 --nocapture` passed **17/17**
+(39 filtered, separate executable test ignored in this invocation).
+Log SHA-256 `fbc4f03aac62b1bff9d6cc72cb71405a5c20bdb9cd44a9aa610e1a89b1f56dd2`.
+Five newly selected cases cover real loopback mTLS owner-fixture replay after
+lost admission response, changed receipt despite valid ticket digest,
+incomplete signing refusal, pinned config/HTTPS/actor refusal, and foreign
+or prior subject refusal before signing. The existing twelve journal,
+heartbeat, cancellation and per-stage publisher fences also passed after
+the shared-path changes.
+
+Run the explicitly ignored process profile with the separately built binary:
+set `RUSTOK_NATIVE_TEST_EXECUTABLE` to its absolute path and execute
+`cargo test --locked -p rustok-static-distribution-worker --lib
+native_remote_launcher_process_replays_without_local_build_tools -- --ignored --nocapture`.
+**1/1 PASS** (56 filtered), log SHA-256
+`fea539601e5b44ad03774a4d3ca94db491a0b28697f498f7df82235c660f5374`.
+Two real executable invocations over mTLS with the same pinned launcher
+file and seeded durable signed intent: the first loses the fixture's committed
+owner response; the second returns the exact admitted bundle with zero
+new preparation or signing, even with absent Cargo/Rustc/CAS/publisher files.
+Fresh build stages still validate all runtime inputs. This is an actual
+separate process and local durable journal + TLS transport witness, with
+synthetic signed coordinates and fixture owner, not production signing or
+a fresh Core build. Scoped rustfmt/diff and Doctor 0 new findings.
+
+The earlier isolated Core/Storefront release CI run
+[52065847708](https://github.com/RusTokRs/RusTok/actions/runs/52065847708)
+on exact head `430e8ed9` was cancelled at its 60-minute limit during the
+actual server binary compile (library no-run compile had completed). The
+nonce probe and ten selected case executions have no verdict. A later
+unchanged-profile job skipped the execution step; no pass is transferred.
+No broad suite or manual broad rerun was initiated.
+
+
+
+### Deployment-owned native owner host
+
+The trusted owner now has a deployable separate
+`rustok-native-owner-host` entry point behind the `native-owner-host`
+feature. The default worker client does not build this executable or get
+the database/verification configuration. It uses a pinned owner config,
+explicit mTLS listener settings and one reviewed registry/repository/key
+policy with the real strict OCI layer/referrer verifier and digest-pinned
+public-key Cosign adapter. Private signing/KMS keys and provider
+credentials are not needed by the owner verifier. Registry credentials
+(if required) are read-only deployment-owned secret files; anonymous access
+must be selected explicitly. No plaintext fallback, automatic migration
+or permission provisioning at listener startup. Independent bounded
+operation and renewal lanes and bounded tonic framing are retained.
+
+A new owner-only authorization registry holds one current certificate
+fingerprint per worker UUID and one immutable assignment per admitted build,
+with exact lease-request/publication/release UUIDs, owner-selected audit
+context, reviewed signature/role/input policy, database-clock expiry and
+distinct lease, server-receipt, qualification, complete-bundle-publication
+and admission grants. Existing candidate/publication records imply no
+grant; the migration creates empty tables and does not backfill. The
+separate trusted operator command `authorize` accepts a digest-pinned
+current provisioning operation (register peer, assign, compare-and-set
+peer, compare-and-set grants); it never runs from a worker request or on
+listener startup. Exact provision replay never reenables withdrawn
+permissions or extends an assignment. Peer rotation requires the expected
+current binding; assignment identity/policy/expiry cannot be overwritten.
+A new independent review requires a new admitted candidate, not a parallel
+or legacy contract.
+
+Preliminary leaf-to-worker and release-context resolution is not a grant.
+Every actual owner transaction rechecks and holds the current peer then
+assignment lock, matching the exact request/context/worker and independent
+action grant and owner wall-clock expiry, before the existing serving/source/
+lease fences. PostgreSQL row locks serialize concurrent revocation through
+settlement; SQLite acquires its writer reservation before the same read.
+An already authenticated channel does not survive leaf revocation/rotation
+as authority. An issued ticket is rejected after a signing withdrawal or
+peer change; a correctly signed existing bundle may still be independently
+admitted only with the live expected worker/assignment/qualification and
+separate admission grant. A lease grant withdrawal stops all operations.
+The immutable receipt, current policy and serving guards remain in force.
+The server publication action is independently authorized at the owner
+receipt boundary; the existing worker-side live lease checks gate external
+server publication stages. This does not imply installation or activation.
+
+The operator must provision real reviewed assignments and TLS/registry trust
+scopes in the trusted environment. Actual external fresh candidate
+compilation, production OCI/KMS signing and installation/serving change
+are distinct pending deployment gates.
+
+Focused verification, 2026-12-27, synchronized fresh main `deda7cbc`
+(initial build began at `7f7fedd`, incoming Backup-only diff). The host
+binary built with
+`cargo build --locked -p rustok-module-build-transport --features native-owner-host --bin rustok-native-owner-host`;
+executable SHA-256
+`827c2cdcdb0dccd39ca5e50585facb85eb62f4fbf08b81fa9463531b5c691172`.
+`cargo test --locked -p rustok-module-build-transport --features native-owner-host --lib native_owner -- --test-threads=1 --nocapture`
+passed 3/3 (8 filtered, two explicit fixture profiles ignored in this
+invocation), SHA-256 log
+`cc2f3ac6055071cabae16506f2f39b0fc43d8b7bfc05faaea7fcc3927e289e7e`.
+The real SQLite mTLS owner-registry fixture exercised absent grants,
+exact assignment replay, refusal of wrong certificate/request/publication/
+release identity, independent permission withdrawal/restoration, exact
+ticket invalidation, certificate rotation on existing connections, admission/
+replay using the same worker, one immutable admission with unchanged
+serving composition, lease revocation, forbidden identity replacement/delete,
+empty downgrade/reapply and nonempty rollback refusal.
+
+Explicit disposable PostgreSQL 18.7 profile
+`native_owner_registry_real_mtls_current_peer_assignment_and_revocation_postgres -- --ignored --nocapture`
+passed **1/1** (12 filtered), with `RUSTOK_NATIVE_OWNER_TEST_POSTGRES`
+set to the disposable database. Log SHA-256
+`3859ef835ed0e8ab112733f6aaa3fbf760af7523bf9d8c659013079efeffe02d`.
+Same actual owner services and signed local fixture; the additionally held
+authorization transaction blocked a concurrent grant withdrawal until
+commit, after which the exact claim was denied until explicitly restored.
+Both real database dialects verified empty migration rollback/reapply and
+nonempty rollback refusal. PostgreSQL shut down after the test.
+
+Explicit executable profile
+`native_owner_registry_actual_owner_host_process_and_operator_revocation -- --ignored --nocapture`
+passed **1/1** (12 filtered), with actual built host, real Cosign v3.0.2
+(verified release SHA-256
+`46dbdcb5467a3dfec2526923d0b3365e40c8d9dc00ec23d5aca3437449e8cbfd`),
+disposable generated public key/trusted root, SQLite and actual separate
+operator/serve processes. Set `RUSTOK_NATIVE_OWNER_TEST_EXECUTABLE`,
+`RUSTOK_NATIVE_OWNER_TEST_COSIGN`, and
+`RUSTOK_NATIVE_OWNER_TEST_COSIGN_DIGEST` explicitly for that fixture.
+Log SHA-256
+`cc7d7c65b93caba6ce99a887caef5472727bc5609195a695d29a289c2bb28e22`.
+Separate administrator processes registered/assigned, real host opened its
+mTLS endpoint and served exact claim/renewal; explicit peer revocation
+denied renewal on the existing connection, and provisioning replay could
+not restore access. Real strict OCI/Cosign verifier is composed at startup
+but no external artifact/registry signing or verification is claimed by
+this process test. Owner full admission fixture used local synthetic signed
+bytes; production credentials, compilation and installation remain pending.
+Migration-harness structural check, scoped rustfmt/diff and Doctor 0 new
+findings passed. No general suite.
+
+
+### Durable native server signing intent
+
+The worker must reserve one immutable signing attempt at the publication
+owner **before** it can obtain registry/KMS broker credentials. The owner
+requires the exact admitted build, current lease and assigned server
+publication grant, then pins the unique attempt UUID, approved registry,
+repository and policy, and canonical inventory (including actual executable
+digests, source/overlay, worker, publisher/toolchain and lockfile). The
+current mTLS owner protocol exposes `ReserveServer` and `CheckServer`.
+Both confirmations bind the exact intent digest; a check cannot create a
+reservation. The owner rechecks the live assignment and lease at each
+external publisher boundary while renewal remains independent.
+
+The worker durably writes its attempt UUID before signing. A separate
+journal or changed inventory cannot reuse the reservation. Recovery after
+signed coordinates are durable submits only the original record command;
+an incomplete attempt fails closed. An owner restart retains the immutable
+reservation. The final publication owner independently verifies signed
+inventory and executable layers, and requires the exact attempt and
+reservation in the settlement transaction. Missing, mismatched or settled
+reservations refuse new signing; withdrawing the server grant denies
+further checks even if renewal remains permitted. Database triggers prohibit
+reservation mutation/deletion and reject receipts without matching intent.
+The new table starts empty; there is no parallel legacy wire or journal
+shape. This gates the trusted worker's orchestrated external actions; it
+does not revoke credentials already issued by a provider or cancel an
+external operation already in flight.
+
+
+Focused verification, 2026-12-27, synchronized main `04dff628` (incoming
+Backup-only changes). The combined exact transport/worker library profiles
+passed **22/22** (3 transport, 19 worker), including the real mTLS SQLite
+owner, restart and intent persistence, rival attempt, mismatched inventory,
+authority withdrawal, independent renewal, database mutation/rollback
+guards, exact signed replay, and a real local broker process whose marker
+cannot be touched before owner reservation and recheck. Log SHA-256
+`dfbab2802c57f730d0030a9300c75fb7349ec2eb2b9c45bb04245b9cbf9d5d30`.
+Explicit PostgreSQL 18.7 fixture **1/1** (same owner contract with real
+transactional locking), log
+`88689167e17758c3e205493a09cfcf12d138531a9bcc3390b1ec28b897b2d122`.
+The actual independently built host/operator **1/1** and worker launcher
+**1/1** process profiles passed; logs
+`9106cd0f3762b4069660d457b2c391946474778cec775cb514be6586fcc225ed`
+and
+`f9628dbcaf39299d40ea1f0501930b13c907fe650799f8659551c48bd15814fb`.
+The owner process uses the strict real Cosign public-key verifier
+composition and denies a check after actual operator grant withdrawal;
+the worker process exercises exact signed recovery. No production OCI/KMS
+signing, installation or serving activation was exercised. Scoped rustfmt,
+migration-harness structural check and Doctor (0 new findings) passed.
+No general suite.
+
+
+### Durable complete native release bundle signing intent
+
+The final complete-role manifest has its own freshly generated attempt UUID,
+separate from the server signing attempt and stable release admission ID.
+The owner binds it to the exact independently qualified command, reviewed
+authority, current receipted server/lease and canonical complete-role
+payload digest. The attempt UUID is itself part of the signed manifest and
+qualification commitment. A qualification-only operation does not reserve
+signing permission. The existing prepare/recheck owner RPCs now require the
+durable reservation as well as the independently granted live publication
+permission before credential/OCI/KMS stages. The bounded process-local
+ticket is only a transport witness; losing or replacing that cache does not
+allow a rival attempt. An exact request may reacquire a current ticket
+without changing the immutable owner reservation; an already admitted
+release cannot reacquire signing permission.
+
+A fresh worker journal uses a new attempt UUID, while a complete signed
+journal retains the original exact UUID and admits without preparing or
+signing again. An incomplete marker still refuses replay. Separate fresh
+directories cannot acquire signing rights for the same build. The owner
+independently requalifies the receipt and verifies signed complete-role
+bytes, requiring the exact saved attempt, authority and payload before
+admission. The immutable database table starts empty and its admission
+trigger requires that exact intent; no old wire/manifest/journal format
+or automatic backfill exists. Empty rollback/reapply is allowed; nonempty
+intent history cannot be erased. These gates constrain the trusted
+orchestration, not credentials already issued or in-flight external I/O;
+neither a successful reservation nor admission installs or activates
+the artifact.
+
+
+Focused verification, 2026-12-27, synchronized main `24c87420` (incoming
+Backup-only changes, initial compile from `04dff628`). Actual transport
+and worker library profiles **23/23 PASS** (3 + 20); log SHA-256
+`d296a3b3efcf1a06315eb9fbec411191bcb3026e9d01b74aa5a9ab7605e2eeb9`.
+The actual SQLite owner refuses a locally signed complete manifest without
+reservation even through raw admission insertion; mTLS owner-registry
+restart loses its original ticket but retains the immutable attempt,
+rejects a rival UUID, permits only the same requalified payload and blocks
+altered admission, mutation/delete/replace and nonempty rollback. The
+separate worker remote fixture tests two fresh directories and proves the
+rival cannot enter its publisher; exact signed journal recovery never
+prepares anew. Actual PostgreSQL 18.7 owner-registry profile **1/1 PASS**,
+log `e61c16e4facd6be25a7196d172da6c98430caf4c4a653d3419a5f6141785787d`;
+same durable owner restart, mutation/truncate refusal, rollback/reapply,
+independent grant and unchanged serving. Both standalone binaries built;
+actual owner/operator process **1/1 PASS**, log
+`63b15315bf3fe77a889532b5b75dceee921090ae556ff7ce05ffe8f3f16e3c10`,
+actual worker launcher signed recovery **1/1 PASS**, log
+`ebb555ff18e14ad1b36170c6ff4bb786998da6d3c19e182b62db284d11580f5a`.
+The owner process uses pinned real Cosign v3.0.2 public-key verifier
+composition; no external OCI/KMS signing was executed. Exact generated
+publication code only needed rollback ordering for the new empty ledger;
+this increment does not claim a second generated profile run. Scoped
+rustfmt/diff, migration structural check and Doctor (0 findings) passed.
+No general suite or serving activation.
+
+### Independent native release installation preflight
+
+A fully signed and admitted native role bundle is a candidate, not authority
+to install it. The trusted deployment operator explicitly approves one
+installation request with a distinct platform command/idempotency UUID,
+actor, target UUID, exact admitted build/admission and signed payload digest,
+reviewed authority and database-clock expiry. The new current owner grant
+ledger is empty by default; neither worker lease nor candidate admission
+provisions installation permission. Exact approval replay cannot re-enable
+a revoked grant. Withdrawal locks the current grant and is irreversible
+for that reviewed request.
+
+The owner-owned `NativeReleaseInstallService::prepare` resolves the actual
+immutable admission and bundle intent, source/serving base, historic server
+lease identity and current independent installation review; it intentionally
+does not require a builder to keep a lease live after completed admission.
+Source and all four signed OCI subjects (server, build evidence, test
+evidence, complete-role bundle) are independently verified, including full
+ordered executable layer hashes, role selection, dependency policy and
+exact canonical payload. It reacquires the target-bound grant and stored
+coordinates after external I/O to refuse revoked, expired or changed
+inputs. Only the sealed selection is a proof; `check_current` fences each
+later consumer action. A JSON description cannot reconstruct the proof.
+
+The trusted host binary uses the existing operator `authorize` entry point
+with `approve_install` / `revoke_install`, and a separately pinned
+`prepare-install` configuration referencing the existing strict public-key
+OCI/Cosign trust configuration and exact request. No worker RPC builds
+this selection or writes grants. This is a read-only installation
+preflight/descriptor for the existing installer adapter, not the actual
+native executable materializer, migration/seed, role rollout, health
+observation or serving activation. Native executable digests must not be
+misrepresented as container-image digests in the existing distribution
+installer. No additional installer state machine or historical contract
+is introduced.
+
+
+Focused verification, 2026-12-27, synchronized main `73f3e978`
+(initial test compile from `24c87420`, incoming Backup-only diff).
+The exact native owner library profile **3/3 PASS**, actual mTLS/SQLite
+qualification and installation owner, log SHA-256
+`2b31f43c0026bc6bb3ab7b7e272fcce327bde39bef69ac18f004adf7b6227668`.
+Real PostgreSQL 18.7 owner registry **1/1 PASS**, log
+`8c41b213a48b758c011dc28edba4628cf6b344e7cabb5a2cd2bdefd57501b378`.
+Both dialects exercised explicit install permission after builder grant
+withdrawal, rejection of absent/expired grant, wrong actor/target/digest/
+review, substituted executable bytes, exact restart/reverification, revoked
+authorization during external verification, refusal of regrant and database
+mutation/replace/delete/truncate, empty rollback/reapply and nonempty refusal.
+One actual admitted bundle and unchanged serving composition remain. The
+separate built owner executable SHA-256
+`3c3d3c059f0300967cae031d9006dc0c8b9546d38bff3a1deeca781a1b9ae0df`
+passed explicit host/operator process **1/1**, log
+`038bc64ee1d513821df596482dfff5ff698a9587717877a7b4a4f9dfc3baf41c`:
+real pinned Cosign v3.0.2 public-key verifier, actual CLI refusing
+`approve_install` without admission and `prepare-install` without grant,
+before any external artifact request. Positive preflight uses the local
+cryptographically signed fixture, not production registry or KMS.
+Scoped rustfmt/diff, migration structural contract, Doctor (0 new findings)
+passed. Only exact owner profiles were run; no broad suite, no worker or
+generated test rerun (generated rollback order updated for the empty ledger).
+
 ## Module authoring sequence
 
 1. In parallel with isolation, close applicable [registration and consumer
