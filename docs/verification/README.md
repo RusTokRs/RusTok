@@ -43,7 +43,15 @@ an independently pinned control cluster and 26 verified archive objects
 in its catalog. It also exercises the real mounted native function. The
 browser test uses CI-only request-scoped host Read ingress; no production
 operator credential provisioning or hydrated/standalone document acceptance
-is inferred.
+is inferred. On `078904d`, [Admin 52106522531](https://github.com/RusTokRs/RusTok/actions/runs/52106522531)
+passed both owner jobs including scoped formatting and the actual external
+Next browser case. The embedded Leptos case stopped at login before catalog
+access. The reviewed Core auth profile passed; the Backup fixture omitted
+its explicit tenant ingress header. The corrected fixture runs again in
+[Admin 52115344557](https://github.com/RusTokRs/RusTok/actions/runs/52115344557)
+on `dd44dfc`. Browser parity and the final catalog immutability assertion
+remain unverified. [Roundtrip 52106522489](https://github.com/RusTokRs/RusTok/actions/runs/52106522489)
+passed all 29 exact invocations.
 
 The [Platform Backup Roundtrip workflow](../../.github/workflows/platform-backup-roundtrip.yml)
 runs exact archive/refusal and module composition preview controls and the real isolated PostgreSQL +
