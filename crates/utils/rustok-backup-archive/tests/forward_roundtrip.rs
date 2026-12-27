@@ -3112,7 +3112,18 @@ async fn scheduled_capture_publishes_actual_archive_once() {
     let claim_id = "00000000-0000-0000-0000-000000000094";
     let worker_id = "00000000-0000-0000-0000-000000000095";
     let call = |source: &str, id: &str| {
-        command(BINARY, SOURCE, "forward_backup", "forward_source")
+        let mut child = command(BINARY, SOURCE, "forward_backup", "forward_source");
+        // The isolated source helper clears its environment; forward only the
+        // four independent control configuration variables this adapter needs.
+        for name in [
+            "RUSTOK_BACKUP_CONTROL_DATABASE_URL",
+            "RUSTOK_BACKUP_CONTROL_DATABASE",
+            "RUSTOK_BACKUP_CONTROL_SYSTEM_IDENTIFIER",
+            "RUSTOK_BACKUP_CONTROL_DATABASE_OID",
+        ] {
+            child.env(name, std::env::var_os(name).unwrap());
+        }
+        child
             .env("RUSTOK_BACKUP_VAULT_ROOT", &vault)
             .env("RUSTOK_BACKUP_VAULT_ID", vault_id)
             .env("RUSTOK_BACKUP_CAPTURE_SOURCE", source)
@@ -3132,10 +3143,11 @@ async fn scheduled_capture_publishes_actual_archive_once() {
     };
     let mut wrong = source.clone();
     wrong.identity.database_oid = wrong.identity.database_oid.checked_add(1).unwrap();
+    let refusal = call(&serde_json::to_string(&wrong).unwrap(), claim_id);
+    assert!(!refusal.status.success());
     assert!(
-        !call(&serde_json::to_string(&wrong).unwrap(), claim_id)
-            .status
-            .success()
+        String::from_utf8_lossy(&refusal.stderr).contains("source database identity changed"),
+        "wrong physical source must be refused for the expected reason"
     );
     assert!(
         control

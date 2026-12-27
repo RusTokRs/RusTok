@@ -1,0 +1,29 @@
+syntax = "proto3";
+
+package rustok.native_owner;
+
+// Native build owner, not the promoted build execution service. Authenticated
+// workers submit immutable identities only. Every operation is mapped from
+// the mTLS peer to current host-owned permission; no DB or signing secret is
+// carried by this protocol. JSON payloads are closed current domain DTOs.
+service NativeBuildOwnerService {
+  rpc Claim(ClaimRequest) returns (ClaimResponse);
+  rpc Renew(RenewRequest) returns (RenewResponse);
+  rpc RecordServer(RecordServerRequest) returns (RecordServerResponse);
+  rpc PrepareBundle(PrepareBundleRequest) returns (PrepareBundleResponse);
+  rpc RecheckBundle(RecheckBundleRequest) returns (RecheckBundleResponse);
+  rpc AdmitBundle(AdmitBundleRequest) returns (AdmitBundleResponse);
+}
+
+message ClaimRequest { bytes request_json = 1; }
+message ClaimResponse { bytes work_json = 1; }
+message RenewRequest { bytes request_json = 1; }
+message RenewResponse { bytes lease_json = 1; }
+message RecordServerRequest { bytes command_json = 1; }
+message RecordServerResponse { bytes receipt_json = 1; }
+message PrepareBundleRequest { bytes request_json = 1; }
+message PrepareBundleResponse { bytes ticket_json = 1; }
+message RecheckBundleRequest { bytes request_json = 1; }
+message RecheckBundleResponse { bytes confirmation_json = 1; }
+message AdmitBundleRequest { bytes command_json = 1; }
+message AdmitBundleResponse { bytes receipt_json = 1; }

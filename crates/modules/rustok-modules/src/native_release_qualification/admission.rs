@@ -119,6 +119,18 @@ pub trait NativeReleaseBundleVerifier: Send + Sync {
     ) -> Result<Vec<u8>, NativeServerPublicationError>;
 }
 
+#[async_trait]
+impl<V: NativeReleaseBundleVerifier + ?Sized> NativeReleaseBundleVerifier for std::sync::Arc<V> {
+    async fn verify_bundle(
+        &self,
+        publication: &NativeServerPublicationReceipt,
+        authority: &NativeServerPublicationAuthority,
+        bundle: &NativeReleaseBundleReference,
+    ) -> Result<Vec<u8>, NativeServerPublicationError> {
+        (**self).verify_bundle(publication, authority, bundle).await
+    }
+}
+
 /// Admission is a separate privileged action. Capability to inspect or
 /// qualify a candidate is not permission to record an install candidate.
 #[async_trait]

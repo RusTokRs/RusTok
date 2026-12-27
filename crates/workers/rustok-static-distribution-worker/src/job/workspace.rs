@@ -71,9 +71,57 @@ pub fn materialize_native_candidate_workspace(
     input: &rustok_modules::NativeCandidateSource,
     config: &StaticDistributionJobConfig,
 ) -> Result<PreparedNativeCandidateWorkspace, StaticDistributionJobError> {
-    config.validate_runtime()?;
     let release = input.release_input();
-    let plan = release.execution_plan();
+    materialize_native_workspace_input(
+        job_dir,
+        &input.admission().binding,
+        release.manifest_bytes(),
+        release.manifest_sha256(),
+        release.execution_plan(),
+        config,
+    )
+}
+
+/// Remote claim DTO: checked worker input, not an owner authorization.
+pub fn materialize_native_candidate_descriptor(
+    job_dir: &Path,
+    input: &rustok_modules::NativeCandidateWorkDescriptor,
+    config: &StaticDistributionJobConfig,
+) -> Result<PreparedNativeCandidateWorkspace, StaticDistributionJobError> {
+    input
+        .validate()
+        .map_err(|err| StaticDistributionJobError::InvalidInput(err.to_string()))?;
+    let (source_store, _) = create_source_store_and_limits(config)?;
+    let overlay = rustok_build::load_native_candidate_overlay(
+        &source_store,
+        &input.overlay_digest,
+        &input.binding,
+    )
+    .map_err(|err| StaticDistributionJobError::InvalidInput(err.to_string()))?;
+    if overlay != input.manifest_toml.as_bytes() {
+        return Err(StaticDistributionJobError::InvalidInput(
+            "remote native overlay differs from the pinned manifest".into(),
+        ));
+    }
+    materialize_native_workspace_input(
+        job_dir,
+        &input.binding,
+        input.manifest_toml.as_bytes(),
+        &input.binding.manifest_sha256,
+        &input.execution_plan,
+        config,
+    )
+}
+
+fn materialize_native_workspace_input(
+    job_dir: &Path,
+    binding: &rustok_build::NativeCandidateOverlayBinding,
+    manifest: &[u8],
+    manifest_sha256: &str,
+    plan: &rustok_build::BuildExecutionPlan,
+    config: &StaticDistributionJobConfig,
+) -> Result<PreparedNativeCandidateWorkspace, StaticDistributionJobError> {
+    config.validate_runtime()?;
     if plan.cargo_package != "rustok-server"
         || !plan.cargo_no_default_features
         || plan.cargo_target.as_deref() != Some(config.build_target.as_str())
@@ -87,16 +135,16 @@ pub fn materialize_native_candidate_workspace(
     let prepared = prepare_native_workspace(
         job_dir,
         &source_store,
-        &input.admission().binding.platform_source_digest,
-        release.manifest_bytes(),
-        release.manifest_sha256(),
+        &binding.platform_source_digest,
+        manifest,
+        manifest_sha256,
         limits,
         config.max_total_extracted_bytes,
     )?;
     // The CAS archive can be from a different source revision than the
     // control plane. Never hand that workspace back as build-ready on drift.
     let validation = (|| {
-        validate_native_workspace_plan(&prepared, release.manifest_bytes(), plan, config)?;
+        validate_native_workspace_plan(&prepared, manifest, plan, config)?;
         super::digest_bounded_regular(
             &prepared.workspace.join(super::WORKSPACE_LOCK_FILE),
             MAX_CARGO_LOCK_BYTES,
@@ -105,7 +153,7 @@ pub fn materialize_native_candidate_workspace(
     match validation {
         Ok(source_lock_digest) => Ok(PreparedNativeCandidateWorkspace {
             files: prepared,
-            binding: input.admission().binding.clone(),
+            binding: binding.clone(),
             source_lock_digest,
         }),
         Err(error) => {
@@ -703,6 +751,92 @@ mod native_candidate_tests {
                 tracing::warn!(%error, "failed to remove native candidate fixture");
             }
         }
+    }
+
+    #[test]
+    fn native_owner_descriptor_rejects_wrong_cas_overlay_before_build_io() {
+        use rustok_build::{
+            BuildCandidateBinding, BuildExecutionPlan, BuildRuntimeMode,
+            NativeCandidateOverlayBinding,
+        };
+        use rustok_modules::{NativeCandidateLease, NativeCandidateWorkDescriptor};
+        use uuid::Uuid;
+
+        let fixture = Fixture::new();
+        let (_, source_digest, limits) = fixture.publish_source(false);
+        let build_id = Uuid::new_v4();
+        let manifest = "schema = 2\n[modules]\n".to_string();
+        let binding = NativeCandidateOverlayBinding {
+            build_id,
+            candidate: BuildCandidateBinding {
+                base_revision: 4,
+                base_manifest_hash: "a".repeat(64),
+                target_manifest_hash: "b".repeat(64),
+            },
+            request_hash: "c".repeat(64),
+            platform_source_digest: source_digest,
+            manifest_sha256: digest_bytes(manifest.as_bytes())
+                .strip_prefix("sha256:")
+                .unwrap()
+                .to_owned(),
+        };
+        let cas = fixture.0.join("cas");
+        let overlay = fixture.0.join("overlay");
+        fs::create_dir(&overlay).unwrap();
+        let mut foreign_binding = binding.clone();
+        foreign_binding.request_hash = "d".repeat(64);
+        fs::write(
+            overlay.join("candidate-binding.json"),
+            serde_json::to_vec(&foreign_binding).unwrap(),
+        )
+        .unwrap();
+        fs::write(overlay.join("modules.toml"), manifest.as_bytes()).unwrap();
+        let archive = fixture.0.join("overlay.tar");
+        let packed = SourceArchiveBuilder::new(limits)
+            .write(&overlay, &archive)
+            .unwrap();
+        CasArchivePublisher::new(cas.clone())
+            .unwrap()
+            .publish(&archive, &packed.source_digest, limits)
+            .unwrap();
+        let descriptor = NativeCandidateWorkDescriptor {
+            lease: NativeCandidateLease {
+                build_id,
+                request_id: Uuid::new_v4(),
+                worker_id: Uuid::new_v4(),
+                lease_id: Uuid::new_v4(),
+                issued_at_ms: 1,
+                expires_at_ms: 2,
+            },
+            binding,
+            overlay_digest: packed.source_digest,
+            manifest_toml: manifest,
+            execution_plan: BuildExecutionPlan {
+                runtime_mode: BuildRuntimeMode::Full,
+                cargo_package: "rustok-server".into(),
+                cargo_profile: "release".into(),
+                cargo_target: Some("x86_64-unknown-linux-gnu".into()),
+                cargo_no_default_features: true,
+                cargo_features: vec!["mod-blog".into()],
+                cargo_command: "cargo build".into(),
+                admin_build: None,
+                storefront_build: None,
+            },
+        };
+        descriptor.validate().unwrap();
+        let mut config = crate::contract_tests::sample_job_config();
+        config.cas_root = cas;
+        assert!(matches!(
+            materialize_native_candidate_descriptor(&fixture.0, &descriptor, &config),
+            Err(StaticDistributionJobError::InvalidInput(ref message)) if message.contains("admitted binding")
+        ));
+        let mut tampered = descriptor;
+        tampered.manifest_toml.push_str("# tamper");
+        assert!(matches!(
+            materialize_native_candidate_descriptor(&fixture.0, &tampered, &config),
+            Err(StaticDistributionJobError::InvalidInput(_))
+        ));
+        assert!(!fixture.0.join("native-candidate-workspace").exists());
     }
 
     #[test]

@@ -41,6 +41,18 @@ tokio.workspace = true
 tonic = { workspace = true, features = ["tls-ring"] }
 tracing.workspace = true
 
+[features]
+# Opt-in mounted fixture; ordinary registry worker tests do not link Wasmtime.
+platform-publication-fixture = ["rustok-sandbox/wasm-component"]
+
+[[test]]
+name = "platform_publication_live"
+path = "tests/platform_publication_live.rs"
+required-features = ["platform-publication-fixture"]
+
 [dev-dependencies]
+rustok-module-build-transport = { path = "../rustok-module-build-transport" }
+rustok-module-sdk.workspace = true
+rustok-module-template.workspace = true
 rustok-sandbox = { workspace = true, features = ["rhai"] }
 uuid.workspace = true

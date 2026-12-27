@@ -90,16 +90,29 @@ pub async fn qualify_native_release_tests(
     candidate: &NativeCandidateServerArtifact,
     config: &StaticDistributionJobConfig,
 ) -> Result<NativeReleaseTestObservation, StaticDistributionJobError> {
+    let descriptor = work
+        .descriptor()
+        .map_err(|error| invalid(&error.to_string()))?;
+    qualify_native_release_descriptor_tests(prepared, &descriptor, candidate, config).await
+}
+
+pub async fn qualify_native_release_descriptor_tests(
+    prepared: &PreparedNativeCandidateWorkspace,
+    work: &rustok_modules::NativeCandidateWorkDescriptor,
+    candidate: &NativeCandidateServerArtifact,
+    config: &StaticDistributionJobConfig,
+) -> Result<NativeReleaseTestObservation, StaticDistributionJobError> {
     config.validate_runtime()?;
-    let source = work.source();
-    let release = source.release_input();
-    let plan = release.execution_plan();
+    work.validate()
+        .map_err(|error| invalid(&error.to_string()))?;
+    let plan = &work.execution_plan;
+    let manifest = work.manifest_toml.as_bytes();
     let identity = candidate.inventory_identity();
     if identity.binding != prepared.binding
-        || &identity.binding != &source.admission().binding
-        || identity.overlay_digest != source.admission().overlay_digest
-        || identity.lease_id != work.lease().lease_id
-        || identity.worker_id != work.lease().worker_id
+        || &identity.binding != &work.binding
+        || identity.overlay_digest != work.overlay_digest
+        || identity.lease_id != work.lease.lease_id
+        || identity.worker_id != work.lease.worker_id
         || identity.source_lock_digest != prepared.source_lock_digest
         || identity.target != config.build_target
         || identity.toolchain_digest != config.toolchain_digest
@@ -112,7 +125,7 @@ pub async fn qualify_native_release_tests(
     validate_release_plan(
         &prepared.files,
         plan,
-        release.manifest_bytes(),
+        manifest,
         &prepared.source_lock_digest,
         config,
     )?;
@@ -141,7 +154,7 @@ pub async fn qualify_native_release_tests(
     validate_release_plan(
         &prepared.files,
         plan,
-        release.manifest_bytes(),
+        manifest,
         &prepared.source_lock_digest,
         config,
     )?;

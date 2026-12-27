@@ -91,6 +91,7 @@ pub use native_candidate_admission::{
 pub use native_candidate_lease::{
     NativeCandidateLease, NativeCandidateLeaseAuthorizer, NativeCandidateLeaseError,
     NativeCandidateLeaseRequest, NativeCandidateLeaseService, NativeCandidateWork,
+    NativeCandidateWorkDescriptor,
 };
 pub use native_candidate_publication::{
     NativeServerPublicationAuthority, NativeServerPublicationAuthorizer,

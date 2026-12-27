@@ -27,18 +27,22 @@ pub use native_handoff::{
 };
 mod native_plan;
 mod native_release_test;
-pub use native_release_test::{NativeReleaseTestObservation, qualify_native_release_tests};
+pub use native_release_test::{
+    NativeReleaseTestObservation, qualify_native_release_descriptor_tests,
+    qualify_native_release_tests,
+};
 mod native_server;
 pub use native_admin::NativeAdminToolchain;
 pub use native_server::{
-    NativeCandidateServerArtifact, NativeIggyBrokerArtifact, compile_native_candidate_server,
+    NativeCandidateServerArtifact, NativeIggyBrokerArtifact, compile_native_candidate_descriptor,
+    compile_native_candidate_server,
 };
 mod pipeline;
 mod workspace;
 use pipeline::{CargoPipelineEvidence, run_cargo_pipeline, validate_cargo_home};
 pub use workspace::{
-    PreparedNativeCandidateWorkspace, materialize_native_candidate_workspace,
-    materialize_static_distribution_workspace,
+    PreparedNativeCandidateWorkspace, materialize_native_candidate_descriptor,
+    materialize_native_candidate_workspace, materialize_static_distribution_workspace,
 };
 
 const JOB_CONFIG_CONTRACT: &str = "rustok.static_distribution.job_config";

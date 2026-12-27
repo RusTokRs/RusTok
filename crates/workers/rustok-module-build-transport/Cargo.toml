@@ -15,15 +15,34 @@ rustdoc-args = ["--cfg", "docsrs"]
 [lints]
 workspace = true
 
+[features]
+default = []
+native-owner-host = ["dep:rustok-build-source", "dep:sea-orm"]
+
 [dependencies]
 async-trait.workspace = true
+hex.workspace = true
 rustok-modules.workspace = true
+rustok-build-source = { workspace = true, optional = true }
+sea-orm = { workspace = true, optional = true }
+serde.workspace = true
+sha2.workspace = true
+uuid.workspace = true
 rustok-worker-transport.workspace = true
 serde_json.workspace = true
+thiserror.workspace = true
 tokio.workspace = true
 tonic = { workspace = true, features = ["tls-ring"] }
 tonic-prost.workspace = true
 prost.workspace = true
+
+[dev-dependencies]
+rustok-build.workspace = true
+rustok-api.workspace = true
+sea-orm-migration.workspace = true
+ed25519-dalek.workspace = true
+tempfile.workspace = true
+tokio-stream = { version = "0.1", features = ["net"] }
 
 [build-dependencies]
 tonic-prost-build.workspace = true

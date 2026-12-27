@@ -22,3 +22,10 @@ recovery path cannot invoke execution. The old `ExecuteBuild` method is not
 available for module builds; stop existing dispatchers/workers and update
 together. Reconciliation maps to ABORTED and invalid framing to INVALID_ARGUMENT;
 worker internals are not returned to clients. Static distribution is unchanged.
+
+
+The separate native owner gRPC service uses worker-to-owner mTLS. The
+`native-owner-host` feature is for the trusted owner process only; its
+resolver binds certificate fingerprints to workers and host-assigned release
+contexts. External workers use `GrpcNativeBuildOwner` without that feature.
+See [CRATE_API.md](CRATE_API.md#native-owner-transport).

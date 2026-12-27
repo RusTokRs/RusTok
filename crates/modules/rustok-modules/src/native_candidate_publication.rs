@@ -84,6 +84,19 @@ pub trait NativeServerPublicationVerifier: Send + Sync {
     ) -> Result<NativeServerPublicationVerification, NativeServerPublicationError>;
 }
 
+#[async_trait]
+impl<V: NativeServerPublicationVerifier + ?Sized> NativeServerPublicationVerifier
+    for std::sync::Arc<V>
+{
+    async fn verify(
+        &self,
+        command: &NativeServerPublicationCommand,
+        authority: &NativeServerPublicationAuthority,
+    ) -> Result<NativeServerPublicationVerification, NativeServerPublicationError> {
+        (**self).verify(command, authority).await
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct NativeServerPublicationReceipt {

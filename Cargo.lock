@@ -16242,15 +16242,28 @@ name = "rustok-module-build-transport"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "ed25519-dalek",
+ "hex",
  "prost",
  "protoc-bin-vendored",
+ "rustok-api",
+ "rustok-build",
+ "rustok-build-source",
  "rustok-modules",
  "rustok-worker-transport",
+ "sea-orm",
+ "sea-orm-migration",
+ "serde",
  "serde_json",
+ "sha2 0.11.3",
+ "tempfile",
+ "thiserror 2.0.21",
  "tokio",
+ "tokio-stream",
  "tonic",
  "tonic-prost",
  "tonic-prost-build",
+ "uuid",
 ]
 
 [[package]]
@@ -17744,6 +17757,9 @@ dependencies = [
  "hex",
  "object_store 0.14.2",
  "rustok-build-publication",
+ "rustok-module-build-transport",
+ "rustok-module-sdk",
+ "rustok-module-template",
  "rustok-modules",
  "rustok-runtime",
  "rustok-sandbox",

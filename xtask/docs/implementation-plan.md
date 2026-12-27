@@ -1772,6 +1772,66 @@ resolver log SHA-256
 The focused run began at main `4fc31cb9` and synced `715dfbbc` (backup-only
 changes); no general tests. The separate Core/Storefront CI job is pending.
 
+
+### Separate native owner/worker transport
+
+The native owner has a separate current mTLS gRPC surface for claim, renewal,
+server receipt, complete bundle preparation, bundle authorization recheck,
+and admission. Its worker DTO contains only the exact lease, CAS overlay
+binding/digest, manifest and fixed execution plan; the receiver independently
+checks the manifest hash and plan and compares the bytes of the pinned
+overlay before materializing the source. The existing native server build
+and release-test runner accept that checked descriptor without manufacturing
+an owner-side source/authorization object. No platform actor, policy verdict,
+role selection, signing credentials or database access are issued to the
+worker over the wire.
+
+On the owner host only, a configured resolver maps the actual authenticated
+TLS leaf certificate fingerprint to a worker identity and transactional
+authorizer, and resolves the release assignment into the owner-selected
+operation context. The wrapper checks that the authorization actually
+returns that worker in every transaction before a write. CA trust alone
+is not a worker grant. Long owner operations and lease renewals have
+independent bounded admission lanes; the channel is cloned per operation
+and does not serialize heartbeat behind evidence verification. Requests
+and responses are bounded and checked, with no plaintext fallback.
+
+The sealed publication permit stays in the owner process, in a bounded
+short-lived ticket cache. A remote ticket is an opaque handle and exact
+canonical payload, not a portable permission or a signing credential.
+Every recheck verifies the exact assigned operation, peer, ticket and
+payload digest against the current owner grant and lease. A host restart
+or expired ticket invalidates a recheck; the cache is not a durable signing
+reservation. The signing attempt journal remains the worker's independent
+fail-closed serialization point. Admission does not trust the ticket as
+evidence: it independently re-verifies the signed references and uses the
+owner admission permission, allowing exact saved-command replay without
+requiring an old ticket. No installer or serving activation is performed.
+
+This introduces the owner-host adapter and remote worker-side client/build
+inputs, not yet an independent production worker executable or complete
+external signing orchestration. The next step is wiring the remote client
+into the lease heartbeat/journal and publication fences in a separate
+launcher, with explicit CAS access and actual remote registry/KMS evidence.
+
+Focused execution, 2026-12-27, on fresh main `8c8610b6`:
+`cargo test --locked -p rustok-module-build-transport -p rustok-static-distribution-worker --features rustok-module-build-transport/native-owner-host --lib native_owner -- --test-threads=1 --nocapture`
+passed transport 2/2 (8 filtered) and worker 1/1 (50 filtered), log SHA-256
+`36dcf27bf70955fb979b3f77bcce44bb4bfda3e83d40e5b9ff463bb1df29ab8c`.
+Actual mutually authenticated loopback TLS with ephemeral CA/server/two
+worker certificates and the production owner services on SQLite verified
+claim/replay, distinct certificate and foreign assignment refusal, server
+publication/replay, independent signing grant, concurrent lease renewal
+while verifier stalled, ticket replay/peer/substitution/revocation fencing,
+separate admission grant and exact replay with one durable admission and
+unchanged serving revision. The worker-facing admission receipt omits owner
+actor/audit context. The wire parser rejects injected authority fields and
+oversize payloads; worker materialization rejects a real CAS archive with
+a foreign binding and a changed manifest before creating a build workspace.
+Signed artifact bytes are local Ed25519 fixtures, not actual compiled
+candidate binaries or production registry/KMS execution. No general suite.
+
+
 ## Module authoring sequence
 
 1. In parallel with isolation, close applicable [registration and consumer

@@ -87,6 +87,24 @@ pub trait NativeReleaseEvidenceVerifier: Send + Sync {
     ) -> Result<NativeReleaseEvidenceDocuments, NativeServerPublicationError>;
 }
 
+#[async_trait]
+impl<V: NativeReleaseEvidenceVerifier + ?Sized> NativeReleaseEvidenceVerifier
+    for std::sync::Arc<V>
+{
+    async fn verify_evidence(
+        &self,
+        receipt: &NativeServerPublicationReceipt,
+        authority: &NativeServerPublicationAuthority,
+        plan: &BuildExecutionPlan,
+        build: &NativeServerBuildEvidenceReference,
+        tests: &NativeReleaseTestEvidenceReference,
+    ) -> Result<NativeReleaseEvidenceDocuments, NativeServerPublicationError> {
+        (**self)
+            .verify_evidence(receipt, authority, plan, build, tests)
+            .await
+    }
+}
+
 /// Sealed, ephemeral owner result. No serde deserializer or public constructor;
 /// a worker cannot produce this result by posting a JSON verdict. It binds
 /// the current authorization, exact publication and role/dependency selection.

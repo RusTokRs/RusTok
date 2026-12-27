@@ -64,3 +64,12 @@ Replay uses the exact immutable coordinates and current authority, never
 another signature. Returns the immutable `NativeReleaseAdmissionReceipt`,
 not installation or serving activation. The existing promoted-worker
 transport remains separate; external native transport/launcher is not wired.
+
+
+Native remote claim consumers can call `materialize_native_candidate_descriptor`,
+`compile_native_candidate_descriptor`, and `qualify_native_release_descriptor_tests`.
+The descriptor is a checked input rather than an owner authorization. The
+worker verifies the exact CAS overlay and manifest, and uses the same fixed
+compiler and selected release profile as the in-process owner handoff. An
+external launcher must still maintain the current owner lease and publication
+fences and the private signing-attempt journal.

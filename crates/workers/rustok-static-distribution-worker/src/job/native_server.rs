@@ -118,16 +118,30 @@ pub async fn compile_native_candidate_server(
     config: &StaticDistributionJobConfig,
     admin_tools: Option<&NativeAdminToolchain>,
 ) -> Result<NativeCandidateServerArtifact, StaticDistributionJobError> {
-    let source = work.source();
-    if source.admission().binding != prepared.binding
-        || work.lease().build_id != prepared.binding.build_id
-    {
+    let descriptor = work
+        .descriptor()
+        .map_err(|error| invalid(&error.to_string()))?;
+    compile_native_candidate_descriptor(prepared, &descriptor, config, admin_tools).await
+}
+
+/// Compile only the exact authenticated owner descriptor, still revalidating
+/// the materialized inputs and fixed toolchain before any execution.
+pub async fn compile_native_candidate_descriptor(
+    prepared: &PreparedNativeCandidateWorkspace,
+    work: &rustok_modules::NativeCandidateWorkDescriptor,
+    config: &StaticDistributionJobConfig,
+    admin_tools: Option<&NativeAdminToolchain>,
+) -> Result<NativeCandidateServerArtifact, StaticDistributionJobError> {
+    work.validate()
+        .map_err(|error| invalid(&error.to_string()))?;
+    let source = &work.binding;
+    if source != &prepared.binding || work.lease.build_id != prepared.binding.build_id {
         return Err(invalid(
             "native server stage requires the claim for the prepared candidate",
         ));
     }
-    let release = source.release_input();
-    let plan = release.execution_plan();
+    let plan = &work.execution_plan;
+    let manifest = work.manifest_toml.as_bytes();
     config.validate_runtime()?;
     let publisher = crate::publisher::StaticDistributionPublisherConfig::load(
         &config.publisher_config_path,
@@ -140,18 +154,18 @@ pub async fn compile_native_candidate_server(
     validate_release_plan(
         &prepared.files,
         plan,
-        release.manifest_bytes(),
+        manifest,
         &prepared.source_lock_digest,
         config,
     )?;
-    let broker_input = native_iggy_broker_input(release.manifest_bytes(), config)?;
+    let broker_input = native_iggy_broker_input(manifest, config)?;
     let artifact_limit = publisher.max_artifact_bytes.min(MAX_IGGY_BROKER_BYTES);
     // Reject missing or untrusted input before starting the costly server build.
     if let Some(input) = broker_input {
         read_native_iggy_broker(input, artifact_limit)?;
     }
     let admin_assets_digest = if requires_embedded_admin(plan) {
-        validate_admin_plan(release.manifest_bytes(), plan)?;
+        validate_admin_plan(manifest, plan)?;
         let tools = admin_tools
             .ok_or_else(|| invalid("embedded Admin requires a pinned offline toolchain"))?;
         Some(build_admin_assets(&prepared.files, config, tools).await?)
@@ -161,7 +175,7 @@ pub async fn compile_native_candidate_server(
     let (binary, digest, observation) = compile_server(
         &prepared.files,
         plan,
-        release.manifest_bytes(),
+        manifest,
         &prepared.source_lock_digest,
         config,
         publisher.max_artifact_bytes,
@@ -179,9 +193,9 @@ pub async fn compile_native_candidate_server(
         iggy_broker,
         lock_digest: prepared.source_lock_digest.clone(),
         binding: prepared.binding.clone(),
-        lease_id: work.lease().lease_id,
-        worker_id: work.lease().worker_id,
-        overlay_digest: source.admission().overlay_digest.clone(),
+        lease_id: work.lease.lease_id,
+        worker_id: work.lease.worker_id,
+        overlay_digest: work.overlay_digest.clone(),
         toolchain_digest: config.toolchain_digest.clone(),
         publisher_config_digest: config.publisher_config_digest.clone(),
         target: config.build_target.clone(),

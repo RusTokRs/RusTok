@@ -23,9 +23,10 @@ pub use job::{
     PreparedStaticDistributionWorkspace, StaticDistributionJobConfig, StaticDistributionJobError,
     StaticDistributionJobPaths, StaticDistributionPublicationReceipt,
     StaticDistributionPublisherRequest, StaticDistributionTestEvidence,
-    compile_native_candidate_server, materialize_native_candidate_workspace,
-    materialize_static_distribution_workspace, qualify_native_release_tests,
-    run_static_distribution_job,
+    compile_native_candidate_descriptor, compile_native_candidate_server,
+    materialize_native_candidate_descriptor, materialize_native_candidate_workspace,
+    materialize_static_distribution_workspace, qualify_native_release_descriptor_tests,
+    qualify_native_release_tests, run_static_distribution_job,
 };
 pub use publisher::{
     SignedNativeServerArtifact, StaticDistributionPublisherConfig,
