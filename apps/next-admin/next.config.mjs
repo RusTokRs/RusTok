@@ -44,6 +44,7 @@ const baseConfig = {
     'geist',
     '@rustok/ai-admin',
     '@rustok/blog-admin',
+    '@rustok/backup-admin',
     '@rustok/cache-admin',
     '@rustok/commerce-admin',
     '@rustok/email-admin',

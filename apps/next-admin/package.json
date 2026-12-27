@@ -98,6 +98,7 @@
     "@radix-ui/react-tooltip": "^1.4.1",
     "@rustok/ai-admin": "file:./packages/rustok-ai",
     "@rustok/blog-admin": "file:./packages/blog",
+    "@rustok/backup-admin": "file:./packages/backup",
     "@rustok/cache-admin": "file:./packages/cache",
     "@rustok/commerce-admin": "file:./packages/commerce",
     "@rustok/email-admin": "file:./packages/email",

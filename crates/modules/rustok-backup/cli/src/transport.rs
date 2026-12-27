@@ -2,18 +2,16 @@ use std::{net::IpAddr, time::Duration};
 
 use reqwest::{Client, Url, header::HeaderValue, redirect::Policy};
 use rustok_backup_ports::{
-    BackupArchiveSummary, BackupClaimSummary, BackupOverview, BackupOverviewRequest,
-    BackupReadError, BackupReadPort, BackupScheduleSummary, valid_archive_digest,
+    BackupOverview, BackupOverviewRequest, BackupReadError, BackupReadPort,
+    graphql::decode_overview,
 };
-use serde::Deserialize;
 use serde_json::{Value, json};
-use uuid::Uuid;
 
 use crate::{failed, invalid};
 use rustok_cli_core::CliCoreResult;
 
 const MAX_RESPONSE_BYTES: usize = 256 * 1024;
-const QUERY: &str = include_str!("../../contracts/graphql/overview.graphql");
+const OVERVIEW_QUERY: &str = include_str!("../../contracts/graphql/overview.graphql");
 const HOST_TOKEN_HEADER: &str = "x-rustok-host-token";
 
 pub(super) fn valid_endpoint(raw: &str) -> Option<Url> {
@@ -62,138 +60,6 @@ impl ConnectedBackupReader {
     }
 }
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct WireArchive {
-    archive_sha256: String,
-    archive_bytes: String,
-    registered_at: String,
-    format_version: i32,
-    postgres_major: i32,
-    module_count: i32,
-    object_count: i32,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct WireSchedule {
-    revision: String,
-    enabled: bool,
-    first_due_epoch: String,
-    interval_hours: i32,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct WireClaim {
-    claim_id: Uuid,
-    due_epoch: String,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct WireOverview {
-    records: Vec<WireArchive>,
-    next_after: Option<String>,
-    schedule: Option<WireSchedule>,
-    observed_epoch: String,
-    due_epoch: Option<String>,
-    outstanding: Option<WireClaim>,
-    capture_authorized: bool,
-    restore_authorized: bool,
-}
-
-fn positive_decimal(raw: &str) -> bool {
-    raw.parse::<i64>()
-        .ok()
-        .is_some_and(|value| value > 0 && value.to_string() == raw)
-}
-fn epoch(raw: &str) -> bool {
-    raw.parse::<i64>()
-        .ok()
-        .is_some_and(|value| (1..=253402300799).contains(&value) && value.to_string() == raw)
-}
-
-impl WireOverview {
-    fn into_owner(
-        self,
-        request: &BackupOverviewRequest,
-    ) -> Result<BackupOverview, BackupReadError> {
-        let mut previous = request.after.as_deref().unwrap_or("");
-        for record in &self.records {
-            if !valid_archive_digest(&record.archive_sha256)
-                || record.archive_sha256.as_str() <= previous
-                || !positive_decimal(&record.archive_bytes)
-                || record.format_version <= 0
-                || record.postgres_major <= 0
-                || record.module_count <= 0
-                || record.object_count < 0
-                || record.registered_at.len() != 27
-                || !record.registered_at.ends_with('Z')
-                || !record
-                    .registered_at
-                    .bytes()
-                    .all(|byte| byte.is_ascii_digit() || b"-T:.Z".contains(&byte))
-            {
-                return Err(BackupReadError::Unavailable);
-            }
-            previous = &record.archive_sha256;
-        }
-        if self.records.len() > request.limit as usize
-            || self.next_after.as_deref().is_some_and(|next| {
-                self.records.len() != request.limit as usize || next != previous
-            })
-            || self.capture_authorized
-            || self.restore_authorized
-            || !epoch(&self.observed_epoch)
-            || self.due_epoch.as_deref().is_some_and(|value| !epoch(value))
-            || self.schedule.as_ref().is_some_and(|value| {
-                !positive_decimal(&value.revision)
-                    || !epoch(&value.first_due_epoch)
-                    || !(1..=168).contains(&value.interval_hours)
-            })
-            || self
-                .outstanding
-                .as_ref()
-                .is_some_and(|value| value.claim_id.is_nil() || !epoch(&value.due_epoch))
-            || (self.due_epoch.is_some() && self.outstanding.is_some())
-            || (self.schedule.is_none() && (self.due_epoch.is_some() || self.outstanding.is_some()))
-        {
-            return Err(BackupReadError::Unavailable);
-        }
-        Ok(BackupOverview {
-            records: self
-                .records
-                .into_iter()
-                .map(|record| BackupArchiveSummary {
-                    archive_sha256: record.archive_sha256,
-                    archive_bytes: record.archive_bytes,
-                    registered_at: record.registered_at,
-                    format_version: record.format_version,
-                    postgres_major: record.postgres_major,
-                    module_count: record.module_count,
-                    object_count: record.object_count,
-                })
-                .collect(),
-            next_after: self.next_after,
-            schedule: self.schedule.map(|schedule| BackupScheduleSummary {
-                revision: schedule.revision,
-                enabled: schedule.enabled,
-                first_due_epoch: schedule.first_due_epoch,
-                interval_hours: schedule.interval_hours,
-            }),
-            observed_epoch: self.observed_epoch,
-            due_epoch: self.due_epoch,
-            outstanding: self.outstanding.map(|claim| BackupClaimSummary {
-                claim_id: claim.claim_id,
-                due_epoch: claim.due_epoch,
-            }),
-            capture_authorized: false,
-            restore_authorized: false,
-        })
-    }
-}
-
 #[async_trait::async_trait]
 impl BackupReadPort for ConnectedBackupReader {
     async fn overview(
@@ -203,7 +69,7 @@ impl BackupReadPort for ConnectedBackupReader {
         request.validate()?;
         let mut response = self.client.post(self.endpoint.clone())
             .header(HOST_TOKEN_HEADER, self.token.clone())
-            .json(&json!({"query": QUERY, "variables": {"after": request.after.as_deref(), "limit": request.limit}}))
+            .json(&json!({"query": OVERVIEW_QUERY, "variables": {"after": request.after.as_deref(), "limit": request.limit}}))
             .send().await.map_err(|_| BackupReadError::Unavailable)?;
         if matches!(response.status().as_u16(), 401 | 403) {
             return Err(BackupReadError::Forbidden);
@@ -245,23 +111,6 @@ impl BackupReadPort for ConnectedBackupReader {
             .pointer("/data/backupOverview")
             .cloned()
             .ok_or(BackupReadError::Unavailable)?;
-        let fields = payload.as_object().ok_or(BackupReadError::Unavailable)?;
-        for field in [
-            "records",
-            "nextAfter",
-            "schedule",
-            "observedEpoch",
-            "dueEpoch",
-            "outstanding",
-            "captureAuthorized",
-            "restoreAuthorized",
-        ] {
-            if !fields.contains_key(field) {
-                return Err(BackupReadError::Unavailable);
-            }
-        }
-        let wire: WireOverview =
-            serde_json::from_value(payload).map_err(|_| BackupReadError::Unavailable)?;
-        wire.into_owner(&request)
+        decode_overview(payload, &request)
     }
 }

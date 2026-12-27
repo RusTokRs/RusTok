@@ -9,8 +9,9 @@
   Mandatory Core registration and the bounded independent control-schema health
   diagnostic are verified. Host-authorized read-only operator overview is
   implemented through the published ports package and mandatory Core GraphQL
-  root; targeted runtime evidence for the new overview is pending. No
-  application migrations, no module-owned UI yet.
+  root; targeted runtime evidence for the new overview and CLI is verified. Both
+  Admin read-only packages are now wired; UI CI and browser evidence pending.
+  No application migrations.
 - Public operator entry through typed owner ledger and independent recovery
   adapter. The execution adapter must authenticate the signed reviewed
   inputs and operator before calling write methods.
@@ -21,7 +22,7 @@
   placement/revocation and rollback evidence, durable request/attempt
   claims, complete recovery/capture, remote vault, hold authorization and retention execution,
   production deployment of the standalone schedule executor and external writer
-  coverage, connected CLI runtime evidence, Leptos and Next Admin parity.
+  coverage, connected Leptos and Next Admin runtime/browser parity and operator mutations.
   Do not declare serving or perform cutover solely from the ledger.
 
 Follow the [Core Backup decision](../../../../DECISIONS/2026-12-26-core-backup-and-offline-restore.md)
@@ -80,6 +81,14 @@ expected two catalog entries after a retention test that had actually added
 three. The corrected fixture asserts all five entries and scans every page,
 preserving the same denial and no-mutation assertions.
 
+Corrected operator/CLI evidence: [Platform Backup Core 52091637961](https://github.com/RusTokRs/RusTok/actions/runs/52091637961)
+passed both jobs (five exact targeted invocations and the portable dependency
+graph); [Platform Backup Roundtrip 52091637954](https://github.com/RusTokRs/RusTok/actions/runs/52091637954)
+on `dceef4ac` passed all 29 exact invocations and scoped formatting. The
+actual stock Core CLI traversed all five catalog entries via the owner
+GraphQL/independent PostgreSQL fixture, rejected invalid credentials and
+redirects, and did not initialize the deliberately unavailable app DB.
+
 Admin acceptance: both Leptos and Next Admin must expose a primary backup
 catalog table with the existing RusToK table/grid system, canonical controls,
 locale and design tokens. Reuse `rustok-grid` / `rustok-grid-leptos` (DataGrid)
@@ -90,6 +99,18 @@ schedule and outstanding claim status from the same typed overview. Missing
 operator authority and unavailable control store need distinct safe states.
 Create/restore/retention actions are separately admitted, not enabled by this
 read-only table.
+
+Read-only Admin increment: manifest-owned `/modules/backup` and registered
+`/dashboard/backup` consume the owner overview with shared controls:
+GridCursorPagination / DataTableCursorPagination, preserving the exclusive
+digest cursor without fabricating a total. Display seven catalog fields,
+distinct permission/store/empty states, current schedule and unresolved
+claim. The native hydrated server function calls BackupReader under the
+current request scope, and CSR and Next use the published GraphQL operation.
+No browser-supplied host identity, embedded host token or SSR-serialized
+privileged data is introduced. The scriptless standalone document still
+needs a supported operator workspace and actual browser acceptance remains
+open. Do not substitute tenant roles for host authority.
 
 After connected CLI/Admin parity, join existing scheduled-vault publication
 and offline restore evidence: transfer the exact scheduler-published archive

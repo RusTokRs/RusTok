@@ -24,6 +24,7 @@ members = [
     "crates/modules/flex/ports",
     "crates/modules/rustok-accounting/ports",
     "crates/modules/rustok-backup/ports",
+    "crates/modules/rustok-backup/admin",
     "crates/modules/rustok-newsletter/ports",
     "crates/modules/rustok-newsletter/embedded",
     "crates/modules/rustok-forms/admin",
@@ -415,6 +416,7 @@ rig-vertexai = "=0.46.0"
 rustok-core = { path = "crates/libs/rustok-core" }
 rustok-backup = { path = "crates/modules/rustok-backup" }
 rustok-backup-ports = { path = "crates/modules/rustok-backup/ports" }
+rustok-backup-admin = { path = "crates/modules/rustok-backup/admin", default-features = false }
 rustok-modules = { path = "crates/modules/rustok-modules", default-features = false }
 rustok-events = { path = "crates/libs/rustok-events" }
 rustok-forms = { path = "crates/modules/rustok-forms" }
