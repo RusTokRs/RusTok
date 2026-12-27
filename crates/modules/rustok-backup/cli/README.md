@@ -53,4 +53,7 @@ Verification: the targeted stock CLI fixture exercises real owner GraphQL
 against independent PostgreSQL, invalid local DB/config, denied credentials
 and redirects, explicit request and schedule revisions, a committed reply
 lost in transit and exact replay, cancellation and exact published status.
-Latest expanded connected CLI verification is pending CI.
+[Roundtrip 52155270763](https://github.com/RusTokRs/RusTok/actions/runs/52155270763)
+on `52082f7` passed all 38 exact targeted invocations, including the actual
+stock management subprocess and independent published-worker lookup.
+[Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52155270763/artifacts/17993814995).

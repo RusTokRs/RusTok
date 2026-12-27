@@ -13,8 +13,13 @@ The default offline tool remains independent of the Backup control store.
 With `--features catalog-control`, the explicit command
 `catalog-register --archive-sha256 <expected-sha256> <archive.tar>`
 verifies the complete stream, compares its expected digest, and registers
-manifest-derived facts through the typed [Backup owner API](../../modules/rustok-backup/README.md).
+manifest-derived facts and bounded diagnostic module/journal passport atomically
+through the typed [Backup owner API](../../modules/rustok-backup/README.md).
 The caller supplies trusted independent control database configuration.
+Existing independent catalogs require `init-catalog-passports --confirm`
+and exact verified re-registration of historical archives to populate their
+passport; no original archive or registration is modified. The offline
+control CLI reads the diagnostic passport by exact archive SHA-256.
 Catalog registration is an inventory observation, not a coordinated capture,
 provenance or availability receipt, and never grants restoration or serving.
 [Run 52013775613](https://github.com/RusTokRs/RusTok/actions/runs/52013775613) on `c6999da2` passed 21 targeted invocations and formatting, including real archive registration, wrong-digest and truncated-stream refusal, exact replay and the distinct valid padded stream. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52013775613/artifacts/17937003583).

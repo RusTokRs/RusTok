@@ -33,10 +33,15 @@ checkpoints, not cutover or serving permission.
 - `RecoveryLedger::status`: read the requested operation's ordered history.
 
 - `RecoveryLedger::initialize_catalog`: explicit additive catalog schema
-  initialization; refuses replacement.
+  initialization including the passport table; refuses replacement.
 - `ArchiveFacts` / `register_archive`: trusted verified-stream diagnostic
   projection, immutable by exact digest with stable replay; does not own
   archive bytes, prove capture coordination, or authorize retention.
+- `ArchivePassport` / `archive_passport`: exact immutable diagnostic owner
+  declaration and journal digest/count projection, not a recovery plan.
+  `initialize_catalog_passports` adds the schema for existing catalogs;
+  exact verified archive re-registration supplies absent historical passports.
+  `require_catalog_passports` checks provisioning before physical capture.
 - `archive` / `archives`: exact lookup and bounded digest-keyset listing.
 
 - `initialize_vaults`, `register_vault`, `require_vault`: explicit additive

@@ -1297,12 +1297,97 @@ async fn older_archive_forward_migrates_on_newer_composition() {
                 .records
                 .is_empty()
         );
+        let (verified_facts, expected_passport) =
+            rustok_backup_archive::verified_catalog_entry(fs::File::open(&archive).unwrap(), &sha)
+                .unwrap();
+        assert_eq!(
+            expected_passport.migration_journal_sha256,
+            captured.migration_journal.entries_sha256
+        );
+        assert_eq!(expected_passport.migration_count, 2);
+        assert_eq!(
+            expected_passport
+                .modules
+                .iter()
+                .map(|m| m.slug.as_str())
+                .collect::<Vec<_>>(),
+            captured
+                .composition
+                .modules
+                .iter()
+                .map(|m| m.slug.as_str())
+                .collect::<Vec<_>>()
+        );
+        assert!(
+            control
+                .archive_passport(&"0".repeat(64))
+                .await
+                .unwrap()
+                .is_none()
+        );
+        assert!(control.archive_passport("invalid").await.is_err());
+        assert!(matches!(
+            control.initialize_catalog_passports().await,
+            Err(rustok_backup::LedgerError::CatalogAlreadyInitialized)
+        ));
+        // Simulate the previous schema only in this disposable, empty control
+        // fixture; failed registration must not leave even a catalog row.
+        {
+            use sea_orm_migration::sea_orm::{ConnectionTrait, Database, DbBackend, Statement};
+            let direct =
+                Database::connect(std::env::var("RUSTOK_BACKUP_CONTROL_DATABASE_URL").unwrap())
+                    .await
+                    .unwrap();
+            direct
+                .execute_unprepared("DROP TABLE backup_control.archive_passports")
+                .await
+                .unwrap();
+            assert!(matches!(
+                control.require_catalog_passports().await,
+                Err(rustok_backup::LedgerError::Prerequisite)
+            ));
+            assert!(!register(&archive, &sha).status.success());
+            assert!(control.archive(&sha).await.unwrap().is_none());
+            direct.execute_raw(Statement::from_sql_and_values(DbBackend::Postgres,
+                "INSERT INTO backup_control.archives(archive_sha256,archive_bytes,database_bytes,format_version,postgres_major,composition_sha256,module_count,object_count) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)",
+                [sha.clone().into(), verified_facts.archive_bytes.into(), verified_facts.database_bytes.into(),
+                    verified_facts.format_version.into(), verified_facts.postgres_major.into(),
+                    verified_facts.composition_sha256.clone().into(), verified_facts.module_count.into(), verified_facts.object_count.into()])).await.unwrap();
+            direct.close().await.unwrap();
+        }
+        let historical = control.archive(&sha).await.unwrap().unwrap();
+        control.initialize_catalog_passports().await.unwrap();
+        control.require_catalog_passports().await.unwrap();
+        assert!(matches!(
+            control.archive_passport(&sha).await,
+            Err(rustok_backup::LedgerError::Prerequisite)
+        ));
         let receipt: rustok_backup::ArchiveRecord = serde_json::from_str(&success(
             register(&archive, &sha),
             "catalog actual verified archive",
         ))
         .unwrap();
+        assert_eq!(receipt, historical);
         assert_eq!(receipt.facts.archive_sha256, sha);
+        assert_eq!(
+            control.archive_passport(&sha).await.unwrap(),
+            Some(expected_passport.clone())
+        );
+        let mut wrong = expected_passport.clone();
+        wrong.migration_journal_sha256 = "b".repeat(64);
+        assert!(matches!(
+            control.register_archive(&receipt.facts, &wrong).await,
+            Err(rustok_backup::LedgerError::Conflict)
+        ));
+        wrong.archive_sha256 = "0".repeat(64);
+        assert!(matches!(
+            control.register_archive(&receipt.facts, &wrong).await,
+            Err(rustok_backup::LedgerError::Invalid)
+        ));
+        assert_eq!(
+            control.archive_passport(&sha).await.unwrap(),
+            Some(expected_passport.clone())
+        );
         assert_eq!(
             receipt.facts.archive_bytes,
             <i64 as TryFrom<usize>>::try_from(bytes.len()).unwrap()
@@ -1323,7 +1408,9 @@ async fn older_archive_forward_migrates_on_newer_composition() {
         let mut conflict = receipt.facts.clone();
         conflict.object_count += 1;
         assert!(matches!(
-            control.register_archive(&conflict).await,
+            control
+                .register_archive(&conflict, &expected_passport)
+                .await,
             Err(rustok_backup::LedgerError::Conflict)
         ));
         // A different valid archive byte stream is a distinct index entry,
@@ -1339,6 +1426,12 @@ async fn older_archive_forward_migrates_on_newer_composition() {
         ))
         .unwrap();
         assert_ne!(receipt.facts.archive_sha256, second.facts.archive_sha256);
+        let mut padded_passport = expected_passport.clone();
+        padded_passport.archive_sha256 = padded_sha.clone();
+        assert_eq!(
+            control.archive_passport(&padded_sha).await.unwrap(),
+            Some(padded_passport)
+        );
         let first_page = control.archives(None, 1).await.unwrap();
         assert_eq!(first_page.records.len(), 1);
         let second_page = control
@@ -1367,6 +1460,9 @@ async fn older_archive_forward_migrates_on_newer_composition() {
                 "UPDATE backup_control.archives SET object_count=0",
                 "DELETE FROM backup_control.archives",
                 "TRUNCATE backup_control.archives",
+                "UPDATE backup_control.archive_passports SET document='{}'",
+                "DELETE FROM backup_control.archive_passports",
+                "TRUNCATE backup_control.archive_passports",
             ] {
                 assert!(direct.execute_unprepared(sql).await.is_err());
             }
@@ -3328,6 +3424,18 @@ async fn scheduled_capture_publishes_actual_archive_once() {
     );
     let archived = vault.join(format!("{}.tar", receipt.archive_sha256));
     let manifest = rustok_backup_archive::verify(fs::File::open(&archived).unwrap()).unwrap();
+    let (_, expected_passport) = rustok_backup_archive::verified_catalog_entry(
+        fs::File::open(&archived).unwrap(),
+        &receipt.archive_sha256,
+    )
+    .unwrap();
+    assert_eq!(
+        control
+            .archive_passport(&receipt.archive_sha256)
+            .await
+            .unwrap(),
+        Some(expected_passport)
+    );
     assert_eq!(manifest.migration_journal.entries.len(), 2);
     assert_eq!(manifest.objects.len(), 2);
     assert_eq!(manifest.objects[0].key, "restore/empty.bin");
@@ -3966,6 +4074,18 @@ async fn scheduled_capture_publishes_actual_archive_once() {
     );
     let manual_manifest =
         rustok_backup_archive::verify(fs::File::open(&manual_archive).unwrap()).unwrap();
+    let (_, expected_passport) = rustok_backup_archive::verified_catalog_entry(
+        fs::File::open(&manual_archive).unwrap(),
+        &manual_publication.archive_sha256,
+    )
+    .unwrap();
+    assert_eq!(
+        control
+            .archive_passport(&manual_publication.archive_sha256)
+            .await
+            .unwrap(),
+        Some(expected_passport)
+    );
     assert_eq!(manual_manifest.objects.len(), 3);
     assert_eq!(
         manual_manifest.migration_journal,

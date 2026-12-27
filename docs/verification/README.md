@@ -120,9 +120,12 @@ discard only the admitted request response, replay exactly, explicitly
 observe pending status and cancel. The independent ledger must contain two
 immutable Manage-attributed intents and cancellations with original
 five-minute deadlines; no worker executes, and the schedule/catalog remain
-unchanged. Native endpoints independently deny and replay. Browser evidence
-is pending; actual worker restoration is verified in Roundtrip, not inferred
-from an accepted intent.
+unchanged. Native endpoints independently deny and replay.
+[Admin 52153762356](https://github.com/RusTokRs/RusTok/actions/runs/52153762356)
+passed all six actual Chromium cases and both owner jobs.
+[Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52153762356/artifacts/17995354341).
+Actual worker restoration is verified in Roundtrip, not inferred from an
+accepted intent.
 
 [Roundtrip 52151303571](https://github.com/RusTokRs/RusTok/actions/runs/52151303571)
 on `db022b3` passed 35 targeted invocations with scoped formatting. The
@@ -139,7 +142,16 @@ errors, and exact published manual status after the physical worker while
 new admission is disabled. The owner fixture uses real independent PostgreSQL
 and intentionally unusable client DB/runtime configuration. The existing
 redirect fixture now also rejects a mutation redirect; no retry or forwarded
-credential is allowed. Evidence pending.
+credential is allowed. [Roundtrip 52155270763](https://github.com/RusTokRs/RusTok/actions/runs/52155270763)
+passed all 38 exact targeted invocations and scoped formatting.
+[Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52155270763/artifacts/17993814995).
+The existing historical-registration fixture also covers the new immutable
+diagnostic archive passport: absent-schema refusal without a catalog row,
+explicit upgrade of a populated historical catalog, exact byte-derived
+backfill and conflict/immutability refusal. The scheduled and manual actual
+archive fixtures compare their registered passport to the verified stream.
+Passport-extension evidence is pending; no serving or migration authority
+is inferred.
 
 The [Platform Backup Roundtrip workflow](../../.github/workflows/platform-backup-roundtrip.yml)
 runs exact archive/refusal and module composition preview controls and the real isolated PostgreSQL +

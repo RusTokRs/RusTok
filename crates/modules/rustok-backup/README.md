@@ -39,7 +39,7 @@ and [Next Backup workspace](../../../apps/next-admin/packages/backup/README.md)
 use the existing shared grids and cursor pagination. They read the catalog and schedule via the independently authorized owner.
 The separate schedule editor is now implemented in both interactive Admin
 clients using existing UI controls and explicitly admitted Manage operations.
-Both embedded CSR and external Next catalog/schedule browser profiles are verified; scriptless standalone and hydrated browser parity remain pending. Connected CLI management is implemented; targeted CI is pending.
+Both embedded CSR and external Next catalog/schedule browser profiles are verified; scriptless standalone and hydrated browser parity remain pending. Connected CLI management is verified in targeted CI.
 
 ## Connected schedule management
 
@@ -63,7 +63,7 @@ configuration. A lost/failed response is not proof that no write occurred;
 retry only the exact request identity. The server never calls the capture
 executor; open claims are not abandoned or rewound. Both receipt and settings
 explicitly deny capture/restore authority. The real owner GraphQL/native
-port passed [Roundtrip 52117187064](https://github.com/RusTokRs/RusTok/actions/runs/52117187064) on `e9efc3c`; all 30 exact invocations and scoped formatting passed. [Core 52117187104](https://github.com/RusTokRs/RusTok/actions/runs/52117187104) passed both jobs (six exact invocations including the compiled Core mount and guard). Connected client forms and the stock CLI schedule-settings/schedule-set commands consume this contract. CLI verification and deployment controls remain open.
+port passed [Roundtrip 52117187064](https://github.com/RusTokRs/RusTok/actions/runs/52117187064) on `e9efc3c`; all 30 exact invocations and scoped formatting passed. [Core 52117187104](https://github.com/RusTokRs/RusTok/actions/runs/52117187104) passed both jobs (six exact invocations including the compiled Core mount and guard). Connected client forms and the stock CLI schedule-settings/schedule-set commands consume this contract. Deployment controls remain open.
 
 [Admin 52137531707](https://github.com/RusTokRs/RusTok/actions/runs/52137531707) on `bf425bd` passed all three jobs and all four real Chromium cases (44.7 seconds). Both clients traversed 26 catalog rows, denied tenant/Read schedule management, committed one exact revision after Manage admission, observed the lost response and repeated only its original request UUID/payload. The mounted native Leptos settings/change routes independently denied unauthorized requests and replayed the exact admitted revision. The separate PostgreSQL ledger contained exactly two Manage-attributed revisions with distinct request IDs, the reviewed UTC times, intervals and vaults, final disabled state, zero claims/publications/copies and an unchanged catalog. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52137531707/artifacts/17989042937). Hydrated/scriptless standalone browser acceptance and production credential provisioning are not inferred.
 
@@ -174,6 +174,7 @@ Using the offline archive utility with the optional typed catalog adapter:
 
     cargo run --locked -p rustok-backup-archive --features catalog-control -- catalog-register --archive-sha256 <expected-sha256> archive.tar
     rustok-backup-control archive --sha256 <sha256>
+    rustok-backup-control archive-passport --sha256 <sha256>
     rustok-backup-control archives
     rustok-backup-control archives --after <next_after>
 
@@ -188,8 +189,23 @@ digest order. New concurrent registrations may require a new scan. The
 catalog records no path or credentials and does not guarantee the file
 is still available, its provenance, actual capture time, coordinated
 capture or recovery/serving authority. The archived manifest, not the
-catalog, owns the exact module inventory. All actual restores must verify
-archive bytes again. Manual holds and non-destructive retention review are available; no removal is exposed.
+catalog, owns the exact module inventory. The independent archive passport
+is a bounded diagnostic projection: sorted source module slugs, required or
+extension status, declared default enablement, declared and optional archived
+registry versions, exact composition and migration-journal digests and journal
+row count. It is inserted atomically with the catalog facts by the verified
+archive adapter; its immutable identity is the full archive SHA-256, not a
+build name. The runtime never reads the archive path to obtain these facts.
+The stock offline control command reads one exact passport without listing
+payloads. A historical index row without its passport refuses lookup until
+the original exact archive is verified and re-registered. For an existing
+independent catalog, provision the additive table with
+`rustok-backup-control init-catalog-passports --confirm` before starting the
+worker or enabling connected manual admission. Fresh `init-catalog` creates
+both tables. No old row is rewritten and no membership is guessed from a
+count. All actual restores must verify archive bytes again; this projection
+does not attest installed modules, migration compatibility or serving.
+Connected restore preflight and both UI/CLI surfaces remain pending. Manual holds and non-destructive retention review are available; no removal is exposed.
 The optional local vault adapter can bind an exact verified physical copy.
 
 [Run 52013775613](https://github.com/RusTokRs/RusTok/actions/runs/52013775613) on `c6999da2` passed all 21 targeted invocations and scoped formatting. The real historical archive and a valid distinct padded archive registered in the independent PostgreSQL 16 catalog. Wrong digest and truncated archive were refused before registration; exact retry, conflicting facts, bounded pagination, direct UPDATE/DELETE/TRUNCATE refusal, reconnect, and stock CLI list/lookup passed. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52013775613/artifacts/17937003583).
@@ -380,11 +396,23 @@ worker published it with the repeating schedule disabled, the owner exposed
 the same published SHA-256, and isolated restore recovered the later row and
 three exact objects; writers resumed and no claim replay occurred.
 [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52151303571/artifacts/17993541370).
-Core mounted transport verification remains pending. Both connected Admin panels now expose request creation, status lookup and unclaimed cancellation using shared UI controls and strict owner response validation. Browser acceptance is pending. The stock CLI now also exposes manual-settings/create/status/cancel (see [connected CLI](cli/README.md)); its targeted acceptance remains pending.
+[Core 52151303640](https://github.com/RusTokRs/RusTok/actions/runs/52151303640)
+passed both jobs, including the actual mounted schema authority guard.
+Both connected Admin panels expose request creation, status lookup and
+unclaimed cancellation using shared UI controls and strict owner response
+validation. [Admin 52153762356](https://github.com/RusTokRs/RusTok/actions/runs/52153762356)
+on `5c3f788` passed both owner jobs and six actual Chromium cases (55.6 s),
+including two manual admissions with response loss, exact replay and
+cancellation, the native guard/replay and unchanged catalog/schedule with
+zero claims or publications. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52153762356/artifacts/17995354341).
+Stock connected CLI management passed [Roundtrip 52155270763](https://github.com/RusTokRs/RusTok/actions/runs/52155270763)
+on `52082f7`, all 38 targeted invocations, actual admitted request with lost
+response and exact replay, schedule revision, cancellation, redirect refusal
+and exact published worker status. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52155270763/artifacts/17993814995).
 
 ## Known limitations / pending implementation
 
-Hydrated/scriptless standalone browser parity, connected Create UI browser and CLI acceptance, retention/restore actions, full writer fencing coverage and production scheduler deployment,
+Hydrated/scriptless standalone browser parity, connected restore preflight, retention/restore actions, full writer fencing coverage and production scheduler deployment,
 remote archive location/retention execution/hold authorization/operation claims, current operator authorization,
 issuer revocation, authenticated endpoint and independent rollback
 protection, external effect reconciliation and explicit cutover remain open.

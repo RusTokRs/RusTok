@@ -3,7 +3,7 @@
 
 use crate::{
     capture_quiesced,
-    catalog::catalog_facts,
+    catalog::catalog_entry,
     database_fence::DatabaseWriteFence,
     docker_drain::DockerWriterConfig,
     local_capture::{LocalCaptureRoot, stage_local_storage},
@@ -198,6 +198,7 @@ async fn capture_selected(
     vault: LocalVault,
     managed: Option<DockerWriterConfig>,
 ) -> Result<CaptureOutcome> {
+    control.require_catalog_passports().await?;
     control.require_capture_source(&source)?;
     control.require_vault(vault.pin()).await?;
     match &selection {
@@ -330,8 +331,8 @@ async fn capture_selected(
             config.verify_stopped(plan)?;
         }
         observe_source(&source)?;
-        let facts = catalog_facts(File::open(&archive)?)?;
-        Ok((temporary, archive, facts))
+        let (facts, passport) = catalog_entry(File::open(&archive)?)?;
+        Ok((temporary, archive, facts, passport))
     })
     .await;
     // Even if archive capture fails, resume only the exact cleanly drained
@@ -354,8 +355,8 @@ async fn capture_selected(
     if let Some(guard) = operation_guard {
         guard.release().await?;
     }
-    let (temporary, archive, facts) = captured??;
-    control.register_archive(&facts).await?;
+    let (temporary, archive, facts, passport) = captured??;
+    control.register_archive(&facts, &passport).await?;
     let pin = vault.pin().clone();
     let existing = control
         .archive_copy(&facts.archive_sha256, &pin)
