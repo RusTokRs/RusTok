@@ -1,0 +1,82 @@
+name: Generated FBA broker evidence
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+    paths:
+      - ".github/workflows/generated-fba-broker-evidence.yml"
+      - "xtask/src/scaffold/matrix/selected_fba_broker*"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  selected-broker:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_BUILD_JOBS: "4"
+      POSTGRES_IMAGE: postgres@sha256:d755a91aff87574a57060f86ecc0d55f83ccb51ceec6ec6f904c1210d018d998
+      IGGY_IMAGE: apache/iggy@sha256:df58f48fc1cc677355d9961f7bfccfab452acdd1aaee2577c6a69d4193b73fee
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
+        with:
+          toolchain: "1.100.1"
+      - name: Verify only the selected generated broker contract
+        shell: bash
+        run: |
+          set -euo pipefail
+          expected="${{ github.event.pull_request.head.sha || github.sha }}"
+          test "$(git rev-parse HEAD)" = "$expected"
+          stand="$(mktemp -d "$RUNNER_TEMP/generated-fba-broker.XXXXXX")"
+          pg_container=""
+          image_container=""
+          iggy_pid=""
+          cleanup() {
+            result=$?
+            if [[ "$result" != 0 && -r "$stand/iggy.log" ]]; then tail -100 "$stand/iggy.log"; fi
+            if [[ -n "$iggy_pid" ]]; then kill "$iggy_pid" 2>/dev/null || true; wait "$iggy_pid" 2>/dev/null || true; fi
+            if [[ -n "$pg_container" ]]; then docker rm -fv "$pg_container" >/dev/null || true; fi
+            if [[ -n "$image_container" ]]; then docker rm -v "$image_container" >/dev/null || true; fi
+            rm -rf -- "$stand"
+          }
+          trap cleanup EXIT
+          pg_container="$(docker run --detach --publish 127.0.0.1:55433:5432 \
+            -e POSTGRES_PASSWORD=fixture-postgres \
+            -e 'POSTGRES_INITDB_ARGS=--encoding=UTF8 --locale=C.UTF-8' "$POSTGRES_IMAGE")"
+          timeout 60s bash -c 'until docker exec "$1" pg_isready -q -h 127.0.0.1 -U postgres; do sleep 1; done' _ "$pg_container"
+          docker exec "$pg_container" psql -U postgres -Atc "SELECT current_setting('server_version')"
+
+          # Same pinned binary as the existing isolated Iggy evidence job.
+          # Run as the normal runner user; no seccomp/kernel/privilege changes.
+          image_container="$(docker create "$IGGY_IMAGE")"
+          docker cp "$image_container:/usr/local/bin/iggy-server" "$stand/iggy-server"
+          mkdir "$stand/iggy-data"
+          "$stand/iggy-server" --version
+          openssl version
+          IGGY_PATH="$stand/iggy-data" \
+            IGGY_TCP_ENABLED=true IGGY_TCP_ADDRESS=127.0.0.1:18090 \
+            IGGY_HTTP_ENABLED=false IGGY_QUIC_ENABLED=false IGGY_WEBSOCKET_ENABLED=false \
+            IGGY_ROOT_USERNAME=iggy IGGY_ROOT_PASSWORD=iggy \
+            "$stand/iggy-server" >"$stand/iggy.log" 2>&1 &
+          iggy_pid=$!
+          timeout 45s bash -c 'until (echo > /dev/tcp/127.0.0.1/18090) 2>/dev/null; do kill -0 "$1" || exit 1; sleep 1; done' _ "$iggy_pid"
+
+          export RUSTOK_SCAFFOLD_TEST_POSTGRES_URL=postgres://postgres:fixture-postgres@127.0.0.1:55433/postgres
+          export RUSTOK_SCAFFOLD_TEST_IGGY_ADDRESS=127.0.0.1:18090
+          export RUSTOK_SCAFFOLD_TEST_IGGY_USERNAME=iggy
+          export RUSTOK_SCAFFOLD_TEST_IGGY_PASSWORD=iggy
+          cargo xtask module verify-scaffold --generated-selected-fba-broker-api-tests-only --postgres 2>&1 | tee "$stand/matrix.log"
+          grep -F 'Generated API contract postgres_generated_selected_fba_broker_projection_contract: 1 passed, 0 failed.' "$stand/matrix.log"

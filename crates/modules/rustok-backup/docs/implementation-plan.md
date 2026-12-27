@@ -1,0 +1,32 @@
+# Backup owner implementation plan
+
+## FBA/FFA status
+
+- Canonical target owner: required native Backup (backup, rustok-backup).
+- Current scope: independent PostgreSQL recovery operation journal and
+  standalone owner initialize/status CLI plus immutable archive byte index and
+  bounded lookup/list CLI backed by the optional typed archive adapter. No runtime module registration;
+  no application migrations, no module-owned UI yet.
+- Public operator entry through typed owner ledger and independent recovery
+  adapter. The execution adapter must authenticate the signed reviewed
+  inputs and operator before calling write methods.
+- Storage: separate pinned private PostgreSQL control cluster; immutable
+  operation binding and append-only evidence phases, no application table
+  dependencies and no event replay.
+- Pending: current platform operator/RBAC, authenticated controller
+  placement/revocation and rollback evidence, durable request/attempt
+  claims, complete recovery/capture, remote vault, hold authorization and retention execution, capture execution and terminal schedule receipts,
+  then Core registration and parity of connected CLI, Leptos and Next Admin.
+  Do not declare serving or perform cutover solely from the ledger.
+
+Follow the [Core Backup decision](../../../../DECISIONS/2026-12-26-core-backup-and-offline-restore.md)
+and [HARD-304](../../../../docs/verification/PLATFORM_HARDENING_IMPLEMENTATION_PLAN.md).
+[Run 52008424888](https://github.com/RusTokRs/RusTok/actions/runs/52008424888) passed 21 exact targeted invocations and formatting, including actual three-cluster recovery checkpoint replay and conflict refusal. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52008424888/artifacts/17934694816).
+
+Catalog initialization, registration of actual verified bytes, bounded list/replay/refusal and immutable records passed [Run 52013775613](https://github.com/RusTokRs/RusTok/actions/runs/52013775613) on `c6999da2` (21 targeted invocations and scoped formatting). [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52013775613/artifacts/17937003583).
+
+Managed local Unix vault enrollment and create-only archive publication with durable readback and immutable independent copy records are implemented. Actual copy verification, conflict and interruption/reconciliation passed [Run 52018734407](https://github.com/RusTokRs/RusTok/actions/runs/52018734407) on `6099701a` (21 targeted invocations and scoped formatting). [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52018734407/artifacts/17939564202).
+
+Immutable manual hold identity/release history and bounded read-only retention candidate review are implemented. Historical managed-copy count, registration age, active holds and every recovery journal reference protect review; deletion authority is always false. [Run 52058458408](https://github.com/RusTokRs/RusTok/actions/runs/52058458408) on `5d3a8e63` passed all 22 targeted invocations and scoped formatting. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52058458408/artifacts/17954973371).
+
+Installation-wide UTC interval schedule revisions and exclusive durable firing claims are implemented; disabling does not disable Backup. Pending physical capture adapter, authenticated operator/worker, terminal success evidence and scheduling runtime. Targeted schedule CI pending.

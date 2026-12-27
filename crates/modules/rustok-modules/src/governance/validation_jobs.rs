@@ -239,7 +239,7 @@ impl SeaOrmModuleGovernanceService {
         }
         let attempt = tx.query_one_raw(Statement::from_sql_and_values(
             backend.db_backend(),
-            format!("SELECT COALESCE(MAX(attempt_number), 0) AS attempt_number FROM registry_validation_jobs WHERE request_id = {}", mark(1)),
+            format!("SELECT CAST(COALESCE(MAX(attempt_number), 0) AS BIGINT) AS attempt_number FROM registry_validation_jobs WHERE request_id = {}", mark(1)),
             vec![request_id.clone().into()],
         )).await.map_err(|e| ModuleGovernanceError::Store(e.to_string()))?.ok_or_else(|| ModuleGovernanceError::Store("missing validation job attempt aggregate".to_string()))?.try_get::<i64>("", "attempt_number").map_err(|e| ModuleGovernanceError::Store(e.to_string()))?;
         let attempt = next_attempt_number(attempt)?;
@@ -327,7 +327,7 @@ impl SeaOrmModuleGovernanceService {
         let job_lock = validation_child_lock(backend, ValidationRequestLocator::JobId);
         let Some(job) = tx.query_one_raw(Statement::from_sql_and_values(
             backend.db_backend(),
-            format!("SELECT j.status, j.request_id, j.attempt_number, j.queue_reason, r.slug, r.version, r.revision AS request_revision, r.crate_name, r.ownership, r.trust_level, r.license, r.entry_type, r.artifact_origin, r.marketplace, r.ui_packages, r.validation_warnings, r.status AS request_status, r.artifact_storage_key, r.artifact_checksum_sha256, r.artifact_size, r.artifact_content_type, {attachment} AS attachment_revision, t.name AS module_name, t.description AS module_description FROM registry_validation_jobs j JOIN registry_publish_requests r ON r.id = j.request_id LEFT JOIN registry_publish_request_translations t ON t.request_id = r.id AND t.locale = r.default_locale WHERE j.id = {} AND r.id = {}{job_lock}", mark(1), mark(2), attachment = current_attachment_revision_sql("r")),
+            format!("SELECT j.status, j.request_id, j.attempt_number, j.queue_reason, r.slug, r.version, r.revision AS request_revision, r.crate_name, r.ownership, r.trust_level, r.license, r.entry_type, r.artifact_origin, CAST(r.marketplace AS TEXT) AS marketplace, CAST(r.ui_packages AS TEXT) AS ui_packages, CAST(r.validation_warnings AS TEXT) AS validation_warnings, r.status AS request_status, r.artifact_storage_key, r.artifact_checksum_sha256, r.artifact_size, r.artifact_content_type, {attachment} AS attachment_revision, t.name AS module_name, t.description AS module_description FROM registry_validation_jobs j JOIN registry_publish_requests r ON r.id = j.request_id LEFT JOIN registry_publish_request_translations t ON t.request_id = r.id AND t.locale = r.default_locale WHERE j.id = {} AND r.id = {}{job_lock}", mark(1), mark(2), attachment = current_attachment_revision_sql("r")),
             vec![command.validation_job_id.clone().into(), fenced_request.into()],
         )).await.map_err(|e| ModuleGovernanceError::Store(e.to_string()))? else {
             return Ok(None);

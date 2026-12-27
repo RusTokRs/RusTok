@@ -53,7 +53,7 @@ fn denied(reason: &'static str) -> ExecutionError {
     ExecutionError::InvalidRestoredHistory(reason)
 }
 
-fn canonical_digest(value: &str) -> bool {
+pub(super) fn canonical_digest(value: &str) -> bool {
     value.strip_prefix("sha256:").is_some_and(|digest| {
         digest.len() == 64
             && digest
@@ -79,6 +79,21 @@ impl StandardScopeExecutionAuthorization {
         preview: &RestoredPhasePreview,
         trusted_key_base64: &str,
     ) -> Result<VerifiedStandardScopeAuthorization> {
+        let verified = self.verify_historical_signature(preview, trusted_key_base64)?;
+        if verified.expires_at <= Utc::now() {
+            return Err(denied("scope execution authorization expired"));
+        }
+        Ok(verified)
+    }
+
+    // Historical signature verification never grants permission to execute.
+    // Expiry does not invalidate an earlier signature, but no inference
+    // about when the migrations ran or current policy is made here.
+    pub(super) fn verify_historical_signature(
+        &self,
+        preview: &RestoredPhasePreview,
+        trusted_key_base64: &str,
+    ) -> Result<VerifiedStandardScopeAuthorization> {
         let payload = &self.payload;
         let now = Utc::now();
         if payload.contract != STANDARD_SCOPE_EXECUTION_CONTRACT
@@ -90,7 +105,7 @@ impl StandardScopeExecutionAuthorization {
             || payload.policy_revision.chars().any(char::is_control)
             || payload.request_sha256 != preview.acknowledgement_sha256
             || payload.issued_at > now
-            || payload.expires_at <= now
+            || payload.expires_at <= payload.issued_at
             || payload.expires_at - payload.issued_at
                 > chrono::Duration::seconds(MAX_LIFETIME_SECONDS)
             || !canonical_digest(&payload.target_release_receipt_digest)
@@ -102,28 +117,12 @@ impl StandardScopeExecutionAuthorization {
                 "scope execution authorization identity, evidence or validity differs",
             ));
         }
-        if trusted_key_base64.len() != 44 || self.signature.len() != 88 {
-            return Err(denied("invalid scope execution signer key or signature"));
-        }
-        let key: [u8; 32] = STANDARD
-            .decode(trusted_key_base64)
-            .ok()
-            .and_then(|v| v.try_into().ok())
-            .ok_or_else(|| denied("invalid scope execution signer key"))?;
-        if payload.signer_key_digest != format!("sha256:{}", hex::encode(Sha256::digest(key))) {
-            return Err(denied("scope execution signer key is not trusted"));
-        }
-        let signature: [u8; 64] = STANDARD
-            .decode(&self.signature)
-            .ok()
-            .and_then(|v| v.try_into().ok())
-            .ok_or_else(|| denied("invalid scope execution signature"))?;
-        let verifying_key = VerifyingKey::from_bytes(&key)
-            .map_err(|_| denied("invalid scope execution signer key"))?;
-        let bytes = rustok_api::manifest_hash::canonical_json_bytes(payload)?;
-        verifying_key
-            .verify_strict(&bytes, &Signature::from_bytes(&signature))
-            .map_err(|_| denied("scope execution signature was rejected"))?;
+        verify_scope_signature(
+            payload,
+            &self.signature,
+            trusted_key_base64,
+            &payload.signer_key_digest,
+        )?;
         Ok(VerifiedStandardScopeAuthorization {
             expires_at: payload.expires_at,
             operation_id: payload.operation_id,
@@ -132,4 +131,35 @@ impl StandardScopeExecutionAuthorization {
             target_release_receipt_digest: payload.target_release_receipt_digest.clone(),
         })
     }
+}
+
+pub(super) fn verify_scope_signature<T: serde::Serialize>(
+    payload: &T,
+    signature_base64: &str,
+    trusted_key_base64: &str,
+    signer_key_digest: &str,
+) -> Result<()> {
+    if trusted_key_base64.len() != 44 || signature_base64.len() != 88 {
+        return Err(denied("invalid recovery signer key or signature"));
+    }
+    let key: [u8; 32] = STANDARD
+        .decode(trusted_key_base64)
+        .ok()
+        .and_then(|v| v.try_into().ok())
+        .ok_or_else(|| denied("invalid recovery signer key"))?;
+    if signer_key_digest != format!("sha256:{}", hex::encode(Sha256::digest(key))) {
+        return Err(denied("recovery signer key is not trusted"));
+    }
+    let signature: [u8; 64] = STANDARD
+        .decode(signature_base64)
+        .ok()
+        .and_then(|v| v.try_into().ok())
+        .ok_or_else(|| denied("invalid recovery signature"))?;
+    let verifying_key =
+        VerifyingKey::from_bytes(&key).map_err(|_| denied("invalid recovery signer key"))?;
+    let bytes = rustok_api::manifest_hash::canonical_json_bytes(payload)?;
+    verifying_key
+        .verify_strict(&bytes, &Signature::from_bytes(&signature))
+        .map_err(|_| denied("recovery signature was rejected"))?;
+    Ok(())
 }

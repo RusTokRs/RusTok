@@ -1,14 +1,19 @@
 //! Durable isolated execution evidence. It records a terminal observation
 //! under the migration writer lock; it never grants serving authority.
 
-use super::scope_authorization::VerifiedStandardScopeAuthorization;
-use super::{
-    CapturedMigration, ExecutionError, RestoredDatabaseIdentity, RestoredStandardScopeReview,
-    Result, Step,
+use super::scope_authorization::{
+    StandardScopeExecutionAuthorization, VerifiedStandardScopeAuthorization,
 };
-use sea_orm_migration::prelude::MigrationName;
+use super::{
+    CapturedMigration, ExecutionError, RestoredDatabaseIdentity, RestoredPhasePreview,
+    RestoredStandardScopeReview, Result, Step, connect_locked_database, recovery,
+    review_standard_scope_request,
+};
+use sea_orm_migration::{
+    prelude::MigrationName,
+    sea_orm::{AccessMode, IsolationLevel, TransactionTrait},
+};
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeSet,
     io::{Read, Write},
@@ -19,12 +24,7 @@ use uuid::Uuid;
 const COMPLETION_CONTRACT: &str = "rustok.backup.standard_scope_completion.v1";
 const MAX_RECEIPT_BYTES: u64 = 8 * 1024 * 1024;
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct RestoredJournalRow {
-    pub version: String,
-    pub applied_at: i64,
-}
+pub use rustok_core::migrations::RestoredJournalRow;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -70,7 +70,7 @@ fn invalid(reason: &'static str) -> ExecutionError {
     ExecutionError::InvalidRestoredHistory(reason)
 }
 
-fn valid_digest(digest: &str) -> bool {
+pub(super) fn valid_digest(digest: &str) -> bool {
     digest.len() == 64
         && digest
             .bytes()
@@ -79,7 +79,7 @@ fn valid_digest(digest: &str) -> bool {
 
 fn journal_digest(rows: &[RestoredJournalRow]) -> Result<String> {
     // Same ordered row serialization as the archived MigrationJournal.
-    Ok(hex::encode(Sha256::digest(serde_json::to_vec(rows)?)))
+    Ok(rustok_core::migrations::restored_journal_sha256(rows)?)
 }
 
 impl StandardScopeCompletionReceipt {
@@ -261,5 +261,180 @@ impl StandardScopeCompletionReceipt {
         #[cfg(unix)]
         std::fs::File::open(parent)?.sync_all()?;
         Ok(())
+    }
+}
+
+/// Independently compare completion evidence with the actual isolated target.
+/// Verify the historical signature and exact reviewed inventory before any
+/// connection. Acquire the canonical migration writer fence before the
+/// read-only snapshot. Never build a runnable migration session or apply DDL.
+/// This observation is neither proof of when the steps ran nor admission.
+pub async fn verify_standard_scope_completion(
+    url: &str,
+    inventory: crate::MigrationInventory,
+    preview: &RestoredPhasePreview,
+    acknowledgement: &str,
+    authorization: &StandardScopeExecutionAuthorization,
+    trusted_key_base64: &str,
+    receipt: &StandardScopeCompletionReceipt,
+) -> Result<()> {
+    verify_scope_completion_inner(
+        url,
+        inventory,
+        preview,
+        acknowledgement,
+        authorization,
+        trusted_key_base64,
+        receipt,
+        None,
+    )
+    .await
+}
+
+/// Match the actual terminal journal and schema definitions in the same
+/// locked read-only snapshot. The reference evidence must match the exact
+/// schema evidence digest attested by the historical signed permit.
+pub async fn verify_standard_scope_schema(
+    url: &str,
+    inventory: crate::MigrationInventory,
+    preview: &RestoredPhasePreview,
+    acknowledgement: &str,
+    authorization: &StandardScopeExecutionAuthorization,
+    trusted_key_base64: &str,
+    receipt: &StandardScopeCompletionReceipt,
+    evidence: &super::scope_schema::StandardScopeSchemaEvidence,
+    pg_dump: &Path,
+) -> Result<()> {
+    verify_scope_completion_inner(
+        url,
+        inventory,
+        preview,
+        acknowledgement,
+        authorization,
+        trusted_key_base64,
+        receipt,
+        Some((evidence, pg_dump)),
+    )
+    .await
+}
+
+async fn verify_scope_completion_inner(
+    url: &str,
+    inventory: crate::MigrationInventory,
+    preview: &RestoredPhasePreview,
+    acknowledgement: &str,
+    authorization: &StandardScopeExecutionAuthorization,
+    trusted_key_base64: &str,
+    receipt: &StandardScopeCompletionReceipt,
+    schema: Option<(&super::scope_schema::StandardScopeSchemaEvidence, &Path)>,
+) -> Result<()> {
+    receipt.validate_integrity()?;
+    let review = review_standard_scope_request(&inventory, preview, acknowledgement)?;
+    let authority = authorization.verify_historical_signature(preview, trusted_key_base64)?;
+    let phase = &preview.request.phase;
+    if let Some((evidence, _)) = schema
+        && (evidence.digest()? != authorization.payload.target_schema_evidence_digest
+            || evidence.target_inventory_sha256 != preview.request.target_inventory_sha256
+            || evidence.reference_database_identity == phase.database_identity)
+    {
+        return Err(invalid(
+            "schema reference differs from signed independent evidence",
+        ));
+    }
+    let selected: BTreeSet<_> = review
+        .migration_plan
+        .pending
+        .iter()
+        .map(String::as_str)
+        .collect();
+    let pending = inventory
+        .into_migrations()
+        .into_iter()
+        .filter(|migration| selected.contains(migration.name()))
+        .map(Step::from)
+        .collect::<Vec<_>>();
+    let context = CompletionContext {
+        reviewed_request_sha256: preview.acknowledgement_sha256.clone(),
+        archive_sha256: preview.request.archive_sha256.clone(),
+        target_inventory_sha256: preview.request.target_inventory_sha256.clone(),
+        review,
+        excluded_modules: phase.excluded_modules.clone(),
+    };
+    let reported = receipt
+        .payload
+        .terminal_journal
+        .iter()
+        .map(|row| (row.version.clone(), row.applied_at))
+        .collect::<Vec<_>>();
+    if recovery::validate_observed_progress(&reported, &phase.captured, &pending)? != pending.len()
+        || StandardScopeCompletionReceipt::from_observation(
+            &authority,
+            &context,
+            &phase.isolated_database,
+            &phase.database_identity,
+            &phase.captured,
+            &pending,
+            reported.clone(),
+        )? != *receipt
+    {
+        return Err(invalid(
+            "scope completion differs from signed reviewed request",
+        ));
+    }
+
+    let database = connect_locked_database(url).await?;
+    let result: Result<()> = async {
+        let tx = database
+            .begin_with_config(
+                Some(IsolationLevel::RepeatableRead),
+                Some(AccessMode::ReadOnly),
+            )
+            .await?;
+        let observed: Result<()> = async {
+            recovery::check_database(&tx, &phase.isolated_database, &phase.database_identity)
+                .await?;
+            let terminal = rustok_core::migrations::observe_postgres_migration_journal(&tx).await?;
+            if terminal != reported {
+                return Err(invalid(
+                    "live isolated journal differs from scope completion",
+                ));
+            }
+            if let Some((evidence, pg_dump)) = schema {
+                let actual =
+                    crate::verification::restore_schema_definition_sha256(&tx, url, pg_dump)
+                        .await
+                        .map_err(|_| invalid("live schema definition observation failed"))?;
+                if actual != evidence.schema_definition_sha256 {
+                    return Err(invalid(
+                        "live schema definitions differ from signed reference",
+                    ));
+                }
+            }
+            Ok(())
+        }
+        .await;
+        match observed {
+            Ok(()) => {
+                tx.commit().await?;
+                Ok(())
+            }
+            Err(error) => match tx.rollback().await {
+                Ok(()) => Err(error),
+                Err(cleanup) => Err(ExecutionError::Cleanup {
+                    execution: Box::new(error),
+                    cleanup,
+                }),
+            },
+        }
+    }
+    .await;
+    match (result, database.close().await) {
+        (Ok(()), Ok(())) => Ok(()),
+        (Err(error), Ok(())) => Err(error),
+        (Ok(()), Err(cleanup)) => Err(cleanup.into()),
+        (Err(error), Err(cleanup)) => Err(ExecutionError::Cleanup {
+            execution: Box::new(error),
+            cleanup,
+        }),
     }
 }

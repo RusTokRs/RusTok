@@ -10,6 +10,7 @@ Core consumes `rustok-cache-ports` without re-exporting its backend contract.
 ## Responsibilities
 
 - Define the base module traits and registry-facing contracts.
+- Own the common physical restore identity, migration fence and exact journal observation used by independent recovery diagnostics.
 - Own `MigrationSafetyAssessment`, the shared additive/maintenance/unknown
   migration fact vocabulary. Diagnostics never determine safety or grant
   deployment authority.

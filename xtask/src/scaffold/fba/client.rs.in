@@ -49,6 +49,38 @@ impl GrpcRecords {
     }
 }
 
+/// Load a bounded explicit PEM trust bundle. An explicit private root file
+/// replaces public roots, not augments them. Invalid or unreadable material
+/// is a configuration error and never falls back to ambient trust.
+pub fn private_ca_tls_config(path: &std::path::Path) -> Result<ClientTlsConfig, PortError> {
+    use std::{fs::File, io::Read};
+    use rustls::{RootCertStore, pki_types::{CertificateDer, pem::PemObject}};
+    const MAX_CA_BYTES: u64 = 1024 * 1024;
+    let invalid = || PortError::validation("record.ca_invalid", "Invalid record service CA certificate file");
+    // Do not block on special files such as FIFOs or read an unbounded bundle.
+    let metadata = std::fs::metadata(path).map_err(|_| invalid())?;
+    if !metadata.is_file() || metadata.len() == 0 || metadata.len() > MAX_CA_BYTES {
+        return Err(invalid());
+    }
+    let file = File::open(path).map_err(|_| invalid())?;
+    if !file.metadata().map_err(|_| invalid())?.is_file() {
+        return Err(invalid());
+    }
+    let mut pem = Vec::new();
+    file.take(MAX_CA_BYTES + 1).read_to_end(&mut pem).map_err(|_| invalid())?;
+    if pem.is_empty() || pem.len() as u64 > MAX_CA_BYTES {
+        return Err(invalid());
+    }
+    let mut roots = RootCertStore::empty();
+    for certificate in CertificateDer::pem_slice_iter(&pem) {
+        roots.add(certificate.map_err(|_| invalid())?).map_err(|_| invalid())?;
+    }
+    if roots.is_empty() {
+        return Err(invalid());
+    }
+    Ok(ClientTlsConfig::new().ca_certificate(tonic::transport::Certificate::from_pem(pem)))
+}
+
 pub(super) fn connect(
     address: String, tls: Option<ClientTlsConfig>, allow_insecure_loopback: bool,
 ) -> Result<RecordsClient<Channel>, PortError> {

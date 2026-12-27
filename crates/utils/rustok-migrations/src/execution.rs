@@ -31,6 +31,12 @@ mod recovery;
 mod scope_authorization;
 #[cfg(feature = "scope-execution")]
 mod scope_completion;
+#[cfg(feature = "scope-execution")]
+mod scope_coverage;
+#[cfg(feature = "scope-execution")]
+mod scope_schema;
+#[cfg(feature = "scope-execution")]
+mod scope_verification;
 pub use recovery::{
     CapturedMigration, DeclaredInstallationBinding, InstallationBindingTransition,
     RESTORED_DATABASE_OBSERVATION_SQL, RestoredDatabaseIdentity, RestoredExecutionPhase,
@@ -47,9 +53,28 @@ pub use scope_authorization::{
 #[cfg(feature = "scope-execution")]
 pub use scope_completion::{
     RestoredJournalRow, StandardScopeCompletionPayload, StandardScopeCompletionReceipt,
+    verify_standard_scope_completion, verify_standard_scope_schema,
 };
 
-const MIGRATION_LOCK_KEY: &str = "hashtext('rustok-migrate'), 1";
+#[cfg(feature = "scope-execution")]
+pub use scope_coverage::{
+    RestoredOwnerCoverageBundle, RestoredOwnerCoverageReview, RestoredOwnerScope,
+    review_owner_reference_coverage,
+};
+#[cfg(feature = "scope-execution")]
+pub use scope_schema::{StandardScopeSchemaEvidence, observe_standard_scope_schema_reference};
+
+#[cfg(feature = "scope-execution")]
+pub use scope_verification::{
+    STANDARD_SCOPE_VERIFICATION_CONTRACT, StandardScopeVerificationAttestation,
+    StandardScopeVerificationContext, StandardScopeVerificationPayload,
+    StandardScopeVerifiedRecovery, verify_attested_standard_scope_recovery,
+};
+
+use rustok_core::migrations::MIGRATION_LOCK_KEY;
+pub use rustok_core::migrations::{
+    LocalStorageVerification, RestoredDatabaseObservation, RestoredOwnerReferenceObservation,
+};
 
 /// The installer uses the same PostgreSQL writer lock as the session-bound
 /// runner, released with the transaction that commits the selected schema step.
@@ -63,7 +88,9 @@ async fn lock_schema_transaction(
     let row = transaction
         .query_one_raw(Statement::from_string(
             DbBackend::Postgres,
-            format!("SELECT pg_try_advisory_xact_lock({MIGRATION_LOCK_KEY}) AS acquired"),
+            format!(
+                "SELECT pg_catalog.pg_try_advisory_xact_lock({MIGRATION_LOCK_KEY}) AS acquired"
+            ),
         ))
         .await?
         .ok_or_else(|| DbErr::Migration("migration lock result is missing".into()))?;
@@ -516,39 +543,8 @@ impl StepRunner {
             }
         }
 
-        let connected = Arc::new(AtomicBool::new(false));
-        let pool = PgPoolOptions::new()
-            .max_connections(1)
-            .min_connections(0)
-            .idle_timeout(None)
-            .max_lifetime(None)
-            .acquire_timeout(Duration::from_secs(5))
-            .after_connect(move |_, _| {
-                let replacement = connected.swap(true, Ordering::SeqCst);
-                Box::pin(async move {
-                    if replacement {
-                        Err(sqlx::Error::Protocol(
-                            "migration session lost; reconnect forbidden".into(),
-                        ))
-                    } else {
-                        Ok(())
-                    }
-                })
-            })
-            .connect(url)
-            .await?;
-        let database = SqlxPostgresConnector::from_sqlx_postgres_pool(pool);
+        let database = connect_locked_database(url).await?;
         let initial = async {
-            let row = database
-                .query_one_raw(Statement::from_string(
-                    DbBackend::Postgres,
-                    format!("SELECT pg_try_advisory_lock({MIGRATION_LOCK_KEY}) AS acquired"),
-                ))
-                .await?
-                .ok_or_else(|| DbErr::Custom("migration lock result is missing".into()))?;
-            if !row.try_get::<bool>("", "acquired")? {
-                return Err(ExecutionError::ConcurrentWriter);
-            }
             match &boundary {
                 JournalBoundary::Prefix => {
                     // A missing journal is an explicitly empty initial history. Reject
@@ -732,6 +728,57 @@ impl StepRunner {
     pub async fn close(self) -> Result<()> {
         self.database.close().await?;
         Ok(())
+    }
+}
+
+/// Acquire the canonical migration writer fence on one non-reconnecting
+/// backend. The caller must close on every path.
+async fn connect_locked_database(url: &str) -> Result<DatabaseConnection> {
+    let connected = Arc::new(AtomicBool::new(false));
+    let pool = PgPoolOptions::new()
+        .max_connections(1)
+        .min_connections(0)
+        .idle_timeout(None)
+        .max_lifetime(None)
+        .acquire_timeout(Duration::from_secs(5))
+        .after_connect(move |_, _| {
+            let replacement = connected.swap(true, Ordering::SeqCst);
+            Box::pin(async move {
+                if replacement {
+                    Err(sqlx::Error::Protocol(
+                        "migration session lost; reconnect forbidden".into(),
+                    ))
+                } else {
+                    Ok(())
+                }
+            })
+        })
+        .connect(url)
+        .await?;
+    let database = SqlxPostgresConnector::from_sqlx_postgres_pool(pool);
+    let locked = async {
+        let row = database
+            .query_one_raw(Statement::from_string(
+                DbBackend::Postgres,
+                format!("SELECT pg_catalog.pg_try_advisory_lock({MIGRATION_LOCK_KEY}) AS acquired"),
+            ))
+            .await?
+            .ok_or_else(|| DbErr::Custom("migration lock result is missing".into()))?;
+        if !row.try_get::<bool>("", "acquired")? {
+            return Err(ExecutionError::ConcurrentWriter);
+        }
+        Ok(())
+    }
+    .await;
+    match locked {
+        Ok(()) => Ok(database),
+        Err(error) => match database.close().await {
+            Ok(()) => Err(error),
+            Err(cleanup) => Err(ExecutionError::Cleanup {
+                execution: Box::new(error),
+                cleanup,
+            }),
+        },
     }
 }
 

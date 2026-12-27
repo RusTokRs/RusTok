@@ -21,7 +21,11 @@ and publication settings, including the absolute job launcher, Cargo,
 Cargo-home, wasm-tools, credential-broker, and Cosign executable paths and
 their digests. It must set `RUSTOK_MODULE_BUILD_WORKDIR` to
 `/var/lib/rustok/work` and `RUSTOK_MODULE_BUILD_CARGO_HOME` to
-`/var/lib/rustok/cargo`; request data cannot select any of those values.
+`/var/lib/rustok/cargo`; request data cannot select any of those values. Set the
+required signing mode in the non-secret configuration; if a protected provider
+mount is needed, provision it separately for the signer host and exclude it
+from the OCI job. The renderer does not supply production provider identity,
+CA trust or KMS/registry egress.
 
 The renderer invokes the image-owned
 `/app/rustok-module-build-worker-probe` for startup, readiness, and liveness.
@@ -75,6 +79,10 @@ job controls.
   identity of that executable).
 - `RUSTOK_MODULE_BUILD_COSIGN_KEY_REFERENCE` (an approved KMS provider URI;
   never a file path or raw private key).
+- `RUSTOK_MODULE_BUILD_COSIGN_SIGNING_MODE` (required, `transparency_required`
+  or `private_key_only`; the latter requires a separate first-party verifier route).
+- `RUSTOK_MODULE_BUILD_COSIGN_SIGNING_ENV_FILE` (optional absolute protected
+  provider/CA input file; see the [shared signer contract](../../../utils/rustok-build-publication/docs/README.md)).
 - `RUSTOK_MODULE_BUILD_REGISTRY_CREDENTIAL_BROKER` (an absolute non-symlink
   deployment-owned executable that returns a short-lived scoped registry lease).
 - `RUSTOK_MODULE_BUILD_REGISTRY_CREDENTIAL_BROKER_DIGEST` (the exact lowercase
@@ -98,7 +106,10 @@ construction, readiness, and every invocation. The former worker-local broker
 and signer modules were removed atomically; there is no alternate framing or
 fallback execution path. Shared publication command execution requires Linux to observe the original cooperative process group. Broker output is accepted only after joined bounded I/O and confirmed settlement; the original monotonic credential ceiling cannot be extended by a clock step.
 
-The worker validates the configured publication target at construction even
+The local terminal-receipt scope also binds the non-secret signer authority
+digest; changes in executable, KMS reference, repository or mode require
+reconciliation of earlier attempts. The worker validates the configured
+publication target and exact signer binding at construction even
 when it is instantiated without environment loading. It rechecks the acquired
 lease immediately before creating the OCI publisher; an expired lease is a
 terminal publication failure and is never passed to the registry client.
@@ -111,17 +122,16 @@ adding a module-build worker or delivery path and requires the separate
 dispatcher to use the mTLS remote worker after readiness verification. The
 transport readiness response must use the worker-owned hardened OCI-job probe,
 not an unconditional success. The same verifier requires the fixed Cosign
-command to clear its environment and receive only the temporary private Docker
-configuration and private Sigstore cache home, retaining a cache generation only after timely successful signer settlement.
+command to clear its environment, accept only bounded explicitly mounted provider inputs, use a private Docker configuration and private Sigstore cache home, and retain a cache generation only after timely successful signer settlement.
 
 Cosign receives the verified, digest-pinned artifact reference only after OCI
 publication. Its KMS-provider identity is deployment-owned and must be scoped
 to the configured publication repository; neither a private key nor a signing
 credential enters a build request, runner environment, descriptor, or log.
-The worker clears the Cosign process environment and supplies only a private
-Sigstore cache home and the per-command Docker configuration. This prevents
-process-wide proxy credentials or `COSIGN_REPOSITORY` from redirecting a
-signature to another repository. It then resolves Cosign's
+The worker clears the Cosign process environment, uses only the allow-listed
+deployment mount, private Sigstore cache home and per-command Docker configuration.
+The signer is pinned to exactly this repository and cannot use ambient credentials
+or `COSIGN_REPOSITORY` to redirect a signature. No signing environment reaches the untrusted job launcher. It then resolves Cosign's
 standard `sha256-<subject>.sig` OCI manifest tag to a digest-pinned receipt. The
 tag is only a registry lookup mechanism, never an identity exposed to the
 control plane. The same in-memory lease is written only to a private temporary

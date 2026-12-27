@@ -79,6 +79,9 @@
 - Upload finalization and rendition processing use owner-local attempt UUIDs;
   retries may reclaim stale claims without changing transport DTOs.
 
+- `MediaService::verify_ready_storage_references`: operator-only, database-first
+  Ready blob and active asset link observation for one explicitly selected
+  tenant under external writer/mount fencing; does not mutate or admit serving.
 - `MediaService::inventory_storage` and `storage_inventory::MediaStorageInventory`:
   trusted operator-only tenant inventory, no transport port or deletion authority.
 

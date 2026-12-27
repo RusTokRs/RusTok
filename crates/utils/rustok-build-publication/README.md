@@ -18,8 +18,9 @@ signing adapters used by isolated RusToK build publishers.
   task owns the directory containing its configuration and predicate until
   normal completion, failure or task cancellation.
 - Invoke one digest-pinned Cosign executable with an approved KMS reference,
-  cleared environment, closed standard streams, and the original bounded
-  deadline. Reuse the private TUF cache only after observed timely success;
+  exact canonical OCI repository, mandatory deployment-selected signing mode,
+  allow-listed mounted provider inputs, closed standard streams, and the
+  original bounded deadline. Reuse the private TUF cache only after observed timely success;
   interrupted commands discard their cache generation.
 - Re-hash fixed broker and signer executables before every use.
 - Provide one shared validation primitive for other isolated worker helpers
@@ -28,7 +29,7 @@ signing adapters used by isolated RusToK build publishers.
 
 ## Non-responsibilities
 
-- It does not own build commands, registry destinations, OCI artifact shapes,
+- It does not choose build commands, registry destinations, OCI artifact shapes,
   promotion policy, source materialization, databases, or long-lived secrets.
 - It does not accept raw private keys, file-backed signing keys, caller-selected
   programs, plaintext credentials in requests, or version-suffixed fallback
@@ -42,12 +43,16 @@ process is requested to stop; this is not kernel whole-tree containment or
 proof of remote registry/KMS quiescence. Cleanup is best effort on ordinary
 return or cancellation; abrupt host or process loss, open file descriptors,
 escaped descendants, and failed filesystem cleanup can retain access or leave
-private files. Deploy with isolated, protected temporary storage. No live KMS
-or registry integration is established by the process regression tests.
+private files. Deploy with isolated, protected temporary storage. The separate disposable TLS Distribution/Vault Transit fixture establishes local
+provider-backed signing and independent verification, not production deployment.
+Production provider IAM, network/CA provisioning and public transparency-log
+acceptance are separate deployment evidence. Failed signing can leave an OCI
+artifact or partial evidence; it never returns a successful signed receipt.
 
 ## Interactions and entry points
 
 - `CommandRegistryCredentialBroker` acquires one repository-scoped lease.
 - `RegistryCredentialLease` supplies scoped OCI/Cosign authentication.
-- `CosignArtifactSigner` signs one exact digest-pinned OCI subject.
+- `CosignArtifactSigner` signs one exact digest-pinned OCI subject only in its
+  deployment-pinned repository and explicit `CosignSigningMode`.
 - See [local documentation](docs/README.md).

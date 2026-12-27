@@ -3408,6 +3408,16 @@ impl MediaService {
             .await
     }
 
+    /// Offline/operator diagnostic of every tenant Ready blob and active
+    /// asset link, including references absent from a Storage listing.
+    /// Writers and provider requests must be fenced by the caller.
+    pub async fn verify_ready_storage_references(
+        &self,
+        tenant_id: Uuid,
+    ) -> Result<crate::storage_inventory::MediaReadyReferenceVerification> {
+        crate::storage_inventory::verify_ready_references(&self.db, &self.storage, tenant_id).await
+    }
+
     #[tracing::instrument(skip(self), fields(tenant_id = %tenant_id, limit = limit))]
     pub async fn reconcile_storage(
         &self,

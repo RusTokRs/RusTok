@@ -94,8 +94,14 @@ its settled success; a pre-existing receipt in a new launch is rejected.
 The crate includes the fixed `rustok-static-distribution-publisher` binary. Its
 strict `rustok.static_distribution.publisher_config` document pins the OCI
 registry/repository, one artifact filename, credential-broker path and digest,
-Cosign path and digest, KMS key reference, artifact/evidence bounds, and the
-publication deadline. The nested publisher config is loaded during worker
+Cosign path and digest, KMS key reference, required `cosign_signing_mode`
+(`transparency_required` or `private_key_only`), optional absolute
+`cosign_signing_env_file` (protected allow-listed provider/CA input file),
+artifact/evidence bounds, and the publication deadline. Signer and verifier
+must share the exact canonical repository and deployment trust class. Use the
+[shared signer contract](../../../utils/rustok-build-publication/docs/README.md);
+the isolated publisher reads its configured mount directly, without passing
+secret values through launcher arguments or Cargo environment. The nested publisher config is loaded during worker
 readiness, so a missing, mutated, symlinked, or invalid broker or signer keeps
 the worker not ready.
 
@@ -126,7 +132,8 @@ than resetting its timeout after artifact publication. The publisher signs
 only the exact digest-pinned native artifact with the shared KMS-only Cosign
 adapter and resolves the resulting signature manifest to a digest-pinned
 identity. Broker and Cosign programs are re-hashed before each invocation,
-receive cleared environments, and have no request-selected or raw-key path.
+receive cleared environments (only the fixed Cosign publisher may read its
+configured provider mount), and have no request-selected or raw-key path.
 The receipt stores the raw test JSON digest separately from the OCI test
 referrer manifest digest; conflating those identities is rejected by the
 launcher.

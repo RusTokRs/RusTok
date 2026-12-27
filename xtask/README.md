@@ -315,8 +315,18 @@ On the host set `KNOWLEDGE_BASE_INDEX_PROVIDER=grpc`,
 `KNOWLEDGE_BASE_GRPC_ACTOR` to the owner's configured actor UUID.
 The owner limits replay to `KNOWLEDGE_BASE_GRPC_TENANTS`. A local fixture
 can enable `KNOWLEDGE_BASE_INDEX_ALLOW_INSECURE_LOOPBACK=true` on the host
-alongside the owner's loopback setting. The host uses the remote reader for
-live Index refresh and replay. An unset provider selects embedded replay.
+alongside the owner's loopback setting. For privately issued HTTPS
+certificates set `KNOWLEDGE_BASE_INDEX_CA_CERT_PATH` to a regular PEM CA
+certificate bundle (maximum 1 MiB). An explicit bundle replaces public
+roots; malformed, empty, oversized or unreadable files reject composition,
+never silently fall back to public trust. The endpoint identity is still
+verified against the certificate SAN, and a CA bundle cannot be used with
+plaintext. Index and Admin share one endpoint/TLS policy snapshot per
+runtime extension composition. Replace the root file and recompose the
+host to adopt new trust; existing channels retain their previous trust.
+With no CA file configured HTTPS retains the standard public roots.
+The host uses the remote reader for live Index refresh and replay. An
+unset provider selects embedded replay.
 
 The host exposes `storefrontKnowledgeBaseRecords` and
 `storefrontKnowledgeBaseRecord` for the remote profile. Enable the module
@@ -529,6 +539,46 @@ Use `--dry-run` to inspect the exact test, dependency graph and disposable
 PostgreSQL requirements (`pg_trgm`). This does not test broker
 delivery, host middleware or remote projection providers.
 
+Use `cargo xtask module verify-scaffold --generated-remote-release-api-tests-only --postgres`
+for independent compact FBA release executable acceptance. The runner builds
+the generated server-only owner and separate client-only consumer crate
+with `cargo build --locked --release`, stages the exact Cargo executable
+artifacts with byte counts and SHA-256, then starts only deployed copies in
+fresh runtime directories with cleared inherited environment. Actual owner
+schema preflight, explicit private CA and credentials, independent process
+redeployment and durable receipt replay are required; a modified artifact
+must be rejected before execution. Requires the disposable PostgreSQL URL
+and OpenSSL. This does not publish a registry package, deploy to a public
+network, or certify production ingress/PKI.
+
+Use `cargo xtask module verify-scaffold --generated-remote-package-api-tests-only --postgres`
+for the independent Cargo source package lifecycle. It builds actual Cargo
+archives for the generated ports and their required foundational packages
+(including the workspace-patched Fluent crates), exposes them only through
+a disposable `file://` Git registry index, and builds an external consumer
+with registry versions and no checkout paths or patches. A compatible patch
+upgrade, a yanked version, a locked consumer and a corrupt archive are
+verified using Cargo's own resolution/checksum enforcement. The old and
+updated registry consumers separately execute the real TLS owner contract
+against disposable PostgreSQL and must replay the original UUID receipts.
+Requires Git, OpenSSL, registry dependency resolution, and explicit PostgreSQL;
+a fresh registry cannot use `--offline`. No public registry publication,
+production module control-plane installation or external deployment is made.
+
+Use `cargo xtask module verify-scaffold --generated-native-control-plane-api-tests-only --postgres`
+to qualify the generated native owner's **control-plane preparation**. On a
+disposable PostgreSQL instance with the selected composition-base migrations,
+derive portable registry metadata from the actual generated module, upload
+it to private filesystem storage, claim and independently reverify the
+exact stored bytes for two versions, and reject mismatched version/checksum
+and missing canonical publication evidence. The static fixture declaration
+contains no executable artifact digest. Separately package the actual
+generated source into a private CAS, create and read two immutable native
+composition build candidates, verify intake/lease replay and authorization,
+and prove the serving snapshot has not changed. This is the native candidate
+boundary, not dynamic module installation, a signed native release, or
+production deployment. No full server compilation or general suite is needed.
+
 Use `cargo xtask module verify-scaffold --generated-selected-fba-public-projection-api-tests-only --postgres`
 for the actual selected **remote FBA** public projection composition. A
 supervised generated service on loopback owns one PostgreSQL database and
@@ -547,6 +597,31 @@ module allowance revocation. A disposable mounted title mutation must
 fail at its exact assertion. External PostgreSQL, selected gRPC service
 and explicit fixture policy/key material are visible in the dry run; this
 does not certify a separate broker deployment or production host middleware.
+
+Use `cargo xtask module verify-scaffold --generated-selected-fba-public-tls-projection-api-tests-only --postgres`
+to exercise the same selected public GraphQL/HTTP and acknowledged relay
+contract through a real TLS owner with an ephemeral private CA. OpenSSL
+is required; the dry run lists the named test and external prerequisites.
+A host composed with the wrong CA must refuse a live owner and leave the
+relay fact pending without materializing either projection. Correct trust
+allows the scheduled retry to settle; after certificate rotation, existing
+channels fail closed until explicitly recomposed. The case checks stale
+projection/withdrawal, redelivery and both public transports, not a separate
+broker, ingress, or production PKI deployment.
+
+Use `cargo xtask module verify-scaffold --generated-selected-fba-broker-api-tests-only --postgres`
+for the separate Iggy broker route. Supply a disposable PostgreSQL URL,
+a separately running loopback Iggy socket through
+`RUSTOK_SCAFFOLD_TEST_IGGY_ADDRESS`, and explicit fixture username/password
+through `RUSTOK_SCAFFOLD_TEST_IGGY_USERNAME` and
+`RUSTOK_SCAFFOLD_TEST_IGGY_PASSWORD`. The actual generated TLS owner,
+broker-only relay, registered persistent group and real Index/Search check
+independent broker acceptance, handler/cursor obligations, retention holds,
+redelivery after owner recovery and replay after source retention. A
+restricted computer may use `--compile-only` to compile the named harness
+without services; that result is not runtime evidence. The dedicated Generated FBA broker evidence workflow executes only this
+profile on a pinned Iggy release and disposable PostgreSQL, not the general
+platform suite.
 
 Use `cargo xtask module verify-scaffold --generated-selected-next-storefront-api-tests-only --postgres`
 for the actual generated Next Storefront TypeScript route/model and transport,
@@ -584,6 +659,20 @@ and permissions. The isolated service also exercises credential boundaries,
 conflicts and restart; dependencies exclude the default host and unrelated
 owners. Fixture delegation is not production RBAC or middleware.
 
+Use `cargo xtask module verify-scaffold --generated-selected-fba-tls-api-tests-only --postgres`
+for the separate selected Distribution private-CA profile. The actual
+generated owner service is supervised on loopback TLS with ephemeral
+OpenSSL CA and leaf identities. The selected Admin and Index registrations
+must share the same explicit trust policy; the actual GraphQL and mounted
+native writes, exact Index reads, wrong trust refusals, and owner receipt/
+fact invariance are checked against separate disposable PostgreSQL databases.
+Changing the CA file leaves existing providers unchanged, new composition
+adopts the new root, and replacing the owner's TLS identity during a real
+restart permits authorized replay only after trust is updated. Missing,
+malformed, empty and oversized explicit CA files refuse composition.
+`--dry-run` previews the named test. This profile is not deployed ingress
+or production PKI evidence.
+
 Use `cargo xtask module verify-scaffold --generated-remote-port-api-tests-only --postgres`
 for the portable generated RecordPort consumer bound through its real
 published gRPC client, using an independently acquired disposable PostgreSQL
@@ -595,6 +684,28 @@ the record. The independent client builds without owner, storage or host
 dependencies and with client, not server, features. A deliberate gRPC decoded
 title mutation must fail at the portable consumer assertion.
 `--dry-run` shows commands and external requirements without reading secrets.
+
+Use `cargo xtask module verify-scaffold --generated-remote-tls-api-tests-only --postgres`
+for the separate authenticated TLS RecordPort profile. It generates a fresh
+owner and independently compiles the published client, uses a private
+disposable PostgreSQL database and the actual generated gRPC service on
+loopback. OpenSSL `req` and `x509` must be installed; the fixture creates
+two private, short-lived CA/leaf pairs and removes their private keys after
+the test. No deployment keys or public service are involved.
+`--dry-run` previews exactly one named PostgreSQL case and all negative
+controls before provisioning anything.
+
+The service refuses absent or incomplete TLS configuration when insecure
+loopback is not explicitly enabled. A trusted CA and matching IP SAN grant
+transport admission; an unknown CA, wrong identity, plaintext, default
+public roots, and wrong service credential cannot write or create an
+owner receipt. Restart the actual service with a different root and leaf:
+the retired root must fail, the new root permits the same original UUID
+to replay from the durable receipt, and one owner record remains at its
+committed revision. The portable owner contract still checks actor/tenant
+isolation and conflict replay. This loopback TLS profile does not claim
+external TLS deployment, production PKI management, mTLS or real ingress
+qualification.
 
 Use `cargo xtask module verify-scaffold --generated-port-api-tests-only`
 for an embedded **port-only** profile without an HTTP or GraphQL surface.

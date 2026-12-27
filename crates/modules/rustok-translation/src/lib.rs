@@ -40,13 +40,15 @@ pub use collaboration::{
 pub use error::{TranslationError, TranslationResult};
 pub use exchange::{
     CreateInterchangeExportArtifactInput, DEFAULT_INTERCHANGE_ARTIFACT_EXPIRY_SECONDS,
-    ListInterchangeArtifactsInput, MAX_INTERCHANGE_ARTIFACT_BYTES,
+    InterchangeReferenceFinding, ListInterchangeArtifactsInput, MAX_INTERCHANGE_ARTIFACT_BYTES,
     MAX_INTERCHANGE_ARTIFACT_EXPIRY_SECONDS, MAX_INTERCHANGE_ARTIFACT_LIST_LIMIT,
     MIN_INTERCHANGE_ARTIFACT_EXPIRY_SECONDS, ProcessInterchangeImportArtifactInput,
     ReadInterchangeArtifactInput, StoreInterchangeImportArtifactInput, TranslationExchangeService,
     TranslationInterchangeArtifactContent, TranslationInterchangeArtifactRecord,
     TranslationInterchangeArtifactStatus, TranslationInterchangeConflictReport,
-    TranslationInterchangeDirection, TranslationInterchangeItemOutcome, parse_artifact_document,
+    TranslationInterchangeDirection, TranslationInterchangeItemOutcome,
+    TranslationInterchangeReferenceVerification, parse_artifact_document,
+    verify_interchange_storage_references,
 };
 pub use glossary::{
     CreateGlossaryInput, GlossaryBinding, GlossaryConcept, GlossaryMatchKind, GlossaryRecord,

@@ -214,7 +214,33 @@ read-only credential helper. See the
 [isolated pull worker configuration](../../crates/workers/rustok-registry-validation-worker/README.md#isolated-initial-admission-pull-worker).
 The independent trust verifier still requires its own approved read-only
 registry access for signature and attestation evidence; the pull worker does
-not grant verifier or serving authority.
+not grant verifier or serving authority. Registry access mode and trust-root
+mode are independent: private transport alone never disables transparency
+checking. For an explicitly approved first-party private key-only deployment,
+configure the verifier's dedicated `private_kms_key` policy with exact
+repository identities and pinned Cosign 3.x, as described in the
+[verification worker deployment contract](../../crates/workers/rustok-verification-worker/docs/README.md#explicit-first-party-private-key-trust).
+The application selects one mounted verification endpoint. The verifier
+reads `RUSTOK_VERIFICATION_POLICIES_JSON` and selects one complete policy by
+exact OCI repository; multiple independent private and Marketplace routes
+may coexist, without a cross-mode fallback. Align the application
+trust/capability policy revisions with the policies it uses. Unknown and
+ambiguous repository selectors fail closed. Each route owns a private trust
+cache; separate deployment identities remain necessary for provider IAM
+isolation.
+
+The corresponding publication signer is configured independently and cannot
+sign a different repository. For module builds and Alloy publication, set
+`RUSTOK_MODULE_BUILD_COSIGN_SIGNING_MODE` or
+`RUSTOK_REGISTRY_VALIDATION_COSIGN_SIGNING_MODE` respectively, to
+`transparency_required` or explicitly approved `private_key_only`. The
+optional corresponding `..._COSIGN_SIGNING_ENV_FILE` points to an absolute
+protected provider/CA input mount, not inherited environment. Static
+publication uses mandatory `cosign_signing_mode` and optional
+`cosign_signing_env_file` in its digest-pinned publisher JSON. Align the
+exact OCI target and signer key with the independent verification route and
+configure the parent registry client's trusted CA separately. See the
+[shared signer contract](../../crates/utils/rustok-build-publication/docs/README.md).
 
 The `tenant_id` field is mandatory: a nonnil UUID approves only that tenant and explicit
 JSON `null` approves only platform scope. Omission is invalid; the same

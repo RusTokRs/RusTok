@@ -1,7 +1,7 @@
 # Build publication foundation
 
-This support crate is shared by the untrusted module-build publication path and
-the trusted static-distribution evidence publisher. It prevents credential
+This support crate is shared by untrusted module-build publication, owner-receipted
+Alloy publication and the trusted static-distribution evidence publisher. It prevents credential
 broker and Cosign process handling from diverging between workers.
 
 The credential broker executable and Cosign executable are absolute,
@@ -41,9 +41,54 @@ closes pipes and requests bounded forced settlement, or transfers the exact
 child to the independent abandonment reaper. No output from an uncertain
 exchange becomes credentials.
 
-Cosign accepts only approved cloud/HSM KMS URI schemes. Registry credentials
-are materialized into a private per-command Docker configuration, passed
-through an otherwise cleared environment. The configuration and optional predicate are create-only files in one private
+Cosign accepts only approved cloud/HSM KMS URI schemes. A signer is constructed
+with an immutable exact canonical OCI target; the same Modules-owned validator
+is used by verifier routes. The publication helper rejects a different target
+before readiness, credential acquisition or upload. Direct signature and
+attestation calls reject another repository before staging or invoking Cosign.
+The non-secret authority digest binds executable digest, key reference, target
+and mode for exact local build-result replay; changing one requires owner
+reconciliation of old attempts, not republishing. Both operations explicitly
+select one `CosignSigningMode`:
+
+- `transparency_required`: legacy OCI-tagged evidence with `--use-signing-config=false`
+  and `--tlog-upload=true`; a failed signing attempt does not try private mode.
+- `private_key_only`: the same digest-pinned OCI evidence format with
+  `--use-signing-config=false` and `--tlog-upload=false`. Use only a separate
+  first-party repository with its independently mounted `private_kms_key`
+  verifier route. Private registry authentication is not approval to use this mode.
+
+Registry credentials are materialized into a private per-command Docker config.
+Cosign runs with a cleared environment and a private HOME/TUF/TMP directory.
+Deployments needing a custom CA or provider workload identity can mount the
+optional absolute signing environment file (a regular JSON array of objects
+with `name` and `value`, at most 48 inputs and 64 KiB). For example:
+
+```json
+[
+  {"name":"SSL_CERT_FILE","value":"/run/trust/registry-ca.pem"},
+  {"name":"AWS_ROLE_ARN","value":"arn:aws:iam::123456789012:role/module-signer"},
+  {"name":"AWS_WEB_IDENTITY_TOKEN_FILE","value":"/run/identity/token"}
+]
+```
+
+The supported names are limited to provider identity/credentials, CA paths,
+proxy configuration and Vault transit mount selection. See
+[`signing_environment.rs`](../src/signing_environment.rs). Unknown or repeated
+names, relative credential/CA paths, arbitrary process overrides, `DOCKER_CONFIG`,
+`COSIGN_REPOSITORY`, `PATH`, `HOME`, TLS bypasses and Sigstore root overrides
+are rejected. Explicit Vault and Azure provider authorities require HTTPS.
+Absence of the mount means no extra environment. Provider tokens
+are read from a protected deployment mount, never from request data or logged.
+The signer snapshots the inputs at construction; restart/recreate it to apply a
+changed mount. Mounted credential files referenced by providers may rotate, but explicitly
+selected files/directories must remain available at readiness and before
+Cosign execution; missing mounts fail closed instead of selecting defaults.
+A protected static publisher mount must not be mounted into unrelated build
+sandboxes; the deployment must enforce OS/provider identity isolation. The
+Rust HTTP publisher also requires its own trusted registry CA in the deployed
+system trust store; the Cosign child mount does not modify the parent TLS stack.
+ The configuration and optional predicate are create-only files in one private
 directory, staged after acquiring the signer-local cache lock. Before spawn,
 the signer re-hashes the executable and rechecks that the exact lease covers
 the remaining original deadline. The same deadline covers waiting for the
@@ -55,7 +100,16 @@ discard that generation, so the next invocation cannot reuse its directory.
 Private files are removed best-effort on return or cancellation; cleanup
 failure is logged without credential contents. None of these checks prove
 whole-tree or host-failure containment, remote provider quiescence or absence
-of retained descriptors. Trusted broker/signing execution requires Linux. The shared contract has no raw-key, environment-secret,
+of retained descriptors. Trusted broker/signing execution requires Linux. The shared contract has no raw-key, caller-controlled environment,
 alternate executable, or generation-suffixed path.
 
-Scoped verification covers broker framing, fractional/monotonic expiry, repository rejection, program mutation during lock waits, residual group members, cancellation, cache-generation rotation, and private-input cleanup with local test programs. Real registry/KMS integration and whole-tree containment remain external verification.
+Scoped verification covers broker framing, fractional/monotonic expiry, repository rejection, program mutation during lock waits, residual group members, cancellation, cache-generation rotation, and private-input cleanup with local test programs. The opt-in [KMS publication fixture](../../../../scripts/verify/run-kms-publication-fixture.py) exercises the real shared adapter and independent verifier against disposable TLS Distribution and Vault Transit. The local fixture passed on base `9cd03048f3` with Distribution 2.8.3,
+Cosign 3.1.7 and TLS Vault Transit 1.20.4. It creates a non-exportable ECDSA
+key, uses a token scoped to that key, records three actual Vault signing
+responses, verifies the artifact and signature manifest bytes by digest, and
+checks independent private-policy acceptance and transparency-policy denial.
+It rejects a foreign repository before the broker and rejects an unauthorized
+Vault identity without a signed receipt. Use the optional `--publication-test-binary`
+and `--verification-test-binary` options to replay exact prebuilt fixture tests
+without waiting for Cargo after the local credentials are issued.
+Production provider IAM, public transparency-log acceptance and whole-tree containment remain external verification.

@@ -16,6 +16,13 @@ fn invalid(message: impl Into<String>) -> io::Error {
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    // This is a standalone process, not a library. Tonic's TLS server and
+    // the database client may unify rustls ring and aws-lc-rs features.
+    // Select the workspace's AWS-LC provider explicitly before
+    // either connector can attempt to build a TLS configuration.
+    rustls::crypto::aws_lc_rs::default_provider()
+        .install_default()
+        .map_err(|_| invalid("Could not initialize generated service TLS cryptography"))?;
     let address: SocketAddr = setting("__ENV___GRPC_BIND")?.parse()?;
     let actor: Uuid = setting("__ENV___GRPC_ACTOR")?.parse()?;
     let tenants = setting("__ENV___GRPC_TENANTS")?.split(',').map(str::parse).collect::<Result<Vec<Uuid>, _>>()?;

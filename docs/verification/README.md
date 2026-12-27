@@ -158,9 +158,79 @@ preserved exact history and resumed/no-op replayed.
 [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/51989425801/artifacts/17927718999).
 The terminal receipt now observes exact journal rows under the same lock,
 binds them to signed authorization and target, and publishes a new
-private file without overwriting. Terminal no-clobber and integrity
-evidence is pending CI. Authenticated owner-aware execution
-admission and partial serving are open.
+private file without overwriting. [Run 51991354474](https://github.com/RusTokRs/RusTok/actions/runs/51991354474)
+on `ebd93a8a` passed fifteen exact unit invocations, both physical fixtures,
+stock Core CLI checks and formatting. The signed fixture verified terminal
+replay, exact captured timestamps, partial/tampered receipt refusal and
+no-clobber publication. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/51991354474/artifacts/17928868771).
+Authenticated owner-aware execution admission and partial serving are open.
+The separate `verify-standard-scope-completion` command verifies the
+historical signed request and exact live journal under the migration fence
+in a read-only repeatable-read transaction; it never applies migrations.
+Concurrent writer, foreign identity, internally rehashed forged timestamp
+and live journal drift refusals passed [Run 51993308434](https://github.com/RusTokRs/RusTok/actions/runs/51993308434)
+on `4a9b5b76`, with fifteen exact unit invocations, both physical fixtures,
+stock CLI checks and formatting. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/51993308434/artifacts/17929738571).
+The separate `verify-local-storage` command checks the exact archive digest,
+private existing root, complete file/directory set and all object hashes
+without writes. The targeted isolated roundtrip covers same-size corruption,
+extra/missing entries, symlink/hardlink and missing-root refusal. [Run 51994478194](https://github.com/RusTokRs/RusTok/actions/runs/51994478194)
+on `de835dc6` passed fifteen exact unit invocations, both physical fixtures,
+stock CLI and formatting. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/51994478194/artifacts/17930296160).
+The read-only `observe-standard-scope-schema` and
+`verify-standard-scope-schema` commands bind independent schema evidence
+to the signed permit and exact linked inventory, then compare actual
+schema-only definitions and trigger/index state together with the live
+journal under the migration fence. [Run 51995770883](https://github.com/RusTokRs/RusTok/actions/runs/51995770883)
+on `99c1311d` passed fifteen exact unit invocations, both physical fixtures,
+stock CLI and formatting; NOT NULL drift with unchanged journal was denied.
+[Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/51995770883/artifacts/17930212719).
+Media's owner-local `media verify-references` diagnostic enumerates
+requested-tenant Ready blobs and active asset links from the database
+instead of Storage LIST, reads bodies and compares size/hash, reports
+missing references and unconfirmed PUTs, and never repairs data.
+[Run 51997846761](https://github.com/RusTokRs/RusTok/actions/runs/51997846761) on `85aad2ec`
+passed the exact PostgreSQL 16 Media lifecycle test (two tenants, missing/
+corrupt object, invalid active link and no repair), exact CLI option test
+and seventeen preceding archive/migration checks.
+Translation's owner-local offline reference diagnostic now checks published
+interchange documents, acknowledged fenced zero markers or legacy absence,
+and refuses unresolved lifecycle states from the actual database rows.
+[Run 51999524233](https://github.com/RusTokRs/RusTok/actions/runs/51999524233) on `63b97123`
+passed the exact PostgreSQL 16 Translation owner test and real offline CLI
+including missing/corrupt published document, unresolved publication and
+missing acknowledged zero marker, plus nineteen preceding targeted tests.
+[Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/51999524233/artifacts/17932541913).
+The combined `verify-standard-scope-recovery` command checks the supplied
+owner/tenant roster against exact physical target, terminal journal and
+archive/root evidence, then re-observes the live journal and signed-reference
+schema. It refuses missing/duplicate/foreign/failed reports. [Run 52002944410](https://github.com/RusTokRs/RusTok/actions/runs/52002944410)
+on `0830b083` passed twenty targeted tests, real owner PostgreSQL observations,
+physical coverage refusals, stock CLI checks, async library restore and
+verification. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52002944410/artifacts/17933761706).
+The combined command now requires an independent current signed attestation
+binding the exact coverage bundle, execution/completion/schema evidence
+and separately configured verification key and policy revision. Targeted
+CI evidence: [Run 52004750002](https://github.com/RusTokRs/RusTok/actions/runs/52004750002) on `4e5bb099` passed twenty
+targeted invocations, separate signature/key/policy/expiry/roster refusal
+and live schema recheck. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52004750002/artifacts/17934676794).
+The Backup owner's independent PostgreSQL operation journal now stores
+immutable Reviewed/Migrated/Verified checkpoints with exact retry and
+physical control database pin. The signed execution and combined verification
+CLI require this ledger before successful checkpoint completion. [Run 52008424888](https://github.com/RusTokRs/RusTok/actions/runs/52008424888) passed 21 targeted invocations and scoped formatting, including the actual third-cluster recovery and concurrent conflict/replay checks. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52008424888/artifacts/17934694816).
+The additive Backup catalog indexes only integrity-verified exact archive bytes. [Run 52013775613](https://github.com/RusTokRs/RusTok/actions/runs/52013775613) on `c6999da2` passed 21 targeted invocations and formatting, including actual archive registration, invalid input refusal, exact replay, distinct valid byte streams, pagination, immutable records and stock CLI lookup/list. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52013775613/artifacts/17937003583). Issuer, revocation, rollback protection,
+full tenant/owner coverage, effects and serving admission remain open.
+The optional local Backup vault adapter adds explicitly enrolled private
+root binding, create-only archive copies and live readback before durable
+copy registration. Actual copy, orphan reconciliation and conflict/missing
+refusal passed [Run 52018734407](https://github.com/RusTokRs/RusTok/actions/runs/52018734407) on `6099701a` (21 targeted invocations and scoped formatting). [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52018734407/artifacts/17939564202). Remote storage and retention execution remain open.
+Backup manual holds and separate immutable release receipts plus the bounded
+read-only retention review now protect active holds, journal references,
+registration age and the newest historically recorded managed copies.
+[Run 52058458408](https://github.com/RusTokRs/RusTok/actions/runs/52058458408) on `5d3a8e63` passed all 22 targeted invocations and scoped formatting. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52058458408/artifacts/17954973371). No removal or current authority implied.
+Independent schedule revisions and per-slot claims now record UTC interval
+configuration, revision CAS, no automatic replay and explicit abandonment.
+Targeted schedule CI pending; automatic physical capture is not yet wired.
 
 ## Main Documents
 

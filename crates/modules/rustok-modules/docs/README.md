@@ -1120,8 +1120,15 @@ pull-only worker; exact reviewed references and independently verified local
 payload staging remain owner input. The worker is the only credential
 consumer, and no private error falls back to an anonymous client. Application
 admission owns temporary files across verification, CAS, and cancellation.
-Production credential issuer/signing and mounted platform-specific OCI/PG/rollout
-proof remain pending.
+The opt-in [signed admission rehearsal](../../../../scripts/verify/run-signed-private-admission-fixture.py)
+uses authenticated HTTPS Distribution, actual Cosign, distinct mTLS workers
+and migrated PostgreSQL with durable CAS/RBAC/outbox; it demonstrates one
+inactive admission, fail-closed rejected evidence and exact replay after
+worker loss. The test-support-only catalog fixture seeds published read
+facts, not governance publication. Production provider IAM/KMS signing,
+Marketplace transparency with real public-log evidence and fleet rollout
+remain pending. The verifier routes independent trust policies by exact
+repository, without trying another route when evidence is denied.
 Every required artifact must match the policy's installation/graph/capability
 facts and active observed assignment on the same node and reconciliation
 revision. The owner checks the observed-head revision before and after the
@@ -1372,7 +1379,10 @@ Cosign tag is used only while resolving the signature manifest and never
 becomes installation identity.
 After upload, the publisher reads the manifest back by the SHA-256 of the
 exact bytes it submitted and verifies that identity before returning it to
-Cosign. The upload tag is not used for readback. The component/payload digest
+Cosign. The signer and verifier route selector share the Modules-owned
+`OciArtifactReference::validate_canonical_repository` contract. An exact
+canonical repository and explicit signing mode are pinned by deployment;
+foreign targets fail before credentials or uploads. The upload tag is not used for readback. The component/payload digest
 and this OCI manifest digest are separate immutable identities and are never
 compared for equality. Platform
 build staging rehashes and matches the submitted payload against the completed
@@ -2135,6 +2145,14 @@ obsolete queued and running remote attempts immediately and queues a successor
 only for the latest still-required stage in its canonical owner mode. Both the
 retirement and any successor are revisioned and audited together. Identical
 publication evidence replay does not mutate later stage state.
+Publish-request identities retain the complete `rpr_` plus SHA-256
+command digest (68 characters). Migration
+`m20261226_000355_registry_request_id_width` expands the original seven
+PostgreSQL bounded request-ID columns to the existing 128-byte protocol
+limit without changing stored identities, foreign keys or receipt semantics.
+SQLite already accepts these identifiers, so the migration leaves its schema
+unchanged. PostgreSQL rollback may narrow the columns only if no longer
+identity exists; it must refuse rather than truncate a durable request.
 Artifact upload uses a single owner byte-delivery entrypoint: it validates
 platform-scoped command context, bounds, checksum and content type, verifies
 the physical content-addressed object, then locks the request and current

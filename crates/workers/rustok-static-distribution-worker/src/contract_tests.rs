@@ -105,6 +105,8 @@ pub(crate) fn sample_publisher_config() -> StaticDistributionPublisherConfig {
         cosign_path: root.join("cosign"),
         cosign_digest: valid_digest(),
         cosign_key_reference: "awskms:///arn:aws:kms:us-east-1:123456789012:key/sample".to_string(),
+        cosign_signing_mode: rustok_build_publication::CosignSigningMode::TransparencyRequired,
+        cosign_signing_env_file: None,
         max_artifact_bytes: 500 * 1024 * 1024,
         max_evidence_bytes: 10 * 1024 * 1024,
         publication_timeout_seconds: 600,
@@ -116,6 +118,19 @@ fn publisher_config_validation_invariants() {
     let mut config = sample_publisher_config();
     assert!(config.validate_fields().is_ok());
 
+    let mut missing_mode = serde_json::to_value(&config).unwrap();
+    missing_mode
+        .as_object_mut()
+        .unwrap()
+        .remove("cosign_signing_mode");
+    assert!(serde_json::from_value::<StaticDistributionPublisherConfig>(missing_mode).is_err());
+
+    config.registry = "registry.example.com:443".into();
+    assert!(config.validate_fields().is_err());
+    config = sample_publisher_config();
+    config.repository = "modules/../dist".into();
+    assert!(config.validate_fields().is_err());
+    config = sample_publisher_config();
     config.contract = "wrong.contract".to_string();
     assert!(config.validate_fields().is_err());
 

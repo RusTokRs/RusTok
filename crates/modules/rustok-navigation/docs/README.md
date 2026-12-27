@@ -54,6 +54,10 @@ does not prevent an administrator from setting its menu; an unavailable
 provider prevents writes. Storefront components are contributed through the
 generic `header_navigation` and `footer_navigation` slots.
 
+The owner lookup used by Starter checks the exact location in the bound tenant
+and selects at most one menu ID. The menu service regression covers missing and
+present menus, different locations and different tenants.
+
 ## Known Limitations
 
 Items currently persist static URLs only; Page slug changes do not update a

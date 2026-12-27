@@ -7,6 +7,26 @@ connects to PostgreSQL or Storage, changes a manifest, or admits traffic.
 cargo run -p rustok-backup-archive -- verify platform-backup.tar
 ```
 
+## Optional Backup catalog adapter
+
+The default offline tool remains independent of the Backup control store.
+With `--features catalog-control`, the explicit command
+`catalog-register --archive-sha256 <expected-sha256> <archive.tar>`
+verifies the complete stream, compares its expected digest, and registers
+manifest-derived facts through the typed [Backup owner API](../../modules/rustok-backup/README.md).
+The caller supplies trusted independent control database configuration.
+Catalog registration is an inventory observation, not a coordinated capture,
+provenance or availability receipt, and never grants restoration or serving.
+[Run 52013775613](https://github.com/RusTokRs/RusTok/actions/runs/52013775613) on `c6999da2` passed 21 targeted invocations and formatting, including real archive registration, wrong-digest and truncated-stream refusal, exact replay and the distinct valid padded stream. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52013775613/artifacts/17937003583).
+
+The optional Unix local vault adapter also provides `vault-enroll --confirm`,
+`catalog-store --archive-sha256 <sha256> <archive.tar>` and
+`catalog-verify-copy --archive-sha256 <sha256>` with an explicitly enrolled,
+private dedicated root. It uses the existing archive format verifier and
+same-filesystem create-only publication, independent of application Storage.
+See the [vault owner contract](../../modules/rustok-backup/README.md#managed-local-vault).
+Actual copy roundtrip [Run 52018734407](https://github.com/RusTokRs/RusTok/actions/runs/52018734407) on `6099701a` passed 21 targeted invocations and scoped formatting. Verified create-only publication and readback, exact retry, orphan reconciliation and linked/conflicting/missing/corrupt copy refusal. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52018734407/artifacts/17939564202).
+
 ## Verification boundary
 
 The focused [Platform Backup Roundtrip workflow](../../../.github/workflows/platform-backup-roundtrip.yml)
@@ -650,7 +670,22 @@ new binding marker. Stale/foreign/modified authorizations failed.
 [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/51989425801/artifacts/17927718999).
 The executor now requires a new private completion receipt path and
 observes the actual terminal journal under the same lock before writing
-a no-clobber document. Targeted terminal receipt evidence is pending.
+a no-clobber document. [Run 51991354474](https://github.com/RusTokRs/RusTok/actions/runs/51991354474)
+on `ebd93a8a` passed fifteen exact unit invocations, both physical fixtures,
+stock Core CLI checks and formatting. The signed fixture refused partial,
+tampered and recomputed-hash completion evidence, preserved original journal
+timestamps, and produced identical terminal evidence on replay without
+clobbering a prior file. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/51991354474/artifacts/17928868771).
+
+A separate [read-only terminal verifier](../rustok-migrations/README.md#scope-completion-evidence)
+now rechecks the signed reviewed request, actual linked inventory and full
+live journal under the canonical migration fence. It refuses wrong targets,
+concurrent migration writers and forged or drifted journal timestamps.
+It does not issue authority, repair journal rows, verify owner schema or
+authorize serving. [Run 51993308434](https://github.com/RusTokRs/RusTok/actions/runs/51993308434)
+on `4a9b5b76` verified independent journal observation and refusal of
+concurrent writer, tampered receipt, foreign target and live drift.
+[Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/51993308434/artifacts/17929738571).
 
 ## Stage an archive for restore without touching the installation
 
@@ -719,8 +754,61 @@ Provider-versioned objects are rejected: this command cannot reproduce a
 provider version or know whether restored database records require it.
 S3-compatible and multi-root restore are not implemented by this command.
 
+The reusable `restore_local_storage` and `verify_local_storage` library
+entry points are async and use the caller's Tokio runtime. Archive reads,
+staging and physical directory inspection run on the blocking executor;
+only the standalone CLI constructs a runtime. Callers in the future Backup
+control plane await these typed operations rather than starting a nested
+executor. [Run 52002944410](https://github.com/RusTokRs/RusTok/actions/runs/52002944410) on `0830b083`
+passed all twenty targeted invocations, direct async restore/verification
+in the physical fixture and standalone CLI checks. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52002944410/artifacts/17933761706).
+
+
 Do not route traffic to this directory until the database, module
 compatibility and target deployment settings have been verified together.
+
+### Independently verify restored Local Storage
+
+```sh
+rustok-backup-archive verify-local-storage --writers-drained \
+  --archive-sha256 <reviewed-archive-sha256> ./platform-backup.tar ./existing-private-root
+```
+
+With writers and mount changes fenced by the operator, this Unix-only
+read-only path first verifies all archive bytes and compares the exact
+reviewed archive digest. It then examines the existing private real
+directory, exact expected file and directory set (including hidden
+or extra entries), and reads original object keys through the native
+Local Storage adapter. No extra/missing entry, different payload,
+symlink, hardlink, cross-device descendant, special file or root
+replacement is accepted. The tree index is bounded to 200,000 entries
+and 64 MiB of indexed paths. A missing root is never provisioned.
+The report identifies the archive and host-local root device/inode,
+object count and total bytes, not object keys or contents.
+This observation does not prove writer/mount fencing, source authenticity,
+database owner references, active schema or permission to serve traffic.
+[Run 51994478194](https://github.com/RusTokRs/RusTok/actions/runs/51994478194)
+on `de835dc6` passed fifteen exact unit invocations, both physical fixtures,
+stock CLI checks and formatting. The fixture independently checked three
+objects (8,388,645 bytes, including empty and multipart), exact replay and
+refusal of different bytes, missing/extra/hidden entries, links, wrong
+archive digest and missing root without repair. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/51994478194/artifacts/17930296160).
+
+Archive-perfect bytes do not prove owner references. The separately selected
+owners supply database-first diagnostics: [Media Ready and Active references](../../modules/rustok-media/docs/README.md#restored-ready-reference-verification)
+and [Translation interchange references](../../modules/rustok-translation/docs/README.md#restored-interchange-reference-verification).
+Modules' artifact namespaces and retained copies remain under the
+[existing Modules owner boundary](../../modules/rustok-modules/docs/README.md).
+Backup must compose these independently admitted observations for all actual
+data owners, including custom owners and retained exclusions; no generic
+cross-owner SQL or inference from a module slug.
+The [combined recovery coverage verifier](../rustok-migrations/README.md#review-an-exact-restored-owner-coverage-bundle)
+compares the exact terminal DB/journal, verified archive and host-local
+Storage placement from nominated owner/tenant observations and rechecks
+the live journal and schema. It now requires purpose-specific independent
+signed verification evidence, with a distinct configured key and current
+policy revision; neither an unsigned roster nor the signature alone grants
+serving authority.
 
 ## Format 3
 

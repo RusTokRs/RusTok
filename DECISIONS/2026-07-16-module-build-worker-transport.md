@@ -107,6 +107,32 @@ and platform-admission facts only through owner operations. This keeps registry
 credentials and trust roots outside the server, Alloy, MCP, AI, and module
 runtime while preserving one canonical publication authority.
 
+The verifier may serve multiple independently approved trust classes on one
+authenticated listener. Deployment configuration supplies a bounded routing
+table of exact canonical OCI repositories, with one complete verification
+policy and independent trust cache for each disjoint route. Repository
+identity selects the route before revision, signer, evidence or subprocess
+checks; request revisions only confirm the selected policy. Neither rejection
+nor infrastructure loss permits a different route. Active and retiring roots
+share the selected repository scope and cannot mix private key-only trust with
+transparency verification. This fulfills the explicit routing requirement of
+the consolidation plan without a new server-side trust authority or a
+caller-selected policy. The selected credential environment is deployment
+owned; use separate deployed identities when provider IAM isolation is
+needed.
+
+The shared `rustok-build-publication` signer is also deployment-bound to one
+exact canonical OCI repository (using Modules' same selector validation) and
+one mandatory `transparency_required` or `private_key_only` mode. It rejects
+foreign targets before credential acquisition or uploads, and rejects foreign
+subjects before Cosign. Both signature and attestation commands use the same
+explicit log-upload setting; signing failure never switches classes. A bounded
+protected provider/CA mount can supply only allow-listed inputs to the fixed
+signer, excluding registry credential routing, trust-policy overrides and
+ambient environment. The static publisher reads its own configured mount;
+Cargo and untrusted OCI jobs do not receive its contents. Provider IAM and
+OS/mount isolation, and independent verifier acceptance, remain separate gates.
+
 Rust components use the current native Rust Component Model path: pinned Cargo
 builds the SDK-generated guest against `wasm32-wasip2`, and `wasm-tools`
 performs post-build inspection. `cargo-component` is not a parallel or fallback

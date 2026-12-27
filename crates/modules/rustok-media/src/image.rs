@@ -1443,8 +1443,12 @@ mod tests {
             let (started_tx, started_rx) = tokio::sync::oneshot::channel();
             let (release_tx, release_rx) = std::sync::mpsc::channel();
             let blocker = tokio::task::spawn_blocking(move || {
-                let _ = started_tx.send(());
-                let _ = release_rx.recv();
+                started_tx
+                    .send(())
+                    .expect("blocking test worker must start");
+                release_rx
+                    .recv()
+                    .expect("blocking test worker must be released");
             });
             started_rx.await.unwrap();
 

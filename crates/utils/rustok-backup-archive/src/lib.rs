@@ -1,5 +1,12 @@
 //! Offline packing, verification, and restore staging of PostgreSQL + Storage backups.
 
+#[cfg(feature = "catalog-control")]
+mod catalog;
+#[cfg(feature = "catalog-control")]
+pub use catalog::verified_catalog_facts;
+#[cfg(all(feature = "catalog-control", unix))]
+pub mod vault;
+
 mod capture;
 mod composition;
 mod identity;
@@ -28,7 +35,7 @@ pub use restore_db::{
     DatabaseRestore, ReviewedDatabaseRestore, restore_database, restore_database_full,
     restore_database_partial,
 };
-pub use restore_storage::restore_local_storage;
+pub use restore_storage::{LocalStorageVerification, restore_local_storage, verify_local_storage};
 pub use restored_request::{
     prepare_full_migration_request, prepare_partial_migration_request,
     prepare_standard_scope_review,

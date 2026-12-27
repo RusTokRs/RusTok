@@ -8,11 +8,16 @@ use std::{
     path::PathBuf,
 };
 
+use rustok_backup::{ControlDatabaseConfig, RecoveryLedger, RecoveryOperationBinding};
 use rustok_migrations::{
     InstallationSchema,
     execution::{
-        ExecutionPhase, RestoredPhasePreview, StandardScopeExecutionAuthorization, StepRunner,
-        review_standard_scope_request,
+        ExecutionPhase, RestoredOwnerCoverageBundle, RestoredPhasePreview,
+        StandardScopeCompletionReceipt, StandardScopeExecutionAuthorization,
+        StandardScopeSchemaEvidence, StandardScopeVerificationAttestation,
+        StandardScopeVerificationContext, StepRunner, observe_standard_scope_schema_reference,
+        review_standard_scope_request, verify_attested_standard_scope_recovery,
+        verify_standard_scope_completion, verify_standard_scope_schema,
     },
     installation_inventory, pending_installation_migrations,
     verification::APPLIED_STEP_PREFIX,
@@ -20,7 +25,7 @@ use rustok_migrations::{
 use sea_orm_migration::sea_orm::Database;
 
 const PHASE_LIMIT: u64 = 1024 * 1024;
-const USAGE: &str = "usage: rustok-migrate <up [--phase <json-file> | --schema iggy]|status|review-standard-scope --acknowledge <sha256> <request.json>|restore-standard-scope --isolated-target --acknowledge <sha256> --authorization <permit.json> --completion <receipt.json> <request.json>|restore-phase --schema standard|iggy --isolated-target --acknowledge <sha256> <request.json>>";
+const USAGE: &str = "usage: rustok-migrate <up [--phase <json-file> | --schema iggy]|status|review-standard-scope --acknowledge <sha256> <request.json>|restore-standard-scope --isolated-target --acknowledge <sha256> --authorization <permit.json> --completion <receipt.json> <request.json>|verify-standard-scope-completion --isolated-target --acknowledge <sha256> --authorization <permit.json> --completion <receipt.json> <request.json>|observe-standard-scope-schema --writers-drained --pg-dump <pg_dump>|verify-standard-scope-schema --isolated-target --writers-drained --acknowledge <sha256> --authorization <permit.json> --completion <receipt.json> --schema-evidence <schema.json> --pg-dump <pg_dump> <request.json>|verify-standard-scope-recovery --isolated-target --writers-drained --acknowledge <sha256> --authorization <permit.json> --completion <receipt.json> --schema-evidence <schema.json> --pg-dump <pg_dump> --coverage <bundle.json> --attestation <verification.json> <request.json>|restore-phase --schema standard|iggy --isolated-target --acknowledge <sha256> <request.json>>";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Command {
@@ -33,6 +38,24 @@ enum Command {
         acknowledgement: String,
         authorization: PathBuf,
         completion: PathBuf,
+        path: PathBuf,
+    },
+    VerifyStandardScopeCompletion {
+        acknowledgement: String,
+        authorization: PathBuf,
+        completion: PathBuf,
+        path: PathBuf,
+    },
+    ObserveStandardScopeSchema {
+        pg_dump: PathBuf,
+    },
+    VerifyStandardScopeSchema {
+        acknowledgement: String,
+        authorization: PathBuf,
+        completion: PathBuf,
+        evidence: PathBuf,
+        pg_dump: PathBuf,
+        coverage: Option<(PathBuf, PathBuf)>,
         path: PathBuf,
     },
     ReviewStandardScope {
@@ -99,8 +122,10 @@ fn parse_command(arguments: &[String]) -> Result<Command, Box<dyn Error + Send +
             completion_flag,
             completion,
             path,
-        ] if command == "restore-standard-scope"
-            && isolated == "--isolated-target"
+        ] if matches!(
+            command.as_str(),
+            "restore-standard-scope" | "verify-standard-scope-completion"
+        ) && isolated == "--isolated-target"
             && ack_flag == "--acknowledge"
             && authorization_flag == "--authorization"
             && completion_flag == "--completion"
@@ -109,10 +134,125 @@ fn parse_command(arguments: &[String]) -> Result<Command, Box<dyn Error + Send +
             && !authorization.trim().is_empty()
             && !path.trim().is_empty() =>
         {
-            Ok(Command::ExecuteStandardScope {
+            if command == "restore-standard-scope" {
+                Ok(Command::ExecuteStandardScope {
+                    acknowledgement: acknowledgement.clone(),
+                    authorization: authorization.into(),
+                    completion: completion.into(),
+                    path: path.into(),
+                })
+            } else {
+                Ok(Command::VerifyStandardScopeCompletion {
+                    acknowledgement: acknowledgement.clone(),
+                    authorization: authorization.into(),
+                    completion: completion.into(),
+                    path: path.into(),
+                })
+            }
+        }
+        [command, drained, flag, pg_dump]
+            if command == "observe-standard-scope-schema"
+                && drained == "--writers-drained"
+                && flag == "--pg-dump"
+                && !pg_dump.trim().is_empty() =>
+        {
+            Ok(Command::ObserveStandardScopeSchema {
+                pg_dump: pg_dump.into(),
+            })
+        }
+        [
+            command,
+            isolated,
+            drained,
+            ack_flag,
+            acknowledgement,
+            authorization_flag,
+            authorization,
+            completion_flag,
+            completion,
+            evidence_flag,
+            evidence,
+            dump_flag,
+            pg_dump,
+            path,
+        ] if command == "verify-standard-scope-schema"
+            && isolated == "--isolated-target"
+            && drained == "--writers-drained"
+            && ack_flag == "--acknowledge"
+            && authorization_flag == "--authorization"
+            && completion_flag == "--completion"
+            && evidence_flag == "--schema-evidence"
+            && dump_flag == "--pg-dump"
+            && [
+                acknowledgement,
+                authorization,
+                completion,
+                evidence,
+                pg_dump,
+                path,
+            ]
+            .iter()
+            .all(|arg| !arg.trim().is_empty()) =>
+        {
+            Ok(Command::VerifyStandardScopeSchema {
                 acknowledgement: acknowledgement.clone(),
                 authorization: authorization.into(),
                 completion: completion.into(),
+                evidence: evidence.into(),
+                pg_dump: pg_dump.into(),
+                coverage: None,
+                path: path.into(),
+            })
+        }
+        [
+            command,
+            isolated,
+            drained,
+            ack_flag,
+            acknowledgement,
+            authorization_flag,
+            authorization,
+            completion_flag,
+            completion,
+            evidence_flag,
+            evidence,
+            dump_flag,
+            pg_dump,
+            coverage_flag,
+            coverage,
+            attestation_flag,
+            attestation,
+            path,
+        ] if command == "verify-standard-scope-recovery"
+            && isolated == "--isolated-target"
+            && drained == "--writers-drained"
+            && ack_flag == "--acknowledge"
+            && authorization_flag == "--authorization"
+            && completion_flag == "--completion"
+            && evidence_flag == "--schema-evidence"
+            && dump_flag == "--pg-dump"
+            && coverage_flag == "--coverage"
+            && attestation_flag == "--attestation"
+            && [
+                acknowledgement,
+                authorization,
+                completion,
+                evidence,
+                pg_dump,
+                coverage,
+                attestation,
+                path,
+            ]
+            .iter()
+            .all(|arg| !arg.trim().is_empty()) =>
+        {
+            Ok(Command::VerifyStandardScopeSchema {
+                acknowledgement: acknowledgement.clone(),
+                authorization: authorization.into(),
+                completion: completion.into(),
+                evidence: evidence.into(),
+                pg_dump: pg_dump.into(),
+                coverage: Some((coverage.into(), attestation.into())),
                 path: path.into(),
             })
         }
@@ -130,7 +270,7 @@ fn parse_command(arguments: &[String]) -> Result<Command, Box<dyn Error + Send +
         [command] if command == "status" => Ok(Command::Status),
         [] => Err(invalid_input(format!("missing command; {USAGE}"))),
         [command] => Err(invalid_input(format!(
-            "unsupported command {command:?}; only up, status, review-standard-scope, restore-standard-scope and restore-phase are allowed",
+            "unsupported command {command:?}; only up, status, review-standard-scope, restore-standard-scope, verify-standard-scope-completion, observe-standard-scope-schema, verify-standard-scope-schema, verify-standard-scope-recovery and restore-phase are allowed",
         ))),
         _ => Err(invalid_input(format!("invalid arguments; {USAGE}"))),
     }
@@ -143,6 +283,21 @@ fn read_phase(reader: impl Read) -> Result<ExecutionPhase, Box<dyn Error + Send 
         return Err(invalid_input("phase request exceeds 1 MiB"));
     }
     Ok(serde_json::from_slice(&bytes)?)
+}
+
+fn recovery_binding(
+    preview: &RestoredPhasePreview,
+    permit: &StandardScopeExecutionAuthorization,
+) -> RecoveryOperationBinding {
+    RecoveryOperationBinding {
+        operation_id: permit.payload.operation_id,
+        actor_id: permit.payload.actor_id,
+        reviewed_request_sha256: preview.acknowledgement_sha256.clone(),
+        archive_sha256: preview.request.archive_sha256.clone(),
+        target_release_receipt_digest: permit.payload.target_release_receipt_digest.clone(),
+        target_database: preview.request.phase.isolated_database.clone(),
+        target_identity: preview.request.phase.database_identity.clone(),
+    }
 }
 
 async fn run() -> Result<(), Box<dyn Error + Send + Sync>> {
@@ -163,6 +318,133 @@ async fn run() -> Result<(), Box<dyn Error + Send + Sync>> {
         .map_err(|_| invalid_input("DATABASE_URL must be set for rustok-migrate"))?;
     if database_url.trim().is_empty() {
         return Err(invalid_input("DATABASE_URL must not be empty"));
+    }
+    if let Command::ObserveStandardScopeSchema { pg_dump } = &command {
+        let inventory = InstallationSchema::Standard.inventory()?;
+        let evidence =
+            observe_standard_scope_schema_reference(&database_url, &inventory, pg_dump).await?;
+        println!("{}", serde_json::to_string_pretty(&evidence)?);
+        return Ok(());
+    }
+    if let Command::VerifyStandardScopeSchema {
+        acknowledgement,
+        authorization,
+        completion,
+        evidence,
+        pg_dump,
+        coverage,
+        path,
+    } = &command
+    {
+        let trusted_key = env::var("RUSTOK_RESTORE_AUTHORITY_PUBLIC_KEY").map_err(|_| {
+            invalid_input("independent RUSTOK_RESTORE_AUTHORITY_PUBLIC_KEY is required")
+        })?;
+        let verification_trust = if coverage.is_some() {
+            Some((
+                env::var("RUSTOK_RESTORE_VERIFICATION_PUBLIC_KEY").map_err(|_| {
+                    invalid_input("independent RUSTOK_RESTORE_VERIFICATION_PUBLIC_KEY is required")
+                })?,
+                env::var("RUSTOK_RESTORE_VERIFICATION_POLICY_REVISION").map_err(|_| {
+                    invalid_input(
+                        "independent RUSTOK_RESTORE_VERIFICATION_POLICY_REVISION is required",
+                    )
+                })?,
+            ))
+        } else {
+            None
+        };
+        let preview = RestoredPhasePreview::read(File::open(path)?)?;
+        let permit = StandardScopeExecutionAuthorization::read(File::open(authorization)?)?;
+        let receipt = StandardScopeCompletionReceipt::read(File::open(completion)?)?;
+        let evidence = StandardScopeSchemaEvidence::read(File::open(evidence)?)?;
+        if let Some((coverage_path, attestation_path)) = coverage {
+            let (verification_key, verification_policy_revision) = verification_trust
+                .ok_or_else(|| invalid_input("independent verification trust required"))?;
+            let coverage = RestoredOwnerCoverageBundle::read(File::open(coverage_path)?)?;
+            let attestation =
+                StandardScopeVerificationAttestation::read(File::open(attestation_path)?)?;
+            let report = verify_attested_standard_scope_recovery(
+                &database_url,
+                InstallationSchema::Standard.inventory()?,
+                StandardScopeVerificationContext {
+                    preview: &preview,
+                    acknowledgement,
+                    execution: &permit,
+                    execution_key: &trusted_key,
+                    completion: &receipt,
+                    schema: &evidence,
+                    pg_dump,
+                    coverage: &coverage,
+                    attestation: &attestation,
+                    verification_key: &verification_key,
+                    verification_policy_revision: &verification_policy_revision,
+                },
+            )
+            .await?;
+            let ledger = RecoveryLedger::connect(ControlDatabaseConfig::from_env()?).await?;
+            let binding = recovery_binding(&preview, &permit);
+            let report_digest = rustok_api::manifest_hash::hash_manifest(&report)?;
+            let recorded = ledger
+                .record_verified(&binding, &receipt.receipt_sha256, &report_digest)
+                .await;
+            let close = ledger.close().await;
+            match (recorded, close) {
+                (Ok(_), Ok(())) => {}
+                (Err(error), Ok(())) | (Ok(_), Err(error)) => return Err(error.into()),
+                (Err(error), Err(cleanup)) => {
+                    return Err(io::Error::other(format!(
+                        "{error}; Backup control cleanup: {cleanup}"
+                    ))
+                    .into());
+                }
+            }
+            println!("{}", serde_json::to_string_pretty(&report)?);
+        } else {
+            verify_standard_scope_schema(
+                &database_url,
+                InstallationSchema::Standard.inventory()?,
+                &preview,
+                acknowledgement,
+                &permit,
+                &trusted_key,
+                &receipt,
+                &evidence,
+                pg_dump,
+            )
+            .await?;
+            println!(
+                "isolated Standard scope terminal journal and schema definitions match signed reference; owner-data, storage and serving not authorized"
+            );
+        }
+        return Ok(());
+    }
+    if let Command::VerifyStandardScopeCompletion {
+        acknowledgement,
+        authorization,
+        completion,
+        path,
+    } = &command
+    {
+        let trusted_key = env::var("RUSTOK_RESTORE_AUTHORITY_PUBLIC_KEY").map_err(|_| {
+            invalid_input("independent RUSTOK_RESTORE_AUTHORITY_PUBLIC_KEY is required")
+        })?;
+        let preview = RestoredPhasePreview::read(File::open(path)?)?;
+        let permit = StandardScopeExecutionAuthorization::read(File::open(authorization)?)?;
+        let receipt = StandardScopeCompletionReceipt::read(File::open(completion)?)?;
+        verify_standard_scope_completion(
+            &database_url,
+            InstallationSchema::Standard.inventory()?,
+            &preview,
+            acknowledgement,
+            &permit,
+            &trusted_key,
+            &receipt,
+        )
+        .await?;
+        println!(
+            "isolated Standard scope terminal journal matches historical signed request and live target; schema, storage and serving not authorized"
+        );
+        return Ok(());
     }
     if let Command::ExecuteStandardScope {
         acknowledgement,
@@ -192,6 +474,8 @@ async fn run() -> Result<(), Box<dyn Error + Send + Sync>> {
         let preview = RestoredPhasePreview::read(File::open(path)?)?;
         let permit = StandardScopeExecutionAuthorization::read(File::open(authorization)?)?;
         let inventory = InstallationSchema::Standard.inventory()?;
+        let binding = recovery_binding(&preview, &permit);
+        let ledger = RecoveryLedger::connect(ControlDatabaseConfig::from_env()?).await?;
         let runner = StepRunner::connect_authorized_standard_scope(
             &database_url,
             inventory,
@@ -201,7 +485,7 @@ async fn run() -> Result<(), Box<dyn Error + Send + Sync>> {
             &trusted_key,
         )
         .await?;
-        return drive_scope_runner(runner, completion).await;
+        return drive_scope_runner(runner, completion, ledger, binding).await;
     }
     // The explicitly selected target's executable inventory is compared to
     // the acknowledged export before connecting to the restored database.
@@ -248,7 +532,10 @@ async fn run() -> Result<(), Box<dyn Error + Send + Sync>> {
         Command::Status
         | Command::RestorePhase { .. }
         | Command::ReviewStandardScope { .. }
-        | Command::ExecuteStandardScope { .. } => {
+        | Command::ExecuteStandardScope { .. }
+        | Command::VerifyStandardScopeCompletion { .. }
+        | Command::ObserveStandardScopeSchema { .. }
+        | Command::VerifyStandardScopeSchema { .. } => {
             unreachable!("command returned before selecting the ordinary write plan")
         }
     }
@@ -285,27 +572,44 @@ async fn run_up(
 async fn drive_scope_runner(
     mut runner: StepRunner,
     completion: &std::path::Path,
+    ledger: RecoveryLedger,
+    binding: RecoveryOperationBinding,
 ) -> Result<(), Box<dyn Error + Send + Sync>> {
     let result: Result<(), Box<dyn Error + Send + Sync>> = async {
+        ledger.begin(&binding).await?;
         while let Some(name) = runner.apply_next().await? {
             println!("{APPLIED_STEP_PREFIX}{name}");
         }
         let receipt = runner.observe_standard_scope_completion().await?;
         receipt.write_new(completion)?;
+        ledger
+            .record_migrated(&binding, &receipt.receipt_sha256)
+            .await?;
         Ok(())
     }
     .await;
     let close = runner.close().await;
-    match (result, close) {
+    let ledger_close = ledger.close().await;
+    let execution: Result<(), Box<dyn Error + Send + Sync>> = match (result, close) {
         (Err(error), Err(cleanup)) => {
-            return Err(io::Error::other(format!("{error}; session cleanup: {cleanup}")).into());
+            Err(io::Error::other(format!("{error}; migration cleanup: {cleanup}")).into())
         }
-        (Err(error), _) => return Err(error),
-        (_, Err(error)) => return Err(error.into()),
+        (Err(error), Ok(())) => Err(error),
+        (Ok(()), Err(error)) => Err(error.into()),
+        (Ok(()), Ok(())) => Ok(()),
+    };
+    match (execution, ledger_close) {
         (Ok(()), Ok(())) => {}
+        (Err(error), Ok(())) => return Err(error),
+        (Ok(()), Err(error)) => return Err(error.into()),
+        (Err(error), Err(cleanup)) => {
+            return Err(
+                io::Error::other(format!("{error}; Backup control cleanup: {cleanup}")).into(),
+            );
+        }
     }
     println!(
-        "isolated Standard scope data migrations complete; receipt saved; serving not authorized"
+        "isolated Standard scope data migrations complete; receipt and independent journal saved; serving not authorized"
     );
     Ok(())
 }

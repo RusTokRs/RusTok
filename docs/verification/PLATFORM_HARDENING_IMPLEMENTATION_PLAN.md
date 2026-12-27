@@ -633,9 +633,105 @@ structurally rather than through a broad text allowlist.
      synthetic isolated data DDL, failure/resume/no-op and wrong authority
      refusal. The executor now emits a private no-clobber completion receipt
      from the actual locked terminal journal, bound to exact permit,
-     request, physical target and retained/deferred scope. Receipt evidence
-     is pending CI; issuer integration, endpoint/data-owner contracts,
-     durable authenticated operation admission and serving remain separate.
+     request, physical target and retained/deferred scope.
+     [Run 51991354474](https://github.com/RusTokRs/RusTok/actions/runs/51991354474)
+     on `ebd93a8a` passed fifteen exact unit invocations, both physical
+     fixtures, stock CLI checks and formatting. Exact original timestamps,
+     terminal replay, partial/tampered receipt refusal and no-clobber
+     publication were verified. Issuer integration, endpoint/data-owner
+     contracts, durable authenticated operation admission and serving remain
+     separate.
+     A separate read-only terminal verifier reconstructs the reviewed receipt
+     against the linked inventory and historical signature, then compares
+     exact physical identity and journal under the migration writer fence
+     in a read-only transaction. [Run 51993308434](https://github.com/RusTokRs/RusTok/actions/runs/51993308434)
+     on `4a9b5b76` passed fifteen exact unit invocations, both physical
+     fixtures, stock CLI checks and formatting; live drift, forged receipt
+     and concurrent writer denied. This is not current policy, authenticated
+     execution time, live schema or Storage admission.
+     The separate exact Local Storage verifier checks the reviewed archive
+     digest, actual existing private physical root, complete file/directory
+     set and object hashes and lengths without repair or provisioning.
+     [Run 51994478194](https://github.com/RusTokRs/RusTok/actions/runs/51994478194)
+     on `de835dc6` passed fifteen exact unit invocations, both physical
+     fixtures, stock CLI and formatting; three objects verified and drift,
+     hidden/extra/missing entries, links and missing root refused.
+     The separate schema definition verifier now compares actual normalized
+     PostgreSQL 16 schema-only dump and trigger/index state in the locked
+     journal snapshot with independently observed, signed-reference evidence
+     for the exact linked inventory. [Run 51995770883](https://github.com/RusTokRs/RusTok/actions/runs/51995770883)
+     on `99c1311d` passed fifteen exact unit invocations, both physical
+     fixtures, stock CLI and formatting; real schema drift with unchanged
+     journal was refused. This does not authenticate reference provenance or
+     verify full owner data, extension internals, policy or serving.
+     Media now has a database-first owner-local Ready blob and active asset
+     reference diagnostic, verifying all requested-tenant Ready object
+     bodies and reporting missing objects, metadata conflicts and
+     unconfirmed PUTs without mutation. [Run 51997846761](https://github.com/RusTokRs/RusTok/actions/runs/51997846761)
+     on `85aad2ec` passed the exact Media PostgreSQL 16 owner test (two
+     tenants, missing/corrupt object, invalid active link, unchanged rows
+     and second tenant) and CLI option check.
+     Translation is another direct native Storage data owner: its private
+     interchange objects require owner-authored job/key/length/hash and
+     acknowledged expiry marker verification. The new offline database-first
+     diagnostic covers these states and refuses unresolved publication,
+     processing and cleanup without replay. [Run 51999524233](https://github.com/RusTokRs/RusTok/actions/runs/51999524233)
+     on `63b97123` passed the actual PostgreSQL 16 Translation owner and
+     standalone CLI check, plus nineteen preceding targeted tests.
+     A combined read-only verifier now joins nominated owner/tenant
+     observations (exact physical DB/journal under the canonical writer
+     fence and local root placement) to the archive and migration receipt
+     and rechecks live schema and journal. [Run 52002944410](https://github.com/RusTokRs/RusTok/actions/runs/52002944410)
+     on `0830b083` passed twenty targeted checks, actual owner PostgreSQL
+     observations, exact coverage refusals, direct async Storage restore
+     and verification after removing nested runtime construction.
+     Independent current verification attestation is now required for the
+     combined verifier: distinct trusted Ed25519 verification key,
+     configured policy revision, bounded validity, exact signed execution,
+     completion, schema and coverage packet digests. Targeted evidence is
+     confirmed by [Run 52004750002](https://github.com/RusTokRs/RusTok/actions/runs/52004750002) on `4e5bb099`: twenty
+     targeted invocations, live recheck and independent signature, policy,
+     expiry and modified roster refusal.
+     Backup owner backend now hosts an append-only Reviewed/Migrated/Verified
+     recovery operation ledger on an explicitly initialized private
+     independent PostgreSQL cluster, with exact physical pin, immutable
+     binding, predecessor checks and exact retry. The signed changed-scope
+     CLI records review before DDL, completion and attested verification
+     before reporting success. [Run 52008424888](https://github.com/RusTokRs/RusTok/actions/runs/52008424888) on `fba4f628` passed 21
+     targeted invocations and formatting with actual third-cluster checkpoint
+     persistence, conflict and replay refusal/verification.
+     The additive immutable archive catalog now indexes verified exact bytes
+     through the optional typed offline archive adapter, with bounded listing
+     and stable replay. [Run 52013775613](https://github.com/RusTokRs/RusTok/actions/runs/52013775613) on `c6999da2` passed 21
+     targeted invocations and formatting, including actual verified bytes,
+     wrong-digest/truncation refusal, exact replay, pagination, reconnect and
+     immutable records. Availability, coordinated capture,
+     holds and retention remain open. Local Unix vault enrollment, private
+     content-addressed create-only publication, full readback and independent
+     immutable copy records are implemented; actual vault replay and refusal
+     evidence passed [Run 52018734407](https://github.com/RusTokRs/RusTok/actions/runs/52018734407) on `6099701a` (21 targeted invocations and scoped formatting).
+     An actual private copy was verified; exact orphan replay, linked/conflicting
+     destination and missing/corrupt recorded copy refusal passed. Remote replication and current mount admission
+     remain separate.
+     Manual archive holds with immutable exact release and current diagnostic
+     retention review protect the newest recorded managed copies, registration
+     age, active holds and every recovery journal reference. [Run 52058458408](https://github.com/RusTokRs/RusTok/actions/runs/52058458408) on `5d3a8e63` passed all 22 targeted invocations and scoped formatting. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52058458408/artifacts/17954973371).
+     Current operator authority, transactional deletion fence and actual
+     physical retention execution remain open.
+     Independent UTC interval schedule revisions, exclusive due-slot claims and
+     explicit abandonment record scheduling state; no automatic replay or capture
+     authority. Targeted schedule CI pending; worker and terminal capture remain open.
+     Production issuer and authenticated placement, complete roster,
+     revocation, control-store rollback protection, external reconciliation,
+     operation claims, full Core registration and serving remain separate.
+     Modules' owner-specific artifact-data snapshots, references and
+     protected copy verification stay with the existing Modules control
+     plane; reuse its admitted evidence rather than inspecting its tables
+     from Backup. Forum's direct Storage usage is test infrastructure;
+     its attachment ownership is through Media. This source inventory is
+     not exhaustive admission for independent/custom owners. All tenant and
+     owner coverage, database/root admission, Media rendition/lifecycle,
+     external references and effects remain separate.
      Verify empty
      and retained-data cases, preserve owner rows/objects/history and expose
      partial outcome; Core, active dependency, integrity and security failures

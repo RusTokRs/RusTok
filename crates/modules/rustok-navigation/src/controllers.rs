@@ -653,8 +653,7 @@ mod public_channel_tests {
             } else {
                 assert_eq!(
                     result
-                        .err()
-                        .expect("gate must deny the menu")
+                        .expect_err("gate must deny the menu")
                         .into_response()
                         .status(),
                     status

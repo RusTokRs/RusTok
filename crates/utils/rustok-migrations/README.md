@@ -594,7 +594,167 @@ The receipt is not signed, current or serving admission; the recipient
 must reverify the signed permit and current owner/schema/Storage/effects.
 The receipt's digest detects accidental changes; recomputing a hash is not
 a signature. Active schema, Storage and serving are always false.
-Targeted terminal journal, refusal and no-clobber evidence is pending CI.
+[Run 51991354474](https://github.com/RusTokRs/RusTok/actions/runs/51991354474) on `ebd93a8a`
+passed fifteen exact unit invocations, both physical fixtures, stock Core CLI
+checks and formatting. The signed fixture refused incomplete or tampered
+completion (including recomputed hashes), preserved captured timestamps,
+observed identical terminal evidence on replay and refused overwrites.
+The stock CLI refused missing authority and an existing completion path
+before contacting the database. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/51991354474/artifacts/17928868771).
+
+Use a separate read-only observation, with the same reviewed request,
+original signed permit, independently trusted public key and receipt:
+
+```sh
+RUSTOK_RESTORE_AUTHORITY_PUBLIC_KEY=<trusted-base64-key> \
+  DATABASE_URL=<isolated-target-url> rustok-migrate verify-standard-scope-completion \
+  --isolated-target --acknowledge <reviewed-sha256> \
+  --authorization permit.json --completion receipt.json request.json
+```
+
+The verifier reconstructs the receipt from the exact reviewed linked
+inventory and historical signature before connecting. It takes the same
+migration writer fence on a fresh non-reconnecting session, then compares
+the complete journal (including new-step timestamps) and physical database
+identity in a read-only repeatable-read transaction. It neither creates a
+journal nor changes rows, files, or DDL. A concurrent writer, divergent
+journal, changed receipt, foreign target or wrong key fails closed.
+Historical signature verification accepts a well-formed expired permit for
+diagnostics only; it does not prove the time or authorization of execution,
+current operator policy, or release revocation. The digest-bound unsigned
+receipt is not an authenticated operation ledger. An exact live journal
+is not verification of active schema, Storage, external effects or serving.
+[Run 51993308434](https://github.com/RusTokRs/RusTok/actions/runs/51993308434)
+on `4a9b5b76` passed fifteen exact unit invocations, both physical fixtures,
+stock CLI checks and formatting. The fixture verified the separate live
+journal check, writer conflict, foreign target, rehashed forged receipt and
+live row drift refusal without repair; expired historical signatures could
+be inspected but continued to block DDL. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/51993308434/artifacts/17929738571).
+
+### Independent reference schema definition evidence
+
+Prepare an independent isolated PostgreSQL 16 reference with the exact target
+owner schema and role/privilege definitions, including any explicitly retained
+omitted-owner schema. Keep writers drained and use the trusted PostgreSQL 16
+tool installed for the operator. Observe its definitions before issuing the
+signed execution permit:
+
+```sh
+DATABASE_URL=<independent-private-reference-url> rustok-migrate \
+  observe-standard-scope-schema --writers-drained --pg-dump /path/to/pg_dump > schema.json
+```
+
+The receipt includes the reference's physical identity, the linked target
+inventory digest and an exact digest of the normalized schema-only dump,
+server/tool versions and internal trigger/index states. It reads no
+application table rows. The independent authority reviews the reference's
+actual owner provenance and attests the canonical `sha256:` manifest digest
+of this typed evidence in `target_schema_evidence_digest`. A schema observed
+from an arbitrary database, or an archive's self-supplied reference, is not
+authority. The reference and restored target cannot be the same physical DB.
+
+```sh
+RUSTOK_RESTORE_AUTHORITY_PUBLIC_KEY=<trusted-base64-key> \
+  DATABASE_URL=<isolated-target-url> rustok-migrate verify-standard-scope-schema \
+  --isolated-target --writers-drained --acknowledge <reviewed-sha256> \
+  --authorization permit.json --completion receipt.json --schema-evidence schema.json \
+  --pg-dump /path/to/pg_dump request.json
+```
+
+The verifier compares the exact journal and schema definitions in the same
+read-only snapshot under the migration fence. A changed schema with the
+same migration journal, invalid indexes, different reference digest or
+self-reference is refused. Comparison is intentionally exact, not a
+semantic equivalence algorithm; differences in versions, owners, ACLs or
+dump order cause a conservative refusal. The diagnostic does not certify
+all extension internals, role memberships, reference provenance, schema
+compatibility, database owner data, Storage, external effects or serving.
+An independent current authority still needs to validate those boundaries;
+no ordinary startup or migration prefix checks are relaxed. Targeted schema
+reference observation evidence: [Run 51995770883](https://github.com/RusTokRs/RusTok/actions/runs/51995770883)
+on `99c1311d` passed fifteen exact unit invocations, both physical fixtures,
+stock Core CLI checks and formatting. The independently replayed owner
+schema matched the isolated restored schema; removing NOT NULL without
+changing the journal was refused and left the changed structure untouched.
+[Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/51995770883/artifacts/17930212719).
+
+### Review an exact restored owner coverage bundle
+
+The owner diagnostics for Media and Translation produce
+`recovery_observation` only for isolated PostgreSQL on a verified Unix Local
+Storage root. Each uses the Core migration observation contract in its own
+read-only snapshot and holds the same migration writer fence. Collect these
+nested objects from their actual reports while all database, Storage and
+mount writers are independently fenced. Prepare a private coverage document:
+
+```json
+{
+  "reviewed_request_sha256": "<reviewed request digest>",
+  "root_device": 1,
+  "root_inode": 2,
+  "required": [{"owner": "media", "tenant_id": "<tenant UUID>"}],
+  "storage": "<insert entire verify-local-storage JSON object>",
+  "observations": ["<insert each actual recovery_observation JSON object>"]
+}
+```
+
+The roster above is illustrative, not a complete installed owner list.
+An independent authority must derive the required owner/tenant scopes and
+actual selected root, including retained data and custom owners. Replace
+the string placeholders with the actual JSON objects.
+
+[Run 52002944410](https://github.com/RusTokRs/RusTok/actions/runs/52002944410) on `0830b083` passed the twenty targeted
+invocations, actual Media/Translation PostgreSQL owner checks, stock CLI and
+formatting. Physical aggregate evidence matched the exact root and terminal
+journal, refused missing/duplicate/foreign/failed nominated reports, and
+proved direct async library restore and verification in an existing runtime.
+[Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52002944410/artifacts/17933761706).
+
+The combined verifier requires a separate independently reviewed,
+current-policy signed `rustok.backup.standard_scope_verification.v1`
+attestation. It binds the operation/reviewer, configured policy revision,
+exact reviewed request, signed execution permit, completion, release,
+schema evidence and canonical coverage bundle digests, plus independently
+reviewed roster and endpoint/mount evidence digests. A distinct Ed25519
+verification key, provisioned independently from the execution key, is
+mandatory. The validity window is at most one hour; expiry and configured
+policy mismatch fail before any database access. The signature is rechecked
+after live verification. No signing key is supplied by the archive.
+
+```sh
+RUSTOK_RESTORE_AUTHORITY_PUBLIC_KEY=<execution-key> \
+  RUSTOK_RESTORE_VERIFICATION_PUBLIC_KEY=<distinct-verifier-key> \
+  RUSTOK_RESTORE_VERIFICATION_POLICY_REVISION=<trusted-current-revision> \
+  DATABASE_URL=<isolated-target-url> rustok-migrate verify-standard-scope-recovery \
+  --isolated-target --writers-drained --acknowledge <reviewed-sha256> \
+  --authorization permit.json --completion receipt.json --schema-evidence schema.json \
+  --pg-dump /path/to/pg_dump --coverage coverage.json --attestation verification.json request.json
+```
+
+The verifier rejects different archive/root/journal, missing/duplicate/
+unexpected owner scope and failed observations, then requires the signed
+exact packet and independently rechecks live journal and schema. The result
+states that the supplied owner coverage was attested and live schema/journal
+matched; it does not recreate owner/storage reads or itself verify the
+attesting issuer's evidence, revocation, exhaustive roster, external effects
+or serving authority. Production issuer and durable authenticated operation
+admission are separate. Targeted independent verification attestation
+evidence: [Run 52004750002](https://github.com/RusTokRs/RusTok/actions/runs/52004750002) on `4e5bb099`
+passed all twenty targeted invocations, including independent signed
+coverage with live recheck, policy/expiry/key/smaller-roster refusal and
+stock CLI independent trust-key denial. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52004750002/artifacts/17934676794).
+
+The signed changed-Standard execution and combined verification CLI now
+require an existing independently pinned [Backup recovery control ledger](../../modules/rustok-backup/README.md).
+The DDL adapter records the exact reviewed request before starting any
+migration and the terminal receipt digest after it commits; the combined
+verification records the exact attested report digest before returning
+success. A failed checkpoint requires reconciliation of the isolated
+target, not a claim of completion. The separate diagnostic schema/journal
+commands remain usable without any control store. Signed execution/library
+primitives have no serving authority and do not themselves persist the
+CLI control ledger; authorized callers must compose that boundary.
+[Run 52008424888](https://github.com/RusTokRs/RusTok/actions/runs/52008424888) passed 21 exact targeted invocations and formatting, including actual signed three-cluster recovery, durable checkpoint replay and conflict refusal. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52008424888/artifacts/17934694816).
 
 ### Verification evidence
 

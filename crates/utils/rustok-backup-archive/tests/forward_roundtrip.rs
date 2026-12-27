@@ -8,7 +8,9 @@ use rustok_migrations::{
         CapturedMigration, ExecutionError, ExecutionPhase, RestoredDatabaseIdentity,
         RestoredExecutionPhase, RestoredPhasePreview, STANDARD_SCOPE_EXECUTION_CONTRACT,
         StandardScopeExecutionAuthorization, StandardScopeExecutionPayload, StepRunner,
-        plan_restored_migrations, review_standard_scope_migrations, review_standard_scope_request,
+        observe_standard_scope_schema_reference, plan_restored_migrations,
+        review_standard_scope_migrations, review_standard_scope_request,
+        verify_standard_scope_completion, verify_standard_scope_schema,
     },
 };
 use sea_orm_migration::prelude::*;
@@ -1198,6 +1200,47 @@ async fn older_archive_forward_migrates_on_newer_composition() {
         .as_bytes(),
     )
     .unwrap();
+    // Independently replay the target owner schemas from an empty database.
+    // The synthetic scope marker has no data DDL and does not belong in this
+    // reference schema. The separate review still binds its exact inventory.
+    let reference_db = "rustok_restore_schema_reference";
+    sql(
+        TARGET,
+        "forward_restore",
+        "postgres",
+        &format!("CREATE DATABASE {reference_db} TEMPLATE template0"),
+    );
+    sql(
+        TARGET,
+        "forward_restore",
+        "postgres",
+        &format!("REVOKE CONNECT ON DATABASE {reference_db} FROM PUBLIC"),
+    );
+    let reference_url = url(TARGET, "forward_restore", reference_db);
+    let mut reference_runner = StepRunner::connect(
+        &reference_url,
+        inventory(true, false, true).into_migrations(),
+    )
+    .await
+    .unwrap();
+    while reference_runner.apply_next().await.unwrap().is_some() {}
+    reference_runner.close().await.unwrap();
+    let schema_evidence = observe_standard_scope_schema_reference(
+        &reference_url,
+        &scoped_inventory(),
+        Path::new("pg_dump"),
+    )
+    .await
+    .unwrap();
+    assert_eq!(schema_evidence.reference_database, reference_db);
+    assert_ne!(
+        schema_evidence.reference_database_identity,
+        scope_candidate.request.phase.database_identity
+    );
+    assert_eq!(
+        schema_evidence.target_inventory_sha256,
+        scope_candidate.request.target_inventory_sha256
+    );
     let signing_key = SigningKey::from_bytes(&[43; 32]);
     let trusted_key = STANDARD.encode(signing_key.verifying_key().to_bytes());
     let now = Utc::now();
@@ -1217,12 +1260,274 @@ async fn older_archive_forward_migrates_on_newer_composition() {
         request_sha256: scope_candidate.acknowledgement_sha256.clone(),
         target_release_receipt_digest: format!("sha256:{}", "a".repeat(64)),
         source_compatibility_evidence_digest: format!("sha256:{}", "b".repeat(64)),
-        target_schema_evidence_digest: format!("sha256:{}", "c".repeat(64)),
+        target_schema_evidence_digest: schema_evidence.digest().unwrap(),
         signer_key_digest: format!("sha256:{}", digest(&signing_key.verifying_key().to_bytes())),
         issued_at: now - Duration::seconds(1),
         expires_at: now + Duration::minutes(10),
     };
     let permit = sign(payload.clone());
+    use rustok_backup::{
+        ControlDatabaseConfig, RecoveryLedger, RecoveryOperationBinding, RecoveryPhase,
+    };
+    let control = RecoveryLedger::connect(ControlDatabaseConfig::from_env().unwrap())
+        .await
+        .unwrap();
+    #[cfg(feature = "catalog-control")]
+    let catalog_records = {
+        let bytes = fs::read(&archive).unwrap();
+        let sha = digest(&bytes);
+        let register = |path: &Path, expected: &str| {
+            Command::new(BINARY)
+                .args(["catalog-register", "--archive-sha256", expected])
+                .arg(path)
+                .output()
+                .unwrap()
+        };
+        assert!(!register(&archive, &"0".repeat(64)).status.success());
+        let corrupt = root.path().join("corrupt-catalog.tar");
+        fs::write(&corrupt, &bytes[..512]).unwrap();
+        let corrupt_sha = digest(&bytes[..512]);
+        assert!(!register(&corrupt, &corrupt_sha).status.success());
+        assert!(control.archive(&corrupt_sha).await.unwrap().is_none());
+        assert!(
+            control
+                .archives(None, 100)
+                .await
+                .unwrap()
+                .records
+                .is_empty()
+        );
+        let receipt: rustok_backup::ArchiveRecord = serde_json::from_str(&success(
+            register(&archive, &sha),
+            "catalog actual verified archive",
+        ))
+        .unwrap();
+        assert_eq!(receipt.facts.archive_sha256, sha);
+        assert_eq!(
+            receipt.facts.archive_bytes,
+            <i64 as TryFrom<usize>>::try_from(bytes.len()).unwrap()
+        );
+        assert_eq!(
+            receipt.facts.database_bytes,
+            <i64 as TryFrom<u64>>::try_from(captured.database.bytes).unwrap()
+        );
+        assert_eq!(
+            receipt.facts.composition_sha256,
+            captured.composition.declared_manifest_sha256
+        );
+        assert_eq!(receipt.facts.module_count, 2);
+        assert_eq!(receipt.facts.object_count, 1);
+        let repeated: rustok_backup::ArchiveRecord =
+            serde_json::from_str(&success(register(&archive, &sha), "catalog repeat")).unwrap();
+        assert_eq!(receipt, repeated);
+        let mut conflict = receipt.facts.clone();
+        conflict.object_count += 1;
+        assert!(matches!(
+            control.register_archive(&conflict).await,
+            Err(rustok_backup::LedgerError::Conflict)
+        ));
+        // A different valid archive byte stream is a distinct index entry,
+        // even when the archived objects and module composition are unchanged.
+        let padded = root.path().join("padded-catalog.tar");
+        let mut padded_bytes = bytes;
+        padded_bytes.extend([0u8; 512]);
+        fs::write(&padded, &padded_bytes).unwrap();
+        let padded_sha = digest(&padded_bytes);
+        let second: rustok_backup::ArchiveRecord = serde_json::from_str(&success(
+            register(&padded, &padded_sha),
+            "catalog distinct valid archive",
+        ))
+        .unwrap();
+        assert_ne!(receipt.facts.archive_sha256, second.facts.archive_sha256);
+        let first_page = control.archives(None, 1).await.unwrap();
+        assert_eq!(first_page.records.len(), 1);
+        let second_page = control
+            .archives(first_page.next_after.as_deref(), 1)
+            .await
+            .unwrap();
+        assert_eq!(second_page.records.len(), 1);
+        assert!(second_page.next_after.is_none());
+        assert!(
+            first_page.records[0].facts.archive_sha256
+                < second_page.records[0].facts.archive_sha256
+        );
+        assert!(control.archives(None, 0).await.is_err());
+        assert!(control.archives(Some("invalid"), 1).await.is_err());
+        assert!(matches!(
+            control.initialize_catalog().await,
+            Err(rustok_backup::LedgerError::CatalogAlreadyInitialized)
+        ));
+        {
+            use sea_orm_migration::sea_orm::{ConnectionTrait, Database};
+            let direct =
+                Database::connect(std::env::var("RUSTOK_BACKUP_CONTROL_DATABASE_URL").unwrap())
+                    .await
+                    .unwrap();
+            for sql in [
+                "UPDATE backup_control.archives SET object_count=0",
+                "DELETE FROM backup_control.archives",
+                "TRUNCATE backup_control.archives",
+            ] {
+                assert!(direct.execute_unprepared(sql).await.is_err());
+            }
+            direct.close().await.unwrap();
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
+            let vault_root = root.path().join("vault");
+            let wrong_root = root.path().join("wrong-vault");
+            for dir in [&vault_root, &wrong_root] {
+                fs::create_dir(dir).unwrap();
+                fs::set_permissions(dir, fs::Permissions::from_mode(0o700)).unwrap();
+            }
+            let vault_id = "00000000-0000-0000-0000-000000000072";
+            let vault_call = |directory: &Path, args: &[&str]| {
+                Command::new(BINARY)
+                    .env("RUSTOK_BACKUP_VAULT_ROOT", directory)
+                    .env("RUSTOK_BACKUP_VAULT_ID", vault_id)
+                    .args(args)
+                    .output()
+                    .unwrap()
+            };
+            let pin: rustok_backup::VaultPin = serde_json::from_str(&success(
+                vault_call(&vault_root, &["vault-enroll", "--confirm"]),
+                "enroll empty independent vault",
+            ))
+            .unwrap();
+            assert!(
+                !vault_call(&wrong_root, &["vault-enroll", "--confirm"])
+                    .status
+                    .success()
+            );
+            let sha = &receipt.facts.archive_sha256;
+            let stored = vault_root.join(format!("{sha}.tar"));
+            let store = ["catalog-store", "--archive-sha256", sha, path(&archive)];
+            assert!(!vault_call(&wrong_root, &store).status.success());
+            let copy: rustok_backup::ArchiveCopy = serde_json::from_str(&success(
+                vault_call(&vault_root, &store),
+                "store actual archive in independent vault",
+            ))
+            .unwrap();
+            assert_eq!(copy.vault, pin);
+            assert_eq!(fs::read(&stored).unwrap(), fs::read(&archive).unwrap());
+            assert_eq!(
+                fs::metadata(&stored).unwrap().permissions().mode() & 0o077,
+                0
+            );
+            assert_eq!(fs::metadata(&stored).unwrap().nlink(), 1);
+            let verify_copy = ["catalog-verify-copy", "--archive-sha256", sha];
+            let read: rustok_backup::ArchiveCopy = serde_json::from_str(&success(
+                vault_call(&vault_root, &verify_copy),
+                "live copy readback",
+            ))
+            .unwrap();
+            assert_eq!(read, copy);
+            let replay: rustok_backup::ArchiveCopy = serde_json::from_str(&success(
+                vault_call(&vault_root, &store),
+                "exact copy replay",
+            ))
+            .unwrap();
+            assert_eq!(replay, copy);
+            assert_eq!(
+                control.archive_copy(sha, &pin).await.unwrap(),
+                Some(copy.clone())
+            );
+            let second_key = &second.facts.archive_sha256;
+            let orphan = vault_root.join(format!("{second_key}.tar"));
+            let second_store = [
+                "catalog-store",
+                "--archive-sha256",
+                second_key,
+                path(&padded),
+            ];
+            assert!(
+                !vault_call(
+                    &vault_root,
+                    &[
+                        "catalog-store",
+                        "--archive-sha256",
+                        second_key,
+                        path(&corrupt)
+                    ]
+                )
+                .status
+                .success()
+            );
+            assert!(!orphan.exists());
+            assert!(
+                control
+                    .archive_copy(second_key, &pin)
+                    .await
+                    .unwrap()
+                    .is_none()
+            );
+            fs::hard_link(&padded, &orphan).unwrap();
+            assert!(!vault_call(&vault_root, &second_store).status.success());
+            fs::remove_file(&orphan).unwrap();
+            symlink(&padded, &orphan).unwrap();
+            assert!(!vault_call(&vault_root, &second_store).status.success());
+            fs::remove_file(&orphan).unwrap();
+            fs::write(&orphan, b"not the archive").unwrap();
+            fs::set_permissions(&orphan, fs::Permissions::from_mode(0o600)).unwrap();
+            assert!(!vault_call(&vault_root, &second_store).status.success());
+            assert_eq!(fs::read(&orphan).unwrap(), b"not the archive");
+            assert!(
+                control
+                    .archive_copy(second_key, &pin)
+                    .await
+                    .unwrap()
+                    .is_none()
+            );
+            fs::remove_file(&orphan).unwrap();
+            // Simulate a crash after durable file publication, before catalog receipt.
+            fs::copy(&padded, &orphan).unwrap();
+            fs::set_permissions(&orphan, fs::Permissions::from_mode(0o600)).unwrap();
+            success(
+                vault_call(&vault_root, &second_store),
+                "reconcile verified orphan copy",
+            );
+            let mut corrupt = fs::read(&stored).unwrap();
+            corrupt[0] ^= 1;
+            fs::write(&stored, &corrupt).unwrap();
+            assert!(!vault_call(&vault_root, &verify_copy).status.success());
+            assert!(!vault_call(&vault_root, &store).status.success());
+            assert_eq!(fs::read(&stored).unwrap(), corrupt);
+            fs::remove_file(&stored).unwrap();
+            assert!(!vault_call(&vault_root, &store).status.success());
+            assert!(!stored.exists());
+            assert_eq!(control.archive_copy(sha, &pin).await.unwrap(), Some(copy));
+            {
+                use sea_orm_migration::sea_orm::{ConnectionTrait, Database};
+                let direct =
+                    Database::connect(std::env::var("RUSTOK_BACKUP_CONTROL_DATABASE_URL").unwrap())
+                        .await
+                        .unwrap();
+                for sql in [
+                    "UPDATE backup_control.vaults SET root_inode='1'",
+                    "DELETE FROM backup_control.archive_copies",
+                    "TRUNCATE backup_control.archive_copies",
+                ] {
+                    assert!(direct.execute_unprepared(sql).await.is_err());
+                }
+                direct.close().await.unwrap();
+            }
+        }
+        vec![receipt, second]
+    };
+    let binding = RecoveryOperationBinding {
+        operation_id: permit.payload.operation_id,
+        actor_id: permit.payload.actor_id,
+        reviewed_request_sha256: scope_candidate.acknowledgement_sha256.clone(),
+        archive_sha256: scope_candidate.request.archive_sha256.clone(),
+        target_release_receipt_digest: permit.payload.target_release_receipt_digest.clone(),
+        target_database: scope_candidate.request.phase.isolated_database.clone(),
+        target_identity: scope_candidate.request.phase.database_identity.clone(),
+    };
+    let started = control.begin(&binding).await.unwrap();
+    assert_eq!(started.phase, RecoveryPhase::Reviewed);
+    assert_eq!(control.begin(&binding).await.unwrap(), started);
+
     let mut tampered = permit.clone();
     tampered.payload.policy_revision = "changed".into();
     let mut expired = payload.clone();
@@ -1376,6 +1681,19 @@ async fn older_archive_forward_migrates_on_newer_composition() {
     );
     let receipt_file = scope_dir.join("scope-completion.json");
     completion.write_new(&receipt_file).unwrap();
+    let migrated = control
+        .record_migrated(&binding, &completion.receipt_sha256)
+        .await
+        .unwrap();
+    assert_eq!(migrated.phase, RecoveryPhase::Migrated);
+    assert_eq!(
+        control
+            .record_migrated(&binding, &completion.receipt_sha256)
+            .await
+            .unwrap(),
+        migrated
+    );
+
     let initial_receipt_bytes = fs::read(&receipt_file).unwrap();
     assert!(completion.write_new(&receipt_file).is_err());
     assert_eq!(fs::read(&receipt_file).unwrap(), initial_receipt_bytes);
@@ -1402,6 +1720,25 @@ async fn older_archive_forward_migrates_on_newer_composition() {
     changed_history.receipt_sha256 =
         rustok_api::manifest_hash::hash_manifest(&changed_history.payload).unwrap();
     assert!(changed_history.validate_integrity().is_err());
+    macro_rules! verify_completion {
+        ($url:expr, $permit:expr, $key:expr, $receipt:expr) => {
+            verify_standard_scope_completion(
+                $url,
+                scoped_inventory(),
+                &scope_candidate,
+                &scope_candidate.acknowledgement_sha256,
+                $permit,
+                $key,
+                $receipt,
+            )
+            .await
+        };
+    }
+    // A separate observation must not race the live migration writer.
+    assert!(matches!(
+        verify_completion!(&scope_url, &permit, &trusted_key, &completion),
+        Err(ExecutionError::ConcurrentWriter)
+    ));
     scoped_runner.close().await.unwrap();
     let mut replay_scope = StepRunner::connect_authorized_standard_scope(
         &scope_url,
@@ -1422,6 +1759,463 @@ async fn older_archive_forward_migrates_on_newer_composition() {
         completion
     );
     replay_scope.close().await.unwrap();
+    // Independent, read-only observation of the exact terminal journal.
+    verify_completion!(&scope_url, &permit, &trusted_key, &completion).unwrap();
+    macro_rules! verify_schema {
+        ($url:expr, $evidence:expr) => {
+            verify_standard_scope_schema(
+                $url,
+                scoped_inventory(),
+                &scope_candidate,
+                &scope_candidate.acknowledgement_sha256,
+                &permit,
+                &trusted_key,
+                &completion,
+                $evidence,
+                Path::new("pg_dump"),
+            )
+            .await
+        };
+    }
+    verify_schema!(&scope_url, &schema_evidence).unwrap();
+    // Review a deliberately nominated fixture roster against the actual
+    // terminal database observation and independently read archive/root.
+    // These synthetic reports exercise composition, not a claim of native
+    // Media/Translation coverage; their actual owner tests run separately.
+    use rustok_migrations::execution::{
+        RestoredOwnerCoverageBundle, RestoredOwnerReferenceObservation, RestoredOwnerScope,
+        review_owner_reference_coverage,
+    };
+    use sea_orm_migration::sea_orm::{AccessMode, Database, IsolationLevel, TransactionTrait};
+    let observer = Database::connect(scope_url.as_str()).await.unwrap();
+    let tx = observer
+        .begin_with_config(
+            Some(IsolationLevel::RepeatableRead),
+            Some(AccessMode::ReadOnly),
+        )
+        .await
+        .unwrap();
+    let db_observation = rustok_core::migrations::observe_restored_database(&tx)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    observer.close().await.unwrap();
+    assert_eq!(
+        db_observation.terminal_journal_sha256,
+        completion.payload.terminal_journal_sha256
+    );
+    assert_eq!(
+        db_observation.database_identity,
+        completion.payload.database_identity
+    );
+    let storage_observation = rustok_backup_archive::verify_local_storage(
+        fs::File::open(&archive).unwrap(),
+        Path::new(local.trim()),
+        &scope_candidate.request.archive_sha256,
+    )
+    .await
+    .unwrap();
+    // Direct async library entry points also run inside this Tokio test.
+    // The CLI paths are covered independently by the existing roundtrip.
+    let second_root =
+        rustok_backup_archive::restore_local_storage(fs::File::open(&archive).unwrap(), &parent)
+            .await
+            .unwrap();
+    let second_observation = rustok_backup_archive::verify_local_storage(
+        fs::File::open(&archive).unwrap(),
+        &second_root,
+        &scope_candidate.request.archive_sha256,
+    )
+    .await
+    .unwrap();
+    assert_ne!(
+        second_observation.root_inode,
+        storage_observation.root_inode
+    );
+    assert_eq!(
+        second_observation.archive_sha256,
+        storage_observation.archive_sha256
+    );
+    assert_eq!(
+        second_observation.object_bytes,
+        storage_observation.object_bytes
+    );
+    let scope_a = RestoredOwnerScope {
+        owner: "fixture_base".into(),
+        tenant_id: "00000000-0000-0000-0000-000000000011".parse().unwrap(),
+    };
+    let scope_b = RestoredOwnerScope {
+        owner: "business_plus".into(),
+        tenant_id: "00000000-0000-0000-0000-000000000022".parse().unwrap(),
+    };
+    let root_device = storage_observation.root_device;
+    let root_inode = storage_observation.root_inode;
+    let mint = |scope: &RestoredOwnerScope| RestoredOwnerReferenceObservation {
+        owner: scope.owner.clone(),
+        tenant_id: scope.tenant_id,
+        database: db_observation.clone(),
+        root_device,
+        root_inode,
+        verified: true,
+    };
+    let mut bundle = RestoredOwnerCoverageBundle {
+        reviewed_request_sha256: scope_candidate.acknowledgement_sha256.clone(),
+        root_device: storage_observation.root_device,
+        root_inode: storage_observation.root_inode,
+        required: vec![scope_a.clone(), scope_b.clone()],
+        observations: vec![mint(&scope_a), mint(&scope_b)],
+        storage: storage_observation,
+    };
+    let review = review_owner_reference_coverage(&completion, &bundle).unwrap();
+    assert_eq!(review.covered_scopes, 2);
+    assert!(
+        review.reported_scope_matches && !review.all_owners_verified && !review.serving_authorized
+    );
+    let missing = bundle.observations.pop().unwrap();
+    assert!(review_owner_reference_coverage(&completion, &bundle).is_err());
+    bundle.observations.push(bundle.observations[0].clone());
+    assert!(review_owner_reference_coverage(&completion, &bundle).is_err());
+    bundle.observations[1] = missing;
+    let mut wrong = bundle.observations[1].clone();
+    wrong.database.terminal_journal_sha256 = "f".repeat(64);
+    bundle.observations[1] = wrong;
+    assert!(review_owner_reference_coverage(&completion, &bundle).is_err());
+    bundle.observations[1] = mint(&scope_b);
+    bundle.observations[1]
+        .database
+        .database_identity
+        .database_oid += 1;
+    assert!(review_owner_reference_coverage(&completion, &bundle).is_err());
+    bundle.observations[1] = mint(&scope_b);
+    bundle.observations[1].root_inode += 1;
+    assert!(review_owner_reference_coverage(&completion, &bundle).is_err());
+    bundle.observations[1] = mint(&scope_b);
+    bundle.observations[1].verified = false;
+    assert!(review_owner_reference_coverage(&completion, &bundle).is_err());
+    bundle.observations[1] = mint(&scope_b);
+    bundle.observations[1].tenant_id = scope_a.tenant_id;
+    assert!(review_owner_reference_coverage(&completion, &bundle).is_err());
+    bundle.observations[1] = mint(&scope_b);
+    let original_digest = bundle.storage.archive_sha256.clone();
+    bundle.storage.archive_sha256 = "d".repeat(64);
+    assert!(review_owner_reference_coverage(&completion, &bundle).is_err());
+    bundle.storage.archive_sha256 = original_digest;
+    assert!(review_owner_reference_coverage(&completion, &bundle).is_ok());
+    // The independent post-verification key signs the exact restored roster
+    // and observations, execution/terminal/schema receipts and policy, not
+    // a permission to serve traffic. The fixture uses a distinct key.
+    use rustok_migrations::execution::{
+        STANDARD_SCOPE_VERIFICATION_CONTRACT, StandardScopeVerificationAttestation,
+        StandardScopeVerificationContext, StandardScopeVerificationPayload,
+        verify_attested_standard_scope_recovery,
+    };
+    let verification_signer = SigningKey::from_bytes(&[45; 32]);
+    let verification_key = STANDARD.encode(verification_signer.verifying_key().to_bytes());
+    let sign_verification = |payload: StandardScopeVerificationPayload, signer: &SigningKey| {
+        let bytes = rustok_api::manifest_hash::canonical_json_bytes(&payload).unwrap();
+        StandardScopeVerificationAttestation {
+            payload,
+            signature: STANDARD.encode(signer.sign(&bytes).to_bytes()),
+        }
+    };
+    let verification_payload = StandardScopeVerificationPayload {
+        contract: STANDARD_SCOPE_VERIFICATION_CONTRACT.into(),
+        operation_id: permit.payload.operation_id,
+        reviewer_id: "00000000-0000-0000-0000-000000000003".parse().unwrap(),
+        policy_revision: "fixture-current-verification-policy".into(),
+        reviewed_request_sha256: scope_candidate.acknowledgement_sha256.clone(),
+        signed_execution_authorization_sha256: rustok_api::manifest_hash::hash_manifest(&permit)
+            .unwrap(),
+        completion_sha256: completion.receipt_sha256.clone(),
+        target_release_receipt_digest: permit.payload.target_release_receipt_digest.clone(),
+        schema_evidence_digest: schema_evidence.digest().unwrap(),
+        coverage_bundle_sha256: rustok_api::manifest_hash::hash_manifest(&bundle).unwrap(),
+        owner_roster_evidence_digest: format!("sha256:{}", "d".repeat(64)),
+        endpoint_mount_evidence_digest: format!("sha256:{}", "e".repeat(64)),
+        signer_key_digest: format!(
+            "sha256:{}",
+            digest(&verification_signer.verifying_key().to_bytes())
+        ),
+        issued_at: Utc::now(),
+        expires_at: Utc::now() + Duration::minutes(10),
+    };
+    let attestation = sign_verification(verification_payload.clone(), &verification_signer);
+    macro_rules! verify_attested {
+        ($url:expr, $attestation:expr, $key:expr, $policy:expr) => {
+            verify_attested_standard_scope_recovery(
+                $url,
+                scoped_inventory(),
+                StandardScopeVerificationContext {
+                    preview: &scope_candidate,
+                    acknowledgement: &scope_candidate.acknowledgement_sha256,
+                    execution: &permit,
+                    execution_key: &trusted_key,
+                    completion: &completion,
+                    schema: &schema_evidence,
+                    pg_dump: Path::new("pg_dump"),
+                    coverage: &bundle,
+                    attestation: $attestation,
+                    verification_key: $key,
+                    verification_policy_revision: $policy,
+                },
+            )
+            .await
+        };
+    }
+    let current_policy = verification_payload.policy_revision.as_str();
+    let verified =
+        verify_attested!(&scope_url, &attestation, &verification_key, current_policy).unwrap();
+    assert_eq!(verified.operation_id, permit.payload.operation_id);
+    let report_digest = rustok_api::manifest_hash::hash_manifest(&verified).unwrap();
+    let recorded = control
+        .record_verified(&binding, &completion.receipt_sha256, &report_digest)
+        .await
+        .unwrap();
+    assert_eq!(recorded.phase, RecoveryPhase::Verified);
+    assert_eq!(
+        control
+            .record_verified(&binding, &completion.receipt_sha256, &report_digest)
+            .await
+            .unwrap(),
+        recorded
+    );
+    assert!(
+        control
+            .record_verified(&binding, &"f".repeat(64), &report_digest)
+            .await
+            .is_err()
+    );
+    control.close().await.unwrap();
+    let reopened = RecoveryLedger::connect(ControlDatabaseConfig::from_env().unwrap())
+        .await
+        .unwrap();
+    let operation = reopened
+        .status(binding.operation_id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(operation.events, vec![started, migrated, recorded]);
+    assert!(!operation.serving_authorized);
+    #[cfg(feature = "catalog-control")]
+    for record in catalog_records {
+        assert_eq!(
+            reopened
+                .archive(&record.facts.archive_sha256)
+                .await
+                .unwrap(),
+            Some(record)
+        );
+    }
+    reopened.close().await.unwrap();
+
+    assert!(verified.journal_and_schema_match && verified.owner_observations_attested);
+    assert!(
+        !verified.issuer_revocation_verified
+            && !verified.serving_authorized
+            && !verified.reported_coverage.all_owners_verified
+    );
+    assert!(verify_attested!("not-a-db-url", &attestation, &trusted_key, current_policy).is_err());
+    assert!(
+        verify_attested!(
+            "not-a-db-url",
+            &attestation,
+            &verification_key,
+            "revoked-policy"
+        )
+        .is_err()
+    );
+    let mut changed_attestation = attestation.clone();
+    changed_attestation.payload.reviewer_id =
+        "00000000-0000-0000-0000-000000000004".parse().unwrap();
+    assert!(
+        verify_attested!(
+            "not-a-db-url",
+            &changed_attestation,
+            &verification_key,
+            current_policy
+        )
+        .is_err()
+    );
+    let mut expired_attestation = verification_payload.clone();
+    expired_attestation.issued_at = permit.payload.issued_at;
+    expired_attestation.expires_at = Utc::now() - Duration::milliseconds(1);
+    let expired_attestation = sign_verification(expired_attestation, &verification_signer);
+    assert!(
+        verify_attested!(
+            "not-a-db-url",
+            &expired_attestation,
+            &verification_key,
+            current_policy
+        )
+        .is_err()
+    );
+    let mut self_review = verification_payload.clone();
+    self_review.signer_key_digest = permit.payload.signer_key_digest.clone();
+    let self_review = sign_verification(self_review, &signing_key);
+    assert!(verify_attested!("not-a-db-url", &self_review, &trusted_key, current_policy).is_err());
+    let removed_scope = bundle.required.pop().unwrap();
+    let removed_observation = bundle.observations.pop().unwrap();
+    // A consistent but smaller roster passed unsigned diagnostic review.
+    // It cannot be substituted under the existing independent signature.
+    assert!(review_owner_reference_coverage(&completion, &bundle).is_ok());
+    assert!(matches!(
+        verify_attested!(
+            "not-a-db-url",
+            &attestation,
+            &verification_key,
+            current_policy
+        ),
+        Err(ExecutionError::InvalidRestoredHistory(
+            "independent verification attestation differs from reviewed evidence or current policy"
+        ))
+    ));
+    bundle.required.push(removed_scope);
+    bundle.observations.push(removed_observation);
+    assert!(verify_attested!(&scope_url, &attestation, &verification_key, current_policy).is_ok());
+
+    let mut false_reference = schema_evidence.clone();
+    false_reference.schema_definition_sha256 = "c".repeat(64);
+    assert!(matches!(
+        verify_schema!("not-a-db-url", &false_reference),
+        Err(ExecutionError::InvalidRestoredHistory(
+            "schema reference differs from signed independent evidence"
+        ))
+    ));
+    sql(
+        TARGET,
+        "forward_restore",
+        scope_db,
+        "ALTER TABLE recovery_records ALTER COLUMN normalized_label DROP NOT NULL",
+    );
+    // Migration history alone keeps matching while the actual schema does not.
+    verify_completion!(&scope_url, &permit, &trusted_key, &completion).unwrap();
+    assert!(matches!(
+        verify_schema!(&scope_url, &schema_evidence),
+        Err(ExecutionError::InvalidRestoredHistory(
+            "live schema definitions differ from signed reference"
+        ))
+    ));
+    assert_eq!(
+        sql(
+            TARGET,
+            "forward_restore",
+            scope_db,
+            "SELECT is_nullable FROM information_schema.columns WHERE table_name='recovery_records' AND column_name='normalized_label'"
+        ),
+        "YES"
+    );
+    sql(
+        TARGET,
+        "forward_restore",
+        scope_db,
+        "ALTER TABLE recovery_records ALTER COLUMN normalized_label SET NOT NULL",
+    );
+    verify_schema!(&scope_url, &schema_evidence).unwrap();
+
+    assert!(verify_completion!(&scope_url, &permit, &wrong_key, &completion).is_err());
+    assert!(verify_completion!(&full_url, &permit, &trusted_key, &completion).is_err());
+    let mut forged = completion.clone();
+    forged.payload.archive_sha256 = "d".repeat(64);
+    forged.receipt_sha256 = rustok_api::manifest_hash::hash_manifest(&forged.payload).unwrap();
+    forged.validate_integrity().unwrap();
+    assert!(matches!(
+        verify_completion!("not-a-db-url", &permit, &trusted_key, &forged),
+        Err(ExecutionError::InvalidRestoredHistory(
+            "scope completion differs from signed reviewed request"
+        ))
+    ));
+
+    // A receipt can be internally coherent while falsely reporting a new
+    // migration timestamp. Only observing the real journal detects this.
+    let mut forged_timestamp = completion.clone();
+    forged_timestamp
+        .payload
+        .terminal_journal
+        .iter_mut()
+        .find(|row| row.version == BACKFILL)
+        .unwrap()
+        .applied_at += 1;
+    forged_timestamp.payload.terminal_journal_sha256 =
+        digest(&serde_json::to_vec(&forged_timestamp.payload.terminal_journal).unwrap());
+    forged_timestamp.receipt_sha256 =
+        rustok_api::manifest_hash::hash_manifest(&forged_timestamp.payload).unwrap();
+    forged_timestamp.validate_integrity().unwrap();
+    assert!(matches!(
+        verify_completion!(&scope_url, &permit, &trusted_key, &forged_timestamp),
+        Err(ExecutionError::InvalidRestoredHistory(
+            "live isolated journal differs from scope completion"
+        ))
+    ));
+
+    // An expired historical signature can be inspected, not used to execute.
+    // This fabricated diagnostic demonstrates that signature/row matching is
+    // not proof that any particular signed permit was used during execution.
+    let mut historical_payload = payload.clone();
+    historical_payload.issued_at = now - Duration::minutes(10);
+    historical_payload.expires_at = now - Duration::seconds(1);
+    let historical_permit = sign(historical_payload);
+    let mut historical_receipt = completion.clone();
+    historical_receipt.payload.signed_authorization_sha256 =
+        rustok_api::manifest_hash::hash_manifest(&historical_permit).unwrap();
+    historical_receipt.receipt_sha256 =
+        rustok_api::manifest_hash::hash_manifest(&historical_receipt.payload).unwrap();
+    verify_completion!(
+        &scope_url,
+        &historical_permit,
+        &trusted_key,
+        &historical_receipt
+    )
+    .unwrap();
+    assert!(
+        StepRunner::connect_authorized_standard_scope(
+            &scope_url,
+            scoped_inventory(),
+            scope_candidate.clone(),
+            &scope_candidate.acknowledgement_sha256,
+            &historical_permit,
+            &trusted_key,
+        )
+        .await
+        .is_err()
+    );
+
+    // A later change to the live journal is denied even with the original
+    // receipt and valid signature. Observation does not repair the row.
+    sql(
+        TARGET,
+        "forward_restore",
+        scope_db,
+        &format!(
+            "UPDATE public.seaql_migrations SET applied_at=applied_at+1 WHERE version='{BACKFILL}'"
+        ),
+    );
+    assert!(verify_completion!(&scope_url, &permit, &trusted_key, &completion).is_err());
+    let original = completion
+        .payload
+        .terminal_journal
+        .iter()
+        .find(|row| row.version == BACKFILL)
+        .unwrap()
+        .applied_at;
+    assert_eq!(
+        sql(
+            TARGET,
+            "forward_restore",
+            scope_db,
+            &format!("SELECT applied_at FROM public.seaql_migrations WHERE version='{BACKFILL}'")
+        ),
+        (original + 1).to_string()
+    );
+    sql(
+        TARGET,
+        "forward_restore",
+        scope_db,
+        &format!(
+            "UPDATE public.seaql_migrations SET applied_at={original} WHERE version='{BACKFILL}'"
+        ),
+    );
+    verify_completion!(&scope_url, &permit, &trusted_key, &completion).unwrap();
+
     let scope_history: rustok_backup_archive::MigrationJournal = serde_json::from_str(&success(
         invoke(
             TARGET,
@@ -2225,8 +3019,26 @@ async fn older_archive_forward_migrates_on_newer_composition() {
         "signed_scope_execution_commits_only_data_steps_resumes_and_preserves_history",
         "signed_scope_terminal_receipt_exact_and_no_clobber",
         "signed_scope_partial_or_tampered_completion_refused",
+        "independent_scope_completion_matches_live_journal",
+        "independent_scope_completion_refuses_lock_forgery_and_live_drift",
+        "independent_scope_schema_reference_matches_actual_definitions",
+        "independent_scope_schema_drift_refused_without_journal_change",
+        "owner_coverage_matches_exact_database_journal_and_root",
+        "storage_library_async_restore_and_verify_inside_existing_runtime",
+        "independent_verification_attestation_and_live_recheck",
+        "independent_backup_control_ledger_persisted_actual_recovery_checkpoints",
+        "independent_verification_attestation_refuses_scope_policy_key_and_expiry_drift",
+        "owner_coverage_refuses_missing_duplicate_foreign_and_failed",
     ] {
         evidence[key] = json!(true);
+    }
+    #[cfg(feature = "catalog-control")]
+    {
+        evidence["actual_archive_catalog_integrity_retry_and_pagination"] = json!(true);
+        #[cfg(unix)]
+        {
+            evidence["local_vault_copy_readback_and_conflict_refusal"] = json!(true);
+        }
     }
     println!("backup-forward: {evidence}");
 }

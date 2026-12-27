@@ -27,7 +27,7 @@ enum Provider {
 pub(crate) fn register(extensions: &mut ModuleRuntimeExtensions) -> rustok_core::Result<()> {
     // Share the owner topology with Index so admin writes and replay see the same data.
     let provider = if super::index::remote_selected()? {
-        remote()?
+        remote(extensions)?
     } else {
         Provider::Embedded
     };
@@ -36,24 +36,25 @@ pub(crate) fn register(extensions: &mut ModuleRuntimeExtensions) -> rustok_core:
 }
 
 #[cfg(feature = "grpc-client")]
-fn remote() -> rustok_core::Result<Provider> {
+fn remote(extensions: &mut ModuleRuntimeExtensions) -> rustok_core::Result<Provider> {
     use __OWNER___ports::grpc::GrpcAdminRecords;
-    use super::index::{allow_insecure_loopback, setting};
+    use super::index::{remote_connection, setting};
     tokio::runtime::Handle::try_current().map_err(|_| {
         Error::Validation("The gRPC admin provider requires a Tokio runtime".into())
     })?;
+    let connection = remote_connection(extensions)?;
     let owner = GrpcAdminRecords::connect_lazy(
-        setting("__ENV___INDEX_ENDPOINT")?,
+        connection.endpoint,
         &setting("__ENV___ADMIN_TOKEN")?,
-        None,
-        allow_insecure_loopback()?,
+        connection.tls,
+        connection.allow_insecure_loopback,
     )
     .map_err(|error| Error::Validation(error.message))?;
     Ok(Provider::Remote(Arc::new(owner)))
 }
 
 #[cfg(not(feature = "grpc-client"))]
-fn remote() -> rustok_core::Result<Provider> {
+fn remote(_: &mut ModuleRuntimeExtensions) -> rustok_core::Result<Provider> {
     Err(Error::Validation(
         "__ENV___INDEX_PROVIDER=grpc requires grpc-client for administration".into(),
     ))

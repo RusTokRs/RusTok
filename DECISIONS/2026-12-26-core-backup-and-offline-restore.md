@@ -123,6 +123,33 @@ operation. Recovery-control evidence must survive replacement of the
 application database, so the serving database alone cannot authorize or
 journal destructive cutover.
 
+### Independent recovery control journal
+
+Use a dedicated owner-operated PostgreSQL control database in a separate
+physical cluster and independently administered backup domain. Explicit
+offline initialization provisions an empty private database only. Pin the
+control database name, cluster system identifier and database OID through
+trusted configuration, require a non-superuser owner with PUBLIC CONNECT
+denied, and reject the restored target cluster. These observations are not
+endpoint authentication or rollback protection for the independent control
+store; production must verify both. No archive credential or restored
+application row authorizes this database.
+
+The first owner backend implements an append-only exact operation binding
+and ordered Reviewed, Migrated and Verified evidence checkpoints. The
+signed execution CLI records Reviewed before starting data DDL, persists the
+exact terminal receipt digest after completion and the combined verifier
+persists the attested verification result before returning success. Row
+locking, phase prerequisites and immutable uniqueness serialize writers
+and make exact retries stable; conflicting evidence cannot replace a
+recorded checkpoint. Renewed execution authority for an identical request
+can resume without changing the Reviewed record. A missing checkpoint
+requires explicit reconciliation, never implicit serving or worker
+admission. The independent control database does not acquire operation
+authorization from the restored application database. Production issuer,
+current policy, authenticated transport, external rollback protection,
+full operation claims and explicit cutover remain open.
+
 ## Context dimensions
 
 Whole-installation recovery crosses tenant boundaries. Restrict it to current

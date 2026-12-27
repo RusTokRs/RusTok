@@ -150,6 +150,14 @@ impl Matrix {
         let mut manifest = format!(
             "[workspace]\n[package]\nname = \"scaffold-port-consumer\"\nversion = \"0.0.0\"\nedition = \"2024\"\n[dependencies]\n{ports} = {{ path = \"../ws/crates/modules/{owner}/ports\", default-features = false{features} }}\nrustok-api = {{ path = \"../ws/crates/libs/rustok-api\", default-features = false }}\nuuid = {{ version = \"{uuid}\", features = [\"v4\"] }}\n"
         );
+        if remote {
+            let tonic = workspace["workspace"]["dependencies"]["tonic"]
+                .as_str()
+                .context("Workspace tonic version is missing")?;
+            manifest.push_str(&format!(
+                "tonic = {{ version = {tonic:?}, default-features = false, features = [\"tls-ring\"] }}\n"
+            ));
+        }
         // A path dependency does not inherit workspace patches from its own workspace.
         if let Some(patches) = workspace
             .get("patch")

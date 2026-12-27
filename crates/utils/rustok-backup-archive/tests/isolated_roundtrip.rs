@@ -671,6 +671,99 @@ default_enabled=[]
     let local = PathBuf::from(local.trim());
     assert!(local.starts_with(&restore_parent));
     let restore_ms = restore_started.elapsed().as_millis();
+    let archive_sha = digest(&fs::read(&archive).unwrap());
+    let check_storage = |sha: &str, location: &Path| {
+        archive_args(
+            TARGET,
+            "restore_operator",
+            "postgres",
+            &[
+                "verify-local-storage",
+                "--writers-drained",
+                "--archive-sha256",
+                sha,
+                path(&archive),
+                path(location),
+            ],
+        )
+    };
+    let verified: serde_json::Value = serde_json::from_str(&success(
+        check_storage(&archive_sha, &local),
+        "independent Storage observation",
+    ))
+    .unwrap();
+    assert_eq!(verified["archive_sha256"], archive_sha);
+    assert_eq!(verified["object_count"], 3);
+    assert_eq!(
+        verified["object_bytes"],
+        data.iter().map(|x| x.len() as u64).sum::<u64>()
+    );
+    assert_eq!(verified["archive_objects_match"], true);
+    assert_eq!(verified["owner_references_verified"], false);
+    assert_eq!(verified["serving_authorized"], false);
+
+    let missing_root = restore_parent.join("missing-storage-root");
+    assert!(!check_storage(&archive_sha, &missing_root).status.success());
+    assert!(!missing_root.exists());
+    assert!(
+        !archive_args(
+            TARGET,
+            "restore_operator",
+            "postgres",
+            &[
+                "verify-local-storage",
+                "--archive-sha256",
+                &archive_sha,
+                path(&archive),
+                path(&local)
+            ]
+        )
+        .status
+        .success()
+    );
+    assert!(!check_storage(&"0".repeat(64), &local).status.success());
+    let extra = local.join(".unexpected.tmp");
+    fs::write(&extra, b"extra").unwrap();
+    assert!(!check_storage(&archive_sha, &local).status.success());
+    assert_eq!(fs::read(&extra).unwrap(), b"extra");
+    fs::remove_file(&extra).unwrap();
+    let extra_dir = local.join("unexpected-dir");
+    fs::create_dir(&extra_dir).unwrap();
+    assert!(!check_storage(&archive_sha, &local).status.success());
+    fs::remove_dir(&extra_dir).unwrap();
+    let changed = local.join(keys[0]);
+    let original = fs::read(&changed).unwrap();
+    let mut drift = original.clone();
+    drift[0] ^= 1;
+    fs::write(&changed, &drift).unwrap();
+    assert!(!check_storage(&archive_sha, &local).status.success());
+    assert_eq!(fs::read(&changed).unwrap(), drift);
+    fs::remove_file(&changed).unwrap();
+    assert!(!check_storage(&archive_sha, &local).status.success());
+    assert!(!changed.exists());
+    let elsewhere = root.path().join("external-object");
+    fs::write(&elsewhere, &original).unwrap();
+    #[cfg(unix)]
+    {
+        let alias = restore_parent.join("storage-root-alias");
+        std::os::unix::fs::symlink(&local, &alias).unwrap();
+        assert!(!check_storage(&archive_sha, &alias).status.success());
+        fs::remove_file(alias).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, &changed).unwrap();
+        assert!(!check_storage(&archive_sha, &local).status.success());
+        fs::remove_file(&changed).unwrap();
+        fs::hard_link(&elsewhere, &changed).unwrap();
+        assert!(!check_storage(&archive_sha, &local).status.success());
+        fs::remove_file(&changed).unwrap();
+    }
+    assert_eq!(fs::read(&elsewhere).unwrap(), original);
+    fs::write(&changed, &original).unwrap();
+    let verified_again: serde_json::Value = serde_json::from_str(&success(
+        check_storage(&archive_sha, &local),
+        "repeat independent Storage observation",
+    ))
+    .unwrap();
+    assert_eq!(verified_again, verified);
 
     let rows = sql(
         TARGET,
@@ -918,6 +1011,8 @@ default_enabled=[]
             "public_connect_refused": true,
             "foreign_key_and_rls_policy_preserved": true,
             "database_storage_reference_hashes_match": true,
+            "independent_storage_exact_bytes_and_tree_verified": true,
+            "independent_storage_drift_extra_missing_links_refused_without_repair": true,
             "declared_module_inventory_verified": true,
             "missing_default_disabled_and_extra_module_diagnostics": true,
             "composition_preview_authorized_no_restore": true,

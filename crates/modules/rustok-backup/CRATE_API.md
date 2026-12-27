@@ -1,0 +1,40 @@
+# Backup recovery operation storage
+
+The owner backend provides a separate PostgreSQL append-only recovery
+ledger. It is not a registered Core module yet and never opens the restored
+application database. Trusted execution adapters verify signatures/current
+operator authority before calling it. Records are immutable diagnostic
+checkpoints, not cutover or serving permission.
+
+- `ControlDatabaseConfig`: independently configured private control database
+  URI and pinned physical identity.
+- `RecoveryLedger::initialize`: explicit initialization of a new empty
+  control database, never auto-provisioned during a restore.
+- `RecoveryLedger::connect`: open the pinned existing control database.
+- `RecoveryLedger::begin`, `record_migrated`, `record_verified`: append exact
+  evidence digests with immutable operation binding and predecessor checks;
+  exact retry returns the earlier record.
+- `RecoveryLedger::status`: read the requested operation's ordered history.
+
+- `RecoveryLedger::initialize_catalog`: explicit additive catalog schema
+  initialization; refuses replacement.
+- `ArchiveFacts` / `register_archive`: trusted verified-stream diagnostic
+  projection, immutable by exact digest with stable replay; does not own
+  archive bytes, prove capture coordination, or authorize retention.
+- `archive` / `archives`: exact lookup and bounded digest-keyset listing.
+
+- `initialize_vaults`, `register_vault`, `require_vault`: explicit additive
+  physical vault pin; refuse rebinding/aliases.
+- `record_copy`, `archive_copy`: immutable exact archive/vault publication
+  receipt after trusted durable readback; not a current availability authority.
+
+- `initialize_retention`, `hold`, `release_hold`, `hold_status`, `archive_holds`: explicit
+  additive immutable hold identity and release history. Caller authenticates
+  current operator; no serving or deletion authority.
+- `retention_review`: bounded snapshot with count, registration age, active
+  hold, recovery-reference and copy-record guards; no physical deletion.
+
+- `initialize_schedule`, `change_schedule`, `schedule_status`: independent
+  append-only UTC interval configuration, request replay and revision CAS.
+- `claim_due`, `abandon_claim`: serialized per-slot claim and explicit
+  no-running-capture reconciliation, never execution authority or automatic replay.

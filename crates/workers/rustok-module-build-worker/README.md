@@ -57,7 +57,9 @@ mutable diagnostic file.
 
 Registry credential acquisition and KMS-backed Cosign execution use the shared
 current-only `rustok-build-publication` boundary. The worker pins and re-hashes
-both deployment executables and does not own a second broker or signer path.
+both deployment executables, exact canonical repository and mandatory signing
+mode. Provider inputs use a separate protected mount, not the untrusted job
+environment. It does not own a second broker or signer path.
 
 ## Known Limitations / Pending Implementation
 
@@ -110,7 +112,7 @@ The local sparse cache is derived for already locked versions, not a substitute
 for the live crates.io registry. Generated records conservatively mark every
 version yanked (Cargo permits locked yanked versions) and do not assert actual
 registry publication status. Unsupported dependency declaration semantics
-fail closed. Local receipt scope v8 additionally rejects prior pathname-based terminal receipts. A protected Linux attempt volume with O_TMPFILE, descriptor-relative linkat and file/directory sync support is required.
+fail closed. The local receipt scope additionally binds the signer executable digest, KMS key reference, exact target and signing mode. Prior scopes without this authority require reconciliation, never replay or automatic relaunch. A protected Linux attempt volume with O_TMPFILE, descriptor-relative linkat and file/directory sync support is required.
 
 
 The exact archive-derived source tree is checked at local validation and

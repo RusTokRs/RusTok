@@ -1,0 +1,104 @@
+// Real owner control-plane contracts for the generated native module.
+#[path = "support/candidate.rs"]
+mod candidate;
+#[path = "support/governance.rs"]
+mod governance;
+
+use rustok_modules::{ModuleCommandContext, ModuleControlPlane};
+use rustok_test_utils::{
+    db::unique_postgres_database_name, postgres_fixture::with_postgres_database,
+};
+use sea_orm::{ConnectionTrait, DatabaseConnection, Statement, TransactionTrait};
+use sea_orm_migration::{MigratorTrait, SchemaManager};
+use std::path::PathBuf;
+use uuid::Uuid;
+
+const SLUG: &str = "scaffold_matrix_remote_port_api";
+const OWNER: &str = "rustok-scaffold-matrix-remote-port-api";
+
+fn context(actor: Uuid) -> ModuleCommandContext {
+    let key = Uuid::new_v4();
+    ModuleCommandContext {
+        actor_id: actor,
+        tenant_id: None,
+        trace_id: format!("scaffold-native:{key}"),
+        correlation_id: key,
+        idempotency_key: key,
+    }
+}
+
+async fn count(db: &DatabaseConnection, table: &str) -> i64 {
+    db.query_one_raw(Statement::from_string(
+        db.get_database_backend(),
+        format!("SELECT COUNT(*) AS n FROM {table}"),
+    ))
+    .await
+    .unwrap()
+    .unwrap()
+    .try_get("", "n")
+    .unwrap()
+}
+
+#[tokio::test]
+#[ignore = "requires explicitly disposable PostgreSQL and reviewed local source"]
+async fn postgres_generated_native_control_plane_governance_contract() {
+    let url = std::env::var("RUSTOK_SCAFFOLD_TEST_POSTGRES_URL")
+        .expect("set a dedicated disposable PostgreSQL URL");
+    let source = PathBuf::from(std::env::var_os("RUSTOK_SCAFFOLD_NATIVE_SOURCE").unwrap());
+    let name = unique_postgres_database_name("scaffold_native_control");
+    with_postgres_database(&url, &name, |fixture| async move {
+        let db = fixture.connection();
+        rustok_migrations::Migrator::up(&db, None).await.unwrap();
+        let widening = rustok_modules::migrations::migrations()
+            .into_iter()
+            .find(|migration| migration.name() == "m20261226_000355_registry_request_id_width")
+            .unwrap();
+        // Scoped rollback/reapply before any long ID exists.
+        let tx = db.begin().await.unwrap();
+        widening.down(&SchemaManager::new(&tx)).await.unwrap();
+        widening.up(&SchemaManager::new(&tx)).await.unwrap();
+        tx.commit().await.unwrap();
+        let plane = ModuleControlPlane::new(db.clone());
+        let scratch = tempfile::tempdir().unwrap();
+        let actor = Uuid::new_v4();
+        governance::check(&plane, &source, scratch.path(), actor).await;
+        // A rollback must refuse to truncate the exact request identity, and
+        // the transaction rollback must preserve the real owner receipts.
+        let tx = db.begin().await.unwrap();
+        let error = widening.down(&SchemaManager::new(&tx)).await.unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("Registry request identities require the widened schema"),
+            "{error}"
+        );
+        tx.rollback().await.unwrap();
+        assert_eq!(count(&db, "registry_publish_requests").await, 3);
+
+        assert_eq!(count(&db, "registry_module_releases").await, 0);
+        Ok::<_, sea_orm::DbErr>(())
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires explicitly disposable PostgreSQL and reviewed local source"]
+async fn postgres_generated_native_control_plane_candidate_contract() {
+    let url = std::env::var("RUSTOK_SCAFFOLD_TEST_POSTGRES_URL")
+        .expect("set a dedicated disposable PostgreSQL URL");
+    let source = PathBuf::from(std::env::var_os("RUSTOK_SCAFFOLD_NATIVE_SOURCE").unwrap());
+    let base = PathBuf::from(std::env::var_os("RUSTOK_SCAFFOLD_NATIVE_BASE_MANIFEST").unwrap());
+    let name = unique_postgres_database_name("scaffold_native_candidate");
+    with_postgres_database(&url, &name, |fixture| async move {
+        let db = fixture.connection();
+        rustok_migrations::Migrator::up(&db, None).await.unwrap();
+        let plane = ModuleControlPlane::new(db.clone());
+        let scratch = tempfile::tempdir().unwrap();
+        candidate::check(&db, &plane, &source, &base, scratch.path(), Uuid::new_v4()).await;
+        assert_eq!(count(&db, "registry_module_releases").await, 0);
+        Ok::<_, sea_orm::DbErr>(())
+    })
+    .await
+    .unwrap();
+}
