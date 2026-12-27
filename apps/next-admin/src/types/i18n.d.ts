@@ -454,6 +454,42 @@ export type AppMessageKey =
   | 'backup.registered'
   | 'backup-schedule'
   | 'backup.schedule'
+  | 'backup-schedule-conflict'
+  | 'backup.schedule.conflict'
+  | 'backup-schedule-current'
+  | 'backup.schedule.current'
+  | 'backup-schedule-discard'
+  | 'backup.schedule.discard'
+  | 'backup-schedule-edit'
+  | 'backup.schedule.edit'
+  | 'backup-schedule-enable'
+  | 'backup.schedule.enable'
+  | 'backup-schedule-first'
+  | 'backup.schedule.first'
+  | 'backup-schedule-forbidden'
+  | 'backup.schedule.forbidden'
+  | 'backup-schedule-invalid'
+  | 'backup.schedule.invalid'
+  | 'backup-schedule-load'
+  | 'backup.schedule.load'
+  | 'backup-schedule-no-vault'
+  | 'backup.schedule.no.vault'
+  | 'backup-schedule-note'
+  | 'backup.schedule.note'
+  | 'backup-schedule-retry'
+  | 'backup.schedule.retry'
+  | 'backup-schedule-revision'
+  | 'backup.schedule.revision'
+  | 'backup-schedule-save'
+  | 'backup.schedule.save'
+  | 'backup-schedule-saved'
+  | 'backup.schedule.saved'
+  | 'backup-schedule-uncertain'
+  | 'backup.schedule.uncertain'
+  | 'backup-schedule-vault'
+  | 'backup.schedule.vault'
+  | 'backup-schedule-vault-select'
+  | 'backup.schedule.vault.select'
   | 'backup-status'
   | 'backup.status'
   | 'backup-title'
@@ -4654,6 +4690,42 @@ export interface AppMessageArgs {
   'backup.registered'?: Record<string, never>;
   'backup-schedule'?: Record<string, never>;
   'backup.schedule'?: Record<string, never>;
+  'backup-schedule-conflict'?: Record<string, never>;
+  'backup.schedule.conflict'?: Record<string, never>;
+  'backup-schedule-current'?: Record<string, never>;
+  'backup.schedule.current'?: Record<string, never>;
+  'backup-schedule-discard'?: Record<string, never>;
+  'backup.schedule.discard'?: Record<string, never>;
+  'backup-schedule-edit'?: Record<string, never>;
+  'backup.schedule.edit'?: Record<string, never>;
+  'backup-schedule-enable'?: Record<string, never>;
+  'backup.schedule.enable'?: Record<string, never>;
+  'backup-schedule-first'?: Record<string, never>;
+  'backup.schedule.first'?: Record<string, never>;
+  'backup-schedule-forbidden'?: Record<string, never>;
+  'backup.schedule.forbidden'?: Record<string, never>;
+  'backup-schedule-invalid'?: Record<string, never>;
+  'backup.schedule.invalid'?: Record<string, never>;
+  'backup-schedule-load'?: Record<string, never>;
+  'backup.schedule.load'?: Record<string, never>;
+  'backup-schedule-no-vault'?: Record<string, never>;
+  'backup.schedule.no.vault'?: Record<string, never>;
+  'backup-schedule-note'?: Record<string, never>;
+  'backup.schedule.note'?: Record<string, never>;
+  'backup-schedule-retry'?: Record<string, never>;
+  'backup.schedule.retry'?: Record<string, never>;
+  'backup-schedule-revision'?: Record<string, never>;
+  'backup.schedule.revision'?: Record<string, never>;
+  'backup-schedule-save'?: Record<string, never>;
+  'backup.schedule.save'?: Record<string, never>;
+  'backup-schedule-saved'?: Record<string, never>;
+  'backup.schedule.saved'?: Record<string, never>;
+  'backup-schedule-uncertain'?: Record<string, never>;
+  'backup.schedule.uncertain'?: Record<string, never>;
+  'backup-schedule-vault'?: Record<string, never>;
+  'backup.schedule.vault'?: Record<string, never>;
+  'backup-schedule-vault-select'?: Record<string, never>;
+  'backup.schedule.vault.select'?: Record<string, never>;
   'backup-status'?: Record<string, never>;
   'backup.status'?: Record<string, never>;
   'backup-title'?: Record<string, never>;
@@ -8855,6 +8927,42 @@ export interface AppMessages {
   'backup.registered': Record<string, never>;
   'backup-schedule': Record<string, never>;
   'backup.schedule': Record<string, never>;
+  'backup-schedule-conflict': Record<string, never>;
+  'backup.schedule.conflict': Record<string, never>;
+  'backup-schedule-current': Record<string, never>;
+  'backup.schedule.current': Record<string, never>;
+  'backup-schedule-discard': Record<string, never>;
+  'backup.schedule.discard': Record<string, never>;
+  'backup-schedule-edit': Record<string, never>;
+  'backup.schedule.edit': Record<string, never>;
+  'backup-schedule-enable': Record<string, never>;
+  'backup.schedule.enable': Record<string, never>;
+  'backup-schedule-first': Record<string, never>;
+  'backup.schedule.first': Record<string, never>;
+  'backup-schedule-forbidden': Record<string, never>;
+  'backup.schedule.forbidden': Record<string, never>;
+  'backup-schedule-invalid': Record<string, never>;
+  'backup.schedule.invalid': Record<string, never>;
+  'backup-schedule-load': Record<string, never>;
+  'backup.schedule.load': Record<string, never>;
+  'backup-schedule-no-vault': Record<string, never>;
+  'backup.schedule.no.vault': Record<string, never>;
+  'backup-schedule-note': Record<string, never>;
+  'backup.schedule.note': Record<string, never>;
+  'backup-schedule-retry': Record<string, never>;
+  'backup.schedule.retry': Record<string, never>;
+  'backup-schedule-revision': Record<string, never>;
+  'backup.schedule.revision': Record<string, never>;
+  'backup-schedule-save': Record<string, never>;
+  'backup.schedule.save': Record<string, never>;
+  'backup-schedule-saved': Record<string, never>;
+  'backup.schedule.saved': Record<string, never>;
+  'backup-schedule-uncertain': Record<string, never>;
+  'backup.schedule.uncertain': Record<string, never>;
+  'backup-schedule-vault': Record<string, never>;
+  'backup.schedule.vault': Record<string, never>;
+  'backup-schedule-vault-select': Record<string, never>;
+  'backup.schedule.vault.select': Record<string, never>;
   'backup-status': Record<string, never>;
   'backup.status': Record<string, never>;
   'backup-title': Record<string, never>;

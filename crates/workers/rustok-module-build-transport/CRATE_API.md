@@ -150,3 +150,10 @@ operation. Output is a read-only binding, not an activation or install receipt.
 instance root. Only the exact target UUID marker is accepted. It fetches the
 signed executable layers and installs inert verified cache entries with no
 role, lifecycle, or process mutation. The printed binding is not a grant.
+
+`materialize-install` consumes the exact already staged inventory and emits the
+existing runtime role preparation receipts. The operator's pinned request,
+current sealed selection, exact prepared target and signed selected role set
+are the only inputs. The payload digest names the local bundle and the
+installation command UUID names the operation journal. It prepares but never
+starts or admits a rollout; no role/operation ID is accepted from worker RPC.

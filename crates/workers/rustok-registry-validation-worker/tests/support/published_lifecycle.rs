@@ -1,22 +1,20 @@
-//! Mounted consumer of the actual catalog produced by owner_publication_live.
+//! Mounted consumer of the actual catalog produced by the publication fixtures.
 //! The test host contributes only tenant/actor authority and exact deployment
 //! policy. The owner, private pull worker, verifier, durable CAS, RBAC owner,
-//! local capability-free Rhai readiness and transition receipts are real.
+//! local capability-free sandbox readiness and transition receipts are real.
 
 use rustok_modules::{
     ArtifactAdmissionCommand, ArtifactAdmissionReceiptRequest, ArtifactBlobStore,
     ArtifactOperatorAuthorizer, ArtifactPermissionRegistrationStatus, ArtifactRuntime,
     ArtifactRuntimeReadinessProbe, ArtifactServingAuthorization, ArtifactServingPolicy,
     ArtifactVerificationEvidence, ExecutorPoolRegistration, GovernedArtifactTransitionCommand,
-    InstalledModuleArtifact, ModuleControlPlane, ModuleInstallationError, ModuleInstallationScope,
-    ModuleTransitionFinalizeCommand, ModuleTransitionState, OciArtifactReference,
-    OwnerPlacementPolicy, RuntimeFingerprint, TransitionRollbackRequest, TrustPolicyRevision,
+    GovernedArtifactTransitionError, InstalledModuleArtifact, ModuleControlPlane,
+    ModuleInstallationError, ModuleInstallationScope, ModuleTransitionFinalizeCommand,
+    ModuleTransitionState, OciArtifactReference, OwnerPlacementPolicy, RuntimeFingerprint,
+    TransitionRollbackRequest, TrustPolicyRevision,
 };
 use rustok_rbac::RbacArtifactPermissionCatalog;
-use rustok_sandbox::{
-    CapabilityBrokerRouter, ExecutorRegistry, RHAI_SANDBOX_RUNTIME_ABI, SandboxExecutorPlacement,
-    SandboxPolicy, SandboxRuntime, rhai::RhaiExecutor,
-};
+use rustok_sandbox::{SandboxExecutorPlacement, SandboxPolicy, SandboxRuntime};
 use rustok_storage::{StorageConfig, StorageRuntime};
 use rustok_verification_transport::{GrpcArtifactRegistry, GrpcTrustVerifier};
 use rustok_worker_transport::MutualTlsClientConfig;
@@ -153,16 +151,28 @@ async fn expect_active(db: &DatabaseConnection, tenant: Uuid, expected: Uuid) {
     );
 }
 
+pub(super) struct FixtureRuntime {
+    pub pool_id: &'static str,
+    pub runtime_abi: &'static str,
+    pub sandbox: SandboxRuntime,
+    pub capability_routes: Vec<String>,
+}
+
 pub(super) async fn verify(
     root: &Path,
     db: &DatabaseConnection,
     slug: &str,
-    first: &OciArtifactReference,
-    second: &OciArtifactReference,
+    registry_id: &str,
+    releases: &[(&str, &OciArtifactReference)],
+    fixture: FixtureRuntime,
 ) {
     let owner = ModuleControlPlane::new(db.clone());
-    assert_eq!(pull_calls(root), 0);
-    assert_ne!(first.digest, second.digest);
+    let initial_pulls = pull_calls(root);
+    assert!((1..=2).contains(&releases.len()));
+    if releases.len() == 2 {
+        assert_ne!(releases[0].1.digest, releases[1].1.digest);
+    }
+    let release_count = i64::try_from(releases.len()).unwrap();
     // The test host supplies an active native-composition snapshot rather than
     // replacing the owner's existing reserved-native check.
     owner
@@ -228,12 +238,15 @@ pub(super) async fn verify(
     let approved = contracts
         .iter()
         .map(|contract| {
-            let reference = if contract.artifact.oci_manifest_digest == first.digest {
-                first
-            } else {
-                second
-            };
-            assert_eq!(contract.artifact.oci_manifest_digest, reference.digest);
+            let (_, reference) = releases
+                .iter()
+                .find(|(version, reference)| {
+                    contract.descriptor.version == *version
+                        && contract.artifact.oci_manifest_digest == reference.digest
+                })
+                .copied()
+                .unwrap();
+            assert_eq!(contract.descriptor.slug, slug);
             assert_eq!(contract.artifact.repository, reference.repository);
             (
                 reference.clone(),
@@ -241,7 +254,7 @@ pub(super) async fn verify(
             )
         })
         .collect::<Vec<_>>();
-    assert_eq!(approved.len(), 2);
+    assert_eq!(approved.len(), releases.len());
     let serving_authority = |deny| ArtifactServingAuthorization {
         operator: authority.clone(),
         policy: Some(Arc::new(FixturePolicy {
@@ -252,45 +265,41 @@ pub(super) async fn verify(
     };
     let transitions = owner.authorized_artifact_transitions(serving_authority(None));
 
-    // Register the actual local Rhai executor identity. It cannot mint an
+    // Register the actual local sandbox executor identity. It cannot mint an
     // isolated-worker receipt, and all smoke calls have zero capabilities.
     let binary_digest = digest(&std::fs::read(std::env::current_exe().unwrap()).unwrap());
     let pool = owner
         .executor_pool_registry()
         .register_or_resume(&ExecutorPoolRegistration {
-            pool_id: "fixture-rhai-in-process".into(),
+            pool_id: fixture.pool_id.into(),
             fingerprint: RuntimeFingerprint {
                 executor_binary_digest: binary_digest.clone(),
                 engine_build_digest: binary_digest,
                 engine_config_revision: "fixture-capability-free".into(),
                 isolated_worker_image_digest: None,
                 target_cpu_contract: std::env::consts::ARCH.into(),
-                runtime_abi: RHAI_SANDBOX_RUNTIME_ABI.into(),
+                runtime_abi: fixture.runtime_abi.into(),
             },
             placement: SandboxExecutorPlacement::InProcess,
             placement_attestation: None,
         })
         .await
         .unwrap();
-    let mut executors = ExecutorRegistry::new();
-    executors.register_in_process(RhaiExecutor::new()).unwrap();
-    let runtime = ArtifactRuntime::new(
-        blobs.clone(),
-        SandboxRuntime::new(executors, Arc::new(CapabilityBrokerRouter::new())),
-    );
+    let runtime = ArtifactRuntime::new(blobs.clone(), fixture.sandbox);
     let probe =
-        ArtifactRuntimeReadinessProbe::new(runtime, pool.clone(), Vec::<String>::new()).unwrap();
+        ArtifactRuntimeReadinessProbe::new(runtime, pool.clone(), fixture.capability_routes)
+            .unwrap();
     let readiness = [owner.executor_readiness(Arc::new(blobs.clone()), Arc::new(probe))];
 
     let mut installed = Vec::new();
     let mut activated = Vec::new();
-    for (version, reference) in [("1.0.0", first), ("2.0.0", second)] {
+    for &(version, reference) in releases {
         let review = owner
             .review_published_artifact_dependencies(slug, version, scope.clone(), 1, trust)
             .await
             .unwrap();
         assert_eq!(&review.reference, reference);
-        assert_eq!(review.registry_id, "fixture-registry");
+        assert_eq!(review.registry_id, registry_id);
         let payload_digest = review.descriptor.artifact_digest.clone();
         let command = ArtifactAdmissionCommand {
             reference: review.reference,
@@ -380,6 +389,19 @@ pub(super) async fn verify(
             required_pools: vec![pool.clone()],
             observation_duration: Duration::from_secs(120),
         };
+        let denied = owner
+            .authorized_artifact_transitions(serving_authority(Some(reference.clone())))
+            .start_governed_automatic_artifact_transition(command.clone(), &readiness)
+            .await;
+        assert!(matches!(denied,
+            Err(GovernedArtifactTransitionError::Conflict(ref reason))
+                if reason == "current deployment serving approval is missing or stale"
+        ));
+        if let Some(previous) = installed.last() {
+            expect_active(db, tenant, *previous).await;
+        } else {
+            assert_eq!(count(db, "SELECT count(*) AS count FROM module_artifact_installations i JOIN module_artifact_admissions a ON a.installation_id=i.installation_id WHERE i.tenant_id=$1 AND a.status='active'", vec![tenant.into()]).await, 0);
+        }
         let transition = transitions
             .start_governed_automatic_artifact_transition(command.clone(), &readiness)
             .await
@@ -420,7 +442,7 @@ pub(super) async fn verify(
                 retained
                     .try_get::<String>("", "smoke_output_digest")
                     .unwrap(),
-                digest(&serde_json::to_vec(&serde_json::json!({"version":"1.0.0"})).unwrap())
+                digest(&serde_json::to_vec(&serde_json::json!({"version":releases[0].0})).unwrap())
             );
         }
         let replay = transitions
@@ -433,7 +455,7 @@ pub(super) async fn verify(
         if installed.is_empty() {
             // Explicitly attest and close the first observation before
             // preparing the successor. Elapsed time is not treated as health.
-            transitions
+            let converged = transitions
                 .finalize(ModuleTransitionFinalizeCommand {
                     operation_id: transition.checkpoint.operation_id,
                     expected_revision: transition.checkpoint.revision,
@@ -442,50 +464,57 @@ pub(super) async fn verify(
                 })
                 .await
                 .unwrap();
+            assert!(matches!(
+                converged.checkpoint.state,
+                ModuleTransitionState::Converged { .. }
+            ));
+            expect_active(db, tenant, admission.installation_id).await;
         }
         installed.push(admission.installation_id);
         activated.push(transition);
     }
 
-    let successor = &activated[1];
-    let rollback = TransitionRollbackRequest {
-        operation_id: successor.checkpoint.operation_id,
-        expected_checkpoint_revision: Some(successor.checkpoint.revision),
-        scope: scope.clone(),
-        context: context(actor, Some(tenant)),
-        reason: "fixture restore exact retained predecessor".into(),
-    };
-    assert!(
-        owner
-            .authorized_artifact_serving(serving_authority(Some(first.clone())))
+    if releases.len() == 2 {
+        let successor = &activated[1];
+        let rollback = TransitionRollbackRequest {
+            operation_id: successor.checkpoint.operation_id,
+            expected_checkpoint_revision: Some(successor.checkpoint.revision),
+            scope: scope.clone(),
+            context: context(actor, Some(tenant)),
+            reason: "fixture restore exact retained predecessor".into(),
+        };
+        assert!(
+            owner
+                .authorized_artifact_serving(serving_authority(Some(releases[0].1.clone())))
+                .rollback_transition_operation(rollback.clone())
+                .await
+                .is_err()
+        );
+        expect_active(db, tenant, installed[1]).await;
+        let store = owner.authorized_artifact_serving(serving_authority(None));
+        let restored = store
             .rollback_transition_operation(rollback.clone())
             .await
-            .is_err()
-    );
-    expect_active(db, tenant, installed[1]).await;
-    let store = owner.authorized_artifact_serving(serving_authority(None));
-    let restored = store
-        .rollback_transition_operation(rollback.clone())
-        .await
-        .unwrap();
-    assert_eq!(restored.target_installation_id, installed[0]);
-    assert_eq!(
-        store.rollback_transition_operation(rollback).await.unwrap(),
-        restored
-    );
-    expect_active(db, tenant, installed[0]).await;
-    let checkpoint = transitions
-        .checkpoint(successor.checkpoint.operation_id, Some(tenant))
-        .await
-        .unwrap()
-        .unwrap();
-    assert!(matches!(
-        checkpoint.state,
-        ModuleTransitionState::RecoveredToPredecessor { .. }
-    ));
+            .unwrap();
+        assert_eq!(restored.target_installation_id, installed[0]);
+        assert_eq!(
+            store.rollback_transition_operation(rollback).await.unwrap(),
+            restored
+        );
+        expect_active(db, tenant, installed[0]).await;
+        let checkpoint = transitions
+            .checkpoint(successor.checkpoint.operation_id, Some(tenant))
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(matches!(
+            checkpoint.state,
+            ModuleTransitionState::RecoveredToPredecessor { .. }
+        ));
+    }
     assert_eq!(
         pull_calls(root),
-        2,
+        initial_pulls + releases.len(),
         "activation and rollback cannot contact the registry"
     );
     assert_eq!(
@@ -495,7 +524,7 @@ pub(super) async fn verify(
             vec![]
         )
         .await,
-        2
+        release_count
     );
     assert_eq!(
         count(
@@ -504,7 +533,7 @@ pub(super) async fn verify(
             vec![]
         )
         .await,
-        2
+        release_count
     );
     assert_eq!(
         count(
@@ -513,10 +542,10 @@ pub(super) async fn verify(
             vec![]
         )
         .await,
-        2
+        release_count
     );
-    assert_eq!(count(db, "SELECT count(*) AS count FROM sys_events WHERE tenant_id=$1 AND event_type='module.artifact.admitted'", vec![tenant.into()]).await, 2);
-    assert_eq!(count(db, "SELECT count(*) AS count FROM sys_events WHERE tenant_id=$1 AND event_type='module.artifact.rolled_back'", vec![tenant.into()]).await, 1);
+    assert_eq!(count(db, "SELECT count(*) AS count FROM sys_events WHERE tenant_id=$1 AND event_type='module.artifact.admitted'", vec![tenant.into()]).await, release_count);
+    assert_eq!(count(db, "SELECT count(*) AS count FROM sys_events WHERE tenant_id=$1 AND event_type='module.artifact.rolled_back'", vec![tenant.into()]).await, release_count - 1);
     assert_eq!(
         owner
             .publication()
@@ -524,7 +553,7 @@ pub(super) async fn verify(
             .await
             .unwrap()
             .len(),
-        2
+        releases.len()
     );
-    assert_eq!(count(db, "SELECT count(*) AS count FROM sys_events WHERE tenant_id=$1 AND event_type='module.artifact.activated'", vec![tenant.into()]).await, 2);
+    assert_eq!(count(db, "SELECT count(*) AS count FROM sys_events WHERE tenant_id=$1 AND event_type='module.artifact.activated'", vec![tenant.into()]).await, release_count);
 }

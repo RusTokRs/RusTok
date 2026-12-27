@@ -2298,6 +2298,51 @@ no serving activation has been proved. Native checks ran from main
 native owners. No general suite was run.
 
 
+
+### Exact local native role preparation
+
+After staging, the trusted `materialize-install` action reuses the pinned
+installation request, current sealed selection and target UUID. It rejects
+missing/corrupt signed server or companion cache entries before creating a
+role. The owner derives every role request only from the signed selected
+role set: canonical signed payload digest for the existing local bundle
+namespace, installation idempotency UUID for the operation journal, and the
+exact reviewed executable digest. It invokes the existing `materialize_role`
+primitive with the exact role; there is no alternate role layout or new
+journal. Owner authority is checked around each blocking copy and every exact
+role artifact and operation journal is independently reread (64 KiB receipt bound) before returning
+the aggregate local receipts. A rejected or interrupted operation may leave
+inert immutable bytes, never a serving or installation credential. A valid
+replay converges without rewriting existing evidence; tampered role/journal
+or unselected role cannot be reported as prepared.
+
+This establishes actual local role preparation from the native owner grant;
+it does not register a `ModuleStaticDistributionRelease`, launch a rollout,
+observe health, seed/migrate the target, or activate serving. Existing rollout
+admission still owns those transitions. The OCI manifest digest is never
+used as the executable or local bundle payload identity.
+
+Focused verification, 2026-12-27: runtime cache and journal **2/2 PASS**
+(`6d9d402879e4c227663d7cd721cac748734ce93d71c74d530d4fa9b78de8959d`),
+including exact read-only journal verification, missing/foreign/oversized
+journal refusal without creation, role byte tamper refusal and cache replay.
+Actual owner/mTLS SQLite and disposable PostgreSQL 16.16 **2/2 PASS**
+(`59b4b555e1713765c255526012650c9d65f5ad79b51d57ce044d24369ea9bfea`,
+`102c51777811028e70f0c7132cc58ff6c2ceb456b4bde12b8843267efc97aff1`):
+three reviewed roles Api/Worker/Registry prepared from the exact signed
+fixture server bytes; unselected Monolith/Admin are absent, optional Iggy
+cache integrity required, exact restart replay, journal substitution refusal,
+wrong target, missing cache and revoked grant denied. Existing one-layer
+mTLS owner **1/1 PASS**. Real built owner binary and checksum-verified Cosign
+3.0.2 process fixture **1/1 PASS**
+(`220506b28a4f8d3d763f9125cfa6d44d1b9e7248de553b4c6dcf5a7d891179a6`):
+`materialize-install` without independent grant refuses before registry I/O
+and creates no role path. Binary SHA-256
+`6c6e8d2ca0d7ebd155bb5885bcca5789b9cebf2f546267c4ad698342de72f452`.
+Native checks use the reviewed local signed fixture, not production OCI,
+KMS, actual process activation or a distribution rollout. Targeted tests only.
+
+
 ### Flex donor profile (opt-in, conformity gate)
 
 The generated owner integration guide now points to the

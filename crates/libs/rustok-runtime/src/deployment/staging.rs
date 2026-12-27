@@ -239,7 +239,42 @@ mod tests {
             fs::read(Path::new(&receipt.materialization_path).join(ARTIFACT_FILE)).unwrap(),
             input
         );
-        assert!(materialize_role(&layout, request).unwrap().resumed);
+        assert!(materialize_role(&layout, request.clone()).unwrap().resumed);
+        assert!(verify_materialized_role(&layout, &request).unwrap().resumed);
+        // A different operation cannot borrow the first operation's receipt;
+        // read-only verification cannot synthesize its missing journal.
+        let mut foreign = request.clone();
+        foreign.operation_id = Uuid::new_v4();
+        assert!(verify_materialized_role(&layout, &foreign).is_err());
+        assert!(
+            !layout
+                .deployment_operation_journal(&foreign.operation_id.to_string())
+                .unwrap()
+                .exists()
+        );
+        let journal = layout
+            .deployment_operation_journal(&request.operation_id.to_string())
+            .unwrap()
+            .join("api.json");
+        fs::remove_file(&journal).unwrap();
+        assert!(verify_materialized_role(&layout, &request).is_err());
+        assert!(!journal.exists());
+        assert!(materialize_role(&layout, request.clone()).unwrap().resumed);
+        assert!(verify_materialized_role(&layout, &request).is_ok());
+        let saved = fs::read(&journal).unwrap();
+        fs::write(&journal, vec![b' '; MAX_ROLE_RECEIPT_BYTES as usize + 1]).unwrap();
+        assert!(verify_materialized_role(&layout, &request).is_err());
+        assert_eq!(
+            fs::metadata(&journal).unwrap().len(),
+            MAX_ROLE_RECEIPT_BYTES + 1
+        );
+        fs::write(&journal, saved).unwrap();
+        fs::write(
+            Path::new(&receipt.materialization_path).join(ARTIFACT_FILE),
+            b"tampered role",
+        )
+        .unwrap();
+        assert!(verify_materialized_role(&layout, &request).is_err());
         fs::write(&path, b"tampered cache").unwrap();
         let mut retry = NativeArtifactStage::begin(&layout, &digest, bytes).unwrap();
         retry.append(input).await.unwrap();

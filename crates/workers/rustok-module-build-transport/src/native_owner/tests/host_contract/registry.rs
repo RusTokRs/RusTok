@@ -907,6 +907,32 @@ async fn native_owner_registry_actual_owner_host_process_and_operator_revocation
     assert!(!denied.status.success());
     assert!(String::from_utf8_lossy(&denied.stderr).contains("native installation grant"));
     assert!(!target.deployment_cache().join("sha256").exists());
+    let denied = tokio::time::timeout(
+        Duration::from_secs(10),
+        tokio::process::Command::new(&executable)
+            .arg("materialize-install")
+            .arg("--config")
+            .arg(&install_path)
+            .arg("--config-digest")
+            .arg(sha2_local::digest(&install_bytes))
+            .arg("--instance-root")
+            .arg(&instance)
+            .env_clear()
+            .env("RUSTOK_NATIVE_OWNER_DATABASE_URL", &url)
+            .kill_on_drop(true)
+            .output(),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert!(!denied.status.success());
+    assert!(String::from_utf8_lossy(&denied.stderr).contains("native installation grant"));
+    assert!(
+        !target
+            .platform_bundle(&install_request.expected_payload_digest)
+            .unwrap()
+            .exists()
+    );
     let log = temp.path().join("host.log");
     let mut child = tokio::process::Command::new(&executable);
     child

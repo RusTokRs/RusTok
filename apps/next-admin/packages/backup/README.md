@@ -7,6 +7,14 @@ The host's authenticated operator ingress must present its separate host
 credential; no token is written into the browser or derived from tenant roles.
 Read refusal, unavailable control store and empty catalog are distinct states.
 
-No capture, retention deletion, restore or schedule mutation is authorized by
-the overview. Real browser parity and production ingress provisioning are
+The overview itself remains read-only. The separate operator schedule form
+loads the Manage-only settings explicitly through the shared GraphQL gateway.
+It uses the host's existing shadcn Button, Card, Label, Checkbox, Input and
+Select controls, not bespoke controls. The form uses UTC date/time, enrolled
+vault IDs and bounded hour interval. A single synchronous mounted-scope lease
+keeps the exact request ID/payload through uncertain responses; it validates
+the receipt and re-observes current settings before editing again. Discarding
+a retry after review does not undo a possible earlier change. No capture,
+retention deletion or restoration is authorized. Schedule client and actual
+browser mutation evidence remain pending. Real catalog browser parity and production ingress provisioning are
 tracked by the [Backup owner plan](../../../../crates/modules/rustok-backup/docs/implementation-plan.md).

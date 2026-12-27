@@ -63,8 +63,14 @@ and makes injected clock/ID/event-writer infrastructure request-dependent.
   selection and an existing root matching the target UUID. It reads exact
   digest-pinned server/companion bytes through `NativeReleaseExecutableReader`,
   bounds and hashes every download, rechecks the grant before publishing into
-  the existing deployment cache, and revalidates exact cached bytes. No role
-  rollout or activation is performed.
+  the existing deployment cache, and revalidates exact cached bytes.
+  `materialize_selected_roles` then requires the entire verified cache, the
+  same exact target and sealed selection; uses the signed payload digest and
+  installation UUID as the existing runtime bundle and operation coordinates,
+  and only independently reviewed role artifact digests. It rechecks current
+  authority around each local copy and rereads every exact role and journal
+  before returning the existing receipts. No distribution release, rollout or
+  activation is performed.
 
 - `NativeServerPublicationService::reserve_publication` persists one exact
   `NativeServerPublicationIntent` with the independently authorized worker,

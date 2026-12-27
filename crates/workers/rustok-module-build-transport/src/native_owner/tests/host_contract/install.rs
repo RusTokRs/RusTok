@@ -123,6 +123,24 @@ pub(super) async fn check_install(
         .inventory
         .files[0];
     let cache = layout.deployment_cache_entry(&file.digest).unwrap();
+    assert!(matches!(
+        service
+            .materialize_selected_roles(&selection, foreign.root())
+            .await,
+        Err(NativeServerPublicationError::Unauthorized)
+    ));
+    assert!(
+        service
+            .materialize_selected_roles(&selection, layout.root())
+            .await
+            .is_err()
+    );
+    assert!(
+        !layout
+            .platform_bundle(&admitted.payload_digest)
+            .unwrap()
+            .exists()
+    );
     // Substitute bytes after preflight, i.e. during the distinct cache read.
     let original = verifier.replace_server_file(b"wrong executable bytes".to_vec());
     assert!(
@@ -173,6 +191,81 @@ pub(super) async fn check_install(
         .await
         .unwrap();
     verifier.replace_server_file(original);
+
+    // Only the reviewed roles become prepared through the existing runtime
+    // paths and operation journal. Companion integrity is mandatory even
+    // though no role is mapped to the broker file itself.
+    std::fs::write(&iggy_cache, b"corrupt cached companion").unwrap();
+    assert!(
+        service
+            .materialize_selected_roles(&selection, layout.root())
+            .await
+            .is_err()
+    );
+    assert!(
+        !layout
+            .platform_bundle(&admitted.payload_digest)
+            .unwrap()
+            .exists()
+    );
+    std::fs::write(&iggy_cache, b"fixture iggy bytes").unwrap();
+    let receipts = service
+        .materialize_selected_roles(&selection, layout.root())
+        .await
+        .unwrap();
+    let roles = &admitted.bundle_payload.selected_roles.roles;
+    assert_eq!(receipts.len(), roles.len());
+    for (receipt, role) in receipts.iter().zip(roles) {
+        assert_eq!(receipt.operation_id, request.context.idempotency_key);
+        assert_eq!(receipt.role, role.role.as_str());
+        assert_eq!(receipt.bundle_digest, admitted.payload_digest);
+        assert_eq!(receipt.artifact_digest, role.artifact_digest);
+        assert!(!receipt.resumed);
+        let path = layout
+            .platform_role(&admitted.payload_digest, role.role.as_str())
+            .unwrap();
+        assert_eq!(receipt.materialization_path, path.display().to_string());
+        assert_eq!(
+            std::fs::read(path.join("artifact")).unwrap(),
+            b"fixture server bytes"
+        );
+    }
+    assert!(
+        !layout
+            .platform_role(&admitted.payload_digest, "monolith")
+            .unwrap()
+            .exists()
+    );
+    assert!(
+        !layout
+            .platform_role(&admitted.payload_digest, "admin_ssr")
+            .unwrap()
+            .exists()
+    );
+    assert!(
+        service
+            .materialize_selected_roles(&selection, layout.root())
+            .await
+            .unwrap()
+            .iter()
+            .all(|receipt| receipt.resumed)
+    );
+    // Rejected journal substitution neither rewrites the record nor yields
+    // aggregate success; exact restored bytes can be revalidated.
+    let journal = layout
+        .deployment_operation_journal(&request.context.idempotency_key.to_string())
+        .unwrap()
+        .join(format!("{}.json", roles[0].role.as_str()));
+    let saved = std::fs::read(&journal).unwrap();
+    std::fs::write(&journal, b"{}").unwrap();
+    assert!(
+        service
+            .materialize_selected_roles(&selection, layout.root())
+            .await
+            .is_err()
+    );
+    assert_eq!(std::fs::read(&journal).unwrap(), b"{}");
+    std::fs::write(&journal, saved).unwrap();
 
     // A distinct target grant is revoked while its download is in flight.
     let mut stage_grant = grant.clone();
@@ -231,6 +324,12 @@ pub(super) async fn check_install(
     ));
     assert!(matches!(
         service.check_current(&selection).await,
+        Err(NativeServerPublicationError::Unauthorized)
+    ));
+    assert!(matches!(
+        service
+            .materialize_selected_roles(&selection, layout.root())
+            .await,
         Err(NativeServerPublicationError::Unauthorized)
     ));
     assert!(!registry.approve(grant.clone()).await.unwrap());

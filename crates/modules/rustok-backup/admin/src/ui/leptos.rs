@@ -99,6 +99,7 @@ pub fn BackupAdmin() -> impl IntoView {
                 }
             }}
             </Suspense>
+            <super::schedule::ScheduleEditor scope=scope path=path locale=locale.get_value() on_changed=Callback::new(move |()| revision.update(|n| *n = n.saturating_add(1))) />
         </section>
     }
 }

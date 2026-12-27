@@ -49,7 +49,7 @@ pub use deployment::{
     NativeRoleProbeSnapshot, NativeStartupProbeResponse, RoleMaterializationError,
     RoleMaterializationReceipt, RoleMaterializationRequest, VerifiedNativeArtifactStage,
     materialize_role, snapshot_native_role_for_probe, verified_native_cache_entry,
-    verify_native_artifact_digest, verify_open_native_artifact,
+    verify_materialized_role, verify_native_artifact_digest, verify_open_native_artifact,
 };
 
 pub use layout::{

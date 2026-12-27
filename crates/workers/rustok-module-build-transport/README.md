@@ -179,3 +179,22 @@ output namespace; replay verifies existing bytes and never overwrites an
 unexpected entry. The binding printed on success is still descriptive.
 No role rollout, serving activation, executable launch, or migration is
 performed. Worker RPC has no staging or installation operation.
+
+After the complete signed inventory is present in the target cache, prepare
+exactly the independently selected role set using the existing runtime
+materializer:
+
+```text
+rustok-native-owner-host materialize-install --config /etc/rustok/install-check.json --config-digest sha256:<digest> --instance-root /srv/rustok/instance
+```
+
+This action re-verifies the admitted release and grant, requires every
+signed layer to remain in the exact cache, and uses the admission's signed
+payload digest, reviewed role artifact digests and installation idempotency
+UUID as the existing runtime bundle/role/operation coordinates. It cannot
+choose an unreviewed role or treat an OCI manifest digest as executable bytes.
+The returned array uses existing local `RoleMaterializationReceipt` objects;
+each role and operation journal is re-read before success. A revoked grant,
+missing companion, corrupt artifact or journal fails closed. No distribution
+release or rollout is registered and no executable is started. Prepared bytes
+are inert, not a serving or install credential.

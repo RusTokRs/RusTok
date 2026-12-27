@@ -18,7 +18,19 @@ The scriptless standalone SSR document does not yet provide the catalog;
 interactive embedded/CSR and Next routes are the target of this increment.
 The targeted browser profile uses the existing compiled Core CSR host with
 a real isolated catalog; it separately probes the mounted native endpoint.
-No create, configure, delete, restore or cutover actions are admitted by this
-read-only page. Real browser parity and deployment ingress admission remain
+The schedule editor loads the Manage-only settings on explicit request.
+It uses the shared Button, Card, Label, Checkbox, Input and Select controls.
+CSR uses the canonical settings/change documents via rustok-graphql; native
+uses the authenticated `/api/fn/backup/schedule-settings` and
+`/api/fn/backup/change-schedule` endpoints. UTC input is converted to exact
+epoch seconds in the transport-neutral model. Missing authority or store
+prevents edits; only enrolled vault UUIDs are selectable. A synchronous
+per-session command lease preserves the exact request UUID/payload on
+uncertain reply and always re-observes current configuration. Explicit
+discard after review does not undo a possible prior commit. Receipt
+validation checks the exact revision and fields, no capture/restore flags.
+No create-now, delete, restore or cutover actions are admitted.
+Schedule client checks and real browser mutation acceptance are pending.
+Real catalog browser parity and deployment ingress admission remain
 open until verified. See the [owner plan](../docs/implementation-plan.md) and
 [FFA guide](../../../../docs/UI/module-package-implementation.md).

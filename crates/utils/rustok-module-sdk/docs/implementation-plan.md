@@ -32,6 +32,21 @@ or host infrastructure.
   and template versions in its owner-local outcome, and produces the pinned
   source manifest consumed by the isolated build request.
 
+- [x] Support ordinary Rust string equality in the capability-only WASI
+  guest. The mounted module lifecycle fixture reproduced a missing
+  compiler-emitted `memcmp` symbol with pinned Rust 1.100.1; the SDK's
+  exact local C ABI implementation on `425ecaf9` closes that linker gap
+  without adding libc, a host capability, or WASI imports. The verified
+  unpublished archive from that revision
+  (`611a7181d5d8d3353dddb9b2b8e6a5624ec0212abe69ec4a87c726110f833d5c`)
+  compiled both platform-built and independent external-prebuilt components;
+  their strict WIT/OCI verification and actual Wasmtime activation smoke
+  executed the string comparison and returned the exact expected receipt.
+  Five SDK host/author/doctests, strict WASI target Clippy and the SDK
+  remediation gate passed. See the
+  [module control plane mounted evidence](../../../../docs/modules/module-control-plane-consolidation-plan.md).
+  Crates.io publication remains a separate gate.
+
 ## Exact prepublication component fixture
 
 The [Rendered WASI Component Evidence workflow](../../../../.github/workflows/rendered-wasi-component.yml)
