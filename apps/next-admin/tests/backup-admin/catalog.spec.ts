@@ -51,7 +51,12 @@ async function signIn(
   credentials: ReturnType<typeof fixture>
 ) {
   if (client === 'leptos') {
-    await page.goto(backendOrigin + '/admin/login');
+    // This Core fixture resolves the tenant through ingress headers and has
+    // fallback disabled, including for the initial embedded Admin document.
+    // Match the reviewed Core Admin authentication browser profile.
+    await page.setExtraHTTPHeaders({ 'x-tenant-slug': 'default' });
+    const document = await page.goto(backendOrigin + '/admin/login');
+    expect(document?.status(), 'Routed Admin login document').toBe(200);
     await expect(
       page.getByRole('heading', { name: 'Sign in to admin' })
     ).toBeVisible();
