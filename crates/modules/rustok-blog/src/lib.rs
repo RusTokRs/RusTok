@@ -1,7 +1,9 @@
 #![doc = include_str!("../CRATE_API.md")]
 
-#[cfg_attr(feature = "server", doc = "Start with [`PostService`], [`BlogPostStatus`], [`BlogQuery`] or [`controllers::axum_router`].")]
-
+#[cfg_attr(
+    feature = "server",
+    doc = "Start with [`PostService`], [`BlogPostStatus`], [`BlogQuery`] or [`controllers::axum_router`]."
+)]
 #[cfg(feature = "server")]
 pub(crate) mod domain;
 #[cfg(feature = "server")]

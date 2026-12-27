@@ -47,6 +47,82 @@ impl NativeCandidateWork {
     }
 }
 
+/// Serializable worker-only build description derived from an owner claim.
+/// It contains no platform actor, DB handle, registry credential or signing
+/// permit. A remote consumer must still hash and validate materialized inputs;
+/// the owner never accepts this DTO as proof of a fresh claim or policy.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NativeCandidateWorkDescriptor {
+    pub lease: NativeCandidateLease,
+    pub binding: rustok_build::NativeCandidateOverlayBinding,
+    pub overlay_digest: String,
+    pub manifest_toml: String,
+    pub execution_plan: rustok_build::BuildExecutionPlan,
+}
+
+impl NativeCandidateWork {
+    pub fn descriptor(&self) -> Result<NativeCandidateWorkDescriptor, NativeCandidateLeaseError> {
+        let input = self.source.release_input();
+        let result = NativeCandidateWorkDescriptor {
+            lease: self.lease.clone(),
+            binding: self.source.admission().binding.clone(),
+            overlay_digest: self.source.admission().overlay_digest.clone(),
+            manifest_toml: String::from_utf8(input.manifest_bytes().to_vec())
+                .map_err(|_| NativeCandidateLeaseError::InputChanged)?,
+            execution_plan: input.execution_plan().clone(),
+        };
+        result.validate()?;
+        Ok(result)
+    }
+}
+
+impl NativeCandidateWorkDescriptor {
+    pub fn validate(&self) -> Result<(), NativeCandidateLeaseError> {
+        let lease = &self.lease;
+        let binding = &self.binding;
+        let candidate = &binding.candidate;
+        let bare_hash = |value: &str| {
+            value.len() == 64
+                && value
+                    .bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        };
+        if lease.build_id.is_nil()
+            || lease.request_id.is_nil()
+            || lease.worker_id.is_nil()
+            || lease.lease_id.is_nil()
+            || lease.expires_at_ms <= lease.issued_at_ms
+            || lease.build_id != binding.build_id
+            || candidate.base_revision <= 0
+            || ![
+                &candidate.base_manifest_hash,
+                &candidate.target_manifest_hash,
+                &binding.request_hash,
+                &binding.manifest_sha256,
+            ]
+            .iter()
+            .all(|value| bare_hash(value))
+            || !crate::trust::is_sha256_digest(&binding.platform_source_digest)
+            || !crate::trust::is_sha256_digest(&self.overlay_digest)
+            || self.manifest_toml.is_empty()
+            || self.manifest_toml.len() > 2 * 1024 * 1024
+            || crate::trust::sha256_digest(self.manifest_toml.as_bytes())
+                != format!("sha256:{}", binding.manifest_sha256)
+        {
+            return Err(NativeCandidateLeaseError::InputChanged);
+        }
+        let target = self
+            .execution_plan
+            .cargo_target
+            .as_deref()
+            .ok_or(NativeCandidateLeaseError::InputChanged)?;
+        crate::native_server_build_cargo_args(&self.execution_plan, target)
+            .map_err(|_| NativeCandidateLeaseError::InputChanged)?;
+        Ok(())
+    }
+}
+
 #[derive(Debug, Error)]
 pub enum NativeCandidateLeaseError {
     #[error("native candidate lease requires a non-nil build and request id")]
@@ -233,7 +309,7 @@ impl<A: NativeCandidateLeaseAuthorizer> NativeCandidateLeaseService<A> {
     }
 }
 
-async fn database_time_ms(
+pub(crate) async fn database_time_ms(
     transaction: &DatabaseTransaction,
     backend: SupportedBackend,
 ) -> Result<i64, NativeCandidateLeaseError> {
@@ -258,7 +334,7 @@ async fn database_time_ms(
 
 // Both first issuance and observational replays must still be live after
 // any storage work, while the per-build intake and serving fences are held.
-async fn ensure_lease_live(
+pub(crate) async fn ensure_lease_live(
     transaction: &DatabaseTransaction,
     backend: SupportedBackend,
     lease: &NativeCandidateLease,
@@ -348,7 +424,7 @@ async fn issue_lease(
     Ok(lease)
 }
 
-async fn current_lease(
+pub(crate) async fn current_lease(
     transaction: &DatabaseTransaction,
     backend: SupportedBackend,
     build_id: Uuid,
@@ -379,6 +455,22 @@ async fn current_lease(
         Ok(lease)
     })
     .transpose()
+}
+
+/// Read the original build lease identity from immutable history. An
+/// independent deployment approval must not depend on the worker retaining
+/// the current lease or renewing it after signed admission settled.
+pub(crate) async fn recorded_lease(
+    transaction: &DatabaseTransaction,
+    backend: SupportedBackend,
+    lease_id: Uuid,
+) -> Result<Option<NativeCandidateLease>, NativeCandidateLeaseError> {
+    let row = transaction.query_one_raw(Statement::from_sql_and_values(
+        backend.db_backend(),
+        format!("SELECT lease_id, request_id, build_id, worker_id, issued_at_ms, expires_at_ms FROM module_native_candidate_build_leases WHERE lease_id={}", backend.placeholder(1)),
+        [lease_id.to_string().into()],
+    )).await?;
+    row.as_ref().map(decode_lease).transpose()
 }
 
 fn decode_lease(row: &QueryResult) -> Result<NativeCandidateLease, NativeCandidateLeaseError> {

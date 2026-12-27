@@ -71,7 +71,7 @@ records the same native executable for its declared roles and does not provide
 separately built Leptos browser assets. A separate native stage can build
 embedded Admin and compile the claimed server plan with an asset digest
 without publishing, but the promotion launcher does not
-run that stage. Trusted native lease orchestration, required Storefront output and complete signed role-bundle publication remain open. The existing signed
+run that stage. In-process native lease orchestration journals server and signed build-evidence coordinates. External launcher transport, required Storefront output, actual release tests and complete signed role-bundle admission remain open. The existing signed
 promotion evidence is not proof of Blog installation or removal.
 
 ## Interactions and entry points
@@ -89,3 +89,52 @@ promotion evidence is not proof of Blog installation or removal.
   bounded receipt.
 - See [local documentation](docs/README.md) and the
   [module control-plane plan](../../../docs/modules/module-control-plane-consolidation-plan.md).
+
+## External native release worker
+
+The independent binary `rustok-native-release-worker` takes one deployment-
+pinned JSON file and its exact SHA-256:
+
+```text
+rustok-native-release-worker --config /etc/rustok/native-worker.json --config-digest sha256:<digest>
+```
+
+The current launcher configuration contains:
+
+```json
+{
+  "contract": "rustok.native-worker.launch",
+  "endpoint": "https://native-owner.example.invalid:8443",
+  "rpc_timeout_seconds": 180,
+  "attempt_dir": "/var/lib/rustok/native/attempt",
+  "job_config": {"path": "/etc/rustok/job.json", "digest": "sha256:<job-digest>"},
+  "admin_toolchain": null,
+  "request": {
+    "server": {
+      "lease_request": {"build_id": "<uuid>", "request_id": "<uuid>"},
+      "publication_id": "<uuid>",
+      "policy_revision": "<reviewed-server-policy>"
+    },
+    "release_request_id": "<owner-assigned-uuid>",
+    "expected_worker_id": "<deployment-bound-worker-uuid>"
+  }
+}
+```
+
+Replace placeholders with reviewed deployment identities/digests.
+`admin_toolchain` is a pinned `{"path": "...", "digest": "sha256:..."}`
+config when the actual plan embeds Admin. The separate existing job config
+pins the toolchain, publisher and CAS root; the attempt directory must exist,
+be dedicated to the original operation and mode 0700. Configure
+`RUSTOK_NATIVE_OWNER_CLIENT_CERT_PEM`, `RUSTOK_NATIVE_OWNER_CLIENT_KEY_PEM`,
+`RUSTOK_NATIVE_OWNER_SERVER_CA_PEM`, `RUSTOK_NATIVE_OWNER_SERVER_DOMAIN`
+with deployment-owned TLS files/domain. Registry/KMS credentials are handled
+by the existing pinned publisher configuration, not the worker assignment.
+
+Use the same config/UUIDs/private directory for an uncertain owner response.
+A durable signed record is replayed without rebuilding/signing; incomplete
+attempts require reconciliation, never blind retry. The owner rechecks
+lease and exact ticket at actual publication stages, and independently
+admits signed references. JSON stdout is the owner admission receipt; this
+does not activate or install the release. External deployment must provision
+trusted owner listener/resolver, CAS and actual private-key KMS/registry.

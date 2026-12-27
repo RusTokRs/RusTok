@@ -1,0 +1,92 @@
+name: Native Release Core Storefront Contract
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/native-release-core-storefront-contract.yml'
+      - 'scripts/verify/run-native-release-core-storefront.py'
+      - 'crates/modules/rustok-modules/src/native_release_test_evidence.rs'
+      - 'apps/server/src/services/app_router/native_release_surface_tests.rs'
+      - 'modules.browser-smoke.toml'
+      - 'crates/libs/rustok-manifest/src/native_build.rs'
+      - 'crates/libs/rustok-manifest/src/bin/rustok-release-composition.rs'
+      - 'apps/server/Cargo.toml'
+      - 'apps/server/src/main.rs'
+      - 'apps/server/src/common/settings.rs'
+      - 'apps/server/src/controllers/health.rs'
+      - 'apps/server/src/routes.rs'
+      - 'apps/server/src/services/app_router.rs'
+      - 'apps/storefront/Cargo.toml'
+      - 'apps/storefront/src/lib.rs'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  # Do not cancel exact-head evidence while the next incremental PR commit
+  # is already being developed. The scope step skips unrelated updates.
+  group: native-release-core-storefront-${{ github.event.pull_request.head.sha || github.sha }}
+  cancel-in-progress: false
+
+jobs:
+  core-storefront:
+    name: Exact Core and embedded Storefront release contracts (unsigned CI)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      CARGO_BUILD_JOBS: "2"
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_RELEASE_DEBUG: "0"
+      CARGO_TERM_COLOR: never
+      CARGO_TARGET_DIR: target/native-release-core-storefront
+      SQLX_OFFLINE: "true"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Select only changes to this release test profile
+        id: scope
+        env:
+          BEFORE: ${{ github.event.before }}
+          ACTION: ${{ github.event.action }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$ACTION" == synchronize && "$BEFORE" =~ ^[a-f0-9]{40}$ ]] &&
+             git fetch --no-tags --depth=1 origin "$BEFORE" &&
+             git diff --quiet "$BEFORE" HEAD -- \
+               .github/workflows/native-release-core-storefront-contract.yml \
+               scripts/verify/run-native-release-core-storefront.py \
+               crates/modules/rustok-modules/src/native_release_test_evidence.rs \
+               apps/server/src/services/app_router/native_release_surface_tests.rs \
+               modules.browser-smoke.toml \
+               crates/libs/rustok-manifest/src/native_build.rs \
+               crates/libs/rustok-manifest/src/bin/rustok-release-composition.rs \
+               apps/server/Cargo.toml \
+               apps/server/src/main.rs \
+               apps/server/src/common/settings.rs \
+               apps/server/src/controllers/health.rs \
+               apps/server/src/routes.rs \
+               apps/server/src/services/app_router.rs \
+               apps/storefront/Cargo.toml \
+               apps/storefront/src/lib.rs
+          then
+            echo 'run=false' >> "$GITHUB_OUTPUT"
+            echo "No change to this exact release profile since the previous PR head. Existing evidence is not re-run or transferred."
+          else
+            echo 'run=true' >> "$GITHUB_OUTPUT"
+          fi
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
+        if: steps.scope.outputs.run == 'true'
+        with:
+          toolchain: "1.100.1"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        if: steps.scope.outputs.run == 'true'
+        with:
+          shared-key: native-release-core-storefront
+          workspaces: ". -> target/native-release-core-storefront"
+      - name: Execute exact selected release contracts and actual binary nonce probe
+        if: steps.scope.outputs.run == 'true'
+        run: python3 scripts/verify/run-native-release-core-storefront.py --output-dir "$RUNNER_TEMP/native-release-core-storefront"

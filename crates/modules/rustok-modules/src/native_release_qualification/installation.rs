@@ -1,0 +1,413 @@
+//! Deployment-owned read-only preflight of an exact admitted native release.
+//! Worker grants do not authorize installation; the operator provisions a
+//! separate, expiring target-bound grant. No serving or installer mutation.
+use super::*;
+use crate::native_candidate_lease::{database_time_ms, recorded_lease};
+use crate::{NativeServerPublicationVerifier, verify_native_server_inventory};
+
+const MAX_GRANT_BYTES: usize = 32 * 1024;
+const MAX_RECEIPT_BYTES: usize = 512 * 1024;
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NativeReleaseInstallRequest {
+    pub context: ModuleCommandContext,
+    pub build_id: Uuid,
+    pub admission_id: Uuid,
+    pub target_id: Uuid,
+    pub expected_payload_digest: String,
+}
+
+impl NativeReleaseInstallRequest {
+    pub fn validate(&self) -> Result<(), NativeServerPublicationError> {
+        if self.context.validate().is_err()
+            || self.context.tenant_id.is_some()
+            || self.build_id.is_nil()
+            || self.admission_id.is_nil()
+            || self.target_id.is_nil()
+            || self.context.idempotency_key == self.admission_id
+            || !is_sha256_digest(&self.expected_payload_digest)
+        {
+            return Err(NativeServerPublicationError::InvalidCommand);
+        }
+        Ok(())
+    }
+}
+
+/// Exact independent installation review. The operator must obtain the
+/// release authority from its own trusted review, not from worker JSON.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NativeReleaseInstallGrant {
+    pub request: NativeReleaseInstallRequest,
+    pub authority: NativeReleaseQualificationAuthority,
+    pub expires_at_ms: i64,
+}
+
+impl NativeReleaseInstallGrant {
+    fn validate(&self) -> Result<(), NativeServerPublicationError> {
+        self.request.validate()?;
+        validate_authority(&self.authority)?;
+        if self.expires_at_ms <= 0 {
+            return Err(NativeServerPublicationError::InvalidCommand);
+        }
+        Ok(())
+    }
+}
+
+/// The DB-owning trusted operator, never a native build worker. Exact replay
+/// of an approval cannot undo the irreversible withdrawal of that grant.
+pub struct NativeReleaseInstallRegistry {
+    db: DatabaseConnection,
+}
+
+impl NativeReleaseInstallRegistry {
+    pub fn new(db: DatabaseConnection) -> Self {
+        Self { db }
+    }
+
+    pub async fn approve(
+        &self,
+        grant: NativeReleaseInstallGrant,
+    ) -> Result<bool, NativeServerPublicationError> {
+        grant.validate()?;
+        let tx = transaction(&self.db).await?;
+        if let Some((previous, enabled)) =
+            read_grant(&tx, grant.request.context.idempotency_key).await?
+        {
+            if previous != grant {
+                return Err(NativeServerPublicationError::ReleaseConflict);
+            }
+            tx.commit().await?;
+            return Ok(enabled);
+        }
+        ensure_unexpired(&tx, &grant).await?;
+        read_input(&tx, &grant).await?;
+        let backend =
+            SupportedBackend::new(tx.get_database_backend()).map_err(sea_orm::DbErr::from)?;
+        let args = (1..=6)
+            .map(|n| backend.placeholder(n))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let json = serde_json::to_string(&grant)
+            .map_err(|_| NativeServerPublicationError::InvalidCommand)?;
+        if json.len() > MAX_GRANT_BYTES {
+            return Err(NativeServerPublicationError::InvalidCommand);
+        }
+        tx.execute_raw(Statement::from_sql_and_values(backend.db_backend(),
+            format!("INSERT INTO module_native_release_install_grants (installation_id,build_id,admission_id,target_id,expires_at_ms,grant_json,enabled) VALUES ({args},1) ON CONFLICT DO NOTHING"),
+            [grant.request.context.idempotency_key.to_string().into(), grant.request.build_id.to_string().into(), grant.request.admission_id.to_string().into(), grant.request.target_id.to_string().into(), grant.expires_at_ms.into(), json.into()])).await?;
+        let (previous, enabled) = read_grant(&tx, grant.request.context.idempotency_key)
+            .await?
+            .ok_or(NativeServerPublicationError::ReleaseConflict)?;
+        if previous != grant {
+            return Err(NativeServerPublicationError::ReleaseConflict);
+        }
+        ensure_unexpired(&tx, &grant).await?;
+        tx.commit().await?;
+        Ok(enabled)
+    }
+
+    pub async fn revoke(
+        &self,
+        expected: NativeReleaseInstallGrant,
+    ) -> Result<(), NativeServerPublicationError> {
+        expected.validate()?;
+        let tx = transaction(&self.db).await?;
+        let (current, enabled) = read_grant(&tx, expected.request.context.idempotency_key)
+            .await?
+            .ok_or(NativeServerPublicationError::Unauthorized)?;
+        if current != expected {
+            return Err(NativeServerPublicationError::ReleaseConflict);
+        }
+        if enabled {
+            let backend =
+                SupportedBackend::new(tx.get_database_backend()).map_err(sea_orm::DbErr::from)?;
+            tx.execute_raw(Statement::from_sql_and_values(backend.db_backend(),
+                format!("UPDATE module_native_release_install_grants SET enabled=0 WHERE installation_id={}", backend.placeholder(1)),
+                [expected.request.context.idempotency_key.to_string().into()])).await?;
+        }
+        tx.commit().await?;
+        Ok(())
+    }
+}
+
+/// Materialization coordinates for the existing installer/rollout adapter.
+/// A serialized binding is descriptive only. It cannot grant an install.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NativeReleaseInstallBinding {
+    pub request: NativeReleaseInstallRequest,
+    pub admission: NativeReleaseAdmissionReceipt,
+}
+
+/// Sealed read-only preflight result. Only the independent owner can create
+/// it after re-verifying all four signed subjects and executable layer bytes.
+pub struct NativeReleaseInstallSelection {
+    binding: NativeReleaseInstallBinding,
+    grant: NativeReleaseInstallGrant,
+}
+
+impl NativeReleaseInstallSelection {
+    pub fn binding(&self) -> &NativeReleaseInstallBinding {
+        &self.binding
+    }
+}
+
+pub struct NativeReleaseInstallService<V> {
+    db: DatabaseConnection,
+    verifier: V,
+    source_cas: CasArchiveStore,
+}
+
+struct InstallInput {
+    admission: NativeReleaseAdmissionReceipt,
+    source: NativeCandidateSource,
+}
+
+impl<
+    V: NativeServerPublicationVerifier + NativeReleaseEvidenceVerifier + NativeReleaseBundleVerifier,
+> NativeReleaseInstallService<V>
+{
+    pub(crate) fn new(db: DatabaseConnection, verifier: V, source_cas: CasArchiveStore) -> Self {
+        Self {
+            db,
+            verifier,
+            source_cas,
+        }
+    }
+
+    /// No active build lease is needed after admission. Historical lease
+    /// identity and current serving base must match the admitted source.
+    pub async fn prepare(
+        &self,
+        request: NativeReleaseInstallRequest,
+    ) -> Result<NativeReleaseInstallSelection, NativeServerPublicationError> {
+        request.validate()?;
+        let tx = transaction(&self.db).await?;
+        let grant = require_grant(&tx, &request).await?;
+        let input = read_input(&tx, &grant).await?;
+        tx.commit().await?;
+        verify_source_overlay(&self.source_cas, &input.source).await?;
+        self.verify_exact(&input, &grant).await?;
+        let selection = NativeReleaseInstallSelection {
+            binding: NativeReleaseInstallBinding {
+                request,
+                admission: input.admission,
+            },
+            grant,
+        };
+        self.check_current(&selection).await?;
+        Ok(selection)
+    }
+
+    /// Call before each external installer/materializer action. It only
+    /// checks the already sealed selection, current independent grant and
+    /// unchanged owner admission/source; it cannot prepare a different one.
+    pub async fn check_current(
+        &self,
+        selection: &NativeReleaseInstallSelection,
+    ) -> Result<(), NativeServerPublicationError> {
+        let tx = transaction(&self.db).await?;
+        let current = require_grant(&tx, &selection.binding.request).await?;
+        let input = read_input(&tx, &current).await?;
+        if current != selection.grant || input.admission != selection.binding.admission {
+            return Err(NativeServerPublicationError::Unauthorized);
+        }
+        ensure_unexpired(&tx, &current).await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    async fn verify_exact(
+        &self,
+        input: &InstallInput,
+        grant: &NativeReleaseInstallGrant,
+    ) -> Result<(), NativeServerPublicationError> {
+        let saved = &input.admission;
+        let command = &saved.command.qualification;
+        let server = &saved.bundle_payload.publication;
+        let authority = &grant.authority;
+        let verified = self
+            .verifier
+            .verify(&server.command, &authority.publication)
+            .await?;
+        if !verified.signature_verified
+            || verified.artifact != server.command.artifact
+            || verified.signature != server.command.signature
+            || verified.policy_revision != authority.publication.policy_revision
+            || verified.signer_identity != authority.publication.signer_identity
+            || verified.verified_files != server.inventory.files
+            || verify_native_server_inventory(
+                &server.command.artifact,
+                &verified.manifest_bytes,
+                &verified.config_bytes,
+            )
+            .map_err(|_| NativeServerPublicationError::VerificationRejected)?
+                != server.inventory
+        {
+            return Err(NativeServerPublicationError::VerificationRejected);
+        }
+        let plan = input.source.release_input().execution_plan();
+        let documents = self
+            .verifier
+            .verify_evidence(
+                server,
+                &authority.publication,
+                plan,
+                &command.build_evidence,
+                &command.test_evidence,
+            )
+            .await?;
+        let (selected_roles, inputs) =
+            qualify_documents(command, authority, server, plan, &documents)?;
+        let evidence_digest = qualification_digest(
+            command,
+            authority,
+            server,
+            &selected_roles,
+            &inputs,
+            &documents,
+        )?;
+        let qualification = NativeReleaseQualification {
+            command: command.clone(),
+            authority: authority.clone(),
+            publication: server.clone(),
+            plan: plan.clone(),
+            selected_roles,
+            build_inputs_digest: inputs,
+            evidence_digest,
+        };
+        let expected = qualification.bundle_payload();
+        let bytes = self
+            .verifier
+            .verify_bundle(server, &authority.publication, &saved.command.bundle)
+            .await?;
+        if expected != saved.bundle_payload
+            || bytes != expected.encode()?
+            || sha256_digest(&bytes) != saved.payload_digest
+        {
+            return Err(NativeServerPublicationError::VerificationRejected);
+        }
+        Ok(())
+    }
+}
+
+async fn transaction(
+    db: &DatabaseConnection,
+) -> Result<DatabaseTransaction, NativeServerPublicationError> {
+    let tx = begin_fenced_transaction(db).await?;
+    set_platform_scope(&tx).await?;
+    Ok(tx)
+}
+
+async fn ensure_unexpired(
+    tx: &DatabaseTransaction,
+    grant: &NativeReleaseInstallGrant,
+) -> Result<(), NativeServerPublicationError> {
+    let backend = SupportedBackend::new(tx.get_database_backend()).map_err(sea_orm::DbErr::from)?;
+    if database_time_ms(tx, backend).await? >= grant.expires_at_ms {
+        return Err(NativeServerPublicationError::Unauthorized);
+    }
+    Ok(())
+}
+
+async fn require_grant(
+    tx: &DatabaseTransaction,
+    request: &NativeReleaseInstallRequest,
+) -> Result<NativeReleaseInstallGrant, NativeServerPublicationError> {
+    let (grant, enabled) = read_grant(tx, request.context.idempotency_key)
+        .await?
+        .ok_or(NativeServerPublicationError::Unauthorized)?;
+    if !enabled || grant.request != *request {
+        return Err(NativeServerPublicationError::Unauthorized);
+    }
+    ensure_unexpired(tx, &grant).await?;
+    Ok(grant)
+}
+
+async fn read_grant(
+    tx: &DatabaseTransaction,
+    installation_id: Uuid,
+) -> Result<Option<(NativeReleaseInstallGrant, bool)>, NativeServerPublicationError> {
+    let backend = SupportedBackend::new(tx.get_database_backend()).map_err(sea_orm::DbErr::from)?;
+    let lock = if backend == SupportedBackend::Postgres {
+        " FOR UPDATE"
+    } else {
+        ""
+    };
+    let row = tx.query_one_raw(Statement::from_sql_and_values(backend.db_backend(),
+        format!("SELECT build_id,admission_id,target_id,expires_at_ms,grant_json,enabled FROM module_native_release_install_grants WHERE installation_id={}{}", backend.placeholder(1), lock),
+        [installation_id.to_string().into()])).await?;
+    row.map(|row| {
+        let json: String = row.try_get("", "grant_json")?;
+        if json.len() > MAX_GRANT_BYTES {
+            return Err(NativeServerPublicationError::ReleaseConflict);
+        }
+        let grant: NativeReleaseInstallGrant = serde_json::from_str(&json)
+            .map_err(|_| NativeServerPublicationError::ReleaseConflict)?;
+        grant.validate()?;
+        let enabled: i32 = row.try_get("", "enabled")?;
+        if ![0, 1].contains(&enabled)
+            || grant.request.context.idempotency_key != installation_id
+            || grant.request.build_id.to_string() != row.try_get::<String>("", "build_id")?
+            || grant.request.admission_id.to_string()
+                != row.try_get::<String>("", "admission_id")?
+            || grant.request.target_id.to_string() != row.try_get::<String>("", "target_id")?
+            || grant.expires_at_ms != row.try_get::<i64>("", "expires_at_ms")?
+        {
+            return Err(NativeServerPublicationError::ReleaseConflict);
+        }
+        Ok((grant, enabled == 1))
+    })
+    .transpose()
+}
+
+async fn read_input(
+    tx: &DatabaseTransaction,
+    grant: &NativeReleaseInstallGrant,
+) -> Result<InstallInput, NativeServerPublicationError> {
+    let request = &grant.request;
+    let source = read_bound_source(tx, request.build_id, true).await?;
+    let backend = SupportedBackend::new(tx.get_database_backend()).map_err(sea_orm::DbErr::from)?;
+    let row = tx.query_one_raw(Statement::from_sql_and_values(backend.db_backend(),
+        format!("SELECT publication_id,receipt_json FROM module_native_release_admissions WHERE build_id={} AND admission_id={}", backend.placeholder(1), backend.placeholder(2)),
+        [request.build_id.to_string().into(),request.admission_id.to_string().into()])).await?
+        .ok_or(NativeServerPublicationError::ReleaseConflict)?;
+    let json: String = row.try_get("", "receipt_json")?;
+    if json.len() > MAX_RECEIPT_BYTES {
+        return Err(NativeServerPublicationError::VerificationRejected);
+    }
+    let admission: NativeReleaseAdmissionReceipt = serde_json::from_str(&json)
+        .map_err(|_| NativeServerPublicationError::VerificationRejected)?;
+    let qualified = &admission.command.qualification;
+    let server = read_publication(tx, backend, qualified).await?;
+    let reservation = publication::read_reservation(tx, request.build_id)
+        .await?
+        .ok_or(NativeServerPublicationError::ReleaseConflict)?;
+    if qualified.build_id != request.build_id
+        || qualified.context.idempotency_key != request.admission_id
+        || qualified.publication_id.to_string() != row.try_get::<String>("", "publication_id")?
+        || admission.payload_digest != request.expected_payload_digest
+        || sha256_digest(&admission.bundle_payload.encode()?) != admission.payload_digest
+        || reservation.command != *qualified
+        || reservation.payload != admission.bundle_payload
+        || reservation.digest != admission.payload_digest
+        || reservation.authority != grant.authority
+        || server != admission.bundle_payload.publication
+        || server.authority != grant.authority.publication
+    {
+        return Err(NativeServerPublicationError::VerificationRejected);
+    }
+    admission.command.bundle.validate_for(&server, qualified)?;
+    let lease = recorded_lease(tx, backend, server.command.lease_id)
+        .await?
+        .filter(|lease| {
+            lease.build_id == request.build_id
+                && lease.request_id == server.command.lease_request.request_id
+                && lease.worker_id == server.authority.worker_id
+        })
+        .ok_or(NativeServerPublicationError::VerificationRejected)?;
+    check_inventory(&server.authority, &source, &lease, &server.inventory)?;
+    Ok(InstallInput { admission, source })
+}

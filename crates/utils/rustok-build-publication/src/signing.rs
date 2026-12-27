@@ -13,6 +13,7 @@ use thiserror::Error;
 
 use crate::CosignSigningEnvironment;
 use tokio::{
+    io::AsyncReadExt,
     sync::Mutex,
     time::{Instant, timeout_at},
 };
@@ -283,6 +284,93 @@ impl CosignArtifactSigner {
             Ok(())
         })
         .await
+    }
+
+    /// Sign the canonical native-server subject using the deployed KMS key.
+    /// The bundle itself is returned for immutable OCI referrer publication;
+    /// no mutable Cosign signature tag is involved in this path.
+    pub async fn sign_native_server_bundle_until(
+        &self,
+        artifact: &OciArtifactReference,
+        credentials: &RegistryCredentialLease,
+        deadline: Instant,
+    ) -> Result<Vec<u8>, CosignSigningError> {
+        self.authorize_reference(artifact)?;
+        if self.mode != CosignSigningMode::PrivateKeyOnly {
+            return Err(CosignSigningError::Rejected);
+        }
+        let payload = rustok_modules::native_server_signature_payload(artifact)
+            .map_err(|_| CosignSigningError::Rejected)?;
+        ensure_signing_authority(credentials, deadline)?;
+        let (files, payload_path, signing_path, trust_path) = timeout_at(
+            deadline,
+            tokio::task::spawn_blocking(move || {
+                let files = CosignWorkDirectory::create().map_err(|_| {
+                    CosignSigningError::Unavailable("could not stage native signature".into())
+                })?;
+                let payload_path = files.write_file("subject", &payload).map_err(|_| {
+                    CosignSigningError::Unavailable("could not stage native subject".into())
+                })?;
+                // Fixed empty Sigstore service config: no ambient TUF
+                // signing config, Fulcio, Rekor or TSA network authority.
+                // Key verification is independent and deployment-pinned.
+                let signing_path = files.write_file("signing.json",
+                    br#"{"mediaType":"application/vnd.dev.sigstore.signingconfig.v0.2+json","rekorTlogConfig":{},"tsaConfig":{}}"#,
+                ).map_err(|_| CosignSigningError::Unavailable("could not stage native signing policy".into()))?;
+                let trust_path = files.write_file("trust.json",
+                    br#"{"mediaType":"application/vnd.dev.sigstore.trustedroot+json;version=0.1"}"#,
+                ).map_err(|_| CosignSigningError::Unavailable("could not stage native trust config".into()))?;
+                Ok::<_, CosignSigningError>((files, payload_path, signing_path, trust_path))
+            }),
+        )
+        .await
+        .map_err(|_| CosignSigningError::TimedOut)?
+        .map_err(|_| CosignSigningError::Unavailable("native staging task failed".into()))??;
+        let bundle_path = files.path().join("signature.json");
+        self.run_command(artifact, credentials, deadline, |command, _| {
+            command
+                .args([
+                    "sign-blob",
+                    "--yes",
+                    "--oidc-disable-ambient-providers=true",
+                    "--key",
+                    &self.key_reference,
+                ])
+                .arg("--signing-config")
+                .arg(&signing_path)
+                .arg("--trusted-root")
+                .arg(&trust_path)
+                .arg("--bundle")
+                .arg(&bundle_path)
+                .arg("--")
+                .arg(&payload_path);
+            Ok(())
+        })
+        .await?;
+        let limit = rustok_modules::MAX_NATIVE_SERVER_SIGNATURE_BUNDLE_BYTES;
+        let bytes = timeout_at(deadline, async {
+            let metadata = tokio::fs::symlink_metadata(&bundle_path)
+                .await
+                .map_err(|_| CosignSigningError::Rejected)?;
+            if !metadata.is_file() || metadata.file_type().is_symlink() || metadata.len() > limit {
+                return Err(CosignSigningError::Rejected);
+            }
+            let mut bytes = Vec::new();
+            tokio::fs::File::open(&bundle_path)
+                .await
+                .map_err(|_| CosignSigningError::Rejected)?
+                .take(limit + 1)
+                .read_to_end(&mut bytes)
+                .await
+                .map_err(|_| CosignSigningError::Rejected)?;
+            Ok(bytes)
+        })
+        .await
+        .map_err(|_| CosignSigningError::TimedOut)??;
+        rustok_modules::validate_native_server_signature_bundle(artifact, &bytes)
+            .map_err(|_| CosignSigningError::Rejected)?;
+        ensure_signing_authority(credentials, deadline)?;
+        Ok(bytes)
     }
 
     /// Creates one signed in-toto attestation for the exact artifact subject.
@@ -572,6 +660,15 @@ mod tests {
                     r#"#!/bin/sh
 printf '%s\n%s\n' "$HOME" "$DOCKER_CONFIG" >> '{root}/observed'
 printf '%s\n' "$@" >> '{root}/arguments'
+if test "$1" = sign-blob; then
+    while test "$#" -gt 0; do
+        case "$1" in
+            --signing-config) /bin/cat "$2" > '{root}/signing-config'; shift ;;
+            --trusted-root) /bin/cat "$2" > '{root}/trusted-root'; shift ;;
+        esac
+        shift
+    done
+fi
 if test -f '{root}/residual'; then (sleep 2; touch '{root}/late') & exit 0; fi
 if test -f '{root}/block'; then sleep 2; touch '{root}/late'; fi
 "#
@@ -625,6 +722,61 @@ if test -f '{root}/block'; then sleep 2; touch '{root}/late'; fi
             assert_eq!(fixture.signer.authority_digest().unwrap(), original);
             fixture.signer.program_digest = format!("sha256:{}", "0".repeat(64));
             assert_ne!(fixture.signer.authority_digest().unwrap(), original);
+        }
+
+        #[tokio::test]
+        async fn native_release_qualification_bundle_signing_requires_exact_target_and_private_config()
+         {
+            let lease = fixture_lease(Duration::from_secs(30));
+            let deadline = || signing_deadline(Duration::from_secs(5)).unwrap();
+            let rejected = Fixture::for_mode(CosignSigningMode::TransparencyRequired);
+            assert!(matches!(
+                rejected
+                    .signer
+                    .sign_native_server_bundle_until(&rejected.artifact, &lease, deadline())
+                    .await,
+                Err(CosignSigningError::Rejected)
+            ));
+            assert!(rejected.observed().is_empty());
+            let fixture = Fixture::for_mode(CosignSigningMode::PrivateKeyOnly);
+            let mut foreign = fixture.artifact.clone();
+            foreign.repository = "rustok/other".into();
+            assert!(matches!(
+                fixture
+                    .signer
+                    .sign_native_server_bundle_until(&foreign, &lease, deadline())
+                    .await,
+                Err(CosignSigningError::Rejected)
+            ));
+            assert!(fixture.observed().is_empty());
+            // The fake command intentionally writes no signature bundle.
+            assert!(matches!(
+                fixture
+                    .signer
+                    .sign_native_server_bundle_until(&fixture.artifact, &lease, deadline())
+                    .await,
+                Err(CosignSigningError::Rejected)
+            ));
+            let args = fs::read_to_string(fixture.directory.path().join("arguments")).unwrap();
+            assert!(args.starts_with("sign-blob\n"));
+            assert!(args.contains("--oidc-disable-ambient-providers=true"));
+            assert!(!args.contains("--tlog-upload"));
+            let signing: serde_json::Value = serde_json::from_slice(
+                &fs::read(fixture.directory.path().join("signing-config")).unwrap(),
+            )
+            .unwrap();
+            let trust: serde_json::Value = serde_json::from_slice(
+                &fs::read(fixture.directory.path().join("trusted-root")).unwrap(),
+            )
+            .unwrap();
+            assert_eq!(
+                signing,
+                json!({"mediaType":"application/vnd.dev.sigstore.signingconfig.v0.2+json","rekorTlogConfig":{},"tsaConfig":{}})
+            );
+            assert_eq!(
+                trust,
+                json!({"mediaType":"application/vnd.dev.sigstore.trustedroot+json;version=0.1"})
+            );
         }
 
         #[tokio::test]
