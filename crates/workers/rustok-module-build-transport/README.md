@@ -173,8 +173,10 @@ This reuses the same pinned request and preflight. The existing committed
 instance marker must match the independently reviewed target UUID. The owner
 streams the exact signed server and optional Iggy blob from the digest-pinned
 registry reference into private bounded downloads, rejects substitutions and
-length mismatches, and rechecks grant/serving base before publishing any new
-verified cache entries. The runtime's existing deployment cache is the only
+length mismatches, monitors the live grant and conservative database-clock
+expiry during the transfer, and rechecks grant/serving base before publishing
+any new verified cache entries. Withdrawal aborts a stalled transfer without
+requiring the registry to respond. The runtime's existing deployment cache is the only
 output namespace; replay verifies existing bytes and never overwrites an
 unexpected entry. The binding printed on success is still descriptive.
 No role rollout, serving activation, executable launch, or migration is

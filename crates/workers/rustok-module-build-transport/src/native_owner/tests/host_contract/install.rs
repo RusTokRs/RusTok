@@ -366,9 +366,11 @@ pub(super) async fn check_install(
         .await
         .unwrap();
     registry.revoke(stage_grant).await.unwrap();
-    verifier.resume.notify_one();
     assert!(matches!(
-        pending_stage.await.unwrap(),
+        tokio::time::timeout(Duration::from_secs(5), pending_stage)
+            .await
+            .expect("withdrawal must cancel the stalled stream without registry cooperation")
+            .unwrap(),
         Err(NativeServerPublicationError::Unauthorized)
     ));
     assert!(!stage_cache.exists());
@@ -378,6 +380,49 @@ pub(super) async fn check_install(
             .count(),
         0
     );
+    // Expiry must also cancel an in-flight, permanently stalled stream.
+    // Use a fresh grant, not a modified or re-enabled prior approval.
+    let mut expiring_grant = grant.clone();
+    expiring_grant.request.context.idempotency_key = Uuid::new_v4();
+    expiring_grant.request.target_id = Uuid::new_v4();
+    expiring_grant.expires_at_ms = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as i64
+        + 5_000;
+    assert!(registry.approve(expiring_grant.clone()).await.unwrap());
+    let expiry_layout = layout_for(expiring_grant.request.target_id);
+    let expiry_cache = expiry_layout.deployment_cache_entry(&file.digest).unwrap();
+    let expiry_service = make_service();
+    let expiry_selection = expiry_service
+        .prepare(expiring_grant.request.clone())
+        .await
+        .unwrap();
+    verifier.stall.store(true, Ordering::SeqCst);
+    let pending_expiry = tokio::spawn(async move {
+        expiry_service
+            .stage_executables(&expiry_selection, expiry_layout.root())
+            .await
+    });
+    tokio::time::timeout(Duration::from_secs(3), verifier.entered.notified())
+        .await
+        .expect("transfer must begin while the grant is live");
+    assert!(matches!(
+        tokio::time::timeout(Duration::from_secs(7), pending_expiry)
+            .await
+            .expect("database-clock expiry must cancel the stalled transfer")
+            .unwrap(),
+        Err(NativeServerPublicationError::Unauthorized)
+    ));
+    assert!(!expiry_cache.exists());
+    assert_eq!(
+        std::fs::read_dir(expiry_cache.parent().unwrap())
+            .unwrap()
+            .count(),
+        0
+    );
+    registry.revoke(expiring_grant).await.unwrap();
+
     let restarted = make_service();
     let replay = restarted.prepare(request.clone()).await.unwrap();
     assert_eq!(replay.binding(), selection.binding());
@@ -455,7 +500,7 @@ pub(super) async fn check_install(
         .unwrap()
         .try_get("", "count")
         .unwrap();
-    assert_eq!(count, if cfg!(target_os = "linux") { 3 } else { 2 });
+    assert_eq!(count, if cfg!(target_os = "linux") { 4 } else { 3 });
     let remaining: i64 = db
         .query_one_raw(Statement::from_string(
             db.get_database_backend(),

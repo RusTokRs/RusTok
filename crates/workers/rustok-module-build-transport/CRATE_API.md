@@ -149,7 +149,9 @@ operation. Output is a read-only binding, not an activation or install receipt.
 `NativeReleaseInstallService::stage_executables`, on an explicit existing
 instance root. Only the exact target UUID marker is accepted. It fetches the
 signed executable layers and installs inert verified cache entries with no
-role, lifecycle, or process mutation. The printed binding is not a grant.
+role, lifecycle, or process mutation. A stalled registry transfer is cancelled
+when the current independent grant is withdrawn or expires; the private
+staging guard drops without publishing. The printed binding is not a grant.
 
 `materialize-install` consumes the exact already staged inventory and emits the
 existing runtime role preparation receipts. The operator's pinned request,

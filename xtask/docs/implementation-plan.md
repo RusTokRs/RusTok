@@ -2269,8 +2269,12 @@ committed instance marker matching the target UUID. For each signed inventory
 file it checks the independent grant and serving base, reuses only a rehashed
 exact cache entry or streams the pinned OCI blob into a private non-executable
 pending file. Length, size limit and SHA-256 must match; no new cache entry is
-published until all downloads verify. The owner rechecks authority before each
-publication and before returning. Atomic no-replace publication converges on
+published until all downloads verify. Every live transfer is now bounded by
+the independently approved database-clock deadline and the same bounded
+grant-withdrawal monitor used by the offline process probe. An unresponsive
+registry cannot continue a download after the owner detects withdrawal or
+expiry; the private staging guard drops without publishing. The owner
+rechecks authority before each publication and before returning. Atomic no-replace publication converges on
 an exact existing cache entry, rejects unexpected bytes/links, and never
 replaces them. On interruption, unfinished private bytes are not cache hits.
 The existing node-local role materializer remains the only role staging path.

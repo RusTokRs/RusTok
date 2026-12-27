@@ -5,7 +5,7 @@ use rustok_build::BuildExecutionPlan;
 use serde_json::json;
 use std::collections::HashMap;
 use std::sync::{
-    Mutex,
+    Arc, Mutex,
     atomic::{AtomicBool, Ordering},
 };
 use tokio::sync::Notify;
@@ -62,7 +62,7 @@ pub(super) struct Verifier {
     server: Mutex<Option<ServerDoc>>,
     docs: Mutex<HashMap<String, SignedDocument>>,
     pub(super) stall: AtomicBool,
-    pub(super) entered: Notify,
+    pub(super) entered: Arc<Notify>,
     pub(super) resume: Notify,
 }
 impl Verifier {
@@ -72,7 +72,7 @@ impl Verifier {
             server: Mutex::new(None),
             docs: Mutex::new(HashMap::new()),
             stall: AtomicBool::new(false),
-            entered: Notify::new(),
+            entered: Arc::new(Notify::new()),
             resume: Notify::new(),
         }
     }
@@ -264,16 +264,28 @@ impl NativeReleaseExecutableReader for Verifier {
                 server.iggy.clone().unwrap()
             }
         };
-        if self.stall.swap(false, Ordering::SeqCst) {
-            self.entered.notify_one();
-            self.resume.notified().await;
-        }
+        let stalled = self.stall.swap(false, Ordering::SeqCst);
+        let entered = self.entered.clone();
         // Split the actual fixture bytes to exercise bounded incremental I/O.
+        // When requested, stall forever only after the first chunk has been
+        // consumed. The test cannot accidentally unblock the transfer.
         let chunks = data
             .chunks(4)
             .map(|chunk| Ok(bytes::Bytes::copy_from_slice(chunk)))
             .collect::<Vec<_>>();
-        Ok(futures_util::stream::iter(chunks).boxed())
+        Ok(futures_util::stream::iter(chunks)
+            .enumerate()
+            .then(move |(index, chunk)| {
+                let entered = entered.clone();
+                async move {
+                    if stalled && index == 1 {
+                        entered.notify_one();
+                        std::future::pending::<()>().await;
+                    }
+                    chunk
+                }
+            })
+            .boxed())
     }
 }
 #[async_trait]

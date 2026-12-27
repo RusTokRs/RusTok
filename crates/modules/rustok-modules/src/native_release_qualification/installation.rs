@@ -286,6 +286,24 @@ impl<
         Ok(deadline)
     }
 
+    /// A stalled registry or child must not hide withdrawal or let a slow
+    /// owner read extend the independently approved execution window.
+    async fn wait_for_withdrawal(
+        &self,
+        selection: &NativeReleaseInstallSelection,
+    ) -> NativeServerPublicationError {
+        loop {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            match tokio::time::timeout(Duration::from_millis(800), self.check_current(selection))
+                .await
+            {
+                Ok(Ok(())) => {}
+                Ok(Err(error)) => return error,
+                Err(_) => return NativeServerPublicationError::Unauthorized,
+            }
+        }
+    }
+
     /// Stage every signed executable (including an optional Iggy companion)
     /// into the existing deployment cache of the exact prepared target. A
     /// serialized binding cannot enter this method in place of the selection.
@@ -311,7 +329,8 @@ impl<
             {
                 continue;
             }
-            let stage = tokio::time::timeout(Duration::from_secs(300), async {
+            let deadline = self.current_deadline(selection).await?;
+            let transfer = tokio::time::timeout(Duration::from_secs(300), async {
                 let mut stage = NativeArtifactStage::begin(&layout, &file.digest, file.bytes)
                     .map_err(|_| NativeServerPublicationError::Materialization)?;
                 let mut stream = self
@@ -328,9 +347,16 @@ impl<
                     .finish()
                     .await
                     .map_err(|_| NativeServerPublicationError::Materialization)
-            })
-            .await
-            .map_err(|_| NativeServerPublicationError::VerificationUnavailable)??;
+            });
+            // Dropping a cancelled transfer drops its private staging guard.
+            // Even a registry that never supplies another byte cannot keep
+            // downloading under a withdrawn or expired grant.
+            let stage = tokio::select! {
+                biased;
+                _ = tokio::time::sleep_until(deadline) => return Err(NativeServerPublicationError::Unauthorized),
+                error = self.wait_for_withdrawal(selection) => return Err(error),
+                result = transfer => result.map_err(|_| NativeServerPublicationError::VerificationUnavailable)??,
+            };
             verified.push(stage);
         }
         for stage in verified {
@@ -451,21 +477,7 @@ impl<
         // stalls, expiry or withdrawal still fails closed and settles it.
         let result = {
             let observe = probe.observe();
-            let watch = async {
-                loop {
-                    tokio::time::sleep(Duration::from_millis(200)).await;
-                    match tokio::time::timeout(
-                        Duration::from_millis(800),
-                        self.check_current(selection),
-                    )
-                    .await
-                    {
-                        Ok(Ok(())) => {}
-                        Ok(Err(error)) => break error,
-                        Err(_) => break NativeServerPublicationError::Unauthorized,
-                    }
-                }
-            };
+            let watch = self.wait_for_withdrawal(selection);
             tokio::pin!(observe, watch);
             tokio::select! {
                 biased;

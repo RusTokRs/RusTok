@@ -62,8 +62,10 @@ and makes injected clock/ID/event-writer infrastructure request-dependent.
   binding is descriptive. `stage_executables` additionally requires the sealed
   selection and an existing root matching the target UUID. It reads exact
   digest-pinned server/companion bytes through `NativeReleaseExecutableReader`,
-  bounds and hashes every download, rechecks the grant before publishing into
-  the existing deployment cache, and revalidates exact cached bytes.
+  bounds and hashes every download, monitors the live independent grant
+  and its database-clock expiry even during a stalled transfer, rechecks
+  authority before publishing into the existing deployment cache, and
+  revalidates exact cached bytes.
   `materialize_selected_roles` then requires the entire verified cache, the
   same exact target and sealed selection; uses the signed payload digest and
   installation UUID as the existing runtime bundle and operation coordinates,
