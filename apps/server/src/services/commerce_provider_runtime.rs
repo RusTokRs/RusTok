@@ -2496,7 +2496,7 @@ mod product_catalog_read_port_tests {
                 .is_none()
         );
         let no_reference = attach_commerce_provider_registries(
-            rustok_api::HostRuntimeContext::new(db.clone()).with_shared_value(None::<Reference>()),
+            rustok_api::HostRuntimeContext::new(db.clone()).with_shared_value(None::<Reference>),
             &server,
         )
         .unwrap();
@@ -2571,7 +2571,7 @@ mod product_catalog_read_port_tests {
                 .is_none()
         );
         let no_reference = attach_commerce_provider_registries(
-            rustok_api::HostRuntimeContext::new(db.clone()).with_shared_value(None::<Reference>()),
+            rustok_api::HostRuntimeContext::new(db.clone()).with_shared_value(None::<Reference>),
             &server,
         )
         .unwrap();

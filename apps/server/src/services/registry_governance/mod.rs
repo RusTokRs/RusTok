@@ -93,6 +93,7 @@ pub struct RegistryExternalPrebuiltStageInput {
     pub expected_revision: i64,
     pub context: rustok_modules::ModuleCommandContext,
     pub artifact_digest: String,
+    pub external_artifact: rustok_modules::ModuleExternalArtifactIdentity,
     pub source_evidence: rustok_modules::ModuleExternalSourceEvidence,
     pub provenance_reference: String,
     pub provenance_digest: String,

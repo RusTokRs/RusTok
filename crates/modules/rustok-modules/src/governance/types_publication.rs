@@ -81,6 +81,44 @@ pub enum ModuleExternalSourceEvidence {
     Unavailable { reason_code: String },
 }
 
+/// Exact separately addressed executable selected during external review.
+/// The metadata attachment is not the executable or the OCI manifest.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ModuleExternalArtifactIdentity {
+    pub reference: OciArtifactReference,
+    pub payload_digest: String,
+    pub descriptor_digest: String,
+}
+
+impl ModuleExternalArtifactIdentity {
+    pub fn validate(&self) -> Result<(), ModuleGovernanceError> {
+        self.reference
+            .validate()
+            .map_err(|_| ModuleGovernanceError::InvalidExternalPrebuiltStageCommand)?;
+        if !crate::trust::is_sha256_digest(&self.payload_digest)
+            || !crate::trust::is_sha256_digest(&self.descriptor_digest)
+        {
+            return Err(ModuleGovernanceError::InvalidExternalPrebuiltStageCommand);
+        }
+        Ok(())
+    }
+}
+
+/// Owner-reloaded current external publication review, distinct from a build receipt.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ModuleExternalPublicationSource {
+    pub request_id: String,
+    pub request_revision: i64,
+    pub stage_revision: i64,
+    pub slug: String,
+    pub version: String,
+    pub artifact: ModuleExternalArtifactIdentity,
+    pub provenance_reference: String,
+    pub provenance_digest: String,
+    pub provenance_policy_revision: String,
+}
+
 /// Owner-authenticated immutable external-artifact staging. The command is
 /// platform-scoped because it mutates the global registry aggregate, while the
 /// owner records the approved provenance policy and quarantine review.
@@ -89,7 +127,9 @@ pub struct ModuleExternalPrebuiltStageCommand {
     pub request_id: String,
     pub expected_revision: i64,
     pub context: ModuleCommandContext,
+    /// Exact attached metadata-bundle digest, not the executable digest.
     pub artifact_digest: String,
+    pub external_artifact: ModuleExternalArtifactIdentity,
     pub source_evidence: ModuleExternalSourceEvidence,
     pub provenance_reference: String,
     pub provenance_digest: String,

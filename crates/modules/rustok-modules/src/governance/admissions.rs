@@ -65,7 +65,7 @@ pub(crate) async fn canonical_marketplace_artifact_contract(
     if descriptor.slug != slug
         || descriptor.version != version
         || descriptor.artifact_digest != payload_digest
-        || (artifact_origin != ModulePublicationArtifactOrigin::PlatformBuilt
+        || (artifact_origin == ModulePublicationArtifactOrigin::AlloyAuthored
             && payload_digest != expected_uploaded_payload_digest)
         || crate::canonical_artifact_descriptor_digest(&descriptor) != descriptor_digest
     {
@@ -133,7 +133,7 @@ pub(crate) async fn canonical_marketplace_artifact_contract(
                     format!(
                         "SELECT source_reference, source_digest \
                          FROM registry_publish_external_staging stage \
-                         WHERE request_id = {} AND artifact_digest = {} \
+                         WHERE request_id = {} AND payload_digest = {} \
                            AND source_evidence_kind = 'reproducible' AND ({current_stage}) \
                          ORDER BY expected_revision DESC, id DESC LIMIT 1",
                         mark(1),

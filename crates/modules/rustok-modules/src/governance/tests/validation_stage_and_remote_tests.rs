@@ -39,13 +39,13 @@ async fn external_security_stage_reconciles_exact_owner_evidence_once() {
              )",
         "CREATE TABLE registry_publish_external_staging (\
                 expected_revision INTEGER NOT NULL DEFAULT 2, \
-                request_id TEXT NOT NULL, artifact_digest TEXT NOT NULL, staged_at TEXT NOT NULL\
+                request_id TEXT NOT NULL, artifact_digest TEXT NOT NULL, staged_at TEXT NOT NULL, artifact_registry TEXT, artifact_repository TEXT, artifact_manifest_digest TEXT, payload_digest TEXT, descriptor_digest TEXT, source_evidence_kind TEXT, provenance_reference TEXT, provenance_digest TEXT, provenance_policy_revision TEXT\
              )",
         "CREATE TABLE registry_publication_evidence (\
                 validation_job_id TEXT,\
                 attachment_revision INTEGER NULL, stage_revision INTEGER NULL, recorded_request_revision INTEGER NULL,\
                 request_id TEXT NOT NULL, authority TEXT NOT NULL,\
-                subject_digest_sha256 TEXT NOT NULL, signature_digest_sha256 TEXT NULL, created_at TEXT NOT NULL, evidence_digest_sha256 TEXT NULL, evidence_reference TEXT NULL\
+                subject_digest_sha256 TEXT NOT NULL, signature_digest_sha256 TEXT NULL, created_at TEXT NOT NULL, evidence_digest_sha256 TEXT NULL, evidence_reference TEXT NULL, policy_revision TEXT\
              )",
         "CREATE TABLE registry_validation_stages (\
                 id TEXT PRIMARY KEY, request_id TEXT NOT NULL, slug TEXT NOT NULL, version TEXT NOT NULL,\
@@ -65,20 +65,20 @@ async fn external_security_stage_reconciles_exact_owner_evidence_once() {
              VALUES ('request-1', 'sample-module', '1.0.0', 'approved', 'external_prebuilt', \
                      'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', \
                      '2026-07-20 10:00:00')",
-        "INSERT INTO registry_publish_external_staging (request_id, artifact_digest, staged_at) \
+        "INSERT INTO registry_publish_external_staging (request_id, artifact_digest, staged_at, artifact_registry, artifact_repository, artifact_manifest_digest, payload_digest, descriptor_digest, source_evidence_kind, provenance_reference, provenance_digest, provenance_policy_revision) \
              VALUES ('request-1', \
                      'sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', \
-                     '2026-07-20 10:01:00')",
+                     '2026-07-20 10:01:00','registry.example.com','modules/external','sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd','sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee','sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff','reproducible','provenance','provenance-digest','trust:1;capability:1')",
         "INSERT INTO registry_publication_evidence \
-                (request_id, authority, subject_digest_sha256, signature_digest_sha256, created_at, attachment_revision, stage_revision, evidence_digest_sha256, evidence_reference, recorded_request_revision) VALUES \
+                (request_id, authority, subject_digest_sha256, signature_digest_sha256, created_at, attachment_revision, stage_revision, evidence_digest_sha256, evidence_reference, recorded_request_revision, validation_job_id, policy_revision) VALUES \
                 ('request-1', 'author_signature', \
                  'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', \
                  'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb', \
-                 '2026-07-20 10:02:00', 2, NULL, 'author', 'author', NULL), \
+                 '2026-07-20 10:02:00', 2, NULL, 'author', 'author', NULL, NULL, NULL), \
                 ('request-1', 'platform_admission', \
-                 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', \
+                 'dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd', \
                  NULL, \
-                 '2026-07-20 10:03:00', 2, 3, 'admission', 'admission', 4)",
+                 '2026-07-20 10:03:00', 2, 3, 'admission', 'admission', 4, 'job-1', 'trust:1;capability:1')",
         "INSERT INTO registry_validation_stages \
                 (id, request_id, slug, version, stage_key, status, triggered_by, queue_reason, \
                  attempt_number, detail, runner_kind, created_at, updated_at) \
@@ -97,7 +97,7 @@ async fn external_security_stage_reconciles_exact_owner_evidence_once() {
     }
 
     seed_attachment_generation_fixture(&database, "request-1", 2, 4).await;
-    database.execute_unprepared("CREATE TABLE registry_publish_platform_admissions (request_id TEXT, attachment_revision INTEGER, stage_revision INTEGER, admission_digest TEXT, admission_reference TEXT, payload_digest TEXT); INSERT INTO registry_publish_platform_admissions VALUES ('request-1',2,3,'admission','admission','sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa')").await.unwrap();
+    database.execute_unprepared("CREATE TABLE registry_publish_platform_admissions (request_id TEXT, attachment_revision INTEGER, stage_revision INTEGER, admission_digest TEXT, admission_reference TEXT, payload_digest TEXT, registry TEXT, repository TEXT, manifest_digest TEXT, descriptor_digest TEXT, provenance_reference TEXT, provenance_digest TEXT); INSERT INTO registry_publish_platform_admissions VALUES ('request-1',2,3,'admission','admission','sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee','registry.example.com','modules/external','sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd','sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff','provenance','provenance-digest')").await.unwrap();
     let transaction = database.begin().await.expect("transaction");
     let actor = serde_json::json!({ "kind": "service", "id": "verification-worker" });
     let infrastructure = ControlPlaneInfrastructure::default();
@@ -152,7 +152,7 @@ async fn external_security_stage_reconciles_exact_owner_evidence_once() {
     // Same attachment and digest, different committed staging occurrence.
     // The previous exact owner pass becomes blocked until fresh evidence.
     let restage = database.begin().await.unwrap();
-    restage.execute_unprepared("INSERT INTO registry_publish_external_staging (request_id,expected_revision,artifact_digest,staged_at) SELECT request_id,4,artifact_digest,staged_at FROM registry_publish_external_staging WHERE request_id='request-1'; UPDATE registry_publish_requests SET revision=5 WHERE id='request-1'").await.unwrap();
+    restage.execute_unprepared("INSERT INTO registry_publish_external_staging (request_id,expected_revision,artifact_digest,staged_at,artifact_registry,artifact_repository,artifact_manifest_digest,payload_digest,descriptor_digest,source_evidence_kind,provenance_reference,provenance_digest,provenance_policy_revision) SELECT request_id,4,artifact_digest,staged_at,artifact_registry,artifact_repository,artifact_manifest_digest,payload_digest,descriptor_digest,source_evidence_kind,provenance_reference,provenance_digest,provenance_policy_revision FROM registry_publish_external_staging WHERE request_id='request-1'; UPDATE registry_publish_requests SET revision=5 WHERE id='request-1'").await.unwrap();
     let proof = owner_evidence_pass_exists_sql(SupportedBackend::Sqlite);
     let read = || {
         Statement::from_string(
@@ -189,7 +189,7 @@ async fn external_security_stage_reconciles_exact_owner_evidence_once() {
             .try_get::<bool>("", "proven")
             .unwrap()
     );
-    restage.execute_unprepared("INSERT INTO registry_publication_evidence (request_id,authority,subject_digest_sha256,created_at,attachment_revision,stage_revision,evidence_digest_sha256,evidence_reference,recorded_request_revision) VALUES ('request-1','platform_admission','aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',datetime('now'),2,5,'new-admission','new-admission',6); INSERT INTO registry_publish_platform_admissions VALUES ('request-1',2,5,'new-admission','new-admission','sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'); UPDATE registry_publish_requests SET revision=6 WHERE id='request-1'").await.unwrap();
+    restage.execute_unprepared("INSERT INTO registry_publication_evidence (request_id,authority,subject_digest_sha256,created_at,attachment_revision,stage_revision,evidence_digest_sha256,evidence_reference,recorded_request_revision,validation_job_id,policy_revision) SELECT request_id,authority,subject_digest_sha256,datetime('now'),2,5,'new-admission','new-admission',6,'job-2',policy_revision FROM registry_publication_evidence WHERE request_id='request-1' AND authority='platform_admission' AND stage_revision=3; INSERT INTO registry_publish_platform_admissions (request_id,attachment_revision,stage_revision,admission_digest,admission_reference,payload_digest,registry,repository,manifest_digest,descriptor_digest,provenance_reference,provenance_digest) SELECT request_id,2,5,'new-admission','new-admission',payload_digest,registry,repository,manifest_digest,descriptor_digest,provenance_reference,provenance_digest FROM registry_publish_platform_admissions WHERE request_id='request-1' AND stage_revision=3; UPDATE registry_publish_requests SET revision=6 WHERE id='request-1'").await.unwrap();
     reconcile_external_prebuilt_security_stage(
         &infrastructure,
         &restage,

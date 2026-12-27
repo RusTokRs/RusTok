@@ -1304,10 +1304,7 @@ mod in_process {
                 .await
                 .unwrap();
             assert_eq!(current.status_revision, 3);
-            assert_eq!(
-                CommentThreadStatus::from(current.status),
-                CommentThreadStatus::Open
-            );
+            assert_eq!(current.status, CommentThreadStatus::Open);
             assert_eq!(current.updated_at, opened.updated_at);
         }
 

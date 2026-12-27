@@ -804,11 +804,29 @@ impl SeaOrmModuleGovernanceService {
             .or_else(|| Some(request.snapshot.requested_by_principal.clone()));
         let rejected_retry_allowed = request.snapshot.status == "rejected"
             && rejected_request_retry_allowed(connection, backend, &request.snapshot.id).await?;
-        let next_action = publish_request_next_action(
+        let mut next_action = publish_request_next_action(
             &request.snapshot,
             approval_override_required,
             rejected_retry_allowed,
         )?;
+        // External OCI verification requires an operator-reviewed, exact
+        // source and identity before queueing, not after automated approval.
+        if request.snapshot.artifact_origin == "external_prebuilt"
+            && (request.snapshot.status == "submitted" || rejected_retry_allowed)
+        {
+            match super::staging_external::load_current_external_publication_source(
+                connection, request_id,
+            )
+            .await
+            {
+                Ok(_) => {}
+                Err(ModuleGovernanceError::ExternalPublicationEvidenceSourceUnavailable) => {
+                    next_action =
+                        Some(ModuleGovernancePublishRequestNextAction::StageExternalPrebuilt);
+                }
+                Err(error) => return Err(error),
+            }
+        }
         let can_approve = actor.is_some_and(|actor| {
             governance_actor_can_approve_publication(
                 &request.snapshot.requested_by_principal,

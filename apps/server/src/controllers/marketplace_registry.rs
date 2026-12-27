@@ -594,6 +594,18 @@ async fn stage_external_prebuilt(
     validate_registry_mutation_schema_version(request.schema_version)
         .map_err(|error| Error::BadRequest(error.to_string()))?;
     let source_evidence = external_prebuilt_source_evidence(&request)?;
+    let external_artifact = rustok_modules::ModuleExternalArtifactIdentity {
+        reference: rustok_modules::OciArtifactReference {
+            registry: request.artifact_registry.clone(),
+            repository: request.artifact_repository.clone(),
+            digest: request.artifact_manifest_digest.clone(),
+        },
+        payload_digest: request.payload_digest.clone(),
+        descriptor_digest: request.descriptor_digest.clone(),
+    };
+    external_artifact
+        .validate()
+        .map_err(|error| map_module_governance_error(&error))?;
     let auth = auth_ext.as_ref().map(|axum::Extension(a)| a);
     let authority =
         live_authority_from_auth(&ctx, &headers, auth, "External prebuilt staging").await?;
@@ -632,6 +644,7 @@ async fn stage_external_prebuilt(
             actor_principal: authority.principal().to_json_value(),
             actor_can_manage_modules: authority.can_manage_modules(),
             artifact_digest: request.artifact_digest.clone(),
+            external_artifact: external_artifact.clone(),
             source_evidence: source_evidence.clone(),
             provenance_reference: request.provenance_reference.clone(),
             provenance_digest: request.provenance_digest.clone(),
@@ -671,6 +684,7 @@ async fn stage_external_prebuilt(
                 )?,
                 context: command_context,
                 artifact_digest: request.artifact_digest,
+                external_artifact,
                 source_evidence,
                 provenance_reference: request.provenance_reference,
                 provenance_digest: request.provenance_digest,
@@ -3251,10 +3265,12 @@ fn validate_registry_stage_preview(
 ) -> Result<(), Error> {
     if snapshot.request.artifact_origin != expected_origin
         || snapshot.attachment_revision.is_none()
-        || !matches!(
+        || !(matches!(
             snapshot.request.status.as_str(),
             "submitted" | "validating" | "approved"
-        )
+        ) || (expected_origin == "external_prebuilt"
+            && snapshot.request.status == "rejected"
+            && snapshot.rejected_retry_allowed))
     {
         return Err(Error::BadRequest(
             "Registry staging requires a current proven attachment in a stageable request".into(),
@@ -3769,7 +3785,7 @@ fn publish_status_next_step(
         )),
         rustok_modules::ModuleGovernancePublishRequestNextAction::StageExternalPrebuilt => {
             Some(format!(
-                "Stage approved external provenance and quarantine evidence via POST {} before final publication.",
+                "Stage the exact OCI identity, reviewed provenance and quarantine evidence via POST {} before triggering validation. For legacy approved requests, request changes and upload the corrected metadata before revalidation.",
                 registry_publish_external_stage_path().replace("{request_id}", request_id)
             ))
         }

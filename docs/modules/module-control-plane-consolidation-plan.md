@@ -269,15 +269,16 @@ below wherever they differ.
   owner binds both the operator and quarantine approver user UUIDs to the
   context actor, persists expected revision plus full context and privilege in
   the immutable staging receipt, and rejects conflicting replay evidence.
-- Current external-prebuilt verification: the focused owner receipt/replay test
-  and SQLite migration-schema test passed, as did `cargo check --locked -p
-  rustok-server` after its GraphQL composition-error mapper was aligned to the
-  canonical platform-scope error. `rustfmt --edition 2024`, `git diff --check`,
-  `verify-module-control-plane-write-path.mjs`, and
-  `verify-module-build-worker-isolation.mjs` passed. The scoped Cargo commands
-  reported only a pre-existing unused import in an untouched `rustok-forum`
-  migration and Windows linker informational warnings; no workspace-wide
-  compile or test suite was run.
+- Current external-prebuilt verification: the owner now distinguishes the
+  metadata attachment from the OCI manifest, executable and finalized
+  descriptor. It requires the current operator-reviewed exact identity and
+  claimed independent mTLS pull/verifier admission before automated validation
+  can pass, never a build-service attestation. The mounted external-publication
+  rehearsal below demonstrated denial/retry and one released contract on
+  PostgreSQL 17.12 with real HTTPS OCI and Vault Transit. A new Core server
+  `cargo check --locked -p rustok-server --no-default-features`, Rust format,
+  architecture and documentation verification passed; production provider
+  IAM, public transparency and actual fleet acceptance remain separate.
 - Latest artifact-node materialization evidence: the separately deployable
   `rustok-artifact-node-agent` authenticates only to the narrow mTLS controller
   port, reads the owner-issued admitted digest directly from durable CAS, and
@@ -1923,6 +1924,83 @@ rollback without relying on workspace source composition.
   supervisor and unpublished SDK candidate. It is not gVisor/Kata runtime
   attestation, live crates.io SDK/yanking, Iggy delivery, server authentication,
   production author PKI, provider IAM/public transparency or fleet acceptance.
+- [x] Exercise the independent external-prebuilt publication origin against
+  the actual migrated owner, external publisher, and separate pull/verifier
+  workers. On base `8c8610b6b9`, the JSON attachment checksum was found to be
+  incorrectly treated as the executable digest, and the external registry
+  validation branch omitted independent admission. The current author metadata
+  pins the exact registry/repository, OCI manifest, executable and finalized
+  descriptor; migration 000362 protects those identities while preserving old
+  unbound stages as audit history. Its SQL body was exercised under the
+  unpublished ordinal 000356; parallel native migrations 356–361 were
+  preserved and the new external migration appended as 362 before publication.
+  The new path requires an authenticated
+  reproducible-source/quarantine review, exact independently verified
+  provenance at the selected revisions, and the live validation-job claim.
+  The [external-publication fixture](../../scripts/verify/run-kms-publication-fixture.py)
+  compiles the actual Rust 1.100.1 template directly outside the platform build
+  owner with verified unpublished SDK candidate
+  `3d1ed00d4d225060bc6cdca0097320c5461b1c5381c6761f822cd54cfab4d04e`,
+  pinned WIT inspection, actual Wasmtime scenario with one brokered event,
+  and a RustSec audit against `3efcfee55d810116c8a14adfd04077b56cf006b0`.
+  PostgreSQL 17.12, HTTPS Distribution 2.8.3, Cosign 3.1.7, TLS Vault Transit
+  1.20.4, the real registry-validation-worker and two independent mTLS
+  verifier policies participate. The distinct mTLS pull worker receives exactly
+  two repository-scoped pull leases, using a separate client certificate and
+  disposable registry identity from the verifier and external publisher; only
+  the external publisher receives a publication lease. Wrong policy denies admission and release; the permitted
+  owner retry records exactly one release after independent review, no platform
+  build request or build-service evidence, and all five required evidence
+  kinds. The fixture independently reads two exact OCI manifests and observes
+  three KMS signer responses, no registry-worker signing and anonymous read
+  denial. The expanded targeted owner regressions passed 57 governance tests,
+  four live PostgreSQL tests, seven metadata-contract tests, five
+  producer/evidence tests and one SQLite migration guard test (74 distinct).
+  The mounted platform-built and Alloy writer regressions also passed on the
+  final registry/verifier/migration binaries, giving all three publication
+  origins locally executed. The five registry-worker contract tests passed:
+  82 distinct targeted owner, worker and mounted checks, excluding
+  fixture-setup subprocesses. The opt-in fixture passed strict Clippy.
+  The standalone Forum gate subsequently exposed an optional-feature import:
+  the external evidence producer now accepts a neutral canonical repository
+  selector through the existing OCI reference validator, not the gated
+  Distribution publisher type. After that change, 70 owner, metadata,
+  evidence and SQLite guard tests passed with `--no-default-features`,
+  including rejection of a noncanonical registry alias before credential
+  acquisition. The mounted scenarios above precede this feature-neutral
+  constructor refactor; they exercised the same approved canonical route.
+  On the combined native-release/Backup base `97c86f9431`, the
+  lexically ordered migration-registration test and all 70 targeted
+  no-default owner/metadata/evidence/SQLite cases passed again (71 checks).
+  The independent native server publication/qualification and external
+  module publication retain one control-plane owner and canonical OCI
+  reference contract, with distinct artifact and evidence types.
+  Strict default-server and standalone all-target checks also exposed
+  existing mechanical lint/test-compilation problems in Forum, Comments
+  and a Commerce-provider test; only equivalent initializers, redundant
+  borrows/conversions/imports, the enum-variant test syntax and a test call
+  using the existing same-tenant StorageScope adapter were corrected,
+  without changing the business decisions or assertion conditions. The
+  combined native implementation needed only removal of redundant
+  operand references, a borrowed single-element slice in an existing test
+  and moving the unchanged layer-test module after production items. The
+  same native binding/digest comparisons and tests remain; the parallel
+  Backup GraphQL and CLI registrations were retained unchanged.
+  The full six-package remediation Gatekeeper passed before incorporating
+  the parallel native-release/Backup revisions. On the later `dceef4acaa`
+  base the targeted strict owner/standalone package checks and static
+  architecture/documentation verification passed, with the external owner,
+  worker and migration paths unchanged by that upstream revision. No new
+  complete server-default Gatekeeper is claimed for every subsequent
+  concurrent main revision.
+  Source lineage and quarantine remain trusted operator facts bound
+  to the reviewed provenance; this is local mounted writer parity, not
+  production author PKI, repository IAM, publicly logged signatures,
+  reproducible-build service, live SDK release or fleet acceptance. Denial
+  before admission and authorized retry are exercised; loss after the
+  admission transaction but before job-result settlement, followed by claim
+  expiry/recovery, remains a separate crash-reconciliation gate. A new claim
+  must never inherit the prior claim's admission as its own result witness.
 - [ ] Deliver private authenticated registry initial admission and mounted
   platform-specific verification. The 2026-12-25 expanded verification on `ccb5204c17` exercised
   71 PostgreSQL owner/integration cases (including real migration and lock

@@ -14,7 +14,7 @@ import {
   type NextFetchEvent,
   type NextRequest
 } from 'next/server';
-const authenticatedProxy = auth((req) => {
+const authenticatedProxy = auth((req, _event: NextFetchEvent) => {
   const { nextUrl, auth: session } = req;
   const sessionUser = session?.user;
   const hasSessionIdentity =

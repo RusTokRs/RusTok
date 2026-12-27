@@ -216,6 +216,7 @@ async fn seed_status_projection_fixture(database: &DatabaseConnection, owner_id:
                 details TEXT NOT NULL, created_at TEXT NOT NULL\
              )",
         "CREATE TABLE registry_validation_jobs (id TEXT PRIMARY KEY, request_id TEXT NOT NULL)",
+        "CREATE TABLE registry_publish_external_staging (request_id TEXT NOT NULL, expected_revision BIGINT NOT NULL, artifact_digest TEXT NOT NULL, artifact_registry TEXT, artifact_repository TEXT, artifact_manifest_digest TEXT, payload_digest TEXT, descriptor_digest TEXT, source_evidence_kind TEXT, source_reference TEXT, source_digest TEXT, provenance_reference TEXT, provenance_digest TEXT, provenance_policy_revision TEXT)",
         "CREATE TABLE registry_publish_artifact_operations (\
                 operation_id TEXT PRIMARY KEY, request_id TEXT NOT NULL, idempotency_key TEXT NOT NULL,\
                 expected_revision INTEGER NOT NULL, actor_id TEXT NOT NULL, trace_id TEXT NOT NULL,\

@@ -187,6 +187,7 @@ mod m20261227_000358_native_owner_assignments;
 mod m20261227_000359_native_server_publication_intents;
 mod m20261227_000360_native_release_bundle_intents;
 mod m20261227_000361_native_release_install_grants;
+mod m20261227_000362_registry_external_oci_identity;
 
 use sea_orm_migration::prelude::MigrationTrait;
 
@@ -381,6 +382,7 @@ pub fn migrations() -> Vec<Box<dyn MigrationTrait>> {
         Box::new(m20261227_000359_native_server_publication_intents::Migration),
         Box::new(m20261227_000360_native_release_bundle_intents::Migration),
         Box::new(m20261227_000361_native_release_install_grants::Migration),
+        Box::new(m20261227_000362_registry_external_oci_identity::Migration),
     ]
 }
 

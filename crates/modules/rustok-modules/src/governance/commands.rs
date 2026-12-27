@@ -461,6 +461,22 @@ impl ModulePublishRequestCreateCommand {
 
 impl ModuleExternalPrebuiltStageCommand {
     pub fn validate(&self) -> Result<(), ModuleGovernanceError> {
+        self.external_artifact.validate()?;
+        let policy = self
+            .provenance_policy_revision
+            .strip_prefix("trust:")
+            .and_then(|value| value.split_once(";capability:"))
+            .and_then(|(trust, capability)| {
+                Some((trust.parse::<u64>().ok()?, capability.parse::<u64>().ok()?))
+            });
+        if !policy.is_some_and(|(trust, capability)| {
+            trust > 0
+                && capability > 0
+                && self.provenance_policy_revision
+                    == format!("trust:{trust};capability:{capability}")
+        }) {
+            return Err(ModuleGovernanceError::InvalidExternalPrebuiltStageCommand);
+        }
         let actor_id = self.context.actor_id.to_string();
         if self.request_id.trim().is_empty()
             || !(1..i64::MAX).contains(&self.expected_revision)
@@ -730,11 +746,11 @@ impl ModulePlatformAdmissionCommand {
         artifact_origin: ModulePublicationArtifactOrigin,
     ) -> Result<ModulePublicationEvidenceCommand, ModuleGovernanceError> {
         let subject_digest_sha256 = match artifact_origin {
-            ModulePublicationArtifactOrigin::PlatformBuilt => {
+            ModulePublicationArtifactOrigin::PlatformBuilt
+            | ModulePublicationArtifactOrigin::ExternalPrebuilt => {
                 receipt_digest_sha256(&self.reference.digest)
             }
-            ModulePublicationArtifactOrigin::ExternalPrebuilt
-            | ModulePublicationArtifactOrigin::AlloyAuthored => {
+            ModulePublicationArtifactOrigin::AlloyAuthored => {
                 receipt_digest_sha256(&self.evidence.payload_digest)
             }
         }

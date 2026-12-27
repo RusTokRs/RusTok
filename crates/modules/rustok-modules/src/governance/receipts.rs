@@ -676,8 +676,21 @@ pub(crate) fn current_platform_admission_sql(
         ModulePublicationArtifactOrigin::PlatformBuilt => format!(
             "contract.manifest_digest = admission_stage.artifact_manifest_digest AND contract.payload_digest = admission_stage.component_digest AND ('sha256:' || {evidence}.subject_digest_sha256) = contract.manifest_digest"
         ),
-        ModulePublicationArtifactOrigin::ExternalPrebuilt
-        | ModulePublicationArtifactOrigin::AlloyAuthored => format!(
+        ModulePublicationArtifactOrigin::ExternalPrebuilt => format!(
+            "admission_stage.artifact_digest = ('sha256:' || {request}.artifact_checksum_sha256)
+             AND admission_stage.source_evidence_kind = 'reproducible'
+             AND contract.registry = admission_stage.artifact_registry
+             AND {evidence}.validation_job_id IS NOT NULL
+             AND contract.repository = admission_stage.artifact_repository
+             AND contract.manifest_digest = admission_stage.artifact_manifest_digest
+             AND contract.payload_digest = admission_stage.payload_digest
+             AND contract.descriptor_digest = admission_stage.descriptor_digest
+             AND contract.provenance_reference = admission_stage.provenance_reference
+             AND contract.provenance_digest = admission_stage.provenance_digest
+             AND {evidence}.policy_revision = admission_stage.provenance_policy_revision
+             AND ('sha256:' || {evidence}.subject_digest_sha256) = contract.manifest_digest"
+        ),
+        ModulePublicationArtifactOrigin::AlloyAuthored => format!(
             "contract.payload_digest = admission_stage.artifact_digest AND {evidence}.subject_digest_sha256 = {request}.artifact_checksum_sha256 AND contract.payload_digest = ('sha256:' || {request}.artifact_checksum_sha256)"
         ),
     };

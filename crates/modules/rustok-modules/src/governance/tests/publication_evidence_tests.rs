@@ -293,7 +293,11 @@ async fn publication_evidence_is_authority_scoped_and_idempotent() {
             .publication_evidence(ModulePublicationArtifactOrigin::ExternalPrebuilt)
             .expect("external admission evidence")
             .subject_digest_sha256,
-        "e".repeat(64)
+        platform_admission
+            .reference
+            .digest
+            .strip_prefix("sha256:")
+            .unwrap()
     );
     let mut mismatched_media = platform_admission.clone();
     mismatched_media.evidence.media_type =

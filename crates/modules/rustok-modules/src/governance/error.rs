@@ -124,6 +124,10 @@ pub enum ModuleGovernanceError {
     )]
     AlloyPublicationEvidenceSourceUnavailable,
     #[error(
+        "current external prebuilt publication source is unavailable or does not match the reviewed OCI identity"
+    )]
+    ExternalPublicationEvidenceSourceUnavailable,
+    #[error(
         "external prebuilt staging requires an approved provenance policy, quarantine review, and explicit source evidence"
     )]
     InvalidExternalPrebuiltStageCommand,
@@ -429,6 +433,7 @@ impl ModuleGovernanceError {
             | Self::PublishRequestCreationConflict
             | Self::PlatformPublicationEvidenceSourceUnavailable
             | Self::AlloyPublicationEvidenceSourceUnavailable
+            | Self::ExternalPublicationEvidenceSourceUnavailable
             | Self::PublishRequestReleaseAlreadyActive { .. }
             | Self::PublishRequestReleaseAlreadyExists { .. }
             | Self::PublishRequestRevisionConflict { .. }
