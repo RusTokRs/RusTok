@@ -555,10 +555,17 @@ const verifyProviderSpiEvidence = ({
     ) {
       fail('commerce checkout must not execute fulfillment labels before payment');
     }
+    for (const path of ['paid_order_create_label.rs', 'paid_order_create_label_sweep.rs', 'fulfillment_create_label_recovery.rs']) {
+      const source = readText(root, `crates/modules/rustok-commerce/src/services/${path}`);
+      if (source.includes('FulfillmentProviderOperationJournal') || source.includes('fulfillment_provider_registry:')) {
+        fail(`Commerce paid-label consumer must use the selected public recovery authority: ${path}`);
+      }
+    }
     const durableFulfillmentSource = [
       readText(root, 'crates/modules/rustok-commerce/src/services/paid_order_create_label.rs'),
       readText(root, 'crates/modules/rustok-commerce/src/services/fulfillment_create_label_recovery.rs'),
       readText(root, 'crates/modules/rustok-fulfillment/src/admin_create_command.rs'),
+      readText(root, 'crates/modules/rustok-fulfillment/src/paid_label_recovery.rs'),
       readText(root, 'crates/modules/rustok-commerce/src/services/paid_order_create_label_sweep.rs'),
       readText(root, 'crates/modules/rustok-commerce/src/services/journaled_create_label_provider.rs'),
     ].join('\n');
@@ -572,6 +579,7 @@ const verifyProviderSpiEvidence = ({
         'FulfillmentCreateLabelRecoveryService',
         '.execute_create_label(',
         'FulfillmentProviderOperationRequest',
+        '.retry_pending_label(',
         '.retry_create_label(',
         '.claim_execution(',
         '.mark_provider_succeeded(',

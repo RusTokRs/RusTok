@@ -43,7 +43,7 @@ env:
 jobs:
   isolated-postgres-local-storage:
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 45
     services:
       backup-source:
         image: postgres:16-bookworm@sha256:05bb94c3949035f4da16815d91b389443f3dbc5db95d65e2cb9b1abbf8565974
@@ -296,6 +296,16 @@ jobs:
           set -euo pipefail
           cargo test --locked -p rustok-backup --features graphql --test operator_read operator_graphql_reads_catalog_and_schedule_without_tenant_or_execution_authority -- --ignored --exact | tee "$RUNNER_TEMP/backup-operator-read.log"
           grep -Fq 'test result: ok. 1 passed; 0 failed;' "$RUNNER_TEMP/backup-operator-read.log"
+      - name: Verify connected stock Core CLI against real Backup operator data
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo build --locked -p rustok-cli --no-default-features
+          export RUSTOK_BACKUP_CLI_BIN="$GITHUB_WORKSPACE/target/debug/rustok-cli"
+          cargo test --locked -p rustok-backup-cli --lib tests::explicit_target_rejects_unsafe_urls_and_unknown_inputs_before_credentials -- --exact | tee "$RUNNER_TEMP/backup-cli-guard.log"
+          grep -Fq 'test result: ok. 1 passed; 0 failed;' "$RUNNER_TEMP/backup-cli-guard.log"
+          cargo test --locked -p rustok-backup-cli --test connected stock_cli_reads_real_operator_catalog_and_refuses_invalid_credentials_and_redirects -- --ignored --exact | tee "$RUNNER_TEMP/backup-cli-connected.log"
+          grep -Fq 'test result: ok. 1 passed; 0 failed;' "$RUNNER_TEMP/backup-cli-connected.log"
       - name: Prepare real disposable Docker writer roster
         shell: bash
         run: |
@@ -415,7 +425,7 @@ jobs:
       - name: Check affected package formatting
         if: always()
         run: |
-          cargo fmt -p rustok-backup-archive -p rustok-backup -- --check
+          cargo fmt -p rustok-backup-archive -p rustok-backup -p rustok-backup-cli -p rustok-backup-ports -- --check
           rustfmt --check --edition 2024 --config skip_children=true \
             crates/utils/rustok-migrations/src/execution.rs \
             crates/utils/rustok-migrations/src/execution/recovery.rs \

@@ -30,6 +30,7 @@ const ownerCommand = read(
 );
 const openapi = read("crates/modules/rustok-commerce/src/openapi.rs");
 const plan = read("crates/modules/rustok-commerce/docs/implementation-plan.md");
+const publicCommands = read("crates/modules/rustok-fulfillment/ports/src/admin_commands.rs");
 
 
 requireText(
@@ -54,12 +55,12 @@ requireText(
   "Fulfillment admin runtime export",
 );
 requireText(
-  ownerCommand,
+  publicCommands,
   "pub trait FulfillmentAdminCommandPort",
   "Fulfillment owner command trait",
 );
 requireText(
-  ownerCommand,
+  publicCommands,
   "pub struct FulfillmentAdminCommandRuntime",
   "Fulfillment owner command runtime",
 );
@@ -218,7 +219,7 @@ forbidText(
 
 requireText(
   httpRuntime,
-  "fulfillment_admin_command_runtime: rustok_fulfillment::FulfillmentAdminCommandRuntime",
+  "fulfillment_admin_command_runtime: rustok_fulfillment_ports::FulfillmentAdminCommandRuntime",
   "Commerce Fulfillment command runtime field",
 );
 requireText(
@@ -228,13 +229,13 @@ requireText(
 );
 requireText(
   httpRuntime,
-  ".shared_get::<rustok_fulfillment::FulfillmentAdminCommandRuntime>()",
+  "selected_fulfillment_admin_command_from_host(runtime)",
   "host-selected Fulfillment command runtime preference",
 );
 requireText(
-  httpRuntime,
-  "crate::fulfillment_admin_command_runtime(",
-  "built-in Fulfillment owner fallback with the inventory-backed stock port",
+  read("apps/server/src/services/commerce_provider_runtime.rs"),
+  "rustok_fulfillment::in_process_fulfillment_admin_command_port_with_shipment_stock(",
+  "host-only built-in Fulfillment owner with inventory-backed stock port",
 );
 requireText(
   httpRuntime,

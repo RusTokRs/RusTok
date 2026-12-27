@@ -3723,6 +3723,43 @@ async fn storefront_graphql_order_query_rejects_foreign_customer_access() {
     );
 }
 
+struct ObservedCheckoutFulfillmentExecution {
+    inner: Arc<dyn rustok_fulfillment_ports::CheckoutFulfillmentExecutionPort>,
+    calls: std::sync::Mutex<Vec<(&'static str, rustok_api::PortContext, Uuid)>>,
+}
+
+#[async_trait::async_trait]
+impl rustok_fulfillment_ports::CheckoutFulfillmentExecutionPort
+    for ObservedCheckoutFulfillmentExecution
+{
+    async fn ensure_checkout_fulfillments(
+        &self,
+        context: rustok_api::PortContext,
+        request: rustok_fulfillment_ports::EnsureCheckoutFulfillmentsRequest,
+    ) -> Result<Vec<rustok_fulfillment_ports::FulfillmentResponse>, rustok_api::PortError> {
+        self.calls
+            .lock()
+            .unwrap()
+            .push(("ensure", context.clone(), request.checkout_operation_id));
+        self.inner
+            .ensure_checkout_fulfillments(context, request)
+            .await
+    }
+    async fn read_checkout_fulfillments(
+        &self,
+        context: rustok_api::PortContext,
+        request: rustok_fulfillment_ports::ReadCheckoutFulfillmentsRequest,
+    ) -> Result<Vec<rustok_fulfillment_ports::FulfillmentResponse>, rustok_api::PortError> {
+        self.calls
+            .lock()
+            .unwrap()
+            .push(("read", context.clone(), request.checkout_operation_id));
+        self.inner
+            .read_checkout_fulfillments(context, request)
+            .await
+    }
+}
+
 #[tokio::test]
 async fn storefront_graphql_checkout_reuses_cart_payment_collection_for_guest_cart() {
     let (db, catalog, cart_service, _checkout, fulfillment) = setup_checkout().await;
@@ -3818,10 +3855,27 @@ async fn storefront_graphql_checkout_reuses_cart_payment_collection_for_guest_ca
         .await
         .unwrap();
 
-    let schema = build_schema(
+    let observed = Arc::new(ObservedCheckoutFulfillmentExecution {
+        inner: rustok_fulfillment::in_process_checkout_fulfillment_execution_port(db.clone()),
+        calls: std::sync::Mutex::new(Vec::new()),
+    });
+    let region_port = rustok_region::in_process_region_read_port(db.clone());
+    let schema = build_schema_with_checkout_execution(
         &db,
         tenant_context(tenant_id),
         request_context(tenant_id, "de"),
+        None,
+        Some(region_port.clone()),
+        Some(region_port.clone()),
+        Some(observed.clone()),
+    );
+    let withheld = build_schema_with_checkout_execution(
+        &db,
+        tenant_context(tenant_id),
+        request_context(tenant_id, "de"),
+        None,
+        Some(region_port.clone()),
+        Some(region_port),
         None,
     );
     // Commerce's metadata reader is absent, while selected Pricing retains its
@@ -3904,13 +3958,35 @@ async fn storefront_graphql_checkout_reuses_cart_payment_collection_for_guest_ca
         Some(&async_graphql::Value::from("CART_REPRICE_FAILED"))
     );
 
-    let response = rustok_cart::with_guest_cart_request_scope(guest_token, async {
-        schema
-            .execute(Request::new(storefront_checkout_mutation(
-                tenant_id, cart.id,
-            )))
+    let checkout_mutation = storefront_checkout_mutation(tenant_id, cart.id);
+    let denied = rustok_cart::with_guest_cart_request_scope(
+        guest_token.clone(),
+        withheld.execute(Request::new(checkout_mutation.clone())),
+    )
+    .await;
+    assert_eq!(denied.errors.len(), 1, "{:?}", denied.errors);
+    assert_eq!(
+        denied.errors[0]
+            .extensions
+            .as_ref()
+            .and_then(|ext| ext.get("code")),
+        Some(&async_graphql::Value::from(
+            "checkout_temporarily_unavailable"
+        ))
+    );
+    assert!(observed.calls.lock().unwrap().is_empty());
+    assert_eq!(
+        cart_service
+            .get_cart(tenant_id, cart.id)
             .await
-    })
+            .unwrap()
+            .status,
+        "active"
+    );
+    let response = rustok_cart::with_guest_cart_request_scope(
+        guest_token,
+        schema.execute(Request::new(checkout_mutation)),
+    )
     .await;
     assert!(
         response.errors.is_empty(),
@@ -3965,6 +4041,23 @@ async fn storefront_graphql_checkout_reuses_cart_payment_collection_for_guest_ca
     assert_eq!(
         json["completeStorefrontCheckout"]["context"]["currencyCode"],
         Value::from("EUR")
+    );
+    let calls = observed.calls.lock().unwrap();
+    assert_eq!(
+        calls
+            .iter()
+            .filter(|(kind, _, _)| *kind == "ensure")
+            .count(),
+        1
+    );
+    assert!(calls.iter().any(|(kind, _, _)| *kind == "read"));
+    let operation = calls[0].2;
+    assert!(calls.iter().all(|(_, context, op)| *op == operation
+        && context.tenant_id == tenant_id.to_string()
+        && context.causation_id.as_deref() == Some(operation.to_string().as_str())));
+    assert_eq!(
+        calls[0].1.idempotency_key.as_deref(),
+        Some(format!("checkout:{operation}:fulfillment-set").as_str())
     );
 }
 

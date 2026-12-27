@@ -6,13 +6,13 @@ use async_graphql::extensions::{
 use async_graphql::{Context, ErrorExtensions, ServerResult, Value};
 use rustok_api::{AuthContext, PortActor, RequestContext, graphql::GraphqlRuntimeInputs};
 use rustok_cart::CartStorefrontPort;
+#[cfg(test)]
+use rustok_fulfillment::in_process_shipping_option_read_port;
 use rustok_fulfillment::providers::FulfillmentProviderRegistry;
-use rustok_fulfillment::{
-    ShippingOptionAdminCommandRuntime, in_process_fulfillment_read_port,
-    in_process_shipping_option_admin_read_port, in_process_shipping_option_read_port,
-};
 use rustok_fulfillment_ports::{
-    FulfillmentReadPort, ShippingOptionAdminReadPort, ShippingOptionReadPort,
+    FulfillmentLifecycleReadBinding, FulfillmentReadPort, ShippingOptionAdminCommandBinding,
+    ShippingOptionAdminCommandPort, ShippingOptionAdminCommandRuntime, ShippingOptionAdminReadPort,
+    ShippingOptionReadBinding, ShippingOptionReadPort,
 };
 use rustok_order::OrderPostOrderCommandRuntime;
 use rustok_order::{OrderAdminCommandRuntime, OrderReadPort, in_process_order_read_port};
@@ -27,6 +27,10 @@ mod payment_commands;
 mod payment_reads;
 mod shipping_option_reads;
 pub use fulfillment_commands::CommerceFulfillmentCommandRuntime;
+pub(crate) use fulfillment_commands::{
+    selected_fulfillment_admin_command_from_host,
+    selected_fulfillment_admin_create_command_from_host,
+};
 pub use payment_commands::CommercePaymentCommandRuntime;
 pub use payment_reads::CommercePaymentReadRuntime;
 
@@ -34,7 +38,7 @@ pub use payment_reads::CommercePaymentReadRuntime;
 ///
 /// The application host composes this runtime once and carries it through
 /// `HostRuntimeContext`. Directly embedded schemas that do not install the mounted
-/// extension retain an explicit in-process compatibility fallback outside the query facade.
+/// extension explicitly supply the same public read pair; absence fails closed.
 #[derive(Clone)]
 pub struct CommerceShippingOptionReadRuntime {
     shipping_option_reads: Arc<dyn ShippingOptionReadPort>,
@@ -56,11 +60,16 @@ impl CommerceShippingOptionReadRuntime {
         }
     }
 
-    pub fn in_process(db: DatabaseConnection) -> Self {
-        Self::new(
-            in_process_shipping_option_read_port(db.clone()),
-            in_process_shipping_option_admin_read_port(db),
-        )
+    pub fn unavailable() -> Self {
+        let port = Arc::new(shipping_option_reads::WithheldShippingOptionReads);
+        Self::new(port.clone(), port)
+    }
+
+    pub fn binding(&self) -> ShippingOptionReadBinding {
+        ShippingOptionReadBinding {
+            storefront: self.shipping_option_read_port(),
+            admin: self.shipping_option_admin_read_port(),
+        }
     }
 
     pub fn shipping_option_read_port(&self) -> Arc<dyn ShippingOptionReadPort> {
@@ -74,6 +83,56 @@ impl CommerceShippingOptionReadRuntime {
     pub fn cart_shipping_runtime(&self) -> rustok_cart::CartShippingRuntime {
         rustok_cart::CartShippingRuntime::new(self.shipping_option_read_port())
     }
+}
+
+pub(crate) fn selected_shipping_option_read_from_host(
+    host: &rustok_api::HostRuntimeContext,
+) -> CommerceShippingOptionReadRuntime {
+    if let Some(explicit) = host.shared_get::<Option<ShippingOptionReadBinding>>() {
+        return explicit
+            .map(|binding| {
+                host.shared_get::<CommerceShippingOptionReadRuntime>()
+                    .filter(|runtime| {
+                        Arc::ptr_eq(&runtime.shipping_option_read_port(), &binding.storefront)
+                            && Arc::ptr_eq(
+                                &runtime.shipping_option_admin_read_port(),
+                                &binding.admin,
+                            )
+                    })
+                    .unwrap_or_else(|| {
+                        CommerceShippingOptionReadRuntime::new(binding.storefront, binding.admin)
+                    })
+            })
+            .unwrap_or_else(CommerceShippingOptionReadRuntime::unavailable);
+    }
+    host.shared_get::<ShippingOptionReadBinding>()
+        .map(|binding| CommerceShippingOptionReadRuntime::new(binding.storefront, binding.admin))
+        .or_else(|| host.shared_get::<CommerceShippingOptionReadRuntime>())
+        .unwrap_or_else(CommerceShippingOptionReadRuntime::unavailable)
+}
+
+pub(crate) fn shipping_option_read_runtime_from_context(
+    ctx: &Context<'_>,
+) -> CommerceShippingOptionReadRuntime {
+    if let Some(data) = ctx.data_opt::<CommerceGraphqlRuntimeData>() {
+        return data.shipping_option_read_runtime();
+    }
+    if let Some(inputs) = ctx.data_opt::<GraphqlRuntimeInputs>() {
+        return selected_shipping_option_read_from_host(inputs.host());
+    }
+    if let Some(selected) = ctx.data_opt::<Option<ShippingOptionReadBinding>>() {
+        return selected
+            .clone()
+            .map(|binding| {
+                CommerceShippingOptionReadRuntime::new(binding.storefront, binding.admin)
+            })
+            .unwrap_or_else(CommerceShippingOptionReadRuntime::unavailable);
+    }
+    ctx.data_opt::<ShippingOptionReadBinding>()
+        .cloned()
+        .map(|binding| CommerceShippingOptionReadRuntime::new(binding.storefront, binding.admin))
+        .or_else(|| ctx.data_opt::<CommerceShippingOptionReadRuntime>().cloned())
+        .unwrap_or_else(CommerceShippingOptionReadRuntime::unavailable)
 }
 
 /// Explicit embedded composition for callers that intentionally choose a local
@@ -100,16 +159,19 @@ pub fn cart_shipping_runtime_from_host(
     host: &rustok_api::HostRuntimeContext,
 ) -> rustok_cart::CartShippingRuntime {
     if let Some(runtime) = host.shared_get::<rustok_cart::CartShippingRuntime>() {
+        if host
+            .shared_get::<Option<ShippingOptionReadBinding>>()
+            .is_some()
+        {
+            return selected_shipping_option_read_from_host(host)
+                .cart_shipping_runtime()
+                .with_region_tax_policy(runtime.region_tax_policy())
+                .with_tax_calculation_port(runtime.tax_calculation_port());
+        }
         return runtime;
     }
-    let runtime = host
-        .shared_get::<rustok_fulfillment_ports::ShippingOptionReadBinding>()
-        .map(|binding| rustok_cart::CartShippingRuntime::new(binding.storefront))
-        .or_else(|| {
-            host.shared_get::<CommerceShippingOptionReadRuntime>()
-                .map(|runtime| runtime.cart_shipping_runtime())
-        })
-        .unwrap_or_default()
+    let runtime = selected_shipping_option_read_from_host(host)
+        .cart_shipping_runtime()
         .with_region_tax_policy(
             host.shared_get::<Option<rustok_cart::CartRegionTaxPolicyRuntime>>()
                 .unwrap_or_else(|| host.shared_get::<rustok_cart::CartRegionTaxPolicyRuntime>())
@@ -127,7 +189,6 @@ pub fn cart_shipping_runtime_from_host(
 
 pub(crate) fn cart_shipping_runtime_from_graphql_context(
     ctx: &Context<'_>,
-    db: DatabaseConnection,
 ) -> rustok_cart::CartShippingRuntime {
     if let Some(runtime) = ctx.data_opt::<CommerceGraphqlRuntimeData>() {
         return runtime.cart_shipping_runtime.clone();
@@ -138,16 +199,25 @@ pub(crate) fn cart_shipping_runtime_from_graphql_context(
     // Detached schemas explicitly supply their selected Cart capabilities.
     // A legacy shipping-only binding does not grant Region or Tax authority.
     if let Some(runtime) = ctx.data_opt::<rustok_cart::CartShippingRuntime>() {
+        if ctx
+            .data_opt::<Option<ShippingOptionReadBinding>>()
+            .is_some()
+        {
+            return shipping_option_read_runtime_from_context(ctx)
+                .cart_shipping_runtime()
+                .with_region_tax_policy(runtime.region_tax_policy())
+                .with_tax_calculation_port(runtime.tax_calculation_port());
+        }
         return runtime.clone();
     }
-    shipping_option_read_runtime_for_current_graphql_scope(db).cart_shipping_runtime()
+    shipping_option_read_runtime_from_context(ctx).cart_shipping_runtime()
 }
 
 /// Host-selected fulfillment lifecycle projection read port.
 ///
 /// The runtime is separate from shipping-option reads so hosts can select different adapters.
-/// Mounted GraphQL resolvers consume it through the shared resolver scope; directly embedded
-/// compatibility schemas retain an explicit in-process fallback.
+/// Mounted and detached resolvers consume the explicitly selected reader;
+/// an absent binding is a typed refusal, never a local Fulfillment owner.
 #[derive(Clone)]
 pub struct CommerceFulfillmentLifecycleReadRuntime {
     fulfillment_reads: Arc<dyn FulfillmentReadPort>,
@@ -164,13 +234,66 @@ impl CommerceFulfillmentLifecycleReadRuntime {
         ))
     }
 
-    pub fn in_process(db: DatabaseConnection) -> Self {
-        Self::new(in_process_fulfillment_read_port(db))
+    pub fn unavailable() -> Self {
+        Self::new(Arc::new(
+            fulfillment_lifecycle_reads::WithheldFulfillmentReader,
+        ))
     }
 
     pub fn fulfillment_read_port(&self) -> Arc<dyn FulfillmentReadPort> {
         self.fulfillment_reads.clone()
     }
+}
+
+/// The optional public slot has precedence over stale bare and legacy bindings.
+pub(crate) fn selected_fulfillment_lifecycle_read_from_host(
+    host: &rustok_api::HostRuntimeContext,
+) -> CommerceFulfillmentLifecycleReadRuntime {
+    type Read = Arc<dyn FulfillmentReadPort>;
+    if let Some(selected) = host.shared_get::<Option<Read>>() {
+        return selected
+            .map(|reader| {
+                host.shared_get::<CommerceFulfillmentLifecycleReadRuntime>()
+                    .filter(|runtime| Arc::ptr_eq(&runtime.fulfillment_read_port(), &reader))
+                    .unwrap_or_else(|| {
+                        CommerceFulfillmentLifecycleReadRuntime::from_module_reader(reader)
+                    })
+            })
+            .unwrap_or_else(CommerceFulfillmentLifecycleReadRuntime::unavailable);
+    }
+    host.shared_get::<FulfillmentLifecycleReadBinding>()
+        .and_then(|binding| binding.reader())
+        .or_else(|| host.shared_get::<Read>())
+        .map(CommerceFulfillmentLifecycleReadRuntime::from_module_reader)
+        .or_else(|| host.shared_get::<CommerceFulfillmentLifecycleReadRuntime>())
+        .unwrap_or_else(CommerceFulfillmentLifecycleReadRuntime::unavailable)
+}
+
+pub(crate) fn fulfillment_lifecycle_read_runtime_from_context(
+    ctx: &Context<'_>,
+) -> CommerceFulfillmentLifecycleReadRuntime {
+    type Read = Arc<dyn FulfillmentReadPort>;
+    if let Some(data) = ctx.data_opt::<CommerceGraphqlRuntimeData>() {
+        return data.fulfillment_lifecycle_read_runtime();
+    }
+    if let Some(inputs) = ctx.data_opt::<GraphqlRuntimeInputs>() {
+        return selected_fulfillment_lifecycle_read_from_host(inputs.host());
+    }
+    if let Some(selected) = ctx.data_opt::<Option<Read>>() {
+        return selected
+            .clone()
+            .map(CommerceFulfillmentLifecycleReadRuntime::from_module_reader)
+            .unwrap_or_else(CommerceFulfillmentLifecycleReadRuntime::unavailable);
+    }
+    ctx.data_opt::<FulfillmentLifecycleReadBinding>()
+        .and_then(|binding| binding.reader())
+        .or_else(|| ctx.data_opt::<Read>().cloned())
+        .map(CommerceFulfillmentLifecycleReadRuntime::from_module_reader)
+        .or_else(|| {
+            ctx.data_opt::<CommerceFulfillmentLifecycleReadRuntime>()
+                .cloned()
+        })
+        .unwrap_or_else(CommerceFulfillmentLifecycleReadRuntime::unavailable)
 }
 
 /// Host-selected complete order projection read port.
@@ -263,15 +386,15 @@ impl Default for CommerceOrderReadCallContext {
 
 /// Request-owned normalized public channel used by GraphQL fulfillment owner reads.
 ///
-/// The value is derived from trusted `RequestContext` data by the mounted GraphQL extension.
-/// Directly embedded compatibility schemas that do not mount the extension retain `None`.
+/// The value comes from trusted `RequestContext` data at the actual resolver,
+/// including detached GraphQL requests; it is not inferred from owner storage.
 #[derive(Clone, Default)]
 pub(crate) struct CommerceFulfillmentReadCallContext {
     channel: Option<String>,
 }
 
 impl CommerceFulfillmentReadCallContext {
-    fn from_extension_context(ctx: &ExtensionContext<'_>) -> Self {
+    pub(crate) fn from_graphql_context(ctx: &Context<'_>) -> Self {
         let channel = ctx
             .data_opt::<RequestContext>()
             .and_then(crate::storefront_channel::public_channel_slug_from_request);
@@ -284,16 +407,13 @@ impl CommerceFulfillmentReadCallContext {
 }
 
 tokio::task_local! {
-    static CURRENT_COMMERCE_SHIPPING_OPTION_READ_RUNTIME: CommerceShippingOptionReadRuntime;
-    static CURRENT_COMMERCE_FULFILLMENT_LIFECYCLE_READ_RUNTIME: CommerceFulfillmentLifecycleReadRuntime;
-    static CURRENT_COMMERCE_FULFILLMENT_READ_CALL_CONTEXT: CommerceFulfillmentReadCallContext;
     static CURRENT_COMMERCE_ORDER_READ_RUNTIME: CommerceOrderReadRuntime;
     static CURRENT_COMMERCE_ORDER_READ_CALL_CONTEXT: CommerceOrderReadCallContext;
 }
 
 /// Resolver-scoped bridge from schema runtime data to private compatibility facades.
 ///
-/// The mounted extension carries Payment, shipping-option, fulfillment-lifecycle and order
+/// The mounted extension carries Payment and order
 /// capabilities for private compatibility readers. Product and Pricing resolve explicit
 /// schema/host capability bindings directly; neither is reconstructed from task-local state.
 #[derive(Default)]
@@ -319,53 +439,19 @@ impl Extension for CommerceShippingOptionReadScopeExtension {
             return next.run(ctx, info).await;
         };
         let order_call_context = CommerceOrderReadCallContext::from_extension_context(ctx);
-        let fulfillment_call_context =
-            CommerceFulfillmentReadCallContext::from_extension_context(ctx);
         let payment_call_context =
             payment_reads::CommercePaymentReadCallContext::from_extension_context(ctx);
         payment_reads::scope_current_payment_reads(
             runtime_data.payment_read_runtime(),
             payment_call_context,
-            CURRENT_COMMERCE_SHIPPING_OPTION_READ_RUNTIME.scope(
-                runtime_data.shipping_option_read_runtime(),
-                CURRENT_COMMERCE_FULFILLMENT_LIFECYCLE_READ_RUNTIME.scope(
-                    runtime_data.fulfillment_lifecycle_read_runtime(),
-                    CURRENT_COMMERCE_FULFILLMENT_READ_CALL_CONTEXT.scope(
-                        fulfillment_call_context,
-                        CURRENT_COMMERCE_ORDER_READ_CALL_CONTEXT.scope(
-                            order_call_context,
-                            CURRENT_COMMERCE_ORDER_READ_RUNTIME
-                                .scope(runtime_data.order_read_runtime(), next.run(ctx, info)),
-                        ),
-                    ),
-                ),
+            CURRENT_COMMERCE_ORDER_READ_CALL_CONTEXT.scope(
+                order_call_context,
+                CURRENT_COMMERCE_ORDER_READ_RUNTIME
+                    .scope(runtime_data.order_read_runtime(), next.run(ctx, info)),
             ),
         )
         .await
     }
-}
-
-pub(crate) fn shipping_option_read_runtime_for_current_graphql_scope(
-    db: DatabaseConnection,
-) -> CommerceShippingOptionReadRuntime {
-    CURRENT_COMMERCE_SHIPPING_OPTION_READ_RUNTIME
-        .try_with(Clone::clone)
-        .unwrap_or_else(|_| CommerceShippingOptionReadRuntime::in_process(db))
-}
-
-pub(crate) fn fulfillment_lifecycle_read_runtime_for_current_graphql_scope(
-    db: DatabaseConnection,
-) -> CommerceFulfillmentLifecycleReadRuntime {
-    CURRENT_COMMERCE_FULFILLMENT_LIFECYCLE_READ_RUNTIME
-        .try_with(Clone::clone)
-        .unwrap_or_else(|_| CommerceFulfillmentLifecycleReadRuntime::in_process(db))
-}
-
-pub(crate) fn fulfillment_read_call_context_for_current_graphql_scope()
--> CommerceFulfillmentReadCallContext {
-    CURRENT_COMMERCE_FULFILLMENT_READ_CALL_CONTEXT
-        .try_with(Clone::clone)
-        .unwrap_or_default()
 }
 
 pub(crate) fn order_read_runtime_for_current_graphql_scope(
@@ -694,30 +780,36 @@ pub(crate) fn selected_pricing_write_port(ctx: &Context<'_>) -> Option<PricingWr
         .cloned()
         .unwrap_or_else(|| ctx.data_opt::<PricingWrite>().cloned())
 }
-/// Native Inventory reference carrier. Explicit withdrawal wins over legacy bare bindings.
-pub(crate) fn selected_inventory_reference_from_host(
+/// Native Inventory cancellation capability. Explicit withdrawal wins over legacy bare bindings.
+pub(crate) fn selected_inventory_cancellation_from_host(
     host: &rustok_api::HostRuntimeContext,
-) -> rustok_inventory::InventoryProductAvailabilityRuntime {
-    type Reference = rustok_inventory::InventoryProductAvailabilityRuntime;
+) -> Option<
+    rustok_inventory_ports::InventoryCheckoutCancellationNativePort<sea_orm::DatabaseTransaction>,
+> {
+    type Reference = rustok_inventory_ports::InventoryCheckoutCancellationNativePort<
+        sea_orm::DatabaseTransaction,
+    >;
     host.shared_get::<Option<Reference>>()
         .unwrap_or_else(|| host.shared_get::<Reference>())
-        .unwrap_or_default()
 }
 
-fn selected_inventory_reference_from_context(
+fn selected_inventory_cancellation_from_context(
     ctx: &Context<'_>,
-) -> rustok_inventory::InventoryProductAvailabilityRuntime {
-    type Reference = rustok_inventory::InventoryProductAvailabilityRuntime;
+) -> Option<
+    rustok_inventory_ports::InventoryCheckoutCancellationNativePort<sea_orm::DatabaseTransaction>,
+> {
+    type Reference = rustok_inventory_ports::InventoryCheckoutCancellationNativePort<
+        sea_orm::DatabaseTransaction,
+    >;
     if let Some(data) = ctx.data_opt::<CommerceGraphqlRuntimeData>() {
-        return data.inventory_reference.clone();
+        return data.inventory_cancellation.clone();
     }
     if let Some(inputs) = ctx.data_opt::<GraphqlRuntimeInputs>() {
-        return selected_inventory_reference_from_host(inputs.host());
+        return selected_inventory_cancellation_from_host(inputs.host());
     }
     ctx.data_opt::<Option<Reference>>()
         .cloned()
         .unwrap_or_else(|| ctx.data_opt::<Reference>().cloned())
-        .unwrap_or_default()
 }
 
 pub(crate) fn selected_order_compensation_from_host(
@@ -728,26 +820,13 @@ pub(crate) fn selected_order_compensation_from_host(
         .unwrap_or_else(|| host.shared_get::<OrderCompensation>())
 }
 
-pub(crate) fn selected_inventory_shipment_from_host(
+pub fn selected_inventory_shipment_from_host(
     host: &rustok_api::HostRuntimeContext,
 ) -> Option<rustok_inventory_ports::InventoryShipmentNativePort<sea_orm::DatabaseTransaction>> {
     type Shipment =
         rustok_inventory_ports::InventoryShipmentNativePort<sea_orm::DatabaseTransaction>;
     host.shared_get::<Option<Shipment>>()
         .unwrap_or_else(|| host.shared_get::<Shipment>())
-}
-
-fn selected_inventory_shipment_from_context(
-    ctx: &Context<'_>,
-) -> Option<rustok_inventory_ports::InventoryShipmentNativePort<sea_orm::DatabaseTransaction>> {
-    type Shipment =
-        rustok_inventory_ports::InventoryShipmentNativePort<sea_orm::DatabaseTransaction>;
-    if let Some(inputs) = ctx.data_opt::<GraphqlRuntimeInputs>() {
-        return selected_inventory_shipment_from_host(inputs.host());
-    }
-    ctx.data_opt::<Option<Shipment>>()
-        .cloned()
-        .unwrap_or_else(|| ctx.data_opt::<Shipment>().cloned())
 }
 
 pub(crate) fn selected_return_restock_from_host(
@@ -771,6 +850,36 @@ fn selected_return_restock_from_context(
     ctx.data_opt::<Option<Restock>>()
         .cloned()
         .unwrap_or_else(|| ctx.data_opt::<Restock>().cloned())
+}
+
+type CheckoutFulfillmentPort = Arc<dyn rustok_fulfillment_ports::CheckoutFulfillmentExecutionPort>;
+
+pub(crate) fn selected_checkout_fulfillment_from_host(
+    host: &rustok_api::HostRuntimeContext,
+) -> Option<CheckoutFulfillmentPort> {
+    if let Some(selected) = host.shared_get::<Option<CheckoutFulfillmentPort>>() {
+        return selected;
+    }
+    host.shared_get::<rustok_fulfillment_ports::CheckoutFulfillmentExecutionBinding>()
+        .and_then(|binding| binding.port())
+        .or_else(|| host.shared_get::<CheckoutFulfillmentPort>())
+}
+
+pub(crate) fn selected_checkout_fulfillment_from_context(
+    ctx: &Context<'_>,
+) -> Option<CheckoutFulfillmentPort> {
+    if let Some(mounted) = ctx.data_opt::<CommerceGraphqlRuntimeData>() {
+        return mounted.fulfillment_execution_port.clone();
+    }
+    if let Some(inputs) = ctx.data_opt::<GraphqlRuntimeInputs>() {
+        return selected_checkout_fulfillment_from_host(inputs.host());
+    }
+    if let Some(selected) = ctx.data_opt::<Option<CheckoutFulfillmentPort>>() {
+        return selected.clone();
+    }
+    ctx.data_opt::<rustok_fulfillment_ports::CheckoutFulfillmentExecutionBinding>()
+        .and_then(|binding| binding.port())
+        .or_else(|| ctx.data_opt::<CheckoutFulfillmentPort>().cloned())
 }
 
 pub(crate) fn selected_checkout_inventory_from_host(
@@ -891,6 +1000,7 @@ pub struct CommerceGraphqlRuntimeData {
     payment_read_runtime: CommercePaymentReadRuntime,
     payment_command_runtime: CommercePaymentCommandRuntime,
     fulfillment_command_runtime: CommerceFulfillmentCommandRuntime,
+    fulfillment_execution_port: Option<CheckoutFulfillmentPort>,
     shipping_option_read_runtime: CommerceShippingOptionReadRuntime,
     shipping_option_admin_command_runtime: ShippingOptionAdminCommandRuntime,
     fulfillment_lifecycle_read_runtime: CommerceFulfillmentLifecycleReadRuntime,
@@ -914,7 +1024,11 @@ pub struct CommerceGraphqlRuntimeData {
     product_catalog_read_port: Option<Arc<dyn rustok_product_ports::ProductCatalogReadPort>>,
     pricing_read_port: Option<Arc<dyn rustok_pricing_ports::PricingReadPort>>,
     inventory_availability_port: Option<Arc<dyn rustok_inventory_ports::InventoryReservationPort>>,
-    inventory_reference: rustok_inventory::InventoryProductAvailabilityRuntime,
+    inventory_cancellation: Option<
+        rustok_inventory_ports::InventoryCheckoutCancellationNativePort<
+            sea_orm::DatabaseTransaction,
+        >,
+    >,
     return_restock_port: Option<Arc<dyn rustok_inventory_ports::InventoryReturnRestockPort>>,
 }
 
@@ -1009,17 +1123,10 @@ pub fn attach_schema_data(
     let order_read_runtime = inputs.shared_get::<CommerceOrderReadRuntime>().ok_or(
         CommerceGraphqlRuntimeError::MissingHostDependency("CommerceOrderReadRuntime"),
     )?;
-    let fulfillment_command_runtime = match inputs.shared_get::<CommerceFulfillmentCommandRuntime>()
-    {
-        Some(runtime) => runtime,
-        None => CommerceFulfillmentCommandRuntime::from_graphql_inputs(
-            inputs,
-            order_read_runtime.order_read_port(),
-        )?,
-    };
-    let fulfillment_lifecycle_read_runtime = inputs
-        .shared_get::<CommerceFulfillmentLifecycleReadRuntime>()
-        .unwrap_or_else(|| CommerceFulfillmentLifecycleReadRuntime::in_process(inputs.db_clone()));
+    let fulfillment_command_runtime =
+        CommerceFulfillmentCommandRuntime::from_graphql_inputs(inputs);
+    let fulfillment_lifecycle_read_runtime =
+        selected_fulfillment_lifecycle_read_from_host(inputs.host());
 
     let product_catalog_command_port = inputs
         .shared_get::<Option<Arc<dyn rustok_product_ports::ProductCatalogCommandPort>>>()
@@ -1049,16 +1156,11 @@ pub fn attach_schema_data(
         payment_read_runtime,
         payment_command_runtime,
         fulfillment_command_runtime,
-        shipping_option_read_runtime: inputs
-            .shared_get::<CommerceShippingOptionReadRuntime>()
-            .ok_or(CommerceGraphqlRuntimeError::MissingHostDependency(
-                "CommerceShippingOptionReadRuntime",
-            ))?,
-        shipping_option_admin_command_runtime: inputs
-            .shared_get::<ShippingOptionAdminCommandRuntime>()
-            .ok_or(CommerceGraphqlRuntimeError::MissingHostDependency(
-                "ShippingOptionAdminCommandRuntime",
-            ))?,
+        fulfillment_execution_port: selected_checkout_fulfillment_from_host(inputs.host()),
+        shipping_option_read_runtime: selected_shipping_option_read_from_host(inputs.host()),
+        shipping_option_admin_command_runtime: selected_shipping_option_admin_command_from_host(
+            inputs.host(),
+        ),
         fulfillment_lifecycle_read_runtime,
         order_read_runtime,
         order_admin_command_runtime: inputs.shared_get::<OrderAdminCommandRuntime>().ok_or(
@@ -1086,7 +1188,7 @@ pub fn attach_schema_data(
         product_catalog_read_port: selected_product_read_from_host(inputs.host()),
         pricing_read_port: selected_pricing_read_from_host(inputs.host()),
         inventory_availability_port: selected_inventory_availability_from_host(inputs.host()),
-        inventory_reference: selected_inventory_reference_from_host(inputs.host()),
+        inventory_cancellation: selected_inventory_cancellation_from_host(inputs.host()),
         return_restock_port: selected_return_restock_from_host(inputs.host()),
     })
 }
@@ -1202,34 +1304,7 @@ pub(crate) fn fulfillment_command_runtime_from_context(
     let runtime = ctx
         .data_opt::<CommerceGraphqlRuntimeData>()
         .map(CommerceGraphqlRuntimeData::fulfillment_command_runtime)
-        .unwrap_or_else(|| {
-            let provider_registry = ctx
-                .data_opt::<CommerceGraphqlRuntimeData>()
-                .map(CommerceGraphqlRuntimeData::fulfillment_provider_registry)
-                .unwrap_or_else(FulfillmentProviderRegistry::with_manual_provider);
-            // A request-scoped stock port replaces the inventory-backed default (deployments
-            // without stock tracking, fixtures without reservations).
-            match ctx.data_opt::<Arc<dyn rustok_fulfillment::ShipmentStockPort>>() {
-                Some(port) => CommerceFulfillmentCommandRuntime::in_process_with_shipment_stock(
-                    db.clone(),
-                    provider_registry,
-                    port.clone(),
-                ),
-                None => match ctx.data_opt::<CommerceOrderReadRuntime>() {
-                    Some(reads) => CommerceFulfillmentCommandRuntime::in_process(
-                        db.clone(),
-                        provider_registry,
-                        reads.order_read_port(),
-                        selected_inventory_shipment_from_context(ctx),
-                    ),
-                    _ => CommerceFulfillmentCommandRuntime::in_process_with_shipment_stock(
-                        db.clone(),
-                        provider_registry,
-                        std::sync::Arc::new(rustok_fulfillment::UnconfiguredShipmentStockPort),
-                    ),
-                },
-            }
-        });
+        .unwrap_or_else(|| CommerceFulfillmentCommandRuntime::from_detached_context(ctx));
     // Order shipment status follows fulfillment truth. Without an event bus in the request scope
     // the projection is skipped and the manual order commands stay the fallback.
     match ctx.data_opt::<rustok_core::events::TransactionalEventBus>() {
@@ -1239,30 +1314,55 @@ pub(crate) fn fulfillment_command_runtime_from_context(
     }
 }
 
-pub(crate) fn shipping_option_admin_command_runtime_from_context(
-    ctx: &Context<'_>,
-    db: DatabaseConnection,
+pub(crate) fn selected_shipping_option_admin_command_from_host(
+    host: &rustok_api::HostRuntimeContext,
 ) -> ShippingOptionAdminCommandRuntime {
-    ctx.data_opt::<CommerceGraphqlRuntimeData>()
-        .map(CommerceGraphqlRuntimeData::shipping_option_admin_command_runtime)
-        .unwrap_or_else(|| ShippingOptionAdminCommandRuntime::in_process(db))
+    type Write = Arc<dyn ShippingOptionAdminCommandPort>;
+    if let Some(selected) = host.shared_get::<Option<Write>>() {
+        return selected
+            .map(|writer| {
+                host.shared_get::<ShippingOptionAdminCommandRuntime>()
+                    .filter(|runtime| Arc::ptr_eq(&runtime.command_port(), &writer))
+                    .unwrap_or_else(|| {
+                        ShippingOptionAdminCommandRuntime::from_module_writer(writer)
+                    })
+            })
+            .unwrap_or_else(ShippingOptionAdminCommandRuntime::unavailable);
+    }
+    host.shared_get::<ShippingOptionAdminCommandBinding>()
+        .and_then(|binding| binding.writer())
+        .or_else(|| host.shared_get::<Write>())
+        .map(ShippingOptionAdminCommandRuntime::from_module_writer)
+        .or_else(|| host.shared_get::<ShippingOptionAdminCommandRuntime>())
+        .unwrap_or_else(ShippingOptionAdminCommandRuntime::unavailable)
 }
 
-fn shipment_projection_fulfillment_read_port(
+pub(crate) fn shipping_option_admin_command_runtime_from_context(
     ctx: &Context<'_>,
-    db: &DatabaseConnection,
-) -> Arc<dyn rustok_fulfillment::FulfillmentReadPort> {
-    ctx.data_opt::<CommerceGraphqlRuntimeData>()
-        .map(|runtime| {
-            runtime
-                .fulfillment_lifecycle_read_runtime()
-                .fulfillment_read_port()
-        })
-        .or_else(|| {
-            ctx.data_opt::<CommerceFulfillmentLifecycleReadRuntime>()
-                .map(|runtime| runtime.fulfillment_read_port())
-        })
-        .unwrap_or_else(|| rustok_fulfillment::in_process_fulfillment_read_port(db.clone()))
+) -> ShippingOptionAdminCommandRuntime {
+    type Write = Arc<dyn ShippingOptionAdminCommandPort>;
+    if let Some(data) = ctx.data_opt::<CommerceGraphqlRuntimeData>() {
+        return data.shipping_option_admin_command_runtime();
+    }
+    if let Some(inputs) = ctx.data_opt::<GraphqlRuntimeInputs>() {
+        return selected_shipping_option_admin_command_from_host(inputs.host());
+    }
+    if let Some(selected) = ctx.data_opt::<Option<Write>>() {
+        return selected
+            .clone()
+            .map(ShippingOptionAdminCommandRuntime::from_module_writer)
+            .unwrap_or_else(ShippingOptionAdminCommandRuntime::unavailable);
+    }
+    ctx.data_opt::<ShippingOptionAdminCommandBinding>()
+        .and_then(|binding| binding.writer())
+        .or_else(|| ctx.data_opt::<Write>().cloned())
+        .map(ShippingOptionAdminCommandRuntime::from_module_writer)
+        .or_else(|| ctx.data_opt::<ShippingOptionAdminCommandRuntime>().cloned())
+        .unwrap_or_else(ShippingOptionAdminCommandRuntime::unavailable)
+}
+
+fn shipment_projection_fulfillment_read_port(ctx: &Context<'_>) -> Arc<dyn FulfillmentReadPort> {
+    fulfillment_lifecycle_read_runtime_from_context(ctx).fulfillment_read_port()
 }
 
 pub(crate) fn selected_order_native_runtime_from_context(
@@ -1310,7 +1410,7 @@ fn order_shipment_projector_from_context(
     crate::OrderShipmentProjector::new(
         order_reads.order_read_port(),
         raw_order_admin_runtime_from_context(ctx, db, event_bus).command_port(),
-        shipment_projection_fulfillment_read_port(ctx, db),
+        shipment_projection_fulfillment_read_port(ctx),
     )
 }
 
@@ -1319,7 +1419,7 @@ pub(crate) fn order_admin_command_runtime_from_context(
     db: DatabaseConnection,
     event_bus: rustok_core::events::TransactionalEventBus,
 ) -> OrderAdminCommandRuntime {
-    let reads = shipment_projection_fulfillment_read_port(ctx, &db);
+    let reads = shipment_projection_fulfillment_read_port(ctx);
     let commands =
         fulfillment_command_runtime_from_context(ctx, db.clone()).lifecycle_command_port();
     let payment_reads = ctx
@@ -1335,7 +1435,7 @@ pub(crate) fn order_admin_command_runtime_from_context(
         payment_reads.admin_read_port(),
         payment_commands.collection_command_port(),
         payment_commands.refund_command_port(),
-        selected_inventory_reference_from_context(ctx),
+        selected_inventory_cancellation_from_context(ctx),
     )
     .with_order_native_runtime(selected_order_native_runtime_from_context(ctx));
     crate::orchestrated_order_admin_command_runtime(
@@ -1364,32 +1464,38 @@ pub(crate) fn order_post_order_command_runtime_from_context(
 pub(crate) fn manual_fulfillment_owner_orchestration_from_context(
     ctx: &Context<'_>,
 ) -> Option<crate::services::AdminManualFulfillmentOrchestrationService> {
-    ctx.data_opt::<CommerceGraphqlRuntimeData>().map(|runtime| {
-        crate::services::AdminManualFulfillmentOrchestrationService::new(
-            runtime.order_read_runtime().order_read_port(),
-            runtime
-                .fulfillment_lifecycle_read_runtime()
-                .fulfillment_read_port(),
-            runtime
-                .shipping_option_read_runtime()
-                .shipping_option_read_port(),
-            runtime.fulfillment_command_runtime().create_command_port(),
-        )
-    })
-}
-
-pub(crate) fn fulfillment_orchestration_from_context(
-    ctx: &Context<'_>,
-    db: DatabaseConnection,
-) -> crate::FulfillmentOrchestrationService {
-    let service = crate::FulfillmentOrchestrationService::new(db.clone())
-        .with_fulfillment_admin_command_port(
-            fulfillment_command_runtime_from_context(ctx, db).lifecycle_command_port(),
+    if let Some(runtime) = ctx.data_opt::<CommerceGraphqlRuntimeData>() {
+        return Some(
+            crate::services::AdminManualFulfillmentOrchestrationService::new(
+                runtime.order_read_runtime().order_read_port(),
+                runtime
+                    .fulfillment_lifecycle_read_runtime()
+                    .fulfillment_read_port(),
+                runtime
+                    .shipping_option_read_runtime()
+                    .shipping_option_read_port(),
+                runtime.fulfillment_command_runtime().create_command_port(),
+            ),
         );
-    match ctx.data_opt::<CommerceGraphqlRuntimeData>() {
-        Some(runtime) => service.with_provider_registry(runtime.fulfillment_provider_registry()),
-        None => service,
     }
+    let order_reads = if let Some(inputs) = ctx.data_opt::<GraphqlRuntimeInputs>() {
+        inputs
+            .shared_get::<CommerceOrderReadRuntime>()
+            .map(|runtime| runtime.order_read_port())
+            .or_else(|| inputs.shared_get::<Arc<dyn OrderReadPort>>())
+    } else {
+        ctx.data_opt::<CommerceOrderReadRuntime>()
+            .map(|runtime| runtime.order_read_port())
+            .or_else(|| ctx.data_opt::<Arc<dyn OrderReadPort>>().cloned())
+    }?;
+    Some(
+        crate::services::AdminManualFulfillmentOrchestrationService::new(
+            order_reads,
+            fulfillment_lifecycle_read_runtime_from_context(ctx).fulfillment_read_port(),
+            shipping_option_read_runtime_from_context(ctx).shipping_option_read_port(),
+            CommerceFulfillmentCommandRuntime::from_detached_context(ctx).create_command_port(),
+        ),
+    )
 }
 
 pub(crate) fn return_decision_owner_orchestration_from_context(
@@ -1418,7 +1524,7 @@ pub(crate) fn return_decision_owner_orchestration_from_context(
                 order_runtime.command_port(),
                 payment_runtime.admin_read_port(),
                 payment_command_runtime_from_context(ctx, db.clone()).refund_command_port(),
-                rustok_fulfillment::in_process_fulfillment_read_port(db.clone()),
+                shipment_projection_fulfillment_read_port(ctx),
             )
             .with_order_read_port(
                 rustok_order::in_process_order_read_port_with_runtime(
@@ -1511,6 +1617,26 @@ mod product_port_selection_tests {
         ProductCatalogCommandPort, ProductCatalogReadPort, ProductCatalogSchemaReadPort,
         ProductCatalogSchemaWritePort,
     };
+
+    #[tokio::test]
+    async fn checkout_fulfillment_selection_is_not_replaced_by_stale_bare_binding() {
+        let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
+        let events = rustok_test_utils::mock_non_durable_event_bus();
+        let port = rustok_fulfillment::in_process_checkout_fulfillment_execution_port(db.clone());
+        let mut binding = rustok_fulfillment_ports::CheckoutFulfillmentExecutionBinding::default();
+        binding.register(port.clone()).unwrap();
+        let host = rustok_api::HostRuntimeContext::new(db)
+            .with_shared_value(binding)
+            .with_shared_value(port.clone());
+        assert!(Arc::ptr_eq(
+            &selected_checkout_fulfillment_from_host(&host).unwrap(),
+            &port
+        ));
+        let withheld = host.with_shared_value(None::<CheckoutFulfillmentPort>);
+        assert!(selected_checkout_fulfillment_from_host(&withheld).is_none());
+        let storefront = crate::storefront_checkout_runtime::StorefrontCheckoutRuntime::from_host_shipping_option_reader(&withheld, events);
+        assert!(storefront.selected_fulfillment_execution_port().is_none());
+    }
 
     #[tokio::test]
     async fn checkout_inventory_pair_is_selected_or_withdrawn_as_one_binding() {
@@ -1625,17 +1751,27 @@ mod product_port_selection_tests {
     }
 
     #[tokio::test]
-    async fn inventory_native_reference_is_selected_and_explicit_withdrawal_is_authoritative() {
-        type Reference = rustok_inventory::InventoryProductAvailabilityRuntime;
+    async fn inventory_cancellation_is_selected_and_explicit_withdrawal_is_authoritative() {
+        type Cancellation = rustok_inventory_ports::InventoryCheckoutCancellationNativePort<
+            sea_orm::DatabaseTransaction,
+        >;
         let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
-        let host = rustok_api::HostRuntimeContext::new(db);
-        assert!(!selected_inventory_reference_from_host(&host).has_native_reference());
-        let host = host.with_shared_value(
-            crate::services::context::embedded_inventory_transaction_reference(),
-        );
-        assert!(selected_inventory_reference_from_host(&host).has_native_reference());
-        let host = host.with_shared_value(None::<Reference>);
-        assert!(!selected_inventory_reference_from_host(&host).has_native_reference());
+        let reference = crate::services::context::embedded_inventory_transaction_reference();
+        let host = rustok_api::HostRuntimeContext::new(db).with_shared_value(reference.clone());
+        assert!(selected_inventory_cancellation_from_host(&host).is_none());
+        let port =
+            rustok_inventory::reservation_cancellation::in_process_checkout_cancellation_port(
+                reference,
+                rustok_test_utils::mock_non_durable_event_bus(),
+            );
+        let host = host.with_shared_value(port.clone());
+        assert!(Arc::ptr_eq(
+            &selected_inventory_cancellation_from_host(&host).unwrap(),
+            &port
+        ));
+        assert!(port.supports_tracked_cancellation());
+        let host = host.with_shared_value(None::<Cancellation>);
+        assert!(selected_inventory_cancellation_from_host(&host).is_none());
     }
 
     #[tokio::test]

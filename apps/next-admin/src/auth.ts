@@ -156,6 +156,11 @@ const { handlers, signIn, auth } = NextAuth({
       return token;
     },
     session({ session, token }) {
+      // Browser identity reads do not renew the JWT. Expose the expiry of
+      // the actual decoded identity instead of Auth.js's proposed renewal.
+      if (typeof token.exp === 'number') {
+        session.expires = new Date(token.exp * 1000).toISOString();
+      }
       session.user.id = String(token.id ?? '');
       session.user.credentialAttemptId = isCanonicalSessionId(
         token.credentialAttemptId

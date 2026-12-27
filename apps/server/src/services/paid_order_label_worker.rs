@@ -1,4 +1,7 @@
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{
+    Arc,
+    atomic::{AtomicU64, Ordering},
+};
 use std::time::Duration;
 
 use tokio::task::JoinHandle;
@@ -42,19 +45,20 @@ pub fn spawn_paid_order_create_label_worker(
     stop_rx: tokio::sync::watch::Receiver<bool>,
 ) -> Option<PaidOrderCreateLabelWorkerHandle> {
     let instance_id = PAID_ORDER_LABEL_WORKER_INSTANCE_IDS.fetch_add(1, Ordering::Relaxed);
-    let Some(fulfillment_provider_registry) =
-        runtime_ctx.shared_get::<rustok_fulfillment::providers::FulfillmentProviderRegistry>()
-    else {
-        tracing::warn!(
-            "FulfillmentProviderRegistry not available; skipping paid-order label worker"
-        );
+    type Recovery = Arc<dyn rustok_fulfillment_ports::PaidOrderLabelRecoveryPort>;
+    // Activated extension selection, including None, is authoritative. A
+    // standalone explicit server binding is usable before extension activation.
+    let selected = runtime_ctx
+        .shared_get::<Arc<rustok_core::ModuleRuntimeExtensions>>()
+        .and_then(|extensions| extensions.get::<Option<Recovery>>().cloned())
+        .unwrap_or_else(|| runtime_ctx.shared_get::<Option<Recovery>>().flatten());
+    let Some(port) = selected else {
+        tracing::warn!("Paid-order label recovery capability not selected; skipping worker");
         return None;
     };
     runtime_ctx.require_runtime_worker::<PaidOrderCreateLabelWorkerHandle>();
-    let service = rustok_commerce::PaidOrderCreateLabelSweepService::new(
-        runtime_ctx.db_clone(),
-        fulfillment_provider_registry,
-    );
+    let service =
+        rustok_commerce::PaidOrderCreateLabelSweepService::new(runtime_ctx.db_clone(), port);
 
     tracing::info!(
         worker = "paid_order_create_label",

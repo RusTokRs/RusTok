@@ -9,7 +9,7 @@ use std::sync::Arc;
 use thiserror::Error;
 use uuid::Uuid;
 
-pub const MAX_SHIPMENT_STOCK_ITEMS: usize = 1024;
+pub use rustok_fulfillment_ports::MAX_SHIPMENT_STOCK_ITEMS;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ShipmentStockAction {

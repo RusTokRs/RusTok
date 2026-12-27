@@ -1,11 +1,13 @@
 use std::collections::HashMap;
 
-use rustok_fulfillment::providers::FulfillmentProviderRegistry;
-use rustok_fulfillment::{
-    FulfillmentError, FulfillmentProviderOperationJournal, PendingCreateLabelSweepEntry,
+use rustok_api::PortError;
+use rustok_fulfillment_ports::{
+    PAID_LABEL_SWEEP_PAGE_LIMIT, PaidOrderLabelRecoveryPort, PaidOrderLabelSweepRequest,
+    PendingCreateLabelSweepEntry, validate_paid_label_sweep_page,
 };
-use rustok_order::{OrderError, OrderService};
+use rustok_order::OrderService;
 use sea_orm::DatabaseConnection;
+use std::sync::Arc;
 use uuid::Uuid;
 
 use super::FulfillmentCreateLabelRecoveryService;
@@ -24,45 +26,36 @@ pub struct PaidOrderCreateLabelSweepReport {
 #[derive(Clone)]
 pub struct PaidOrderCreateLabelSweepService {
     db: DatabaseConnection,
-    fulfillment_provider_registry: FulfillmentProviderRegistry,
+    port: Arc<dyn PaidOrderLabelRecoveryPort>,
 }
 
 impl PaidOrderCreateLabelSweepService {
-    pub fn new(
-        db: DatabaseConnection,
-        fulfillment_provider_registry: FulfillmentProviderRegistry,
-    ) -> Self {
-        Self {
-            db,
-            fulfillment_provider_registry,
-        }
+    pub fn new(db: DatabaseConnection, port: Arc<dyn PaidOrderLabelRecoveryPort>) -> Self {
+        Self { db, port }
     }
 
     pub async fn process_pending_once(
         &self,
         limit: u64,
-    ) -> Result<PaidOrderCreateLabelSweepReport, sea_orm::DbErr> {
+    ) -> Result<PaidOrderCreateLabelSweepReport, PortError> {
         tracing::debug!(
             boundary = "commerce_paid_order_create_label_sweep",
             limit,
             "processing pending paid order create label operations"
         );
         let limit = limit.clamp(1, 500);
-        let journal = FulfillmentProviderOperationJournal::new(self.db.clone());
-        let recovery = FulfillmentCreateLabelRecoveryService::new(self.db.clone())
-            .with_provider_registry(self.fulfillment_provider_registry.clone());
+        let recovery = FulfillmentCreateLabelRecoveryService::new(self.port.clone());
 
         let mut report = PaidOrderCreateLabelSweepReport::default();
         let mut cursor = None;
 
         while report.dispatched + report.failed < limit {
-            let page = journal
-                .list_pending_create_label_operations(cursor, 500)
-                .await
-                .map_err(|error| match error {
-                    FulfillmentError::Database(db_error) => db_error,
-                    other => sea_orm::DbErr::Custom(other.to_string()),
-                })?;
+            let request = PaidOrderLabelSweepRequest {
+                after: cursor,
+                limit: PAID_LABEL_SWEEP_PAGE_LIMIT,
+            };
+            let page = self.port.list_pending_sweep_page(request.clone()).await?;
+            validate_paid_label_sweep_page(&request, &page)?;
             if page.entries.is_empty() {
                 break;
             }
@@ -82,9 +75,11 @@ impl PaidOrderCreateLabelSweepService {
                 let paid_ids =
                     OrderService::filter_paid_order_ids_with_db(&self.db, tenant_id, &order_ids)
                         .await
-                        .map_err(|error| match error {
-                            OrderError::Database(db_error) => db_error,
-                            other => sea_orm::DbErr::Custom(other.to_string()),
+                        .map_err(|_| {
+                            PortError::unavailable(
+                                "order.paid_label_admission_unavailable",
+                                "order payment admission is temporarily unavailable",
+                            )
                         })?;
                 paid_orders_by_tenant.insert(tenant_id, paid_ids);
             }
@@ -119,17 +114,15 @@ impl PaidOrderCreateLabelSweepService {
                     continue;
                 }
 
-                match recovery.retry(operation.tenant_id, operation.id).await {
+                match recovery.retry(operation.clone()).await {
                     Ok(_) => report.dispatched += 1,
-                    Err(error) => {
+                    Err(_error) => {
                         report.failed += 1;
                         tracing::warn!(
                             tenant_id = %operation.tenant_id,
                             order_id = %operation.order_id,
                             fulfillment_id = %operation.fulfillment_id,
                             operation_id = %operation.id,
-                            provider_id = %operation.provider_id,
-                            error = %error,
                             "Paid-order create-label recovery sweep could not dispatch operation"
                         );
                     }

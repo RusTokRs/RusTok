@@ -16,6 +16,7 @@ fn graphql_schema_exposes_idempotent_topic_move_command() {
     .extension(ForumGraphqlErrorExtension)
     .finish();
     let sdl = schema.sdl();
+    assert!(sdl.contains("moveForumTopic(topicId: UUID!, input: MoveForumTopicGraphqlInput!)"));
 
     for marker in [
         "moveForumTopic",
@@ -35,13 +36,14 @@ fn graphql_schema_exposes_idempotent_topic_move_command() {
 }
 
 #[test]
-fn graphql_move_adapter_uses_routed_tenant_manage_scope_and_owner_service() {
+fn graphql_move_adapter_uses_admitted_storage_and_owner_service() {
     for marker in [
         "require_module_enabled(ctx, MODULE_SLUG).await?",
         "Permission::FORUM_TOPICS_MANAGE",
         "Permission denied: forum_topics:manage required",
-        "resolve_tenant_scope",
-        "ForumTopicMoveService::new(db.clone(), event_bus.clone())",
+        "StorageScope::graphql(ctx, None)?",
+        "ForumTopicMoveService::new(db.clone(), event_bus.clone(), storage)",
+        ".with_taxonomy_port(runtime.taxonomy_port())",
         ".move_topic(",
         "SecurityContext::from_permission_snapshot",
         "operation_id: input.operation_id",
@@ -57,4 +59,5 @@ fn graphql_move_adapter_uses_routed_tenant_manage_scope_and_owner_service() {
     assert!(!TOPIC_MOVE_GRAPHQL.contains("ForumTopicMergeService"));
     assert!(!TOPIC_MOVE_GRAPHQL.contains("resolve_canonical_topic"));
     assert!(!TOPIC_MOVE_GRAPHQL.contains("forum_topic_move_operations"));
+    assert!(!TOPIC_MOVE_GRAPHQL.contains("tenant_id"));
 }

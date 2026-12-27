@@ -107,17 +107,18 @@ for (const value of [
 for (const [source, value, label] of [
   [commerceRuntime, 'pub struct CommerceFulfillmentLifecycleReadRuntime {', 'Commerce runtime'],
   [commerceRuntime, 'fulfillment_reads: Arc<dyn FulfillmentReadPort>', 'runtime port field'],
-  [commerceRuntime, 'Self::new(in_process_fulfillment_read_port(db))', 'runtime in-process factory'],
-  [commerceRuntime, 'CURRENT_COMMERCE_FULFILLMENT_LIFECYCLE_READ_RUNTIME', 'GraphQL task-local'],
-  [commerceRuntime, 'runtime_data.fulfillment_lifecycle_read_runtime()', 'resolver scope value'],
+  [commerceRuntime, 'pub fn unavailable() -> Self', 'closed lifecycle runtime'],
+  [commerceRuntime, 'host.shared_get::<Option<Read>>()', 'public optional selection'],
+  [commerceRuntime, 'return data.fulfillment_lifecycle_read_runtime()', 'resolver scope value'],
+  [commerceRuntime, 'return selected_fulfillment_lifecycle_read_from_host(inputs.host())', 'detached host selection'],
   [commerceRuntime, '.shared_get::<CommerceFulfillmentLifecycleReadRuntime>()', 'GraphQL host override'],
   [hostRuntime, '.shared_get::<FulfillmentLifecycleReadBinding>()', 'public module registration'],
   [hostRuntime, '.shared_get::<CommerceFulfillmentLifecycleReadRuntime>()', 'server runtime reuse'],
-  [hostRuntime, 'CommerceFulfillmentLifecycleReadRuntime::in_process(', 'server in-process composition'],
-  [hostRuntime, 'server.shared_insert(runtime.clone());', 'server cache'],
-  [hostRuntime, 'host.with_shared_value(runtime)', 'host attachment'],
+  [hostRuntime, 'rustok_fulfillment::in_process_fulfillment_read_port(', 'server in-process composition'],
+  [hostRuntime, 'server.shared_insert(registered.clone());', 'explicit server registration cache'],
+  [hostRuntime, 'host.with_shared_value(selected).with_shared_value(runtime)', 'host attachment'],
   [commerceHttp, 'fn fulfillment_read_port(', 'HTTP port getter'],
-  [commerceHttp, '.shared_get::<crate::graphql_runtime::CommerceFulfillmentLifecycleReadRuntime>()', 'HTTP host lookup'],
+  [commerceHttp, 'selected_fulfillment_lifecycle_read_from_host(runtime)', 'HTTP host lookup'],
 ]) requireText(source, value, label);
 
 for (const dependency of ['rustok-commerce', 'rustok-fulfillment', 'sea-orm']) {
@@ -128,8 +129,8 @@ for (const dependency of ['rustok-commerce', 'rustok-fulfillment', 'sea-orm']) {
 
 const lifecycleComposition = between(
   hostRuntime,
-  'use rustok_fulfillment_ports::FulfillmentLifecycleReadBinding;',
-  'host.with_shared_value(runtime)',
+  'use rustok_fulfillment_ports::{FulfillmentLifecycleReadBinding, FulfillmentReadPort};',
+  'host.with_shared_value(selected).with_shared_value(runtime)',
   'server lifecycle binding',
 );
 const selectedBinding = lifecycleComposition.indexOf('.shared_get::<FulfillmentLifecycleReadBinding>()');
@@ -138,15 +139,15 @@ if (selectedBinding < 0 || fallbackRuntime <= selectedBinding) {
   failures.push('module-supplied lifecycle binding must precede precomposed server and host readers');
 }
 
-const requiredHttpRuntime =
-  /\.shared_get::<crate::graphql_runtime::CommerceFulfillmentLifecycleReadRuntime>\(\)\s*\.ok_or\(\s*CommerceControllerError::MissingHostDependency\(\s*"CommerceFulfillmentLifecycleReadRuntime"\s*,?\s*\)\s*,?\s*\)\?/;
-if (!requiredHttpRuntime.test(commerceHttp)) {
-  failures.push('HTTP routes must require CommerceFulfillmentLifecycleReadRuntime from host composition');
+const optionalSelection = lifecycleComposition.indexOf('host.shared_get::<Option<Read>>()');
+if (optionalSelection < 0 || optionalSelection >= selectedBinding) {
+  failures.push('explicit optional withdrawal must precede registered lifecycle binding');
 }
-
+forbidText(commerceRuntime, 'in_process_fulfillment_read_port(', 'no Commerce lifecycle owner factory');
+forbidText(commerceRuntime, 'CURRENT_COMMERCE_FULFILLMENT_LIFECYCLE_READ_RUNTIME', 'no ambient lifecycle owner');
 const constructor = between(
   fulfillmentShim,
-  'pub fn new(db: DatabaseConnection) -> Self {',
+  "pub fn new(ctx: &Context<'_>) -> Self {",
   'pub async fn get_fulfillment(',
   'GraphQL facade constructor',
 );
@@ -171,7 +172,7 @@ const latest = between(
 
 for (const [source, value, label] of [
   [fulfillmentShim, 'fulfillment_reads: Arc<dyn FulfillmentReadPort>', 'facade owner port'],
-  [constructor, 'fulfillment_lifecycle_read_runtime_for_current_graphql_scope', 'scoped runtime resolution'],
+  [constructor, 'fulfillment_lifecycle_read_runtime_from_context', 'scoped runtime resolution'],
   [constructor, 'fulfillment_reads: fulfillment_lifecycle_runtime.fulfillment_read_port()', 'scoped port injection'],
   [lookup, '.read_fulfillment_projection(', 'GraphQL owner lookup'],
   [lookup, 'ReadFulfillmentProjectionRequest { fulfillment_id: id }', 'typed lookup request'],

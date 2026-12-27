@@ -16,6 +16,9 @@ fn graphql_schema_exposes_idempotent_topic_fork_command() {
     .extension(ForumGraphqlErrorExtension)
     .finish();
     let sdl = schema.sdl();
+    assert!(sdl.contains(
+        "forkForumTopicReplyBranch(sourceTopicId: UUID!, input: ForkForumTopicReplyBranchGraphqlInput!)"
+    ));
 
     for marker in [
         "forkForumTopicReplyBranch",
@@ -42,12 +45,12 @@ fn graphql_schema_exposes_idempotent_topic_fork_command() {
 }
 
 #[test]
-fn graphql_fork_adapter_uses_routed_tenant_manage_scope_and_owner_service() {
+fn graphql_fork_adapter_uses_admitted_storage_and_owner_service() {
     for marker in [
         "require_module_enabled(ctx, MODULE_SLUG).await?",
         "Permission::FORUM_TOPICS_MANAGE",
         "Permission denied: forum_topics:manage required",
-        "super::request_storage(ctx, binding_hint)?",
+        "StorageScope::graphql(ctx, None)?",
         "ForumTopicForkService::new(db.clone(), event_bus.clone())",
         "runtime.flex_runtime()",
         ".with_flex_runtime(runtime.flex_runtime())",

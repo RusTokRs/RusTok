@@ -27,6 +27,7 @@ pub type JournaledCheckoutResult<T> = Result<T, JournaledCheckoutError>;
 /// Callers supply the distinct Inventory identity and Order/Payment compensation capabilities.
 pub struct JournaledCheckoutService {
     order_native_runtime: Option<rustok_order::OrderServiceRuntime>,
+    fulfillment_execution_port: Arc<dyn rustok_fulfillment_ports::CheckoutFulfillmentExecutionPort>,
     db: sea_orm::DatabaseConnection,
     events: TransactionalEventBus,
     storefront_languages: Option<rustok_api::StorefrontLanguages>,
@@ -53,9 +54,13 @@ impl JournaledCheckoutService {
         >,
         order_compensation_port: Option<Arc<dyn rustok_order::CheckoutOrderCompensationPort>>,
         payment_compensation_port: Option<Arc<dyn rustok_payment::CheckoutPaymentCompensationPort>>,
+        fulfillment_execution_port: Arc<
+            dyn rustok_fulfillment_ports::CheckoutFulfillmentExecutionPort,
+        >,
     ) -> Self {
         Self {
             order_native_runtime: None,
+            fulfillment_execution_port,
             db,
             events,
             storefront_languages: legacy_checkout.selected_storefront_languages(),
@@ -141,6 +146,7 @@ impl JournaledCheckoutService {
             event_bus.clone(),
             reservation_port.clone(),
             cart_port.clone(),
+            self.fulfillment_execution_port.clone(),
         )
         .with_order_native_runtime(
             self.db.clone(),
@@ -204,8 +210,15 @@ mod tests {
         )
         .with_stored_channel_admission(Some(channel.clone()));
         let identity = inventory.reservation_port();
-        let journaled =
-            JournaledCheckoutService::new(checkout, db, events, identity.clone(), None, None);
+        let journaled = JournaledCheckoutService::new(
+            checkout,
+            db.clone(),
+            events,
+            identity.clone(),
+            None,
+            None,
+            rustok_fulfillment::in_process_checkout_fulfillment_execution_port(db),
+        );
         assert!(Arc::ptr_eq(
             &journaled.inventory_reservation_identity_port,
             &identity

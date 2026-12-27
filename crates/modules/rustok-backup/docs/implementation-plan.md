@@ -21,7 +21,7 @@
   placement/revocation and rollback evidence, durable request/attempt
   claims, complete recovery/capture, remote vault, hold authorization and retention execution,
   production deployment of the standalone schedule executor and external writer
-  coverage, authenticated connected CLI, Leptos and Next Admin parity.
+  coverage, connected CLI runtime evidence, Leptos and Next Admin parity.
   Do not declare serving or perform cutover solely from the ledger.
 
 Follow the [Core Backup decision](../../../../DECISIONS/2026-12-26-core-backup-and-offline-restore.md)
@@ -66,3 +66,35 @@ permission, supplied identity or GraphQL context injection grants host access.
 Connected CLI/Leptos/Next consumers, mutation admission and current credential
 provisioning remain separate steps; read evidence cannot approve capture,
 deletion or restore.
+
+Connected CLI slice: the mandatory distribution registry selects the owner-local
+[`rustok-backup-cli`](../cli/README.md) adapter. The explicit-target
+`backup overview` command uses only the existing GraphQL operation and typed
+read port; no local runtime/database initialization, no tenant-scope authority,
+no secret in command arguments or returned messages. HTTPS is required except
+numeric loopback HTTP; redirects, environment proxy forwarding and unbounded
+responses are refused. The exact stock Core CLI and real owner GraphQL/PG
+fixture are included in targeted CI. [Operator read run 52089702082](https://github.com/RusTokRs/RusTok/actions/runs/52089702082)
+stopped before GraphQL execution: the preceding operator read fixture
+expected two catalog entries after a retention test that had actually added
+three. The corrected fixture asserts all five entries and scans every page,
+preserving the same denial and no-mutation assertions.
+
+Admin acceptance: both Leptos and Next Admin must expose a primary backup
+catalog table with the existing RusToK table/grid system, canonical controls,
+locale and design tokens. Reuse `rustok-grid` / `rustok-grid-leptos` (DataGrid)
+and the Next host `@/widgets/data-table` primitives (DataTableStatic or
+DataTableShell with appropriate existing pagination/actions). Do not implement
+a bespoke table, pagination or button system. Display exact archived metadata,
+schedule and outstanding claim status from the same typed overview. Missing
+operator authority and unavailable control store need distinct safe states.
+Create/restore/retention actions are separately admitted, not enabled by this
+read-only table.
+
+After connected CLI/Admin parity, join existing scheduled-vault publication
+and offline restore evidence: transfer the exact scheduler-published archive
+digest to an independent scratch root; verify/preview without the old app or
+live catalog; restore into fresh PostgreSQL and Local Storage with compatible
+changed owner membership, recheck journal/file hashes and exclude one
+post-capture row and file. Keep serving and external effects fenced and label
+synthetic target evidence as fixture-only. No remote replication is inferred.

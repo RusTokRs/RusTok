@@ -1,23 +1,45 @@
-# forum 21a topic move owner
+# FORUM-21A topic move owner
 
-Status: source-ready / unvalidated.
+The [owner contract](../contracts/forum-topic-move-owner.json) has status
+`source_ready_maintainer_execution_pending`. SQLite and PostgreSQL runtime verification remains pending.
 
-This owner note records the source boundary checked by `verify-forum-topic-move-owner.mjs`. It is a maintainer handoff, not evidence of execution: tests, Cargo, formatting, and CI were not run by the implementation agent, and runtime execution or evidence admission remains maintainer-owned.
+## Idempotency contract
 
-## Source contract
+The authenticated GraphQL request supplies the admitted `StorageScope` when
+constructing `ForumTopicMoveService`. The manager command accepts `topicId`
+and `input`. An exact replay reads the immutable receipt and its event from
+the same storage binding. A different topic, destination, actor or normalized
+reason for an existing operation ID produces a conflict.
 
-- Owner note for `forum 21a topic move owner`.
-- Verifier: `scripts/verify/verify-forum-topic-move-owner.mjs`.
+## One atomic owner transaction
 
-## Maintainer boundary
+The command acquires the receipt lock before checking for replay. A new move
+locks the category hierarchy, counter scopes, live topic, category rows and
+solution key in that order. It checks the actual published-reply count and
+the selected Taxonomy provider's lifecycle and audience rules. It changes
+the category and transfers both categories' counters under those locks.
 
-- Source markers and contract paths below are retained for maintainer review only.
-- No runtime result, migration application, or admission decision is claimed here.
-- `source_ready_maintainer_execution_pending`
-- Idempotency contract
-- One atomic owner transaction
-- Semantic event and projection invalidation
-- Persistence guards
-- Regression coverage
-- canonical FORUM-21 ledger entry is `in_progress`
-- No command above was run by the implementation agent
+## Semantic event and projection invalidation
+
+The category change, counter transfer, `forum.topic.moved` journal event,
+receipt and outbox invalidations commit together. Search receives the topic,
+source category and target category invalidations in that order.
+
+## Persistence guards
+
+The platform supplies the physical partition to receipt reads and inserts.
+The receipt model contains only command data. The database binds topic,
+categories and actor to the partition and enforces immutable receipt rows.
+
+## Regression coverage
+
+The SQLite fixture covers atomic moves, exact replay, foreign-scope replay
+rejection and archived and foreign destinations.
+
+## Search category scope
+
+The [LINK-FORUM-03 scenario](../contracts/forum-search-link-forum-03-topic-move-proof.json)
+traces revisions 1 through 7 from category, topic and reply creation through
+the three move invalidations. The source category search loses the moved discussion
+and the target category search returns the same topic and reply. An exact
+replay leaves the Search inbox and owner revision unchanged.

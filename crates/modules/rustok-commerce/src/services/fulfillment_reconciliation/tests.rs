@@ -2,11 +2,7 @@ use super::super::fulfillment_orchestration::FulfillmentOrchestrationError;
 use super::*;
 use async_trait::async_trait;
 use rustok_api::{PortActor, PortError};
-use rustok_fulfillment::{
-    CancelAdminFulfillmentRequest, DeliverAdminFulfillmentRequest, ReopenAdminFulfillmentRequest,
-    ReshipAdminFulfillmentRequest, RetryLocalFulfillmentPersistenceRequest,
-    ShipAdminFulfillmentRequest,
-};
+use rustok_fulfillment_ports::{CancelAdminFulfillmentRequest, DeliverAdminFulfillmentRequest, ReopenAdminFulfillmentRequest, ReshipAdminFulfillmentRequest, RetryLocalFulfillmentPersistenceRequest, ShipAdminFulfillmentRequest};
 use std::sync::Mutex;
 
 #[derive(Default)]

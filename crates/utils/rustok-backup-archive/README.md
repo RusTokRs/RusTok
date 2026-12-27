@@ -204,7 +204,7 @@ keeps this library and standalone CLI runnable independently of the server.
 The target native Backup module is mandatory Core; it will manage schedules,
 recovery inventory, retention, authorization and operation receipts via the same
 typed archive implementation, with connected CLI and both Admin clients.
-The independent schedule, catalog, holds and retention review backend exists. Runtime module registration, automatic fence/staging and mounted UI remain pending.
+The independent schedule, catalog, holds and retention review backend exists. Mandatory Core registration and the bounded health diagnostic are verified; the standalone executor supports pinned Local Storage staging, scoped PostgreSQL table fencing and explicit managed Docker drain/reconciliation. Production deployment, complete external writer coverage, connected Admin surfaces and privileged action admission remain open.
 
 The intended operator experience is install the required RusTok composition,
 select a recovery point, preview the replacement, and restore its data. The

@@ -12,6 +12,28 @@ pub struct BackupOverviewRequest {
     pub limit: i32,
 }
 
+/// Canonical digest cursor used by the owner and connected consumers.
+pub fn valid_archive_digest(raw: &str) -> bool {
+    raw.len() == 64
+        && raw
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+}
+
+impl BackupOverviewRequest {
+    pub fn validate(&self) -> Result<(), BackupReadError> {
+        if !(1..=100).contains(&self.limit)
+            || self
+                .after
+                .as_deref()
+                .is_some_and(|value| !valid_archive_digest(value))
+        {
+            return Err(BackupReadError::InvalidPage);
+        }
+        Ok(())
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BackupArchiveSummary {
     pub archive_sha256: String,

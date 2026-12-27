@@ -57,7 +57,10 @@ const paymentOwner = read("crates/modules/rustok-payment/src/checkout_execution/
 const paymentPolicy = read(
   "crates/modules/rustok-payment/src/checkout_execution/validation_errors.rs",
 );
-const fulfillmentOwner = read("crates/modules/rustok-fulfillment/src/checkout_execution.rs");
+const fulfillmentOwner = read("crates/modules/rustok-fulfillment/ports/src/checkout_execution.rs");
+const fulfillmentNative = read("crates/modules/rustok-fulfillment/src/checkout_execution.rs");
+const storefrontCheckout = read("crates/modules/rustok-commerce/src/storefront_staged_checkout_runtime.rs");
+const hostComposition = read("apps/server/src/services/commerce_provider_runtime.rs");
 const orderSettlementOwner = read(
   "crates/modules/rustok-order/src/checkout_payment_settlement.rs",
 );
@@ -153,7 +156,6 @@ for (const [source, label] of [
   for (const value of [
     "PaymentService",
     "FulfillmentService",
-    "OrderService",
     "PaymentProviderOperationJournal",
     "PaymentOrchestrationService",
     "FROM fulfillments",
@@ -161,6 +163,8 @@ for (const [source, label] of [
   ]) {
     forbidText(source, value, label);
   }
+  // OrderServiceRuntime is an admitted runtime carrier, not the concrete service.
+  if (/\bOrderService\b/.test(source)) failures.push(`${label}: forbidden OrderService`);
 }
 
 for (const [source, label, port, operation] of [
@@ -193,6 +197,14 @@ for (const [source, label, port, operation] of [
   requireText(source, operation, label);
 }
 
+requireText(fulfillmentNative, "pub use rustok_fulfillment_ports::{", "single defining Fulfillment port identity");
+forbidText(fulfillmentNative, "pub trait CheckoutFulfillmentExecutionPort", "single defining Fulfillment port identity");
+forbidText(fulfillmentStageFacade, "rustok_fulfillment::in_process_checkout_fulfillment_execution_port", "consumer may not manufacture execution authority");
+requireText(fulfillmentStageFacade, "rustok_fulfillment_ports::validate_checkout_fulfillment_response", "selected response validation");
+requireText(storefrontCheckout, "selected_fulfillment_execution_port()", "fresh and recovered checkout use selected execution authority");
+requireText(hostComposition, "host.shared_get::<Option<Execution>>()", "authoritative optional host execution selection");
+if (!/in_process_checkout_fulfillment_execution_port\(\s*host\.db_clone\(\),?\s*\)/.test(hostComposition)) failures.push("native execution composition stays in host: missing selected host factory");
+
 requireText(
   paymentPolicy,
   ".require_policy(PortCallPolicy::read())",
@@ -204,7 +216,7 @@ requireText(
   "payment owner write policy",
 );
 requireText(
-  fulfillmentOwner,
+  fulfillmentNative,
   "require_policy(PortCallPolicy::",
   "fulfillment owner policy",
 );

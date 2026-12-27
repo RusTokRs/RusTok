@@ -152,7 +152,7 @@ for (const [value, label] of [
   ['let currency_code_length = cart.currency_code.chars().count();', 'currency length retained'],
   ['resolve_cart_shipping_channel(ctx, tenant_id, cart)', 'owner-verified saved Channel'],
   ['storefront_shipping_option_read_context(', 'owner context construction'],
-  ['storefront_shipping_option_read_port(db.clone())', 'owner port construction'],
+  ['storefront_shipping_option_read_port(ctx)', 'owner port construction'],
   ['ListShippingOptionProjectionsRequest {', 'typed owner request'],
   ['.list_shipping_option_projections(', 'owner list call'],
   ['owner_context.clone(),', 'delegated owner context'],
@@ -186,7 +186,7 @@ for (const [value, label] of [
   ['PortActor::service("rustok-commerce.storefront-shipping")', 'service actor'],
   ['.with_deadline(std::time::Duration::from_secs(2))', 'read deadline'],
   [
-    'shipping_option_read_runtime_for_current_graphql_scope(db)',
+    'shipping_option_read_runtime_from_context(ctx)',
     'selected read runtime',
   ],
 ]) {

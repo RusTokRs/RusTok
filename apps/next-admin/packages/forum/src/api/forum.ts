@@ -195,7 +195,7 @@ const ADMIN_CATEGORY_PAGE_SIZE = 100;
 const MAX_ADMIN_FORUM_CATEGORIES = 2048;
 
 export async function listForumCategories(
-  opts: GqlOpts = {},
+  opts: Pick<GqlOpts, 'expectedSessionId'> = {},
   input: { locale?: string; first?: number } = {}
 ): Promise<ForumCategoryOption[]> {
   const requestedPageSize = input.first ?? ADMIN_CATEGORY_PAGE_SIZE;
@@ -204,8 +204,8 @@ export async function listForumCategories(
   }
   const pageSize = Math.min(requestedPageSize, ADMIN_CATEGORY_PAGE_SIZE);
   const query = `
-    query ForumCategories($tenantId: UUID, $locale: String, $pagination: PaginationInput!) {
-      forumCategories(tenantId: $tenantId, locale: $locale, pagination: $pagination) {
+    query ForumCategories($locale: String, $pagination: PaginationInput!) {
+      forumCategories(locale: $locale, pagination: $pagination) {
         items {
           id
           name
@@ -229,7 +229,6 @@ export async function listForumCategories(
   for (;;) {
     const data: ForumCategoriesResponse = await graphqlRequest<
       {
-        tenantId?: string | null;
         locale?: string;
         pagination: { first: number; after: string | null };
       },
@@ -237,13 +236,12 @@ export async function listForumCategories(
     >(
       query,
       {
-        tenantId: opts.tenantId,
         locale: input.locale,
         pagination: { first: pageSize, after }
       },
       undefined,
-      opts.tenantSlug,
-      { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId }
+      undefined,
+      { expectedSessionId: opts.expectedSessionId }
     );
 
     const page = data.forumCategories;
@@ -392,7 +390,7 @@ const ADMIN_TOPIC_PAGE_SIZE = 100;
 const ADMIN_TOPIC_LOAD_LIMIT = 5_000;
 
 export async function listForumTopics(
-  opts: GqlOpts = {},
+  opts: Pick<GqlOpts, 'expectedSessionId'> = {},
   input: { locale?: string } = {}
 ): Promise<ForumTopicSummary[]> {
   const items: ForumTopicSummary[] = [];
@@ -408,7 +406,6 @@ export async function listForumTopics(
       } | null;
     } = await graphqlRequest<
       {
-        tenantId: string;
         locale?: string;
         after: string | null;
         perPage: number;
@@ -421,8 +418,8 @@ export async function listForumTopics(
       }
     >(
       `
-        query AdminForumTopics($tenantId: UUID!, $locale: String, $after: String, $perPage: Int) {
-          forumTopics(tenantId: $tenantId, locale: $locale, after: $after, perPage: $perPage) {
+        query AdminForumTopics($locale: String, $after: String, $perPage: Int) {
+          forumTopics(locale: $locale, after: $after, perPage: $perPage) {
             items {
               id
               title
@@ -438,14 +435,13 @@ export async function listForumTopics(
         }
       `,
       {
-        tenantId: opts.tenantId!,
         locale: input.locale,
         after,
         perPage: ADMIN_TOPIC_PAGE_SIZE
       },
       undefined,
-      opts.tenantSlug,
-      { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId }
+      undefined,
+      { expectedSessionId: opts.expectedSessionId }
     );
 
     const page = data?.forumTopics;
@@ -495,19 +491,17 @@ const ADMIN_REPLY_PAGE_SIZE = 100;
 
 export async function listForumTopicReplies(
   topicId: string,
-  opts: GqlOpts = {},
+  opts: Pick<GqlOpts, 'expectedSessionId'> = {},
   input: { locale?: string } = {}
 ): Promise<ForumTopicSplitReplyPage> {
   const query = `
     query ForumTopicSplitReplies(
-      $tenantId: UUID!
       $topicId: UUID!
       $locale: String
       $after: String
       $perPage: Int
     ) {
       forumReplies(
-        tenantId: $tenantId
         topicId: $topicId
         locale: $locale
         after: $after
@@ -543,7 +537,6 @@ export async function listForumTopicReplies(
   for (;;) {
     const data: ForumRepliesQueryResult = await graphqlRequest<
       {
-        tenantId: string;
         topicId: string;
         locale?: string;
         after: string | null;
@@ -553,15 +546,14 @@ export async function listForumTopicReplies(
     >(
       query,
       {
-        tenantId: opts.tenantId!,
         topicId,
         locale: input.locale,
         after,
         perPage: ADMIN_REPLY_PAGE_SIZE
       },
       undefined,
-      opts.tenantSlug,
-      { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId }
+      undefined,
+      { expectedSessionId: opts.expectedSessionId }
     );
 
     const page = data.forumReplies;
@@ -759,16 +751,14 @@ export async function mergeForumTopics(
 
 export async function moveForumTopic(
   command: ForumTopicMoveCommand,
-  opts: GqlOpts = {}
+  opts: Pick<GqlOpts, 'expectedSessionId'> = {}
 ): Promise<ForumTopicMoveReceipt> {
   const mutation = `
     mutation MoveForumTopic(
-      $tenantId: UUID
       $topicId: UUID!
       $input: MoveForumTopicGraphqlInput!
     ) {
       moveForumTopic(
-        tenantId: $tenantId
         topicId: $topicId
         input: $input
       ) {
@@ -787,7 +777,6 @@ export async function moveForumTopic(
 
   const data = await graphqlRequest<
     {
-      tenantId?: string | null;
       topicId: string;
       input: {
         operationId: string;
@@ -799,7 +788,6 @@ export async function moveForumTopic(
   >(
     mutation,
     {
-      tenantId: opts.tenantId,
       topicId: command.topicId,
       input: {
         operationId: command.operationId,
@@ -808,8 +796,8 @@ export async function moveForumTopic(
       }
     },
     undefined,
-    opts.tenantSlug,
-    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId }
+    undefined,
+    { expectedSessionId: opts.expectedSessionId }
   );
 
   return data.moveForumTopic;
@@ -875,16 +863,14 @@ export async function renameForumTopicSlug(
 
 export async function splitForumTopicReplies(
   command: ForumTopicSplitCommand,
-  opts: GqlOpts = {}
+  opts: Pick<GqlOpts, 'expectedSessionId'> = {}
 ): Promise<ForumTopicSplitReceipt> {
   const mutation = `
     mutation SplitForumTopicReplies(
-      $tenantId: UUID
       $sourceTopicId: UUID!
       $input: SplitForumTopicRepliesGraphqlInput!
     ) {
       splitForumTopicReplies(
-        tenantId: $tenantId
         sourceTopicId: $sourceTopicId
         input: $input
       ) {
@@ -907,7 +893,6 @@ export async function splitForumTopicReplies(
 
   const data = await graphqlRequest<
     {
-      tenantId?: string | null;
       sourceTopicId: string;
       input: {
         operationId: string;
@@ -923,7 +908,6 @@ export async function splitForumTopicReplies(
   >(
     mutation,
     {
-      tenantId: opts.tenantId,
       sourceTopicId: command.sourceTopicId,
       input: {
         operationId: command.operationId,
@@ -936,8 +920,8 @@ export async function splitForumTopicReplies(
       }
     },
     undefined,
-    opts.tenantSlug,
-    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId }
+    undefined,
+    { expectedSessionId: opts.expectedSessionId }
   );
 
   return data.splitForumTopicReplies;
@@ -945,16 +929,14 @@ export async function splitForumTopicReplies(
 
 export async function forkForumTopicReplyBranch(
   command: ForumTopicForkCommand,
-  opts: GqlOpts = {}
+  opts: Pick<GqlOpts, 'expectedSessionId'> = {}
 ): Promise<ForumTopicForkReceipt> {
   const mutation = `
     mutation ForkForumTopicReplyBranch(
-      $tenantId: UUID
       $sourceTopicId: UUID!
       $input: ForkForumTopicReplyBranchGraphqlInput!
     ) {
       forkForumTopicReplyBranch(
-        tenantId: $tenantId
         sourceTopicId: $sourceTopicId
         input: $input
       ) {
@@ -980,7 +962,6 @@ export async function forkForumTopicReplyBranch(
 
   const data = await graphqlRequest<
     {
-      tenantId?: string | null;
       sourceTopicId: string;
       input: {
         operationId: string;
@@ -996,7 +977,6 @@ export async function forkForumTopicReplyBranch(
   >(
     mutation,
     {
-      tenantId: opts.tenantId,
       sourceTopicId: command.sourceTopicId,
       input: {
         operationId: command.operationId,
@@ -1009,8 +989,8 @@ export async function forkForumTopicReplyBranch(
       }
     },
     undefined,
-    opts.tenantSlug,
-    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId }
+    undefined,
+    { expectedSessionId: opts.expectedSessionId }
   );
 
   return data.forkForumTopicReplyBranch;

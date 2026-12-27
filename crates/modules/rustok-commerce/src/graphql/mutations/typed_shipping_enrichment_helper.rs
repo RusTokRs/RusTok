@@ -153,7 +153,6 @@ fn shipping_enrichment_graphql_error(
 
 pub(crate) async fn prepare_line_mutation_shipping_response(
     ctx: &Context<'_>,
-    db: &sea_orm::DatabaseConnection,
     tenant_id: Uuid,
     cart: &CartResponse,
     requested_locale: &str,
@@ -165,7 +164,7 @@ pub(crate) async fn prepare_line_mutation_shipping_response(
     }
     let channel = super::super::query::resolve_cart_shipping_channel(ctx, tenant_id, cart).await?;
     let options = load_cart_shipping_options(
-        db,
+        ctx,
         tenant_id,
         cart,
         requested_locale,
@@ -177,7 +176,7 @@ pub(crate) async fn prepare_line_mutation_shipping_response(
 }
 
 pub(crate) async fn load_cart_shipping_options(
-    db: &sea_orm::DatabaseConnection,
+    ctx: &Context<'_>,
     tenant_id: Uuid,
     cart: &CartResponse,
     requested_locale: &str,
@@ -197,7 +196,7 @@ pub(crate) async fn load_cart_shipping_options(
             "list-options",
         );
     let shipping_option_read_port =
-        super::shipping_option_read_context::storefront_shipping_option_read_port(db.clone());
+        super::shipping_option_read_context::storefront_shipping_option_read_port(ctx);
 
     shipping_option_read_port
         .list_shipping_option_projections(

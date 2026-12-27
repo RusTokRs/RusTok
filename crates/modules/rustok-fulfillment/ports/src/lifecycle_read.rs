@@ -8,6 +8,9 @@ use serde_json::Value;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
+/// Maximum number of item projections in one complete shipment.
+pub const MAX_SHIPMENT_STOCK_ITEMS: usize = 1024;
+
 /// Transport-neutral Fulfillment owner boundary for shipment lifecycle reads.
 ///
 /// An admitted adapter must enforce the tenant and caller authority in context,

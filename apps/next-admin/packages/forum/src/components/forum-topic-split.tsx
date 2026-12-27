@@ -23,10 +23,7 @@ import {
 import en from './split/locales/en.json';
 import ru from './split/locales/ru.json';
 
-type ClientGqlOpts = Pick<
-  GqlOpts,
-  'tenantId' | 'tenantSlug' | 'expectedSessionId'
->;
+type ClientGqlOpts = Pick<GqlOpts, 'expectedSessionId'>;
 
 export function ForumTopicSplit({
   topics,
@@ -94,8 +91,6 @@ export function ForumTopicSplit({
     activeLocale,
     copy.failure,
     gqlOpts.expectedSessionId,
-    gqlOpts.tenantId,
-    gqlOpts.tenantSlug,
     sourceTopicId,
     targetLocale
   ]);

@@ -7,10 +7,9 @@ use rustok_api::{
     AuthContext, Permission, PortActor, PortContext, PortError, PortErrorKind, RequestContext,
     TenantContext,
 };
-use rustok_fulfillment::{
-    CancelAdminFulfillmentRequest, DeliverAdminFulfillmentRequest,
+use rustok_fulfillment_ports::{CancelAdminFulfillmentRequest, DeliverAdminFulfillmentRequest, ReopenAdminFulfillmentRequest, ReshipAdminFulfillmentRequest, ShipAdminFulfillmentRequest};
+use rustok_fulfillment_ports::{
     ListFulfillmentProjectionsRequest, ReadFulfillmentProjectionRequest,
-    ReopenAdminFulfillmentRequest, ReshipAdminFulfillmentRequest, ShipAdminFulfillmentRequest,
 };
 use rustok_web::{HttpError, HttpResult};
 use uuid::Uuid;

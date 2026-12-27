@@ -9,13 +9,100 @@
 //! Shipping charges are not part of a return's value; refunding them is a separate operator
 //! decision made through the plain refund path.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 use rust_decimal::Decimal;
-use rustok_fulfillment::FulfillmentResponse;
+use rustok_api::{PortContext, PortError};
+use rustok_fulfillment_ports::{
+    FulfillmentReadPort, FulfillmentResponse, ListFulfillmentProjectionsRequest,
+    MAX_SHIPMENT_STOCK_ITEMS,
+};
 use rustok_order::dto::{OrderLineFulfillmentRequirement, OrderResponse, OrderReturnResponse};
+use uuid::Uuid;
 
 use super::post_order::{PostOrderOrchestrationError, PostOrderOrchestrationResult};
+
+pub(crate) async fn read_return_shipment_history(
+    fulfillment_reads: &dyn FulfillmentReadPort,
+    context: &PortContext,
+    tenant_id: Uuid,
+    order_id: Uuid,
+) -> PostOrderOrchestrationResult<Vec<FulfillmentResponse>> {
+    if tenant_id.is_nil() || order_id.is_nil() || context.tenant_id != tenant_id.to_string() {
+        return Err(invalid_shipment_scope());
+    }
+    const PAGE_SIZE: u64 = 100;
+    const MAX_SHIPMENTS: u64 = 1024;
+    let mut result = Vec::new();
+    let mut expected_total = None;
+    let mut shipment_ids = BTreeSet::new();
+    let mut item_ids = BTreeSet::new();
+    for page in 1..=MAX_SHIPMENTS.div_ceil(PAGE_SIZE) {
+        let response = fulfillment_reads
+            .list_fulfillment_projections(
+                context.clone(),
+                ListFulfillmentProjectionsRequest {
+                    page,
+                    per_page: PAGE_SIZE,
+                    status: None,
+                    order_id: Some(order_id),
+                    customer_id: None,
+                },
+            )
+            .await
+            .map_err(fulfillment_read_error)?;
+        let total = *expected_total.get_or_insert(response.total);
+        let expected_count = total.saturating_sub(result.len() as u64).min(PAGE_SIZE);
+        if total > MAX_SHIPMENTS
+            || response.total != total
+            || response.items.len() as u64 != expected_count
+        {
+            return Err(invalid_shipment_scope());
+        }
+
+        for shipment in response.items {
+            let mut order_lines = BTreeSet::new();
+            if shipment.tenant_id != tenant_id
+                || shipment.order_id != order_id
+                || shipment.id.is_nil()
+                || !shipment_ids.insert(shipment.id)
+                || shipment.items.len() > MAX_SHIPMENT_STOCK_ITEMS
+                || shipment.items.iter().any(|item| {
+                    item.id.is_nil()
+                        || !item_ids.insert(item.id)
+                        || item.fulfillment_id != shipment.id
+                        || item.order_line_item_id.is_nil()
+                        || !order_lines.insert(item.order_line_item_id)
+                        || item.quantity <= 0
+                        || !(0..=item.quantity).contains(&item.shipped_quantity)
+                        || !(0..=item.shipped_quantity).contains(&item.delivered_quantity)
+                })
+            {
+                return Err(invalid_shipment_scope());
+            }
+            result.push(shipment);
+        }
+
+        if result.len() as u64 == total {
+            return Ok(result);
+        }
+    }
+    Err(invalid_shipment_scope())
+}
+
+fn fulfillment_read_error(error: PortError) -> PostOrderOrchestrationError {
+    PostOrderOrchestrationError::OwnerPort {
+        owner: "fulfillment",
+        error,
+    }
+}
+
+fn invalid_shipment_scope() -> PostOrderOrchestrationError {
+    fulfillment_read_error(PortError::invariant_violation(
+        "return_decision.fulfillment_scope_unverified",
+        "cannot verify the complete shipment history for the return",
+    ))
+}
 
 fn validation(message: impl Into<String>) -> PostOrderOrchestrationError {
     PostOrderOrchestrationError::Validation(message.into())
@@ -220,7 +307,7 @@ pub(crate) fn validate_return_quantities_were_shipped(
 mod tests {
     use chrono::Utc;
     use rust_decimal_macros::dec;
-    use rustok_fulfillment::FulfillmentItemResponse;
+    use rustok_fulfillment_ports::FulfillmentItemResponse;
     use rustok_order::dto::{
         OrderAdjustmentResponse, OrderLineItemResponse, OrderReturnItemResponse,
         OrderTaxLineResponse,

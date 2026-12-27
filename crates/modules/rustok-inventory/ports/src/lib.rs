@@ -291,6 +291,56 @@ pub struct InventoryIdentityReservationAdoptionSnapshot {
     pub items: Vec<InventoryIdentityReservationAdoptionItem>,
 }
 
+/// One native checkout-cancellation authority. All operations borrow the
+/// Order owner's current transaction; the caller retains its cancellation
+/// lock and commits or rolls back Order, Commerce journal and Inventory facts
+/// together. No wire provider can supply this transaction capability.
+#[async_trait]
+pub trait InventoryCheckoutCancellationTransactionPort: Send + Sync {
+    type Transaction: Sync;
+
+    /// Fresh tracked cancellation admission only. The owner must still prove
+    /// the saved batch under locks; SKU-less requests require residual proof.
+    fn supports_tracked_cancellation(&self) -> bool;
+
+    async fn release_adopted_checkout_in_tx(
+        &self,
+        txn: &Self::Transaction,
+        context: &PortContext,
+        adoption: InventoryIdentityReservationAdoptionRequest,
+    ) -> Result<(), PortError>;
+
+    async fn release_compensating_checkout_in_tx(
+        &self,
+        txn: &Self::Transaction,
+        context: &PortContext,
+        adoption: InventoryIdentityReservationAdoptionRequest,
+        cart_bound: &std::collections::BTreeSet<Uuid>,
+    ) -> Result<(), PortError>;
+
+    /// Return only the exact positively verified reservation IDs already
+    /// assigned to Order. All remaining IDs must still be active Cart holds.
+    async fn verify_checkout_adoptions_in_tx(
+        &self,
+        txn: &Self::Transaction,
+        context: &PortContext,
+        adoption: InventoryIdentityReservationAdoptionRequest,
+    ) -> Result<std::collections::BTreeSet<Uuid>, PortError>;
+
+    /// Prove no residual active allocations for the complete locked Order
+    /// line cohort, including SKU-less orders. Absence is not inferred from
+    /// empty Commerce journal rows.
+    async fn require_no_active_order_line_reservations(
+        &self,
+        txn: &Self::Transaction,
+        context: &PortContext,
+        order_line_ids: &[Uuid],
+    ) -> Result<(), PortError>;
+}
+
+pub type InventoryCheckoutCancellationNativePort<T> =
+    std::sync::Arc<dyn InventoryCheckoutCancellationTransactionPort<Transaction = T>>;
+
 /// Maximum number of selected items in one return restock.
 pub const MAX_RETURN_RESTOCK_ITEMS: usize = 1024;
 

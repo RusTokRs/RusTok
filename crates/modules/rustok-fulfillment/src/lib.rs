@@ -25,6 +25,8 @@ pub mod migrations;
 #[cfg(feature = "server")]
 pub mod module;
 #[cfg(feature = "server")]
+mod paid_label_recovery;
+#[cfg(feature = "server")]
 pub mod ports;
 #[cfg(feature = "server")]
 pub mod providers;
@@ -55,6 +57,7 @@ pub use admin_command::{
     ReopenAdminFulfillmentRequest, ReshipAdminFulfillmentRequest,
     ResolveFulfillmentProviderOperationRequest, RetryLocalFulfillmentPersistenceRequest,
     ShipAdminFulfillmentRequest, in_process_fulfillment_admin_command_port,
+    in_process_fulfillment_admin_command_port_with_shipment_stock,
 };
 #[cfg(feature = "server")]
 pub use admin_create_command::{
@@ -90,6 +93,8 @@ pub use fulfillment_read::{InProcessFulfillmentReadPort, in_process_fulfillment_
 #[cfg(feature = "server")]
 pub use module::FulfillmentModule;
 #[cfg(feature = "server")]
+pub use paid_label_recovery::in_process_paid_order_label_recovery_port;
+#[cfg(feature = "server")]
 pub use ports::{
     ListSellerShippingOptionsRequest, SelectShippingOptionPortRequest,
     SelectedShippingOptionSnapshot, SellerShippingOptionsSnapshot, ShippingOptionProjection,
@@ -107,7 +112,8 @@ pub use providers::{
 pub use rustok_fulfillment_ports::{
     CreateAdminShippingOptionRequest, DeactivateAdminShippingOptionRequest,
     ReactivateAdminShippingOptionRequest, ShippingOptionAdminCommandBinding,
-    ShippingOptionAdminCommandPort, UpdateAdminShippingOptionRequest,
+    ShippingOptionAdminCommandPort, ShippingOptionAdminCommandRuntime,
+    UpdateAdminShippingOptionRequest,
 };
 #[cfg(feature = "server")]
 pub use rustok_fulfillment_ports::{
@@ -124,8 +130,7 @@ pub use shipment_stock::{
 };
 #[cfg(feature = "server")]
 pub use shipping_option_admin_command::{
-    InProcessShippingOptionAdminCommandPort, ShippingOptionAdminCommandRuntime,
-    in_process_shipping_option_admin_command_port,
+    InProcessShippingOptionAdminCommandPort, in_process_shipping_option_admin_command_port,
 };
 #[cfg(feature = "server")]
 pub use shipping_option_read::{

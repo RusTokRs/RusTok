@@ -2,25 +2,28 @@ use std::sync::Arc;
 
 use super::FulfillmentResult;
 use super::fulfillment_query_boundary::{fulfillment_query_context, map_fulfillment_port_error};
-use ::rustok_fulfillment::{
+use ::rustok_fulfillment_ports::{
     FindLatestFulfillmentByOrderProjectionRequest, FulfillmentReadPort, FulfillmentResponse,
-    ListFulfillmentProjectionsRequest, ListFulfillmentsInput, ReadFulfillmentProjectionRequest,
+    ListFulfillmentProjectionsRequest, ReadFulfillmentProjectionRequest,
 };
-use ::sea_orm::DatabaseConnection;
 use ::uuid::Uuid;
+use async_graphql::Context;
 
 pub struct FulfillmentService {
     fulfillment_reads: Arc<dyn FulfillmentReadPort>,
+    call_context: crate::graphql_runtime::CommerceFulfillmentReadCallContext,
 }
 
 impl FulfillmentService {
-    pub fn new(db: DatabaseConnection) -> Self {
+    pub fn new(ctx: &Context<'_>) -> Self {
         let fulfillment_lifecycle_runtime =
-            crate::graphql_runtime::fulfillment_lifecycle_read_runtime_for_current_graphql_scope(
-                db,
-            );
+            crate::graphql_runtime::fulfillment_lifecycle_read_runtime_from_context(ctx);
         Self {
             fulfillment_reads: fulfillment_lifecycle_runtime.fulfillment_read_port(),
+            call_context:
+                crate::graphql_runtime::CommerceFulfillmentReadCallContext::from_graphql_context(
+                    ctx,
+                ),
         }
     }
 
@@ -30,6 +33,7 @@ impl FulfillmentService {
         id: Uuid,
     ) -> FulfillmentResult<FulfillmentResponse> {
         let context = fulfillment_query_context(
+            &self.call_context,
             tenant_id,
             "fulfillment",
             "read_fulfillment_projection",
@@ -57,9 +61,9 @@ impl FulfillmentService {
     pub async fn list_fulfillments(
         &self,
         tenant_id: Uuid,
-        input: ListFulfillmentsInput,
+        input: ListFulfillmentProjectionsRequest,
     ) -> FulfillmentResult<(Vec<FulfillmentResponse>, u64)> {
-        let ListFulfillmentsInput {
+        let ListFulfillmentProjectionsRequest {
             page,
             per_page,
             status,
@@ -67,6 +71,7 @@ impl FulfillmentService {
             customer_id,
         } = input;
         let context = fulfillment_query_context(
+            &self.call_context,
             tenant_id,
             "fulfillments",
             "list_fulfillment_projections",
@@ -105,6 +110,7 @@ impl FulfillmentService {
         order_id: Uuid,
     ) -> FulfillmentResult<Option<FulfillmentResponse>> {
         let context = fulfillment_query_context(
+            &self.call_context,
             tenant_id,
             "order",
             "find_latest_fulfillment_by_order_projection",

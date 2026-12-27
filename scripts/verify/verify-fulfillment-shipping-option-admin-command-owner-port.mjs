@@ -21,11 +21,17 @@ const plan = read('crates/modules/rustok-commerce/docs/implementation-plan.md');
 
 
 need(commandContract, 'pub trait ShippingOptionAdminCommandPort: Send + Sync', 'published Fulfillment command port');
+need(commandContract, 'pub struct ShippingOptionAdminCommandRuntime', 'portable runtime binding');
+need(commandContract, 'pub fn unavailable() -> Self', 'closed writer');
+forbid(commandContract, 'DatabaseConnection', 'portable writer cannot construct storage');
+const portableWriter = read('crates/modules/rustok-fulfillment/ports/src/shipping_option_commands/registered.rs');
+for (const marker of ['context.require_policy(PortCallPolicy::write())?', 'context.claims.contains(&permission.to_string())', 'option.tenant_id != tenant', 'target.is_some_and(|id| option.id != id)', 'active.is_some_and(|active| option.active != active)']) need(portableWriter, marker, 'portable writer admission/result validation');
+
 
 const host = read('apps/server/src/services/commerce_provider_runtime.rs');
 const manifest = read('crates/modules/rustok-fulfillment/ports/Cargo.toml');
-const nativeBinding = host.indexOf('.shared_get::<rustok_fulfillment_ports::ShippingOptionAdminCommandBinding>()');
-const cachedWriter = host.indexOf('.shared_get::<rustok_fulfillment::ShippingOptionAdminCommandRuntime>()');
+const nativeBinding = host.indexOf('.shared_get::<ShippingOptionAdminCommandBinding>()');
+const cachedWriter = host.indexOf('.shared_get::<ShippingOptionAdminCommandRuntime>()');
 if (nativeBinding < 0 || cachedWriter <= nativeBinding) {
   failures.push('registered writer must precede cached and embedded writers');
 }
@@ -43,8 +49,6 @@ for (const marker of [
   'async fn update_shipping_option(',
   'async fn deactivate_shipping_option(',
   'async fn reactivate_shipping_option(',
-  'pub struct ShippingOptionAdminCommandRuntime',
-  'pub fn in_process(db: DatabaseConnection) -> Self',
   'service: FulfillmentService',
   'FulfillmentService::new(db)',
   'context.require_policy(PortCallPolicy::write())',
@@ -89,14 +93,14 @@ for (const marker of [
 
 for (const marker of [
   'mod shipping_option_admin_command;',
-  'ShippingOptionAdminCommandPort, UpdateAdminShippingOptionRequest',
+  'ShippingOptionAdminCommandPort, ShippingOptionAdminCommandRuntime',
   'in_process_shipping_option_admin_command_port',
 ]) need(lib, marker, 'fulfillment public export');
 
 for (const marker of [
-  'shipping_option_admin_command_runtime: rustok_fulfillment::ShippingOptionAdminCommandRuntime',
+  'rustok_fulfillment_ports::ShippingOptionAdminCommandRuntime',
   'fn shipping_option_admin_command_port(',
-  'shared_get::<rustok_fulfillment::ShippingOptionAdminCommandRuntime>()',
+  'selected_shipping_option_admin_command_from_host(runtime)',
 ]) need(runtime, marker, 'commerce HTTP runtime selection');
 
 for (const marker of [

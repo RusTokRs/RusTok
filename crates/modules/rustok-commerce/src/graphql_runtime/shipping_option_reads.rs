@@ -8,6 +8,44 @@ use rustok_fulfillment_ports::{
 };
 use uuid::Uuid;
 
+pub(super) struct WithheldShippingOptionReads;
+
+fn withheld() -> PortError {
+    PortError::unavailable(
+        "fulfillment.shipping_option_read_unavailable",
+        "Shipping option reader is unavailable",
+    )
+}
+
+#[async_trait::async_trait]
+impl ShippingOptionReadPort for WithheldShippingOptionReads {
+    async fn list_shipping_option_projections(
+        &self,
+        _: PortContext,
+        _: ListShippingOptionProjectionsRequest,
+    ) -> Result<Vec<ShippingOptionResponse>, PortError> {
+        Err(withheld())
+    }
+    async fn read_shipping_option_projection(
+        &self,
+        _: PortContext,
+        _: ReadShippingOptionProjectionRequest,
+    ) -> Result<ShippingOptionResponse, PortError> {
+        Err(withheld())
+    }
+}
+
+#[async_trait::async_trait]
+impl ShippingOptionAdminReadPort for WithheldShippingOptionReads {
+    async fn list_all_shipping_option_projections(
+        &self,
+        _: PortContext,
+        _: ListAllShippingOptionProjectionsRequest,
+    ) -> Result<Vec<ShippingOptionResponse>, PortError> {
+        Err(withheld())
+    }
+}
+
 /// Treat an inconsistent owner reply as a failed read, not an empty or partial catalog.
 pub(super) struct ScopedShippingOptionReads {
     pub(super) storefront: Arc<dyn ShippingOptionReadPort>,

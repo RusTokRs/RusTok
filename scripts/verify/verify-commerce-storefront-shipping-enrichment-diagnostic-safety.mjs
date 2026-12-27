@@ -64,30 +64,29 @@ for (const [value, label] of [
   ['if value.is_nil() { "nil" } else { "non_nil" }', 'closed UUID shape'],
   ['fn optional_text_shape(value: Option<&str>)', 'optional text shape helper'],
   ['None => "absent"', 'absent text shape'],
-  ['Some(value) if value.is_empty() => "empty"', 'empty text shape'],
+  ['Some("") => "empty"', 'empty text shape'],
   ['Some(_) => "present"', 'present text shape'],
 ]) {
   requireText(shipping, value, label);
 }
 
 for (const [value, label] of [
-  ['error: &FulfillmentError', 'typed owner error input'],
+  ['error: &PortError', 'typed owner error input'],
   ['tenant_id: Uuid', 'tenant identity input'],
   ['cart_id: Uuid', 'cart identity input'],
   ['public_channel_slug: Option<&str>', 'channel input'],
   ['requested_locale: Option<&str>', 'requested locale input'],
   ['tenant_default_locale: Option<&str>', 'default locale input'],
-  ['FulfillmentError::Validation(_)', 'validation classification'],
-  ['FulfillmentError::ShippingOptionNotFound(_)', 'shipping option classification'],
-  ['FulfillmentError::FulfillmentNotFound(_)', 'fulfillment classification'],
-  ['FulfillmentError::InvalidTransition { .. }', 'transition classification'],
-  ['FulfillmentError::Database(_)', 'database classification'],
+  ['PortErrorKind::Validation', 'validation classification'],
+  ['PortErrorKind::NotFound', 'shipping option classification'],
+  ['PortErrorKind::NotFound', 'fulfillment classification'],
+  ['PortErrorKind::Conflict', 'transition classification'],
+  ['PortErrorKind::Unavailable', 'database classification'],
   ['"fulfillment.validation"', 'validation owner code'],
   ['"fulfillment.shipping_option_not_found"', 'shipping-option owner code'],
-  ['"fulfillment.fulfillment_not_found"', 'fulfillment owner code'],
   ['"fulfillment.invalid_transition"', 'transition owner code'],
   ['"fulfillment.database_unavailable"', 'database owner code'],
-  ['let technical = matches!(error, FulfillmentError::Database(_));', 'technical severity fact'],
+  ['let technical = matches!(', 'technical severity fact'],
   ['let tenant_id_shape = uuid_shape(tenant_id);', 'tenant shape projection'],
   ['let cart_id_shape = uuid_shape(cart_id);', 'cart shape projection'],
   [
@@ -146,10 +145,10 @@ for (const value of [
 }
 
 const classificationIndex = diagnostic.indexOf(
-  'let (owner_code, owner_kind, owner_retryable) = match error',
+  'let (owner_code, owner_kind) = match error.kind',
 );
 const severityIndex = diagnostic.indexOf(
-  'let technical = matches!(error, FulfillmentError::Database(_));',
+  'let technical = matches!(',
 );
 const projectionIndex = diagnostic.indexOf('let tenant_id_shape = uuid_shape(tenant_id);');
 const shadowIndex = diagnostic.indexOf('let error = StorefrontShippingDiagnosticError;');
@@ -184,10 +183,10 @@ for (const [pattern, expected, label] of [
 }
 
 for (const [value, label] of [
-  ['-> FulfillmentResult<CartResponse>', 'typed enrichment result'],
-  ['FulfillmentService::new(db.clone())', 'fulfillment service construction'],
+  ['-> Result<CartResponse, PortError>', 'typed enrichment result'],
+  ['ListShippingOptionProjectionsRequest {', 'fulfillment service construction'],
   [
-    '.list_shipping_options(tenant_id, requested_locale, tenant_default_locale)',
+    '.list_shipping_option_projections(',
     'typed owner call and arguments',
   ],
   ['.await?;', 'typed owner error propagation'],

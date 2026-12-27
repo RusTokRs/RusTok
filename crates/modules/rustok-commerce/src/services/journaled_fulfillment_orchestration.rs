@@ -10,11 +10,11 @@ use crate::dto::{
     ShipFulfillmentInput,
 };
 use rustok_api::PortContext;
+use rustok_fulfillment::ShipmentStockPort;
 use rustok_fulfillment::providers::FulfillmentProviderRegistry;
-use rustok_fulfillment::{
+use rustok_fulfillment_ports::{
     CancelAdminFulfillmentRequest, FulfillmentAdminCommandPort, FulfillmentAdminCommandRuntime,
     ReopenAdminFulfillmentRequest, ReshipAdminFulfillmentRequest, ShipAdminFulfillmentRequest,
-    ShipmentStockPort, UnconfiguredShipmentStockPort,
 };
 use sea_orm::DatabaseConnection;
 use std::sync::Arc;
@@ -24,7 +24,7 @@ use uuid::Uuid;
 pub struct JournaledFulfillmentOrchestrationService {
     db: DatabaseConnection,
     fulfillment_provider_registry: FulfillmentProviderRegistry,
-    shipment_stock: Arc<dyn ShipmentStockPort>,
+    shipment_stock: Option<Arc<dyn ShipmentStockPort>>,
     selected_commands: Option<Arc<dyn FulfillmentAdminCommandPort>>,
 }
 
@@ -33,7 +33,7 @@ impl JournaledFulfillmentOrchestrationService {
         Self {
             db,
             fulfillment_provider_registry: FulfillmentProviderRegistry::with_manual_provider(),
-            shipment_stock: Arc::new(UnconfiguredShipmentStockPort),
+            shipment_stock: None,
             selected_commands: None,
         }
     }
@@ -42,7 +42,7 @@ impl JournaledFulfillmentOrchestrationService {
         self
     }
     pub fn with_shipment_stock_port(mut self, port: Arc<dyn ShipmentStockPort>) -> Self {
-        self.shipment_stock = port;
+        self.shipment_stock = Some(port);
         self
     }
     /// Selected owner commands take precedence over native fallback regardless of builder order.
@@ -55,12 +55,14 @@ impl JournaledFulfillmentOrchestrationService {
     }
     fn commands(&self) -> Arc<dyn FulfillmentAdminCommandPort> {
         self.selected_commands.clone().unwrap_or_else(|| {
-            FulfillmentAdminCommandRuntime::in_process_with_shipment_stock(
-                self.db.clone(),
-                self.fulfillment_provider_registry.clone(),
-                self.shipment_stock.clone(),
-            )
-            .command_port()
+            // Explicit native fixture construction only. A missing selected
+            // command owner must not synthesize a stock-less local writer.
+            match &self.shipment_stock {
+                Some(stock) => rustok_fulfillment::in_process_fulfillment_admin_command_port_with_shipment_stock(
+                    self.db.clone(), self.fulfillment_provider_registry.clone(), stock.clone(),
+                ),
+                None => FulfillmentAdminCommandRuntime::unavailable().command_port(),
+            }
         })
     }
     pub async fn ship_fulfillment(

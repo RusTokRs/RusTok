@@ -4,7 +4,6 @@ use std::time::Duration;
 use async_trait::async_trait;
 use rustok_api::{PortCallPolicy, PortContext, PortError};
 use sea_orm::{DatabaseConnection, TransactionTrait};
-use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use uuid::Uuid;
 use validator::Validate;
@@ -24,38 +23,10 @@ use crate::services::{
 
 const ADMIN_CREATE_BOUNDARY: &str = "fulfillment_admin_create_command_port";
 
-#[async_trait]
-pub trait FulfillmentAdminCreateCommandPort: Send + Sync {
-    async fn create_fulfillment(
-        &self,
-        context: PortContext,
-        request: CreateAdminFulfillmentRequest,
-    ) -> Result<FulfillmentResponse, PortError>;
-
-    /// Resume one existing label operation; its owner journal supplies the original key.
-    async fn retry_create_label(
-        &self,
-        context: PortContext,
-        _request: RetryCreateLabelRequest,
-    ) -> Result<FulfillmentResponse, PortError> {
-        context.require_read_semantics()?;
-        Err(PortError::unavailable(
-            "fulfillment.create_label_recovery_unavailable",
-            "Fulfillment label recovery is not available",
-        ))
-    }
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct CreateAdminFulfillmentRequest {
-    pub input: CreateFulfillmentInput,
-    pub provider_id: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct RetryCreateLabelRequest {
-    pub operation_id: Uuid,
-}
+pub use rustok_fulfillment_ports::{
+    CreateAdminFulfillmentRequest, FulfillmentAdminCreateCommandPort,
+    FulfillmentAdminCreateCommandRuntime, RetryCreateLabelRequest,
+};
 
 pub struct InProcessFulfillmentAdminCreateCommandPort {
     service: FulfillmentService,
@@ -183,31 +154,6 @@ pub fn in_process_fulfillment_admin_create_command_port(
         db,
         provider_registry,
     ))
-}
-
-#[derive(Clone)]
-pub struct FulfillmentAdminCreateCommandRuntime {
-    command_port: Arc<dyn FulfillmentAdminCreateCommandPort>,
-}
-
-impl FulfillmentAdminCreateCommandRuntime {
-    pub fn new(command_port: Arc<dyn FulfillmentAdminCreateCommandPort>) -> Self {
-        Self { command_port }
-    }
-
-    pub fn in_process(
-        db: DatabaseConnection,
-        provider_registry: FulfillmentProviderRegistry,
-    ) -> Self {
-        Self::new(in_process_fulfillment_admin_create_command_port(
-            db,
-            provider_registry,
-        ))
-    }
-
-    pub fn command_port(&self) -> Arc<dyn FulfillmentAdminCreateCommandPort> {
-        self.command_port.clone()
-    }
 }
 
 #[async_trait]

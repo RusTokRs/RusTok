@@ -1,4 +1,7 @@
-import { authRouteAction } from '@/shared/api/auth-session';
+import {
+  authRouteAction,
+  withoutAuthJsSessionCookieWrites
+} from '@/shared/api/auth-session';
 import { confirmedSignOut, handlers } from '@/auth';
 import type { NextRequest } from 'next/server';
 
@@ -23,7 +26,10 @@ export async function GET(
     return rejected(404);
   const action = authRouteAction('GET', segments);
   if (action !== 'authjs') return rejected(action === 'logout' ? 405 : 404);
-  return handlers.GET(request);
+  const response = await handlers.GET(request);
+  return segments[0] === 'session'
+    ? withoutAuthJsSessionCookieWrites(response)
+    : response;
 }
 
 export async function POST(
@@ -36,5 +42,8 @@ export async function POST(
   const action = authRouteAction('POST', segments);
   if (action === 'logout') return confirmedSignOut(request);
   if (action !== 'authjs') return rejected(404);
-  return handlers.POST(request);
+  const response = await handlers.POST(request);
+  return segments[0] === 'session'
+    ? withoutAuthJsSessionCookieWrites(response)
+    : response;
 }

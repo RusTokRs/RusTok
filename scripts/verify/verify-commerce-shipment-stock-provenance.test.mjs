@@ -58,7 +58,7 @@ test("the consumer protocol cannot silently lose its complete-batch bound", () =
   fixture((root) => {
     replace(
       root,
-      "port",
+      "fulfillmentReadContract",
       "MAX_SHIPMENT_STOCK_ITEMS: usize = 1024",
       "MAX_SHIPMENT_STOCK_ITEMS: usize = 4096",
     );

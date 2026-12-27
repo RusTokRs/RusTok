@@ -5,10 +5,14 @@ use std::{
     time::{Duration, Instant},
 };
 
+use async_trait::async_trait;
 use chrono::Utc;
 use rustok_api::{PortCallPolicy, PortContext, PortError};
 use rustok_core::events::TransactionalEventBus;
-use rustok_inventory_ports::InventoryIdentityReservationAdoptionRequest;
+use rustok_inventory_ports::{
+    InventoryCheckoutCancellationNativePort, InventoryCheckoutCancellationTransactionPort,
+    InventoryIdentityReservationAdoptionRequest,
+};
 use sea_orm::{
     ColumnTrait, ConnectionTrait, DatabaseTransaction, DbBackend, EntityTrait, QueryFilter,
     QuerySelect,
@@ -25,6 +29,76 @@ use crate::reservation_adoption::{validate_request, validate_saved_reservation};
 use crate::reservation_events::ReservationEventPlan;
 
 const OPERATION: &str = "release_adopted_checkout";
+
+struct EmbeddedCheckoutCancellation {
+    events: TransactionalEventBus,
+    product: crate::InventoryProductAvailabilityRuntime,
+}
+
+#[async_trait]
+impl InventoryCheckoutCancellationTransactionPort for EmbeddedCheckoutCancellation {
+    type Transaction = DatabaseTransaction;
+
+    fn supports_tracked_cancellation(&self) -> bool {
+        self.product.has_native_reference()
+    }
+
+    async fn release_adopted_checkout_in_tx(
+        &self,
+        txn: &Self::Transaction,
+        context: &PortContext,
+        adoption: InventoryIdentityReservationAdoptionRequest,
+    ) -> Result<(), PortError> {
+        release_adopted_checkout_in_tx(txn, &self.events, context, adoption, &self.product).await
+    }
+
+    async fn release_compensating_checkout_in_tx(
+        &self,
+        txn: &Self::Transaction,
+        context: &PortContext,
+        adoption: InventoryIdentityReservationAdoptionRequest,
+        cart_bound: &BTreeSet<Uuid>,
+    ) -> Result<(), PortError> {
+        release_compensating_checkout_in_tx(
+            txn,
+            &self.events,
+            context,
+            adoption,
+            cart_bound,
+            &self.product,
+        )
+        .await
+    }
+
+    async fn verify_checkout_adoptions_in_tx(
+        &self,
+        txn: &Self::Transaction,
+        context: &PortContext,
+        adoption: InventoryIdentityReservationAdoptionRequest,
+    ) -> Result<BTreeSet<Uuid>, PortError> {
+        verify_checkout_adoptions_in_tx(txn, context, adoption, &self.product).await
+    }
+
+    async fn require_no_active_order_line_reservations(
+        &self,
+        txn: &Self::Transaction,
+        context: &PortContext,
+        order_line_ids: &[Uuid],
+    ) -> Result<(), PortError> {
+        context.require_policy(PortCallPolicy::write())?;
+        parse_port_tenant_id(context, OPERATION)?;
+        require_no_active_order_line_reservations(txn, context, order_line_ids).await
+    }
+}
+
+/// Bind Product proof and Events to the same native Inventory participant
+/// used for completed checkout cancellation and interrupted compensation.
+pub fn in_process_checkout_cancellation_port(
+    product: crate::InventoryProductAvailabilityRuntime,
+    events: TransactionalEventBus,
+) -> InventoryCheckoutCancellationNativePort<DatabaseTransaction> {
+    std::sync::Arc::new(EmbeddedCheckoutCancellation { events, product })
+}
 
 /// Releases a complete, still-active checkout allocation batch at its saved locations.
 ///

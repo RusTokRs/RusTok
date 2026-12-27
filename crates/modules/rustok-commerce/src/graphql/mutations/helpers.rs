@@ -558,7 +558,7 @@ pub(crate) fn cart_context_metadata(
 }
 
 pub(crate) async fn enrich_storefront_cart(
-    db: &sea_orm::DatabaseConnection,
+    ctx: &async_graphql::Context<'_>,
     tenant_id: Uuid,
     request_context: &RequestContext,
     tenant_default_locale: &str,
@@ -566,8 +566,9 @@ pub(crate) async fn enrich_storefront_cart(
 ) -> Result<crate::dto::CartResponse> {
     let public_channel_slug = normalize_public_channel_slug(cart.channel_slug.as_deref())
         .or_else(|| normalize_public_channel_slug(request_context.channel_slug.as_deref()));
+    let shipping = crate::graphql_runtime::shipping_option_read_runtime_from_context(ctx);
     enrich_cart_delivery_groups(
-        db,
+        shipping.shipping_option_read_port().as_ref(),
         tenant_id,
         cart,
         public_channel_slug.as_deref(),
@@ -580,7 +581,7 @@ pub(crate) async fn enrich_storefront_cart(
 
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn validate_selected_shipping_option(
-    db: &sea_orm::DatabaseConnection,
+    ctx: &async_graphql::Context<'_>,
     tenant_id: Uuid,
     cart: &crate::dto::CartResponse,
     selected_shipping_option_id: Option<Uuid>,
@@ -591,7 +592,7 @@ pub(crate) async fn validate_selected_shipping_option(
     tenant_default_locale: Option<&str>,
 ) -> Result<()> {
     super::typed_shipping_option_helper::validate_selected_shipping_option(
-        db,
+        ctx,
         tenant_id,
         cart,
         selected_shipping_option_id,

@@ -1,22 +1,56 @@
 //! Fulfillment-owned shipping option and shipment contracts.
 
+mod admin_commands;
+mod checkout_execution;
+mod command_inputs;
 mod lifecycle_read;
 mod lifecycle_status;
+mod paid_label_recovery;
 mod shipping_option_commands;
+
+pub use admin_commands::{
+    CancelAdminFulfillmentRequest, CreateAdminFulfillmentRequest, DeliverAdminFulfillmentRequest,
+    FulfillmentAdminCommandBinding, FulfillmentAdminCommandPort, FulfillmentAdminCommandRuntime,
+    FulfillmentAdminCreateCommandBinding, FulfillmentAdminCreateCommandPort,
+    FulfillmentAdminCreateCommandRuntime, FulfillmentProviderOperationResult,
+    FulfillmentProviderResolution, MANUAL_FULFILLMENT_PROVIDER_ID,
+    QuarantineStaleFulfillmentOperationsRequest, ReopenAdminFulfillmentRequest,
+    ReshipAdminFulfillmentRequest, ResolveFulfillmentProviderOperationRequest,
+    RetryCreateLabelRequest, RetryLocalFulfillmentPersistenceRequest, ShipAdminFulfillmentRequest,
+};
+pub use checkout_execution::{
+    CHECKOUT_FULFILLMENT_MANUAL_RECONCILIATION_CODE, CheckoutFulfillmentCommand,
+    CheckoutFulfillmentExecutionBinding, CheckoutFulfillmentExecutionPort,
+    CheckoutFulfillmentItemCommand, EnsureCheckoutFulfillmentsRequest,
+    ReadCheckoutFulfillmentsRequest, validate_checkout_fulfillment_response,
+};
+pub use command_inputs::{
+    CancelFulfillmentInput, CreateFulfillmentInput, CreateFulfillmentItemInput,
+    DeliverFulfillmentInput, FulfillmentItemQuantityInput, ReopenFulfillmentInput,
+    ReshipFulfillmentInput, ShipFulfillmentInput,
+};
 
 pub use lifecycle_read::{
     FindLatestFulfillmentByOrderProjectionRequest, FulfillmentItemResponse,
     FulfillmentLifecycleReadBinding, FulfillmentProjectionPage, FulfillmentReadPort,
     FulfillmentReconciliationOperation, FulfillmentResponse, ListFulfillmentProjectionsRequest,
-    ListFulfillmentReconciliationRequest, ReadFulfillmentProjectionRequest,
+    ListFulfillmentReconciliationRequest, MAX_SHIPMENT_STOCK_ITEMS,
+    ReadFulfillmentProjectionRequest,
 };
 
 pub use lifecycle_status::FulfillmentStatusKind;
+pub use paid_label_recovery::{
+    PAID_LABEL_RECOVERY_ACTOR, PAID_LABEL_SWEEP_PAGE_LIMIT, PaidOrderLabelRecoveryBinding,
+    PaidOrderLabelRecoveryPort, PaidOrderLabelSweepRequest, PendingCreateLabelOperation,
+    PendingCreateLabelOperationsPage, PendingCreateLabelSweepEntry, validate_paid_label_operation,
+    validate_paid_label_sweep_page, validate_paid_order_label_queue,
+};
 pub use shipping_option_commands::{
     CreateAdminShippingOptionRequest, CreateShippingOptionInput,
     DeactivateAdminShippingOptionRequest, ReactivateAdminShippingOptionRequest,
     ShippingOptionAdminCommandBinding, ShippingOptionAdminCommandPort,
-    ShippingOptionTranslationInput, UpdateAdminShippingOptionRequest, UpdateShippingOptionInput,
+    ShippingOptionAdminCommandRuntime, ShippingOptionTranslationInput,
+    UpdateAdminShippingOptionRequest, UpdateShippingOptionInput,
 };
 
 use std::sync::Arc;

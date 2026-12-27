@@ -77,6 +77,7 @@ members = [
     "crates/modules/rustok-media/ports",
     "crates/modules/rustok-media/admin",
     "crates/modules/rustok-media/cli",
+    "crates/modules/rustok-backup/cli",
     "crates/modules/rustok-modules/cli",
     "crates/modules/rustok-profiles/cli",
     "crates/modules/rustok-profiles/ports",
@@ -597,6 +598,7 @@ rustok-media = { path = "crates/modules/rustok-media" }
 rustok-media-ports = { path = "crates/modules/rustok-media/ports" }
 rustok-blog-cli = { path = "crates/modules/rustok-blog/cli" }
 rustok-media-cli = { path = "crates/modules/rustok-media/cli" }
+rustok-backup-cli = { path = "crates/modules/rustok-backup/cli" }
 rustok-profiles-ports = { path = "crates/modules/rustok-profiles/ports" }
 rustok-profiles-cli = { path = "crates/modules/rustok-profiles/cli" }
 rustok-social-graph-cli = { path = "crates/modules/rustok-social-graph/cli" }

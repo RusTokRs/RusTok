@@ -15,7 +15,7 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use chrono::Utc;
-use rustok_api::{PortError, RequestContext, RichTextDocument};
+use rustok_api::{PortError, RequestContext, RichTextDocument, StorageScope};
 use rustok_core::{MigrationSource, SecurityContext, UserRole};
 use rustok_events::{
     ContractEventEnvelope, ContractEventPayload, DomainEvent, EventEnvelope,
@@ -414,10 +414,10 @@ async fn run_topic_move_proof(db: &DatabaseConnection) -> TestResult<ScenarioEvi
         reason: MOVE_REASON.to_string(),
     };
     let bus = event_bus(db.clone());
-    let move_service = ForumTopicMoveService::new(db.clone(), bus);
+    let move_service =
+        ForumTopicMoveService::new(db.clone(), bus, StorageScope::try_from(fixture.tenant_id)?);
     let moved = move_service
         .move_topic(
-            fixture.tenant_id,
             fixture.topic_id,
             admin_security(fixture.admin_id),
             input.clone(),
@@ -499,12 +499,7 @@ async fn run_topic_move_proof(db: &DatabaseConnection) -> TestResult<ScenarioEvi
     let typed_before_replay = load_typed_event_ids(db, fixture.tenant_id).await?;
     let max_ingest_before_replay = max_ingest_sequence(db).await?;
     let replay = move_service
-        .move_topic(
-            fixture.tenant_id,
-            fixture.topic_id,
-            admin_security(fixture.admin_id),
-            input,
-        )
+        .move_topic(fixture.topic_id, admin_security(fixture.admin_id), input)
         .await?;
     if replay != moved {
         return Err(test_error(format!(

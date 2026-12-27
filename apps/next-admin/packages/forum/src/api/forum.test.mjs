@@ -73,21 +73,19 @@ const loadReplies = (gateway) =>
     ['graphqlRequest']
   )(gateway);
 
-test('admin selectors load all topics beyond 100 with the same tenant, auth and locale', async () => {
+test('admin selectors load all topics beyond 100 with the same session and locale', async () => {
   const all = Array.from({ length: 237 }, (_, n) => ({ id: `topic-${n}` }));
   const calls = [];
   const list = loadTopics(async (query, variables, bearer, tenant, options) => {
     assert.match(query, /nextCursor/);
     assert.match(query, /after: \$after/);
-    assert.equal(variables.tenantId, 'tenant-id');
+    assert.doesNotMatch(query, /tenantId/);
+    assert.equal(Object.hasOwn(variables, 'tenantId'), false);
     assert.equal(variables.locale, 'ru');
     assert.equal(variables.perPage, 100);
     assert.equal(bearer, undefined);
-    assert.deepEqual(options, {
-      tenantId: 'tenant-id',
-      expectedSessionId: 'session-id'
-    });
-    assert.equal(tenant, 'tenant-slug');
+    assert.deepEqual(options, { expectedSessionId: 'session-id' });
+    assert.equal(tenant, undefined);
     calls.push(variables.after);
     const offset = Number(variables.after ?? 0);
     return {
@@ -98,14 +96,7 @@ test('admin selectors load all topics beyond 100 with the same tenant, auth and 
     };
   });
   assert.deepEqual(
-    await list(
-      {
-        tenantId: 'tenant-id',
-        expectedSessionId: 'session-id',
-        tenantSlug: 'tenant-slug'
-      },
-      { locale: 'ru' }
-    ),
+    await list({ expectedSessionId: 'session-id' }, { locale: 'ru' }),
     all
   );
   assert.deepEqual(calls, [null, '100', '200']);
@@ -152,7 +143,7 @@ test('a failure after the first page propagates instead of silently returning 10
   await assert.rejects(list(), /owner unavailable/);
 });
 
-test('category selector loads every category beyond 100 with the same tenant, auth and locale', async () => {
+test('category selector loads every category beyond 100 with the same session and locale', async () => {
   const all = Array.from({ length: 237 }, (_, n) => ({
     id: `category-${n}`,
     name: `Category ${n}`,
@@ -164,15 +155,13 @@ test('category selector loads every category beyond 100 with the same tenant, au
       assert.match(query, /pageInfo/);
       assert.match(query, /hasNextPage/);
       assert.match(query, /endCursor/);
-      assert.equal(variables.tenantId, 'tenant-id');
+      assert.doesNotMatch(query, /tenantId/);
+      assert.equal(Object.hasOwn(variables, 'tenantId'), false);
       assert.equal(variables.locale, 'ru');
       assert.equal(variables.pagination.first, 100);
       assert.equal(bearer, undefined);
-      assert.deepEqual(options, {
-        tenantId: 'tenant-id',
-        expectedSessionId: 'session-id'
-      });
-      assert.equal(tenant, 'tenant-slug');
+      assert.deepEqual(options, { expectedSessionId: 'session-id' });
+      assert.equal(tenant, undefined);
       calls.push(variables.pagination.after);
       const offset =
         variables.pagination.after === null
@@ -194,14 +183,7 @@ test('category selector loads every category beyond 100 with the same tenant, au
     }
   );
   assert.deepEqual(
-    await list(
-      {
-        tenantId: 'tenant-id',
-        expectedSessionId: 'session-id',
-        tenantSlug: 'tenant-slug'
-      },
-      { locale: 'ru' }
-    ),
+    await list({ expectedSessionId: 'session-id' }, { locale: 'ru' }),
     all
   );
   assert.deepEqual(calls, [null, 'cursor-99', 'cursor-199']);
@@ -283,16 +265,14 @@ test('admin fork and split selectors load all replies beyond 100 with a stable c
   const list = loadReplies(
     async (query, variables, bearer, tenant, options) => {
       assert.match(query, /forumReplies/);
-      assert.equal(variables.tenantId, 'tenant-id');
+      assert.doesNotMatch(query, /tenantId/);
+      assert.equal(Object.hasOwn(variables, 'tenantId'), false);
       assert.equal(variables.topicId, 'topic-id');
       assert.equal(variables.locale, 'ru');
       assert.equal(variables.perPage, 100);
       assert.equal(bearer, undefined);
-      assert.deepEqual(options, {
-        tenantId: 'tenant-id',
-        expectedSessionId: 'session-id'
-      });
-      assert.equal(tenant, 'tenant-slug');
+      assert.deepEqual(options, { expectedSessionId: 'session-id' });
+      assert.equal(tenant, undefined);
       calls.push(variables.after);
       const offset = Number(variables.after ?? 0);
       return {
@@ -304,15 +284,7 @@ test('admin fork and split selectors load all replies beyond 100 with a stable c
     }
   );
   assert.deepEqual(
-    await list(
-      'topic-id',
-      {
-        tenantId: 'tenant-id',
-        expectedSessionId: 'session-id',
-        tenantSlug: 'tenant-slug'
-      },
-      { locale: 'ru' }
-    ),
+    await list('topic-id', { expectedSessionId: 'session-id' }, { locale: 'ru' }),
     { items: all }
   );
   assert.deepEqual(calls, [null, '100', '200']);

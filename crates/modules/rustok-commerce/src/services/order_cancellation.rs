@@ -23,9 +23,9 @@ use async_trait::async_trait;
 use rust_decimal::Decimal;
 use rustok_api::{PortContext, PortError};
 use rustok_core::events::TransactionalEventBus;
-use rustok_fulfillment::{
-    CancelAdminFulfillmentRequest, FulfillmentAdminCommandPort, FulfillmentReadPort,
-    FulfillmentStatusKind, ListFulfillmentProjectionsRequest,
+use rustok_fulfillment_ports::{CancelAdminFulfillmentRequest, FulfillmentAdminCommandPort};
+use rustok_fulfillment_ports::{
+    FulfillmentReadPort, FulfillmentStatusKind, ListFulfillmentProjectionsRequest,
 };
 use rustok_order::{
     CancelOrderRequest, DeliverOrderRequest, MarkOrderPaidRequest, OrderAdminCommandPort,
@@ -217,7 +217,11 @@ pub struct OrderCancellationOrchestrator {
     order_native_runtime: Option<rustok_order::OrderServiceRuntime>,
     db: DatabaseConnection,
     event_bus: TransactionalEventBus,
-    inventory_reference: rustok_inventory::InventoryProductAvailabilityRuntime,
+    inventory: Option<
+        rustok_inventory_ports::InventoryCheckoutCancellationNativePort<
+            sea_orm::DatabaseTransaction,
+        >,
+    >,
     payment_reads: Arc<dyn PaymentAdminReadPort>,
     payment_collections: Arc<dyn PaymentAdminCollectionCommandPort>,
     payment_refunds: Arc<dyn PaymentAdminRefundCommandPort>,
@@ -236,13 +240,17 @@ impl OrderCancellationOrchestrator {
         payment_reads: Arc<dyn PaymentAdminReadPort>,
         payment_collections: Arc<dyn PaymentAdminCollectionCommandPort>,
         payment_refunds: Arc<dyn PaymentAdminRefundCommandPort>,
-        inventory_reference: rustok_inventory::InventoryProductAvailabilityRuntime,
+        inventory: Option<
+            rustok_inventory_ports::InventoryCheckoutCancellationNativePort<
+                sea_orm::DatabaseTransaction,
+            >,
+        >,
     ) -> Self {
         Self {
             order_native_runtime: None,
             db,
             event_bus,
-            inventory_reference,
+            inventory,
             payment_reads,
             payment_collections,
             payment_refunds,
@@ -302,7 +310,7 @@ impl OrderCancellationOrchestrator {
         // Phase 1: reject known scope/plan conflicts before effects. Concurrent changes and
         // later owner/storage failures remain possible; this is not distributed atomicity.
         let checkout_route =
-            match plan_checkout_cancellation(&self.db, &order, &self.inventory_reference).await {
+            match plan_checkout_cancellation(&self.db, &order, self.inventory.as_deref()).await {
                 Ok(route) => route,
                 Err(error) => {
                     // A concurrent winner may have written the fence after our initial read.
@@ -341,9 +349,8 @@ impl OrderCancellationOrchestrator {
                     request.reason,
                     &MountedCheckoutCancellationEffect {
                         context: &context,
-                        events: &self.event_bus,
                         expected_route: checkout_route,
-                        inventory_reference: &self.inventory_reference,
+                        inventory: self.inventory.as_deref(),
                     },
                 )
                 .await
@@ -415,7 +422,7 @@ impl OrderCancellationOrchestrator {
                     || item.tenant_id != tenant_id
                     || item.order_id != order_id
                     || !ids.insert(item.id)
-                    || item.items.len() > rustok_fulfillment::MAX_SHIPMENT_STOCK_ITEMS
+                    || item.items.len() > rustok_fulfillment_ports::MAX_SHIPMENT_STOCK_ITEMS
                     || item.items.iter().any(|line| {
                         line.id.is_nil()
                             || line.order_line_item_id.is_nil()
@@ -737,7 +744,7 @@ pub fn orchestrated_order_admin_command_runtime(
 mod tests {
     use chrono::Utc;
     use rust_decimal_macros::dec;
-    use rustok_fulfillment::FulfillmentItemResponse;
+    use rustok_fulfillment_ports::FulfillmentItemResponse;
     use rustok_payment::dto::RefundResponse;
 
     use super::*;

@@ -65,7 +65,7 @@ fn row(tenant: Uuid, order: Uuid) -> FulfillmentResponse {
         tracking_number: None,
         delivered_note: None,
         cancellation_reason: None,
-        items: vec![rustok_fulfillment::dto::FulfillmentItemResponse {
+        items: vec![rustok_fulfillment_ports::FulfillmentItemResponse {
             id: Uuid::new_v4(),
             fulfillment_id: id,
             order_line_item_id: Uuid::new_v4(),
@@ -101,9 +101,11 @@ async fn service(reads: Arc<dyn FulfillmentReadPort>) -> OrderCancellationOrches
     let db = sea_orm::Database::connect("sqlite::memory:")
         .await
         .expect("no native F tables");
-    let commands = rustok_fulfillment::FulfillmentAdminCommandRuntime::in_process(
-        db.clone(),
-        rustok_fulfillment::providers::FulfillmentProviderRegistry::new(),
+    let commands = rustok_fulfillment_ports::FulfillmentAdminCommandRuntime::new(
+        rustok_fulfillment::in_process_fulfillment_admin_command_port(
+            db.clone(),
+            rustok_fulfillment::providers::FulfillmentProviderRegistry::new(),
+        ),
     )
     .command_port();
     let payments = crate::graphql_runtime::CommercePaymentCommandRuntime::in_process(
@@ -119,7 +121,7 @@ async fn service(reads: Arc<dyn FulfillmentReadPort>) -> OrderCancellationOrches
         payment_reads,
         payments.collection_command_port(),
         payments.refund_command_port(),
-        rustok_inventory::InventoryProductAvailabilityRuntime::default(),
+        None,
     )
 }
 

@@ -193,3 +193,29 @@ mod tests {
         assert!(input.validate().is_err());
     }
 }
+
+mod registered;
+
+/// Selected public writer binding, independent of the embedded owner runtime.
+#[derive(Clone)]
+pub struct ShippingOptionAdminCommandRuntime {
+    command_port: Arc<dyn ShippingOptionAdminCommandPort>,
+}
+
+impl ShippingOptionAdminCommandRuntime {
+    pub fn new(command_port: Arc<dyn ShippingOptionAdminCommandPort>) -> Self {
+        Self { command_port }
+    }
+
+    pub fn from_module_writer(writer: Arc<dyn ShippingOptionAdminCommandPort>) -> Self {
+        Self::new(Arc::new(registered::RegisteredShippingOptionWriter(writer)))
+    }
+
+    pub fn unavailable() -> Self {
+        Self::new(Arc::new(registered::WithheldShippingOptionWriter))
+    }
+
+    pub fn command_port(&self) -> Arc<dyn ShippingOptionAdminCommandPort> {
+        self.command_port.clone()
+    }
+}

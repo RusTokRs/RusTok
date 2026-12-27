@@ -556,6 +556,74 @@ fn spawn_auth_recovery_email_worker_if_bound(ctx: &ServerRuntimeContext) -> Resu
 }
 
 #[cfg(feature = "mod-commerce")]
+type PaidLabelRecovery = Arc<dyn rustok_fulfillment_ports::PaidOrderLabelRecoveryPort>;
+
+#[cfg(feature = "mod-commerce")]
+fn select_paid_order_label_recovery(
+    ctx: &ServerRuntimeContext,
+    registry: &ModuleRegistry,
+    extensions: &ModuleRuntimeExtensions,
+) -> Option<PaidLabelRecovery> {
+    use rustok_fulfillment_ports::{
+        FulfillmentAdminCreateCommandBinding, FulfillmentAdminCreateCommandPort,
+        FulfillmentAdminCreateCommandRuntime, PaidOrderLabelRecoveryBinding,
+    };
+    type AdminCreate = Arc<dyn FulfillmentAdminCreateCommandPort>;
+    if !registry.contains("commerce")
+        || !registry.contains("fulfillment")
+        || ctx.settings().runtime.is_registry_only()
+    {
+        return None;
+    }
+    if let Some(explicit) = extensions.get::<Option<PaidLabelRecovery>>() {
+        return explicit.clone();
+    }
+    if let Some(registered) = extensions
+        .get::<PaidOrderLabelRecoveryBinding>()
+        .and_then(|binding| binding.port())
+        .or_else(|| extensions.get::<PaidLabelRecovery>().cloned())
+    {
+        return Some(registered);
+    }
+    if let Some(explicit) = ctx.shared_get::<Option<PaidLabelRecovery>>() {
+        return explicit;
+    }
+    if let Some(registered) = ctx
+        .shared_get::<PaidOrderLabelRecoveryBinding>()
+        .and_then(|binding| binding.port())
+        .or_else(|| ctx.shared_get::<PaidLabelRecovery>())
+    {
+        return Some(registered);
+    }
+    // An independently selected create command may represent a different
+    // owner authority. Never infer the corresponding discovery queue or
+    // authorize a second local writer from that selection alone.
+    if extensions.contains::<Option<AdminCreate>>()
+        || extensions.contains::<AdminCreate>()
+        || extensions.contains::<FulfillmentAdminCreateCommandRuntime>()
+        || extensions
+            .get::<FulfillmentAdminCreateCommandBinding>()
+            .and_then(|binding| binding.writer())
+            .is_some()
+        || ctx.shared_contains::<Option<AdminCreate>>()
+        || ctx.shared_contains::<AdminCreate>()
+        || ctx.shared_contains::<FulfillmentAdminCreateCommandRuntime>()
+        || ctx
+            .shared_get::<FulfillmentAdminCreateCommandBinding>()
+            .and_then(|binding| binding.writer())
+            .is_some()
+    {
+        return None;
+    }
+    extensions
+        .get::<rustok_fulfillment::providers::FulfillmentProviderRegistry>()
+        .cloned()
+        .map(|registry| {
+            rustok_fulfillment::in_process_paid_order_label_recovery_port(ctx.db_clone(), registry)
+        })
+}
+
+#[cfg(feature = "mod-commerce")]
 fn spawn_paid_order_label_worker_if_enabled(ctx: &ServerRuntimeContext) -> Result<()> {
     use crate::services::paid_order_label_worker::{
         PaidOrderCreateLabelWorkerHandle, spawn_paid_order_create_label_worker,
@@ -1092,6 +1160,13 @@ pub(super) fn materialize_prepared_runtime_extensions_with_host_providers(
     if !settings.runtime.is_registry_only() && registry.contains("cart") {
         use rustok_cart::CartShippingRuntime;
         use rustok_fulfillment_ports::ShippingOptionReadBinding;
+        let explicit = runtime_ctx
+            .shared_get::<Option<ShippingOptionReadBinding>>()
+            .or_else(|| {
+                extensions
+                    .get::<Option<ShippingOptionReadBinding>>()
+                    .cloned()
+            });
         let selected = runtime_ctx
             .shared_get::<ShippingOptionReadBinding>()
             .or_else(|| extensions.get::<ShippingOptionReadBinding>().cloned());
@@ -1113,10 +1188,16 @@ pub(super) fn materialize_prepared_runtime_extensions_with_host_providers(
         // A stale selection from an earlier host must not revive an absent
         // Fulfillment owner. A selected owner may have local or external reads.
         let selected = if registry.contains("fulfillment") {
-            Some(selected.unwrap_or_else(|| ShippingOptionReadBinding {
-                storefront: rustok_fulfillment::in_process_shipping_option_read_port(db.clone()),
-                admin: rustok_fulfillment::in_process_shipping_option_admin_read_port(db.clone()),
-            }))
+            explicit.unwrap_or_else(|| {
+                Some(selected.unwrap_or_else(|| ShippingOptionReadBinding {
+                    storefront: rustok_fulfillment::in_process_shipping_option_read_port(
+                        db.clone(),
+                    ),
+                    admin: rustok_fulfillment::in_process_shipping_option_admin_read_port(
+                        db.clone(),
+                    ),
+                }))
+            })
         } else {
             None
         };
@@ -1158,6 +1239,7 @@ pub(super) fn materialize_prepared_runtime_extensions_with_host_providers(
             Some(tax) => shipping.with_tax_calculation_port(tax),
             None => shipping,
         };
+        extensions.insert(selected.clone());
         if let Some(binding) = selected {
             extensions.insert(binding);
         }
@@ -1698,6 +1780,15 @@ pub(super) fn materialize_prepared_runtime_extensions_with_host_providers(
                 registry
             });
         extensions.insert(fulfillment_registry);
+    }
+
+    #[cfg(feature = "mod-commerce")]
+    {
+        let selected = select_paid_order_label_recovery(&runtime_ctx, registry, &extensions);
+        // Publish one selection into the activated extensions. Both the event
+        // listener and sweep worker consume this exact Arc; no server-local
+        // native fallback is constructed at worker startup.
+        extensions.insert(selected);
     }
 
     #[cfg(feature = "commerce-marketplace-financial")]
@@ -3293,11 +3384,54 @@ mod lifecycle_tests {
     }
 
     #[cfg(feature = "mod-commerce")]
+    #[test]
+    fn paid_label_authority_selection_refuses_stale_and_unpaired_owner() {
+        use rustok_fulfillment_ports::{
+            FulfillmentAdminCreateCommandPort, PaidOrderLabelRecoveryBinding,
+        };
+        let ctx = ServerRuntimeContext::new(
+            sea_orm::DatabaseConnection::default(),
+            RustokSettings::default(),
+        );
+        let registry = ModuleRegistry::new()
+            .register(rustok_commerce::CommerceModule)
+            .register(rustok_fulfillment::module::FulfillmentModule::new());
+        let native_registry =
+            rustok_fulfillment::providers::FulfillmentProviderRegistry::with_manual_provider();
+        let port = rustok_fulfillment::in_process_paid_order_label_recovery_port(
+            ctx.db_clone(),
+            native_registry.clone(),
+        );
+        let mut extensions = ModuleRuntimeExtensions::default();
+        extensions.insert(native_registry.clone());
+        assert!(select_paid_order_label_recovery(&ctx, &registry, &extensions).is_some());
+        let mut binding = PaidOrderLabelRecoveryBinding::default();
+        binding.register(port.clone()).unwrap();
+        extensions.insert(binding);
+        assert!(Arc::ptr_eq(
+            &select_paid_order_label_recovery(&ctx, &registry, &extensions).unwrap(),
+            &port
+        ));
+        extensions.insert(None::<PaidLabelRecovery>);
+        assert!(select_paid_order_label_recovery(&ctx, &registry, &extensions).is_none());
+        let mut unpaired = ModuleRuntimeExtensions::default();
+        unpaired.insert(native_registry.clone());
+        let writer: Arc<dyn FulfillmentAdminCreateCommandPort> =
+            rustok_fulfillment::in_process_fulfillment_admin_create_command_port(
+                ctx.db_clone(),
+                native_registry,
+            );
+        unpaired.insert(Some(writer));
+        assert!(select_paid_order_label_recovery(&ctx, &registry, &unpaired).is_none());
+        assert!(
+            select_paid_order_label_recovery(&ctx, &ModuleRegistry::new(), &extensions).is_none()
+        );
+    }
+
+    #[cfg(feature = "mod-commerce")]
     #[tokio::test]
     async fn paid_order_label_readiness_follows_fulfillment_worker_election() {
         use crate::services::paid_order_label_worker::PaidOrderCreateLabelWorkerHandle;
-        use rustok_fulfillment::providers::FulfillmentProviderRegistry;
-
         let mut settings = RustokSettings::default();
         settings.runtime.host_mode = RuntimeHostMode::Worker;
         let ctx = ServerRuntimeContext::new(sea_orm::DatabaseConnection::default(), settings);
@@ -3313,9 +3447,22 @@ mod lifecycle_tests {
         assert!(!snapshot().required);
         assert_eq!(snapshot().finished, None);
 
-        ctx.shared_insert(FulfillmentProviderRegistry::with_manual_provider());
+        let port = rustok_fulfillment::in_process_paid_order_label_recovery_port(
+            ctx.db_clone(),
+            rustok_fulfillment::providers::FulfillmentProviderRegistry::with_manual_provider(),
+        );
+        ctx.shared_insert(Some(port.clone()));
+        let mut withheld = ModuleRuntimeExtensions::default();
+        withheld.insert(None::<PaidLabelRecovery>);
+        ctx.shared_insert(Arc::new(withheld));
         spawn_paid_order_label_worker_if_enabled(&ctx)
-            .expect("fulfillment registry enables the worker");
+            .expect("active withdrawal masks stale server binding");
+        assert!(!ctx.shared_contains::<PaidOrderCreateLabelWorkerHandle>());
+        let mut selected = ModuleRuntimeExtensions::default();
+        selected.insert(Some(port));
+        ctx.shared_insert(Arc::new(selected));
+        spawn_paid_order_label_worker_if_enabled(&ctx)
+            .expect("selected paid-label authority enables the worker");
         assert!(ctx.shared_contains::<PaidOrderCreateLabelWorkerHandle>());
         assert!(snapshot().required);
         assert_eq!(snapshot().finished, Some(false));

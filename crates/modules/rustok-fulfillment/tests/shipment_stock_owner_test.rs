@@ -10,6 +10,7 @@ use rustok_fulfillment::services::{
 use rustok_fulfillment::*;
 use rustok_test_utils::db::setup_test_db;
 use sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, sea_query::Expr};
+use sea_orm_migration::{MigrationTrait, SchemaManager};
 use serde_json::json;
 use std::sync::{
     Arc, Mutex,
@@ -81,6 +82,10 @@ fn context(tenant: Uuid, key: &str) -> PortContext {
 async fn fixture() -> (DatabaseConnection, Uuid, FulfillmentResponse) {
     let db = setup_test_db().await;
     support::ensure_fulfillment_schema(&db).await;
+    rustok_outbox::SysEventsMigration
+        .up(&SchemaManager::new(&db))
+        .await
+        .expect("owner receipts require the canonical durable Outbox clock");
     let tenant = Uuid::new_v4();
     let fulfillment = FulfillmentService::new(db.clone())
         .create_fulfillment(
@@ -111,8 +116,14 @@ fn commands(
 ) -> Arc<dyn FulfillmentAdminCommandPort> {
     let mut registry = FulfillmentProviderRegistry::new();
     registry.register_builtin(Arc::new(CountingProvider(calls)));
-    FulfillmentAdminCommandRuntime::in_process_with_shipment_stock(db.clone(), registry, stock)
-        .command_port()
+    FulfillmentAdminCommandRuntime::new(
+        rustok_fulfillment::in_process_fulfillment_admin_command_port_with_shipment_stock(
+            db.clone(),
+            registry,
+            stock,
+        ),
+    )
+    .command_port()
 }
 fn ship_request(f: &FulfillmentResponse) -> ShipAdminFulfillmentRequest {
     ShipAdminFulfillmentRequest {
@@ -1228,14 +1239,16 @@ async fn shipment_shared_create_label_success_resumes_local_commit_instead_of_fa
     let calls = Arc::new(AtomicUsize::new(0));
     let mut registry = FulfillmentProviderRegistry::new();
     registry.register_builtin(Arc::new(CountingProvider(calls.clone())));
-    let applied = FulfillmentAdminCreateCommandRuntime::in_process(db.clone(), registry)
-        .command_port()
-        .create_fulfillment(
-            context(tenant, key).with_claim("fulfillments:create"),
-            request,
-        )
-        .await
-        .expect("reuse actual result and complete local persistence");
+    let applied = FulfillmentAdminCreateCommandRuntime::new(
+        rustok_fulfillment::in_process_fulfillment_admin_create_command_port(db.clone(), registry),
+    )
+    .command_port()
+    .create_fulfillment(
+        context(tenant, key).with_claim("fulfillments:create"),
+        request,
+    )
+    .await
+    .expect("reuse actual result and complete local persistence");
     assert_eq!(applied.id, f.id);
     assert!(
         applied

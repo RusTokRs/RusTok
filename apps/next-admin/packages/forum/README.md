@@ -2,9 +2,10 @@
 
 Next.js admin UI package for community forum management, category hierarchies, topic moderation, and reply restructuring.
 
-The host composes the Forum workspaces. Their reads and commands use the
-same-origin GraphQL gateway with tenant and expected session binding. After an
-acknowledged command, the workspace reloads the affected Forum data.
+The host composes the Forum workspaces. Topic move, split and fork use the
+same-origin GraphQL gateway with the expected session. The gateway supplies
+the routing context from the authenticated session. After an acknowledged
+command, the workspace reloads the affected Forum data.
 
 ## Responsibilities
 

@@ -510,13 +510,18 @@ uses an exclusive `Option<StorageScope>` cursor for host discovery. The offline
 scan requires the existing source lock in the same transaction. The server
 adapter converts the Search port's UUIDs at the boundary.
 
-### Topic split and fork
+### Topic restructuring
+
+`ForumTopicMoveService::new` binds the service to admitted storage.
+`move_topic` takes a topic ID, actor permissions and the command. `moveForumTopic`
+accepts `topicId` and `input`. Placement, counter transfer, journal event,
+receipt and projection invalidations use one transaction.
 
 `ForumTopicSplitService::split_selected_replies` and
 `ForumTopicForkService::fork_reply_branch` take the admitted `StorageScope`
 first. Reads, writes and immutable receipt replay use that binding.
-GraphQL keeps the optional `tenantId` assertion and the existing inputs and
-result fields.
+GraphQL derives the binding from the authenticated request. Each mutation
+accepts `sourceTopicId` and its command `input`.
 
 ### Accepted solutions
 

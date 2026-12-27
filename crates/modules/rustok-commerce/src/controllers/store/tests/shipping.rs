@@ -831,7 +831,10 @@ async fn store_shipping_options_uses_saved_channel_id_instead_of_page_and_denies
         .clone()
         .with_shared_value(unavailable.shipping_option_read_runtime.clone());
     let native_host = host.with_shared_value(
-        crate::graphql_runtime::CommerceShippingOptionReadRuntime::in_process(db.clone()),
+        crate::graphql_runtime::CommerceShippingOptionReadRuntime::new(
+            rustok_fulfillment::in_process_shipping_option_read_port(db.clone()),
+            rustok_fulfillment::in_process_shipping_option_admin_read_port(db.clone()),
+        ),
     );
     let native_context = || {
         rustok_api::PortContext::new(

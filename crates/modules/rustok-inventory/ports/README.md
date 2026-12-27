@@ -33,6 +33,20 @@ fail closed. The host, not Commerce, constructs the native adapter over one
 database and selected Product/Events collaborators. No wire transport or
 cross-database atomicity is implied.
 
+## Native checkout cancellation and compensation
+
+`InventoryCheckoutCancellationTransactionPort` defines one native owner
+binding (`InventoryCheckoutCancellationNativePort<T>`), using the host's
+borrowed Order transaction type. The owner checks fresh tracked release
+capability, verifies exact saved adoption identities and original Cart
+versus Order association, releases adopted or compensating batches and
+proves no remaining active allocations. Even a completed SKU-less checkout
+requires that last proof from the selected owner; an absent binding cannot
+manufacture an empty result. A completed Order cancellation replay remains
+Order's authority. Commerce's journal checkpoints and cancellation fence,
+Inventory's locked allocation/counters and Events, and Order status commit
+or roll back together. No separate transaction or wire transport is implied.
+
 New reservation integrations must use `InventoryReservationIdentityPort`.
 The quantity-only commands are not idempotent and cannot operate on keyed checkout
 allocations. The package does not register an external provider or authorize moving

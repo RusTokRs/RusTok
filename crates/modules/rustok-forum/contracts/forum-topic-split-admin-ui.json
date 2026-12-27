@@ -70,8 +70,6 @@
     "owner_identity_is_not_accepted_from_the_browser": true
   },
   "composition": {
-    "owner_method_changed": false,
-    "graphql_schema_changed": false,
     "receipt_schema_changed": false,
     "semantic_event_changed": false,
     "rest_route_added": false,
@@ -91,7 +89,7 @@
     "apps/next-admin/packages/forum/src/components/forum-topic-split.tsx",
     "apps/next-admin/src/app/dashboard/forum/split/page.tsx"
   ],
-  "documentation": "crates/modules/rustok-forum/docs/forum-21v-topic-split-admin-ui.md",
+  "documentation": "crates/modules/rustok-forum/docs/README.md",
   "verifier": "scripts/verify/verify-forum-topic-split-admin-ui.mjs",
   "maintainer_commands": [
     "node scripts/verify/verify-forum-topic-split-owner.mjs",

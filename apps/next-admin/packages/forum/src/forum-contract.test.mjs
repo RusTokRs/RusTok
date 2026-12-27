@@ -257,13 +257,8 @@ test('buildForumTopicMoveCommand validates topic, destination and reason', () =>
 });
 
 test('listForumTopics follows every cursor and forwards the expected session fence', async () => {
-  const tenantId = '123e4567-e89b-12d3-a456-426614174111';
   const sessionId = '123e4567-e89b-12d3-a456-426614174112';
-  const options = {
-    tenantId,
-    tenantSlug: 'forum-tenant',
-    expectedSessionId: sessionId
-  };
+  const options = { expectedSessionId: sessionId };
   const topic = (id) => ({ id, title: 'Topic ' + id });
   topicPageQueue = [
     { forumTopics: { items: [topic('topic-a')], nextCursor: 'cursor-a' } },
@@ -278,23 +273,22 @@ test('listForumTopics follows every cursor and forwards the expected session fen
   );
   assert.equal(forumApiRequests.length, 2);
   for (const [
-    ,
+    query,
     variables,
     token,
     tenantSlug,
     requestOptions
   ] of forumApiRequests) {
-    assert.equal(variables.tenantId, tenantId);
+    assert.doesNotMatch(query, /tenantId/);
+    assert.equal(Object.hasOwn(variables, 'tenantId'), false);
     assert.equal(token, undefined);
-    assert.equal(tenantSlug, 'forum-tenant');
-    assert.equal(requestOptions.expectedSessionId, sessionId);
+    assert.equal(tenantSlug, undefined);
+    assert.deepEqual(requestOptions, { expectedSessionId: sessionId });
   }
 });
 
 test('listForumTopics fails closed on duplicate items, cursor loops and owner-limit overflow', async () => {
   const options = {
-    tenantId: '123e4567-e89b-12d3-a456-426614174121',
-    tenantSlug: 'forum-tenant',
     expectedSessionId: '123e4567-e89b-12d3-a456-426614174122'
   };
   const topic = (id) => ({ id, title: 'Topic ' + id });
@@ -324,7 +318,6 @@ test('listForumTopics fails closed on duplicate items, cursor loops and owner-li
 });
 
 test('moveForumTopic forwards the idempotency command and expected session', async () => {
-  const tenantId = '123e4567-e89b-12d3-a456-426614174131';
   const sessionId = '123e4567-e89b-12d3-a456-426614174132';
   const operationId = '123e4567-e89b-12d3-a456-426614174133';
   const topicId = '123e4567-e89b-12d3-a456-426614174134';
@@ -350,8 +343,6 @@ test('moveForumTopic forwards the idempotency command and expected session', asy
   forumApiRequests.length = 0;
 
   const result = await forumApi.moveForumTopic(command, {
-    tenantId,
-    tenantSlug: 'forum-tenant',
     expectedSessionId: sessionId
   });
   assert.deepEqual(result, receipt);
@@ -359,7 +350,8 @@ test('moveForumTopic forwards the idempotency command and expected session', asy
   const [query, variables, token, tenantSlug, requestOptions] =
     forumApiRequests[0];
   assert.match(query, /moveForumTopic/);
-  assert.equal(variables.tenantId, tenantId);
+  assert.doesNotMatch(query, /tenantId/);
+  assert.equal(Object.hasOwn(variables, 'tenantId'), false);
   assert.equal(variables.topicId, topicId);
   assert.deepEqual(variables.input, {
     operationId,
@@ -367,8 +359,8 @@ test('moveForumTopic forwards the idempotency command and expected session', asy
     reason: command.reason
   });
   assert.equal(token, undefined);
-  assert.equal(tenantSlug, 'forum-tenant');
-  assert.equal(requestOptions.expectedSessionId, sessionId);
+  assert.equal(tenantSlug, undefined);
+  assert.deepEqual(requestOptions, { expectedSessionId: sessionId });
 });
 
 test('forum admin editors fence asynchronous completions to their mounted session', () => {

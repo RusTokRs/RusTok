@@ -12,3 +12,7 @@ entry_type = "BackupModule"
 
 [provides.graphql]
 query = "graphql::BackupQuery"
+
+[provides.cli]
+namespace = "backup"
+factory = "rustok_backup_cli::command_provider"

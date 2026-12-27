@@ -23,11 +23,15 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use rustok_api::{PortActor, PortContext, PortError};
-use rustok_fulfillment::{
+use rustok_fulfillment_ports::MAX_SHIPMENT_STOCK_ITEMS;
+use rustok_fulfillment_ports::{
     CancelAdminFulfillmentRequest, DeliverAdminFulfillmentRequest, FulfillmentAdminCommandPort,
-    FulfillmentAdminCommandRuntime, FulfillmentReadPort, FulfillmentResponse,
-    FulfillmentStatusKind, ListFulfillmentProjectionsRequest, MAX_SHIPMENT_STOCK_ITEMS,
-    ReopenAdminFulfillmentRequest, ReshipAdminFulfillmentRequest, ShipAdminFulfillmentRequest,
+    FulfillmentAdminCommandRuntime, ReopenAdminFulfillmentRequest, ReshipAdminFulfillmentRequest,
+    ShipAdminFulfillmentRequest,
+};
+use rustok_fulfillment_ports::{
+    FulfillmentReadPort, FulfillmentResponse, FulfillmentStatusKind,
+    ListFulfillmentProjectionsRequest,
 };
 use rustok_order::dto::OrderLineFulfillmentRequirement;
 use rustok_order::{
@@ -528,7 +532,7 @@ impl FulfillmentAdminCommandPort for ProjectingFulfillmentAdminCommandPort {
     async fn quarantine_stale_provider_operations(
         &self,
         context: PortContext,
-        request: rustok_fulfillment::QuarantineStaleFulfillmentOperationsRequest,
+        request: rustok_fulfillment_ports::QuarantineStaleFulfillmentOperationsRequest,
     ) -> Result<u64, PortError> {
         self.inner
             .quarantine_stale_provider_operations(context, request)
@@ -538,8 +542,8 @@ impl FulfillmentAdminCommandPort for ProjectingFulfillmentAdminCommandPort {
     async fn resolve_provider_operation(
         &self,
         context: PortContext,
-        request: rustok_fulfillment::ResolveFulfillmentProviderOperationRequest,
-    ) -> Result<rustok_fulfillment::FulfillmentReconciliationOperation, PortError> {
+        request: rustok_fulfillment_ports::ResolveFulfillmentProviderOperationRequest,
+    ) -> Result<rustok_fulfillment_ports::FulfillmentReconciliationOperation, PortError> {
         // Recording a provider outcome does not advance shipment or Order state.
         self.inner
             .resolve_provider_operation(context, request)
@@ -549,7 +553,7 @@ impl FulfillmentAdminCommandPort for ProjectingFulfillmentAdminCommandPort {
     async fn retry_local_persistence(
         &self,
         context: PortContext,
-        request: rustok_fulfillment::RetryLocalFulfillmentPersistenceRequest,
+        request: rustok_fulfillment_ports::RetryLocalFulfillmentPersistenceRequest,
     ) -> Result<FulfillmentResponse, PortError> {
         let fulfillment = self
             .inner
@@ -577,7 +581,7 @@ pub fn projecting_fulfillment_admin_command_runtime(
 mod tests {
     use chrono::Utc;
     use rust_decimal::Decimal;
-    use rustok_fulfillment::FulfillmentItemResponse;
+    use rustok_fulfillment_ports::FulfillmentItemResponse;
     use rustok_order::dto::OrderLineItemResponse;
     use serde_json::json;
 

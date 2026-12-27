@@ -7,7 +7,9 @@ use super::fulfillment_orchestration::{
 use super::journaled_fulfillment_orchestration::command_context;
 use crate::dto::FulfillmentResponse;
 use rustok_api::PortContext;
-use rustok_fulfillment::{FulfillmentAdminCommandPort, RetryLocalFulfillmentPersistenceRequest};
+use rustok_fulfillment_ports::{
+    FulfillmentAdminCommandPort, RetryLocalFulfillmentPersistenceRequest,
+};
 use std::sync::Arc;
 use uuid::Uuid;
 

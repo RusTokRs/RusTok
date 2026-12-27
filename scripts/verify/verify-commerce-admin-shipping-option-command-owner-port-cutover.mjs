@@ -21,11 +21,11 @@ const plan = read('crates/modules/rustok-commerce/docs/implementation-plan.md');
 need(commandContract, 'pub trait ShippingOptionAdminCommandPort: Send + Sync', 'published Fulfillment command port');
 
 for (const marker of [
-  'shipping_option_admin_command_runtime: rustok_fulfillment::ShippingOptionAdminCommandRuntime',
+  'rustok_fulfillment_ports::ShippingOptionAdminCommandRuntime',
   'fn shipping_option_admin_command_port(',
-  'shared_get::<rustok_fulfillment::ShippingOptionAdminCommandRuntime>()',
-  'rustok_fulfillment::ShippingOptionAdminCommandRuntime::in_process(',
+  'selected_shipping_option_admin_command_from_host(runtime)',
 ]) need(runtime, marker, 'commerce HTTP runtime composition');
+forbid(runtime, 'ShippingOptionAdminCommandRuntime::in_process(', 'no local command fallback');
 
 for (const marker of [
   'CreateAdminShippingOptionRequest',

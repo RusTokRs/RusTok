@@ -55,7 +55,7 @@ fn embedded_orchestrator(db: &DatabaseConnection) -> OrderCancellationOrchestrat
         rustok_payment::in_process_payment_admin_read_port(db.clone()),
         payments.collection_command_port(),
         payments.refund_command_port(),
-        crate::product_reference::transaction(),
+        None,
     )
 }
 
@@ -443,7 +443,7 @@ async fn selected_pending_cancellation_refusal_leaves_order_fulfillment_and_paym
         rustok_payment::in_process_payment_admin_read_port(db.clone()),
         payments.collection_command_port(),
         payments.refund_command_port(),
-        crate::product_reference::transaction(),
+        None,
     );
     let intent = context(tenant, actor, "user-cancel");
     let refusal = orchestrator
@@ -641,7 +641,7 @@ async fn selected_payment_scope_and_void_refusal_do_not_fall_back_to_native_paym
             selected.clone(),
             selected.clone(),
             embedded_payment_commands(&db).refund_command_port(),
-            crate::product_reference::transaction(),
+            None,
         );
         let intent = context(tenant, actor, "cancel-with-selected-payment");
         let error = orchestrator

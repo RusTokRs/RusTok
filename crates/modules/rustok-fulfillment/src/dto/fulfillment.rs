@@ -1,15 +1,6 @@
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 use utoipa::ToSchema;
 use uuid::Uuid;
-use validator::{Validate, ValidationError};
-
-fn validate_non_blank_text(value: &str) -> Result<(), ValidationError> {
-    if value.trim().is_empty() {
-        return Err(ValidationError::new("not_blank"));
-    }
-    Ok(())
-}
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default, ToSchema)]
 pub struct ListFulfillmentsInput {
@@ -20,78 +11,12 @@ pub struct ListFulfillmentsInput {
     pub customer_id: Option<Uuid>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Validate, ToSchema)]
-pub struct CreateFulfillmentInput {
-    pub order_id: Uuid,
-    pub shipping_option_id: Option<Uuid>,
-    pub customer_id: Option<Uuid>,
-    #[validate(length(max = 100))]
-    pub carrier: Option<String>,
-    #[validate(length(max = 100))]
-    pub tracking_number: Option<String>,
-    pub items: Option<Vec<CreateFulfillmentItemInput>>,
-    pub metadata: Value,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, Validate, ToSchema)]
-pub struct CreateFulfillmentItemInput {
-    pub order_line_item_id: Uuid,
-    #[validate(range(min = 1))]
-    pub quantity: i32,
-    pub metadata: Value,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, Validate, ToSchema)]
-pub struct FulfillmentItemQuantityInput {
-    pub fulfillment_item_id: Uuid,
-    #[validate(range(min = 1))]
-    pub quantity: i32,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, Validate, ToSchema)]
-pub struct ShipFulfillmentInput {
-    #[validate(length(min = 1, max = 100))]
-    #[validate(custom(function = "validate_non_blank_text"))]
-    pub carrier: String,
-    #[validate(length(min = 1, max = 100))]
-    #[validate(custom(function = "validate_non_blank_text"))]
-    pub tracking_number: String,
-    pub items: Option<Vec<FulfillmentItemQuantityInput>>,
-    pub metadata: Value,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, Validate, ToSchema)]
-pub struct DeliverFulfillmentInput {
-    #[validate(length(max = 255))]
-    pub delivered_note: Option<String>,
-    pub items: Option<Vec<FulfillmentItemQuantityInput>>,
-    pub metadata: Value,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-pub struct ReopenFulfillmentInput {
-    pub items: Option<Vec<FulfillmentItemQuantityInput>>,
-    pub metadata: Value,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, Validate, ToSchema)]
-pub struct ReshipFulfillmentInput {
-    #[validate(length(min = 1, max = 100))]
-    #[validate(custom(function = "validate_non_blank_text"))]
-    pub carrier: String,
-    #[validate(length(min = 1, max = 100))]
-    #[validate(custom(function = "validate_non_blank_text"))]
-    pub tracking_number: String,
-    pub items: Option<Vec<FulfillmentItemQuantityInput>>,
-    pub metadata: Value,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, Validate, ToSchema)]
-pub struct CancelFulfillmentInput {
-    #[validate(length(max = 500))]
-    pub reason: Option<String>,
-    pub metadata: Value,
-}
+#[cfg(test)]
+use rustok_fulfillment_ports::{
+    CancelFulfillmentInput, DeliverFulfillmentInput, ReshipFulfillmentInput, ShipFulfillmentInput,
+};
+#[cfg(test)]
+use validator::Validate;
 
 #[cfg(test)]
 mod tests {

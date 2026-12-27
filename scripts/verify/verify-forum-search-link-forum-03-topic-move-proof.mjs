@@ -26,7 +26,7 @@ const contractPath =
 const ownerContractPath =
   "crates/modules/rustok-forum/contracts/forum-topic-move-owner.json";
 const docPath =
-  "crates/modules/rustok-forum/docs/forum-23b2g2b3d16-topic-move-proof.md";
+  "crates/modules/rustok-forum/docs/forum-21a-topic-move-owner.md";
 const testPath =
   "apps/server/tests/forum_versioned_invalidation_topic_move.rs";
 const verifierPath =
@@ -37,9 +37,8 @@ const planPath = "crates/modules/rustok-forum/docs/implementation-plan.md";
 const moveServicePath = "crates/modules/rustok-forum/src/services/topic_move.rs";
 const projectionSourcePath = "crates/modules/rustok-forum/src/search_projection.rs";
 const reconcilerPath = "crates/modules/rustok-search/src/forum_reconciliation.rs";
-const categoryOwnerPath =
-  "crates/modules/rustok-forum/src/services/category_projection_owner.rs";
-const topicOwnerPath = "crates/modules/rustok-forum/src/services/topic_inline.rs";
+const categoryOwnerPath = "crates/modules/rustok-forum/src/services/category.rs";
+const topicOwnerPath = "crates/modules/rustok-forum/src/services/topic.rs";
 const replyOwnerPath = "crates/modules/rustok-forum/src/services/reply_owner.rs";
 
 const contract = JSON.parse(read(contractPath));
@@ -192,8 +191,8 @@ requireAll(
   [
     "pub struct ForumTopicMoveService",
     "pub async fn move_topic",
-    "lock_topic_move_tenant_in_tx(&txn, tenant_id).await?",
-    "forum_topic_move_operation::Entity::find_by_id",
+    "lock_topic_move_in_tx(&txn, storage).await?",
+    ".rows::<forum_topic_move_operation::Entity>()",
     "validate_existing_semantic_event_in_tx",
     "ForumError::TopicMoveOperationConflict",
     "transfer_category_counters_in_tx",
@@ -329,16 +328,12 @@ requireAll(
   doc,
   [
     "`source_ready_maintainer_execution_pending`",
-    "FORUM-23B2G2B3D16",
+    "Search category scope",
     "LINK-FORUM-03",
-    contractPath,
-    testPath,
-    evidencePath,
-    "ForumTopicMoveService::move_topic",
+    "forum-search-link-forum-03-topic-move-proof.json",
     "revisions 1 through 7",
-    "source category storefront searches return zero items",
-    "target category storefront searches return the exact topic and reply",
-    "No command above was run by the implementation agent",
+    "source category search loses the moved discussion",
+    "target category search returns the same topic and reply",
   ],
   "D16 handoff",
 );

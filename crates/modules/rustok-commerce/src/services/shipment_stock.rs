@@ -4,9 +4,10 @@ use async_trait::async_trait;
 use rustok_api::{PortCallPolicy, PortContext, PortError};
 use rustok_fulfillment::providers::FulfillmentProviderRegistry;
 use rustok_fulfillment::{
-    FulfillmentAdminCommandRuntime, FulfillmentService, PreparedShipmentStock, ShipmentStockAction,
-    ShipmentStockError, ShipmentStockPort, ShipmentStockRequest, ShipmentStockScope,
+    FulfillmentService, PreparedShipmentStock, ShipmentStockAction, ShipmentStockError,
+    ShipmentStockPort, ShipmentStockRequest, ShipmentStockScope,
 };
+use rustok_fulfillment_ports::FulfillmentAdminCommandRuntime;
 use rustok_inventory_ports::{
     InventoryShipmentNativePort, ShipmentStockAction as InventoryShipmentAction,
     ShipmentStockBatch, ShipmentStockLine,
@@ -67,7 +68,7 @@ impl ShipmentStockPort for InventoryShipmentStockPort {
             || scope.order_id.is_nil()
             || scope.fulfillment_id.is_nil()
             || scope.items.is_empty()
-            || scope.items.len() > rustok_fulfillment::MAX_SHIPMENT_STOCK_ITEMS
+            || scope.items.len() > rustok_fulfillment_ports::MAX_SHIPMENT_STOCK_ITEMS
         {
             return Err(binding_unverified());
         }
@@ -269,10 +270,12 @@ pub fn fulfillment_admin_command_runtime(
     order_reads: Arc<dyn OrderReadPort>,
     inventory: Option<InventoryShipmentNativePort<DatabaseTransaction>>,
 ) -> FulfillmentAdminCommandRuntime {
-    FulfillmentAdminCommandRuntime::in_process_with_shipment_stock(
-        db,
-        provider_registry,
-        inventory_shipment_stock_port(order_reads, inventory),
+    FulfillmentAdminCommandRuntime::new(
+        rustok_fulfillment::in_process_fulfillment_admin_command_port_with_shipment_stock(
+            db,
+            provider_registry,
+            inventory_shipment_stock_port(order_reads, inventory),
+        ),
     )
 }
 

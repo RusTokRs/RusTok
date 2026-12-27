@@ -32,13 +32,13 @@ const forbid = (source, marker, label) => {
 need(commandContract, 'pub trait ShippingOptionAdminCommandPort: Send + Sync', 'published Fulfillment command port');
 
 for (const marker of [
-  'shared_get::<rustok_fulfillment_ports::ShippingOptionAdminCommandBinding>()',
+  'shared_get::<ShippingOptionAdminCommandBinding>()',
   'ShippingOptionAdminCommandRuntime::from_module_writer',
-  'shared_get::<rustok_fulfillment::ShippingOptionAdminCommandRuntime>()',
-  'server.shared_get::<rustok_fulfillment::ShippingOptionAdminCommandRuntime>()',
-  'rustok_fulfillment::ShippingOptionAdminCommandRuntime::in_process(',
-  'server.shared_insert(runtime.clone());',
-  'host.with_shared_value(runtime)',
+  'host.shared_get::<Option<Write>>()',
+  'shared_get::<ShippingOptionAdminCommandRuntime>()',
+  'rustok_fulfillment::in_process_shipping_option_admin_command_port(',
+  'server.shared_insert(registered.clone());',
+  'host.with_shared_value(writer)',
 ]) need(server, marker, 'server host composition');
 
 for (const marker of [
@@ -46,15 +46,16 @@ for (const marker of [
   'shipping_option_admin_command_runtime: ShippingOptionAdminCommandRuntime',
   'pub fn shipping_option_admin_command_runtime(&self) -> ShippingOptionAdminCommandRuntime',
   '.shared_get::<ShippingOptionAdminCommandRuntime>()',
-  'commerce GraphQL requires ShippingOptionAdminCommandRuntime in host composition',
+  'selected_shipping_option_admin_command_from_host(inputs.host())',
   'pub(crate) fn shipping_option_admin_command_runtime_from_context(',
-  '.map(CommerceGraphqlRuntimeData::shipping_option_admin_command_runtime)',
-  'ShippingOptionAdminCommandRuntime::in_process(db)',
+  'return data.shipping_option_admin_command_runtime()',
+  'ShippingOptionAdminCommandRuntime::unavailable',
 ]) need(graphqlRuntime, marker, 'GraphQL runtime composition');
+forbid(graphqlRuntime, 'ShippingOptionAdminCommandRuntime::in_process(', 'no local command fallback');
 
 for (const marker of [
-  'shipping_option_admin_command_runtime: rustok_fulfillment::ShippingOptionAdminCommandRuntime',
-  'shared_get::<rustok_fulfillment::ShippingOptionAdminCommandRuntime>()',
+  'rustok_fulfillment_ports::ShippingOptionAdminCommandRuntime',
+  'selected_shipping_option_admin_command_from_host(runtime)',
   'fn shipping_option_admin_command_port(',
 ]) need(httpRuntime, marker, 'REST runtime shares owner capability');
 

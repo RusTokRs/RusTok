@@ -58,6 +58,7 @@ const fulfillmentLib = read('crates/modules/rustok-fulfillment/src/lib.rs');
 const fulfillmentStage = read(
   'crates/modules/rustok-commerce/src/services/checkout_fulfillment_stages.rs',
 );
+const fulfillmentHostComposition = read('apps/server/src/services/commerce_provider_runtime.rs');
 const fulfillmentAdminCommand = read(
   'crates/modules/rustok-fulfillment/src/admin_command.rs',
 );
@@ -142,9 +143,9 @@ for (const [source, value, label] of [
   ],
   [fulfillmentLib, 'pub mod status;', 'fulfillment status module export'],
   [
-    fulfillmentStage,
-    'in_process_checkout_fulfillment_execution_port',
-    'mounted fulfillment typed root factory',
+    fulfillmentHostComposition,
+    'rustok_fulfillment::in_process_checkout_fulfillment_execution_port',
+    'host-selected fulfillment typed root factory',
   ],
   [
     fulfillmentAdminCommand,

@@ -23,7 +23,13 @@ fn paid_order_recovery_owns_fulfillment_label_execution() {
     assert!(handler.contains("DomainEvent::OrderStatusChanged"));
     assert!(handler.contains("new_status == \"paid\""));
     let owner = include_str!("../../rustok-fulfillment/src/admin_create_command.rs");
-    assert!(recovery.contains(".retry_create_label("));
+    let adapter = include_str!("../../rustok-fulfillment/src/paid_label_recovery.rs");
+    assert!(recovery.contains(".retry_pending_label("));
+    assert!(adapter.contains(".retry_create_label("));
+    for source in [handler, recovery, sweep] {
+        assert!(!source.contains("FulfillmentProviderOperationJournal"));
+        assert!(!source.contains("fulfillment_provider_registry:"));
+    }
     assert!(!recovery.contains(".execute_create_label("));
     assert!(owner.contains(".claim_execution("));
     assert!(owner.contains(".mark_provider_succeeded("));
@@ -167,10 +173,50 @@ async fn paid_order_sweep_does_not_starve_earlier_ready_ops_before_later_orphans
         .unwrap();
     }
 
-    let sweep = PaidOrderCreateLabelSweepService::new(
+    let port = rustok_fulfillment::in_process_paid_order_label_recovery_port(
         db.clone(),
         FulfillmentProviderRegistry::with_manual_provider(),
     );
+    let context = rustok_api::PortContext::new(
+        tenant_id.to_string(),
+        rustok_api::PortActor::service(rustok_fulfillment_ports::PAID_LABEL_RECOVERY_ACTOR),
+        "und",
+        "label-test",
+    )
+    .with_deadline(std::time::Duration::from_secs(30));
+    let mut wrong_actor = context.clone();
+    wrong_actor.actor = rustok_api::PortActor::user(Uuid::new_v4().to_string());
+    assert!(
+        port.list_pending_for_order(wrong_actor, order_id)
+            .await
+            .is_err()
+    );
+    let rows = port
+        .list_pending_for_order(context.clone(), order_id)
+        .await
+        .unwrap();
+    assert_eq!(rows.len(), 1);
+    let mut changed = rows[0].clone();
+    changed.order_id = Uuid::new_v4();
+    assert!(
+        port.retry_pending_label(context.clone(), changed)
+            .await
+            .is_err()
+    );
+    let mut changed = rows[0].clone();
+    changed.provider_id = "substituted-carrier".into();
+    assert!(
+        port.retry_pending_label(context.clone(), changed)
+            .await
+            .is_err()
+    );
+    let retained = rustok_fulfillment::FulfillmentProviderOperationJournal::new(db.clone())
+        .get_snapshot(tenant_id, ready_operation_id)
+        .await
+        .unwrap();
+    assert_eq!(retained.status, PROVIDER_OPERATION_PENDING);
+    assert_eq!(retained.idempotency_key, "ready-k1");
+    let sweep = PaidOrderCreateLabelSweepService::new(db.clone(), port);
 
     let first_report = sweep.process_pending_once(1).await.unwrap();
     assert_eq!(

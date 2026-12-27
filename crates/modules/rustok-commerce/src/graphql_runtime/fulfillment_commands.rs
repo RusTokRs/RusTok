@@ -1,18 +1,19 @@
 use std::sync::Arc;
 
-use rustok_fulfillment::{
-    FulfillmentAdminCommandPort, FulfillmentAdminCommandRuntime, FulfillmentAdminCreateCommandPort,
-    FulfillmentAdminCreateCommandRuntime, providers::FulfillmentProviderRegistry,
+use async_graphql::Context;
+use rustok_api::{HostRuntimeContext, graphql::GraphqlRuntimeInputs};
+use rustok_fulfillment_ports::{
+    FulfillmentAdminCommandBinding, FulfillmentAdminCommandPort, FulfillmentAdminCommandRuntime,
+    FulfillmentAdminCreateCommandBinding, FulfillmentAdminCreateCommandPort,
+    FulfillmentAdminCreateCommandRuntime,
 };
-use rustok_inventory_ports::InventoryShipmentNativePort;
-use sea_orm::{DatabaseConnection, DatabaseTransaction};
 
 /// Host-selected Fulfillment owner commands consumed by mounted Commerce GraphQL mutations.
 ///
 /// Commerce composes the existing lifecycle and manual-create command capabilities but does not
 /// own Fulfillment persistence, provider journals, or provider execution. Hosts may inject either
-/// owner runtime independently; missing capabilities use the Fulfillment-owned in-process adapters
-/// with the deployment-selected provider registry.
+/// owner capability independently; missing selection is typed unavailable.
+/// Native construction stays at the host composition root.
 #[derive(Clone)]
 pub struct CommerceFulfillmentCommandRuntime {
     lifecycle_commands: FulfillmentAdminCommandRuntime,
@@ -30,57 +31,58 @@ impl CommerceFulfillmentCommandRuntime {
         }
     }
 
-    pub fn in_process(
-        db: DatabaseConnection,
-        provider_registry: FulfillmentProviderRegistry,
-        order_reads: Arc<dyn rustok_order::OrderReadPort>,
-        inventory: Option<InventoryShipmentNativePort<DatabaseTransaction>>,
-    ) -> Self {
-        let stock = crate::inventory_shipment_stock_port(order_reads, inventory);
-        Self::in_process_with_shipment_stock(db, provider_registry, stock)
+    pub(crate) fn from_graphql_inputs(inputs: &GraphqlRuntimeInputs) -> Self {
+        Self::from_host(inputs.host())
     }
 
-    /// In-process runtime whose lifecycle commands move stock through `shipment_stock`.
-    pub fn in_process_with_shipment_stock(
-        db: DatabaseConnection,
-        provider_registry: FulfillmentProviderRegistry,
-        shipment_stock: Arc<dyn rustok_fulfillment::ShipmentStockPort>,
-    ) -> Self {
+    pub(crate) fn from_host(host: &HostRuntimeContext) -> Self {
         Self::new(
-            FulfillmentAdminCommandRuntime::in_process_with_shipment_stock(
-                db.clone(),
-                provider_registry.clone(),
-                shipment_stock,
-            ),
-            FulfillmentAdminCreateCommandRuntime::in_process(db, provider_registry),
+            selected_fulfillment_admin_command_from_host(host),
+            selected_fulfillment_admin_create_command_from_host(host),
         )
     }
 
-    pub(crate) fn from_graphql_inputs(
-        inputs: &rustok_api::graphql::GraphqlRuntimeInputs,
-        order_reads: Arc<dyn rustok_order::OrderReadPort>,
-    ) -> Result<Self, super::CommerceGraphqlRuntimeError> {
-        let provider_registry = inputs
-            .shared_get::<FulfillmentProviderRegistry>()
-            .unwrap_or_else(FulfillmentProviderRegistry::with_manual_provider);
-        let lifecycle_commands = match inputs.shared_get::<FulfillmentAdminCommandRuntime>() {
-            Some(runtime) => runtime,
-            None => crate::fulfillment_admin_command_runtime(
-                inputs.db_clone(),
-                provider_registry.clone(),
-                order_reads,
-                super::selected_inventory_shipment_from_host(inputs.host()),
-            ),
-        };
-        let create_commands = inputs
-            .shared_get::<FulfillmentAdminCreateCommandRuntime>()
+    pub(crate) fn from_detached_context(ctx: &Context<'_>) -> Self {
+        if let Some(inputs) = ctx.data_opt::<GraphqlRuntimeInputs>() {
+            return Self::from_host(inputs.host());
+        }
+        type Lifecycle = Arc<dyn FulfillmentAdminCommandPort>;
+        type Create = Arc<dyn FulfillmentAdminCreateCommandPort>;
+        let legacy = ctx.data_opt::<Self>();
+        let lifecycle = ctx
+            .data_opt::<Option<Lifecycle>>()
+            .cloned()
             .unwrap_or_else(|| {
-                FulfillmentAdminCreateCommandRuntime::in_process(
-                    inputs.db_clone(),
-                    provider_registry.clone(),
-                )
+                ctx.data_opt::<FulfillmentAdminCommandBinding>()
+                    .and_then(|binding| binding.writer())
+                    .or_else(|| ctx.data_opt::<Lifecycle>().cloned())
+                    .or_else(|| {
+                        ctx.data_opt::<FulfillmentAdminCommandRuntime>()
+                            .map(|runtime| runtime.command_port())
+                    })
+                    .or_else(|| legacy.map(Self::lifecycle_command_port))
             });
-        Ok(Self::new(lifecycle_commands, create_commands))
+        let create = ctx
+            .data_opt::<Option<Create>>()
+            .cloned()
+            .unwrap_or_else(|| {
+                ctx.data_opt::<FulfillmentAdminCreateCommandBinding>()
+                    .and_then(|binding| binding.writer())
+                    .or_else(|| ctx.data_opt::<Create>().cloned())
+                    .or_else(|| {
+                        ctx.data_opt::<FulfillmentAdminCreateCommandRuntime>()
+                            .map(|runtime| runtime.command_port())
+                    })
+                    .or_else(|| legacy.map(Self::create_command_port))
+            });
+        Self::new(
+            lifecycle
+                .map(FulfillmentAdminCommandRuntime::new)
+                .unwrap_or_else(FulfillmentAdminCommandRuntime::unavailable),
+            create
+                .map(FulfillmentAdminCreateCommandRuntime::new)
+                .unwrap_or_else(FulfillmentAdminCreateCommandRuntime::unavailable),
+        )
     }
 
     /// Wraps the lifecycle commands so shipped/delivered fulfillments advance the order status.
@@ -101,4 +103,48 @@ impl CommerceFulfillmentCommandRuntime {
     pub fn create_command_port(&self) -> Arc<dyn FulfillmentAdminCreateCommandPort> {
         self.create_commands.command_port()
     }
+}
+
+pub(crate) fn selected_fulfillment_admin_command_from_host(
+    host: &HostRuntimeContext,
+) -> FulfillmentAdminCommandRuntime {
+    type Lifecycle = Arc<dyn FulfillmentAdminCommandPort>;
+    host.shared_get::<Option<Lifecycle>>()
+        .unwrap_or_else(|| {
+            host.shared_get::<FulfillmentAdminCommandBinding>()
+                .and_then(|binding| binding.writer())
+                .or_else(|| host.shared_get::<Lifecycle>())
+                .or_else(|| {
+                    host.shared_get::<FulfillmentAdminCommandRuntime>()
+                        .map(|runtime| runtime.command_port())
+                })
+                .or_else(|| {
+                    host.shared_get::<CommerceFulfillmentCommandRuntime>()
+                        .map(|runtime| runtime.lifecycle_command_port())
+                })
+        })
+        .map(FulfillmentAdminCommandRuntime::new)
+        .unwrap_or_else(FulfillmentAdminCommandRuntime::unavailable)
+}
+
+pub(crate) fn selected_fulfillment_admin_create_command_from_host(
+    host: &HostRuntimeContext,
+) -> FulfillmentAdminCreateCommandRuntime {
+    type Create = Arc<dyn FulfillmentAdminCreateCommandPort>;
+    host.shared_get::<Option<Create>>()
+        .unwrap_or_else(|| {
+            host.shared_get::<FulfillmentAdminCreateCommandBinding>()
+                .and_then(|binding| binding.writer())
+                .or_else(|| host.shared_get::<Create>())
+                .or_else(|| {
+                    host.shared_get::<FulfillmentAdminCreateCommandRuntime>()
+                        .map(|runtime| runtime.command_port())
+                })
+                .or_else(|| {
+                    host.shared_get::<CommerceFulfillmentCommandRuntime>()
+                        .map(|runtime| runtime.create_command_port())
+                })
+        })
+        .map(FulfillmentAdminCreateCommandRuntime::new)
+        .unwrap_or_else(FulfillmentAdminCreateCommandRuntime::unavailable)
 }

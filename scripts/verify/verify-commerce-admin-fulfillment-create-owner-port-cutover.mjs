@@ -33,6 +33,7 @@ const ownerCreate = read(
   "crates/modules/rustok-fulfillment/src/admin_create_command.rs",
 );
 const plan = read("crates/modules/rustok-commerce/docs/implementation-plan.md");
+const publicCommands = read("crates/modules/rustok-fulfillment/ports/src/admin_commands.rs");
 
 
 requireText(
@@ -219,12 +220,12 @@ requireText(
   "Fulfillment create runtime export",
 );
 requireText(
-  ownerCreate,
+  publicCommands,
   "pub trait FulfillmentAdminCreateCommandPort",
   "Fulfillment create owner trait",
 );
 requireText(
-  ownerCreate,
+  publicCommands,
   "pub struct FulfillmentAdminCreateCommandRuntime",
   "Fulfillment create owner runtime",
 );
@@ -334,13 +335,13 @@ requireText(
 );
 requireText(
   httpRuntime,
-  ".shared_get::<rustok_fulfillment::FulfillmentAdminCreateCommandRuntime>()",
+  "selected_fulfillment_admin_create_command_from_host(runtime)",
   "host-selected create runtime preference",
 );
 requireText(
-  httpRuntime,
-  "rustok_fulfillment::FulfillmentAdminCreateCommandRuntime::in_process(",
-  "built-in create owner fallback",
+  read("apps/server/src/services/commerce_provider_runtime.rs"),
+  "rustok_fulfillment::in_process_fulfillment_admin_create_command_port(",
+  "host-only built-in create owner",
 );
 requireText(
   httpRuntime,

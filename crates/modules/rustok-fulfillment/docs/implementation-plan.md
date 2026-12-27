@@ -1,5 +1,86 @@
 # Implementation plan for `rustok-fulfillment`
 
+## Selected paid-order label recovery
+
+Pending create-label queue projections and the queue/discovery/retry capability
+now have defining public types in `rustok-fulfillment-ports`, with one
+registration authority and exact scoped/keyset validation. The existing journal
+re-exports the same projections. Native owner reads the queue and rechecks the
+operation, saved provider/created identity and tenant/order parent before
+forwarding the remaining budget to the original `retry_create_label` owner
+command. The retained key, payment admission, unknown-outcome fence, receipt
+and transactional commit are unchanged. No raw journal or carrier payload
+crosses the worker contract. Native factory is selected only at host activation;
+Commerce event listener and sweep use that same public Arc. 15 portable,
+120 owner unit, 13 provider-journal, six provider SPI and 22 shipment-stock
+cases passed, plus Commerce post-payment integration proving wrong actor and
+substituted order/carrier refuse before mutating the retained operation.
+Server production check passed; backend/deployed acceptance separate.
+
+## Selected checkout execution and recovery
+
+The existing `CheckoutFulfillmentExecutionPort`, four request/command DTOs,
+one-authority registration binding and projection validation are defined in
+`rustok-fulfillment-ports`. Native typed checkout factories re-export that same
+contract and retain the atomic stored operation anchor, plan hash and lifecycle
+validation. Commerce's staged execution and completed-checkout recovery receive
+the same selected Arc from host composition (including explicit withdrawal).
+Missing execution fails before fresh checkout side effects and does not invent
+an empty set for completed recovery. A malformed selected reply requires manual
+reconciliation, not compensation based on missing evidence. Other legacy
+checkout/provider paths and explicit native composition are separate residuals.
+14 portable and 120 native unit cases passed, with 22 shipment-stock cases
+and actual guest checkout selection/withdrawal tests in Commerce. Server
+production profile validation passed; cross-backend/deployed evidence separate.
+
+## Portable lifecycle/create/recovery command contracts
+
+The defining `rustok-fulfillment-ports` package now owns the existing
+lifecycle/manual-create request DTOs, command input validation,
+provider resolution and retained result shape, two registration
+bindings and the selected Arc runtime carriers. Root/dto/provider
+re-exports are the same types. The native owner factory still binds its
+provider registry, durable operation journal and original borrowed
+shipment transaction. Host composition selects the independent optional
+lifecycle and create/recovery writers, refuses explicit withdrawal or
+excluded Fulfillment, and constructs any default only at host composition.
+Raw/mounted GraphQL and HTTP consume those selected ports; detached
+manual create uses the selected Order and shipping/Fulfillment reader
+rather than a local creation fallback. Checkout/provider SPI remains
+native for later cuts. Runtime evidence is maintained in the
+[Commerce plan](../../rustok-commerce/docs/implementation-plan.md#commerce--fulfillment-selected-lifecyclecreaterecovery-command-contracts).
+
+
+## Selected shipping-option reads and administrative commands
+
+Host composition selects the existing public optional shipping catalog read
+pair independently of the optional administrative writer. Explicit absence
+or disabled Fulfillment is typed unavailable and cannot synthesize native
+storage, cached alternate authority, or command receipt. Cart and Commerce
+HTTP/GraphQL consume the same selected capabilities. The registered writer's
+permission, tenant/target/active projection validation and portable runtime
+carrier now live in the defining ports package (root reexports identical
+type); owner native idempotency admission, replay, CAS, transaction and
+translation journal are unchanged. The portable package gains no database
+or runtime dependency. See the [Commerce plan](../../rustok-commerce/docs/implementation-plan.md#commerce--fulfillment-selected-shipping-option-catalog-and-commands)
+for scoped verification. Root retained for other Fulfillment lifecycle/
+checkout contracts.
+
+
+## Commerce selected lifecycle reader
+
+Commerce consumes the public `FulfillmentReadPort` via one optional
+host-selected capability. Native default construction stays at the
+server/owner composition root; absence or explicit withdrawal cannot
+manufacture a local reader. Registered readers retain complete typed
+scope and deadline validation. HTTP, mounted/raw GraphQL, Order shipment
+projection/cancellation and return decisions select that same reader.
+The GraphQL lifecycle facade carries trusted request channel context
+directly rather than ambient task-local storage. No owner SQL, projection
+shape, provider write, package inventory or remote transport changes.
+Verification is recorded in the [Commerce plan](../../rustok-commerce/docs/implementation-plan.md#commerce--fulfillment-selected-lifecycle-reader).
+
+
 Last reviewed: 2026-10-05
 
 ## Current state

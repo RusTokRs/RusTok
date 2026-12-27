@@ -5,9 +5,9 @@ use rustok_fulfillment_ports::ShippingOptionReadPort;
 use uuid::Uuid;
 
 pub(crate) fn storefront_shipping_option_read_port(
-    db: sea_orm::DatabaseConnection,
+    ctx: &async_graphql::Context<'_>,
 ) -> Arc<dyn ShippingOptionReadPort> {
-    crate::graphql_runtime::shipping_option_read_runtime_for_current_graphql_scope(db)
+    crate::graphql_runtime::shipping_option_read_runtime_from_context(ctx)
         .shipping_option_read_port()
 }
 

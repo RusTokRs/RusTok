@@ -8,7 +8,7 @@ use rustok_backup_ports::{
 };
 use sea_orm::{AccessMode, ConnectionTrait, IsolationLevel, TransactionTrait};
 
-use crate::{ControlDatabaseConfig, RecoveryLedger, catalog, schedule, valid_sha256, verify_pin};
+use crate::{ControlDatabaseConfig, RecoveryLedger, catalog, schedule, verify_pin};
 
 /// Embedded installation-wide read provider. Resolves no secrets before
 /// canonical host admission. Does not mint authority or run a worker.
@@ -32,14 +32,7 @@ async fn read_overview(
     if !current_host_authority().is_some_and(|authority| authority.allows(HostAuthority::Read)) {
         return Err(BackupReadError::Forbidden);
     }
-    if !(1..=100).contains(&request.limit)
-        || request
-            .after
-            .as_deref()
-            .is_some_and(|value| !valid_sha256(value))
-    {
-        return Err(BackupReadError::InvalidPage);
-    }
+    request.validate()?;
     let config = config().map_err(|_| BackupReadError::Unavailable)?;
     let limit = u16::try_from(request.limit).map_err(|_| BackupReadError::InvalidPage)?;
     match tokio::time::timeout(Duration::from_secs(5), async {

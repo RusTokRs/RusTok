@@ -4,7 +4,6 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
-use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::{FulfillmentError, FulfillmentResult};
@@ -111,8 +110,7 @@ pub(crate) fn validate_durable_provider_payload(
     Ok(())
 }
 
-/// Stable identifier of the built-in manual fulfillment provider.
-pub const MANUAL_FULFILLMENT_PROVIDER_ID: &str = "manual";
+pub use rustok_fulfillment_ports::MANUAL_FULFILLMENT_PROVIDER_ID;
 
 /// Provider capabilities advertised to checkout orchestration and admin tooling.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -497,13 +495,7 @@ pub struct FulfillmentProviderOperationRequest {
     pub metadata: Value,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, ToSchema)]
-pub struct FulfillmentProviderOperationResult {
-    pub provider_id: String,
-    pub external_reference: Option<String>,
-    pub tracking_number: Option<String>,
-    pub metadata: Value,
-}
+pub use rustok_fulfillment_ports::FulfillmentProviderOperationResult;
 
 /// Transport-neutral carrier webhook delivery passed to provider adapters before
 /// replay-safe lifecycle handling is delegated back to `FulfillmentService`.

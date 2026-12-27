@@ -340,7 +340,7 @@ fn current_shipping_selections(
 
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn validate_selected_shipping_option(
-    db: &sea_orm::DatabaseConnection,
+    ctx: &async_graphql::Context<'_>,
     tenant_id: Uuid,
     cart: &crate::dto::CartResponse,
     selected_shipping_option_id: Option<Uuid>,
@@ -360,7 +360,7 @@ pub(crate) async fn validate_selected_shipping_option(
             "read-option",
         );
     let shipping_option_read_port =
-        super::shipping_option_read_context::storefront_shipping_option_read_port(db.clone());
+        super::shipping_option_read_context::storefront_shipping_option_read_port(ctx);
     let requested_currency_code_length = currency_code.chars().count();
     let requested_selection_count = shipping_selections
         .map(|selections| selections.len())

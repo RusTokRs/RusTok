@@ -4,6 +4,7 @@ mod posting_cooldown;
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
+use rustok_api::StorageScope;
 use rustok_core::{MigrationSource, SecurityContext, UserRole};
 use rustok_events::{DomainEvent, EventEnvelope};
 use rustok_forum::{
@@ -179,9 +180,13 @@ async fn topic_move_is_atomic_idempotent_and_append_only() -> TestResult<()> {
         reason: "Consolidate the discussion under the canonical category".to_string(),
     };
 
-    let service = ForumTopicMoveService::new(db.clone(), event_bus.clone());
+    let service = ForumTopicMoveService::new(
+        db.clone(),
+        event_bus.clone(),
+        StorageScope::try_from(tenant_id)?,
+    );
     let moved = service
-        .move_topic(tenant_id, topic_id, admin.clone(), input.clone())
+        .move_topic(topic_id, admin.clone(), input.clone())
         .await?;
     assert_eq!(moved.operation_id, operation_id);
     assert_eq!(moved.event_id, operation_id);
@@ -218,9 +223,26 @@ async fn topic_move_is_atomic_idempotent_and_append_only() -> TestResult<()> {
     assert_eq!(targets, expected_targets);
 
     let replay = service
-        .move_topic(tenant_id, topic_id, admin.clone(), input.clone())
+        .move_topic(topic_id, admin.clone(), input.clone())
         .await?;
     assert_eq!(replay, moved);
+
+    let foreign_scope_id = Uuid::new_v4();
+    let foreign_actor_id = Uuid::new_v4();
+    insert_user(&db, foreign_scope_id, foreign_actor_id).await?;
+    let foreign_replay = ForumTopicMoveService::new(
+        db.clone(),
+        event_bus.clone(),
+        StorageScope::try_from(foreign_scope_id)?,
+    )
+    .move_topic(
+        topic_id,
+        SecurityContext::new(UserRole::Admin, Some(foreign_actor_id)),
+        input,
+    )
+    .await;
+    assert!(matches!(foreign_replay, Err(ForumError::TopicNotFound(id)) if id == topic_id));
+    assert_eq!(move_operation_count(&db, foreign_scope_id).await?, 0);
     assert_eq!(move_operation_count(&db, tenant_id).await?, 1);
     assert_eq!(
         projection_root_ids(&db, tenant_id).await?,
@@ -231,7 +253,6 @@ async fn topic_move_is_atomic_idempotent_and_append_only() -> TestResult<()> {
 
     let conflict = service
         .move_topic(
-            tenant_id,
             topic_id,
             admin.clone(),
             MoveForumTopicInput {
@@ -249,7 +270,6 @@ async fn topic_move_is_atomic_idempotent_and_append_only() -> TestResult<()> {
 
     let same_category = service
         .move_topic(
-            tenant_id,
             topic_id,
             admin.clone(),
             MoveForumTopicInput {
@@ -322,10 +342,10 @@ async fn topic_move_rejects_foreign_and_archived_targets_without_partial_state()
     .await?;
 
     let baseline_projection_ids = projection_root_ids(&db, tenant_id).await?;
-    let service = ForumTopicMoveService::new(db.clone(), event_bus);
+    let service =
+        ForumTopicMoveService::new(db.clone(), event_bus, StorageScope::try_from(tenant_id)?);
     let archived = service
         .move_topic(
-            tenant_id,
             topic_id,
             admin.clone(),
             MoveForumTopicInput {
@@ -339,7 +359,6 @@ async fn topic_move_rejects_foreign_and_archived_targets_without_partial_state()
 
     let foreign = service
         .move_topic(
-            tenant_id,
             topic_id,
             admin,
             MoveForumTopicInput {
