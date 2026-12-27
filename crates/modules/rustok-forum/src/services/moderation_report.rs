@@ -84,10 +84,6 @@ impl ForumModerationReportService {
         if !reportable_topic_status(&topic, &security) {
             return Err(ForumError::TopicNotFound(topic_id));
         }
-        let revision =
-            current_subject_revision(&txn, tenant_id, ModerationSubjectKind::ForumTopic, topic_id)
-                .await
-                .map_err(map_intake_port_error)?;
         if !topic_write_audience_allows_in_tx(
             &self.db,
             &txn,
@@ -107,6 +103,14 @@ impl ForumModerationReportService {
                 "Forum authors cannot report their own topic".to_string(),
             ));
         }
+
+        // Hidden subjects must be indistinguishable from missing ones even
+        // when a later revision lookup would fail. Keep the revision read in
+        // the same locked transaction, after the audience and author gates.
+        let revision =
+            current_subject_revision(&txn, tenant_id, ModerationSubjectKind::ForumTopic, topic_id)
+                .await
+                .map_err(map_intake_port_error)?;
 
         // Release the Forum transaction before calling the Moderation owner.
         txn.commit().await?;
@@ -154,10 +158,6 @@ impl ForumModerationReportService {
         if !reportable_topic_status(&topic, &security) {
             return Err(ForumError::ReplyNotFound(reply_id));
         }
-        let revision =
-            current_subject_revision(&txn, tenant_id, ModerationSubjectKind::ForumPost, reply_id)
-                .await
-                .map_err(map_intake_port_error)?;
         if !topic_write_audience_allows_in_tx(
             &self.db,
             &txn,
@@ -177,6 +177,11 @@ impl ForumModerationReportService {
                 "Forum authors cannot report their own reply".to_string(),
             ));
         }
+
+        let revision =
+            current_subject_revision(&txn, tenant_id, ModerationSubjectKind::ForumPost, reply_id)
+                .await
+                .map_err(map_intake_port_error)?;
 
         txn.commit().await?;
         self.submit(
