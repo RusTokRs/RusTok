@@ -263,7 +263,7 @@
   "canonical_resolution_contract": "crates/modules/rustok-forum/contracts/forum-topic-canonical-resolution.json",
   "canonical_resolution_documentation": "crates/modules/rustok-forum/docs/forum-21i-topic-canonical-resolution.md",
   "graphql_transport_contract": "crates/modules/rustok-forum/contracts/forum-topic-merge-graphql-transport.json",
-  "graphql_transport_documentation": "crates/modules/rustok-forum/docs/forum-21k-topic-merge-graphql-transport.md",
+  "graphql_transport_documentation": "crates/modules/rustok-forum/docs/README.md",
   "admin_ui_contract": "crates/modules/rustok-forum/contracts/forum-topic-merge-admin-ui.json",
   "admin_ui_documentation": "crates/modules/rustok-forum/docs/forum-21n-topic-merge-admin-ui.md",
   "maintainer_commands": [

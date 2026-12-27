@@ -198,7 +198,7 @@ test('rejects reconciliation that stops advancing the shared generation', () => 
     root,
     'crates/modules/rustok-blog/src/services/comment_projection.rs',
     (source) => source.replace(
-      'persist_comment_projection_in_tx(&txn, &current_post, authoritative_count)',
+      /persist_comment_projection_in_tx\(\s*storage,\s*&txn,\s*&current_post,\s*authoritative_count,?\s*\)/,
       'persist_count_without_generation(&txn, &current_post, authoritative_count)',
     ),
   ));

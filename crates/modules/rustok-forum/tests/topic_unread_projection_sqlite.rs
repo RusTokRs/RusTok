@@ -173,7 +173,7 @@ async fn unread_projection_is_bounded_visibility_aware_and_cursor_correct() {
         .expect("second reply should be created");
     read_state
         .mark_topic_read(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             reply_topic,
             reader.clone(),
             MarkForumTopicReadInput {
@@ -207,7 +207,7 @@ async fn unread_projection_is_bounded_visibility_aware_and_cursor_correct() {
         .expect("revision topic reply should be created");
     read_state
         .mark_topic_read(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             revision_topic,
             reader.clone(),
             MarkForumTopicReadInput {
@@ -247,7 +247,7 @@ async fn unread_projection_is_bounded_visibility_aware_and_cursor_correct() {
 
     let all = projection
         .list_topics_with_unread(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             reader.clone(),
             TopicUnreadCursorQuery {
                 category_id: Some(category.id),
@@ -295,7 +295,7 @@ async fn unread_projection_is_bounded_visibility_aware_and_cursor_correct() {
         .expect("moderator should hide the unread reply");
     let after_hide = projection
         .list_topics_with_unread(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             reader.clone(),
             TopicUnreadCursorQuery {
                 category_id: Some(category.id),
@@ -318,7 +318,7 @@ async fn unread_projection_is_bounded_visibility_aware_and_cursor_correct() {
 
     let first_page = projection
         .list_topics_with_unread(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             reader.clone(),
             TopicUnreadCursorQuery {
                 category_id: Some(category.id),
@@ -333,7 +333,7 @@ async fn unread_projection_is_bounded_visibility_aware_and_cursor_correct() {
     assert!(first_page.has_more);
     let second_page = projection
         .list_topics_with_unread(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             reader.clone(),
             TopicUnreadCursorQuery {
                 cursor: first_page.next_cursor.clone(),
@@ -357,7 +357,7 @@ async fn unread_projection_is_bounded_visibility_aware_and_cursor_correct() {
 
     read_state
         .mark_topic_read(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             unseen_topic,
             reader.clone(),
             MarkForumTopicReadInput {
@@ -369,7 +369,7 @@ async fn unread_projection_is_bounded_visibility_aware_and_cursor_correct() {
         .expect("opening an empty topic should persist explicit zero state");
     read_state
         .mark_topic_read(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             revision_topic,
             reader.clone(),
             MarkForumTopicReadInput {
@@ -381,7 +381,7 @@ async fn unread_projection_is_bounded_visibility_aware_and_cursor_correct() {
         .expect("reader should advance to the latest topic revision");
     let empty = projection
         .list_topics_with_unread(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             reader.clone(),
             TopicUnreadCursorQuery {
                 category_id: Some(category.id),
@@ -397,7 +397,7 @@ async fn unread_projection_is_bounded_visibility_aware_and_cursor_correct() {
 
     let anonymous_result = projection
         .list_topics_with_unread(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             anonymous,
             TopicUnreadCursorQuery {
                 category_id: Some(category.id),
@@ -483,7 +483,7 @@ async fn late_approval_below_read_position_becomes_unread() {
         .expect("position two should be approved first");
     ForumTopicReadStateService::new(db.clone())
         .mark_topic_read(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             topic_id,
             reader.clone(),
             MarkForumTopicReadInput {
@@ -497,7 +497,7 @@ async fn late_approval_below_read_position_becomes_unread() {
     let projection = ForumReadModelService::new(db.clone());
     let before_late_approval = projection
         .list_topics_with_unread(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             reader.clone(),
             TopicUnreadCursorQuery {
                 category_id: Some(category.id),
@@ -515,7 +515,7 @@ async fn late_approval_below_read_position_becomes_unread() {
         .expect("position one should be approved after the read snapshot");
     let after_late_approval = projection
         .list_topics_with_unread(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             reader,
             TopicUnreadCursorQuery {
                 category_id: Some(category.id),

@@ -329,7 +329,7 @@ impl ForumAttachmentRelationService {
             txn,
             scope.audience_facts.clone(),
             scope.taxonomy.clone(),
-            tenant_id,
+            super::storage_scope(tenant_id)?,
             target.id(),
             &scope.security,
             scope.context.clone(),

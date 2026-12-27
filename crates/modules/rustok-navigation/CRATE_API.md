@@ -5,12 +5,16 @@
 Deliberate public modules and exports:
 
 - `dto`: Navigation DTOs (`ActiveMenuBindingResponse`, `BindActiveMenuInput`, `CreateMenuInput`, `MenuItemInput`, `MenuItemResponse`, `MenuItemTranslationInput`, `MenuLocation`, `MenuResponse`, `MenuTranslationInput`)
-- `entities`: SeaORM entities (`Menu`, `MenuBinding`, `MenuItem`)
 - `error`: `NavigationError`, `NavigationResult`
 - `graphql`: Schema resolvers (`NavigationMutation`, `NavigationQuery`)
 - `module`: `NavigationModule` implementation of `RusToKModule` and `MigrationSource`
 - `services`: `MenuService`, `MenuBindingService`, and translation error code constants
 - `translation_target`: `NavigationMenuTranslationTargetProvider` for platform translation integration
+
+Services take the host's `StorageScope`. Use `MenuService::has_menu_for_location`
+to check for an existing menu during import. `ActiveMenuBindingResponse` is
+the service result. REST and GraphQL adapters attach the context identifier
+to the published binding response.
 
 ## Platform Capability Bindings
 - `NavigationModule` implements `rustok_core::module::RusToKModule` and `MigrationSource`.

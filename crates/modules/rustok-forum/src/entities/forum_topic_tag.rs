@@ -9,7 +9,6 @@ pub struct Model {
     pub id: Uuid,
     pub topic_id: Uuid,
     pub term_id: Uuid,
-    pub tenant_id: Uuid,
     pub created_at: DateTimeWithTimeZone,
 }
 

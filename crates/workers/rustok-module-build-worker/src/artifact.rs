@@ -1080,7 +1080,7 @@ fn valid_wit_identifier(value: &str) -> bool {
 #[cfg(test)]
 mod tests {
     #[cfg(target_os = "linux")]
-    use std::{fs, path::PathBuf};
+    use std::{fs, io::Write, path::PathBuf};
 
     use serde_json::json;
     #[cfg(target_os = "linux")]
@@ -1224,10 +1224,13 @@ mod tests {
             inspect_component_interface(&bytes).expect("valid component root interface");
         // Emit only the bounded root names of this generated fixture before
         // admission, so a mismatch can be diagnosed without changing policy.
-        println!(
+        writeln!(
+            std::io::stdout().lock(),
             "rendered-component-root: imports={:?} exports={:?}",
-            interface.imports, interface.exports
-        );
+            interface.imports,
+            interface.exports
+        )
+        .expect("write CI fixture evidence");
         // Compare actual binary imports/exports with the SDK's existing WIT,
         // using the worker's canonical surface comparison (not a second list).
         let wit = CANONICAL_MODULE_WIT;
@@ -1238,13 +1241,15 @@ mod tests {
             wit,
         )
         .expect("rendered component must expose exactly the admitted root surface");
-        println!(
+        writeln!(
+            std::io::stdout().lock(),
             "rendered-component: imports={} exports={} bytes={} sha256={}",
             interface.imports.len(),
             interface.exports.len(),
             bytes.len(),
             hex::encode(Sha256::digest(&bytes))
-        );
+        )
+        .expect("write CI fixture evidence");
     }
 
     /// Verify the actual pinned extractor's package/world identity and exact
@@ -1317,7 +1322,8 @@ mod tests {
             ),
             Err(WitContractError::Mismatch)
         ));
-        println!(
+        writeln!(
+            std::io::stdout().lock(),
             "rendered-extracted-wit: {}",
             json!({
                 "scope": "packaged-sdk-extracted-wit-diagnostic",
@@ -1334,7 +1340,8 @@ mod tests {
                 "expected_version": expected_version,
                 "decision": decision,
             })
-        );
+        )
+        .expect("write CI fixture evidence");
         assert_eq!(
             decision, "accepted_by_current_wit_comparator",
             "actual extracted WIT must satisfy the canonical signature contract"

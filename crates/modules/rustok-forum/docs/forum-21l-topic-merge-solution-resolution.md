@@ -6,6 +6,11 @@ This owner note records the source boundary checked by `verify-forum-topic-merge
 
 ## Source contract
 
+The GraphQL merge commands require `forum_topics:manage` in the routed scope.
+The merge transaction reads and writes the resolution audit through its
+`StorageScope`. It installs the winning solution after moving the replies,
+then adjusts the losing author's count against the final solution rows.
+
 - Owner note for `forum 21l topic merge solution resolution`.
 - Verifier: `scripts/verify/verify-forum-topic-merge-solution-policy.mjs`.
 

@@ -299,3 +299,21 @@ test("return recovery must not construct a different Inventory implementation", 
     rejected(root, "initial and recovery paths pass the same Inventory port");
   });
 });
+
+test("fresh restock must refuse a missing selected owner", () => {
+  fixture((root) => {
+    replace(root, "commerce",
+      "let port = port.ok_or_else(missing_restock_owner)?;",
+      "let port = local_inventory_owner();");
+    rejected(root, "selected goods fail closed with no owner");
+  });
+});
+
+test("stock receipt recovery cannot require fresh tracked admission", () => {
+  fixture((root) => {
+    replace(root, "commerce",
+      "let outcome = tokio::time::timeout(",
+      "assert!(port.supports_tracked_restock()); let outcome = tokio::time::timeout(");
+    rejected(root, "receipt recovery must not use fresh admission");
+  });
+});

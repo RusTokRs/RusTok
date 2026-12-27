@@ -3,17 +3,14 @@ use rustok_blog::ports::{BlogTaxonomyPort, load_post_tag_names_in_tx};
 use rustok_blog::{
     DemotedPostTranslationRecord, delete_demoted_post_in_tx, load_post_for_demotion_in_tx,
 };
-use rustok_comments::{comment, comment_thread};
+use rustok_comments::CommentsService;
 use rustok_content::{
     ContentError, ContentResult, DemotePostToTopicInput, DemotePostToTopicOutput,
     resolve_by_locale_with_fallback,
 };
 use rustok_forum::{TopicStatus, forum_topic, forum_topic_translation};
 use rustok_taxonomy::TaxonomyService;
-use sea_orm::{
-    ActiveModelTrait, ActiveValue::Set, ColumnTrait, DatabaseTransaction, EntityTrait, QueryFilter,
-    QueryOrder,
-};
+use sea_orm::{ActiveModelTrait, ActiveValue::Set, DatabaseTransaction};
 use uuid::Uuid;
 
 use crate::bridge::OwnerRoutes;
@@ -83,8 +80,19 @@ pub(crate) async fn demote_post_to_topic(
     }
 
     let topic_id = Uuid::new_v4();
-    let comment_records = load_comment_records_for_post_in_tx(txn, tenant_id, post.id).await?;
-    move_comments_to_forum_replies_in_tx(txn, tenant_id, topic_id, &comment_records).await?;
+    if !CommentsService::remove_empty_thread_for_conversion_in_tx(
+        txn,
+        storage,
+        "blog_post",
+        post.id,
+    )
+    .await
+    .map_err(|error| ContentError::Core(error.into()))?
+    {
+        return Err(ContentError::validation(
+            "Blog posts with comments cannot be demoted until Forum uses the canonical richtext contract",
+        ));
+    }
 
     let now = Utc::now();
     let topic_status_value = forum_status_for_blog_status(&post.status)?;
@@ -131,7 +139,7 @@ pub(crate) async fn demote_post_to_topic(
     sync_forum_tags_for_topic_in_tx(
         taxonomy,
         txn,
-        tenant_id,
+        storage,
         topic_id,
         &tag_names,
         &resolved.effective_locale,
@@ -140,16 +148,8 @@ pub(crate) async fn demote_post_to_topic(
 
     resequence_forum_topic_replies_in_tx(txn, tenant_id, topic_id).await?;
     refresh_forum_topic_stats_in_tx(txn, tenant_id, topic_id).await?;
-    adjust_forum_category_counters_in_tx(
-        txn,
-        tenant_id,
-        input.forum_category_id,
-        1,
-        comment_records.len() as i32,
-    )
-    .await?;
+    adjust_forum_category_counters_in_tx(txn, tenant_id, input.forum_category_id, 1, 0).await?;
 
-    delete_comments_for_post_in_tx(txn, tenant_id, post.id).await?;
     delete_demoted_post_in_tx(
         &routes.events,
         blog_taxonomy,
@@ -186,7 +186,7 @@ pub(crate) async fn demote_post_to_topic(
     Ok(DemotePostToTopicOutput {
         post_id: post.id,
         topic_id,
-        moved_comments: comment_records.len() as u64,
+        moved_comments: 0,
         effective_locale: resolved.effective_locale,
     })
 }
@@ -204,82 +204,6 @@ pub(crate) fn resolve_post_translation<'a>(
         None,
         |translation| translation.locale.as_str(),
     ))
-}
-
-pub(crate) async fn load_comment_records_for_post_in_tx(
-    txn: &DatabaseTransaction,
-    tenant_id: Uuid,
-    post_id: Uuid,
-) -> ContentResult<Vec<comment::Model>> {
-    if tenant_id.is_nil() {
-        return Err(ContentError::validation("tenant_id must not be nil"));
-    }
-    if post_id.is_nil() {
-        return Err(ContentError::validation("post_id must not be nil"));
-    }
-    let thread = comment_thread::Entity::find()
-        .filter(comment_thread::Column::TenantId.eq(tenant_id))
-        .filter(comment_thread::Column::TargetType.eq("blog_post"))
-        .filter(comment_thread::Column::TargetId.eq(post_id))
-        .one(txn)
-        .await?;
-    let Some(thread) = thread else {
-        return Ok(Vec::new());
-    };
-
-    let comments = comment::Entity::find()
-        .filter(comment::Column::TenantId.eq(tenant_id))
-        .filter(comment::Column::ThreadId.eq(thread.id))
-        .order_by_asc(comment::Column::Position)
-        .all(txn)
-        .await?;
-    if comments.is_empty() {
-        return Ok(Vec::new());
-    }
-
-    Ok(comments.into_iter().collect())
-}
-
-pub(crate) async fn move_comments_to_forum_replies_in_tx(
-    _txn: &DatabaseTransaction,
-    _tenant_id: Uuid,
-    _topic_id: Uuid,
-    comment_records: &[comment::Model],
-) -> ContentResult<()> {
-    if comment_records.is_empty() {
-        return Ok(());
-    }
-
-    Err(ContentError::validation(
-        "Blog posts with comments cannot be demoted until Forum uses the canonical richtext contract",
-    ))
-}
-
-pub(crate) async fn delete_comments_for_post_in_tx(
-    txn: &DatabaseTransaction,
-    tenant_id: Uuid,
-    post_id: Uuid,
-) -> ContentResult<()> {
-    if tenant_id.is_nil() {
-        return Err(ContentError::validation("tenant_id must not be nil"));
-    }
-    if post_id.is_nil() {
-        return Err(ContentError::validation("post_id must not be nil"));
-    }
-    let thread = comment_thread::Entity::find()
-        .filter(comment_thread::Column::TenantId.eq(tenant_id))
-        .filter(comment_thread::Column::TargetType.eq("blog_post"))
-        .filter(comment_thread::Column::TargetId.eq(post_id))
-        .one(txn)
-        .await?;
-    if let Some(thread) = thread {
-        comment_thread::Entity::delete_many()
-            .filter(comment_thread::Column::TenantId.eq(tenant_id))
-            .filter(comment_thread::Column::Id.eq(thread.id))
-            .exec(txn)
-            .await?;
-    }
-    Ok(())
 }
 
 fn forum_status_for_blog_status(status: &str) -> ContentResult<TopicStatus> {

@@ -1,37 +1,19 @@
 use chrono::Utc;
+use rustok_api::StorageScope;
 use sea_orm::entity::prelude::*;
-use sea_orm::sea_query::{Expr, OnConflict};
-use sea_orm::{ActiveValue, PaginatorTrait, QueryFilter, QueryOrder, Set};
+use sea_orm::sea_query::{Expr, Func};
+use sea_orm::{DatabaseTransaction, DbBackend, QueryFilter, QuerySelect, Set};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use super::status::StoredCommentThreadStatus;
-
-pub(crate) const THREAD_IDENTITY_CONFLICT_MARKER: &str = "comment_thread_identity_conflict";
-
-pub(crate) fn is_thread_identity_conflict(
-    error: &DbErr,
-    tenant_id: Uuid,
-    target_type: &str,
-    target_id: Uuid,
-) -> bool {
-    let expected_prefix =
-        format!("{THREAD_IDENTITY_CONFLICT_MARKER}:{tenant_id}:{target_type}:{target_id}:");
-    let DbErr::Custom(message) = error else {
-        return false;
-    };
-    let Some(existing_thread_id) = message.strip_prefix(&expected_prefix) else {
-        return false;
-    };
-    Uuid::parse_str(existing_thread_id).is_ok()
-}
+use super::{comment, comment_thread_identity_lock as identity_lock};
 
 #[derive(Clone, Debug, PartialEq, DeriveEntityModel, Serialize, Deserialize)]
 #[sea_orm(table_name = "comment_threads")]
 pub struct Model {
     #[sea_orm(primary_key, auto_increment = false)]
     pub id: Uuid,
-    pub tenant_id: Uuid,
     pub target_type: String,
     pub target_id: Uuid,
     pub status: StoredCommentThreadStatus,
@@ -54,147 +36,126 @@ impl Related<super::comment::Entity> for Entity {
     }
 }
 
-#[async_trait::async_trait]
-impl ActiveModelBehavior for ActiveModel {
-    async fn before_save<C>(mut self, db: &C, insert: bool) -> Result<Self, DbErr>
-    where
-        C: ConnectionTrait,
-    {
-        if insert {
-            serialize_thread_identity(db, &self).await?;
-            return Ok(self);
-        }
+impl ActiveModelBehavior for ActiveModel {}
 
-        // Status, timestamps, and other thread metadata updates must not start a
-        // counter write. The owner recomputation is activated only by the
-        // explicit counter refresh performed after a comment insert/delete.
-        if !matches!(&self.comment_count, ActiveValue::Set(_)) {
-            return Ok(self);
-        }
-
-        let thread_id = self
-            .id
-            .try_as_ref()
-            .copied()
-            .ok_or_else(|| DbErr::Custom("comment thread update requires id".to_string()))?;
-        let tenant_id =
-            self.tenant_id.try_as_ref().copied().ok_or_else(|| {
-                DbErr::Custom("comment thread update requires tenant_id".to_string())
-            })?;
-
-        // Serialize explicit counter refreshes on the owner row before deriving
-        // the denormalized count. Service create/delete paths call this inside
-        // their surrounding database transaction.
-        let lock = Entity::update_many()
+/// Return the bound thread with its writer lock held, including a newly
+/// inserted thread. The caller can allocate a position in this transaction.
+pub(crate) async fn find_or_create_in_tx(
+    txn: &DatabaseTransaction,
+    storage: StorageScope,
+    target_type: &str,
+    target_id: Uuid,
+) -> Result<Model, DbErr> {
+    if txn.get_database_backend() == DbBackend::Sqlite {
+        // Take SQLite's writer slot before the first read. SELECT FOR UPDATE
+        // is a no-op on SQLite, and an old read snapshot cannot be upgraded
+        // when a concurrent writer commits.
+        Entity::update_many()
             .col_expr(Column::UpdatedAt, Expr::col(Column::UpdatedAt))
-            .filter(Column::Id.eq(thread_id))
-            .filter(Column::TenantId.eq(tenant_id))
-            .exec(db)
+            .filter(storage.predicate::<Entity>())
+            .filter(Column::TargetType.eq(target_type))
+            .filter(Column::TargetId.eq(target_id))
+            .exec(txn)
             .await?;
-        if lock.rows_affected != 1 {
-            return Err(DbErr::Custom(format!(
-                "comment thread {thread_id} is missing while refreshing counters"
-            )));
-        }
-
-        let count = super::comment::Entity::find()
-            .filter(super::comment::Column::TenantId.eq(tenant_id))
-            .filter(super::comment::Column::ThreadId.eq(thread_id))
-            .filter(super::comment::Column::DeletedAt.is_null())
-            .count(db)
-            .await?;
-        let count = i32::try_from(count).map_err(|_| {
-            DbErr::Custom(format!(
-                "comment count exceeds i32 capacity for thread {thread_id}"
-            ))
-        })?;
-        let latest = super::comment::Entity::find()
-            .filter(super::comment::Column::TenantId.eq(tenant_id))
-            .filter(super::comment::Column::ThreadId.eq(thread_id))
-            .filter(super::comment::Column::DeletedAt.is_null())
-            .order_by_desc(super::comment::Column::CreatedAt)
-            .one(db)
-            .await?;
-        self.comment_count = Set(count);
-        self.last_commented_at = Set(latest.map(|comment| comment.created_at));
-
-        Ok(self)
     }
-}
 
-async fn serialize_thread_identity<C>(db: &C, model: &ActiveModel) -> Result<(), DbErr>
-where
-    C: ConnectionTrait,
-{
-    let tenant_id = model
-        .tenant_id
-        .try_as_ref()
-        .copied()
-        .ok_or_else(|| DbErr::Custom("comment thread insert requires tenant_id".to_string()))?;
-    let target_type =
-        model.target_type.try_as_ref().cloned().ok_or_else(|| {
-            DbErr::Custom("comment thread insert requires target_type".to_string())
-        })?;
-    let target_id = model
-        .target_id
-        .try_as_ref()
-        .copied()
-        .ok_or_else(|| DbErr::Custom("comment thread insert requires target_id".to_string()))?;
+    let lookup = storage
+        .rows::<Entity>()
+        .filter(Column::TargetType.eq(target_type))
+        .filter(Column::TargetId.eq(target_id))
+        .lock_exclusive();
+    if let Some(thread) = lookup.clone().one(txn).await? {
+        return Ok(thread);
+    }
 
-    use super::comment_thread_identity_lock as identity_lock;
+    let now = Utc::now().fixed_offset();
+    storage
+        .upsert_on::<identity_lock::Entity>(
+            txn,
+            identity_lock::Model {
+                target_type: target_type.to_owned(),
+                target_id,
+                created_at: now,
+            },
+            &[],
+        )
+        .await?;
 
-    identity_lock::Entity::insert(identity_lock::ActiveModel {
-        tenant_id: Set(tenant_id),
-        target_type: Set(target_type.clone()),
-        target_id: Set(target_id),
-        created_at: Set(Utc::now().into()),
-    })
-    .on_conflict(
-        OnConflict::columns([
-            identity_lock::Column::TenantId,
-            identity_lock::Column::TargetType,
-            identity_lock::Column::TargetId,
-        ])
-        .do_nothing()
-        .to_owned(),
-    )
-    .exec_without_returning(db)
-    .await?;
-
-    // The no-op update acquires the persistent identity row lock. In an explicit
-    // transaction, a concurrent creator cannot pass this point until the first
-    // creator commits or rolls back.
-    let identity_row = identity_lock::Entity::update_many()
+    // Existing identity rows must still serialize first-thread creators.
+    // Re-read the scoped target after the lock, without catching SQL errors.
+    let locked = identity_lock::Entity::update_many()
         .col_expr(
             identity_lock::Column::CreatedAt,
             Expr::col(identity_lock::Column::CreatedAt),
         )
-        .filter(identity_lock::Column::TenantId.eq(tenant_id))
-        .filter(identity_lock::Column::TargetType.eq(target_type.clone()))
+        .filter(storage.predicate::<identity_lock::Entity>())
+        .filter(identity_lock::Column::TargetType.eq(target_type))
         .filter(identity_lock::Column::TargetId.eq(target_id))
-        .exec(db)
+        .exec(txn)
         .await?;
-    if identity_row.rows_affected != 1 {
-        return Err(DbErr::Custom(format!(
-            "comment thread identity lock is missing for {target_type}:{target_id}"
-        )));
+    if locked.rows_affected != 1 {
+        return Err(DbErr::Custom(
+            "Comment thread identity lock is missing".into(),
+        ));
+    }
+    if let Some(thread) = lookup.one(txn).await? {
+        return Ok(thread);
     }
 
-    if let Some(existing) = Entity::find()
-        .filter(Column::TenantId.eq(tenant_id))
-        .filter(Column::TargetType.eq(target_type.clone()))
-        .filter(Column::TargetId.eq(target_id))
-        .one(db)
+    let thread = Model {
+        id: Uuid::new_v4(),
+        target_type: target_type.to_owned(),
+        target_id,
+        status: StoredCommentThreadStatus::Open,
+        status_revision: 1,
+        comment_count: 0,
+        last_commented_at: None,
+        created_at: now,
+        updated_at: now,
+    };
+    storage.insert_on::<Entity>(txn, [thread.clone()]).await?;
+    Ok(thread)
+}
+
+/// Recompute the stored count and latest timestamp from live rows under the
+/// same writer lock held by comment creation or deletion.
+pub(crate) async fn refresh_counters_on_locked_thread(
+    txn: &DatabaseTransaction,
+    storage: StorageScope,
+    thread_id: Uuid,
+) -> Result<(), DbErr> {
+    let (count, latest) = storage
+        .rows::<comment::Entity>()
+        .filter(comment::Column::ThreadId.eq(thread_id))
+        .filter(comment::Column::DeletedAt.is_null())
+        .select_only()
+        .expr(Func::count(Expr::col(comment::Column::Id)))
+        .expr(Func::max(Expr::col(comment::Column::CreatedAt)))
+        .into_tuple::<(i64, Option<DateTimeWithTimeZone>)>()
+        .one(txn)
         .await?
-    {
-        // Returning an owner-classified application DbErr before the INSERT keeps
-        // the surrounding PostgreSQL transaction usable. The service retries the
-        // canonical lookup only for this exact identity and propagates other errors.
-        return Err(DbErr::Custom(format!(
-            "{THREAD_IDENTITY_CONFLICT_MARKER}:{tenant_id}:{target_type}:{target_id}:{}",
-            existing.id
-        )));
-    }
+        .ok_or_else(|| DbErr::Custom("Missing aggregate row for comment counters".into()))?;
+    let count = i32::try_from(count).map_err(|_| {
+        DbErr::Custom(format!(
+            "Comment count exceeds i32 capacity for thread {thread_id}"
+        ))
+    })?;
 
+    let updated = Entity::update_many()
+        .set(ActiveModel {
+            comment_count: Set(count),
+            last_commented_at: Set(latest),
+            updated_at: Set(Utc::now().into()),
+            ..Default::default()
+        })
+        .filter(storage.predicate::<Entity>())
+        .filter(Column::Id.eq(thread_id))
+        .exec(txn)
+        .await?;
+    if updated.rows_affected != 1 {
+        return Err(DbErr::Custom(
+            "Comment counter write lost its locked thread".into(),
+        ));
+    }
     Ok(())
 }

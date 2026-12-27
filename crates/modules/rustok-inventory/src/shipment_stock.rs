@@ -10,7 +10,8 @@ use chrono::Utc;
 use rustok_api::{PortCallPolicy, PortContext, PortError};
 use rustok_core::events::TransactionalEventBus;
 use rustok_inventory_ports::{
-    InventoryShipmentPreparationPort, MAX_SHIPMENT_STOCK_ITEMS, ShipmentStockAction,
+    InventoryShipmentNativePort, InventoryShipmentPreparationPort,
+    InventoryShipmentTransactionPort, MAX_SHIPMENT_STOCK_ITEMS, ShipmentStockAction,
     ShipmentStockBatch, ShipmentStockLine,
 };
 use sea_orm::{
@@ -82,6 +83,31 @@ impl InventoryShipmentPreparationPort for InventoryShipmentRuntime {
     ) -> Result<(), PortError> {
         validate_shipment_stock_preparation(&self.db, context, batch, action, &self.product).await
     }
+}
+
+#[async_trait]
+impl InventoryShipmentTransactionPort for InventoryShipmentRuntime {
+    type Transaction = DatabaseTransaction;
+
+    async fn apply_in_tx(
+        &self,
+        txn: &Self::Transaction,
+        context: &PortContext,
+        batch: &ShipmentStockBatch,
+        action: ShipmentStockAction,
+    ) -> Result<(), PortError> {
+        InventoryShipmentRuntime::apply_in_tx(self, txn, context, batch, action).await
+    }
+}
+
+/// Bind a single native Inventory authority over the selected Product proof,
+/// Events and the exact database shared with Fulfillment.
+pub fn in_process_inventory_shipment_port(
+    product: crate::InventoryProductAvailabilityRuntime,
+    db: DatabaseConnection,
+    events: TransactionalEventBus,
+) -> InventoryShipmentNativePort<DatabaseTransaction> {
+    std::sync::Arc::new(InventoryShipmentRuntime::in_process(product, db, events))
 }
 
 /// Early physical/history refusal before carrier execution, in a short Inventory-owned

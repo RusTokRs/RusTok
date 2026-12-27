@@ -147,7 +147,7 @@ for (const marker of [
 for (const marker of [
   "pub struct ForumRelationReadService",
   "pub async fn get(",
-  "Action::Read",
+  "enforce_history_scope(&security, resource_for_target_kind(target_kind))?",
   "relation_revision_unavailable",
   "MAX_MENTIONS_PER_REVISION",
   "MAX_QUOTES_PER_REVISION",

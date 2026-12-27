@@ -49,6 +49,25 @@ and makes injected clock/ID/event-writer infrastructure request-dependent.
 
 ## Primary Public Types and Operations
 
+- `ModuleControlPlane::native_release_qualification` composes the independent
+  `NativeReleaseQualificationAuthorizer` and `NativeReleaseEvidenceVerifier`
+  with the owner DB and source CAS. `qualify` accepts only immutable IDs and
+  evidence references, reads the durable publication and current candidate,
+  checks all evidence and independently selected observed Cargo input-set
+  digest and role coverage, and rechecks authority and the live lease. The
+  sealed qualification derives the canonical complete bundle payload.
+  `admit` additionally requires `NativeReleaseAdmissionAuthorizer` and
+  `NativeReleaseBundleVerifier`, the exact fourth signed referrer, and current
+  authority before recording one immutable native admission receipt. Exact
+  replay re-verifies all evidence; no installation or serving mutation.
+  `native_build_input_set_digest` defines the exact independently reviewed
+  Cargo identity/checksum/features commitment, not automatic review of a
+  worker-provided SBOM. `OciNativeServerPublicationVerifier` implements both
+  verification ports with digest-pinned strict transport and independent
+  signature verification. Production bundle publisher/launcher and installer
+  qualification are separate.
+
+
 - `DatabaseActiveModuleCompositionReader::shared` binds the internal
   `ActiveModuleCompositionReader` contract. An AI integration receives only
   the selected AI/target/retired identities and its inherited default from

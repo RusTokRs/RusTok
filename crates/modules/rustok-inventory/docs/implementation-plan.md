@@ -1,5 +1,71 @@
 # Implementation plan for `rustok-inventory`
 
+
+## Selected native shipment transaction contract
+
+The host selects the public `InventoryShipmentNativePort<DatabaseTransaction>`
+from the Inventory native factory. Its defining storage-neutral trait
+extends the preparation contract, so Commerce cannot mix an independent
+preparation reader with a different movement owner. The original proof
+batch, elapsed deadline, checked allocations, provenance and Events
+remain on the owner's exact native transaction implementation.
+Preparation opens and rolls back its own proof-only transaction; movement
+borrows Fulfillment's transaction and never commits it. Explicit
+withdrawal or a standalone preparation binding cannot synthesize movement.
+The owner runtime remains available for native test fixtures; production
+Commerce receives only the selected contract. The remaining cancellation
+participants still retain the Inventory root dependency. Runtime evidence
+belongs in the [Commerce plan](../../rustok-commerce/docs/implementation-plan.md#selected-native-shipment-transaction-owner).
+
+## Selected return-restock owner cutover
+
+On base `6327825630`, the existing `InventoryReturnRestockPort` is selected
+by the host. Native construction stays with Inventory's embedded adapter;
+it reports the fresh tracked-restock capability from the selected Product
+transaction reference. Commerce receives neither that reference nor the
+Inventory factory for return completion. Fresh tracked returns require
+the reported capability before refund/exchange/completion; SKU-less
+selected goods require an owner-confirmed untracked result. No-goods
+decisions need no stock port. Explicitly withdrawn or excluded bindings are
+not reconstructed, and recovery calls the same selected port with saved
+identities even when fresh tracked admission is unavailable. Existing native
+allocation locks, return-item receipt, Events and stock commit are unchanged.
+Native shipment and completed-checkout cancellation/compensation still
+require Inventory's owner-root crate; counts remain unchanged. The actual
+host selection regression is authored; runtime verification is recorded in
+the [Commerce plan](../../rustok-commerce/docs/implementation-plan.md#selected-return-restock-owner).
+
+## Commerce checkout pair and public visibility cutover
+
+On base `6327825630`, the existing checkout availability/reservation pair is
+defined by `rustok-inventory-ports::InventoryCheckoutPorts`, not the owner
+runtime. The native factory still binds both capabilities over exactly one
+Inventory store, event writer and selected Product reference. Commerce HTTP,
+mounted/raw GraphQL, staged checkout and the compensation entry readers
+consume the selected pair; a withheld or excluded owner cannot reconstruct
+a local pair. A read-only availability binding is independent and cannot
+fabricate identity reservation authority. The host derives the default
+availability slot from the selected pair, respecting explicit separate read
+selection. Pure public-channel metadata/allowlist visibility moves unchanged
+to ports; the full stock query and quantity write remain with Inventory.
+The existing compensation error-safe shim already wraps the public identity
+port and retains its typed receipt/error adaptation. At that checkpoint native shipment/cancellation/return participants still
+used Inventory owner runtime; the later selected-restock cut is recorded above.
+Native shipment and cancellation retain the owner-root dependency; the existing owner-root declaration remains
+until those selected transaction contracts are migrated. No declaration count
+changed. Scoped verification: Inventory, Commerce and portable library tests plus
+checkout, mounted owner failure, GraphQL parity and Inventory integration
+targets produced 797 distinct passing cases after narrow fixture reruns; one
+known pre-existing Order ship/deliver state-conflict case remains and three
+were ignored. Isolated portable visibility: 7/7. Inventory strict layout,
+availability/quantity context, Product catalog boundary, changed-file
+remediation and architecture/table guards passed. The selected real server
+host test is authored; its cold server build was stopped before the test ran.
+No live PostgreSQL/deployed acceptance is claimed. CodeGraph traced the
+previous carrier and actual consumers; the new symbol was not indexed during
+the memory-intensive build, so exact source/caller and dependency inspection
+verified the changed scope.
+
 ## Product runtime dependency cutover — 2026-12-23
 
 Inventory's production crate depends on `rustok-product-ports` only. The real

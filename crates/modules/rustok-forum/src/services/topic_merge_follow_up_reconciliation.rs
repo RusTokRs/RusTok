@@ -74,10 +74,11 @@ pub(crate) async fn reconcile_topic_merge_follow_up_relations_in_tx(
     merge_operation_id: Uuid,
     actor_id: Uuid,
 ) -> ForumResult<()> {
+    let storage = super::storage_scope(tenant_id)?;
     ForumTopicMergeSubscriptionReconciliationService::new(db.clone())
         .reconcile_in_tx(
             txn,
-            tenant_id,
+            storage,
             merge_operation_id,
             actor_id,
             derive_follow_up_operation_id(merge_operation_id, FOLLOW_UP_DOMAIN_SUBSCRIPTIONS),
@@ -87,7 +88,7 @@ pub(crate) async fn reconcile_topic_merge_follow_up_relations_in_tx(
     ForumTopicMergeReadStateReconciliationService::new(db.clone())
         .reconcile_in_tx(
             txn,
-            tenant_id,
+            storage,
             merge_operation_id,
             actor_id,
             derive_follow_up_operation_id(merge_operation_id, FOLLOW_UP_DOMAIN_READ_STATES),
@@ -97,7 +98,7 @@ pub(crate) async fn reconcile_topic_merge_follow_up_relations_in_tx(
     ForumTopicMergeVoteReconciliationService::new(db.clone())
         .reconcile_in_tx(
             txn,
-            tenant_id,
+            storage,
             merge_operation_id,
             actor_id,
             derive_follow_up_operation_id(merge_operation_id, FOLLOW_UP_DOMAIN_VOTES),
@@ -107,7 +108,7 @@ pub(crate) async fn reconcile_topic_merge_follow_up_relations_in_tx(
     ForumTopicMergeTagReconciliationService::new(db.clone(), event_bus.clone())
         .reconcile_in_tx(
             txn,
-            tenant_id,
+            storage,
             merge_operation_id,
             actor_id,
             derive_follow_up_operation_id(merge_operation_id, FOLLOW_UP_DOMAIN_TAGS),

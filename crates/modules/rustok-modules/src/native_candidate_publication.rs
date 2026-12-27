@@ -104,6 +104,8 @@ pub enum NativeServerPublicationError {
     VerificationUnavailable,
     #[error("different verified server publication already recorded for the candidate")]
     Conflict,
+    #[error("different verified native release admission already recorded for the candidate")]
+    ReleaseConflict,
     #[error("native server publication store: {0}")]
     Store(#[from] sea_orm::DbErr),
     #[error(transparent)]
@@ -258,7 +260,7 @@ fn valid_text(value: &str, max: usize) -> bool {
     !value.trim().is_empty() && value.len() <= max && !value.chars().any(char::is_control)
 }
 
-fn validate_command(
+pub(crate) fn validate_command(
     command: &NativeServerPublicationCommand,
 ) -> Result<(), NativeServerPublicationError> {
     if command.publication_id.is_nil()
@@ -277,7 +279,7 @@ fn validate_command(
     Ok(())
 }
 
-fn check_inventory(
+pub(crate) fn check_inventory(
     authority: &NativeServerPublicationAuthority,
     source: &NativeCandidateSource,
     lease: &NativeCandidateLease,

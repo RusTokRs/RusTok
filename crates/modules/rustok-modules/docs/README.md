@@ -1379,7 +1379,10 @@ Cosign tag is used only while resolving the signature manifest and never
 becomes installation identity.
 After upload, the publisher reads the manifest back by the SHA-256 of the
 exact bytes it submitted and verifies that identity before returning it to
-Cosign. The upload tag is not used for readback. The component/payload digest
+Cosign. The signer and verifier route selector share the Modules-owned
+`OciArtifactReference::validate_canonical_repository` contract. An exact
+canonical repository and explicit signing mode are pinned by deployment;
+foreign targets fail before credentials or uploads. The upload tag is not used for readback. The component/payload digest
 and this OCI manifest digest are separate immutable identities and are never
 compared for equality. Platform
 build staging rehashes and matches the submitted payload against the completed
@@ -2165,8 +2168,22 @@ The isolated Cosign adapter revalidates the exact bundle under the
 deployment's pinned KMS public key, trusted root and transparency policy.
 It cannot select an alternative signature by tag. This receipt does not
 confer release, installation, role readiness or serving activation authority.
-Deployment-owned KMS credentials, full role-bundle admission and production
-rollout qualification remain separate.
+Native release qualification is a separate owner service and checks the
+current deployment and dependency policy, serving base, exact admitted source,
+live lease and immutable server publication. The registry adapter re-verifies
+the server signature and full executable layers plus both distinct signed
+evidence referrers; the owner reconstructs the observed Cargo input set and
+requires the independently reviewed exact identity/checksum/feature digest
+and complete policy-selected covered role set. A sealed qualification builds
+the canonical signed bundle payload. Separate admission authority, exact
+signed complete bundle bytes and all eight distinct coordinates are required
+before recording `module_native_release_admissions`. The ledger is immutable,
+fenced against the current publication/base/live lease, and re-verifies
+exact replay; empty rollback only. It is not a rollout or installation.
+Production publication of the complete signed manifest, Core/UI release
+qualification, deployment-owned KMS/registry and verified installer/serving
+remain separate. The observed Cargo input set is not a frontend, broker or
+runtime linkage SBOM.
 
 Publish-request identities retain the complete `rpr_` plus SHA-256
 command digest (68 characters). Migration

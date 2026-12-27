@@ -333,7 +333,7 @@ async fn owner_selected_topic_read_denies_restricted_topic_as_not_found() {
 
     let normal_first = list_service
         .list_authenticated_owner_visible_with_unread_audience_context(
-            fixture.tenant_id,
+            rustok_api::StorageScope::try_from(fixture.tenant_id).unwrap(),
             low_security.clone(),
             read_context(
                 fixture.tenant_id,
@@ -357,7 +357,7 @@ async fn owner_selected_topic_read_denies_restricted_topic_as_not_found() {
     assert!(normal_first.has_more);
     let normal_second = list_service
         .list_authenticated_owner_visible_with_unread_audience_context(
-            fixture.tenant_id,
+            rustok_api::StorageScope::try_from(fixture.tenant_id).unwrap(),
             low_security,
             read_context(
                 fixture.tenant_id,
@@ -978,7 +978,7 @@ async fn owner_unread_topic_list_applies_audience_before_unread_filter_and_pagin
     let low_security = SecurityContext::new(UserRole::Customer, Some(fixture.low_trust_user_id));
     let first = service
         .list_authenticated_owner_visible_with_unread_audience_context(
-            fixture.tenant_id,
+            rustok_api::StorageScope::try_from(fixture.tenant_id).unwrap(),
             low_security.clone(),
             read_context(
                 fixture.tenant_id,
@@ -1005,7 +1005,7 @@ async fn owner_unread_topic_list_applies_audience_before_unread_filter_and_pagin
 
     let second = service
         .list_authenticated_owner_visible_with_unread_audience_context(
-            fixture.tenant_id,
+            rustok_api::StorageScope::try_from(fixture.tenant_id).unwrap(),
             low_security.clone(),
             read_context(
                 fixture.tenant_id,
@@ -1032,7 +1032,7 @@ async fn owner_unread_topic_list_applies_audience_before_unread_filter_and_pagin
     let trusted_security = SecurityContext::new(UserRole::Customer, Some(fixture.trusted_user_id));
     let trusted = service
         .list_authenticated_owner_visible_with_unread_audience_context(
-            fixture.tenant_id,
+            rustok_api::StorageScope::try_from(fixture.tenant_id).unwrap(),
             trusted_security,
             read_context(
                 fixture.tenant_id,
@@ -1093,7 +1093,7 @@ async fn contextless_topic_cursor_and_unread_pages_exclude_unproved_audience() {
     for unread_only in [false, true] {
         let page = service
             .list_topics_with_unread(
-                fixture.tenant_id,
+                rustok_api::StorageScope::try_from(fixture.tenant_id).unwrap(),
                 reader.clone(),
                 TopicUnreadCursorQuery {
                     limit: Some(2),
@@ -1172,14 +1172,18 @@ async fn contextless_category_cursor_and_exact_unread_summary_respect_audience()
         .expect("restricted topic")
         .id;
     let summaries = service
-        .summarize_topic_ids(fixture.tenant_id, reader.clone(), vec![allowed, allowed])
+        .summarize_topic_ids(
+            rustok_api::StorageScope::try_from(fixture.tenant_id).unwrap(),
+            reader.clone(),
+            vec![allowed, allowed],
+        )
         .await
         .expect("deduplicated visible summary");
     assert_eq!(summaries.len(), 1);
     assert_eq!(summaries[0].topic_id, allowed);
     for unavailable in [denied, Uuid::new_v4()] {
         assert!(matches!(
-            service.summarize_topic_ids(fixture.tenant_id, reader.clone(), vec![allowed, unavailable]).await,
+            service.summarize_topic_ids(rustok_api::StorageScope::try_from(fixture.tenant_id).unwrap(), reader.clone(), vec![allowed, unavailable]).await,
             Err(ForumError::TopicNotFound(id)) if id == unavailable
         ));
     }

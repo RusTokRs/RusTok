@@ -2122,14 +2122,18 @@ async fn tracked_return_without_selected_stock_reference_refuses_before_order_ch
         db.clone(),
         rustok_payment::providers::PaymentProviderRegistry::with_manual_provider(),
     );
-    let service = rustok_commerce::ReturnCompletionOrchestrationService::new(
+    let restock = rustok_inventory::return_restock::in_process_return_restock_port(
+        rustok_inventory::InventoryProductAvailabilityRuntime::default(),
         db.clone(),
         events.clone(),
+    );
+    let service = rustok_commerce::ReturnCompletionOrchestrationService::new(
+        db.clone(),
         rustok_order::in_process_order_read_port(db.clone(), events.clone()),
         rustok_order::in_process_order_post_order_command_port(db.clone(), events),
         rustok_payment::in_process_payment_admin_read_port(db.clone()),
         payments.refund_command_port(),
-        rustok_inventory::InventoryProductAvailabilityRuntime::default(),
+        Some(restock),
     );
     let error = service.complete_return(tenant_id, actor_id, order_return.id,
         rustok_commerce::CompleteReturnResolutionInput {

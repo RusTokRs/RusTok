@@ -159,6 +159,6 @@ fn map_query_error(error: NavigationError) -> async_graphql::Error {
             .unwrap_or("NAVIGATION_OPERATION_FAILED"),
         _ => "NAVIGATION_OPERATION_FAILED",
     };
-    async_graphql::Error::new(error.to_string())
+    async_graphql::Error::new(error.public_message())
         .extend_with(|_, extensions| extensions.set("code", code))
 }

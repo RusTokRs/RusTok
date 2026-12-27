@@ -223,7 +223,14 @@ full tenant/owner coverage, effects and serving admission remain open.
 The optional local Backup vault adapter adds explicitly enrolled private
 root binding, create-only archive copies and live readback before durable
 copy registration. Actual copy, orphan reconciliation and conflict/missing
-refusal passed [Run 52018734407](https://github.com/RusTokRs/RusTok/actions/runs/52018734407) on `6099701a` (21 targeted invocations and scoped formatting). [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52018734407/artifacts/17939564202). Remote storage and retention remain open.
+refusal passed [Run 52018734407](https://github.com/RusTokRs/RusTok/actions/runs/52018734407) on `6099701a` (21 targeted invocations and scoped formatting). [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52018734407/artifacts/17939564202). Remote storage and retention execution remain open.
+Backup manual holds and separate immutable release receipts plus the bounded
+read-only retention review now protect active holds, journal references,
+registration age and the newest historically recorded managed copies.
+[Run 52058458408](https://github.com/RusTokRs/RusTok/actions/runs/52058458408) on `5d3a8e63` passed all 22 targeted invocations and scoped formatting. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52058458408/artifacts/17954973371). No removal or current authority implied.
+Independent schedule revisions and per-slot claims now record UTC interval
+configuration, revision CAS, no automatic replay and explicit abandonment.
+Targeted schedule CI pending; automatic physical capture is not yet wired.
 
 ## Main Documents
 

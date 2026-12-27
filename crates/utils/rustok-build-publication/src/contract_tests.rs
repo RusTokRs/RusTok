@@ -68,6 +68,12 @@ fn debug_formatting_implementations() {
         PathBuf::from("/bin/cosign"),
         format!("sha256:{}", "b".repeat(64)),
         "awskms://12345".to_string(),
+        rustok_modules::OciArtifactPublicationTarget {
+            registry: "registry.example".into(),
+            repository: "rustok/modules".into(),
+        },
+        crate::CosignSigningMode::TransparencyRequired,
+        crate::CosignSigningEnvironment::default(),
     );
     assert!(signer.is_err());
 }
@@ -92,6 +98,46 @@ fn fixed_program_validation_guards() {
             Path::new("/non/existent/executable"),
             &format!("sha256:{}", "0".repeat(64)),
             "test"
+        )
+        .is_err()
+    );
+}
+
+#[test]
+fn canonical_signing_mode_and_repository_are_not_aliased() {
+    use crate::CosignSigningMode;
+    use rustok_modules::OciArtifactReference;
+    assert_eq!(
+        "private_key_only".parse::<CosignSigningMode>().unwrap(),
+        CosignSigningMode::PrivateKeyOnly
+    );
+    assert_eq!(
+        "transparency_required"
+            .parse::<CosignSigningMode>()
+            .unwrap(),
+        CosignSigningMode::TransparencyRequired
+    );
+    assert!("".parse::<CosignSigningMode>().is_err());
+    assert!("auto".parse::<CosignSigningMode>().is_err());
+    for repository in [
+        "rustok/../modules",
+        "rustok/.hidden",
+        "rustok/a..b",
+        "rustok/a___b",
+    ] {
+        assert!(
+            OciArtifactReference::validate_canonical_repository("registry.example", repository)
+                .is_err()
+        );
+    }
+    assert!(
+        OciArtifactReference::validate_canonical_repository("registry.example", "rustok/a__b.c--d")
+            .is_ok()
+    );
+    assert!(
+        OciArtifactReference::validate_canonical_repository(
+            "registry.example:443",
+            "rustok/modules"
         )
         .is_err()
     );

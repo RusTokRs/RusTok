@@ -25,9 +25,14 @@ impl Fixture {
         let (db, catalog, inventory, orders) = setup().await;
         let service = rustok_commerce::fulfillment_service(
             db.clone(),
-            support::outbox_event_bus(&db),
             rustok_order::in_process_order_read_port(db.clone(), mock_non_durable_event_bus()),
-            crate::product_reference::transaction(),
+            Some(
+                rustok_inventory::shipment_stock::in_process_inventory_shipment_port(
+                    crate::product_reference::transaction(),
+                    db.clone(),
+                    support::outbox_event_bus(&db),
+                ),
+            ),
         );
         let (tenant, variant, fulfillment) =
             paid_order_with_pending_fulfillment(&db, &catalog, &inventory, &orders, &service).await;
@@ -155,9 +160,14 @@ async fn shipment_without_selected_transaction_proof_does_not_move_stock() {
     let stock = f.stock().await;
     let service = rustok_commerce::fulfillment_service(
         f.db.clone(),
-        support::outbox_event_bus(&f.db),
         rustok_order::in_process_order_read_port(f.db.clone(), mock_non_durable_event_bus()),
-        rustok_inventory::InventoryProductAvailabilityRuntime::default(),
+        Some(
+            rustok_inventory::shipment_stock::in_process_inventory_shipment_port(
+                rustok_inventory::InventoryProductAvailabilityRuntime::default(),
+                f.db.clone(),
+                support::outbox_event_bus(&f.db),
+            ),
+        ),
     );
     let result = service
         .ship_fulfillment(
@@ -169,6 +179,25 @@ async fn shipment_without_selected_transaction_proof_does_not_move_stock() {
     assert!(
         result.is_err(),
         "missing selected transaction reference must fail closed"
+    );
+    assert_eq!(f.stock().await, stock);
+    assert_eq!(f.allocation().await, original);
+    assert!(f.proof().await.is_none());
+    assert_eq!(f.current().await.status, f.fulfillment.status);
+    let withheld = rustok_commerce::fulfillment_service(
+        f.db.clone(),
+        rustok_order::in_process_order_read_port(f.db.clone(), mock_non_durable_event_bus()),
+        None,
+    );
+    assert!(
+        withheld
+            .ship_fulfillment(
+                support::shipment_context(f.tenant),
+                f.fulfillment.id,
+                f.ship_input(1),
+            )
+            .await
+            .is_err()
     );
     assert_eq!(f.stock().await, stock);
     assert_eq!(f.allocation().await, original);
@@ -699,10 +728,15 @@ async fn shipment_provider_success_local_failure_and_owner_recovery_commit_stock
         || rustok_order::in_process_order_read_port(f.db.clone(), mock_non_durable_event_bus());
     let commands = rustok_commerce::fulfillment_admin_command_runtime(
         f.db.clone(),
-        support::outbox_event_bus(&f.db),
         FulfillmentProviderRegistry::with_manual_provider(),
         selected_order(),
-        crate::product_reference::transaction(),
+        Some(
+            rustok_inventory::shipment_stock::in_process_inventory_shipment_port(
+                crate::product_reference::transaction(),
+                f.db.clone(),
+                support::outbox_event_bus(&f.db),
+            ),
+        ),
     )
     .command_port();
     let key = format!(
@@ -742,10 +776,15 @@ async fn shipment_provider_success_local_failure_and_owner_recovery_commit_stock
     // No carrier is registered: recovery must need only the retained outcome and local owners.
     let recovery = rustok_commerce::fulfillment_admin_command_runtime(
         f.db.clone(),
-        support::outbox_event_bus(&f.db),
         FulfillmentProviderRegistry::new(),
         selected_order(),
-        crate::product_reference::transaction(),
+        Some(
+            rustok_inventory::shipment_stock::in_process_inventory_shipment_port(
+                crate::product_reference::transaction(),
+                f.db.clone(),
+                support::outbox_event_bus(&f.db),
+            ),
+        ),
     )
     .command_port();
     let mut current_operator = support::shipment_context(f.tenant);

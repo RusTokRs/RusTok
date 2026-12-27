@@ -39,9 +39,46 @@ owner validates and applies a moderation decision through a typed subject-owner 
 moderation owner never writes domain-owned tables and never treats a queued or decided case
 as proof that enforcement was applied.
 
+
+## Public contract separation
+
+On local base `6327825630`, the existing typed subject/effect/command/result,
+report/case read/write and operator recovery contracts move to
+[ports](../ports/README.md); the native subject factory, registry and accepted
+host composition move to [embedded](../embedded/README.md). Lease-bearing
+application operation records and receipt, queue, persistence, dispatch and
+recovery implementations stay with the Moderation owner. Forum and Groups
+import the defining packages directly, including their subject-adapter fixtures.
+The registry requires the selected module hook for native registration, rejects
+foreign keys and direct/deferred collisions before factory construction, and
+binds the checked factory result key once. Existing subject enforcement, scoped
+command admission, receipt and CAS semantics remain unchanged. No remote
+enforcement or independent deployment is implied. Targeted strict FBA layout passed. The locked offline verification packet
+passed 463 distinct scoped Rust cases with no final failures: 354 Forum unit,
+2 moderation audience SQLite, 7 report/selected-factory SQLite, 1 moderation
+semantics SQLite, 35 Groups unit, 26 Groups command lifecycle, 20 Moderation
+owner unit, 6 Moderation service, 5 native registry and 7 portable contract
+tests. The first packet exposed an old inheritance fixture without a selected
+Taxonomy provider: the shared read-only fixture now supplies the exact
+root/child ancestry in the caller transaction, and asserts the exact layer
+identities rather than relying on the no-op port. Both audience cases and the
+added actual Groups/Forum registry cases passed. The isolated all-feature
+portable test repeated all 7 cases successfully. Five existing PostgreSQL
+fixture binaries (Forum effects, revision and terminal concurrency, Groups
+subject and Moderation dispatch) compiled with `--no-run`; no live PostgreSQL
+or full server/deployed acceptance was run. The root-free consumer Cargo
+graphs, storage-free isolated ports graph, architecture guards and scoped
+source guards passed. Source-covering CI path filters still refer to old
+package names; no workflow was modified. CodeGraph's refreshed caller queries resolve
+the three actual Forum/Groups registration hooks, the real server materializer
+and both added selected-provider fixtures to the new embedded definitions.
+The full reference-resolution pass was interrupted when memory pressure
+returned (swap full); exact source and locked Cargo graph checks cover the
+changed scope. The subsequent CodeGraph status reported the index up to date; the manual sync itself ended by interruption.
+
 ## Neutral API
 
-`rustok-moderation-api` is the neutral dependency shared by moderation and domain owners. It
+`rustok-moderation-ports` is the neutral dependency shared by moderation and domain owners. It
 contains no SeaORM entities, migrations, owner services, queues, or transports. It owns and
 versions:
 
@@ -51,17 +88,20 @@ versions:
   `ModerationDecisionEffect`;
 - `ApplyModerationDecisionCommand` and `ModerationDecisionApplication`;
 - `ModerationSubjectCommandPort`;
-- the host-composed subject-adapter/factory registry keyed by
-  `(subject_module, subject_kind)`.
+- established report/case command, read and recovery ports.
 
-`rustok-moderation` depends on the neutral API and temporarily re-exports moved contracts.
-New domain adapters must depend only on `rustok-moderation-api`, never on moderation
+The separate [embedded package](../embedded/README.md) owns the trusted native
+subject-adapter/factory registry keyed by `(subject_module, subject_kind)`.
+
+`rustok-moderation` implements the published operations. Domain adapters import
+`rustok-moderation-ports` and `rustok-moderation-embedded`, never Moderation
 persistence or services.
 
 Registry rules:
 
 - keys are normalized through a sealed constructor;
-- registration is explicit and host-owned;
+- registration is explicit and binds the key module to the selected module hook;
+- direct/deferred collisions are rejected before any factory is built;
 - duplicate adapter or factory keys fail startup;
 - factories materialize only after `HostRuntimeContext` exists;
 - a factory whose built adapter reports another key fails startup;
@@ -146,7 +186,7 @@ For Groups:
 - moderation admin FFA owns queue/case/decision/application surfaces; Groups FFA owns current
   local enforcement state and authorized direct domain actions;
 - Groups registers only the neutral `groups/group_membership` adapter factory and depends on
-  `rustok-moderation-api`, never the Moderation persistence owner.
+  `rustok-moderation-ports`, never the Moderation persistence owner.
 
 For Forum's bounded adapter source:
 
@@ -372,7 +412,7 @@ to final production validation rather than keeping the bounded Forum integration
   events, queue reads, revision CAS, and SQLite owner-contract coverage;
 - active-case identity using `ON CONFLICT DO NOTHING` rather than continuing a failed
   PostgreSQL transaction;
-- `rustok-moderation-api` with neutral subject/scope/reason/decision contracts;
+- `rustok-moderation-ports` with neutral subject/scope/reason/decision contracts;
 - typed effect v1 with bounded canonical capability keys and kind/effect compatibility;
 - host adapter/factory registries with duplicate and factory-key mismatch errors;
 - temporary owner-crate re-exports for Rust source compatibility;
@@ -427,7 +467,7 @@ to final production validation rather than keeping the bounded Forum integration
 ## Next priorities
 
 1. Publish the remaining typed transactional/public Moderation application event contracts without turning the internal `moderation_events` audit ledger into an accidental cross-domain API.
-2. Retain runtime/replay/concurrency evidence for the Groups membership-scoped expiry reference adapter, then continue the accepted producer sequence with Blog, Comments, Pages, Reviews, Marketplace, Media, Messaging and Profiles through `rustok-moderation-api` without cross-owner persistence reads.
+2. Retain runtime/replay/concurrency evidence for the Groups membership-scoped expiry reference adapter, then continue the accepted producer sequence with Blog, Comments, Pages, Reviews, Marketplace, Media, Messaging and Profiles through `rustok-moderation-ports` without cross-owner persistence reads.
 3. Add versioned policies, premoderation, automated assessment providers, appeals and capability-scoped account sanctions while preserving immutable decision/effect identity and owner-side application evidence.
 4. Build the broader module-owned Moderation admin queue/case/application UI over the existing authorized ports and transport. The recovery GraphQL boundary already exists; UI navigation is not a security boundary.
 5. Keep Forum `SetVisibility(Unpublished)` and temporary/restriction effects fail-closed until Forum owns exact distinct lifecycle/expiry-safe semantics; do not approximate unsupported effects to existing statuses.
@@ -526,8 +566,8 @@ to final production validation rather than keeping the bounded Forum integration
 
 ## Verification required before promotion
 
-- `cargo check -p rustok-moderation-api` and `cargo check -p rustok-moderation`;
-- `cargo test -p rustok-moderation-api` and `cargo test -p rustok-moderation`;
+- `cargo check -p rustok-moderation-ports` and `cargo check -p rustok-moderation`;
+- `cargo test -p rustok-moderation-ports` and `cargo test -p rustok-moderation`;
 - `cargo check -p rustok-forum --all-targets` and
   `cargo test -p rustok-forum moderation_subject -- --nocapture`;
 - `node scripts/verify/verify-moderation-api-boundary.mjs`;

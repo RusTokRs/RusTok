@@ -783,7 +783,7 @@ impl ReplyService {
             publish_forum_category_projection_in_tx(
                 &self.event_bus,
                 &txn,
-                tenant_id,
+                crate::services::storage_scope(tenant_id)?,
                 security.user_id,
                 outcome.category_id,
             )
@@ -793,7 +793,7 @@ impl ReplyService {
             publish_forum_topic_projection_in_tx(
                 &self.event_bus,
                 &txn,
-                tenant_id,
+                crate::services::storage_scope(tenant_id)?,
                 security.user_id,
                 outcome.topic_id,
             )
@@ -838,7 +838,7 @@ impl ReplyService {
         )?;
         super::topic_solution_lock::lock_topic_solution_scopes_in_tx(
             &txn,
-            tenant_id,
+            crate::services::storage_scope(tenant_id)?,
             &[initial_topic_id],
         )
         .await?;
@@ -879,8 +879,8 @@ impl ReplyService {
         }
 
         if snapshot.solution_marked_at.is_some()
-            && forum_solution::Entity::find()
-                .filter(forum_solution::Column::TenantId.eq(tenant_id))
+            && crate::services::storage_scope(tenant_id)?
+                .rows::<forum_solution::Entity>()
                 .filter(forum_solution::Column::TopicId.eq(topic.id))
                 .one(&txn)
                 .await?
@@ -906,15 +906,17 @@ impl ReplyService {
             let marked_at = marked_at
                 .parse::<chrono::DateTime<chrono::FixedOffset>>()
                 .map_err(|_| ForumError::ReplyRestoreUnavailable(reply_id))?;
-            restore_reply_solution_in_tx(
-                &txn,
-                tenant_id,
-                topic.id,
-                reply.id,
-                snapshot.solution_marked_by_user_id,
-                marked_at,
-            )
-            .await?;
+            crate::services::storage_scope(tenant_id)?
+                .insert_on::<forum_solution::Entity>(
+                    &txn,
+                    [forum_solution::Model {
+                        topic_id: topic.id,
+                        reply_id: reply.id,
+                        marked_by_user_id: snapshot.solution_marked_by_user_id,
+                        marked_at,
+                    }],
+                )
+                .await?;
             UserStatsService::adjust_solution_count_in_tx(&txn, tenant_id, snapshot.author_id, 1)
                 .await?;
         }
@@ -938,7 +940,7 @@ impl ReplyService {
             publish_forum_category_projection_in_tx(
                 &self.event_bus,
                 &txn,
-                tenant_id,
+                crate::services::storage_scope(tenant_id)?,
                 security.user_id,
                 topic.category_id,
             )
@@ -950,7 +952,7 @@ impl ReplyService {
             publish_forum_topic_projection_in_tx(
                 &self.event_bus,
                 &txn,
-                tenant_id,
+                crate::services::storage_scope(tenant_id)?,
                 security.user_id,
                 topic.id,
             )
@@ -1000,7 +1002,7 @@ impl ReplyService {
             TopicService::find_topic_for_update_in_tx(txn, tenant_id, initial_topic_id).await?;
         super::topic_solution_lock::lock_topic_solution_scopes_in_tx(
             txn,
-            tenant_id,
+            crate::services::storage_scope(tenant_id)?,
             &[initial_topic_id],
         )
         .await?;
@@ -1026,8 +1028,8 @@ impl ReplyService {
         let tenant_id = reply.tenant_id;
         let reply_id = reply.id;
         reply.status.validate_transition(&ReplyStatus::Deleted)?;
-        let solution = forum_solution::Entity::find()
-            .filter(forum_solution::Column::TenantId.eq(tenant_id))
+        let solution = crate::services::storage_scope(tenant_id)?
+            .rows::<forum_solution::Entity>()
             .filter(forum_solution::Column::TopicId.eq(reply.topic_id))
             .one(txn)
             .await?;
@@ -1049,7 +1051,10 @@ impl ReplyService {
             // Clean up an existing non-public solution without pretending the
             // reply crossed the public boundary a second time.
             forum_solution::Entity::delete_many()
-                .filter(forum_solution::Column::TenantId.eq(tenant_id))
+                .filter(
+                    crate::services::storage_scope(tenant_id)?
+                        .predicate::<forum_solution::Entity>(),
+                )
                 .filter(forum_solution::Column::ReplyId.eq(reply_id))
                 .exec(txn)
                 .await?;
@@ -1299,57 +1304,6 @@ async fn restore_reply_from_delete_snapshot_in_tx(
     if result.rows_affected() != 1 {
         return Err(ForumError::ReplyRestoreUnavailable(reply.id));
     }
-    Ok(())
-}
-
-async fn restore_reply_solution_in_tx(
-    txn: &DatabaseTransaction,
-    tenant_id: Uuid,
-    topic_id: Uuid,
-    reply_id: Uuid,
-    marked_by_user_id: Option<Uuid>,
-    marked_at: chrono::DateTime<chrono::FixedOffset>,
-) -> ForumResult<()> {
-    let statement = match txn.get_database_backend() {
-        DatabaseBackend::Postgres => Statement::from_sql_and_values(
-            DatabaseBackend::Postgres,
-            r#"
-            INSERT INTO forum_solutions (
-                tenant_id, topic_id, reply_id, marked_by_user_id, marked_at
-            )
-            VALUES ($1, $2, $3, $4, $5)
-            "#,
-            vec![
-                tenant_id.into(),
-                topic_id.into(),
-                reply_id.into(),
-                marked_by_user_id.into(),
-                marked_at.into(),
-            ],
-        ),
-        DatabaseBackend::Sqlite => Statement::from_sql_and_values(
-            DatabaseBackend::Sqlite,
-            r#"
-            INSERT INTO forum_solutions (
-                tenant_id, topic_id, reply_id, marked_by_user_id, marked_at
-            )
-            VALUES (?, ?, ?, ?, ?)
-            "#,
-            vec![
-                tenant_id.into(),
-                topic_id.into(),
-                reply_id.into(),
-                marked_by_user_id.into(),
-                marked_at.into(),
-            ],
-        ),
-        backend => {
-            return Err(ForumError::Validation(format!(
-                "Forum reply restore does not support database backend {backend:?}"
-            )));
-        }
-    };
-    txn.execute_raw(statement).await?;
     Ok(())
 }
 
@@ -1632,7 +1586,7 @@ impl ReplyService {
         if status == ReplyStatus::Approved {
             super::subscription::auto_subscribe::auto_subscribe_reply_participant_in_tx(
                 &txn,
-                tenant_id,
+                super::storage_scope(tenant_id)?,
                 topic_id,
                 security.user_id,
             )

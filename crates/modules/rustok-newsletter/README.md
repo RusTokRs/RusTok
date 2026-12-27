@@ -29,6 +29,10 @@ grants. Native sources register through their standard module hook, without serv
 [provider registration guide](ports/README.md#contributing-content-from-a-native-module) and
 [campaign registry](contracts/newsletter-fba-registry.json).
 
+The platform supplies a [storage binding](docs/README.md#storage-binding)
+to each admitted operation. Newsletter services and entities use it for
+data isolation across campaign and subscriber operations.
+
 ## Module Layout
 
 ```

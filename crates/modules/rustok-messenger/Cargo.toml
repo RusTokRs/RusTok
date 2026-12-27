@@ -32,7 +32,8 @@ axum.workspace = true
 futures-util.workspace = true
 tokio = { workspace = true, features = ["full", "sync"] }
 rustok-events.workspace = true
-rustok-notifications.workspace = true
+rustok-notifications-ports.workspace = true
+rustok-notifications-embedded.workspace = true
 async-graphql = { workspace = true, optional = true }
 
 [features]

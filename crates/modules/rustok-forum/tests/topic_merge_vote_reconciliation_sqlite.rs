@@ -177,7 +177,7 @@ async fn merge_vote_reconciliation_is_atomic_idempotent_and_target_authoritative
     let votes = VoteService::new(db.clone());
     votes
         .set_topic_vote(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             source_topic_id,
             SecurityContext::new(UserRole::Admin, Some(source_only_user)),
             write_context(
@@ -189,7 +189,7 @@ async fn merge_vote_reconciliation_is_atomic_idempotent_and_target_authoritative
         .await?;
     votes
         .set_topic_vote(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             target_topic_id,
             SecurityContext::new(UserRole::Admin, Some(target_only_user)),
             write_context(
@@ -201,7 +201,7 @@ async fn merge_vote_reconciliation_is_atomic_idempotent_and_target_authoritative
         .await?;
     votes
         .set_topic_vote(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             source_topic_id,
             SecurityContext::new(UserRole::Admin, Some(equal_user)),
             write_context(
@@ -213,7 +213,7 @@ async fn merge_vote_reconciliation_is_atomic_idempotent_and_target_authoritative
         .await?;
     votes
         .set_topic_vote(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             target_topic_id,
             SecurityContext::new(UserRole::Admin, Some(equal_user)),
             write_context(
@@ -225,7 +225,7 @@ async fn merge_vote_reconciliation_is_atomic_idempotent_and_target_authoritative
         .await?;
     votes
         .set_topic_vote(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             source_topic_id,
             SecurityContext::new(UserRole::Admin, Some(conflict_user)),
             write_context(
@@ -237,7 +237,7 @@ async fn merge_vote_reconciliation_is_atomic_idempotent_and_target_authoritative
         .await?;
     votes
         .set_topic_vote(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             target_topic_id,
             SecurityContext::new(UserRole::Admin, Some(conflict_user)),
             write_context(
@@ -273,7 +273,7 @@ async fn merge_vote_reconciliation_is_atomic_idempotent_and_target_authoritative
 
     let source_vote_write = VoteService::new(db.clone())
         .set_topic_vote(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             source_topic_id,
             SecurityContext::new(UserRole::Admin, Some(source_only_user)),
             write_context(
@@ -286,7 +286,7 @@ async fn merge_vote_reconciliation_is_atomic_idempotent_and_target_authoritative
     assert!(matches!(source_vote_write, Err(ForumError::Validation(_))));
     let source_vote_clear = VoteService::new(db.clone())
         .clear_topic_vote(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             source_topic_id,
             SecurityContext::new(UserRole::Admin, Some(source_only_user)),
         )
@@ -308,7 +308,12 @@ async fn merge_vote_reconciliation_is_atomic_idempotent_and_target_authoritative
     };
     let service = ForumTopicMergeVoteReconciliationService::new(db.clone());
     let reconciled = service
-        .reconcile_merge_votes(tenant_id, merge_operation_id, admin.clone(), input.clone())
+        .reconcile_merge_votes(
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            merge_operation_id,
+            admin.clone(),
+            input.clone(),
+        )
         .await?;
 
     assert_eq!(reconciled.operation_id, operation_id);
@@ -342,7 +347,11 @@ async fn merge_vote_reconciliation_is_atomic_idempotent_and_target_authoritative
     }
 
     let summary = VoteService::new(db.clone())
-        .topic_vote_summary(tenant_id, target_topic_id, Some(conflict_user))
+        .topic_vote_summary(
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            target_topic_id,
+            Some(conflict_user),
+        )
         .await?;
     assert_eq!(summary.score, 0);
     assert_eq!(summary.current_user_vote, Some(-1));
@@ -350,7 +359,12 @@ async fn merge_vote_reconciliation_is_atomic_idempotent_and_target_authoritative
     assert_eq!(reconciliation_count(&db, tenant_id).await?, 1);
 
     let replay = service
-        .reconcile_merge_votes(tenant_id, merge_operation_id, admin.clone(), input.clone())
+        .reconcile_merge_votes(
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            merge_operation_id,
+            admin.clone(),
+            input.clone(),
+        )
         .await?;
     assert_eq!(replay, reconciled);
     assert_eq!(
@@ -361,7 +375,7 @@ async fn merge_vote_reconciliation_is_atomic_idempotent_and_target_authoritative
 
     let drift = service
         .reconcile_merge_votes(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             merge_operation_id,
             admin.clone(),
             ReconcileForumTopicMergeVotesInput {
@@ -377,7 +391,7 @@ async fn merge_vote_reconciliation_is_atomic_idempotent_and_target_authoritative
 
     let second_operation = service
         .reconcile_merge_votes(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             merge_operation_id,
             admin,
             ReconcileForumTopicMergeVotesInput {
@@ -419,7 +433,7 @@ async fn merge_vote_reconciliation_requires_a_real_merge_receipt() -> TestResult
     insert_user(&db, tenant_id, actor_id).await?;
     let result = ForumTopicMergeVoteReconciliationService::new(db)
         .reconcile_merge_votes(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             Uuid::new_v4(),
             SecurityContext::new(UserRole::Admin, Some(actor_id)),
             ReconcileForumTopicMergeVotesInput {

@@ -232,11 +232,11 @@ for (const marker of [
   'blog_post::Column::CommentProjectionRevision',
   'persist_comment_projection_in_tx',
   'read_comment_projection_revision',
-  'projection_revision: Set(next_projection_revision)',
-  'blog_comment_projection_delivery::Entity::insert(',
+  'projection_revision: next_projection_revision',
+  '.insert_on::<blog_comment_projection_delivery::Entity>(',
   'DomainEvent::ReindexRequested',
   'if post_updated',
-  '.publish_in_tx(',
+  '.publish_bound_in_tx(',
   'txn.commit().await?',
   'Blog comment projection requires the Comments owner port',
 ]) requireMarker(handler, marker, files.handler);
@@ -256,8 +256,8 @@ const ownerRead = projectBody.indexOf('read_authoritative_comment_count(');
 const transactionAfterRead = projectBody.indexOf('let txn = self.db.begin().await?;', ownerRead);
 const postLock = projectBody.indexOf('.lock_exclusive()', transactionAfterRead);
 const revisionCheck = projectBody.indexOf('if current_revision != observed_revision', postLock);
-const absoluteUpdate = projectBody.indexOf('persist_comment_projection_in_tx(&txn, &post, authoritative_count)', revisionCheck);
-const receiptInsert = projectBody.indexOf('blog_comment_projection_delivery::Entity::insert(', absoluteUpdate);
+const absoluteUpdate = projectBody.indexOf('persist_comment_projection_in_tx(storage, &txn, &post, authoritative_count)', revisionCheck);
+const receiptInsert = projectBody.indexOf('.insert_on::<blog_comment_projection_delivery::Entity>(', absoluteUpdate);
 const reindexPublish = projectBody.indexOf('DomainEvent::ReindexRequested', receiptInsert);
 const commit = projectBody.indexOf('txn.commit().await?', reindexPublish);
 if (
@@ -280,7 +280,7 @@ requireMarker(handler, '#[cfg(test)]\nmod tests;', files.handler);
 const unitTest = read(files.unitTest);
 for (const marker of sourceCases) requireMarker(unitTest, 'fn ' + marker + '(', files.unitTest);
 requireMarker(postEntity, 'pub comment_projection_revision: i64,', files.postEntity);
-requireMarker(commentService, 'read_comment_projection_revision(&self.db, tenant_id, post_id)', files.commentService);
+requireMarker(commentService, 'read_comment_projection_revision(&self.db, storage, post_id)', files.commentService);
 for (const marker of [
   'ADD COLUMN comment_projection_revision BIGINT NOT NULL DEFAULT 0 CHECK (comment_projection_revision >= 0)',
   'SELECT MAX(delivery.projection_revision)',
@@ -293,7 +293,8 @@ const reconcileBody = handler.slice(reconcileStart, projectStart);
 const reconcileRead = reconcileBody.indexOf('read_authoritative_comment_count(');
 const reconcileLock = reconcileBody.indexOf('.lock_exclusive()', reconcileRead);
 const reconcileCheck = reconcileBody.indexOf('if current_revision != observed_revision', reconcileLock);
-const reconcileWrite = reconcileBody.indexOf('persist_comment_projection_in_tx(&txn, &current_post, authoritative_count)', reconcileCheck);
+const reconcileWriteMatch = /persist_comment_projection_in_tx\(\s*storage,\s*&txn,\s*&current_post,\s*authoritative_count,?\s*\)/.exec(reconcileBody);
+const reconcileWrite = reconcileWriteMatch?.index ?? -1;
 const reconcileReindex = reconcileBody.indexOf('DomainEvent::ReindexRequested', reconcileWrite);
 if (
   reconcileStart < 0 ||
@@ -315,7 +316,6 @@ for (const marker of [
 
 for (const marker of [
   'pub event_id: Uuid,',
-  'pub tenant_id: Uuid,',
   'pub comment_id: Uuid,',
   'pub post_id: Uuid,',
   'pub delta: i32,',

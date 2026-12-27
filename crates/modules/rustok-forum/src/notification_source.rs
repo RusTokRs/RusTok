@@ -5,20 +5,23 @@ use std::time::Duration;
 use async_trait::async_trait;
 use rustok_api::{
     Action, HostRuntimeContext, PortActor, PortContext, Resource, SharedStaticModuleSettingsReader,
+    StorageScope, bound_table::PARTITION,
 };
-use rustok_notifications::{
+use rustok_notifications_embedded::NotificationSourceProviderFactory;
+use rustok_notifications_ports::{
     AuthorizeNotificationCandidateRequest, AuthorizeNotificationTargetRequest,
     DescribeNotificationRequest, NotificationAudienceCandidate, NotificationAudienceCursor,
     NotificationAudiencePage, NotificationOpenAuthorization, NotificationPriority,
     NotificationProviderError, NotificationProviderResult, NotificationSemanticDescriptor,
-    NotificationSourceEventRef, NotificationSourceProvider, NotificationSourceProviderFactory,
-    NotificationSourceSlug, NotificationTargetKind, NotificationTargetRef, NotificationTargetRoute,
+    NotificationSourceEventRef, NotificationSourceProvider, NotificationSourceSlug,
+    NotificationTargetKind, NotificationTargetRef, NotificationTargetRoute,
     NotificationTemplateData, NotificationTemplateKey, NotificationTypeKey,
     ResolveNotificationAudienceRequest,
 };
 use sea_orm::{
-    ColumnTrait, ConnectionTrait, DatabaseBackend, DatabaseConnection, EntityTrait, QueryFilter,
-    QueryOrder, QuerySelect, Statement, Value,
+    ColumnTrait, ConnectionTrait, DatabaseBackend, DatabaseConnection, QueryFilter, QueryOrder,
+    QuerySelect, Statement, Value,
+    sea_query::{Alias, Expr, ExprTrait},
 };
 use serde::Deserialize;
 use uuid::Uuid;
@@ -168,15 +171,17 @@ impl ForumNotificationSourceProvider {
     async fn load_event(
         &self,
         event: &NotificationSourceEventRef,
-    ) -> NotificationProviderResult<forum_domain_event::Model> {
+    ) -> NotificationProviderResult<(StorageScope, forum_domain_event::Model)> {
         if event.source() != &forum_source_slug() || !is_supported_event_type(event.event_type()) {
             return Err(NotificationProviderError::InvalidEvent);
         }
         let requested_revision = i64::try_from(event.source_revision())
             .map_err(|_| NotificationProviderError::InvalidEvent)?;
 
-        let exact = forum_domain_event::Entity::find()
-            .filter(forum_domain_event::Column::TenantId.eq(event.tenant_id()))
+        let storage = StorageScope::try_from(event.tenant_id())
+            .map_err(|_| NotificationProviderError::InvalidEvent)?;
+        let exact = storage
+            .rows::<forum_domain_event::Entity>()
             .filter(forum_domain_event::Column::EventId.eq(event.event_id()))
             .filter(forum_domain_event::Column::EventType.eq(event.event_type().as_str()))
             .one(&self.db)
@@ -184,30 +189,26 @@ impl ForumNotificationSourceProvider {
             .map_err(retryable_database_error)?;
         let persisted = match exact {
             Some(persisted) => persisted,
-            None if event.event_type() == &topic_created_type() => {
-                forum_domain_event::Entity::find()
-                    .filter(forum_domain_event::Column::TenantId.eq(event.tenant_id()))
-                    .filter(forum_domain_event::Column::AggregateType.eq("topic"))
-                    .filter(forum_domain_event::Column::AggregateId.eq(event.event_id()))
-                    .filter(forum_domain_event::Column::EventType.eq(TOPIC_CREATED_TYPE))
-                    .order_by_asc(forum_domain_event::Column::SequenceNo)
-                    .one(&self.db)
-                    .await
-                    .map_err(retryable_database_error)?
-                    .ok_or(NotificationProviderError::InvalidEvent)?
-            }
-            None if event.event_type() == &topic_replied_type() => {
-                forum_domain_event::Entity::find()
-                    .filter(forum_domain_event::Column::TenantId.eq(event.tenant_id()))
-                    .filter(forum_domain_event::Column::AggregateType.eq("reply"))
-                    .filter(forum_domain_event::Column::AggregateId.eq(event.event_id()))
-                    .filter(forum_domain_event::Column::EventType.eq(REPLY_CREATED_TYPE))
-                    .order_by_asc(forum_domain_event::Column::SequenceNo)
-                    .one(&self.db)
-                    .await
-                    .map_err(retryable_database_error)?
-                    .ok_or(NotificationProviderError::InvalidEvent)?
-            }
+            None if event.event_type() == &topic_created_type() => storage
+                .rows::<forum_domain_event::Entity>()
+                .filter(forum_domain_event::Column::AggregateType.eq("topic"))
+                .filter(forum_domain_event::Column::AggregateId.eq(event.event_id()))
+                .filter(forum_domain_event::Column::EventType.eq(TOPIC_CREATED_TYPE))
+                .order_by_asc(forum_domain_event::Column::SequenceNo)
+                .one(&self.db)
+                .await
+                .map_err(retryable_database_error)?
+                .ok_or(NotificationProviderError::InvalidEvent)?,
+            None if event.event_type() == &topic_replied_type() => storage
+                .rows::<forum_domain_event::Entity>()
+                .filter(forum_domain_event::Column::AggregateType.eq("reply"))
+                .filter(forum_domain_event::Column::AggregateId.eq(event.event_id()))
+                .filter(forum_domain_event::Column::EventType.eq(REPLY_CREATED_TYPE))
+                .order_by_asc(forum_domain_event::Column::SequenceNo)
+                .one(&self.db)
+                .await
+                .map_err(retryable_database_error)?
+                .ok_or(NotificationProviderError::InvalidEvent)?,
             None => return Err(NotificationProviderError::InvalidEvent),
         };
 
@@ -222,35 +223,38 @@ impl ForumNotificationSourceProvider {
                 return Err(NotificationProviderError::InvalidEvent);
             }
         }
-        Ok(persisted)
+        Ok((storage, persisted))
     }
 
     async fn load_active_topic(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         topic_id: Uuid,
     ) -> NotificationProviderResult<Option<forum_topic::Model>> {
-        let topic = forum_topic::Entity::find()
-            .filter(forum_topic::Column::TenantId.eq(tenant_id))
+        crate::services::topic::live_topic_rows(storage)
             .filter(forum_topic::Column::Id.eq(topic_id))
             .one(&self.db)
             .await
-            .map_err(retryable_database_error)?;
-        let Some(topic) = topic else {
-            return Ok(None);
-        };
-        if !self
-            .row_is_active("forum_topics", "id", tenant_id, topic_id)
-            .await?
-        {
-            return Ok(None);
-        }
-        Ok(Some(topic))
+            .map_err(retryable_database_error)
+    }
+
+    async fn load_active_reply(
+        &self,
+        storage: StorageScope,
+        reply_id: Uuid,
+    ) -> NotificationProviderResult<Option<forum_reply::Model>> {
+        storage
+            .rows::<forum_reply::Entity>()
+            .filter(forum_reply::Column::Id.eq(reply_id))
+            .filter(Expr::col((forum_reply::Entity, Alias::new("deleted_at"))).is_null())
+            .one(&self.db)
+            .await
+            .map_err(retryable_database_error)
     }
 
     async fn load_topic_for_viewer(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         topic_id: Uuid,
         viewer: &ForumTopicAudienceViewer,
     ) -> NotificationProviderResult<Option<forum_topic::Model>> {
@@ -261,33 +265,33 @@ impl ForumNotificationSourceProvider {
         }
         if !self
             .visibility_service()
-            .is_topic_visible(tenant_id, topic_id, None, viewer)
+            .is_topic_visible(storage.for_adapter(), topic_id, None, viewer)
             .await
             .map_err(forum_owner_error)?
         {
             return Ok(None);
         }
-        self.load_active_topic(tenant_id, topic_id).await
+        self.load_active_topic(storage, topic_id).await
     }
 
     async fn load_public_topic(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         topic_id: Uuid,
     ) -> NotificationProviderResult<Option<forum_topic::Model>> {
-        self.load_topic_for_viewer(tenant_id, topic_id, &ForumTopicAudienceViewer::public())
+        self.load_topic_for_viewer(storage, topic_id, &ForumTopicAudienceViewer::public())
             .await
     }
 
     async fn load_topic_for_description(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         topic_id: Uuid,
     ) -> NotificationProviderResult<Option<forum_topic::Model>> {
         if self.recipient_context_port.is_none() {
-            return self.load_public_topic(tenant_id, topic_id).await;
+            return self.load_public_topic(storage, topic_id).await;
         }
-        let Some(topic) = self.load_active_topic(tenant_id, topic_id).await? else {
+        let Some(topic) = self.load_active_topic(storage, topic_id).await? else {
             return Ok(None);
         };
         if topic.status != TopicStatus::Open {
@@ -298,10 +302,10 @@ impl ForumNotificationSourceProvider {
 
     async fn load_topic_for_subscription_audience(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         topic_id: Uuid,
     ) -> NotificationProviderResult<Option<forum_topic::Model>> {
-        let Some(topic) = self.load_active_topic(tenant_id, topic_id).await? else {
+        let Some(topic) = self.load_active_topic(storage, topic_id).await? else {
             return Ok(None);
         };
         if topic.status != TopicStatus::Open {
@@ -312,33 +316,18 @@ impl ForumNotificationSourceProvider {
 
     async fn load_approved_reply(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         reply_id: Uuid,
     ) -> NotificationProviderResult<Option<forum_reply::Model>> {
-        let Some(reply) = forum_reply::Entity::find()
-            .filter(forum_reply::Column::TenantId.eq(tenant_id))
-            .filter(forum_reply::Column::Id.eq(reply_id))
-            .one(&self.db)
-            .await
-            .map_err(retryable_database_error)?
-        else {
-            return Ok(None);
-        };
-        if reply.status != ReplyStatus::Approved {
-            return Ok(None);
-        }
-        if !self
-            .row_is_active("forum_replies", "id", tenant_id, reply.id)
+        Ok(self
+            .load_active_reply(storage, reply_id)
             .await?
-        {
-            return Ok(None);
-        }
-        Ok(Some(reply))
+            .filter(|reply| reply.status == ReplyStatus::Approved))
     }
 
     async fn load_target_for_viewer(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         source_kind: &str,
         source_id: Uuid,
         viewer: &ForumTopicAudienceViewer,
@@ -346,7 +335,7 @@ impl ForumNotificationSourceProvider {
         match source_kind {
             "topic" => {
                 let Some(topic) = self
-                    .load_topic_for_viewer(tenant_id, source_id, viewer)
+                    .load_topic_for_viewer(storage, source_id, viewer)
                     .await?
                 else {
                     return Ok(ForumTargetAvailability::Unavailable);
@@ -362,21 +351,9 @@ impl ForumNotificationSourceProvider {
                 if enforce_scope(viewer.security(), Resource::ForumReplies, Action::Read).is_err() {
                     return Ok(ForumTargetAvailability::Unavailable);
                 }
-                let reply = forum_reply::Entity::find()
-                    .filter(forum_reply::Column::TenantId.eq(tenant_id))
-                    .filter(forum_reply::Column::Id.eq(source_id))
-                    .one(&self.db)
-                    .await
-                    .map_err(retryable_database_error)?;
-                let Some(reply) = reply else {
+                let Some(reply) = self.load_active_reply(storage, source_id).await? else {
                     return Ok(ForumTargetAvailability::Unavailable);
                 };
-                if !self
-                    .row_is_active("forum_replies", "id", tenant_id, reply.id)
-                    .await?
-                {
-                    return Ok(ForumTargetAvailability::Unavailable);
-                }
                 if reply.status == ReplyStatus::Pending {
                     return Ok(ForumTargetAvailability::Deferred);
                 }
@@ -384,7 +361,7 @@ impl ForumNotificationSourceProvider {
                     return Ok(ForumTargetAvailability::Unavailable);
                 }
                 let Some(topic) = self
-                    .load_topic_for_viewer(tenant_id, reply.topic_id, viewer)
+                    .load_topic_for_viewer(storage, reply.topic_id, viewer)
                     .await?
                 else {
                     return Ok(ForumTargetAvailability::Unavailable);
@@ -402,12 +379,12 @@ impl ForumNotificationSourceProvider {
 
     async fn load_public_target(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         source_kind: &str,
         source_id: Uuid,
     ) -> NotificationProviderResult<ForumTargetAvailability> {
         self.load_target_for_viewer(
-            tenant_id,
+            storage,
             source_kind,
             source_id,
             &ForumTopicAudienceViewer::public(),
@@ -417,55 +394,45 @@ impl ForumNotificationSourceProvider {
 
     async fn load_mention_target_for_recipient(
         &self,
-        event: &forum_domain_event::Model,
+        storage: StorageScope,
         payload: &ForumUserMentionPayload,
         actor: &'static str,
     ) -> NotificationProviderResult<ForumTargetAvailability> {
-        if !self
-            .mention_remains_current(event.tenant_id, payload)
-            .await?
-        {
+        if !self.mention_remains_current(storage, payload).await? {
             return Ok(ForumTargetAvailability::Unavailable);
         }
         let availability = if self.recipient_context_port.is_none() {
-            self.load_public_target(event.tenant_id, &payload.source_kind, payload.source_id)
+            self.load_public_target(storage, &payload.source_kind, payload.source_id)
                 .await?
         } else {
             let Some(viewer) = self
                 .resolve_recipient_viewer(
                     recipient_operation_context(
-                        event.tenant_id,
+                        storage,
                         payload.mentioned_user_id,
                         payload.source_id,
                         actor,
                     ),
-                    event.tenant_id,
+                    storage,
                     payload.mentioned_user_id,
                 )
                 .await?
             else {
                 return Ok(ForumTargetAvailability::Unavailable);
             };
-            self.load_target_for_viewer(
-                event.tenant_id,
-                &payload.source_kind,
-                payload.source_id,
-                &viewer,
-            )
-            .await?
+            self.load_target_for_viewer(storage, &payload.source_kind, payload.source_id, &viewer)
+                .await?
         };
         if let ForumTargetAvailability::Visible(target) = &availability
             && (!self
                 .current_subscription_allows(
-                    event.tenant_id,
+                    storage,
                     target,
                     payload.mentioned_user_id,
                     SubscriptionDelivery::Mention,
                 )
                 .await?
-                || !self
-                    .mention_remains_current(event.tenant_id, payload)
-                    .await?)
+                || !self.mention_remains_current(storage, payload).await?)
         {
             return Ok(ForumTargetAvailability::Unavailable);
         }
@@ -479,7 +446,7 @@ impl ForumNotificationSourceProvider {
     /// cannot authorize a candidate selected from the category stage.
     async fn current_subscription_allows(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         target: &ForumTargetContext,
         recipient_id: Uuid,
         delivery: SubscriptionDelivery,
@@ -494,7 +461,7 @@ impl ForumNotificationSourceProvider {
             "topic" => format!("t.id = {source}"),
             "reply" => format!(
                 "EXISTS (SELECT 1 FROM forum_replies r
-                         WHERE r.tenant_id = t.tenant_id AND r.topic_id = t.id
+                         WHERE r.{PARTITION} = t.{PARTITION} AND r.topic_id = t.id
                            AND r.id = {source} AND r.deleted_at IS NULL
                            AND r.status = 'approved')"
             ),
@@ -502,12 +469,12 @@ impl ForumNotificationSourceProvider {
         };
         let topic_row = format!(
             "FROM forum_topic_subscriptions s
-             WHERE s.tenant_id = {tenant} AND s.topic_id = {topic}
+             WHERE s.{PARTITION} = {tenant} AND s.topic_id = {topic}
                AND s.user_id = {recipient}"
         );
         let category_row = format!(
             "FROM forum_category_subscriptions s
-             WHERE s.tenant_id = {tenant} AND s.category_id = {category}
+             WHERE s.{PARTITION} = {tenant} AND s.category_id = {category}
                AND s.user_id = {recipient}"
         );
         let eligible = match delivery {
@@ -552,12 +519,12 @@ impl ForumNotificationSourceProvider {
             backend,
             format!(
                 "SELECT 1 AS eligible FROM forum_topics t
-                 WHERE t.tenant_id = {tenant} AND t.id = {topic}
+                 WHERE t.{PARTITION} = {tenant} AND t.id = {topic}
                    AND t.category_id = {category} AND t.deleted_at IS NULL
                    AND t.status = 'open' AND ({source_matches}) AND ({eligible})"
             ),
             vec![
-                tenant_id.into(),
+                storage.for_adapter().into(),
                 target.topic_id.into(),
                 target.category_id.into(),
                 recipient_id.into(),
@@ -573,7 +540,7 @@ impl ForumNotificationSourceProvider {
 
     async fn topic_subscription_recipient_visible(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         topic_id: Uuid,
         recipient_id: Uuid,
     ) -> NotificationProviderResult<bool> {
@@ -583,61 +550,61 @@ impl ForumNotificationSourceProvider {
         let Some(viewer) = self
             .resolve_recipient_viewer(
                 recipient_operation_context(
-                    tenant_id,
+                    storage,
                     recipient_id,
                     topic_id,
                     TOPIC_SUBSCRIPTION_AUDIENCE_ACTOR,
                 ),
-                tenant_id,
+                storage,
                 recipient_id,
             )
             .await?
         else {
             return Ok(false);
         };
-        self.load_topic_for_viewer(tenant_id, topic_id, &viewer)
+        self.load_topic_for_viewer(storage, topic_id, &viewer)
             .await
             .map(|topic| topic.is_some())
     }
 
     async fn reply_subscription_recipient_availability(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         reply_id: Uuid,
         recipient_id: Uuid,
     ) -> NotificationProviderResult<ForumTargetAvailability> {
         if self.recipient_context_port.is_none() {
-            return self.load_public_target(tenant_id, "reply", reply_id).await;
+            return self.load_public_target(storage, "reply", reply_id).await;
         }
         let Some(viewer) = self
             .resolve_recipient_viewer(
                 recipient_operation_context(
-                    tenant_id,
+                    storage,
                     recipient_id,
                     reply_id,
                     REPLY_SUBSCRIPTION_AUDIENCE_ACTOR,
                 ),
-                tenant_id,
+                storage,
                 recipient_id,
             )
             .await?
         else {
             return Ok(ForumTargetAvailability::Unavailable);
         };
-        self.load_target_for_viewer(tenant_id, "reply", reply_id, &viewer)
+        self.load_target_for_viewer(storage, "reply", reply_id, &viewer)
             .await
     }
 
     async fn reply_topic_subscription_page(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         topic_id: Uuid,
         actor_id: Option<Uuid>,
         after: Option<Uuid>,
         limit: usize,
     ) -> NotificationProviderResult<(Vec<Uuid>, Option<Uuid>)> {
-        let mut query = forum_topic_subscription::Entity::find()
-            .filter(forum_topic_subscription::Column::TenantId.eq(tenant_id))
+        let mut query = storage
+            .rows::<forum_topic_subscription::Entity>()
             .filter(forum_topic_subscription::Column::TopicId.eq(topic_id))
             .filter(forum_topic_subscription::Column::NotifyReplies.eq(true))
             .filter(forum_topic_subscription::Column::DigestMode.eq(ForumDigestMode::Immediate))
@@ -670,15 +637,15 @@ impl ForumNotificationSourceProvider {
 
     async fn reply_category_subscription_page(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         topic_id: Uuid,
         category_id: Uuid,
         actor_id: Option<Uuid>,
         after: Option<Uuid>,
         limit: usize,
     ) -> NotificationProviderResult<(Vec<Uuid>, Option<Uuid>)> {
-        let mut query = forum_category_subscription::Entity::find()
-            .filter(forum_category_subscription::Column::TenantId.eq(tenant_id))
+        let mut query = storage
+            .rows::<forum_category_subscription::Entity>()
             .filter(forum_category_subscription::Column::CategoryId.eq(category_id))
             .filter(forum_category_subscription::Column::NotifyReplies.eq(true))
             .filter(forum_category_subscription::Column::DigestMode.eq(ForumDigestMode::Immediate))
@@ -705,7 +672,7 @@ impl ForumNotificationSourceProvider {
             None
         };
         let suppressed = self
-            .topic_level_reply_suppressions(tenant_id, topic_id, &page)
+            .topic_level_reply_suppressions(storage, topic_id, &page)
             .await?;
         Ok((
             page.into_iter()
@@ -718,7 +685,7 @@ impl ForumNotificationSourceProvider {
 
     async fn topic_level_reply_suppressions(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         topic_id: Uuid,
         subscriptions: &[forum_category_subscription::Model],
     ) -> NotificationProviderResult<BTreeSet<Uuid>> {
@@ -729,8 +696,8 @@ impl ForumNotificationSourceProvider {
             .iter()
             .map(|row| Value::from(row.user_id))
             .collect::<Vec<_>>();
-        forum_topic_subscription::Entity::find()
-            .filter(forum_topic_subscription::Column::TenantId.eq(tenant_id))
+        storage
+            .rows::<forum_topic_subscription::Entity>()
             .filter(forum_topic_subscription::Column::TopicId.eq(topic_id))
             .filter(forum_topic_subscription::Column::UserId.is_in(user_ids))
             .all(&self.db)
@@ -742,7 +709,7 @@ impl ForumNotificationSourceProvider {
     async fn resolve_recipient_viewer(
         &self,
         caller_context: PortContext,
-        tenant_id: Uuid,
+        storage: StorageScope,
         recipient_id: Uuid,
     ) -> NotificationProviderResult<Option<ForumTopicAudienceViewer>> {
         let Some(port) = self.recipient_context_port.clone() else {
@@ -750,7 +717,7 @@ impl ForumNotificationSourceProvider {
         };
         let resolver = ForumNotificationRecipientContextResolver::new(Some(port));
         let recipient = match resolver
-            .resolve(caller_context, tenant_id, recipient_id)
+            .resolve(caller_context, storage.for_adapter(), recipient_id)
             .await
         {
             Ok(recipient) => recipient,
@@ -763,40 +730,6 @@ impl ForumNotificationSourceProvider {
             .into_topic_viewer()
             .map(Some)
             .map_err(forum_owner_error)
-    }
-
-    async fn row_is_active(
-        &self,
-        table: &'static str,
-        _id_column: &'static str,
-        tenant_id: Uuid,
-        id: Uuid,
-    ) -> NotificationProviderResult<bool> {
-        let statement = match self.db.get_database_backend() {
-            DatabaseBackend::Postgres => Statement::from_sql_and_values(
-                DatabaseBackend::Postgres,
-                format!(
-                    "SELECT 1 AS active FROM {table} \
-                     WHERE tenant_id = $1 AND id = $2 AND deleted_at IS NULL"
-                ),
-                vec![tenant_id.into(), id.into()],
-            ),
-            DatabaseBackend::Sqlite => Statement::from_sql_and_values(
-                DatabaseBackend::Sqlite,
-                format!(
-                    "SELECT 1 AS active FROM {table} \
-                     WHERE tenant_id = ?1 AND id = ?2 AND deleted_at IS NULL"
-                ),
-                vec![tenant_id.into(), id.into()],
-            ),
-            _ => return Err(NotificationProviderError::InvalidEvent),
-        };
-
-        self.db
-            .query_one_raw(statement)
-            .await
-            .map(|row| row.is_some())
-            .map_err(retryable_database_error)
     }
 
     fn parse_user_mention(
@@ -823,11 +756,11 @@ impl ForumNotificationSourceProvider {
 
     async fn user_mention_relation_exists(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         payload: &ForumUserMentionPayload,
     ) -> NotificationProviderResult<bool> {
-        forum_user_mention::Entity::find()
-            .filter(forum_user_mention::Column::TenantId.eq(tenant_id))
+        storage
+            .rows::<forum_user_mention::Entity>()
             .filter(forum_user_mention::Column::SourceKind.eq(payload.source_kind.as_str()))
             .filter(forum_user_mention::Column::SourceId.eq(payload.source_id))
             .filter(forum_user_mention::Column::SourceLocale.eq(payload.source_locale.as_str()))
@@ -845,7 +778,7 @@ impl ForumNotificationSourceProvider {
     /// new mention event; it must not resurrect the earlier delivery.
     async fn mention_remains_current(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         payload: &ForumUserMentionPayload,
     ) -> NotificationProviderResult<bool> {
         let (table, target_column) = match payload.source_kind.as_str() {
@@ -868,20 +801,20 @@ impl ForumNotificationSourceProvider {
                 r#"SELECT 1 AS eligible
                    WHERE EXISTS (
                        SELECT 1 FROM {table}
-                       WHERE tenant_id = {tenant}
+                       WHERE {PARTITION} = {tenant}
                          AND {target_column} = {source}
                          AND locale = {locale}
                    )
                    AND NOT EXISTS (
                        SELECT 1 FROM forum_relation_revisions AS revision
-                       WHERE revision.tenant_id = {tenant}
+                       WHERE revision.{PARTITION} = {tenant}
                          AND revision.target_kind = {kind}
                          AND revision.target_id = {source}
                          AND revision.locale = {locale}
                          AND revision.revision_id > {revision}
                          AND NOT EXISTS (
                              SELECT 1 FROM forum_user_mentions AS mention
-                             WHERE mention.tenant_id = revision.tenant_id
+                             WHERE mention.{PARTITION} = revision.{PARTITION}
                                AND mention.source_kind = revision.target_kind
                                AND mention.source_id = revision.target_id
                                AND mention.source_locale = revision.locale
@@ -891,7 +824,7 @@ impl ForumNotificationSourceProvider {
                    )"#
             ),
             vec![
-                tenant_id.into(),
+                storage.for_adapter().into(),
                 payload.source_kind.clone().into(),
                 payload.source_id.into(),
                 payload.source_locale.clone().into(),
@@ -1028,14 +961,14 @@ impl NotificationSourceProvider for ForumNotificationSourceProvider {
         &self,
         request: DescribeNotificationRequest,
     ) -> NotificationProviderResult<Option<NotificationSemanticDescriptor>> {
-        let event = self.load_event(&request.event).await?;
+        let (storage, event) = self.load_event(&request.event).await?;
         match event.event_type.as_str() {
             TOPIC_CREATED_TYPE => {
                 if event.aggregate_type != "topic" || event.schema_version != 1 {
                     return Err(NotificationProviderError::InvalidEvent);
                 }
                 let Some(topic) = self
-                    .load_topic_for_description(event.tenant_id, event.aggregate_id)
+                    .load_topic_for_description(storage, event.aggregate_id)
                     .await?
                 else {
                     return Ok(None);
@@ -1065,13 +998,13 @@ impl NotificationSourceProvider for ForumNotificationSourceProvider {
                     return Err(NotificationProviderError::InvalidEvent);
                 }
                 let Some(reply) = self
-                    .load_approved_reply(event.tenant_id, event.aggregate_id)
+                    .load_approved_reply(storage, event.aggregate_id)
                     .await?
                 else {
                     return Ok(None);
                 };
                 let Some(topic) = self
-                    .load_topic_for_description(event.tenant_id, reply.topic_id)
+                    .load_topic_for_description(storage, reply.topic_id)
                     .await?
                 else {
                     return Ok(None);
@@ -1099,14 +1032,11 @@ impl NotificationSourceProvider for ForumNotificationSourceProvider {
             }
             USER_MENTION_ADDED_TYPE => {
                 let payload = self.parse_user_mention(&event)?;
-                if !self
-                    .user_mention_relation_exists(event.tenant_id, &payload)
-                    .await?
-                {
+                if !self.user_mention_relation_exists(storage, &payload).await? {
                     return Err(NotificationProviderError::InvalidEvent);
                 }
                 match self
-                    .load_mention_target_for_recipient(&event, &payload, MENTION_DESCRIBE_ACTOR)
+                    .load_mention_target_for_recipient(storage, &payload, MENTION_DESCRIBE_ACTOR)
                     .await?
                 {
                     ForumTargetAvailability::Visible(target) => {
@@ -1126,15 +1056,14 @@ impl NotificationSourceProvider for ForumNotificationSourceProvider {
         &self,
         request: ResolveNotificationAudienceRequest,
     ) -> NotificationProviderResult<NotificationAudiencePage> {
-        let event = self.load_event(&request.event).await?;
+        let (storage, event) = self.load_event(&request.event).await?;
         match event.event_type.as_str() {
             TOPIC_CREATED_TYPE => {
                 self.validate_topic_descriptor(&event, &request.descriptor)?;
                 let topic = if self.recipient_context_port.is_none() {
-                    self.load_public_topic(event.tenant_id, event.aggregate_id)
-                        .await?
+                    self.load_public_topic(storage, event.aggregate_id).await?
                 } else {
-                    self.load_topic_for_subscription_audience(event.tenant_id, event.aggregate_id)
+                    self.load_topic_for_subscription_audience(storage, event.aggregate_id)
                         .await?
                 };
                 let Some(topic) = topic else {
@@ -1151,8 +1080,8 @@ impl NotificationSourceProvider for ForumNotificationSourceProvider {
                     .map(|cursor| Uuid::parse_str(cursor.as_str()))
                     .transpose()
                     .map_err(|_| NotificationProviderError::InvalidEvent)?;
-                let mut query = forum_category_subscription::Entity::find()
-                    .filter(forum_category_subscription::Column::TenantId.eq(event.tenant_id))
+                let mut query = storage
+                    .rows::<forum_category_subscription::Entity>()
                     .filter(forum_category_subscription::Column::CategoryId.eq(topic.category_id))
                     .filter(forum_category_subscription::Column::NotifyNewTopics.eq(true))
                     .filter(
@@ -1192,14 +1121,14 @@ impl NotificationSourceProvider for ForumNotificationSourceProvider {
                 for subscription in subscriptions {
                     if self
                         .topic_subscription_recipient_visible(
-                            event.tenant_id,
+                            storage,
                             topic.id,
                             subscription.user_id,
                         )
                         .await?
                         && self
                             .current_subscription_allows(
-                                event.tenant_id,
+                                storage,
                                 &ForumTargetContext {
                                     source_kind: "topic".to_string(),
                                     source_id: topic.id,
@@ -1222,14 +1151,13 @@ impl NotificationSourceProvider for ForumNotificationSourceProvider {
             REPLY_CREATED_TYPE => {
                 self.validate_reply_descriptor(&event, &request.descriptor)?;
                 let reply_id = event.aggregate_id;
-                let Some(reply) = self.load_approved_reply(event.tenant_id, reply_id).await? else {
+                let Some(reply) = self.load_approved_reply(storage, reply_id).await? else {
                     return Ok(NotificationAudiencePage::empty());
                 };
                 let topic = if self.recipient_context_port.is_none() {
-                    self.load_public_topic(event.tenant_id, reply.topic_id)
-                        .await?
+                    self.load_public_topic(storage, reply.topic_id).await?
                 } else {
-                    self.load_topic_for_subscription_audience(event.tenant_id, reply.topic_id)
+                    self.load_topic_for_subscription_audience(storage, reply.topic_id)
                         .await?
                 };
                 let Some(topic) = topic else {
@@ -1248,17 +1176,13 @@ impl NotificationSourceProvider for ForumNotificationSourceProvider {
                 let (candidates, next_after) = match stage {
                     ReplyAudienceStage::Topic => {
                         self.reply_topic_subscription_page(
-                            event.tenant_id,
-                            topic.id,
-                            actor_id,
-                            after,
-                            limit,
+                            storage, topic.id, actor_id, after, limit,
                         )
                         .await?
                     }
                     ReplyAudienceStage::Category => {
                         self.reply_category_subscription_page(
-                            event.tenant_id,
+                            storage,
                             topic.id,
                             topic.category_id,
                             actor_id,
@@ -1271,11 +1195,7 @@ impl NotificationSourceProvider for ForumNotificationSourceProvider {
                 let mut recipients = Vec::with_capacity(candidates.len());
                 for recipient_id in candidates {
                     match self
-                        .reply_subscription_recipient_availability(
-                            event.tenant_id,
-                            reply_id,
-                            recipient_id,
-                        )
+                        .reply_subscription_recipient_availability(storage, reply_id, recipient_id)
                         .await?
                     {
                         ForumTargetAvailability::Visible(target) => {
@@ -1285,7 +1205,7 @@ impl NotificationSourceProvider for ForumNotificationSourceProvider {
                                 && target.category_id == topic.category_id
                                 && self
                                     .current_subscription_allows(
-                                        event.tenant_id,
+                                        storage,
                                         &target,
                                         recipient_id,
                                         match stage {
@@ -1336,14 +1256,11 @@ impl NotificationSourceProvider for ForumNotificationSourceProvider {
                 if request.cursor.is_some() {
                     return Ok(NotificationAudiencePage::empty());
                 }
-                if !self
-                    .user_mention_relation_exists(event.tenant_id, &payload)
-                    .await?
-                {
+                if !self.user_mention_relation_exists(storage, &payload).await? {
                     return Err(NotificationProviderError::InvalidEvent);
                 }
                 match self
-                    .load_mention_target_for_recipient(&event, &payload, MENTION_AUDIENCE_ACTOR)
+                    .load_mention_target_for_recipient(storage, &payload, MENTION_AUDIENCE_ACTOR)
                     .await?
                 {
                     ForumTargetAvailability::Visible(_) => {}
@@ -1385,7 +1302,7 @@ impl NotificationSourceProvider for ForumNotificationSourceProvider {
             request.source_revision,
         )
         .map_err(|_| NotificationProviderError::InvalidEvent)?;
-        let event = self.load_event(&reference).await?;
+        let (storage, event) = self.load_event(&reference).await?;
         let recipient = request.recipient_id;
 
         match event.event_type.as_str() {
@@ -1394,14 +1311,12 @@ impl NotificationSourceProvider for ForumNotificationSourceProvider {
                 self.validate_mention_descriptor(&payload, &request.descriptor)?;
                 if payload.mentioned_user_id != recipient
                     || event.actor_id == Some(recipient)
-                    || !self
-                        .user_mention_relation_exists(event.tenant_id, &payload)
-                        .await?
+                    || !self.user_mention_relation_exists(storage, &payload).await?
                 {
                     return Ok(false);
                 }
                 match self
-                    .load_mention_target_for_recipient(&event, &payload, MENTION_AUDIENCE_ACTOR)
+                    .load_mention_target_for_recipient(storage, &payload, MENTION_AUDIENCE_ACTOR)
                     .await?
                 {
                     ForumTargetAvailability::Visible(_) => Ok(true),
@@ -1414,10 +1329,9 @@ impl NotificationSourceProvider for ForumNotificationSourceProvider {
             TOPIC_CREATED_TYPE => {
                 self.validate_topic_descriptor(&event, &request.descriptor)?;
                 let topic = if self.recipient_context_port.is_none() {
-                    self.load_public_topic(event.tenant_id, event.aggregate_id)
-                        .await?
+                    self.load_public_topic(storage, event.aggregate_id).await?
                 } else {
-                    self.load_topic_for_subscription_audience(event.tenant_id, event.aggregate_id)
+                    self.load_topic_for_subscription_audience(storage, event.aggregate_id)
                         .await?
                 };
                 let Some(topic) = topic else {
@@ -1425,13 +1339,13 @@ impl NotificationSourceProvider for ForumNotificationSourceProvider {
                 };
                 if event.actor_id.or(topic.author_id) == Some(recipient)
                     || !self
-                        .topic_subscription_recipient_visible(event.tenant_id, topic.id, recipient)
+                        .topic_subscription_recipient_visible(storage, topic.id, recipient)
                         .await?
                 {
                     return Ok(false);
                 }
                 self.current_subscription_allows(
-                    event.tenant_id,
+                    storage,
                     &ForumTargetContext {
                         source_kind: "topic".to_string(),
                         source_id: topic.id,
@@ -1447,7 +1361,7 @@ impl NotificationSourceProvider for ForumNotificationSourceProvider {
                 self.validate_reply_descriptor(&event, &request.descriptor)?;
                 match self
                     .reply_subscription_recipient_availability(
-                        event.tenant_id,
+                        storage,
                         event.aggregate_id,
                         recipient,
                     )
@@ -1455,7 +1369,7 @@ impl NotificationSourceProvider for ForumNotificationSourceProvider {
                 {
                     ForumTargetAvailability::Visible(target) => {
                         let Some(reply) = self
-                            .load_approved_reply(event.tenant_id, event.aggregate_id)
+                            .load_approved_reply(storage, event.aggregate_id)
                             .await?
                         else {
                             return Ok(false);
@@ -1464,7 +1378,7 @@ impl NotificationSourceProvider for ForumNotificationSourceProvider {
                             return Ok(false);
                         }
                         self.current_subscription_allows(
-                            event.tenant_id,
+                            storage,
                             &target,
                             recipient,
                             SubscriptionDelivery::ReplyCurrent,
@@ -1492,18 +1406,16 @@ impl NotificationSourceProvider for ForumNotificationSourceProvider {
         if self.recipient_context_port.is_none() {
             return Err(NotificationProviderError::CapabilityUnavailable { retryable: true });
         }
-        let event = self.load_event(&event).await?;
+        let (storage, event) = self.load_event(&event).await?;
         let mention = self.parse_user_mention(&event)?;
         if mention.mentioned_user_id != recipient_id
             || event.actor_id == Some(recipient_id)
-            || !self
-                .user_mention_relation_exists(event.tenant_id, &mention)
-                .await?
+            || !self.user_mention_relation_exists(storage, &mention).await?
         {
             return Ok(None);
         }
         match self
-            .load_mention_target_for_recipient(&event, &mention, MENTION_AUDIENCE_ACTOR)
+            .load_mention_target_for_recipient(storage, &mention, MENTION_AUDIENCE_ACTOR)
             .await?
         {
             ForumTargetAvailability::Visible(_) => Ok(Some(event.created_at.timestamp_micros())),
@@ -1529,21 +1441,23 @@ impl NotificationSourceProvider for ForumNotificationSourceProvider {
             return Ok(NotificationOpenAuthorization::Unavailable);
         };
 
+        let storage = StorageScope::try_from(request.tenant_id)
+            .map_err(|_| NotificationProviderError::InvalidEvent)?;
         let availability = if self.recipient_context_port.is_some() {
             let Some(viewer) = self
                 .resolve_recipient_viewer(
-                    target_open_context(&request),
-                    request.tenant_id,
+                    target_open_context(storage, &request),
+                    storage,
                     request.recipient_id,
                 )
                 .await?
             else {
                 return Ok(NotificationOpenAuthorization::Unavailable);
             };
-            self.load_target_for_viewer(request.tenant_id, source_kind, request.target.id, &viewer)
+            self.load_target_for_viewer(storage, source_kind, request.target.id, &viewer)
                 .await?
         } else {
-            self.load_public_target(request.tenant_id, source_kind, request.target.id)
+            self.load_public_target(storage, source_kind, request.target.id)
                 .await?
         };
 
@@ -1561,13 +1475,13 @@ impl NotificationSourceProvider for ForumNotificationSourceProvider {
 }
 
 fn recipient_operation_context(
-    tenant_id: Uuid,
+    storage: StorageScope,
     recipient_id: Uuid,
     target_id: Uuid,
     actor: &'static str,
 ) -> PortContext {
     PortContext::new(
-        tenant_id.to_string(),
+        storage.for_adapter().to_string(),
         PortActor::service(actor),
         "und",
         format!("{actor}:{recipient_id}:{target_id}"),
@@ -1575,9 +1489,12 @@ fn recipient_operation_context(
     .with_deadline(RECIPIENT_CONTEXT_DEADLINE)
 }
 
-fn target_open_context(request: &AuthorizeNotificationTargetRequest) -> PortContext {
+fn target_open_context(
+    storage: StorageScope,
+    request: &AuthorizeNotificationTargetRequest,
+) -> PortContext {
     recipient_operation_context(
-        request.tenant_id,
+        storage,
         request.recipient_id,
         request.target.id,
         TARGET_OPEN_ACTOR,

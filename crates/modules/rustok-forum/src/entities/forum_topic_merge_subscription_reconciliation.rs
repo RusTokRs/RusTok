@@ -6,8 +6,6 @@ use uuid::Uuid;
 #[sea_orm(table_name = "forum_topic_merge_subscription_reconciliations")]
 pub struct Model {
     #[sea_orm(primary_key, auto_increment = false)]
-    pub tenant_id: Uuid,
-    #[sea_orm(primary_key, auto_increment = false)]
     pub operation_id: Uuid,
     pub merge_operation_id: Uuid,
     pub source_topic_id: Uuid,

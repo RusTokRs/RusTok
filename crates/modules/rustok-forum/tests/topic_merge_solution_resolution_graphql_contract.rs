@@ -93,7 +93,7 @@ fn ordinary_and_resolved_commands_share_one_private_transaction_owner() {
         "Some(selected_solution_reply_id)",
         "plan_solution_merge(",
         "FORUM_TOPIC_MERGED_SCHEMA_VERSION",
-        "forum_topic_merge_solution_resolution::ActiveModel",
+        "insert_on::<forum_topic_merge_solution_resolution::Entity>",
         "load_solution_resolution_audit_in_tx",
         "TopicMergeSolutionConflict(operation_id)",
         "TopicMergeOperationConflict(input.operation_id)",

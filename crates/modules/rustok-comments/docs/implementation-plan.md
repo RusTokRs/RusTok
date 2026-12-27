@@ -13,27 +13,23 @@ module-owned core, native transport facade, and Leptos adapter backed by
 applies the prepared shared `UiRouteQueryIntent`; it does not call raw
 transport.
 
-Thread write consistency is owner-enforced below the service facade. Transactional
-comment inserts lock the tenant thread row before assigning the next position.
-Explicit transactional counter refreshes take the same owner lock and replace a
-caller-supplied `comment_count` with the exact number of tenant comments whose
-`deleted_at` is null. Status-only and metadata-only thread updates do not activate
-a counter write.
+Thread write consistency belongs to the bound owner operations. The create
+command acquires the thread writer before it reads the largest position.
+Creation and soft deletion refresh the live comment count and latest comment
+time in one aggregate read under that same lock. Thread status and metadata
+updates leave the counters intact.
 
-First-thread creation has a separate owner identity lock. Before a transactional
-thread insert, `comment_thread::ActiveModelBehavior` upserts a persistent
-`comment_thread_identity_locks` row with `ON CONFLICT DO NOTHING`, locks that row,
-and checks for the canonical thread. A concurrent creator receives an owner-
-classified application `DbErr` before its SQL INSERT, leaving the PostgreSQL
-transaction usable. `find_or_create_thread_in_tx` performs canonical lookup only
-for the exact tenant/target identity marker followed by one valid canonical thread
-UUID; malformed or wrong-scope markers are rejected. Unrelated storage errors
-propagate through `CommentsError::Database` instead of becoming
-`CommentThreadNotFound`.
+On the first create, the owner upserts the stable identity lock
+`comment_thread_identity_locks` with `ON CONFLICT DO NOTHING` and rereads
+the bound target after acquiring the lock. The canonical row, if present,
+is reused without an attempted duplicate insert. SQLite acquires a writer
+before reading. PostgreSQL locks the existing thread row. Unrelated storage
+errors propagate as `CommentsError::Database`, and a failed thread insert
+rolls back the identity reservation with the caller's transaction.
 
-Append-only migrations repair historical counters, deterministically renumber
-historical positions, enforce `UNIQUE(thread_id, position)`, and create the unique
-identity-lock key `(tenant_id, target_type, target_id)` for PostgreSQL and SQLite.
+Existing migrations repair historical counters and positions, enforce
+`UNIQUE(thread_id, position)`, and define the partition-aware identity key.
+The bound storage checks live in `crates/modules/rustok-comments/src/entities/thread_storage_tests.rs`.
 
 The shared `rustok-api::richtext` document contract and
 `rustok-content-richtext` `comment` profile are implemented and Comments is
@@ -50,6 +46,17 @@ framework-agnostic row view-model and renders it through the shared
 `RichTextHtml` Leptos boundary with the effective content locale. It no longer
 collapses moderation content to a plain-text node, does not own a direct HTML
 sink, and does not load the editor runtime for read-only moderation.
+
+## Storage isolation
+
+- [x] Bind the native service and its published owner operations through the
+  [platform storage scope](README.md#storage-binding). Apply the same scope to
+  public pages, moderation, transactional events and target deletion.
+- [ ] Verify independent creation and replay for identical target and command
+  keys in two projects. Exercise revision conflicts, rollback and grant
+  withdrawal through the mounted Admin and the selected TCP profile.
+- [x] Remove physical partition fields from the SeaORM models. The bound
+  writers handle thread identity, comment position and counter updates.
 
 ## Comment revision authority
 
@@ -148,7 +155,7 @@ The canonical matrix is in
   `crates/modules/rustok-comments/contracts/comments-fba-registry.json`.
 - Comments FBA registry schema v4 locks the exact verify/test package order,
   the provider port-boundary leaf, thread-invariant leaf commands, focused
-  self-tests, evidence paths, strict classifier unit harness, and shared owner
+  self-tests, evidence paths, scoped storage unit harness, and shared owner
   runtime-order gate.
 - Provider port source evidence schema v2:
   `crates/modules/rustok-comments/contracts/evidence/comments-contract-test-static-matrix.json`
@@ -167,31 +174,30 @@ The canonical matrix is in
 - Runtime-order evidence:
   `crates/modules/rustok-comments/contracts/evidence/comments-provider-runtime-order-smoke.json`.
   Its executable source ordering remains uncompiled and unexecuted.
-- Thread write invariant evidence schema v3:
+- Thread write invariant evidence schema v4:
   `crates/modules/rustok-comments/contracts/evidence/comments-thread-write-invariants.json`
   with status `executable_no_run`.
 - Thread invariant source gate:
   `scripts/verify/verify-comments-thread-write-invariants.mjs` with focused
   self-test `scripts/verify/verify-comments-thread-write-invariants.test.mjs`.
-  It locks the identity-conflict-only fallback, requires a valid canonical thread
-  UUID suffix, verifies that unrelated storage errors propagate, and forbids broad
-  `Err(_)` fallback or prefix-only classification.
-- Classifier unit harness:
-  `crates/modules/rustok-comments/src/entities/thread_insert_error_tests.rs`, registered by
-  `#[cfg(test)] mod thread_insert_error_tests;` in the entities module. It records
-  exact-scope acceptance, malformed-owner rejection, wrong-scope rejection, and
-  unrelated `DbErr` preservation as database failure. It is written but not run.
+  It checks the identity re-read after the writer lock, propagation of insert
+  failures, and the two-project storage harness.
+
+- Bound storage unit harness:
+  `crates/modules/rustok-comments/src/entities/thread_storage_tests.rs`. It
+  covers scoped reuse of a retained identity lock and rollback and recovery
+  after an insert failure. Execution is pending.
 - Exact thread leaf commands: `verify:comments:thread-write-invariants` and
   `test:verify:comments:thread-write-invariants`; both run after the provider leaf
   and before the shared owner runtime-order gate.
 - Executable targets:
-  `crates/modules/rustok-comments/src/entities/thread_insert_error_tests.rs`,
+  `crates/modules/rustok-comments/src/entities/thread_storage_tests.rs`,
   `crates/modules/rustok-comments/tests/thread_write_invariants.rs`, and
   `crates/modules/rustok-comments/tests/thread_creation_concurrency.rs`.
 - Both concurrent PostgreSQL targets use two independent one-connection pools, an isolated
   schema, and `RUSTOK_COMMENTS_TEST_DATABASE_URL` or PostgreSQL `DATABASE_URL`.
 - Public-port create/delete publish `comment.created` and `comment.deleted`
-  through `TransactionalEventBus::publish_in_tx`. Blog's idempotent reply-count
+  through `TransactionalEventBus::publish_bound_in_tx`. Blog's idempotent reply-count
   projection is implemented statically under
   `DECISIONS/2026-07-16-comments-blog-event-projection.md`; runtime delivery,
   retry, and recovery evidence remain open.
@@ -204,6 +210,9 @@ The canonical matrix is in
   exception.
 
 ## 2026-07-30 source continuation audit
+
+These historical slices describe the previous ORM hooks and insert-error
+classifier. The bound storage implementation above supersedes both.
 
 The continuation audit at `8db76d1ae6e1bd5dce2314b9a5c11829373fa93d`
 confirmed that the owner evidence, current-only verifier, focused negative fixture,
@@ -295,14 +304,9 @@ workflow, browser, or CI execution is recorded.
    **Done when:** runtime evidence confirms the owner locks under real concurrent
    PostgreSQL transactions.
 
-2. **Execute fallback-class runtime evidence.** The strict source classifier and
-   pure Rust harness are written but not executed. Run the classifier harness,
-   inject or reproduce an unrelated thread insert `DbErr`, and retain evidence that
-   it propagates as a database failure rather than becoming
-   `CommentThreadNotFound`; also retain the canonical concurrent identity-conflict
-   lookup path.
-   **Done when:** executed evidence proves exact marker parsing, unrelated storage
-   error propagation, and one canonical thread for the expected first-thread race.
+2. **Verify bound identity creation and rollback.** Run `thread_storage_tests`.
+   Verify separate projects and target types, reuse of a retained identity row,
+   and rollback and recovery after an injected thread insert error.
 
 3. **Execute the Blog comment lifecycle projection and complete reconciliation.**
    Blog now consumes `comment.created`, `comment.updated`, `comment.status_changed`,
@@ -397,11 +401,11 @@ Maintainers should run the relevant broader subset, including:
 - `npm run test:verify:comments:thread-write-invariants`
 - `npm run verify:comments:fba`
 - `npm run test:verify:comments:fba`
-- `cargo test -p rustok-comments --lib thread_insert_error_tests`
+- `cargo test -p rustok-comments --lib thread_storage_tests`
 - `cargo test -p rustok-comments --test thread_write_invariants`
 - `RUSTOK_COMMENTS_TEST_DATABASE_URL=postgresql://... cargo test -p rustok-comments --test thread_write_invariants postgres_concurrent_creates_and_delete_preserve_thread_invariants`
 - `RUSTOK_COMMENTS_TEST_DATABASE_URL=postgresql://... cargo test -p rustok-comments --test thread_creation_concurrency`
-- Targeted injected storage-error coverage for `find_or_create_thread_in_tx`
+- Targeted injected storage-error coverage for `comment_thread::find_or_create_in_tx`
 - `npm run verify:comments:admin-boundary`
 - `cargo xtask module validate comments`
 - `cargo xtask module test comments`

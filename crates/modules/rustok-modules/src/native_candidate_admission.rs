@@ -429,7 +429,7 @@ fn require_exact(stored: String, expected: &str) -> Result<(), NativeCandidateBu
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::{collections::HashMap, path::Path};
 
     use rustok_api::manifest_hash::hash_manifest_snapshot;
@@ -444,7 +444,7 @@ mod tests {
     use super::*;
     use crate::{ModuleControlPlane, migrations::m20261208_000300_native_candidate_build_inputs};
 
-    struct ReviewedSource {
+    pub(crate) struct ReviewedSource {
         allowed: bool,
         reviewed_digest: String,
     }
@@ -496,40 +496,62 @@ mod tests {
         format!("sha256:{}", hex.repeat(64))
     }
 
-    async fn setup() -> (DatabaseConnection, String) {
+    pub(crate) async fn setup() -> (DatabaseConnection, String) {
         let db = Database::connect("sqlite::memory:").await.unwrap();
-        db.execute_unprepared(
-            "CREATE TABLE platform_state (
+        let base_hash = setup_on(&db).await;
+        (db, base_hash)
+    }
+
+    pub(crate) async fn setup_on(db: &DatabaseConnection) -> String {
+        let backend = db.get_database_backend();
+        let schema = match backend {
+            DbBackend::Postgres => "CREATE TABLE platform_state (
+                id TEXT PRIMARY KEY, revision BIGINT NOT NULL, manifest_json JSONB NOT NULL,
+                manifest_hash TEXT NOT NULL, updated_by TEXT, created_at TIMESTAMPTZ NOT NULL, updated_at TIMESTAMPTZ NOT NULL
+            )",
+            DbBackend::Sqlite => "CREATE TABLE platform_state (
                 id TEXT PRIMARY KEY, revision INTEGER NOT NULL, manifest_json TEXT NOT NULL,
                 manifest_hash TEXT NOT NULL, updated_by TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
             )",
-        ).await.unwrap();
+            _ => panic!("unsupported fixture backend"),
+        };
+        db.execute_unprepared(schema).await.unwrap();
         let base = json!({"modules": {"forum": {"source": "path"}}});
         let base_hash = hash_manifest_snapshot(&base);
+        let (insert, base_value) = if backend == DbBackend::Postgres {
+            (
+                "INSERT INTO platform_state VALUES ('active', 4, $1, $2, NULL, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)",
+                base.into(),
+            )
+        } else {
+            (
+                "INSERT INTO platform_state VALUES ('active', 4, ?1, ?2, NULL, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)",
+                base.to_string().into(),
+            )
+        };
         db.execute_raw(Statement::from_sql_and_values(
-            DbBackend::Sqlite,
-            "INSERT INTO platform_state VALUES ('active', 4, ?1, ?2, NULL, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)",
-            [base.to_string().into(), base_hash.clone().into()],
-        )).await.unwrap();
+            backend,
+            insert,
+            [base_value, base_hash.clone().into()],
+        ))
+        .await
+        .unwrap();
         db.execute_unprepared(
-            &db.get_database_backend()
-                .build(
-                    &Schema::new(DbBackend::Sqlite)
-                        .create_table_from_entity(rustok_build::build::Entity),
-                )
+            &backend
+                .build(&Schema::new(backend).create_table_from_entity(rustok_build::build::Entity))
                 .sql,
         )
         .await
         .unwrap();
         m20261208_000300_native_candidate_build_inputs::Migration
-            .up(&SchemaManager::new(&db))
+            .up(&SchemaManager::new(db))
             .await
             .unwrap();
         crate::migrations::m20261223_000343_native_intake_rowid_guard::Migration
-            .up(&SchemaManager::new(&db))
+            .up(&SchemaManager::new(db))
             .await
             .unwrap();
-        (db, base_hash)
+        base_hash
     }
 
     async fn candidate(
@@ -537,6 +559,16 @@ mod tests {
         source_cas: &Path,
         expected_base_hash: &str,
         revision: i64,
+    ) -> NativeCandidateBuildAdmissionCommand {
+        candidate_with_target(db, source_cas, expected_base_hash, revision, None).await
+    }
+
+    pub(crate) async fn candidate_with_target(
+        db: &DatabaseConnection,
+        source_cas: &Path,
+        expected_base_hash: &str,
+        revision: i64,
+        cargo_target: Option<String>,
     ) -> NativeCandidateBuildAdmissionCommand {
         let actor = Uuid::new_v4();
         let target = json!({"modules": {"blog": {"source":"path"}}});
@@ -559,7 +591,7 @@ mod tests {
                 runtime_mode: BuildRuntimeMode::Full,
                 cargo_package: "rustok-server".into(),
                 cargo_profile: "release".into(),
-                cargo_target: None,
+                cargo_target,
                 cargo_no_default_features: true,
                 cargo_features: vec!["mod-blog".into()],
                 cargo_command: "cargo build".into(),
@@ -596,7 +628,7 @@ mod tests {
         }
     }
 
-    fn intake(
+    pub(crate) fn intake(
         db: &DatabaseConnection,
         source_cas: &Path,
         allowed: bool,
@@ -768,7 +800,7 @@ mod tests {
         ));
     }
 
-    struct ClaimWorker(Option<Uuid>);
+    pub(crate) struct ClaimWorker(Option<Uuid>);
 
     #[async_trait]
     impl crate::NativeCandidateLeaseAuthorizer for ClaimWorker {
@@ -781,7 +813,7 @@ mod tests {
         }
     }
 
-    fn leases(
+    pub(crate) fn leases(
         db: &DatabaseConnection,
         source_cas: &Path,
         worker: Option<Uuid>,
@@ -792,7 +824,7 @@ mod tests {
         )
     }
 
-    async fn install_lease_schema(db: &DatabaseConnection) {
+    pub(crate) async fn install_lease_schema(db: &DatabaseConnection) {
         use sea_orm_migration::{MigrationTrait, SchemaManager};
         crate::migrations::m20261209_000001_native_candidate_build_leases::Migration
             .up(&SchemaManager::new(db))

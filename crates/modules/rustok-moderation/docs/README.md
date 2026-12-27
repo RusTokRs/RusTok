@@ -12,13 +12,14 @@
 
 ## Integration
 
-- Connects to domain modules (Forum, Blog, Comments, Profiles) via neutral moderation ports;
-- Emits moderation events for domain-local enforcement.
+- Connects to the current Forum and Groups subject adapters through [portable ports](../ports/README.md) and [native selected registration](../embedded/README.md);
+- Dispatches exact durable decisions through the selected subject port. The audit ledger is not a public application-event API.
 
 ## Verification
 
 - `cargo test -p rustok-moderation`
 - `cargo xtask module validate moderation`
+- `cargo xtask module lint moderation --fba`
 
 ## Related documents
 

@@ -59,7 +59,7 @@ async fn checkout_runtime_keeps_both_owner_admission_boundaries() {
     let events = rustok_core::events::TransactionalEventBus::new(Arc::new(
         rustok_outbox_storage::OutboxTransport::new(db.clone()),
     ));
-    let runtime = crate::InventoryCheckoutRuntime::in_process(
+    let runtime = crate::in_process_inventory_checkout_ports(
         crate::InventoryProductAvailabilityRuntime::embedded_native(db.clone()),
         db,
         events,

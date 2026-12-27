@@ -1,8 +1,7 @@
 use chrono::Utc;
 use sea_orm::{
-    ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait, DatabaseBackend,
-    DatabaseConnection, DatabaseTransaction, EntityTrait, QueryFilter, QueryOrder, Statement,
-    TransactionTrait,
+    ColumnTrait, ConnectionTrait, DatabaseBackend, DatabaseConnection, DatabaseTransaction,
+    EntityTrait, QueryFilter, QueryOrder, Statement, TransactionTrait,
 };
 use tracing::instrument;
 use uuid::Uuid;
@@ -266,7 +265,7 @@ impl ModerationService {
         publish_forum_topic_projection_in_tx(
             &self.event_bus,
             &txn,
-            tenant_id,
+            crate::services::storage_scope(tenant_id)?,
             security.user_id,
             topic_id,
         )
@@ -314,7 +313,13 @@ impl ModerationService {
         // distinguishes a rejected pending topic from a previously published
         // archived topic, so only the first-ever public appearance notifies.
         let first_publication = target == TopicStatus::Open
-            && !was_published_before_in_tx(&txn, tenant_id, "topic", topic_id).await?;
+            && !was_published_before_in_tx(
+                &txn,
+                super::storage_scope(tenant_id)?,
+                "topic",
+                topic_id,
+            )
+            .await?;
         let restores_counted_topic =
             current == TopicStatus::Archived && target == TopicStatus::Open;
         let archives_counted_topic =
@@ -393,7 +398,7 @@ impl ModerationService {
             publish_forum_category_projection_in_tx(
                 &self.event_bus,
                 &txn,
-                tenant_id,
+                crate::services::storage_scope(tenant_id)?,
                 security.user_id,
                 topic.category_id,
             )
@@ -402,7 +407,7 @@ impl ModerationService {
         publish_forum_topic_projection_in_tx(
             &self.event_bus,
             &txn,
-            tenant_id,
+            crate::services::storage_scope(tenant_id)?,
             security.user_id,
             topic_id,
         )
@@ -702,7 +707,7 @@ impl ModerationService {
         publish_forum_topic_projection_in_tx(
             &self.event_bus,
             &txn,
-            tenant_id,
+            crate::services::storage_scope(tenant_id)?,
             security.user_id,
             topic_id,
         )
@@ -719,7 +724,8 @@ impl ModerationService {
         security: SecurityContext,
         context: Option<PortContext>,
     ) -> ForumResult<()> {
-        let txn = self.db.begin().await?;
+        let storage = super::storage_scope(tenant_id)?;
+        let txn = rustok_api::bound_table::begin_storage_write(&self.db).await?;
         // Match the moderation lock order: the category tree precedes the
         // topic row and the solution scopes. Audience is evaluated inside
         // this transaction (see `set_topic_pinned`), so an audience change
@@ -744,7 +750,7 @@ impl ModerationService {
             // author's solution counter for unreachable content.
             return Err(ForumError::TopicArchived);
         }
-        lock_topic_solution_scopes_in_tx(&txn, tenant_id, &[topic_id]).await?;
+        lock_topic_solution_scopes_in_tx(&txn, storage, &[topic_id]).await?;
         let reply = ReplyService::find_reply_for_update_in_tx(&txn, tenant_id, reply_id).await?;
         if reply.topic_id != topic_id {
             return Err(ForumError::Validation(
@@ -757,8 +763,8 @@ impl ModerationService {
             ));
         }
 
-        let previous_solution_reply_id = forum_solution::Entity::find()
-            .filter(forum_solution::Column::TenantId.eq(tenant_id))
+        let previous_solution_reply_id = storage
+            .rows::<forum_solution::Entity>()
             .filter(forum_solution::Column::TopicId.eq(topic_id))
             .one(&txn)
             .await?
@@ -777,20 +783,27 @@ impl ModerationService {
             } else {
                 None
             };
-        forum_solution::Entity::delete_many()
-            .filter(forum_solution::Column::TenantId.eq(tenant_id))
+        let removed = forum_solution::Entity::delete_many()
+            .filter(storage.predicate::<forum_solution::Entity>())
             .filter(forum_solution::Column::TopicId.eq(topic_id))
             .exec(&txn)
             .await?;
-        forum_solution::ActiveModel {
-            topic_id: Set(topic_id),
-            tenant_id: Set(tenant_id),
-            reply_id: Set(reply_id),
-            marked_by_user_id: Set(security.user_id),
-            marked_at: Set(Utc::now().into()),
+        if removed.rows_affected != u64::from(previous_solution_reply_id.is_some()) {
+            return Err(ForumError::Validation(
+                "Accepted solution changed during replacement".into(),
+            ));
         }
-        .insert(&txn)
-        .await?;
+        storage
+            .insert_on::<forum_solution::Entity>(
+                &txn,
+                [forum_solution::Model {
+                    topic_id: topic_id,
+                    reply_id: reply_id,
+                    marked_by_user_id: security.user_id,
+                    marked_at: Utc::now().into(),
+                }],
+            )
+            .await?;
         // Moving the accepted marker between replies by one author does
         // not change that author's count. Do not write a fictitious -1/+1.
         if previous_solution_author_id != reply.author_id {
@@ -807,7 +820,7 @@ impl ModerationService {
         publish_forum_topic_projection_in_tx(
             &self.event_bus,
             &txn,
-            tenant_id,
+            storage,
             security.user_id,
             topic_id,
         )
@@ -824,7 +837,8 @@ impl ModerationService {
         context: Option<PortContext>,
         expected_reply_id: Option<Uuid>,
     ) -> ForumResult<bool> {
-        let txn = self.db.begin().await?;
+        let storage = super::storage_scope(tenant_id)?;
+        let txn = rustok_api::bound_table::begin_storage_write(&self.db).await?;
         // Match the moderation lock order: the category tree precedes the
         // topic row and the solution scopes. Audience is evaluated inside
         // this transaction (see `set_topic_pinned`), so an audience change
@@ -846,9 +860,9 @@ impl ModerationService {
         if locked_topic.status == TopicStatus::Archived {
             return Err(ForumError::TopicArchived);
         }
-        lock_topic_solution_scopes_in_tx(&txn, tenant_id, &[topic_id]).await?;
-        let solution = forum_solution::Entity::find()
-            .filter(forum_solution::Column::TenantId.eq(tenant_id))
+        lock_topic_solution_scopes_in_tx(&txn, storage, &[topic_id]).await?;
+        let solution = storage
+            .rows::<forum_solution::Entity>()
             .filter(forum_solution::Column::TopicId.eq(topic_id))
             .one(&txn)
             .await?;
@@ -864,17 +878,22 @@ impl ModerationService {
         let solution_author_id = ReplyService::find_reply_in_tx(&txn, tenant_id, solution.reply_id)
             .await?
             .author_id;
-        forum_solution::Entity::delete_many()
-            .filter(forum_solution::Column::TenantId.eq(tenant_id))
+        let removed = forum_solution::Entity::delete_many()
+            .filter(storage.predicate::<forum_solution::Entity>())
             .filter(forum_solution::Column::TopicId.eq(topic_id))
             .exec(&txn)
             .await?;
+        if removed.rows_affected != 1 {
+            return Err(ForumError::Validation(
+                "Accepted solution changed during removal".into(),
+            ));
+        }
         UserStatsService::adjust_solution_count_in_tx(&txn, tenant_id, solution_author_id, -1)
             .await?;
         publish_forum_topic_projection_in_tx(
             &self.event_bus,
             &txn,
-            tenant_id,
+            storage,
             security.user_id,
             topic_id,
         )
@@ -902,7 +921,12 @@ impl ModerationService {
             .require_reply_in_tx(&txn, tenant_id, reply_id, topic_id, &security, context)
             .await?;
         let topic = TopicService::find_topic_for_update_in_tx(&txn, tenant_id, topic_id).await?;
-        lock_topic_solution_scopes_in_tx(&txn, tenant_id, &[topic_id]).await?;
+        lock_topic_solution_scopes_in_tx(
+            &txn,
+            crate::services::storage_scope(tenant_id)?,
+            &[topic_id],
+        )
+        .await?;
         if topic.status == TopicStatus::Archived {
             // An archived topic (including a soft-deleted thread) is terminal:
             // status changes of its replies would move reply counters for
@@ -932,7 +956,13 @@ impl ModerationService {
         // the canonical append-only journal before updating the row (and
         // before its status-change trigger records the new Approved state).
         let first_public_appearance = became_public
-            && !was_published_before_in_tx(&txn, tenant_id, "reply", reply_id).await?;
+            && !was_published_before_in_tx(
+                &txn,
+                super::storage_scope(tenant_id)?,
+                "reply",
+                reply_id,
+            )
+            .await?;
         let old_status = current.to_string();
         let new_status = target.to_string();
 
@@ -944,7 +974,7 @@ impl ModerationService {
             // cleared (`Normal`) or muted subscription survives re-approval.
             crate::services::subscription::auto_subscribe::auto_subscribe_reply_participant_in_tx(
                 &txn,
-                tenant_id,
+                super::storage_scope(tenant_id)?,
                 topic_id,
                 reply.author_id,
             )
@@ -994,7 +1024,7 @@ impl ModerationService {
             publish_forum_category_projection_in_tx(
                 &self.event_bus,
                 &txn,
-                tenant_id,
+                crate::services::storage_scope(tenant_id)?,
                 security.user_id,
                 category_id,
             )
@@ -1004,7 +1034,7 @@ impl ModerationService {
             publish_forum_topic_projection_in_tx(
                 &self.event_bus,
                 &txn,
-                tenant_id,
+                crate::services::storage_scope(tenant_id)?,
                 security.user_id,
                 topic_id,
             )
@@ -1038,10 +1068,11 @@ fn is_exact_topic_author(security: &SecurityContext, topic_author_id: Option<Uui
 /// events for the same subject.
 async fn was_published_before_in_tx(
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: rustok_api::StorageScope,
     aggregate_type: &'static str,
     aggregate_id: Uuid,
 ) -> ForumResult<bool> {
+    use rustok_api::bound_table::PARTITION;
     if !matches!(aggregate_type, "topic" | "reply") {
         return Err(ForumError::Validation(
             "Unsupported Forum publication aggregate type".to_string(),
@@ -1050,11 +1081,12 @@ async fn was_published_before_in_tx(
     let statement = match txn.get_database_backend() {
         DatabaseBackend::Postgres => Statement::from_sql_and_values(
             DatabaseBackend::Postgres,
-            r#"
+            format!(
+                r#"
             SELECT (CASE WHEN EXISTS (
                 SELECT 1
                 FROM forum_domain_events
-                WHERE tenant_id = $1
+                WHERE {PARTITION} = $1
                   AND aggregate_type = $2
                   AND aggregate_id = $3
                   AND (
@@ -1068,16 +1100,22 @@ async fn was_published_before_in_tx(
                         AND payload->>'new_status' = 'approved')
                   )
             ) THEN 1 ELSE 0 END)::BIGINT AS value
-            "#,
-            vec![tenant_id.into(), aggregate_type.into(), aggregate_id.into()],
+            "#
+            ),
+            vec![
+                storage.for_adapter().into(),
+                aggregate_type.into(),
+                aggregate_id.into(),
+            ],
         ),
         DatabaseBackend::Sqlite => Statement::from_sql_and_values(
             DatabaseBackend::Sqlite,
-            r#"
+            format!(
+                r#"
             SELECT CAST(CASE WHEN EXISTS (
                 SELECT 1
                 FROM forum_domain_events
-                WHERE tenant_id = ?1
+                WHERE {PARTITION} = ?1
                   AND aggregate_type = ?2
                   AND aggregate_id = ?3
                   AND (
@@ -1091,8 +1129,13 @@ async fn was_published_before_in_tx(
                         AND json_extract(payload, '$.new_status') = 'approved')
                   )
             ) THEN 1 ELSE 0 END AS INTEGER) AS value
-            "#,
-            vec![tenant_id.into(), aggregate_type.into(), aggregate_id.into()],
+            "#
+            ),
+            vec![
+                storage.for_adapter().into(),
+                aggregate_type.into(),
+                aggregate_id.into(),
+            ],
         ),
         backend => {
             return Err(ForumError::Validation(format!(

@@ -9,7 +9,7 @@ const paths = {
   contract: "crates/modules/rustok-forum/contracts/forum-topic-merge-graphql-transport.json",
   resolutionContract: "crates/modules/rustok-forum/contracts/forum-topic-merge-solution-resolution.json",
   cumulativeContract: "crates/modules/rustok-forum/contracts/forum-topic-merge-owner.json",
-  docs: "crates/modules/rustok-forum/docs/forum-21k-topic-merge-graphql-transport.md",
+  docs: "crates/modules/rustok-forum/docs/README.md",
   resolutionDocs: "crates/modules/rustok-forum/docs/forum-21l-topic-merge-solution-resolution.md",
   cumulativeDocs: "crates/modules/rustok-forum/docs/forum-21b-topic-merge-owner.md",
   graphql: "crates/modules/rustok-forum/src/graphql/topic_merge_mutation.rs",
@@ -208,7 +208,7 @@ includesAll(
     "TopicMergeSolutionConflict(operation_id)",
     "TopicMergeOperationConflict(input.operation_id)",
     "schema_version: Set(FORUM_TOPIC_MERGED_SCHEMA_VERSION)",
-    "forum_topic_merge_solution_resolution::ActiveModel",
+    "insert_on::<forum_topic_merge_solution_resolution::Entity>",
   ],
   "topic merge owner",
 );
@@ -255,7 +255,7 @@ includesAll(
 includesAll(
   docs,
   [
-    "# FORUM-21K topic merge GraphQL transport",
+    "### FORUM-21K topic merge GraphQL transport",
     "`source_ready_maintainer_execution_pending`",
     "mergeForumTopic",
     "mergeForumTopicResolvingSolution",
@@ -263,8 +263,6 @@ includesAll(
     "forum_topic_merge_solution_resolutions",
     "schema version 1",
     "FORUM_TOPIC_MERGE_OPERATION_CONFLICT",
-    "FORUM-21` entry remains `planned`",
-    "No command above was run by the implementation agent",
   ],
   "GraphQL handoff",
 );

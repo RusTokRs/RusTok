@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use chrono::Utc;
 use sea_orm::{
     AccessMode, ColumnTrait, DatabaseConnection, DatabaseTransaction, DbBackend, EntityTrait,
-    IsolationLevel, QueryFilter, QueryOrder, SelectExt, TransactionTrait, sea_query::Expr,
+    IsolationLevel, QueryFilter, QueryOrder, QuerySelect, TransactionTrait, sea_query::Expr,
 };
 use uuid::Uuid;
 
@@ -16,6 +16,7 @@ use rustok_core::{
 use crate::dto::*;
 use crate::entities::{menu, menu_item, menu_item_translation, menu_translation};
 use crate::error::{NavigationError, NavigationResult};
+use crate::services::menu_binding::menu_location_to_storage;
 use crate::services::rbac::enforce_scope;
 use crate::translation_evidence::{TranslationChangeEvidence, record_translation_change_in_tx};
 
@@ -120,7 +121,7 @@ impl MenuService {
                 &txn,
                 [menu::Model {
                     id: menu_id,
-                    location: menu_location_to_storage(&input.location).to_string(),
+                    location: menu_location_to_storage(input.location).to_string(),
                     revision: 1,
                     created_at: now.into(),
                     updated_at: now.into(),
@@ -145,14 +146,7 @@ impl MenuService {
 
         let mut item_rows = Vec::new();
         let mut title_rows = Vec::new();
-        collect_menu_items(
-            menu_id,
-            None,
-            items,
-            now.fixed_offset(),
-            &mut item_rows,
-            &mut title_rows,
-        );
+        collect_menu_items(menu_id, None, items, &mut item_rows, &mut title_rows);
         storage
             .insert_on::<menu_item::Entity>(&txn, item_rows)
             .await?;
@@ -191,9 +185,13 @@ impl MenuService {
         enforce_scope(security, Resource::Navigation, Action::Read)?;
         Ok(storage
             .rows::<menu::Entity>()
-            .filter(menu::Column::Location.eq(menu_location_to_storage(&location)))
-            .exists(&self.db)
-            .await?)
+            .filter(menu::Column::Location.eq(menu_location_to_storage(location)))
+            .select_only()
+            .column(menu::Column::Id)
+            .into_tuple::<Uuid>()
+            .one(&self.db)
+            .await?
+            .is_some())
     }
 
     pub(crate) async fn apply_exact_translation_in_tx(
@@ -563,12 +561,12 @@ fn collect_menu_items(
     menu_id: Uuid,
     parent_item_id: Option<Uuid>,
     items: Vec<PreparedMenuItem>,
-    now: chrono::DateTime<chrono::FixedOffset>,
     item_rows: &mut Vec<menu_item::Model>,
     title_rows: &mut Vec<menu_item_translation::Model>,
 ) {
     for item in items {
         let id = Uuid::new_v4();
+        let now = Utc::now().fixed_offset();
         item_rows.push(menu_item::Model {
             id,
             menu_id,
@@ -588,7 +586,7 @@ fn collect_menu_items(
                 title: translation.title,
             }
         }));
-        collect_menu_items(menu_id, Some(id), item.children, now, item_rows, title_rows);
+        collect_menu_items(menu_id, Some(id), item.children, item_rows, title_rows);
     }
 }
 
@@ -859,15 +857,6 @@ fn menu_integrity_error(message: impl Into<String>) -> NavigationError {
     ))
 }
 
-fn menu_location_to_storage(location: &MenuLocation) -> &'static str {
-    match location {
-        MenuLocation::Header => "header",
-        MenuLocation::Footer => "footer",
-        MenuLocation::Sidebar => "sidebar",
-        MenuLocation::Mobile => "mobile",
-    }
-}
-
 fn menu_location_from_storage(value: &str) -> NavigationResult<MenuLocation> {
     Ok(match value {
         "header" => MenuLocation::Header,
@@ -889,11 +878,11 @@ mod tests {
     #[test]
     fn menu_location_round_trip() {
         assert!(matches!(
-            menu_location_from_storage(menu_location_to_storage(&MenuLocation::Header)),
+            menu_location_from_storage(menu_location_to_storage(MenuLocation::Header)),
             Ok(MenuLocation::Header)
         ));
         assert!(matches!(
-            menu_location_from_storage(menu_location_to_storage(&MenuLocation::Footer)),
+            menu_location_from_storage(menu_location_to_storage(MenuLocation::Footer)),
             Ok(MenuLocation::Footer)
         ));
     }

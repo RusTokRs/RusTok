@@ -11,6 +11,11 @@ and Pages and does not change the website homepage.
 
 `rustok-forum` owns the forum domain with forum-owned persistence.
 
+[Storage binding](docs/README.md#storage-binding) covers votes, subscriptions,
+topic read state, tag assignments, accepted solutions and their merge follow-ups. It also covers
+subscription policy, unread summaries, journal access, notification recipients
+and search projection revisions.
+
 ## Responsibilities
 
 - Provide `ForumModule` metadata for the runtime registry.
@@ -1108,3 +1113,7 @@ Split and merge retain reply identities and their quote history. This is initial
 deployed project database exists, and no historical data backfill is performed.
 
 Final in-app candidate admission revalidates the exact Forum event and current recipient eligibility. Removed mentions and disabled effective subscriptions suppress queued candidates even if the target remains readable. Opening an existing inbox item is a separate access decision. Cross-owner atomicity after source admission is not claimed.
+
+The Notifications source contribution uses [portable contracts](../rustok-notifications/ports/README.md) and [native registration](../rustok-notifications/embedded/README.md), without a production dependency on Notifications persistence.
+
+Moderation subject contribution uses [portable contracts](../rustok-moderation/ports/README.md) and [native registry](../rustok-moderation/embedded/README.md), without a direct Moderation owner dependency.

@@ -3,7 +3,6 @@ use std::collections::HashMap;
 use chrono::Utc;
 use rustok_api::{PortActor, PortContext};
 use rustok_core::generate_id;
-use rustok_inventory::return_restock::in_process_return_restock_port;
 use rustok_inventory_ports::InventoryReturnRestockPort;
 use rustok_order::dto::OrderReturnResponse;
 use rustok_order::error::OrderError;
@@ -67,8 +66,7 @@ pub struct ReturnCompletionOperationResponse {
 /// execute provider/owner effects.
 pub struct ReturnCompletionOrchestrationService {
     db: DatabaseConnection,
-    return_restock_port: std::sync::Arc<dyn InventoryReturnRestockPort>,
-    native_restock_available: bool,
+    return_restock_port: Option<std::sync::Arc<dyn InventoryReturnRestockPort>>,
     order_read_port: std::sync::Arc<dyn OrderReadPort>,
     order_post_order_command_port: std::sync::Arc<dyn rustok_order::OrderPostOrderCommandPort>,
     payment_admin_read_port: std::sync::Arc<dyn PaymentAdminReadPort>,
@@ -78,22 +76,17 @@ pub struct ReturnCompletionOrchestrationService {
 impl ReturnCompletionOrchestrationService {
     pub fn new(
         db: DatabaseConnection,
-        events: rustok_core::events::TransactionalEventBus,
         order_read_port: std::sync::Arc<dyn OrderReadPort>,
         order_post_order_command_port: std::sync::Arc<dyn rustok_order::OrderPostOrderCommandPort>,
         payment_admin_read_port: std::sync::Arc<dyn PaymentAdminReadPort>,
         payment_admin_refund_command_port: std::sync::Arc<dyn PaymentAdminRefundCommandPort>,
-        inventory_reference: rustok_inventory::InventoryProductAvailabilityRuntime,
+        return_restock_port: Option<std::sync::Arc<dyn InventoryReturnRestockPort>>,
     ) -> Self {
-        // Restock and native shipment share the embedded Inventory ledger.
-        // Do not let recovery choose a different owner mid-operation.
-        let native_restock_available = inventory_reference.has_native_reference();
-        let return_restock_port =
-            in_process_return_restock_port(inventory_reference, db.clone(), events);
+        // The host selects the Inventory owner. Recovery retains this exact
+        // binding (including withdrawal), never constructing a different ledger.
         Self {
             db,
             return_restock_port,
-            native_restock_available,
             order_read_port,
             order_post_order_command_port,
             payment_admin_read_port,
@@ -332,7 +325,6 @@ impl ReturnCompletionOrchestrationService {
             self.order_post_order_command_port.clone(),
             self.payment_admin_read_port.clone(),
             self.payment_admin_refund_command_port.clone(),
-            self.native_restock_available,
         )
     }
 

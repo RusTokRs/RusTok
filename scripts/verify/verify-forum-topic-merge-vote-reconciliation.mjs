@@ -7,7 +7,7 @@ import { containsMarker, ledgerRowProblems } from "./lib/forum-source-verificati
 
 const paths = {
   contract: "crates/modules/rustok-forum/contracts/forum-topic-merge-vote-reconciliation.json",
-  docs: "crates/modules/rustok-forum/docs/forum-21f-topic-merge-vote-reconciliation.md",
+  docs: "crates/modules/rustok-forum/docs/README.md",
   entity: "crates/modules/rustok-forum/src/entities/forum_topic_merge_vote_reconciliation.rs",
   entitiesMod: "crates/modules/rustok-forum/src/entities/mod.rs",
   error: "crates/modules/rustok-forum/src/error.rs",
@@ -16,6 +16,7 @@ const paths = {
     "crates/modules/rustok-forum/src/migrations/m20260803_000014_add_forum_topic_merge_vote_reconciliations.rs",
   migrationsMod: "crates/modules/rustok-forum/src/migrations/mod.rs",
   owner: "crates/modules/rustok-forum/src/services/topic_merge_vote_reconciliation.rs",
+  topic: "crates/modules/rustok-forum/src/services/topic.rs",
   lock: "crates/modules/rustok-forum/src/services/topic_vote_lock.rs",
   servicesMod: "crates/modules/rustok-forum/src/services/mod.rs",
   vote: "crates/modules/rustok-forum/src/services/vote.rs",
@@ -47,6 +48,7 @@ const migration = read(paths.migration);
 const migrationsMod = read(paths.migrationsMod);
 const owner = read(paths.owner);
 const lock = read(paths.lock);
+const topic = read(paths.topic);
 const servicesMod = read(paths.servicesMod);
 const vote = read(paths.vote);
 const searchProjection = read(paths.searchProjection);
@@ -174,16 +176,14 @@ includesAll(
   lock,
   [
     "lock_active_topic_vote_write_in_tx",
-    "lock_topic_rows_for_votes_in_tx",
+    "lock_live_topic_rows_in_tx",
     "lock_topic_vote_scopes_in_tx",
-    "FOR SHARE",
     "forum-topic-vote:",
     "forum_topic_vote_locks",
-    "TopicStatus::Archived",
-    "cannot be changed after topic archival",
   ],
   "vote lock owner",
 );
+includesAll(topic, ["query.lock_shared()", "rows::<forum_topic::Entity>()"], "bound topic locks");
 includesAll(
   vote,
   [
@@ -191,7 +191,9 @@ includesAll(
     "lock_topic_vote_scopes_in_tx",
     "pub async fn set_topic_vote(",
     "pub async fn clear_topic_vote(",
-    "self.upsert_topic_vote_in_tx",
+    ".upsert_topic_vote_in_tx",
+    "upsert_if_changed_on::<forum_topic_vote::Entity>",
+    "upsert_if_changed_on::<forum_reply_vote::Entity>",
     "forum_topic_vote::Entity::delete_many()",
     "pub async fn set_reply_vote(",
     "pub async fn clear_reply_vote(",
@@ -200,8 +202,8 @@ includesAll(
 );
 assert.equal(
   vote.match(/lock_active_topic_vote_write_in_tx\(/g)?.length,
-  2,
-  "set and clear must both lock the active topic",
+  1,
+  "only set may probe an active topic",
 );
 assert.equal(
   vote.match(/lock_topic_vote_scopes_in_tx\(/g)?.length,
@@ -211,16 +213,19 @@ assert.equal(
 const setStart = vote.indexOf("pub async fn set_topic_vote(");
 const setActiveLock = vote.indexOf("lock_active_topic_vote_write_in_tx", setStart);
 const setScopeLock = vote.indexOf("lock_topic_vote_scopes_in_tx", setStart);
-const setMutation = vote.indexOf("self.upsert_topic_vote_in_tx", setStart);
+const setMutation = vote.indexOf(".upsert_topic_vote_in_tx", setStart);
 assert.ok(setStart >= 0 && setStart < setActiveLock);
 assert.ok(setActiveLock < setScopeLock && setScopeLock < setMutation);
 const clearStart = vote.indexOf("pub async fn clear_topic_vote(");
 const clearActiveLock = vote.indexOf("lock_active_topic_vote_write_in_tx", clearStart);
 const clearScopeLock = vote.indexOf("lock_topic_vote_scopes_in_tx", clearStart);
 const clearMutation = vote.indexOf("forum_topic_vote::Entity::delete_many()", clearStart);
-assert.ok(clearStart >= 0 && clearStart < clearActiveLock);
-assert.ok(clearActiveLock < clearScopeLock && clearScopeLock < clearMutation);
+assert.ok(clearStart >= 0 && clearActiveLock === -1);
+assert.ok(clearStart < clearScopeLock && clearScopeLock < clearMutation);
 assert.ok(!vote.includes("async fn find_topic("));
+assert.ok(!entity.includes("pub tenant_id:"));
+assert.ok(!vote.includes("Column::TenantId"));
+assert.ok(!owner.includes("source.tenant_id"));
 
 includesAll(
   owner,
@@ -232,12 +237,12 @@ includesAll(
     "pub struct ForumTopicMergeVoteReconciliationService",
     "pub async fn reconcile_merge_votes(",
     "enforce_scope(&security, Resource::ForumTopics, Action::Manage)?;",
-    "lock_reconciliation_tenant_in_tx(txn, tenant_id).await?;",
-    "forum_topic_merge_vote_reconciliation::Entity::find_by_id",
+    "lock_reconciliation_in_tx(txn, storage).await?;",
+    "rows::<forum_topic_merge_vote_reconciliation::Entity>()",
     "TopicMergeVoteReconciliationConflict",
-    "forum_topic_merge_operation::Entity::find_by_id",
+    "rows::<forum_topic_merge_operation::Entity>()",
     "validate_merge_event_in_tx",
-    "lock_topic_rows_for_votes_in_tx",
+    "lock_live_topic_rows_in_tx",
     "lock_topic_vote_scopes_in_tx",
     "source.status != TopicStatus::Archived || !source.is_locked",
     "target.status == TopicStatus::Archived",
@@ -248,24 +253,24 @@ includesAll(
     "ensure_source_votes_empty_in_tx",
     '"forum.topic.merge.votes_reconciled"',
     "forum_domain_event::ActiveModel",
-    "forum_topic_merge_vote_reconciliation::ActiveModel",
+    "insert_on::<forum_topic_merge_vote_reconciliation::Entity>",
     "txn.commit().await?;",
   ],
   "vote reconciliation owner",
 );
 assert.ok(
-  owner.indexOf("forum_topic_merge_vote_reconciliation::Entity::find_by_id") <
-    owner.indexOf("forum_topic_merge_operation::Entity::find_by_id"),
+  owner.indexOf("rows::<forum_topic_merge_vote_reconciliation::Entity>()") <
+    owner.indexOf("rows::<forum_topic_merge_operation::Entity>()"),
   "exact replay must precede current merge lookup",
 );
 assert.ok(
-  owner.indexOf("lock_topic_rows_for_votes_in_tx") <
+  owner.indexOf("lock_live_topic_rows_in_tx") <
     owner.lastIndexOf("lock_topic_vote_scopes_in_tx"),
   "first execution must lock topic rows before vote scopes",
 );
 const sourceEmptiness = owner.indexOf("ensure_source_votes_empty_in_tx");
 const semanticEvent = owner.indexOf("forum_domain_event::ActiveModel");
-const receipt = owner.indexOf("forum_topic_merge_vote_reconciliation::ActiveModel");
+const receipt = owner.indexOf("insert_on::<forum_topic_merge_vote_reconciliation::Entity>");
 assert.ok(sourceEmptiness >= 0 && sourceEmptiness < semanticEvent);
 assert.ok(semanticEvent < receipt);
 assert.ok(!owner.includes("publish_forum_topic_projection_in_tx"));
@@ -332,15 +337,12 @@ assert.ok(!test.includes("projection_event_count"));
 includesAll(
   docs,
   [
-    "# FORUM-21F topic merge vote reconciliation",
-    "`source_ready_maintainer_execution_pending`",
-    paths.contract,
-    "Target-authority policy",
+    "### FORUM-21F topic merge vote reconciliation",
+    "../contracts/forum-topic-merge-vote-reconciliation.json",
     "same `user_id`",
     "at most 10,000 existing source rows",
-    "emits no Search invalidation",
+    "no Search invalidation",
     "FORUM_TOPIC_MERGE_VOTE_RECONCILIATION_CONFLICT",
-    "No command above was run by the implementation agent",
   ],
   "FORUM-21F handoff",
 );
@@ -353,5 +355,5 @@ assert.deepEqual(
 assert.ok(verifier.includes("source_ready_maintainer_execution_pending"));
 
 console.log(
-  "FORUM-21F topic merge vote reconciliation source is ready and canonical FORUM-21 remains planned.",
+  "Forum topic merge vote reconciliation source verified.",
 );

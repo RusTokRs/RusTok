@@ -40,7 +40,7 @@ The signature decision is not a full attestation or serving authorization.
 
 ### Input DTOs/Commands
 - `TrustVerificationRequest`: Carries `OciArtifactReference`, `trust_policy_revision`, `capability_policy_revision`, and optional `expected_alloy_workspace_provenance`.
-- `VerificationPolicy`: Mounted as an array via `RUSTOK_VERIFICATION_POLICIES_JSON`; all repositories, roots and policy revisions are validated before any verifier is created.
+- `VerificationPolicy`: Mounted as an array via `RUSTOK_VERIFICATION_POLICIES_JSON`; all repositories, roots and policy revisions are validated before any verifier is created. The canonical repository validator is shared with the publication signer through Modules.
 
 ### Domain Invariants
 - **Digest Pinning**: The OCI artifact reference MUST contain a valid lowercase SHA-256 digest (`sha256:<64 hex>`) matching the attestation subject.

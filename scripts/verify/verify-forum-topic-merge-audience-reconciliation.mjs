@@ -8,7 +8,7 @@ import { containsMarker } from "./lib/forum-source-verification.mjs";
 const p = {
   contract:
     "crates/modules/rustok-forum/contracts/forum-topic-merge-audience-reconciliation.json",
-  docs: "crates/modules/rustok-forum/docs/forum-21g-topic-merge-audience-reconciliation.md",
+  docs: "crates/modules/rustok-forum/docs/README.md",
   entity:
     "crates/modules/rustok-forum/src/entities/forum_topic_merge_audience_reconciliation.rs",
   entities: "crates/modules/rustok-forum/src/entities/mod.rs",
@@ -19,7 +19,7 @@ const p = {
   migrations: "crates/modules/rustok-forum/src/migrations/mod.rs",
   service: "crates/modules/rustok-forum/src/services/topic_merge_audience_reconciliation.rs",
   audience: "crates/modules/rustok-forum/src/services/topic_audience.rs",
-  audienceOwner: "crates/modules/rustok-forum/src/services/topic_audience_owner.rs",
+  audienceOwner: "crates/modules/rustok-forum/src/services/topic_audience.rs",
   audienceLock: "crates/modules/rustok-forum/src/services/topic_audience_lock.rs",
   services: "crates/modules/rustok-forum/src/services/mod.rs",
   merge: "crates/modules/rustok-forum/src/services/topic_merge.rs",
@@ -127,7 +127,8 @@ contains(
     "TopicMergeAudiencePolicyConflict(Uuid)",
     '"FORUM_TOPIC_MERGE_AUDIENCE_RECONCILIATION_CONFLICT"',
     '"FORUM_TOPIC_MERGE_AUDIENCE_POLICY_CONFLICT"',
-    'message.contains("forum topic merge audience policy conflict")',
+    'TRIGGER_MSG_AUDIENCE_POLICY_CONFLICT: &str = "forum topic merge audience policy conflict"',
+    "message.contains(TRIGGER_MSG_AUDIENCE_POLICY_CONFLICT)",
     "TopicMergeAudiencePolicyConflict(Uuid::nil())",
     "Forum category color must use #RGB, #RGBA, #RRGGBB, or #RRGGBBAA",
   ],
@@ -391,28 +392,23 @@ assert.ok(
 contains(
   docs,
   [
-    "# FORUM-21G topic merge audience reconciliation",
+    "### FORUM-21G topic merge audience reconciliation",
     "`source_ready_maintainer_execution_pending`",
-    p.contract,
-    "Why arbitrary union is unsafe",
-    "New merge commit guard",
-    "No committed interval exists",
-    "Historical safe outcome matrix",
+    "../contracts/forum-topic-merge-audience-reconciliation.json",
+    "explicit deny wins",
+    "before the merge commits",
     "`FORUM_TOPIC_MERGE_AUDIENCE_POLICY_CONFLICT`",
     "preserving the policy row's `updated_at` value",
-    "No command above was run by the implementation agent",
   ],
   "handoff",
 );
-// The plan carries one ledger row per task; the slice-level policy lives in the handoff document,
-// whose "no second ACL model" bound list is what this guard pins instead of a plan sentence.
 contains(
   docs,
   [
-    "FORUM-21G reuses the canonical Forum audience limits rather than introducing a second ACL model",
-    "- at most 4 role selectors;",
-    "- at most 100 explicit allow users;",
-    "- at most 100 explicit deny users;",
+    "FORUM-21G uses the canonical Forum audience limits",
+    "- at most 4 role selectors",
+    "- at most 100 explicit allow users",
+    "- at most 100 explicit deny users",
   ],
   "canonical plan",
 );

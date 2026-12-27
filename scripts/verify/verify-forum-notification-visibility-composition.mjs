@@ -137,7 +137,7 @@ for (const marker of [
   "pub async fn is_topic_visible(",
   "ForumTopicVisibilityScope::storefront_for_viewer(",
   "ForumTopicVisibilityService::new(self.db.clone())",
-  "load_policy_for_topic(&self.db, tenant_id, &topic)",
+  "load_policy_for_topic_with_port(",
   "for layer in &policy.inherited_category_layers",
   "policy.configured_constraints",
 ]) {
@@ -157,7 +157,7 @@ for (const marker of [
   "host.shared_get::<SharedForumAudienceFactsPort>()",
   "async fn load_topic_for_viewer(",
   "ForumTopicAudienceVisibilityService::new(self.db.clone(), self.facts_port.clone())",
-  ".is_topic_visible(tenant_id, topic_id, None, viewer)",
+  ".is_topic_visible(storage.for_adapter(), topic_id, None, viewer)",
   "async fn load_public_topic(",
   "async fn load_topic_for_description(",
   "topic.status != TopicStatus::Open",
@@ -173,7 +173,7 @@ for (const marker of [
   "MENTION_DESCRIBE_ACTOR",
   "MENTION_AUDIENCE_ACTOR",
   "TOPIC_SUBSCRIPTION_AUDIENCE_ACTOR",
-  "target_open_context(&request)",
+  "target_open_context(storage, &request)",
   ".limit((limit + 1) as u64)",
   "subscriptions.truncate(limit);",
   "for subscription in subscriptions",
@@ -221,8 +221,8 @@ const viewerEnd =
         return next < 0 ? notificationSource.length : next;
       })();
 const viewerBody = viewerStart < 0 ? "" : notificationSource.slice(viewerStart, viewerEnd);
-const visibilityIndex = viewerBody.indexOf(".is_topic_visible(tenant_id, topic_id, None, viewer)");
-const materializeIndex = viewerBody.indexOf("load_active_topic(tenant_id, topic_id)");
+const visibilityIndex = viewerBody.indexOf(".is_topic_visible(storage.for_adapter(), topic_id, None, viewer)");
+const materializeIndex = viewerBody.indexOf("load_active_topic(storage, topic_id)");
 if (visibilityIndex < 0 || materializeIndex < 0 || visibilityIndex > materializeIndex) {
   failures.push("notification richer visibility must be evaluated before topic materialization");
 }
@@ -246,11 +246,11 @@ const targetOpenBlock = between(
   "forum notification authorize_target_open",
 );
 for (const [block, marker, label] of [
-  [describeBlock, "load_topic_for_description(event.tenant_id, event.aggregate_id)", "topic-created capability-gated description"],
-  [audienceBlock, "load_public_topic(event.tenant_id, event.aggregate_id)", "topic-created public source recheck"],
+  [describeBlock, "load_topic_for_description(storage, event.aggregate_id)", "topic-created capability-gated description"],
+  [audienceBlock, "load_public_topic(storage, event.aggregate_id)", "topic-created public source recheck"],
   [audienceBlock, "topic_subscription_recipient_visible(", "recipient topic subscription audience"],
-  [describeBlock, "load_mention_target_for_recipient(&event, &payload, MENTION_DESCRIBE_ACTOR)", "recipient mention description"],
-  [audienceBlock, "load_mention_target_for_recipient(&event, &payload, MENTION_AUDIENCE_ACTOR)", "recipient mention audience"],
+  [describeBlock, "load_mention_target_for_recipient(storage, &payload, MENTION_DESCRIBE_ACTOR)", "recipient mention description"],
+  [audienceBlock, "load_mention_target_for_recipient(storage, &payload, MENTION_AUDIENCE_ACTOR)", "recipient mention audience"],
   [targetOpenBlock, "resolve_recipient_viewer(", "recipient target-open authorization"],
 ]) {
   requireText(block, marker, `${label} is missing ${marker}`);

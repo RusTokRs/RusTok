@@ -1,18 +1,18 @@
 use rustok_api::{
-    HostRuntimeContext, PortError, RuntimeLocale, module_policy::ModuleEffectivePolicyView,
+    HostRuntimeContext, PortError, RuntimeLocale, StorageScope,
+    module_policy::ModuleEffectivePolicyView,
 };
 use rustok_newsletter_embedded::NewsletterContentSources;
 use rustok_newsletter_ports::{
     ContentFetchRequest, ContentSourceSlug, NewsletterContentItem, NewsletterStorefrontBase,
 };
-use uuid::Uuid;
 
 const LIMIT_PER_SOURCE: usize = 10;
 
 pub(crate) async fn fetch_for_sources(
     host: &HostRuntimeContext,
     policy: &ModuleEffectivePolicyView,
-    tenant_id: Uuid,
+    storage: StorageScope,
     slugs: &[ContentSourceSlug],
     locale: &RuntimeLocale,
     storefront: Option<&NewsletterStorefrontBase>,
@@ -57,7 +57,7 @@ pub(crate) async fn fetch_for_sources(
             return Err(content_contract_violation(slug));
         }
         let request = ContentFetchRequest {
-            tenant_id,
+            tenant_id: storage.for_adapter(),
             source_slug: slug.clone(),
             locale: Some(locale.as_str().to_owned()),
             since: None,

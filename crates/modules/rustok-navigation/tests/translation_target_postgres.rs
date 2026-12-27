@@ -43,15 +43,13 @@ impl TestDatabase {
             .await?;
 
         let migration = scoped_connection(&database_url, &schema_name, 8).await?;
-        migration
-            .execute_unprepared("CREATE TABLE tenants (id UUID PRIMARY KEY NOT NULL)")
-            .await?;
+        rustok_test_host::create_project_schema(&migration).await?;
         // Channel's OAuth binding migration expects the Auth owner's composite key.
         migration
             .execute_unprepared(
                 "CREATE TABLE oauth_apps (
                     id UUID PRIMARY KEY NOT NULL,
-                    tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+                    tenant_id UUID NOT NULL,
                     UNIQUE (tenant_id, id)
                 )",
             )

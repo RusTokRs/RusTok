@@ -58,6 +58,8 @@ crates/modules/rustok-messenger/
     controllers/        # Axum REST endpoints and WebSocket handlers
 ```
 
+The Notifications source contribution uses [portable contracts](../rustok-notifications/ports/README.md) and [native registration](../rustok-notifications/embedded/README.md), without a production dependency on Notifications persistence.
+
 ## Documentation
 
 - [CRATE_API.md](CRATE_API.md) — Public API contract, module registration, capability bindings, and domain invariants.

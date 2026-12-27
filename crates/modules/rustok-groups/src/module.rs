@@ -2,8 +2,8 @@ use async_trait::async_trait;
 use rustok_api::Permission;
 use rustok_core::ModuleRuntimeExtensions;
 use rustok_core::module::{HealthStatus, MigrationSource, ModuleKind, RusToKModule};
-use rustok_moderation::register_moderation_subject_adapter_factory;
-use rustok_notifications::register_notification_source_provider_factory;
+use rustok_moderation_embedded::register_moderation_subject_adapter_factory;
+use rustok_notifications_embedded::register_notification_source_provider_factory;
 use sea_orm_migration::MigrationTrait;
 
 use crate::migrations;
@@ -95,6 +95,70 @@ impl MigrationSource for GroupsModule {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn selected_notification_source_is_materialized_without_owner_runtime() {
+        use rustok_notifications_embedded::{
+            materialize_notification_source_registry,
+            notification_source_factory_registry_from_extensions,
+        };
+        let mut extensions = rustok_core::ModuleRegistry::new()
+            .register(GroupsModule)
+            .build_runtime_extensions()
+            .unwrap();
+        let registry = notification_source_factory_registry_from_extensions(&extensions).unwrap();
+        assert_eq!(registry.len(), 1);
+        let host = rustok_api::HostRuntimeContext::new(sea_orm::DatabaseConnection::default());
+        let sources = materialize_notification_source_registry(&mut extensions, &host).unwrap();
+        assert_eq!(
+            sources.get_by_str("groups").unwrap().supported_types(),
+            vec![
+                rustok_notifications_ports::NotificationTypeKey::new(
+                    "groups.invitation.targeted_created"
+                )
+                .unwrap()
+            ]
+        );
+        assert!(sources.get_by_str("messenger").is_none());
+        let mut withheld = rustok_core::ModuleRuntimeExtensions::default();
+        assert!(
+            materialize_notification_source_registry(&mut withheld, &host)
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn selected_moderation_membership_adapter_is_registered_without_owner_runtime() {
+        let host = rustok_api::HostRuntimeContext::new(sea_orm::DatabaseConnection::default());
+        let mut extensions = rustok_core::ModuleRegistry::new()
+            .register(GroupsModule)
+            .build_runtime_extensions()
+            .unwrap();
+        let adapters = rustok_moderation_embedded::materialize_moderation_subject_adapter_registry(
+            &mut extensions,
+            &host,
+        )
+        .unwrap();
+        assert_eq!(adapters.len(), 1);
+        assert!(adapters.contains(
+            "groups",
+            rustok_moderation_ports::ModerationSubjectKind::GroupMembership
+        ));
+        assert!(!adapters.contains(
+            "forum",
+            rustok_moderation_ports::ModerationSubjectKind::ForumTopic
+        ));
+        let mut withheld = ModuleRuntimeExtensions::default();
+        assert!(
+            rustok_moderation_embedded::materialize_moderation_subject_adapter_registry(
+                &mut withheld,
+                &host,
+            )
+            .unwrap()
+            .is_empty()
+        );
+    }
 
     #[test]
     fn module_metadata_matches_manifest_contract() {

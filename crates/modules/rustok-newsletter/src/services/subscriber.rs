@@ -1,9 +1,10 @@
 use crate::model::SubscriberStatus;
 use chrono::{Duration, Utc};
+use rustok_api::StorageScope;
 use rustok_newsletter_ports::NewsletterApiError;
 use sea_orm::{
-    ActiveModelTrait, ActiveValue::Set, ColumnTrait, Condition, DatabaseConnection, EntityTrait,
-    ModelTrait, QueryFilter, QueryOrder, QuerySelect, sea_query::Expr,
+    ActiveValue::Set, ColumnTrait, Condition, ConnectionTrait, DatabaseConnection, DbErr,
+    EntityTrait, QueryFilter, QueryOrder, QuerySelect, SqlErr, TransactionTrait, sea_query::Expr,
 };
 use sha2::{Digest, Sha256};
 use tracing::instrument;
@@ -30,103 +31,76 @@ impl SubscriberService {
     /// Subscribe a new email address without exposing its confirmation secret.
     pub async fn subscribe(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         input: SubscribeInput,
     ) -> NewsletterResult<SubscriberResponse> {
-        let (subscriber, _) = self.start_subscription(tenant_id, input).await?;
+        let (subscriber, _) = self.start_subscription(storage, input).await?;
         Ok(subscriber)
     }
 
     /// Create a pending subscription and return its one-time token for a
     /// trusted delivery adapter. Never return or log the token on a public
     /// response. Only its digest is stored.
-    #[instrument(skip(self, input), fields(tenant_id = %tenant_id, subscriber_id))]
+    #[instrument(skip(self, input), fields(storage = ?storage, subscriber_id))]
     pub async fn start_subscription(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         input: SubscribeInput,
     ) -> NewsletterResult<(SubscriberResponse, String)> {
-        if tenant_id.is_nil() {
-            return Err(NewsletterError::validation("Tenant ID must not be nil"));
-        }
         let email = input.email.trim().to_lowercase();
         if email.is_empty() || !email.contains('@') || email.len() > 255 {
             return Err(NewsletterError::validation("Invalid email address"));
         }
-        if input
-            .name
-            .as_ref()
-            .is_some_and(|name| name.trim().len() > 255)
-        {
-            return Err(NewsletterError::validation("Name exceeds 255 characters"));
-        }
-        if input
-            .locale
-            .as_ref()
-            .is_some_and(|locale| locale.trim().len() > 35)
-        {
-            return Err(NewsletterError::validation("Locale exceeds 35 characters"));
-        }
-
-        // Check for existing subscriber
-        let existing = Subscriber::find()
-            .filter(subscriber::Column::TenantId.eq(tenant_id))
-            .filter(subscriber::Column::Email.eq(&email))
-            .one(&self.db)
-            .await?;
-
-        if existing.is_some() {
-            return Err(NewsletterError::DuplicateSubscriber(email));
-        }
+        validate_metadata(input.name.as_deref(), input.locale.as_deref())?;
 
         let now = Utc::now();
         let confirm_token = Uuid::new_v4().to_string();
-
-        let model = subscriber::ActiveModel {
-            id: Set(Uuid::now_v7()),
-            tenant_id: Set(tenant_id),
-            email: Set(email.clone()),
-            name: Set(input.name),
-            status: Set("pending".to_string()),
-            locale: Set(input.locale),
-            confirm_token: Set(Some(confirmation_digest(&confirm_token))),
-            subscribed_at: Set(now.into()),
-            confirmed_at: Set(None),
-            unsubscribed_at: Set(None),
-            created_at: Set(now.into()),
-            updated_at: Set(now.into()),
+        let row = subscriber::Model {
+            id: Uuid::now_v7(),
+            email: email.clone(),
+            name: input.name,
+            status: status_to_string(SubscriberStatus::Pending),
+            locale: input.locale,
+            confirm_token: Some(confirmation_digest(&confirm_token)),
+            subscribed_at: now.into(),
+            confirmed_at: None,
+            unsubscribed_at: None,
+            created_at: now.into(),
+            updated_at: now.into(),
         };
 
-        let result = model.insert(&self.db).await?;
-        tracing::Span::current().record("subscriber_id", tracing::field::display(result.id));
-
-        Ok((
-            SubscriberResponse {
-                id: result.id,
-                email: result.email,
-                name: result.name,
-                status: SubscriberStatus::Pending,
-                locale: result.locale,
-                subscribed_at: result.subscribed_at.into(),
-                confirmed_at: None,
-                unsubscribed_at: None,
-            },
-            confirm_token,
-        ))
+        let id = row.id;
+        let tx = self.db.begin().await?;
+        if let Err(error) = storage.insert_on::<Subscriber>(&tx, [row]).await {
+            tx.rollback().await?;
+            if matches!(error.sql_err(), Some(SqlErr::UniqueConstraintViolation(_)))
+                && storage
+                    .rows::<Subscriber>()
+                    .filter(subscriber::Column::Email.eq(&email))
+                    .one(&self.db)
+                    .await?
+                    .is_some()
+            {
+                return Err(NewsletterError::DuplicateSubscriber(email));
+            }
+            return Err(error.into());
+        }
+        let saved = Self::find_subscriber_on(&tx, storage, id).await?;
+        let response = self.to_response(saved)?;
+        tx.commit().await?;
+        tracing::Span::current().record("subscriber_id", tracing::field::display(id));
+        Ok((response, confirm_token))
     }
 
-    /// Confirm only a pending subscription in the resolved tenant. The token,
+    /// Confirm only a pending subscription in the bound storage. The token,
     /// deadline and state are checked in the same write that consumes it.
-    #[instrument(skip(self, token), fields(tenant_id = %tenant_id, subscriber_id = %subscriber_id))]
+    #[instrument(skip(self, token), fields(storage = ?storage, subscriber_id = %subscriber_id))]
     pub async fn confirm(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         subscriber_id: Uuid,
         token: &str,
     ) -> NewsletterResult<()> {
-        if tenant_id.is_nil() {
-            return Err(NewsletterError::validation("Tenant ID must not be nil"));
-        }
         if subscriber_id.is_nil() || token.len() != 36 {
             return Err(NewsletterError::InvalidConfirmation);
         }
@@ -152,7 +126,7 @@ impl SubscriberService {
                 subscriber::Column::ConfirmToken,
                 Expr::value(Option::<String>::None),
             )
-            .filter(subscriber::Column::TenantId.eq(tenant_id))
+            .filter(storage.predicate::<Subscriber>())
             .filter(subscriber::Column::Id.eq(subscriber_id))
             .filter(subscriber::Column::Status.eq(status_to_string(SubscriberStatus::Pending)))
             .filter(subscriber::Column::ConfirmToken.eq(confirmation_digest(&token.to_string())))
@@ -166,15 +140,16 @@ impl SubscriberService {
     }
 
     /// Unsubscribe an active or pending subscriber.
-    #[instrument(skip(self), fields(tenant_id = %tenant_id, subscriber_id = %subscriber_id))]
-    pub async fn unsubscribe(&self, tenant_id: Uuid, subscriber_id: Uuid) -> NewsletterResult<()> {
-        if tenant_id.is_nil() {
-            return Err(NewsletterError::validation("Tenant ID must not be nil"));
-        }
+    #[instrument(skip(self), fields(storage = ?storage, subscriber_id = %subscriber_id))]
+    pub async fn unsubscribe(
+        &self,
+        storage: StorageScope,
+        subscriber_id: Uuid,
+    ) -> NewsletterResult<()> {
         if subscriber_id.is_nil() {
             return Err(NewsletterError::validation("Subscriber ID must not be nil"));
         }
-        let subscriber = self.find_subscriber(tenant_id, subscriber_id).await?;
+        let subscriber = Self::find_subscriber_on(&self.db, storage, subscriber_id).await?;
         let current = parse_status(&subscriber.status)?;
 
         if !SubscriberLifecycle::can_transition(current, SubscriberStatus::Unsubscribed) {
@@ -184,76 +159,85 @@ impl SubscriberService {
             )));
         }
 
+        let expected_status = subscriber.status.clone();
         let now = Utc::now();
         let mut active_model: subscriber::ActiveModel = subscriber.into();
         active_model.status = Set("unsubscribed".to_string());
         active_model.unsubscribed_at = Set(Some(now.into()));
         active_model.updated_at = Set(now.into());
-        active_model.update(&self.db).await?;
+        Subscriber::update(active_model)
+            .validate()?
+            .filter(storage.predicate::<Subscriber>())
+            .filter(subscriber::Column::Status.eq(expected_status))
+            .exec_without_returning(&self.db)
+            .await
+            .map_err(|error| match error {
+                DbErr::RecordNotUpdated => NewsletterError::conflict("Subscriber status changed"),
+                other => other.into(),
+            })?;
 
         Ok(())
     }
 
     /// Update subscriber metadata (name, locale).
-    #[instrument(skip(self, input), fields(tenant_id = %tenant_id, subscriber_id = %subscriber_id))]
+    #[instrument(skip(self, input), fields(storage = ?storage, subscriber_id = %subscriber_id))]
     pub async fn update(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         subscriber_id: Uuid,
         input: UpdateSubscriberInput,
     ) -> NewsletterResult<SubscriberResponse> {
-        if tenant_id.is_nil() {
-            return Err(NewsletterError::validation("Tenant ID must not be nil"));
-        }
         if subscriber_id.is_nil() {
             return Err(NewsletterError::validation("Subscriber ID must not be nil"));
         }
-        if input
-            .name
-            .as_ref()
-            .is_some_and(|name| name.trim().len() > 255)
-        {
-            return Err(NewsletterError::validation("Name exceeds 255 characters"));
-        }
-        if input
-            .locale
-            .as_ref()
-            .is_some_and(|locale| locale.trim().len() > 35)
-        {
-            return Err(NewsletterError::validation("Locale exceeds 35 characters"));
-        }
-        let subscriber = self.find_subscriber(tenant_id, subscriber_id).await?;
-        let now = Utc::now();
-
-        let mut active_model: subscriber::ActiveModel = subscriber.clone().into();
+        validate_metadata(input.name.as_deref(), input.locale.as_deref())?;
+        let mut active_model = subscriber::ActiveModel {
+            id: Set(subscriber_id),
+            updated_at: Set(Utc::now().into()),
+            ..Default::default()
+        };
         if let Some(name) = input.name {
             active_model.name = Set(Some(name));
         }
         if let Some(locale) = input.locale {
             active_model.locale = Set(Some(locale));
         }
-        active_model.updated_at = Set(now.into());
-        let result = active_model.update(&self.db).await?;
-
-        self.to_response(result)
+        let update = Subscriber::update(active_model)
+            .validate()?
+            .filter(storage.predicate::<Subscriber>());
+        let write_error = |error| match error {
+            DbErr::RecordNotUpdated => {
+                NewsletterError::not_found(format!("subscriber {subscriber_id}"))
+            }
+            other => NewsletterError::from(other),
+        };
+        if self.db.support_returning() {
+            return self.to_response(update.exec(&self.db).await.map_err(write_error)?);
+        }
+        let tx = self.db.begin().await?;
+        update
+            .exec_without_returning(&tx)
+            .await
+            .map_err(write_error)?;
+        let updated = Self::find_subscriber_on(&tx, storage, subscriber_id).await?;
+        let response = self.to_response(updated)?;
+        tx.commit().await?;
+        Ok(response)
     }
 
     /// List subscribers with pagination and filtering.
     pub async fn list(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         query: SubscriberListQuery,
     ) -> NewsletterResult<SubscriberListResponse> {
         use sea_orm::PaginatorTrait;
 
-        if tenant_id.is_nil() {
-            return Err(NewsletterError::validation("Tenant ID must not be nil"));
-        }
-
         let page = query.page.unwrap_or(1).max(1);
         let per_page = query.per_page.unwrap_or(25).clamp(1, 100);
 
-        let mut find = Subscriber::find().filter(subscriber::Column::TenantId.eq(tenant_id));
+        let offset = super::page_offset(page, per_page)?;
+        let mut find = storage.rows::<Subscriber>();
 
         if let Some(status) = query.status {
             find = find.filter(subscriber::Column::Status.eq(status_to_string(status)));
@@ -262,7 +246,7 @@ impl SubscriberService {
         if let Some(search) = &query.search {
             let search = search.trim();
             if !search.is_empty() {
-                let search_clipped = &search[..search.len().min(255)];
+                let search_clipped = &search[..search.floor_char_boundary(255)];
                 let search_pattern = format!("%{}%", search_clipped);
                 find = find.filter(
                     Condition::any()
@@ -276,19 +260,22 @@ impl SubscriberService {
 
         let items: Vec<SubscriberSummary> = find
             .order_by_desc(subscriber::Column::SubscribedAt)
-            .offset(Some((page - 1) * per_page))
+            .order_by_desc(subscriber::Column::Id)
+            .offset(Some(offset))
             .limit(Some(per_page))
             .all(&self.db)
             .await?
             .into_iter()
-            .map(|s| SubscriberSummary {
-                id: s.id,
-                email: s.email,
-                name: s.name,
-                status: parse_status(&s.status).unwrap_or(SubscriberStatus::Pending),
-                subscribed_at: s.subscribed_at.into(),
+            .map(|s| {
+                Ok(SubscriberSummary {
+                    id: s.id,
+                    email: s.email,
+                    name: s.name,
+                    status: parse_status(&s.status)?,
+                    subscribed_at: s.subscribed_at.into(),
+                })
             })
-            .collect();
+            .collect::<NewsletterResult<_>>()?;
 
         Ok(SubscriberListResponse {
             items,
@@ -301,31 +288,25 @@ impl SubscriberService {
     /// Get a single subscriber by ID.
     pub async fn get(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         subscriber_id: Uuid,
     ) -> NewsletterResult<SubscriberResponse> {
-        if tenant_id.is_nil() {
-            return Err(NewsletterError::validation("Tenant ID must not be nil"));
-        }
         if subscriber_id.is_nil() {
             return Err(NewsletterError::validation("Subscriber ID must not be nil"));
         }
-        let subscriber = self.find_subscriber(tenant_id, subscriber_id).await?;
+        let subscriber = Self::find_subscriber_on(&self.db, storage, subscriber_id).await?;
         self.to_response(subscriber)
     }
 
-    /// Find a subscriber by email within a tenant.
+    /// Find a subscriber by email within the bound storage.
     pub async fn find_by_email(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         email: &str,
     ) -> NewsletterResult<Option<SubscriberResponse>> {
-        if tenant_id.is_nil() {
-            return Err(NewsletterError::validation("Tenant ID must not be nil"));
-        }
         let email = email.trim().to_lowercase();
-        let subscriber = Subscriber::find()
-            .filter(subscriber::Column::TenantId.eq(tenant_id))
+        let subscriber = storage
+            .rows::<Subscriber>()
             .filter(subscriber::Column::Email.eq(&email))
             .one(&self.db)
             .await?;
@@ -333,34 +314,48 @@ impl SubscriberService {
     }
 
     /// Delete a subscriber permanently.
-    #[instrument(skip(self), fields(tenant_id = %tenant_id, subscriber_id = %subscriber_id))]
-    pub async fn delete(&self, tenant_id: Uuid, subscriber_id: Uuid) -> NewsletterResult<()> {
-        if tenant_id.is_nil() {
-            return Err(NewsletterError::validation("Tenant ID must not be nil"));
-        }
+    #[instrument(skip(self), fields(storage = ?storage, subscriber_id = %subscriber_id))]
+    pub async fn delete(&self, storage: StorageScope, subscriber_id: Uuid) -> NewsletterResult<()> {
         if subscriber_id.is_nil() {
             return Err(NewsletterError::validation("Subscriber ID must not be nil"));
         }
-        let subscriber = self.find_subscriber(tenant_id, subscriber_id).await?;
-        subscriber.delete(&self.db).await?;
+        use crate::entities::subscription;
+
+        let tx = self.db.begin().await?;
+        let deleted = Subscriber::delete_by_id(subscriber_id)
+            .filter(storage.predicate::<Subscriber>())
+            .exec(&tx)
+            .await?;
+        if deleted.rows_affected == 0 {
+            tx.rollback().await?;
+            return Err(NewsletterError::not_found(format!(
+                "subscriber {subscriber_id}"
+            )));
+        }
+        storage
+            .delete_links_on::<subscription::Entity>(
+                &tx,
+                subscription::Column::SubscriberId,
+                subscriber_id,
+            )
+            .await?;
+        tx.commit().await?;
         Ok(())
     }
 
     // --- private helpers ---
 
-    async fn find_subscriber(
-        &self,
-        tenant_id: Uuid,
+    async fn find_subscriber_on(
+        db: &impl ConnectionTrait,
+        storage: StorageScope,
         subscriber_id: Uuid,
     ) -> NewsletterResult<subscriber::Model> {
-        if tenant_id.is_nil() || subscriber_id.is_nil() {
-            return Err(NewsletterError::validation(
-                "Tenant ID and Subscriber ID must not be nil",
-            ));
+        if subscriber_id.is_nil() {
+            return Err(NewsletterError::validation("Subscriber ID must not be nil"));
         }
         Subscriber::find_by_id(subscriber_id)
-            .filter(subscriber::Column::TenantId.eq(tenant_id))
-            .one(&self.db)
+            .filter(storage.predicate::<Subscriber>())
+            .one(db)
             .await?
             .ok_or_else(|| NewsletterError::not_found(format!("subscriber {subscriber_id}")))
     }
@@ -377,6 +372,17 @@ impl SubscriberService {
             unsubscribed_at: model.unsubscribed_at.map(Into::into),
         })
     }
+}
+
+fn validate_metadata(name: Option<&str>, locale: Option<&str>) -> NewsletterResult<()> {
+    // Use the stored values and PostgreSQL column limits on both backends.
+    if name.is_some_and(|name| name.chars().nth(255).is_some()) {
+        return Err(NewsletterError::validation("Name exceeds 255 characters"));
+    }
+    if locale.is_some_and(|locale| locale.chars().nth(16).is_some()) {
+        return Err(NewsletterError::validation("Locale exceeds 16 characters"));
+    }
+    Ok(())
 }
 
 fn parse_status(value: &str) -> NewsletterResult<SubscriberStatus> {

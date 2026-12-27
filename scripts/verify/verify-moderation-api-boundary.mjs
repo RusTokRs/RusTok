@@ -5,11 +5,13 @@ const root = process.cwd();
 const failures = [];
 const read = (relative) => fs.readFileSync(path.join(root, relative), "utf8");
 const files = {
-  apiCargo: "crates/modules/rustok-moderation/Cargo.toml",
-  apiModel: "crates/modules/rustok-moderation/src/model.rs",
-  apiProvider: "crates/modules/rustok-moderation/src/provider.rs",
+  apiCargo: "crates/modules/rustok-moderation/ports/Cargo.toml",
+  apiModel: "crates/modules/rustok-moderation/ports/src/model.rs",
+  apiProvider: "crates/modules/rustok-moderation/ports/src/subject.rs",
+  nativeProvider: "crates/modules/rustok-moderation/embedded/src/provider.rs",
+  apiOperations: "crates/modules/rustok-moderation/ports/src/operations.rs",
   ownerCargo: "crates/modules/rustok-moderation/Cargo.toml",
-  ownerDomain: "crates/modules/rustok-moderation/src/domain.rs",
+  ownerDomain: "crates/modules/rustok-moderation/ports/src/domain.rs",
   ownerPorts: "crates/modules/rustok-moderation/src/ports.rs",
   ownerService: "crates/modules/rustok-moderation/src/service.rs",
   decide: "crates/modules/rustok-moderation/src/commands/case_decide.rs",
@@ -34,7 +36,7 @@ const requireMarkers = (relative, markers) => {
 
 if (failures.length === 0) {
   const apiCargo = read(files.apiCargo);
-  for (const forbidden of ["rustok-moderation-api ="]) {
+  for (const forbidden of ["rustok-moderation =", "rustok-moderation-embedded", "sea-orm", "rustok-core", '"runtime"', '"server"']) {
     if (apiCargo.includes(forbidden)) {
       failures.push(`${files.apiCargo}: neutral API contains forbidden owner dependency ${JSON.stringify(forbidden)}`);
     }
@@ -58,11 +60,17 @@ if (failures.length === 0) {
     "module: String",
     "kind: ModerationSubjectKind",
     "pub fn module(&self)",
+  ]);
+  requireMarkers(files.apiOperations, ["ModerationCommandPort", "ModerationReadPort", "ModerationRecoveryCommandPort"]);
+  requireMarkers(files.nativeProvider, [
     "ModerationSubjectAdapterRegistry",
     "ModerationSubjectAdapterFactoryRegistry",
     "DuplicateAdapter",
     "DuplicateFactory",
     "FactoryKeyMismatch",
+    "require_registration_owner",
+    "ConflictingRegistration",
+    "register_bound_arc",
     "materialize_moderation_subject_adapter_registry",
   ]);
   for (const forbidden of ["pub module: String", "pub kind: ModerationSubjectKind"]) {
@@ -76,7 +84,7 @@ if (failures.length === 0) {
     "pub effect: ModerationDecisionEffect",
     "pub effect: Option<ModerationDecisionEffect>",
   ]);
-  requireMarkers(files.ownerPorts, ["pub use crate::provider::ModerationSubjectCommandPort"]);
+  requireMarkers(files.ownerPorts, ["pub use rustok_moderation_ports::", "ModerationSubjectCommandPort"]);
   if (read(files.ownerPorts).includes("pub trait ModerationSubjectCommandPort")) {
     failures.push(`${files.ownerPorts}: owner crate redeclares the neutral subject port`);
   }

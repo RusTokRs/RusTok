@@ -35,10 +35,15 @@ fn embedded_orchestrator(db: &DatabaseConnection) -> OrderCancellationOrchestrat
     let events = mock_non_durable_event_bus();
     let commands = rustok_commerce::fulfillment_admin_command_runtime(
         db.clone(),
-        events.clone(),
         rustok_fulfillment::providers::FulfillmentProviderRegistry::with_manual_provider(),
         rustok_order::in_process_order_read_port(db.clone(), events.clone()),
-        crate::product_reference::transaction(),
+        Some(
+            rustok_inventory::shipment_stock::in_process_inventory_shipment_port(
+                crate::product_reference::transaction(),
+                db.clone(),
+                events.clone(),
+            ),
+        ),
     )
     .command_port();
     let payments = embedded_payment_commands(db);
@@ -618,10 +623,15 @@ async fn selected_payment_scope_and_void_refusal_do_not_fall_back_to_native_paym
         let events = mock_non_durable_event_bus();
         let fulfillment_commands = rustok_commerce::fulfillment_admin_command_runtime(
             db.clone(),
-            events.clone(),
             rustok_fulfillment::providers::FulfillmentProviderRegistry::with_manual_provider(),
             rustok_order::in_process_order_read_port(db.clone(), events.clone()),
-            crate::product_reference::transaction(),
+            Some(
+                rustok_inventory::shipment_stock::in_process_inventory_shipment_port(
+                    crate::product_reference::transaction(),
+                    db.clone(),
+                    events.clone(),
+                ),
+            ),
         );
         let orchestrator = OrderCancellationOrchestrator::new(
             db.clone(),

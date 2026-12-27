@@ -1,59 +1,15 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use async_trait::async_trait;
-use rustok_api::{HostRuntimeContext, PortContext, PortError};
+use rustok_api::HostRuntimeContext;
 use rustok_core::ModuleRuntimeExtensions;
+use rustok_moderation_ports::{
+    ModerationSubjectAdapterKey, ModerationSubjectCommandPort, ModerationSubjectKind,
+};
 use thiserror::Error;
 
-use crate::{ApplyModerationDecisionCommand, ModerationDecisionApplication, ModerationSubjectKind};
-
-#[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
-pub struct ModerationSubjectAdapterKey {
-    module: String,
-    kind: ModerationSubjectKind,
-}
-
-impl ModerationSubjectAdapterKey {
-    pub fn new(
-        module: impl Into<String>,
-        kind: ModerationSubjectKind,
-    ) -> Result<Self, ModerationSubjectAdapterRegistryError> {
-        let module = module.into();
-        let valid = !module.is_empty()
-            && module.len() <= 100
-            && module.bytes().all(|byte| {
-                byte.is_ascii_lowercase() || byte.is_ascii_digit() || matches!(byte, b'_' | b'-')
-            })
-            && !module.starts_with('_')
-            && !module.starts_with('-')
-            && !module.ends_with('_')
-            && !module.ends_with('-');
-        if !valid {
-            return Err(ModerationSubjectAdapterRegistryError::InvalidModule);
-        }
-        Ok(Self { module, kind })
-    }
-
-    pub fn module(&self) -> &str {
-        self.module.as_str()
-    }
-
-    pub const fn kind(&self) -> ModerationSubjectKind {
-        self.kind
-    }
-}
-
-#[async_trait]
-pub trait ModerationSubjectCommandPort: Send + Sync {
-    fn key(&self) -> ModerationSubjectAdapterKey;
-
-    async fn apply_moderation_decision(
-        &self,
-        context: PortContext,
-        command: ApplyModerationDecisionCommand,
-    ) -> Result<ModerationDecisionApplication, PortError>;
-}
+#[cfg(test)]
+use rustok_moderation_ports::ModerationSubjectAdapterKeyError;
 
 pub trait ModerationSubjectAdapterFactory: Send + Sync {
     fn key(&self) -> ModerationSubjectAdapterKey;
@@ -99,8 +55,14 @@ impl From<ModerationSubjectAdapterBuildError> for rustok_core::Error {
 
 #[derive(Debug, Error, Clone, Eq, PartialEq)]
 pub enum ModerationSubjectAdapterRegistryError {
-    #[error("moderation subject adapter module is invalid")]
-    InvalidModule,
+    #[error("moderation subject adapter registration requires a selected module hook")]
+    MissingRegistrationOwner,
+    #[error("module `{owner}` cannot register moderation subject adapter `{declared}`")]
+    RegistrationOwnerMismatch { owner: String, declared: String },
+    #[error(
+        "moderation subject adapter `{module}/{kind}` has both direct and deferred registration"
+    )]
+    ConflictingRegistration { module: String, kind: &'static str },
     #[error("moderation subject adapter `{module}/{kind}` is already registered")]
     DuplicateAdapter { module: String, kind: &'static str },
     #[error("moderation subject adapter factory `{module}/{kind}` is already registered")]
@@ -125,7 +87,9 @@ pub enum ModerationSubjectAdapterRegistryError {
 impl From<ModerationSubjectAdapterRegistryError> for rustok_core::Error {
     fn from(err: ModerationSubjectAdapterRegistryError) -> Self {
         match err {
-            ModerationSubjectAdapterRegistryError::InvalidModule
+            ModerationSubjectAdapterRegistryError::MissingRegistrationOwner
+            | ModerationSubjectAdapterRegistryError::RegistrationOwnerMismatch { .. }
+            | ModerationSubjectAdapterRegistryError::ConflictingRegistration { .. }
             | ModerationSubjectAdapterRegistryError::DuplicateAdapter { .. }
             | ModerationSubjectAdapterRegistryError::DuplicateFactory { .. }
             | ModerationSubjectAdapterRegistryError::FactoryKeyMismatch { .. } => {
@@ -153,7 +117,14 @@ impl ModerationSubjectAdapterRegistry {
         &mut self,
         adapter: Arc<dyn ModerationSubjectCommandPort>,
     ) -> Result<(), ModerationSubjectAdapterRegistryError> {
-        let key = adapter.key();
+        self.register_bound_arc(adapter.key(), adapter)
+    }
+
+    fn register_bound_arc(
+        &mut self,
+        key: ModerationSubjectAdapterKey,
+        adapter: Arc<dyn ModerationSubjectCommandPort>,
+    ) -> Result<(), ModerationSubjectAdapterRegistryError> {
         if self.adapters.contains_key(&key) {
             return Err(ModerationSubjectAdapterRegistryError::DuplicateAdapter {
                 module: key.module().to_string(),
@@ -200,14 +171,21 @@ impl ModerationSubjectAdapterFactoryRegistry {
     where
         F: ModerationSubjectAdapterFactory + 'static,
     {
-        let key = factory.key();
+        self.register_bound_arc(factory.key(), Arc::new(factory))
+    }
+
+    fn register_bound_arc(
+        &mut self,
+        key: ModerationSubjectAdapterKey,
+        factory: Arc<dyn ModerationSubjectAdapterFactory>,
+    ) -> Result<(), ModerationSubjectAdapterRegistryError> {
         if self.factories.contains_key(&key) {
             return Err(ModerationSubjectAdapterRegistryError::DuplicateFactory {
                 module: key.module().to_string(),
                 kind: key.kind().as_str(),
             });
         }
-        self.factories.insert(key, Arc::new(factory));
+        self.factories.insert(key, factory);
         Ok(())
     }
 
@@ -237,6 +215,33 @@ impl ModerationSubjectAdapterFactoryRegistry {
     }
 }
 
+fn require_registration_owner(
+    extensions: &ModuleRuntimeExtensions,
+    key: &ModerationSubjectAdapterKey,
+) -> Result<(), ModerationSubjectAdapterRegistryError> {
+    let owner = extensions
+        .registering_module_slug()
+        .ok_or(ModerationSubjectAdapterRegistryError::MissingRegistrationOwner)?;
+    if owner != key.module() {
+        return Err(
+            ModerationSubjectAdapterRegistryError::RegistrationOwnerMismatch {
+                owner: owner.to_owned(),
+                declared: key.module().to_owned(),
+            },
+        );
+    }
+    Ok(())
+}
+
+fn conflicting_registration(
+    key: &ModerationSubjectAdapterKey,
+) -> ModerationSubjectAdapterRegistryError {
+    ModerationSubjectAdapterRegistryError::ConflictingRegistration {
+        module: key.module().to_owned(),
+        kind: key.kind().as_str(),
+    }
+}
+
 pub fn register_moderation_subject_adapter<A>(
     extensions: &mut ModuleRuntimeExtensions,
     adapter: A,
@@ -244,11 +249,19 @@ pub fn register_moderation_subject_adapter<A>(
 where
     A: ModerationSubjectCommandPort + 'static,
 {
+    let key = adapter.key();
+    require_registration_owner(extensions, &key)?;
+    if extensions
+        .get::<Arc<ModerationSubjectAdapterFactoryRegistry>>()
+        .is_some_and(|registry| registry.factories.contains_key(&key))
+    {
+        return Err(conflicting_registration(&key));
+    }
     let registry =
         extensions.get_or_insert_with::<Arc<ModerationSubjectAdapterRegistry>, _>(|| {
             Arc::new(ModerationSubjectAdapterRegistry::default())
         });
-    Arc::make_mut(registry).register(adapter)
+    Arc::make_mut(registry).register_bound_arc(key, Arc::new(adapter))
 }
 
 pub fn register_moderation_subject_adapter_factory<F>(
@@ -258,11 +271,19 @@ pub fn register_moderation_subject_adapter_factory<F>(
 where
     F: ModerationSubjectAdapterFactory + 'static,
 {
+    let key = factory.key();
+    require_registration_owner(extensions, &key)?;
+    if extensions
+        .get::<Arc<ModerationSubjectAdapterRegistry>>()
+        .is_some_and(|registry| registry.adapters.contains_key(&key))
+    {
+        return Err(conflicting_registration(&key));
+    }
     let registry = extensions
         .get_or_insert_with::<Arc<ModerationSubjectAdapterFactoryRegistry>, _>(|| {
             Arc::new(ModerationSubjectAdapterFactoryRegistry::default())
         });
-    Arc::make_mut(registry).register(factory)
+    Arc::make_mut(registry).register_bound_arc(key, Arc::new(factory))
 }
 
 pub fn materialize_moderation_subject_adapter_registry(
@@ -277,6 +298,14 @@ pub fn materialize_moderation_subject_adapter_registry(
         .get::<Arc<ModerationSubjectAdapterRegistry>>()
         .map(|registry| registry.as_ref().clone())
         .unwrap_or_default();
+    // Reject direct/deferred collisions before running any factory.
+    if let Some(conflict) = factories
+        .factories
+        .keys()
+        .find(|key| adapters.adapters.contains_key(*key))
+    {
+        return Err(conflicting_registration(conflict));
+    }
     for (declared, factory) in &factories.factories {
         let built = factory.build(host).map_err(|error| {
             ModerationSubjectAdapterRegistryError::FactoryBuild {
@@ -294,7 +323,7 @@ pub fn materialize_moderation_subject_adapter_registry(
                 built_kind: built_key.kind().as_str(),
             });
         }
-        adapters.register_arc(built)?;
+        adapters.register_bound_arc(built_key, built)?;
     }
     let adapters = Arc::new(adapters);
     extensions.insert(adapters.clone());
@@ -323,7 +352,8 @@ mod tests {
             ModerationSubjectAdapterBuildError::Internal { retryable: false }.into();
         assert!(matches!(err2, rustok_core::Error::Internal(_)));
 
-        let err3: rustok_core::Error = ModerationSubjectAdapterRegistryError::InvalidModule.into();
+        let err3: rustok_core::Error =
+            ModerationSubjectAdapterRegistryError::MissingRegistrationOwner.into();
         assert!(matches!(err3, rustok_core::Error::Validation(_)));
 
         let err4: rustok_core::Error = ModerationSubjectAdapterRegistryError::FactoryBuild {
@@ -347,31 +377,31 @@ mod tests {
 
         assert_eq!(
             ModerationSubjectAdapterKey::new("", ModerationSubjectKind::ForumTopic),
-            Err(ModerationSubjectAdapterRegistryError::InvalidModule)
+            Err(ModerationSubjectAdapterKeyError::InvalidModule)
         );
         assert_eq!(
             ModerationSubjectAdapterKey::new("-bad", ModerationSubjectKind::ForumTopic),
-            Err(ModerationSubjectAdapterRegistryError::InvalidModule)
+            Err(ModerationSubjectAdapterKeyError::InvalidModule)
         );
         assert_eq!(
             ModerationSubjectAdapterKey::new("bad-", ModerationSubjectKind::ForumTopic),
-            Err(ModerationSubjectAdapterRegistryError::InvalidModule)
+            Err(ModerationSubjectAdapterKeyError::InvalidModule)
         );
         assert_eq!(
             ModerationSubjectAdapterKey::new("_bad", ModerationSubjectKind::ForumTopic),
-            Err(ModerationSubjectAdapterRegistryError::InvalidModule)
+            Err(ModerationSubjectAdapterKeyError::InvalidModule)
         );
         assert_eq!(
             ModerationSubjectAdapterKey::new("bad_", ModerationSubjectKind::ForumTopic),
-            Err(ModerationSubjectAdapterRegistryError::InvalidModule)
+            Err(ModerationSubjectAdapterKeyError::InvalidModule)
         );
         assert_eq!(
             ModerationSubjectAdapterKey::new("Upper", ModerationSubjectKind::ForumTopic),
-            Err(ModerationSubjectAdapterRegistryError::InvalidModule)
+            Err(ModerationSubjectAdapterKeyError::InvalidModule)
         );
         assert_eq!(
             ModerationSubjectAdapterKey::new("a".repeat(101), ModerationSubjectKind::ForumTopic),
-            Err(ModerationSubjectAdapterRegistryError::InvalidModule)
+            Err(ModerationSubjectAdapterKeyError::InvalidModule)
         );
     }
 
@@ -423,5 +453,179 @@ mod tests {
                 kind: ModerationSubjectKind::ForumTopic.as_str(),
             })
         );
+    }
+}
+
+#[cfg(test)]
+mod selection_tests {
+    use super::*;
+    use async_trait::async_trait;
+    use rustok_api::{PortContext, PortError};
+    use rustok_core::{MigrationSource, ModuleRegistry, RusToKModule};
+    use rustok_moderation_ports::{ApplyModerationDecisionCommand, ModerationDecisionApplication};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    fn key(module: &str) -> ModerationSubjectAdapterKey {
+        ModerationSubjectAdapterKey::new(module, ModerationSubjectKind::ForumTopic).unwrap()
+    }
+
+    struct Adapter(ModerationSubjectAdapterKey);
+
+    #[async_trait]
+    impl ModerationSubjectCommandPort for Adapter {
+        fn key(&self) -> ModerationSubjectAdapterKey {
+            self.0.clone()
+        }
+
+        async fn apply_moderation_decision(
+            &self,
+            _: PortContext,
+            _: ApplyModerationDecisionCommand,
+        ) -> Result<ModerationDecisionApplication, PortError> {
+            unreachable!("registration fixture is not a serving adapter")
+        }
+    }
+
+    #[derive(Clone)]
+    struct Factory {
+        declared: ModerationSubjectAdapterKey,
+        built: ModerationSubjectAdapterKey,
+        calls: Arc<AtomicUsize>,
+    }
+    impl ModerationSubjectAdapterFactory for Factory {
+        fn key(&self) -> ModerationSubjectAdapterKey {
+            self.declared.clone()
+        }
+        fn build(
+            &self,
+            _: &HostRuntimeContext,
+        ) -> Result<Arc<dyn ModerationSubjectCommandPort>, ModerationSubjectAdapterBuildError>
+        {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            Ok(Arc::new(Adapter(self.built.clone())))
+        }
+    }
+
+    struct Producer {
+        slug: &'static str,
+        factory: Factory,
+        both: bool,
+    }
+    impl MigrationSource for Producer {
+        fn migrations(&self) -> Vec<Box<dyn sea_orm_migration::MigrationTrait>> {
+            Vec::new()
+        }
+    }
+    impl RusToKModule for Producer {
+        fn slug(&self) -> &'static str {
+            self.slug
+        }
+        fn name(&self) -> &'static str {
+            self.slug
+        }
+        fn description(&self) -> &'static str {
+            "Independent moderation producer fixture"
+        }
+        fn version(&self) -> &'static str {
+            "0.1.0"
+        }
+        fn register_runtime_extensions(
+            &self,
+            ext: &mut ModuleRuntimeExtensions,
+        ) -> rustok_core::Result<()> {
+            if self.both {
+                register_moderation_subject_adapter(ext, Adapter(self.factory.declared.clone()))?;
+            }
+            register_moderation_subject_adapter_factory(ext, self.factory.clone())?;
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn registration_requires_selected_owner_and_rejects_conflicting_keys() {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let factory = Factory {
+            declared: key("partner"),
+            built: key("partner"),
+            calls: calls.clone(),
+        };
+        let mut detached = ModuleRuntimeExtensions::default();
+        assert_eq!(
+            register_moderation_subject_adapter_factory(&mut detached, factory.clone())
+                .unwrap_err(),
+            ModerationSubjectAdapterRegistryError::MissingRegistrationOwner
+        );
+        assert!(
+            ModuleRegistry::new()
+                .register(Producer {
+                    slug: "other",
+                    factory: factory.clone(),
+                    both: false
+                })
+                .build_runtime_extensions()
+                .is_err()
+        );
+        assert!(
+            ModuleRegistry::new()
+                .register(Producer {
+                    slug: "partner",
+                    factory: factory.clone(),
+                    both: true
+                })
+                .build_runtime_extensions()
+                .is_err()
+        );
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+        let host = HostRuntimeContext::new(sea_orm::DatabaseConnection::default());
+        let empty = materialize_moderation_subject_adapter_registry(&mut detached, &host).unwrap();
+        assert!(empty.is_empty());
+        let mut selected = ModuleRegistry::new()
+            .register(Producer {
+                slug: "partner",
+                factory,
+                both: false,
+            })
+            .build_runtime_extensions()
+            .unwrap();
+        let adapters =
+            materialize_moderation_subject_adapter_registry(&mut selected, &host).unwrap();
+        assert_eq!(adapters.keys(), vec![key("partner")]);
+        assert!(
+            adapters
+                .get("other", ModerationSubjectKind::ForumTopic)
+                .is_none()
+        );
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn materialization_checks_collisions_before_build_and_exact_returned_key() {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let factory = Factory {
+            declared: key("partner"),
+            built: key("other"),
+            calls: calls.clone(),
+        };
+        let mut factories = ModerationSubjectAdapterFactoryRegistry::default();
+        factories.register(factory).unwrap();
+        let mut direct = ModerationSubjectAdapterRegistry::default();
+        direct.register(Adapter(key("partner"))).unwrap();
+        let mut ext = ModuleRuntimeExtensions::default();
+        ext.insert(Arc::new(direct));
+        ext.insert(Arc::new(factories.clone()));
+        let host = HostRuntimeContext::new(sea_orm::DatabaseConnection::default());
+        assert!(matches!(
+            materialize_moderation_subject_adapter_registry(&mut ext, &host),
+            Err(ModerationSubjectAdapterRegistryError::ConflictingRegistration { .. })
+        ));
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+        let mut ext = ModuleRuntimeExtensions::default();
+        ext.insert(Arc::new(factories));
+        assert!(matches!(
+            materialize_moderation_subject_adapter_registry(&mut ext, &host),
+            Err(ModerationSubjectAdapterRegistryError::FactoryKeyMismatch { .. })
+        ));
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        assert!(moderation_subject_adapter_registry_from_extensions(&ext).is_none());
     }
 }

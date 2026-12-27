@@ -23,10 +23,12 @@ function forbidText(source, needle, message) {
   if (source.includes(needle)) throw new Error(message);
 }
 
+if (/rustok-moderation(?:\.workspace)?\s*=/.test(forumCargo.split("[dev-dependencies]")[0])) throw new Error("Forum must not depend on Moderation owner runtime");
+requireText(forumCargo, "rustok-moderation-embedded", "Forum must select native Moderation registry");
 requireText(
   forumCargo,
-  "rustok-moderation.workspace = true",
-  "Forum must depend on rustok-moderation with default-features = false",
+  "rustok-moderation-ports",
+  "Forum must depend on portable Moderation contracts",
 );
 requireText(
   forumModule,

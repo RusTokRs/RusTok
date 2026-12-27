@@ -30,6 +30,7 @@
     "dto": "crates/modules/rustok-forum/src/dto/event.rs",
     "service": "crates/modules/rustok-forum/src/services/event.rs",
     "method": "ForumEventService::list_projection_owner_revisions",
+    "storage_binding": "rustok_api::StorageScope",
     "payload_exposed": false,
     "actor_exposed": false,
     "target_exposed": false,
@@ -42,7 +43,7 @@
     "impact": "full_rebuild"
   },
   "search_contract": {
-    "owner": "crates/modules/rustok-search/src/forum_reconciliation.rs",
+    "owner": "crates/modules/rustok-search/src/forum_owner_contracts.rs",
     "trait": "ForumProjectionOwnerRevisionSourcePort",
     "shared_type": "SharedForumProjectionOwnerRevisionSourcePort",
     "resolver": "resolve_forum_projection_owner_revisions",

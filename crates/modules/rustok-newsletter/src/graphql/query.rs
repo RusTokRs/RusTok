@@ -17,23 +17,24 @@ impl NewsletterQuery {
         &self,
         ctx: &Context<'_>,
         id: Uuid,
-        tenant_id: Option<Uuid>,
+        #[graphql(name = "tenantId")] binding_hint: Option<Uuid>,
     ) -> Result<GqlSubscriber> {
         let runtime = ctx.data::<std::sync::Arc<NewsletterGraphqlRuntimeData>>()?;
-        let tenant_id = super::require_newsletter_admin(
+        let storage = super::require_newsletter_admin(
             ctx,
-            tenant_id,
+            binding_hint,
             &[rustok_api::Permission::NEWSLETTER_READ],
-        )?;
+        )
+        .await?;
         if id.is_nil() {
             return Err(Error::new("id must not be nil"));
         }
 
         let service = SubscriberService::new(runtime.db.clone());
         let response = service
-            .get(tenant_id, id)
+            .get(storage, id)
             .await
-            .map_err(|e| Error::new(e.to_string()))?;
+            .map_err(super::public_error)?;
 
         Ok(response.into())
     }
@@ -42,18 +43,19 @@ impl NewsletterQuery {
     async fn newsletter_subscribers(
         &self,
         ctx: &Context<'_>,
-        tenant_id: Option<Uuid>,
+        #[graphql(name = "tenantId")] binding_hint: Option<Uuid>,
         page: Option<i64>,
         per_page: Option<i64>,
         status: Option<GqlSubscriberStatus>,
         search: Option<String>,
     ) -> Result<GqlSubscriberList> {
         let runtime = ctx.data::<std::sync::Arc<NewsletterGraphqlRuntimeData>>()?;
-        let tenant_id = super::require_newsletter_admin(
+        let storage = super::require_newsletter_admin(
             ctx,
-            tenant_id,
+            binding_hint,
             &[rustok_api::Permission::NEWSLETTER_LIST],
-        )?;
+        )
+        .await?;
 
         let query = SubscriberListQuery {
             page: page.filter(|&p| p > 0).map(|p| p as u64),
@@ -64,9 +66,9 @@ impl NewsletterQuery {
 
         let service = SubscriberService::new(runtime.db.clone());
         let response = service
-            .list(tenant_id, query)
+            .list(storage, query)
             .await
-            .map_err(|e| Error::new(e.to_string()))?;
+            .map_err(super::public_error)?;
 
         Ok(GqlSubscriberList {
             items: response.items.into_iter().map(Into::into).collect(),
@@ -81,23 +83,24 @@ impl NewsletterQuery {
         &self,
         ctx: &Context<'_>,
         id: Uuid,
-        tenant_id: Option<Uuid>,
+        #[graphql(name = "tenantId")] binding_hint: Option<Uuid>,
     ) -> Result<GqlCampaign> {
         let runtime = ctx.data::<std::sync::Arc<NewsletterGraphqlRuntimeData>>()?;
-        let tenant_id = super::require_newsletter_admin(
+        let storage = super::require_newsletter_admin(
             ctx,
-            tenant_id,
+            binding_hint,
             &[rustok_api::Permission::NEWSLETTER_READ],
-        )?;
+        )
+        .await?;
         if id.is_nil() {
             return Err(Error::new("id must not be nil"));
         }
 
         let service = CampaignService::new(runtime.db.clone());
         let response = service
-            .get(tenant_id, id)
+            .get(storage, id)
             .await
-            .map_err(|e| Error::new(e.to_string()))?;
+            .map_err(super::public_error)?;
 
         Ok(response.into())
     }
@@ -106,17 +109,18 @@ impl NewsletterQuery {
     async fn newsletter_campaigns(
         &self,
         ctx: &Context<'_>,
-        tenant_id: Option<Uuid>,
+        #[graphql(name = "tenantId")] binding_hint: Option<Uuid>,
         page: Option<i64>,
         per_page: Option<i64>,
         status: Option<GqlCampaignStatus>,
     ) -> Result<GqlCampaignList> {
         let runtime = ctx.data::<std::sync::Arc<NewsletterGraphqlRuntimeData>>()?;
-        let tenant_id = super::require_newsletter_admin(
+        let storage = super::require_newsletter_admin(
             ctx,
-            tenant_id,
+            binding_hint,
             &[rustok_api::Permission::NEWSLETTER_LIST],
-        )?;
+        )
+        .await?;
 
         let query = CampaignListQuery {
             page: page.filter(|&p| p > 0).map(|p| p as u64),
@@ -126,9 +130,9 @@ impl NewsletterQuery {
 
         let service = CampaignService::new(runtime.db.clone());
         let response = service
-            .list(tenant_id, query)
+            .list(storage, query)
             .await
-            .map_err(|e| Error::new(e.to_string()))?;
+            .map_err(super::public_error)?;
 
         Ok(GqlCampaignList {
             items: response.items.into_iter().map(Into::into).collect(),

@@ -108,7 +108,7 @@ impl ForumStorefrontReadStateService {
     /// personalized feed still includes read topics with their read-state badges.
     pub async fn list_topics_with_unread_audience_visible(
         &self,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         security: SecurityContext,
         context: PortContext,
         filter: ListTopicsFilter,
@@ -134,7 +134,7 @@ impl ForumStorefrontReadStateService {
         if unread_only {
             return self
                 .list_unread_topics(
-                    tenant_id,
+                    storage,
                     security,
                     context,
                     filter,
@@ -150,7 +150,7 @@ impl ForumStorefrontReadStateService {
         )?;
         let AdmittedTopicAudiencePage { page, admissions } = service
             .list_authenticated_storefront_admitted(
-                tenant_id,
+                storage.for_adapter(),
                 security.clone(),
                 context,
                 filter,
@@ -158,17 +158,17 @@ impl ForumStorefrontReadStateService {
             )
             .await?;
         let enriched = self
-            .enrich_topics_with_unread(tenant_id, security, page.items, page.next_cursor)
+            .enrich_topics_with_unread(storage, security, page.items, page.next_cursor)
             .await?;
         service
-            .recheck_admissions(tenant_id, &viewer, Some(&scope), &admissions)
+            .recheck_admissions(storage.for_adapter(), &viewer, Some(&scope), &admissions)
             .await?;
         Ok(enriched)
     }
 
     async fn list_unread_topics(
         &self,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         security: SecurityContext,
         context: PortContext,
         mut filter: ListTopicsFilter,
@@ -191,7 +191,7 @@ impl ForumStorefrontReadStateService {
         loop {
             let AdmittedTopicAudiencePage { page, admissions } = service
                 .list_authenticated_storefront_admitted(
-                    tenant_id,
+                    storage.for_adapter(),
                     security.clone(),
                     context.clone(),
                     filter.clone(),
@@ -200,7 +200,7 @@ impl ForumStorefrontReadStateService {
                 .await?;
             let next_candidate = page.next_cursor;
             let enriched = self
-                .enrich_topics_with_unread(tenant_id, security.clone(), page.items, None)
+                .enrich_topics_with_unread(storage, security.clone(), page.items, None)
                 .await?;
             for (item, admission) in enriched.items.into_iter().zip(admissions) {
                 if !admission.matches_list_item(&item.topic) {
@@ -231,7 +231,12 @@ impl ForumStorefrontReadStateService {
                             )
                         })?;
                     service
-                        .recheck_admissions(tenant_id, &viewer, Some(&scope), &selected_admissions)
+                        .recheck_admissions(
+                            storage.for_adapter(),
+                            &viewer,
+                            Some(&scope),
+                            &selected_admissions,
+                        )
                         .await?;
                     return Ok(ForumStorefrontUnreadTopicPage {
                         items,
@@ -247,7 +252,12 @@ impl ForumStorefrontReadStateService {
                 }
                 None => {
                     service
-                        .recheck_admissions(tenant_id, &viewer, Some(&scope), &selected_admissions)
+                        .recheck_admissions(
+                            storage.for_adapter(),
+                            &viewer,
+                            Some(&scope),
+                            &selected_admissions,
+                        )
                         .await?;
                     return Ok(ForumStorefrontUnreadTopicPage {
                         items,
@@ -263,7 +273,7 @@ impl ForumStorefrontReadStateService {
     /// use `list_topics_with_unread_audience_visible`.
     pub async fn list_topics_with_unread(
         &self,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         security: SecurityContext,
         filter: ListTopicsFilter,
         fallback_locale: Option<&str>,
@@ -285,7 +295,7 @@ impl ForumStorefrontReadStateService {
             .with_settings_providers(self.settings.clone());
         let AdmittedTopicAudiencePage { page, admissions } = service
             .list_contextless_storefront_admitted(
-                tenant_id,
+                storage.for_adapter(),
                 security.clone(),
                 filter,
                 fallback_locale,
@@ -293,17 +303,17 @@ impl ForumStorefrontReadStateService {
             )
             .await?;
         let enriched = self
-            .enrich_topics_with_unread(tenant_id, security, page.items, page.next_cursor)
+            .enrich_topics_with_unread(storage, security, page.items, page.next_cursor)
             .await?;
         service
-            .recheck_admissions(tenant_id, &viewer, Some(&scope), &admissions)
+            .recheck_admissions(storage.for_adapter(), &viewer, Some(&scope), &admissions)
             .await?;
         Ok(enriched)
     }
 
     async fn enrich_topics_with_unread(
         &self,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         security: SecurityContext,
         topics: Vec<TopicListItem>,
         next_cursor: Option<String>,
@@ -311,7 +321,7 @@ impl ForumStorefrontReadStateService {
         let summaries = ForumReadModelService::new(self.db.clone())
             .with_taxonomy_port(self.taxonomy_port.clone())
             .summarize_admitted_topic_ids(
-                tenant_id,
+                storage,
                 security,
                 topics.iter().map(|topic| topic.id).collect(),
             )
@@ -346,7 +356,7 @@ impl ForumStorefrontReadStateService {
     /// approved reply position and immutable topic revision observed by the owner.
     pub async fn mark_topic_read_current_audience_visible(
         &self,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         topic_id: Uuid,
         security: SecurityContext,
         context: PortContext,
@@ -360,7 +370,7 @@ impl ForumStorefrontReadStateService {
         }
         .with_taxonomy_port(self.taxonomy_port.clone());
         service
-            .mark_topic_read_current_with_audience_context(tenant_id, topic_id, security, context)
+            .mark_topic_read_current_with_audience_context(storage, topic_id, security, context)
             .await
     }
 
@@ -369,7 +379,7 @@ impl ForumStorefrontReadStateService {
     /// `mark_topic_read_current_audience_visible`.
     pub async fn mark_topic_read_current_visible(
         &self,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         topic_id: Uuid,
         security: SecurityContext,
         _locale: &str,
@@ -377,7 +387,7 @@ impl ForumStorefrontReadStateService {
         channel_slug: Option<&str>,
     ) -> ForumResult<ForumTopicReadState> {
         ForumTopicReadStateService::new(self.db.clone())
-            .mark_topic_read_current_storefront_visible(tenant_id, topic_id, security, channel_slug)
+            .mark_topic_read_current_storefront_visible(storage, topic_id, security, channel_slug)
             .await
     }
 }
@@ -386,7 +396,7 @@ impl ForumStorefrontReadStateService {
     /// Marks one bounded raw page from the current exact-visible category subtree.
     pub async fn mark_category_read_audience_visible(
         &self,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         category_id: Uuid,
         security: SecurityContext,
         context: PortContext,
@@ -405,7 +415,7 @@ impl ForumStorefrontReadStateService {
         }.with_taxonomy_port(self.taxonomy_port.clone());
         service
             .mark_category_read_with_audience_context(
-                tenant_id,
+                storage,
                 category_id,
                 security,
                 context,
@@ -417,7 +427,7 @@ impl ForumStorefrontReadStateService {
     /// Marks one bounded raw page from the current exact-visible tenant scope.
     pub async fn mark_all_read_audience_visible(
         &self,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         security: SecurityContext,
         context: PortContext,
         input: crate::services::read_tracking::MarkForumTopicsReadBatchInput,
@@ -434,7 +444,7 @@ impl ForumStorefrontReadStateService {
             ),
         }.with_taxonomy_port(self.taxonomy_port.clone());
         service
-            .mark_all_read_with_audience_context(tenant_id, security, context, input)
+            .mark_all_read_with_audience_context(storage, security, context, input)
             .await
     }
 }

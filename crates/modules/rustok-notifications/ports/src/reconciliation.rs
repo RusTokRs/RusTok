@@ -1,7 +1,5 @@
-use std::sync::Arc;
-
 use async_trait::async_trait;
-use rustok_api::{HostRuntimeContext, PortContext, PortError};
+use rustok_api::{PortContext, PortError};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -45,15 +43,4 @@ pub trait NotificationInboxReconciliationInspectPort: Send + Sync {
         context: PortContext,
         request: NotificationInboxReconciliationInspectRequest,
     ) -> Result<NotificationInboxReconciliationInspectPage, PortError>;
-}
-
-/// Deferred construction seam for the Notifications reconciliation inspection port.
-///
-/// Registration happens before DB-backed owner services exist. The executable host supplies the
-/// immutable runtime context later, after all module runtime capabilities have been materialized.
-pub trait NotificationInboxReconciliationInspectPortFactory: Send + Sync {
-    fn build(
-        &self,
-        host: &HostRuntimeContext,
-    ) -> Result<Arc<dyn NotificationInboxReconciliationInspectPort>, PortError>;
 }

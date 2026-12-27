@@ -5,14 +5,15 @@ use async_trait::async_trait;
 use chrono::Utc;
 use rustok_api::HostRuntimeContext;
 use rustok_events::messenger_message_source_id;
-use rustok_notifications::{
+use rustok_notifications_embedded::NotificationSourceProviderFactory;
+use rustok_notifications_ports::{
     AuthorizeNotificationTargetRequest, DescribeNotificationRequest, NotificationAudienceCandidate,
     NotificationAudienceCursor, NotificationAudiencePage, NotificationOpenAuthorization,
     NotificationPriority, NotificationProviderError, NotificationProviderResult,
     NotificationSemanticDescriptor, NotificationSourceEventRef, NotificationSourceProvider,
-    NotificationSourceProviderFactory, NotificationSourceSlug, NotificationTargetKind,
-    NotificationTargetRef, NotificationTargetRoute, NotificationTemplateData,
-    NotificationTemplateKey, NotificationTypeKey, ResolveNotificationAudienceRequest,
+    NotificationSourceSlug, NotificationTargetKind, NotificationTargetRef, NotificationTargetRoute,
+    NotificationTemplateData, NotificationTemplateKey, NotificationTypeKey,
+    ResolveNotificationAudienceRequest,
 };
 use sea_orm::{
     ColumnTrait, Condition, DatabaseConnection, EntityTrait, QueryFilter, QueryOrder, QuerySelect,

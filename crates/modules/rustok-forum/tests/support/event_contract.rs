@@ -219,9 +219,22 @@ VALUES
     .await?;
 
     let service = ForumEventService::new(db.clone());
+    let storage = rustok_api::StorageScope::try_from(tenant_id)?;
+    let foreign_events = service
+        .list(
+            rustok_api::StorageScope::try_from(foreign_tenant_id)?,
+            admin_security(user_id),
+            ForumDomainEventQuery::default(),
+        )
+        .await?;
+    if foreign_events.len() != 1 || foreign_events[0].aggregate_id != foreign_category_id {
+        return Err(test_error(
+            "foreign journal must contain only its own category event",
+        ));
+    }
     let events = service
         .list(
-            tenant_id,
+            storage,
             admin_security(user_id),
             ForumDomainEventQuery {
                 limit: Some(100),
@@ -259,7 +272,7 @@ VALUES
         ));
     }
     if events.iter().any(|event| {
-        event.tenant_id != tenant_id
+        event.aggregate_id == foreign_category_id
             || event.schema_version != 1
             || !matches!(
                 event.aggregate_type.as_str(),
@@ -273,7 +286,7 @@ VALUES
 
     let first_page = service
         .list(
-            tenant_id,
+            storage,
             admin_security(user_id),
             ForumDomainEventQuery {
                 limit: Some(5),
@@ -293,7 +306,7 @@ VALUES
         .sequence_no;
     let second_page = service
         .list(
-            tenant_id,
+            storage,
             admin_security(user_id),
             ForumDomainEventQuery {
                 after_sequence: Some(cursor),
@@ -308,7 +321,7 @@ VALUES
 
     let topic_events = service
         .list(
-            tenant_id,
+            storage,
             admin_security(user_id),
             ForumDomainEventQuery {
                 aggregate_type: Some("topic".to_string()),
@@ -339,7 +352,7 @@ VALUES
     }
     let capped = service
         .list(
-            tenant_id,
+            storage,
             admin_security(user_id),
             ForumDomainEventQuery {
                 limit: Some(10_000),

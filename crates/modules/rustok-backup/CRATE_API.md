@@ -27,3 +27,14 @@ checkpoints, not cutover or serving permission.
   physical vault pin; refuse rebinding/aliases.
 - `record_copy`, `archive_copy`: immutable exact archive/vault publication
   receipt after trusted durable readback; not a current availability authority.
+
+- `initialize_retention`, `hold`, `release_hold`, `hold_status`, `archive_holds`: explicit
+  additive immutable hold identity and release history. Caller authenticates
+  current operator; no serving or deletion authority.
+- `retention_review`: bounded snapshot with count, registration age, active
+  hold, recovery-reference and copy-record guards; no physical deletion.
+
+- `initialize_schedule`, `change_schedule`, `schedule_status`: independent
+  append-only UTC interval configuration, request replay and revision CAS.
+- `claim_due`, `abandon_claim`: serialized per-slot claim and explicit
+  no-running-capture reconciliation, never execution authority or automatic replay.

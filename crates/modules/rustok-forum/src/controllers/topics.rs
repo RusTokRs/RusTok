@@ -449,7 +449,8 @@ pub async fn set_topic_vote(
             "Topic ID must not be nil",
         ));
     }
-    tracing::debug!(tenant_id = %tenant.id, topic_id = %topic_id, value, user_id = %auth.user_id, "set_topic_vote");
+    let storage = super::engagement_storage(&tenant, &auth)?;
+    tracing::debug!(storage = ?storage, topic_id = %topic_id, value, user_id = %auth.user_id, "set_topic_vote");
 
     ensure_forum_permission(
         &auth,
@@ -460,7 +461,7 @@ pub async fn set_topic_vote(
     let write_context = topic_read_audience_port_context(
         ForumTopicReadTransport::Rest,
         ForumTopicReadOperation::Vote,
-        tenant.id,
+        storage.for_adapter(),
         &auth,
         Some(&request_context),
         request_context.locale.as_str(),
@@ -469,7 +470,7 @@ pub async fn set_topic_vote(
     runtime
         .vote_service()
         .set_topic_vote(
-            tenant.id,
+            storage,
             topic_id,
             forum_security(&auth),
             write_context,
@@ -510,7 +511,8 @@ pub async fn clear_topic_vote(
             "Topic ID must not be nil",
         ));
     }
-    tracing::debug!(tenant_id = %tenant.id, topic_id = %topic_id, user_id = %auth.user_id, "clear_topic_vote");
+    let storage = super::engagement_storage(&tenant, &auth)?;
+    tracing::debug!(storage = ?storage, topic_id = %topic_id, user_id = %auth.user_id, "clear_topic_vote");
 
     ensure_forum_permission(
         &auth,
@@ -520,7 +522,7 @@ pub async fn clear_topic_vote(
 
     runtime
         .vote_service()
-        .clear_topic_vote(tenant.id, topic_id, forum_security(&auth))
+        .clear_topic_vote(storage, topic_id, forum_security(&auth))
         .await
         .map_err(crate::controllers::map_forum_error)?;
 
@@ -576,7 +578,12 @@ pub async fn subscribe_topic(
     .map_err(crate::controllers::map_forum_error)?;
     runtime
         .subscription_service()
-        .set_topic_subscription(tenant.id, topic_id, forum_security(&auth), write_context)
+        .set_topic_subscription(
+            super::engagement_storage(&tenant, &auth)?,
+            topic_id,
+            forum_security(&auth),
+            write_context,
+        )
         .await
         .map_err(crate::controllers::map_forum_error)?;
 
@@ -643,7 +650,11 @@ pub async fn unsubscribe_topic(
     // A blind clear is an acknowledgement, never a topic read after the write.
     runtime
         .subscription_service()
-        .clear_topic_subscription(tenant.id, topic_id, forum_security(&auth))
+        .clear_topic_subscription(
+            super::engagement_storage(&tenant, &auth)?,
+            topic_id,
+            forum_security(&auth),
+        )
         .await
         .map_err(crate::controllers::map_forum_error)?;
     Ok(StatusCode::NO_CONTENT)

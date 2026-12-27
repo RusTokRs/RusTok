@@ -493,6 +493,13 @@
       "mode": "none",
       "owner": "rustok-modules",
       "reason": "Creates an initially empty immutable receipt ledger and fresh-candidate/lease guards; existing candidate and lease records are not rewritten and no verified publication receipt exists before admission, so no data is backfilled"
+    },
+    {
+      "id": "modules-native-release-admission",
+      "migration": "m20261227_000357_native_release_admissions",
+      "mode": "none",
+      "owner": "rustok-modules",
+      "reason": "Creates an empty immutable owner admission ledger for independently qualified signed native role manifests; existing server publication receipts do not imply release admission and are not backfilled"
     }
   ]
 }

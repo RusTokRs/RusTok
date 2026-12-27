@@ -186,6 +186,23 @@ pub(crate) fn resolve_tenant_scope(
     }
 }
 
+/// Preserve the published UUID argument errors before platform admission.
+fn engagement_storage<'a>(
+    ctx: &'a async_graphql::Context<'_>,
+    hint: uuid::Uuid,
+) -> async_graphql::Result<(rustok_api::StorageScope, &'a str)> {
+    request_storage(ctx, Some(hint))
+}
+
+fn request_storage<'a>(
+    ctx: &'a async_graphql::Context<'_>,
+    hint: Option<uuid::Uuid>,
+) -> async_graphql::Result<(rustok_api::StorageScope, &'a str)> {
+    let active = ctx.data::<rustok_api::TenantContext>()?;
+    resolve_tenant_scope(active, hint)?;
+    rustok_api::StorageScope::graphql(ctx, hint)
+}
+
 /// Resolve the Channel-owned storefront decision from the same host inputs
 /// as other owner providers. Route queries turn a denial into absence; content
 /// and read-state handlers reject it explicitly, for guests and signed-in users.

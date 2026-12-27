@@ -92,7 +92,7 @@ async fn conversion_preserves_blog_tag_permissions_and_usage() {
     crate::bridge::tags::sync_forum_tags_for_topic_in_tx(
         &taxonomy,
         &txn,
-        tenant_id,
+        rustok_api::StorageScope::try_from(tenant_id).unwrap(),
         topic.id,
         &["Shared".into(), "Release".into()],
         "en",
@@ -229,7 +229,7 @@ async fn conversion_preserves_blog_tag_permissions_and_usage() {
     let txn = db.begin().await.unwrap();
     let mut names = crate::bridge::tags::load_forum_tag_names_for_topic_in_tx(
         &txn,
-        tenant_id,
+        rustok_api::StorageScope::try_from(tenant_id).unwrap(),
         demoted.target_id,
         "en",
         None,

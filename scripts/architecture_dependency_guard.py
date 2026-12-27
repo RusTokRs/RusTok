@@ -263,6 +263,110 @@ def check_application_storage(errors: list[str], root: Path = ROOT) -> None:
                     continue
                 errors.append(f"{path.relative_to(root)}:{line}: use the bound Blog storage context.")
 
+    navigation = modules / "rustok-navigation"
+    for directory in ("src", "tests", "storefront/src"):
+        for path in sorted((navigation / directory).rglob("*.rs")):
+            relative = path.relative_to(navigation)
+            if "migrations" in relative.parts:
+                continue
+            source = path.read_text(encoding="utf-8")
+            match = access.search(source)
+            if match:
+                line = source.count("\n", 0, match.start()) + 1
+                errors.append(f"{path.relative_to(root)}:{line}: use host storage or rustok-test-host.")
+            if directory == "tests" or path.name.endswith("_tests.rs"):
+                continue
+            production = source.split("#[cfg(test)]\nmod ", 1)[0]
+            for line, code in enumerate(production.splitlines(), 1):
+                # The REST binding response retains its published field name.
+                if relative.as_posix() == "src/controllers.rs" and code.strip() == '#[serde(rename = "tenant_id")]':
+                    continue
+                if explicit_binding.search(code):
+                    errors.append(f"{path.relative_to(root)}:{line}: use the bound Navigation storage context.")
+
+    comments = modules / "rustok-comments"
+    for name in (
+        "services.rs", "public_read.rs", "ports.rs", "target_lifecycle.rs",
+        "entities/comment.rs", "entities/comment_thread.rs", "entities/comment_thread_identity_lock.rs",
+    ):
+        path = comments / "src" / name
+        source = path.read_text(encoding="utf-8")
+        match = access.search(source)
+        if match:
+            line = source.count("\n", 0, match.start()) + 1
+            errors.append(f"{path.relative_to(root)}:{line}: use host storage or rustok-test-host.")
+        production = re.split(r"(?m)^\s*mod (?:richtext_validation_tests|idempotency_tests) \{", source, maxsplit=1)[0]
+        for line, code in enumerate(production.splitlines(), 1):
+            # The transport summary keeps the wire key for remote clients and saved receipts.
+            if name == "services.rs" and code.strip() == "tenant_id: storage.for_adapter(),":
+                continue
+            if explicit_binding.search(code):
+                errors.append(f"{path.relative_to(root)}:{line}: use the bound Comments storage context.")
+
+    newsletter = modules / "rustok-newsletter"
+    for directory in ("src", "ports/src", "embedded/src"):
+        for path in sorted((newsletter / directory).rglob("*.rs")):
+            relative = path.relative_to(newsletter)
+            if "migrations" in relative.parts:
+                continue
+            source = path.read_text(encoding="utf-8")
+            match = access.search(source)
+            if match:
+                line = source.count("\n", 0, match.start()) + 1
+                errors.append(f"{path.relative_to(root)}:{line}: use host storage or rustok-test-host.")
+            if directory != "src" or path.name.endswith("_tests.rs"):
+                continue
+            production = source.split("#[cfg(test)]", 1)[0]
+            for line, code in enumerate(production.splitlines(), 1):
+                # The published content provider request still carries the wire key.
+                if relative.as_posix() == "src/provider.rs" and code.strip() == "tenant_id: storage.for_adapter(),":
+                    continue
+                if explicit_binding.search(code):
+                    errors.append(f"{path.relative_to(root)}:{line}: use the bound Newsletter storage context.")
+
+    forum = modules / "rustok-forum" / "src"
+    forum_bound = (
+        "entities/forum_category_subscription.rs", "entities/forum_topic_subscription.rs",
+        "entities/forum_subscription_policy.rs", "entities/forum_topic_vote.rs",
+        "entities/forum_reply_vote.rs", "entities/forum_topic_merge_vote_reconciliation.rs",
+        "entities/forum_topic_merge_subscription_reconciliation.rs",
+        "services/vote.rs", "services/topic_vote_lock.rs", "services/topic_subscription_lock.rs",
+        "services/topic_merge_vote_reconciliation.rs", "services/topic_merge_subscription_reconciliation.rs",
+        "services/subscription/category.rs", "services/subscription/topic.rs",
+        "services/subscription/auto_subscribe.rs", "services/subscription/policy.rs",
+        "services/topic_write_audience.rs",
+        "entities/forum_topic_read_state.rs", "entities/forum_topic_merge_read_state_reconciliation.rs",
+        "services/read_tracking.rs", "services/storefront_read_state.rs",
+        "services/topic_read_state_lock.rs", "services/topic_merge_read_state_reconciliation.rs",
+        "entities/forum_domain_event.rs",
+        "services/event.rs", "services/projection_invalidation.rs", "dto/event.rs",
+        "entities/forum_topic_tag.rs", "entities/forum_topic_merge_tag_reconciliation.rs",
+        "services/topic_tag_lock.rs", "services/topic_merge_tag_reconciliation.rs",
+        "entities/forum_solution.rs", "entities/forum_topic_merge_solution_resolution.rs",
+        "services/topic_solution_lock.rs",
+        "services/topic_split.rs", "services/topic_fork/implementation.rs",
+    )
+    for name in forum_bound:
+        path = forum / name
+        production = path.read_text(encoding="utf-8").split("#[cfg(test)]", 1)[0]
+        for line, code in enumerate(production.splitlines(), 1):
+            if explicit_binding.search(code) or access.search(code):
+                errors.append(f"{path.relative_to(root)}:{line}: use the bound Forum storage context.")
+
+    # These rows are used by several owners. Exact reads and inserts must
+    # carry the same binding as the enclosing owner command.
+    unbound_forum_rows = re.compile(
+        r"\b(?:forum_domain_event|forum_solution|forum_topic_merge_solution_resolution)"
+        r"::(?:Entity::(?:find|find_by_id|insert|insert_many)\s*\(|Column::TenantId\b)"
+    )
+    for path in sorted(forum.rglob("*.rs")):
+        if "migrations" in path.parts or path.stem.endswith("_tests"):
+            continue
+        production = path.read_text(encoding="utf-8").split("#[cfg(test)]", 1)[0]
+        for line, code in enumerate(production.splitlines(), 1):
+            if unbound_forum_rows.search(code):
+                errors.append(f"{path.relative_to(root)}:{line}: use bound Forum rows.")
+
     profiles = modules / "rustok-profiles"
     commands = {f"{name}_write.rs" for name in ("content", "handle", "locale", "media", "visibility")}
     unbound = re.compile(

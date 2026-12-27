@@ -17,11 +17,10 @@
 //! - [Backend Module Implementation Guide](https://github.com/RusTokRs/RusTok/blob/main/docs/backend/module-backend-implementation.md)
 //! - [Module Platform Overview](https://github.com/RusTokRs/RusTok/blob/main/docs/modules/overview.md)
 
-pub mod keys;
-
-pub mod model;
-pub mod provider;
-pub mod reconciliation;
+#[cfg(feature = "server")]
+pub mod model {
+    pub use crate::domain::*;
+}
 
 #[cfg(feature = "server")]
 mod candidate;
@@ -78,11 +77,9 @@ mod worker;
 
 #[cfg(test)]
 mod contract_tests;
+#[cfg(all(test, feature = "server"))]
+mod provider;
 
-pub use keys::{
-    NotificationAudienceCursor, NotificationKeyError, NotificationSourceSlug,
-    NotificationTargetKind, NotificationTargetRoute, NotificationTemplateKey, NotificationTypeKey,
-};
 #[cfg(feature = "server")]
 pub use mention_email::{MentionEmailConsent, SetMentionEmailConsent};
 #[cfg(feature = "server")]
@@ -96,63 +93,15 @@ pub use mention_email_reconciliation::{
     MentionEmailReconciliationResult, MentionEmailReconciliationService,
     MentionEmailTerminalDecision, MentionEmailUncertainAttempt,
 };
-pub use model::{
-    MAX_NOTIFICATION_AUDIENCE_PAGE_SIZE, MAX_NOTIFICATION_TEMPLATE_DATA_BYTES,
-    MAX_NOTIFICATION_TEMPLATE_FIELDS, MAX_NOTIFICATION_TEMPLATE_KEY_BYTES,
-    MAX_NOTIFICATION_TEMPLATE_VALUE_BYTES, NotificationAudienceCandidate, NotificationAudiencePage,
-    NotificationContractError, NotificationOpenAuthorization, NotificationPriority,
-    NotificationSemanticDescriptor, NotificationSourceEventRef, NotificationTargetRef,
-    NotificationTemplateData,
-};
-pub use provider::{
-    AuthorizeNotificationCandidateRequest, AuthorizeNotificationTargetRequest,
-    DescribeNotificationRequest, NotificationProviderError, NotificationProviderResult,
-    NotificationSourceFactoryRegistry, NotificationSourceProvider,
-    NotificationSourceProviderFactory, NotificationSourceRegistry, NotificationSourceRegistryEntry,
-    NotificationSourceRegistryError, ResolveNotificationAudienceRequest,
-    ensure_notification_source_factory_registry, ensure_notification_source_registry,
-    materialize_notification_source_registry, notification_source_factory_registry_from_extensions,
-    notification_source_registry_from_extensions, register_notification_source_provider,
-    register_notification_source_provider_factory,
-};
-pub use reconciliation::{
-    NotificationInboxReconciliationInspectPage, NotificationInboxReconciliationInspectPort,
-    NotificationInboxReconciliationInspectPortFactory,
-    NotificationInboxReconciliationInspectRequest,
-};
+// Runtime composition exposes the same contract identities; other owners
+// depend directly on the portable and native registration packages.
+pub use rustok_notifications_embedded::*;
+pub use rustok_notifications_ports::*;
 
 pub mod api {
-    pub use crate::keys::{
-        NotificationAudienceCursor, NotificationKeyError, NotificationSourceSlug,
-        NotificationTargetKind, NotificationTargetRoute, NotificationTemplateKey,
-        NotificationTypeKey,
-    };
-    pub use crate::model::{
-        MAX_NOTIFICATION_AUDIENCE_PAGE_SIZE, MAX_NOTIFICATION_TEMPLATE_DATA_BYTES,
-        MAX_NOTIFICATION_TEMPLATE_FIELDS, MAX_NOTIFICATION_TEMPLATE_KEY_BYTES,
-        MAX_NOTIFICATION_TEMPLATE_VALUE_BYTES, NotificationAudienceCandidate,
-        NotificationAudiencePage, NotificationContractError, NotificationOpenAuthorization,
-        NotificationPriority, NotificationSemanticDescriptor, NotificationSourceEventRef,
-        NotificationTargetRef, NotificationTemplateData,
-    };
-    pub use crate::provider::{
-        AuthorizeNotificationCandidateRequest, AuthorizeNotificationTargetRequest,
-        DescribeNotificationRequest, NotificationProviderError, NotificationProviderResult,
-        NotificationSourceFactoryRegistry, NotificationSourceProvider,
-        NotificationSourceProviderFactory, NotificationSourceRegistry,
-        NotificationSourceRegistryEntry, NotificationSourceRegistryError,
-        ResolveNotificationAudienceRequest, ensure_notification_source_factory_registry,
-        ensure_notification_source_registry, materialize_notification_source_registry,
-        notification_source_factory_registry_from_extensions,
-        notification_source_registry_from_extensions, register_notification_source_provider,
-        register_notification_source_provider_factory,
-    };
-    pub use crate::reconciliation::{
-        NotificationInboxReconciliationInspectPage, NotificationInboxReconciliationInspectPort,
-        NotificationInboxReconciliationInspectPortFactory,
-        NotificationInboxReconciliationInspectRequest,
-    };
     pub use rustok_api::{PortContext, PortError};
+    pub use rustok_notifications_embedded::*;
+    pub use rustok_notifications_ports::*;
 }
 
 #[cfg(feature = "server")]

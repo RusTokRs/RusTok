@@ -9,7 +9,7 @@ const scheduler = fs.readFileSync(
   "crates/modules/rustok-moderation/src/application_scheduler.rs",
   "utf8",
 );
-const moderationLib = fs.readFileSync("crates/modules/rustok-moderation/src/lib.rs", "utf8");
+const moderationModule = fs.readFileSync("crates/modules/rustok-moderation/src/module.rs", "utf8");
 const forumCargo = fs.readFileSync("crates/modules/rustok-forum/Cargo.toml", "utf8");
 
 function requireText(source, needle, message) {
@@ -83,7 +83,7 @@ for (const forbidden of [
 }
 
 requireText(
-  moderationLib,
+  moderationModule,
   "assert_eq!(module.migrations().len(), 4);",
   "Application audit lifecycle must not add a schema migration",
 );

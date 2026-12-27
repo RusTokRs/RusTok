@@ -1836,6 +1836,33 @@ rollback without relying on workspace source composition.
   transparent path, exact flags, disjoint evidence policies and isolated
   trust homes. This is not a public transparency-log or production KMS/IAM
   acceptance; the credential environment is deployment-scoped.
+- [x] Bind the shared production publisher's KMS signer to one exact canonical
+  repository and explicit transparency-required or first-party key-only mode.
+  Build, Alloy and static publisher construction use the same destination and
+  signer contract; unlike the registry lease, the signer cannot be redirected
+  to another repository. Foreign targets are rejected before acquiring a lease
+  or writing OCI bytes, and foreign subjects before signature/attestation
+  subprocesses. Explicit bounded provider/CA mounts exclude ambient trust and
+  registry-routing flags, and missing selected files fail closed. Local build
+  result replay also binds the non-secret signer authority digest. On base
+  `9cd03048f3`, the [live KMS publication fixture](../../scripts/verify/run-kms-publication-fixture.py)
+  exercised the actual shared Rust publisher, authenticated HTTPS Distribution
+  2.8.3, Cosign 3.1.7 and TLS Vault Transit 1.20.4 with a non-exportable
+  ECDSA key and key-scoped token. Vault's audit log observed three successful
+  remote signing responses (signature, SLSA and CycloneDX attestations).
+  The independent verifier admitted the exact artifact using its separately
+  mounted public key and key-only policy, but rejected that evidence under
+  the transparency-required policy. A foreign repository caused no broker
+  call; a denied Vault identity produced no signed receipt. Registry manifest
+  and signature bytes were independently read by digest. Five scoped worker
+  and shared-library suites passed 164 tests, with one additional real-Cargo
+  local launcher-boundary regression and two live KMS tests. Four stale native
+  server fixture tests were restored to the mandatory materialized-package
+  contract without weakening that validation. Six pre-existing test-only
+  stdout evidence markers now use checked writes, retaining the exact
+  machine-readable lines consumed by the rendered-component workflow. This is local provider-backed
+  publication evidence, not a production KMS/IAM/public-log, durable owner
+  publication-writer, complete static-role-bundle, or fleet acceptance.
 - [ ] Deliver private authenticated registry initial admission and mounted
   platform-specific verification. The 2026-12-25 expanded verification on `ccb5204c17` exercised
   71 PostgreSQL owner/integration cases (including real migration and lock
@@ -2060,8 +2087,8 @@ of an admitted blob.
   Cache admission shares the original deadline; only timely successful
   settlement permits reuse. Policy revisions are positive and key sources
   explicit. Escaped descendants, provider identity and file containment,
-  air-gapped TUF bootstrap and live registry/KMS outcomes remain separate
-  work. Its same
+  air-gapped TUF bootstrap and production provider IAM/public-log outcomes remain separate
+  work; disposable TLS registry and Vault Transit publication has independent local evidence. Its same
   mTLS-protected listener exposes a readiness RPC only
   after fail-closed startup validation, so deployment supervision uses the
   authenticated transport rather than a plaintext health port. The transport
@@ -2729,8 +2756,9 @@ untrusted source inside `apps/server` or the runtime sandbox process.
   also rejects module-build worker/transport dependencies and direct delivery
   symbols in `apps/server`; it requires the dedicated dispatcher to use the
   mTLS remote worker and readiness check without a worker-crate dependency, and
-  requires fixed Cosign execution to clear its environment and receive only the
-  private Docker configuration.
+  requires fixed Cosign execution to clear its environment, use bounded explicit
+  provider inputs and private lease Docker configuration, and bind the exact
+  signer target before acquiring a lease.
 - [ ] Run builds as isolated OCI jobs. Production untrusted builds use a
   hardened runtime such as gVisor or Kata where available. The worker now
   requires an explicit SHA-256-pinned OCI job launcher and `gvisor` or `kata` runtime,
@@ -3144,8 +3172,10 @@ identity.
 
 - [x] Use `cosign`/Sigstore-compatible signing rather than custom cryptography.
   The build worker executes only an absolute, image-owned Cosign binary with an
-  approved KMS provider URI after artifact publication, suppresses command
-  output, and removes `COSIGN_REPOSITORY` before invocation. It retains only
+  approved KMS provider URI after artifact publication. Its key is bound to
+  the exact deployment target; explicit signing mode selects required log
+  upload or approved key-only signing. It suppresses command output and rejects
+  ambient `COSIGN_REPOSITORY`, provider-policy and trust overrides. It retains only
   the resolved signature-manifest digest in the build result; raw keys and
   signing credentials never enter request data, descriptors, runner output, or
   logs.

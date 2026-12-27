@@ -72,7 +72,7 @@ async fn active_menu_native(
             {
                 Ok(None)
             }
-            Err(error) => Err(ServerFnError::new(error)),
+            Err(error) => Err(ServerFnError::new(error.public_message())),
         }
     }
     #[cfg(not(feature = "ssr"))]

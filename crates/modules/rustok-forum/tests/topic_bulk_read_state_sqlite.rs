@@ -182,7 +182,7 @@ async fn finish_category_read(
     loop {
         let page = service
             .mark_category_read(
-                tenant_id,
+                rustok_api::StorageScope::try_from(tenant_id).unwrap(),
                 category_id,
                 reader.clone(),
                 MarkForumTopicsReadBatchInput {
@@ -212,7 +212,7 @@ async fn finish_all_read(
     loop {
         let page = service
             .mark_all_read(
-                tenant_id,
+                rustok_api::StorageScope::try_from(tenant_id).unwrap(),
                 reader.clone(),
                 MarkForumTopicsReadBatchInput {
                     cursor,
@@ -282,7 +282,7 @@ async fn category_and_all_read_are_bounded_resumable_and_scope_safe() {
     let service = ForumTopicReadStateService::new(db.clone());
     let first = service
         .mark_category_read(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             root,
             reader.clone(),
             MarkForumTopicsReadBatchInput {
@@ -318,7 +318,11 @@ async fn category_and_all_read_are_bounded_resumable_and_scope_safe() {
     assert_eq!(first.processed + remaining_processed, 3);
 
     let category_states = forum_topic_read_state::Entity::find()
-        .filter(forum_topic_read_state::Column::TenantId.eq(tenant_id))
+        .filter(
+            rustok_api::StorageScope::try_from(tenant_id)
+                .unwrap()
+                .predicate::<forum_topic_read_state::Entity>(),
+        )
         .filter(forum_topic_read_state::Column::UserId.eq(reader_id))
         .order_by_asc(forum_topic_read_state::Column::TopicId)
         .all(&db)
@@ -341,7 +345,7 @@ async fn category_and_all_read_are_bounded_resumable_and_scope_safe() {
 
     let cross_scope_cursor = service
         .mark_all_read(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             reader.clone(),
             MarkForumTopicsReadBatchInput {
                 cursor: Some(category_cursor),
@@ -357,7 +361,11 @@ async fn category_and_all_read_are_bounded_resumable_and_scope_safe() {
     let all_processed = finish_all_read(&service, tenant_id, reader.clone()).await;
     assert_eq!(all_processed, 5);
     let all_states = forum_topic_read_state::Entity::find()
-        .filter(forum_topic_read_state::Column::TenantId.eq(tenant_id))
+        .filter(
+            rustok_api::StorageScope::try_from(tenant_id)
+                .unwrap()
+                .predicate::<forum_topic_read_state::Entity>(),
+        )
         .filter(forum_topic_read_state::Column::UserId.eq(reader_id))
         .all(&db)
         .await
@@ -368,7 +376,11 @@ async fn category_and_all_read_are_bounded_resumable_and_scope_safe() {
     assert_eq!(replay_processed, 5);
     assert_eq!(
         forum_topic_read_state::Entity::find()
-            .filter(forum_topic_read_state::Column::TenantId.eq(tenant_id))
+            .filter(
+                rustok_api::StorageScope::try_from(tenant_id)
+                    .unwrap()
+                    .predicate::<forum_topic_read_state::Entity>()
+            )
             .filter(forum_topic_read_state::Column::UserId.eq(reader_id))
             .all(&db)
             .await
@@ -379,7 +391,7 @@ async fn category_and_all_read_are_bounded_resumable_and_scope_safe() {
 
     let anonymous_result = service
         .mark_all_read(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             anonymous,
             MarkForumTopicsReadBatchInput::default(),
         )
@@ -387,7 +399,7 @@ async fn category_and_all_read_are_bounded_resumable_and_scope_safe() {
     assert!(anonymous_result.is_err());
     let oversized_result = service
         .mark_all_read(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             reader.clone(),
             MarkForumTopicsReadBatchInput {
                 cursor: None,
@@ -398,7 +410,7 @@ async fn category_and_all_read_are_bounded_resumable_and_scope_safe() {
     assert!(oversized_result.is_err());
     let foreign_category_result = service
         .mark_category_read(
-            Uuid::new_v4(),
+            rustok_api::StorageScope::try_from(Uuid::new_v4()).unwrap(),
             root,
             reader,
             MarkForumTopicsReadBatchInput::default(),
@@ -468,7 +480,7 @@ async fn repeated_topic_mark_clears_late_approval_without_regression() {
     let read_state = ForumTopicReadStateService::new(db.clone());
     read_state
         .mark_topic_read(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             topic_id,
             reader.clone(),
             MarkForumTopicReadInput {
@@ -486,7 +498,7 @@ async fn repeated_topic_mark_clears_late_approval_without_regression() {
     let projection = ForumReadModelService::new(db.clone());
     let before_remark = projection
         .list_topics_with_unread(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             reader.clone(),
             TopicUnreadCursorQuery {
                 category_id: Some(category),
@@ -501,7 +513,7 @@ async fn repeated_topic_mark_clears_late_approval_without_regression() {
 
     let remarked = read_state
         .mark_topic_read(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             topic_id,
             reader.clone(),
             MarkForumTopicReadInput {
@@ -516,7 +528,7 @@ async fn repeated_topic_mark_clears_late_approval_without_regression() {
 
     let after_remark = projection
         .list_topics_with_unread(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             reader,
             TopicUnreadCursorQuery {
                 category_id: Some(category),

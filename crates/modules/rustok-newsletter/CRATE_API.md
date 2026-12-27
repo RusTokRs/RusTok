@@ -10,17 +10,16 @@
 - **Core Module Registration**: Exposes `NewsletterModule` implementing `RusToKModule` (slug `"newsletter"`, kind `ModuleKind::Optional`, dependencies `["email"]`) and `MigrationSource`. The owner declares the canonical Newsletter grant keys so the host can associate them with effective module availability.
 - **Subscriber & List Management**:
   - `SubscriberService`: Owner-local subscription lists and status transitions (`Pending`, `Active`, `Unsubscribed`, `Suppressed`).
-  - No native subscriber port is published. The GraphQL subscriber operations
-    require an active tenant resolved by the host for public mutations, or an
-    authenticated tenant-bound actor with the relevant grant for admin operations.
-    The tenant argument is a consistency check, not a tenant selector. The
-    Confirmation requires both the subscriber ID and its one-time token. The
-    owner issues the secret only to trusted delivery code, stores a digest,
-    and consumes it atomically while pending and less than 24 hours old.
-    Public signup does not return it, and email delivery is not wired yet.
-    The public unsubscribe handler remains ID-based.
+  - GraphQL checks the host's active binding and effective Newsletter policy
+    for every operation. The optional `tenantId` confirms the binding.
+    The ID-based unsubscribe mutation requires `NEWSLETTER_UPDATE`.
+    Signup and confirmation are public. Confirmation requires the subscriber
+    ID and its one-time token. The owner returns the secret to trusted
+    delivery code, stores a digest, and consumes it atomically while pending
+    and less than 24 hours old. Signup responses omit the secret. Email
+    delivery is pending.
 - **Campaign Lifecycle & Delivery**:
-  - `CampaignService`: Campaign creation, content assembly, scheduling, dispatch, cancellation, and metrics.
+  - `CampaignService`: Campaign creation, draft editing, scheduling and cancellation.
   - `NewsletterCampaignPort`: Embedded campaign scheduling and management.
     All operations take the tenant from trusted `PortContext`, not a separate
     parameter. The adapter requires a valid user and an effective Newsletter
@@ -72,8 +71,8 @@
 ### Input DTOs/Commands
 - `SubscribeInput` (`email`, `name`, `locale`)
 - `newsletterConfirmSubscription` (`id`, `token`, optional `tenantId`)
-- `UnsubscribeInput` (`token`, `reason`)
-- `CreateCampaignInput` (`title`, `subject`, `content_html`, `content_text`, `segment_id`)
+- `newsletterUnsubscribe` (`id`, optional `tenantId`)
+- `CreateCampaignInput` (`title`, `subject`, `preheader`, `content_sources`, `segment_id`)
 - `ScheduleCampaignInput` (`scheduled_at`)
 
 ### Domain Invariants
@@ -89,8 +88,11 @@
   status and tenant at write time. A stale transition returns a conflict instead
   of writing over the newer state. Only draft and cancelled campaigns can be deleted.
 - Subscriber lifecycle transitions: `Pending` -> `Active` -> `Unsubscribed` / `Suppressed`. Same state is not a valid transition.
-- Tenant isolation: All subscriber, list, campaign, and dispatch records are strictly partitioned by `tenant_id`.
-- Email format & uniqueness: Emails must be valid format and unique per tenant. Duplicate active subscriptions return conflict / idempotent existing ID.
+- Storage isolation uses platform `StorageScope` for subscriber, segment
+  membership and campaign records. Subscriber deletion also removes scoped
+  membership rows in the same transaction.
+- Subscription signup normalizes email addresses and returns
+  `DuplicateSubscriber` for an existing email within the binding.
 
 ### Events / Outbox Side Effects
 - Planned subscriber confirmation fact: `SubscriberConfirmed`.

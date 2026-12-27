@@ -229,6 +229,19 @@ ambiguous repository selectors fail closed. Each route owns a private trust
 cache; separate deployment identities remain necessary for provider IAM
 isolation.
 
+The corresponding publication signer is configured independently and cannot
+sign a different repository. For module builds and Alloy publication, set
+`RUSTOK_MODULE_BUILD_COSIGN_SIGNING_MODE` or
+`RUSTOK_REGISTRY_VALIDATION_COSIGN_SIGNING_MODE` respectively, to
+`transparency_required` or explicitly approved `private_key_only`. The
+optional corresponding `..._COSIGN_SIGNING_ENV_FILE` points to an absolute
+protected provider/CA input mount, not inherited environment. Static
+publication uses mandatory `cosign_signing_mode` and optional
+`cosign_signing_env_file` in its digest-pinned publisher JSON. Align the
+exact OCI target and signer key with the independent verification route and
+configure the parent registry client's trusted CA separately. See the
+[shared signer contract](../../crates/utils/rustok-build-publication/docs/README.md).
+
 The `tenant_id` field is mandatory: a nonnil UUID approves only that tenant and explicit
 JSON `null` approves only platform scope. Omission is invalid; the same
 slug/version can have distinct scope approvals. Platform entries cannot set

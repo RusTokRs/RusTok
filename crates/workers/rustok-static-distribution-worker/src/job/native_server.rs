@@ -134,6 +134,9 @@ pub async fn compile_native_candidate_server(
         &config.publisher_config_digest,
     )
     .map_err(|error| StaticDistributionJobError::InvalidConfig(error.to_string()))?;
+    publisher
+        .validate_native_signing_mode()
+        .map_err(|error| StaticDistributionJobError::InvalidConfig(error.to_string()))?;
     validate_release_plan(
         &prepared.files,
         plan,
@@ -557,11 +560,13 @@ embed-admin = []
             )
             .unwrap();
             fs::write(workspace.join("apps/server/Cargo.toml"), SERVER_TOML).unwrap();
-            // Minimal materialized module package evidence for the fixture's
-            // reviewed manifest, not actual platform modules. The owner
-            // validation must run unchanged before the real Cargo fixture.
+            fs::write(workspace.join("Cargo.lock"), SOURCE_LOCK).unwrap();
+            fs::write(workspace.join("modules.toml"), SOURCE_DEFAULT).unwrap();
+            // Native compilation revalidates the selected package evidence
+            // against the materialized source. The tiny fixture must supply
+            // the same path-bound facts as a real reviewed candidate.
             for slug in ["blog", "forum", "ai"] {
-                let package = workspace.join("fixtures").join(slug);
+                let package = workspace.join("crates").join(slug);
                 fs::create_dir_all(&package).unwrap();
                 fs::write(
                     package.join("Cargo.toml"),
@@ -574,9 +579,6 @@ embed-admin = []
                 )
                 .unwrap();
             }
-
-            fs::write(workspace.join("Cargo.lock"), SOURCE_LOCK).unwrap();
-            fs::write(workspace.join("modules.toml"), SOURCE_DEFAULT).unwrap();
             fs::write(
                 workspace.join("apps/server/src/main.rs"),
                 r#"
@@ -617,9 +619,9 @@ target = "{target}"
 [build.server]
 embed_admin = {embed}
 [modules]
-blog = {{ crate = "rustok-blog", source = "path", path = "fixtures/blog" }}
-forum = {{ crate = "rustok-forum", source = "path", path = "fixtures/forum" }}
-ai = {{ crate = "rustok-ai", source = "path", path = "fixtures/ai" }}
+blog = {{ crate = "rustok-blog", source = "path", path = "crates/blog" }}
+forum = {{ crate = "rustok-forum", source = "path", path = "crates/forum" }}
+ai = {{ crate = "rustok-ai", source = "path", path = "crates/ai" }}
 "#
             )
             .into_bytes();
@@ -643,6 +645,8 @@ ai = {{ crate = "rustok-ai", source = "path", path = "fixtures/ai" }}
                 cosign_digest: tool_digest.clone(),
                 cosign_key_reference:
                     "awskms:///arn:aws:kms:us-east-1:123456789012:key/uninvoked-test-only".into(),
+                cosign_signing_mode: rustok_build_publication::CosignSigningMode::PrivateKeyOnly,
+                cosign_signing_env_file: None,
                 max_artifact_bytes: 8 * 1024 * 1024,
                 max_evidence_bytes: 1024,
                 publication_timeout_seconds: 30,

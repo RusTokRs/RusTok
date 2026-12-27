@@ -314,7 +314,7 @@ async fn merge_subscription_reconciliation_is_atomic_idempotent_and_target_autho
 
     let source_write = SubscriptionService::new(db.clone())
         .update_topic_subscription(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             source_topic_id,
             SecurityContext::new(UserRole::Admin, Some(source_only_user)),
             write_context(
@@ -361,7 +361,12 @@ async fn merge_subscription_reconciliation_is_atomic_idempotent_and_target_autho
     };
     let service = ForumTopicMergeSubscriptionReconciliationService::new(db.clone());
     let reconciled = service
-        .reconcile_merge_subscriptions(tenant_id, merge_operation_id, admin.clone(), input.clone())
+        .reconcile_merge_subscriptions(
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            merge_operation_id,
+            admin.clone(),
+            input.clone(),
+        )
         .await?;
 
     assert_eq!(reconciled.operation_id, operation_id);
@@ -462,7 +467,12 @@ async fn merge_subscription_reconciliation_is_atomic_idempotent_and_target_autho
     assert_eq!(reconciliation_count(&db, tenant_id).await?, 1);
 
     let replay = service
-        .reconcile_merge_subscriptions(tenant_id, merge_operation_id, admin.clone(), input.clone())
+        .reconcile_merge_subscriptions(
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            merge_operation_id,
+            admin.clone(),
+            input.clone(),
+        )
         .await?;
     assert_eq!(replay, reconciled);
     assert_eq!(
@@ -477,7 +487,7 @@ async fn merge_subscription_reconciliation_is_atomic_idempotent_and_target_autho
 
     let drift = service
         .reconcile_merge_subscriptions(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             merge_operation_id,
             admin.clone(),
             ReconcileForumTopicMergeSubscriptionsInput {
@@ -493,7 +503,7 @@ async fn merge_subscription_reconciliation_is_atomic_idempotent_and_target_autho
 
     let second_operation = service
         .reconcile_merge_subscriptions(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             merge_operation_id,
             admin,
             ReconcileForumTopicMergeSubscriptionsInput {
@@ -536,7 +546,7 @@ async fn merge_subscription_reconciliation_requires_a_real_merge_receipt() -> Te
     insert_user(&db, tenant_id, actor_id).await?;
     let result = ForumTopicMergeSubscriptionReconciliationService::new(db)
         .reconcile_merge_subscriptions(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             Uuid::new_v4(),
             SecurityContext::new(UserRole::Admin, Some(actor_id)),
             ReconcileForumTopicMergeSubscriptionsInput {

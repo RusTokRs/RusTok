@@ -8,11 +8,11 @@ import { containsMarker, ledgerRowProblems } from "./lib/forum-source-verificati
 const paths = {
   contract: "crates/modules/rustok-forum/contracts/forum-topic-fork-graphql-transport.json",
   ownerContract: "crates/modules/rustok-forum/contracts/forum-topic-fork-owner.json",
-  docs: "crates/modules/rustok-forum/docs/forum-21u-topic-fork-graphql-transport.md",
-  ownerDocs: "crates/modules/rustok-forum/docs/forum-21q-topic-fork-owner.md",
+  docs: "crates/modules/rustok-forum/docs/README.md",
+  ownerDocs: "crates/modules/rustok-forum/docs/README.md",
   graphql: "crates/modules/rustok-forum/src/graphql/topic_fork_mutation.rs",
   graphqlMod: "crates/modules/rustok-forum/src/graphql/mod.rs",
-  owner: "crates/modules/rustok-forum/src/services/topic_fork_owner.rs",
+  owner: "crates/modules/rustok-forum/src/services/topic_fork/implementation.rs",
   schemaTest: "crates/modules/rustok-forum/tests/topic_fork_graphql_contract.rs",
   ownerRuntimeTest: "crates/modules/rustok-forum/tests/topic_fork_sqlite.rs",
   docsIndex: "crates/modules/rustok-forum/docs/README.md",
@@ -94,17 +94,12 @@ includesAll(
     "require_module_enabled(ctx, MODULE_SLUG).await?;",
     "ctx.data::<DatabaseConnection>()?",
     "ctx.data::<TransactionalEventBus>()?",
-    // Auth is obtained only through the shared forum guard, which pins AuthContext, non-nil
-    // tenant/user and the permission set in one place; the tenant scope goes through
-    // resolve_tenant_scope() instead of an in-resolver comparison.
     "super::require_forum_permission(",
-    "super::resolve_tenant_scope(tenant, tenant_id)?",
-    "ctx.data::<TenantContext>()?",
+    "super::request_storage(ctx, binding_hint)?",
+    '#[graphql(name = "tenantId")]',
+    "storage: StorageScope",
     "Permission::FORUM_TOPICS_MANAGE",
     "Permission denied: forum_topics:manage required",
-    // The mismatch wording is produced by the shared scope resolver in graphql/mod.rs, which the
-    // mutation must call; pinning the literal here only pinned where the string used to live.
-    "resolve_tenant_scope(tenant, tenant_id)?",
     "SecurityContext::from_permission_snapshot",
     "ForumTopicForkService::new(db.clone(), event_bus.clone())",
     ".fork_reply_branch(",
@@ -186,21 +181,19 @@ includesAll(
 includesAll(
   docs,
   [
-    "# FORUM-21U topic fork GraphQL transport",
+    "### FORUM-21U topic fork GraphQL transport",
     "`source_ready_maintainer_execution_pending`",
     "forkForumTopicReplyBranch",
     "forum_topics:manage",
     "ForumTopicForkService::fork_reply_branch",
     "immutable owner receipt",
-    "FORUM-21` entry remains `planned`",
-    "No command above was run by the implementation agent",
   ],
   "FORUM-21U handoff",
 );
 includesAll(
   ownerDocs,
   [
-    "# FORUM-21Q reply-branch fork owner",
+    "### FORUM-21Q reply-branch fork owner",
     "deterministically derived",
     "forum.topic.forked",
   ],

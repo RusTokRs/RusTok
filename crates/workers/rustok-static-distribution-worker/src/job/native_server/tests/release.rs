@@ -29,7 +29,7 @@ impl TestModule {
             // This is intentionally a real libtest fixture, not a claim
             // that the platform's actual Core tests ran in this process.
             output.push_str(&format!(
-                "#[test] fn {name}() {{ assert!(include_str!(env!(\"RUSTOK_MODULES_MANIFEST\")).contains(\"fixtures/blog\")); }}\n"
+                "#[test] fn {name}() {{ assert!(include_str!(env!(\"RUSTOK_MODULES_MANIFEST\")).contains(\"crates/blog\")); }}\n"
             ));
         }
         for (name, module) in &self.children {
@@ -80,6 +80,15 @@ fn reference(data: &[u8]) -> OciArtifactReference {
 #[tokio::test]
 async fn native_release_test_real_selected_libtest_and_binary_probe_bind_evidence() {
     let fixture = Fixture::new(false);
+    let mut publisher = crate::StaticDistributionPublisherConfig::load(
+        &fixture.config.publisher_config_path,
+        &fixture.config.publisher_config_digest,
+    )
+    .unwrap();
+    publisher.validate_native_signing_mode().unwrap();
+    publisher.cosign_signing_mode =
+        rustok_build_publication::CosignSigningMode::TransparencyRequired;
+    assert!(publisher.validate_native_signing_mode().is_err());
     configure_fixture_checks(&fixture);
     let (binary, digest, _) = fixture.compile().await.unwrap();
     let lock = digest_bytes(SOURCE_LOCK.as_bytes());

@@ -15,7 +15,7 @@
   affected Variant in the caller transaction. The caller must prove the full checkout-journal scope,
   admit replay at the Order transition, and roll back on any error. Not mounted while the Order
   status triggers still own cancellation; no legacy or remote writer is enabled.
-- `return_restock`: Embedded adapter, stock write and return-item receipt handling. The hosted adapter shares the Inventory ledger used for shipments; the contract does not enable an external stock owner.
+- `return_restock`: Embedded adapter, stock write and return-item receipt handling. The host selects the adapter over the Inventory ledger used for shipments; it reports fresh tracked admission from its selected Product transaction capability. The public port receives the original return-item identities on recovery and does not enable an external stock owner.
 - `services`: Domain services for stock adjustments, reservations, and public channel inventory projections.
 - `shipment_stock`: Embedded preparation adapter and transactional shipment stock movement.
 
@@ -42,7 +42,7 @@ commit together or not at all. No-op retries do not republish. This is not a pub
 
 - Default inventory submodule of the ecommerce family.
 - Owns inventory stock levels, stock locations, and reservation records.
-- Provides `InventoryCheckoutRuntime::in_process` to bind checkout availability and identity-based reservation, adoption, and release to one Inventory owner. Both ports share the embedded database and event bus.
+- Provides `in_process_inventory_checkout_ports` returning `rustok_inventory_ports::InventoryCheckoutPorts` to bind checkout availability and identity-based reservation, adoption, and release to one Inventory owner. Both ports share the embedded database and event bus.
 - Provides `BootstrapService` for transactional initial stock creation during product/variant creation.
 - Implements `StockLocationTranslationTargetProvider` for localized stock location titles.
 - Leptos admin package in `admin/` (`rustok-inventory-admin`).
@@ -236,12 +236,17 @@ port or an independent journal interpreter. Import the preparation contract from
   transaction which always rolls back, including tentative global proof-key probes, without
   changing reservations or physical stock.
 
-Commerce binds preparation and movement together through
-`shipment_stock::InventoryShipmentRuntime::in_process(db, events)`. Its
-`apply_in_tx(txn, context, batch, action)` method handles ship, restore and reconsume in
-Fulfillment's transaction on that same database, revalidating the batch before movement.
-Inventory owns stock, provenance and Events; Fulfillment commits or rolls them back with its
-progress. There is no remote or separately selectable mutation port.
+The host selects `InventoryShipmentNativePort<DatabaseTransaction>` from
+`shipment_stock::in_process_inventory_shipment_port(product, db, events)`.
+The portable `InventoryShipmentTransactionPort` extends the preparation
+contract and supplies an associated transaction type; Commerce receives
+that single selected binding, not a concrete Inventory runtime or native
+Product reference. Its `apply_in_tx(txn, context, batch, action)` handles
+ship, restore and reconsume in Fulfillment's existing transaction, revalidating
+the batch before movement. Inventory owns stock, provenance and Events;
+Fulfillment commits or rolls them back with its progress. Withheld movement
+fails closed; preparation alone cannot authorize a movement owner. There is
+no remote or separately selectable mutation port.
 
 Canonical write admission requires a positive deadline and immutable idempotency identity,
 with a 30-second ceiling. Elapsed awaited lock/read time is rechecked before proof/stock writes,

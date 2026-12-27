@@ -440,15 +440,15 @@ async fn engagement_writes_keep_provider_transaction_and_refuse_inherited_denial
     let subscriptions = rustok_forum::SubscriptionService::new(db.clone())
         .with_taxonomy_port(Arc::new(port.clone()));
     assert!(
-        matches!(subscriptions.get_topic_subscription(port.tenant, topic, security.clone(), context.clone()).await, Err(ForumError::TopicNotFound(id)) if id == topic)
+        matches!(subscriptions.get_topic_subscription(rustok_api::StorageScope::try_from(port.tenant).unwrap(), topic, security.clone(), context.clone()).await, Err(ForumError::TopicNotFound(id)) if id == topic)
     );
     let reports = rustok_forum::ForumModerationReportService::new(db.clone(), None, None)
         .with_taxonomy_port(Arc::new(port.clone()));
     assert!(
-        matches!(reports.report_topic(port.tenant, topic, security.clone(), context.clone(), rustok_moderation::ModerationReasonCode::Spam).await, Err(ForumError::TopicNotFound(id)) if id == topic)
+        matches!(reports.report_topic(port.tenant, topic, security.clone(), context.clone(), rustok_moderation_ports::ModerationReasonCode::Spam).await, Err(ForumError::TopicNotFound(id)) if id == topic)
     );
     assert!(
-        matches!(reports.report_reply(port.tenant, reply, security.clone(), context.clone(), rustok_moderation::ModerationReasonCode::Spam).await, Err(ForumError::ReplyNotFound(id)) if id == reply)
+        matches!(reports.report_reply(port.tenant, reply, security.clone(), context.clone(), rustok_moderation_ports::ModerationReasonCode::Spam).await, Err(ForumError::ReplyNotFound(id)) if id == reply)
     );
     let read_state = rustok_forum::ForumVisibilityScopedReadStateService::new(db.clone())
         .with_taxonomy_port(Arc::new(port.clone()));
@@ -461,15 +461,15 @@ async fn engagement_writes_keep_provider_transaction_and_refuse_inherited_denial
     let votes = rustok_forum::VoteService::new(db.clone())
         .with_taxonomy_port(Arc::new(transactional.clone()));
     assert!(
-        matches!(votes.set_topic_vote(port.tenant, topic, security.clone(), context.clone(), 1).await, Err(ForumError::TopicNotFound(id)) if id == topic)
+        matches!(votes.set_topic_vote(rustok_api::StorageScope::try_from(port.tenant).unwrap(), topic, security.clone(), context.clone(), 1).await, Err(ForumError::TopicNotFound(id)) if id == topic)
     );
     assert!(
-        matches!(votes.set_reply_vote(port.tenant, reply, security.clone(), context.clone(), 1).await, Err(ForumError::ReplyNotFound(id)) if id == reply)
+        matches!(votes.set_reply_vote(rustok_api::StorageScope::try_from(port.tenant).unwrap(), reply, security.clone(), context.clone(), 1).await, Err(ForumError::ReplyNotFound(id)) if id == reply)
     );
     let subscriptions = rustok_forum::SubscriptionService::new(db.clone())
         .with_taxonomy_port(Arc::new(transactional.clone()));
     assert!(
-        matches!(subscriptions.set_topic_subscription(port.tenant, topic, security.clone(), context.clone()).await, Err(ForumError::TopicNotFound(id)) if id == topic)
+        matches!(subscriptions.set_topic_subscription(rustok_api::StorageScope::try_from(port.tenant).unwrap(), topic, security.clone(), context.clone()).await, Err(ForumError::TopicNotFound(id)) if id == topic)
     );
     // This fixture intentionally has no vote/topic-subscription/read-state tables:
     // any mutation or downstream settings hydration would produce Database,
@@ -479,7 +479,13 @@ async fn engagement_writes_keep_provider_transaction_and_refuse_inherited_denial
     let failing = rustok_forum::VoteService::new(db).with_taxonomy_port(Arc::new(transactional));
     assert!(matches!(
         failing
-            .set_topic_vote(port.tenant, topic, security, context, 1)
+            .set_topic_vote(
+                rustok_api::StorageScope::try_from(port.tenant).unwrap(),
+                topic,
+                security,
+                context,
+                1
+            )
             .await,
         Err(ForumError::CapabilityFailure { .. })
     ));

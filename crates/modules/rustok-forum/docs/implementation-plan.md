@@ -10,12 +10,46 @@ last_reviewed: 2026-12-08
 
 # `rustok-forum` canonical implementation plan
 
+
+## Moderation public contract boundary
+
+The owner selects the existing subject enforcement through [Moderation ports](../../rustok-moderation/ports/README.md) and [native registration](../../rustok-moderation/embedded/README.md). Moderation runtime is no longer a normal/build dependency. Existing receipt, exact revision and policy admission remain canonical. 354 unit, 2 audience, 7 report/selected-factory and 1 moderation semantics SQLite tests pass; the three existing PostgreSQL subject fixtures compiled but were not executed. The ancestry fixture uses the selected read-only Taxonomy provider, not the no-op root projection.
+
+## Notifications source boundary
+
+The source contributes through the Notifications-owned
+[portable source contract](../../rustok-notifications/ports/README.md) and
+[trusted native registration adapter](../../rustok-notifications/embedded/README.md).
+The production owner package no longer declares Notifications runtime.
+Source-specific event identity, audience/visibility and target admission remain
+local to this owner. Neither a remote delivery transport nor a new
+Notifications authorization grant is implied. Actual selected registration and
+producer/notification regressions remain the local verification gate. All seven targeted notification SQLite cases passed across the six targets. The profile fixture now uses real owner auto-subscription, archives through the owner soft-delete, and a separate empty SQLite DB for retryable journal failure.
+
 ## FFA/FBA status
 
 - FFA status: `in_progress`
 - FBA status: `boundary_ready`
 - Structural shape: `core_transport_ui`
 - Evidence: `scripts/verify/verify-forum-admin-boundary.mjs` locks the forum fast boundary guardrail, including category interactive drag-and-drop owner-command integration.
+
+## Storage isolation
+
+The [core Tenant decision](../../../../DECISIONS/2026-12-26-core-tenant-isolation.md)
+governs the incremental migration. Votes, subscriptions, subscription policy,
+topic read state, unread summaries, tag assignments, accepted solutions, their merge receipts,
+topic split and fork, the event journal, notification delivery and projection revisions use the
+[platform binding](./README.md#storage-binding).
+The shared reader takes one ordered snapshot of live topic rows. The widget
+score correlates votes with the topic and its partition. The original
+database keys, event payloads and command identities remain in use.
+
+The remaining Forum owners still use explicit project identity. Topic,
+reply and category aggregates, their relations,
+projections and workers require coordinated migration with their consumers.
+The current work has library compilation evidence. SQLite and PostgreSQL
+runtime checks for replay, concurrent writes, audience denial and isolation
+remain pending.
 
 ## Attached Flex boundary (2026-12-24 CodeGraph review)
 
@@ -1709,7 +1743,7 @@ must not copy that owner's source-of-truth data or read its private tables.
 | Follow/block relationship facts | `rustok-social-graph` and profile privacy ports | Request exact bounded facts; never read relation tables. |
 | Reaction catalog, actor reactions and aggregate reaction counts | `rustok-reactions` | Publish Forum subject adapter and authorization; consume permitted semantic facts and compose UI. |
 | Cross-domain reputation ledger and achievements/badges | planned `rustok-reputation` / achievement capability | Publish semantic facts and display permitted projections. |
-| Reports, cases, queues, decisions, appeals and cross-domain audit | `rustok-moderation` through `rustok-moderation-api` | Report subjects and apply validated effects to Forum state. |
+| Reports, cases, queues, decisions, appeals and cross-domain audit | `rustok-moderation` through `rustok-moderation-ports` | Report subjects and apply validated effects to Forum state. |
 | Notification inbox, fan-out, grouping, preferences, digests and deliveries | `rustok-notifications` | Publish source events/providers and authorize current targets. |
 | Translation workflow | `rustok-translation` | Publish exact Forum-owned topic/reply targets only when explicitly onboarded; Category copy uses Taxonomy's registered `taxonomy/term` provider. |
 | Canonical Category identity, hierarchy, localized copy, routes/aliases and presentation | `rustok-taxonomy` | Keep the typed same-ID binding plus Forum policy/counters/lifecycle; consume canonical Taxonomy Category state and never register a duplicate `forum/category` Translation target. |
@@ -1817,7 +1851,7 @@ execution is still pending. The current lockfile contains the
 `rustok-reactions-storefront` package entry; event-digest generation and retained
 owner/provider/schema/runtime/UI evidence remain pending.
 
-Forum now also publishes source-ready `rustok-moderation-api` subject adapter
+Forum now also publishes source-ready `rustok-moderation-ports` subject adapter
 factories for `forum_topic` and `forum_post` without depending on the Moderation
 owner crate. FORUM-19 adds dedicated tenant-scoped Forum moderation subject
 revision clocks for topic/reply core, content, lifecycle and local enforcement
@@ -2061,7 +2095,7 @@ subject adapters and applies validated effects through
 enforcement state and bounded shared-receipt provenance.
 
 Forum registers neutral factories for `forum_topic` and `forum_post` while
-depending only on `rustok-moderation-api`. The adapter reuses
+depending only on `rustok-moderation-ports`. The adapter reuses
 `rustok-outbox::idempotency` rather than creating a Forum application receipt
 table. The Moderation decision UUID must equal the trusted write `PortContext`
 idempotency key; shared receipt admission binds the full command and happens
@@ -2585,7 +2619,7 @@ Hosts register/mount packages and do not absorb policy.
 6. Second producer and neutral-contract review: Blog `post` source and Blog+Reactions composition profile are source-ready; retain provider/host execution evidence before freezing shared presentation contracts.
 7. Bounded Reactions GraphQL transport, separate module-owned Reactions storefront controls, dual-path generic visibility-gated Forum topic/reply current-revision transport, bounded selected-topic/selected-reply neutral host composition and Rust Playwright browser-evidence harness are source-ready. Execute and retain the browser/runtime evidence without adding Reactions functionality to Forum.
 8. Introduce Reputation/Achievements only after at least two producers agree.
-9. Forum `rustok-moderation-api` topic/reply factories, dedicated Forum moderation subject revision clocks, shared receipt/revision fencing, permanent topic lock, exact reply Hidden/Removed/RejectPublication application, optional server host registry materialization, Moderation-owned durable application operations, bounded one-attempt exact adapter dispatch, shared `ModuleWorkScheduler`, atomic application/case audit lifecycle, rejected/operator-review same-decision requeue and no-domain legacy-terminal reconciliation are source-ready. Retain selected-owner/missing-owner, scheduler/stop/multi-host convergence, recovery receipt/CAS/no-adapter behavior, operation migration/lease/dispatch/lost-response and Forum mutation/replay/concurrency evidence. Keep Unpublished distinct; the next product milestone is authorized Moderation admin transport/RBAC plus explicit fresh-revision new-case/new-decision re-review, never Forum case queues/audit.
+9. Forum `rustok-moderation-ports` topic/reply factories, dedicated Forum moderation subject revision clocks, shared receipt/revision fencing, permanent topic lock, exact reply Hidden/Removed/RejectPublication application, optional server host registry materialization, Moderation-owned durable application operations, bounded one-attempt exact adapter dispatch, shared `ModuleWorkScheduler`, atomic application/case audit lifecycle, rejected/operator-review same-decision requeue and no-domain legacy-terminal reconciliation are source-ready. Retain selected-owner/missing-owner, scheduler/stop/multi-host convergence, recovery receipt/CAS/no-adapter behavior, operation migration/lease/dispatch/lost-response and Forum mutation/replay/concurrency evidence. Keep Unpublished distinct; the next product milestone is authorized Moderation admin transport/RBAC plus explicit fresh-revision new-case/new-decision re-review, never Forum case queues/audit.
 
 ### Track 2 — close existing Forum work
 
@@ -2626,7 +2660,7 @@ Hosts register/mount packages and do not absorb policy.
   another module's private tables.
 - Forum moderation state remains authoritative Forum state while Moderation
   decisions are applied idempotently through an adapter.
-- Forum depends only on `rustok-moderation-api`, not the Moderation owner crate;
+- Forum depends only on `rustok-moderation-ports`, not the Moderation owner crate;
   reports, cases, queues, decisions, appeals and cross-domain audit remain outside
   Forum persistence.
 - `mod-moderation` remains optional and is not implied by `mod-forum`. Selecting
@@ -2925,8 +2959,9 @@ accelerate the badge but database position/revision remains canonical.
   without creating persistence;
 - mark validates the incoming position against the latest approved reply and the
   incoming revision against the latest topic revision before independently
-  advancing both high-water marks through insert-or-no-op and conditional owner
-  updates in one transaction;
+  advancing both high-water marks through insert-or-no-op and one conditional
+  update in the same transaction. Only a command covering both previous values
+  refreshes the timestamp;
 - stale devices become no-ops instead of moving either cursor backwards, and a
   SQLite owner scenario covers future-bound rejection plus the direct database
   regression guard.

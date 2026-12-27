@@ -1,4 +1,4 @@
-//! Embedded data access for a single owner table with a UUID primary key.
+//! Embedded data access for bound owner tables.
 //! The model describes business columns only. The physical partition column,
 //! connection, queries and transaction handles stay inside this adapter.
 
@@ -258,7 +258,73 @@ impl StorageScope {
         tx: &sea_orm::DatabaseTransaction,
         rows: impl IntoIterator<Item = E::Model, IntoIter: Send>,
     ) -> Result<(), DbErr> {
-        self.write_rows::<E>(tx, rows, None).await
+        self.write_rows::<E>(tx, rows, None).await.map(|_| ())
+    }
+
+    /// Insert through an existing owner model that still exposes the physical
+    /// partition column. The adapter supplies the binding and SeaORM returns the
+    /// saved row with its database-generated values.
+    pub async fn insert_legacy_on<E: EntityTrait>(
+        self,
+        tx: &sea_orm::DatabaseTransaction,
+        mut row: E::ActiveModel,
+    ) -> Result<E::Model, DbErr>
+    where
+        E::ActiveModel: sea_orm::ActiveModelBehavior + Send,
+        E::Model: sea_orm::IntoActiveModel<E::ActiveModel>,
+    {
+        let partition = E::Column::iter()
+            .find(|column| column.as_str() == PARTITION)
+            .ok_or_else(|| DbErr::Custom("Legacy model has no storage partition column".into()))?;
+        if !row.is_not_set(partition) {
+            return Err(DbErr::Custom(
+                "Storage partition must be supplied by the binding".into(),
+            ));
+        }
+        row.set(partition, self.for_adapter().into());
+        row.insert(tx).await
+    }
+
+    /// Append a row with a database-generated key. Unset columns use the
+    /// database defaults, including timestamps. The caller owns the transaction.
+    pub async fn insert_generated_on<E: EntityTrait>(
+        self,
+        tx: &sea_orm::DatabaseTransaction,
+        mut row: E::ActiveModel,
+    ) -> Result<(), DbErr> {
+        if !E::PrimaryKey::auto_increment()
+            || E::PrimaryKey::iter().any(|key| !row.is_not_set(key.into_column()))
+        {
+            return Err(DbErr::Custom(
+                "Expected an unset generated storage key".into(),
+            ));
+        }
+        let mut columns = vec![Alias::new(PARTITION)];
+        let mut values = vec![Expr::val(self.for_adapter())];
+        for column in E::Column::iter() {
+            if column.as_str().eq_ignore_ascii_case(PARTITION) {
+                return Err(DbErr::Custom(
+                    "Reserved storage column in business model".into(),
+                ));
+            }
+            match row.take(column) {
+                sea_orm::ActiveValue::NotSet => continue,
+                sea_orm::ActiveValue::Set(value) | sea_orm::ActiveValue::Unchanged(value) => {
+                    columns.push(Alias::new(column.as_str()));
+                    values.push(column.save_as(Expr::val(value)));
+                }
+            }
+        }
+        let mut insert = Query::insert();
+        insert
+            .into_table(E::default().table_ref())
+            .columns(columns)
+            .values(values)
+            .map_err(|error| DbErr::Custom(error.to_string()))?;
+        if tx.execute(&insert).await?.rows_affected() != 1 {
+            return Err(DbErr::Custom("Unexpected insert cardinality".into()));
+        }
+        Ok(())
     }
 
     /// Upsert by the local primary key within this binding. Empty updates
@@ -269,6 +335,42 @@ impl StorageScope {
         row: E::Model,
         updates: &[E::Column],
     ) -> Result<(), DbErr> {
+        self.upsert_row::<E>(tx, row, updates, None)
+            .await
+            .map(|_| ())
+    }
+
+    /// Insert, or update only when the stored comparison column differs.
+    /// The comparison column must be non-null and part of the update.
+    /// False means the existing row was left untouched by this statement.
+    pub async fn upsert_if_changed_on<E: EntityTrait>(
+        self,
+        tx: &sea_orm::DatabaseTransaction,
+        row: E::Model,
+        updates: &[E::Column],
+        compare: E::Column,
+    ) -> Result<bool, DbErr> {
+        if !updates
+            .iter()
+            .any(|column| column.as_str() == compare.as_str())
+        {
+            return Err(DbErr::Custom("Missing bound comparison column".into()));
+        }
+        let value = row.get(compare);
+        if value == value.as_null() {
+            return Err(DbErr::Custom("Null bound comparison value".into()));
+        }
+        let changed = Expr::col(Alias::new(compare.as_str())).ne(value);
+        self.upsert_row::<E>(tx, row, updates, Some(changed)).await
+    }
+
+    async fn upsert_row<E: EntityTrait>(
+        self,
+        tx: &sea_orm::DatabaseTransaction,
+        row: E::Model,
+        updates: &[E::Column],
+        condition: Option<Expr>,
+    ) -> Result<bool, DbErr> {
         use sea_orm::sea_query::OnConflict;
         let keys = E::PrimaryKey::iter()
             .map(|key| key.into_column().as_str())
@@ -283,7 +385,11 @@ impl StorageScope {
         } else {
             conflict.update_columns(updates.iter().map(|c| Alias::new(c.as_str())));
         }
-        self.write_rows::<E>(tx, [row], Some((conflict, updates.is_empty())))
+        let allow_skip = updates.is_empty() || condition.is_some();
+        if let Some(condition) = condition {
+            conflict.action_and_where(condition);
+        }
+        self.write_rows::<E>(tx, [row], Some((conflict, allow_skip)))
             .await
     }
 
@@ -292,7 +398,7 @@ impl StorageScope {
         tx: &sea_orm::DatabaseTransaction,
         rows: impl IntoIterator<Item = E::Model, IntoIter: Send>,
         conflict: Option<(sea_orm::sea_query::OnConflict, bool)>,
-    ) -> Result<(), DbErr> {
+    ) -> Result<bool, DbErr> {
         if E::Column::iter().any(|c| c.as_str().eq_ignore_ascii_case(PARTITION)) {
             return Err(DbErr::Custom(
                 "Reserved storage column in business model".into(),
@@ -310,6 +416,7 @@ impl StorageScope {
         if batch_size == 0 {
             return Err(DbErr::Custom("Too many storage columns".into()));
         }
+        let mut changed = false;
         let mut rows = rows.into_iter().peekable();
         while rows.peek().is_some() {
             let mut insert = Query::insert();
@@ -334,8 +441,9 @@ impl StorageScope {
             if affected != count && !(affected == 0 && matches!(conflict, Some((_, true)))) {
                 return Err(DbErr::Custom("Unexpected insert cardinality".into()));
             }
+            changed |= affected != 0;
         }
-        Ok(())
+        Ok(changed)
     }
 
     pub async fn delete_links_on<E: EntityTrait>(

@@ -236,6 +236,15 @@ async fn enforce_forum_module_enabled(
     }
 }
 
+fn engagement_storage(
+    active: &TenantContext,
+    actor: &rustok_api::AuthContext,
+) -> HttpResult<rustok_api::StorageScope> {
+    rustok_api::StorageScope::admitted(active, Some(actor), None).map_err(|_| {
+        HttpError::forbidden("forum_storage_denied", "Forum storage admission refused")
+    })
+}
+
 /// Map forum domain failures to stable HTTP semantics without exposing storage,
 /// connector or internal implementation details.
 pub(crate) fn map_forum_error(error: crate::ForumError) -> HttpError {

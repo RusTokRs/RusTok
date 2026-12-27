@@ -20,14 +20,11 @@ function forbid(text, marker, label) {
 
 const files = {
   services: "crates/modules/rustok-forum/src/services/mod.rs",
-  categoryImport: "crates/modules/rustok-forum/src/services/category_import.rs",
-  topicImport: "crates/modules/rustok-forum/src/services/topic_import.rs",
-  replyImport: "crates/modules/rustok-forum/src/services/reply_owner_import.rs",
+  categoryImport: "crates/modules/rustok-forum/src/services/category.rs",
+  topicImport: "crates/modules/rustok-forum/src/services/topic.rs",
+  replyImport: "crates/modules/rustok-forum/src/services/reply_owner.rs",
   importWrite: "crates/modules/rustok-forum/src/services/import_write.rs",
-  relationImport: "crates/modules/rustok-forum/src/services/mention_relation_import.rs",
-  categoryOwner: "crates/modules/rustok-forum/src/services/category_projection_owner.rs",
-  topicOwner: "crates/modules/rustok-forum/src/services/topic_inline.rs",
-  replyOwner: "crates/modules/rustok-forum/src/services/reply_owner_inline.rs",
+
 };
 
 const source = Object.fromEntries(
@@ -35,10 +32,10 @@ const source = Object.fromEntries(
 );
 
 for (const marker of [
-  'include!("category_import.rs");',
+  "mod category;",
   'mod import_write',
-  'include!("reply_owner_import.rs");',
-  'include!("topic_import.rs");',
+  "mod reply_owner;",
+  "mod topic;",
   'ForumImportWriteResult, ForumImportWriteService, MAX_FORUM_IMPORT_APPLY_RECORDS_PER_BATCH',
 ]) need(source.services, marker, "FORUM-34O service wiring");
 
@@ -66,17 +63,25 @@ for (const marker of [
   "txn.commit().await?;",
 ]) need(source.importWrite, marker, "FORUM-34O atomic import adapter");
 
-const beginCount = source.importWrite.split("self.db.begin().await?").length - 1;
-const commitCount = source.importWrite.split("txn.commit().await?").length - 1;
-if (beginCount !== 1 || commitCount !== 1) {
-  failures.push(`atomic adapter transaction count begin=${beginCount} commit=${commitCount}`);
+const importCommands = source.importWrite
+  .split(/pub async fn apply_prepared_(?:tombstone_)?batch\(/)
+  .slice(1);
+if (importCommands.length !== 2) {
+  failures.push("expected prepared and tombstone import commands");
+}
+for (const command of importCommands) {
+  const beginCount = command.split("self.db.begin().await?").length - 1;
+  const commitCount = command.split("txn.commit().await?").length - 1;
+  if (beginCount !== 1 || commitCount !== 1) {
+    failures.push(`atomic adapter transaction count begin=${beginCount} commit=${commitCount}`);
+  }
 }
 
 for (const marker of [
   "insert_import_category_in_tx(",
   "id: Set(record.id)",
-  "rustok_taxonomy::lock_category_hierarchy_writer_in_tx(txn, tenant_id)",
-  "taxonomy_sync::shift_category_siblings_for_insert_in_tx(",
+  "port.lock_category_hierarchy_writer_in_tx(txn, tenant_id)",
+  "shift_category_siblings_for_insert_in_tx(",
   "sync_category_copy_in_tx(",
 ]) need(source.categoryImport, marker, "FORUM-34O category owner primitive");
 
@@ -93,6 +98,8 @@ for (const marker of [
   "persist_import_admitted_in_tx(",
   "sync_channel_access_in_tx(",
   "sync_topic_tags_in_tx(",
+  "delete_links_on::<forum_topic_tag::Entity>",
+  "insert_on::<forum_topic_tag::Entity>",
   "adjust_topic_count_in_tx",
   "DomainEvent::ForumTopicCreated",
   "finalize_import_topic_in_tx(",
@@ -108,7 +115,7 @@ for (const marker of [
   "persist_import_admitted_in_tx(",
   "prepared.record.status == ReplyStatus::Approved",
   "adjust_reply_count_in_tx",
-  "DomainEvent::ForumTopicReplied",
+  "publish_topic_replied_in_tx(",
 ]) need(source.replyImport, marker, "FORUM-34O reply owner primitive");
 
 

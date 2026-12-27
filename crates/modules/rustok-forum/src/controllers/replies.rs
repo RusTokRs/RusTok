@@ -348,7 +348,8 @@ pub async fn set_reply_vote(
             "Reply ID must not be nil",
         ));
     }
-    tracing::debug!(tenant_id = %tenant.id, reply_id = %reply_id, value, user_id = %auth.user_id, "set_reply_vote");
+    let storage = super::engagement_storage(&tenant, &auth)?;
+    tracing::debug!(storage = ?storage, reply_id = %reply_id, value, user_id = %auth.user_id, "set_reply_vote");
 
     ensure_forum_permission(
         &auth,
@@ -361,7 +362,7 @@ pub async fn set_reply_vote(
     let write_context = topic_read_audience_port_context(
         ForumTopicReadTransport::Rest,
         ForumTopicReadOperation::Vote,
-        tenant.id,
+        storage.for_adapter(),
         &auth,
         Some(&request_context),
         request_context.locale.as_str(),
@@ -370,7 +371,7 @@ pub async fn set_reply_vote(
     runtime
         .vote_service()
         .set_reply_vote(
-            tenant.id,
+            storage,
             reply_id,
             forum_security(&auth),
             write_context,
@@ -411,7 +412,8 @@ pub async fn clear_reply_vote(
             "Reply ID must not be nil",
         ));
     }
-    tracing::debug!(tenant_id = %tenant.id, reply_id = %reply_id, user_id = %auth.user_id, "clear_reply_vote");
+    let storage = super::engagement_storage(&tenant, &auth)?;
+    tracing::debug!(storage = ?storage, reply_id = %reply_id, user_id = %auth.user_id, "clear_reply_vote");
 
     ensure_forum_permission(
         &auth,
@@ -421,7 +423,7 @@ pub async fn clear_reply_vote(
 
     runtime
         .vote_service()
-        .clear_reply_vote(tenant.id, reply_id, forum_security(&auth))
+        .clear_reply_vote(storage, reply_id, forum_security(&auth))
         .await
         .map_err(crate::controllers::map_forum_error)?;
 

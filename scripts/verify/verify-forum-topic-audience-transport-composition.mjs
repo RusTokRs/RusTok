@@ -45,6 +45,11 @@ const graphqlRuntime = read(contract.graphql_runtime);
 const graphqlAdapter = read(contract.graphql_storefront_adapter);
 const nativeAdapter = read(contract.native_storefront_adapter);
 const readStateOwner = read(contract.read_state_owner);
+const readTracking = read("crates/modules/rustok-forum/src/services/read_tracking.rs");
+const markRead = readTracking.slice(
+  readTracking.indexOf("async fn mark_topic_read_with_audience_context_inner("),
+  readTracking.indexOf("async fn require_topic_owner_visible("),
+);
 const ownerNote = read(contract.owner_note);
 const upstream = read(contract.upstream_contract);
 const crateRoot = read("crates/modules/rustok-forum/src/lib.rs");
@@ -80,7 +85,8 @@ for (const marker of [
   "ForumTopicReadOperation::SelectedTopic",
   "get_authenticated_storefront_visible_with_audience_context",
   "get_public_storefront_visible_with_locale_fallback",
-  "Ok(topic.map(map_topic_response))",
+  "map_topic_response(topic, can_manage_solution, can_manage_cover)",
+  "Ok(Some(result))",
 ]) {
   requireText(graphqlQuery, marker, `GraphQL exact topic query is missing ${marker}`);
 }
@@ -102,16 +108,16 @@ for (const marker of [
 
 for (const marker of [
   "mark_topic_read_current_audience_visible(",
-  "ForumTopicAudienceReadService::with_audience_facts",
-  "get_authenticated_storefront_visible_with_audience_context",
-  "return Err(ForumError::TopicNotFound(topic_id));",
+  "ForumVisibilityScopedReadStateService::with_audience_facts",
+  ".mark_topic_read_current_with_audience_context(storage, topic_id, security, context)",
 ]) {
   requireText(readStateOwner, marker, `audience-safe mark-read owner is missing ${marker}`);
 }
+requireText(markRead, "return Err(ForumError::TopicNotFound(topic_id));", "hidden topics must fail closed");
 requireOrder(
-  readStateOwner,
-  "get_authenticated_storefront_visible_with_audience_context",
-  "self.mark_topic_read_current(tenant_id, topic_id, security)",
+  markRead,
+  "is_topic_owner_visible_in_tx(",
+  "mark_topic_read_in_tx(&txn, storage, read_topic_id",
   "mark-read must authorize the exact target before writing read state",
 );
 

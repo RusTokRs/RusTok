@@ -8,7 +8,7 @@ use rustok_channel_ports::{
     ActiveChannelSelectionPort, CHANNEL_ACTIVE_SELECTION_CLAIM, ChannelSelection,
     normalize_channel_selection_slug, resolve_verified_active_selection,
 };
-use rustok_inventory::{
+use rustok_inventory_ports::{
     is_metadata_visible_for_public_channel as inventory_metadata_visible_for_public_channel,
     normalize_public_channel_slug as inventory_normalize_public_channel_slug,
 };

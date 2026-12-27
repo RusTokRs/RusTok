@@ -152,7 +152,7 @@ impl ForumProjectionOwnerRevisionSourcePort for RealForumOwnerRevisionSource {
     ) -> Result<Vec<ForumProjectionOwnerRevisionRecord>, PortError> {
         let revisions = ForumEventService::new(self.db.clone())
             .list_projection_owner_revisions(
-                request.tenant_id,
+                rustok_api::StorageScope::try_from(request.tenant_id)?,
                 request.after_owner_revision,
                 request.limit,
             )
@@ -177,14 +177,20 @@ impl ForumProjectionOwnerRevisionSourcePort for RealForumOwnerRevisionSource {
         request: ForumProjectionOwnerTenantPageRequest,
     ) -> Result<Vec<ForumProjectionOwnerTenantHead>, PortError> {
         let heads = ForumEventService::new(self.db.clone())
-            .list_projection_owner_revision_tenants(request.after_tenant_id, request.limit)
+            .list_projection_owner_revision_heads(
+                request
+                    .after_tenant_id
+                    .map(rustok_api::StorageScope::try_from)
+                    .transpose()?,
+                request.limit,
+            )
             .await
             .map_err(map_forum_owner_error)?;
 
         Ok(heads
             .into_iter()
             .map(|head| ForumProjectionOwnerTenantHead {
-                tenant_id: head.tenant_id,
+                tenant_id: head.storage.for_adapter(),
                 latest_owner_revision: head.latest_owner_revision,
             })
             .collect())

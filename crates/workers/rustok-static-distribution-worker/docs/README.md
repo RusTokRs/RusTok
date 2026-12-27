@@ -94,8 +94,14 @@ its settled success; a pre-existing receipt in a new launch is rejected.
 The crate includes the fixed `rustok-static-distribution-publisher` binary. Its
 strict `rustok.static_distribution.publisher_config` document pins the OCI
 registry/repository, one artifact filename, credential-broker path and digest,
-Cosign path and digest, KMS key reference, artifact/evidence bounds, and the
-publication deadline. The nested publisher config is loaded during worker
+Cosign path and digest, KMS key reference, required `cosign_signing_mode`
+(`transparency_required` or `private_key_only`), optional absolute
+`cosign_signing_env_file` (protected allow-listed provider/CA input file),
+artifact/evidence bounds, and the publication deadline. Signer and verifier
+must share the exact canonical repository and deployment trust class. Use the
+[shared signer contract](../../../utils/rustok-build-publication/docs/README.md);
+the isolated publisher reads its configured mount directly, without passing
+secret values through launcher arguments or Cargo environment. The nested publisher config is loaded during worker
 readiness, so a missing, mutated, symlinked, or invalid broker or signer keeps
 the worker not ready.
 
@@ -126,7 +132,8 @@ than resetting its timeout after artifact publication. The publisher signs
 only the exact digest-pinned native artifact with the shared KMS-only Cosign
 adapter and resolves the resulting signature manifest to a digest-pinned
 identity. Broker and Cosign programs are re-hashed before each invocation,
-receive cleared environments, and have no request-selected or raw-key path.
+receive cleared environments (only the fixed Cosign publisher may read its
+configured provider mount), and have no request-selected or raw-key path.
 The receipt stores the raw test JSON digest separately from the OCI test
 referrer manifest digest; conflating those identities is rejected by the
 launcher.
@@ -233,7 +240,9 @@ lock, toolchain and publisher policy digests, Linux target, optional embedded
 Admin asset digest, fixed executable names, modes, lengths and digests.
 The verified publication ledger accepts only this canonical contract. Publication rechecks each output's bytes and uses the publisher
 config digest already pinned to the build. Outbox-only publication has no
-broker layer. The native signer uses KMS-backed Cosign blob signing over the
+broker layer. The native signer requires the independently pinned private-key-only
+KMS signing mode (no transparency log or ambient OIDC); a conflicting mode
+is refused before native compilation or credential acquisition. It signs the
 canonical, domain-separated OCI reference (registry, repository and digest).
 It publishes the resulting Sigstore bundle as a single digest-pinned OCI
 referrer of that artifact, not a signature discovered through a mutable tag.
@@ -247,6 +256,14 @@ layers (including the explicitly selected Iggy broker), and retains the
 verified signed inventory immutably. The strict registry adapter streams each
 layer under the signed size bound, rejecting short, missing or altered bytes.
 The server publication receipt does not acknowledge release-test evidence or serving activation. The separate build-evidence verifier below checks signed SBOM/provenance identity without admitting a release.
+
+The new owner qualification and admission service derives a separate canonical
+complete-role manifest from the immutable owner receipt, verified SBOM/test
+evidence, independent exact input policy and current role selection. It only
+records a release after the fourth distinct signed referrer matches those
+exact canonical bytes. External publisher handoff for that manifest must
+preserve live qualification and signing authority; the current server handoff
+does not publish or admit it automatically.
 
 The rollout controller must still verify this inventory and materialize the
 companion at the configured executable path. A successful native build or

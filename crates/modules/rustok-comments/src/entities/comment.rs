@@ -1,6 +1,6 @@
+use rustok_api::StorageScope;
 use sea_orm::entity::prelude::*;
-use sea_orm::sea_query::Expr;
-use sea_orm::{QueryFilter, QueryOrder, Set};
+use sea_orm::{DatabaseTransaction, QueryFilter, QueryOrder, QuerySelect};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -11,7 +11,6 @@ use super::status::StoredCommentStatus;
 pub struct Model {
     #[sea_orm(primary_key, auto_increment = false)]
     pub id: Uuid,
-    pub tenant_id: Uuid,
     pub thread_id: Uuid,
     pub author_id: Uuid,
     pub parent_comment_id: Option<Uuid>,
@@ -50,61 +49,27 @@ impl Related<super::comment_body::Entity> for Entity {
     }
 }
 
-#[async_trait::async_trait]
-impl ActiveModelBehavior for ActiveModel {
-    async fn before_save<C>(mut self, db: &C, insert: bool) -> Result<Self, DbErr>
-    where
-        C: ConnectionTrait,
-    {
-        if !insert {
-            return Ok(self);
-        }
+impl ActiveModelBehavior for ActiveModel {}
 
-        let tenant_id = self.tenant_id.try_as_ref().copied().ok_or_else(|| {
-            DbErr::Custom(
-                "comment insert requires tenant_id before position allocation".to_string(),
-            )
-        })?;
-        let thread_id = self.thread_id.try_as_ref().copied().ok_or_else(|| {
-            DbErr::Custom(
-                "comment insert requires thread_id before position allocation".to_string(),
-            )
-        })?;
-
-        // A no-op UPDATE takes the database write/row lock for this thread and keeps it
-        // until the surrounding transaction completes. Position allocation below is
-        // therefore serialized across all normal ActiveModel insert paths.
-        let lock = super::comment_thread::Entity::update_many()
-            .col_expr(
-                super::comment_thread::Column::UpdatedAt,
-                Expr::col(super::comment_thread::Column::UpdatedAt),
-            )
-            .filter(super::comment_thread::Column::Id.eq(thread_id))
-            .filter(super::comment_thread::Column::TenantId.eq(tenant_id))
-            .exec(db)
-            .await?;
-        if lock.rows_affected != 1 {
-            return Err(DbErr::Custom(format!(
-                "comment thread {thread_id} is missing while allocating a position"
-            )));
-        }
-
-        let next_position = Entity::find()
-            .filter(Column::TenantId.eq(tenant_id))
-            .filter(Column::ThreadId.eq(thread_id))
-            .order_by_desc(Column::Position)
-            .one(db)
-            .await?
-            .map(|comment| {
-                comment.position.checked_add(1).ok_or_else(|| {
-                    DbErr::Custom(format!("comment position overflow for thread {thread_id}"))
-                })
-            })
-            .transpose()?
-            .unwrap_or(1);
-        self.position = Set(next_position);
-        self.revision = Set(1);
-
-        Ok(self)
-    }
+/// Allocate once while the caller holds the thread writer lock. Deleted
+/// comments keep their allocated positions and still contribute to the maximum.
+pub(crate) async fn next_position_on_locked_thread(
+    txn: &DatabaseTransaction,
+    storage: StorageScope,
+    thread_id: Uuid,
+) -> Result<i64, crate::CommentsError> {
+    let highest = storage
+        .rows::<Entity>()
+        .filter(Column::ThreadId.eq(thread_id))
+        .select_only()
+        .column(Column::Position)
+        .order_by_desc(Column::Position)
+        .into_tuple::<i64>()
+        .one(txn)
+        .await?;
+    highest.unwrap_or(0).checked_add(1).ok_or_else(|| {
+        crate::CommentsError::Validation(format!(
+            "Comment position is exhausted for thread {thread_id}"
+        ))
+    })
 }

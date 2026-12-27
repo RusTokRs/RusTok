@@ -31,7 +31,7 @@ impl ForumProjectionOwnerRevisionSourcePort for ServerForumProjectionOwnerRevisi
     ) -> Result<Vec<ForumProjectionOwnerRevisionRecord>, PortError> {
         let revisions = ForumEventService::new(self.db.clone())
             .list_projection_owner_revisions(
-                request.tenant_id,
+                rustok_api::StorageScope::try_from(request.tenant_id)?,
                 request.after_owner_revision,
                 request.limit,
             )
@@ -58,14 +58,20 @@ impl ForumProjectionOwnerRevisionSourcePort for ServerForumProjectionOwnerRevisi
         request: ForumProjectionOwnerTenantPageRequest,
     ) -> Result<Vec<ForumProjectionOwnerTenantHead>, PortError> {
         let heads = ForumEventService::new(self.db.clone())
-            .list_projection_owner_revision_tenants(request.after_tenant_id, request.limit)
+            .list_projection_owner_revision_heads(
+                request
+                    .after_tenant_id
+                    .map(rustok_api::StorageScope::try_from)
+                    .transpose()?,
+                request.limit,
+            )
             .await
             .map_err(map_forum_error)?;
 
         Ok(heads
             .into_iter()
             .map(|head| ForumProjectionOwnerTenantHead {
-                tenant_id: head.tenant_id,
+                tenant_id: head.storage.for_adapter(),
                 latest_owner_revision: head.latest_owner_revision,
             })
             .collect())
@@ -100,8 +106,9 @@ async fn verify_forum_search_owner_history_on(
         if page.is_empty() {
             break;
         }
-        for (tenant, revision, event) in page {
-            if cursor.is_some_and(|previous| tenant <= previous) {
+        for (storage, revision, event) in page {
+            let tenant = storage.for_adapter();
+            if cursor.is_some_and(|previous| tenant <= previous.for_adapter()) {
                 return Err(Error::Validation(
                     "Forum offline tenant scan did not advance".into(),
                 ));
@@ -110,7 +117,7 @@ async fn verify_forum_search_owner_history_on(
                 txn, tenant, revision, event,
             )
             .await?;
-            cursor = Some(tenant);
+            cursor = Some(storage);
             checked = checked.checked_add(1).ok_or_else(|| {
                 Error::Validation("Forum offline checkpoint count overflow".into())
             })?;

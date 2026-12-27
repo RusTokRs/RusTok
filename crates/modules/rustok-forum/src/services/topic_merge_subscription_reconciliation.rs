@@ -2,17 +2,16 @@ use std::collections::HashMap;
 
 use chrono::{DateTime, Utc};
 use sea_orm::{
-    ActiveModelTrait,
-    ActiveValue::{NotSet, Set},
-    ColumnTrait, ConnectionTrait, DatabaseBackend, DatabaseConnection, DatabaseTransaction,
-    EntityTrait, PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, Statement, TransactionTrait,
+    ActiveValue::Set, ColumnTrait, ConnectionTrait, DatabaseBackend, DatabaseConnection,
+    DatabaseTransaction, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder, QuerySelect,
+    Statement, TransactionTrait,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value as JsonValue, json};
 use tracing::instrument;
 use uuid::Uuid;
 
-use rustok_api::{Action, Resource};
+use rustok_api::{Action, Resource, StorageScope, bound_table::PARTITION};
 use rustok_core::SecurityContext;
 
 use crate::entities::{
@@ -23,9 +22,7 @@ use crate::error::{ForumError, ForumResult};
 use crate::state_machine::TopicStatus;
 
 use super::rbac::enforce_scope;
-use super::topic_subscription_lock::{
-    lock_topic_rows_for_subscription_in_tx, lock_topic_subscription_scopes_in_tx,
-};
+use super::topic_subscription_lock::lock_topic_subscription_scopes_in_tx;
 
 pub const MAX_FORUM_TOPIC_MERGE_SUBSCRIPTIONS: u64 = 500;
 pub const MAX_FORUM_TOPIC_MERGE_SUBSCRIPTION_REASON_LEN: usize = 500;
@@ -75,7 +72,7 @@ impl ForumTopicMergeSubscriptionReconciliationService {
     #[instrument(skip(self, security, input))]
     pub async fn reconcile_merge_subscriptions(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         merge_operation_id: Uuid,
         security: SecurityContext,
         input: ReconcileForumTopicMergeSubscriptionsInput,
@@ -86,16 +83,16 @@ impl ForumTopicMergeSubscriptionReconciliationService {
                 "Forum topic merge subscription reconciliation requires a human actor".to_string(),
             )
         })?;
-        let reason = validate_input(tenant_id, merge_operation_id, actor_id, &input)?;
+        let reason = validate_input(merge_operation_id, actor_id, &input)?;
 
         let txn = self.db.begin().await?;
         // Match the outer merge's lock order before taking the domain recovery
         // lock. A legacy receipt may share its target with a concurrent merge.
-        super::topic_merge::lock_topic_merge_tenant_in_tx(&txn, tenant_id).await?;
+        super::topic_merge::lock_topic_merge_tenant_in_tx(&txn, storage.for_adapter()).await?;
         let operation = self
             .reconcile_in_tx(
                 &txn,
-                tenant_id,
+                storage,
                 merge_operation_id,
                 actor_id,
                 input.operation_id,
@@ -121,20 +118,21 @@ impl ForumTopicMergeSubscriptionReconciliationService {
     pub(crate) async fn reconcile_in_tx(
         &self,
         txn: &DatabaseTransaction,
-        tenant_id: Uuid,
+        storage: StorageScope,
         merge_operation_id: Uuid,
         actor_id: Uuid,
         operation_id: Uuid,
         reason: &str,
     ) -> ForumResult<Option<forum_topic_merge_subscription_reconciliation::Model>> {
-        lock_reconciliation_tenant_in_tx(txn, tenant_id).await?;
+        lock_reconciliation_in_tx(txn, storage).await?;
 
-        if let Some(existing) = forum_topic_merge_subscription_reconciliation::Entity::find_by_id((
-            tenant_id,
-            operation_id,
-        ))
-        .one(txn)
-        .await?
+        if let Some(existing) = storage
+            .rows::<forum_topic_merge_subscription_reconciliation::Entity>()
+            .filter(
+                forum_topic_merge_subscription_reconciliation::Column::OperationId.eq(operation_id),
+            )
+            .one(txn)
+            .await?
         {
             if existing.merge_operation_id != merge_operation_id
                 || existing.actor_id != actor_id
@@ -144,20 +142,19 @@ impl ForumTopicMergeSubscriptionReconciliationService {
                     operation_id,
                 ));
             }
-            validate_reconciliation_event_in_tx(txn, &existing).await?;
+            validate_reconciliation_event_in_tx(txn, storage, &existing).await?;
             lock_topic_subscription_scopes_in_tx(
                 txn,
-                tenant_id,
+                storage,
                 &[existing.source_topic_id, existing.target_topic_id],
             )
             .await?;
-            ensure_source_subscriptions_empty_in_tx(txn, tenant_id, existing.source_topic_id)
-                .await?;
+            ensure_source_subscriptions_empty_in_tx(txn, storage, existing.source_topic_id).await?;
             return Ok(Some(existing));
         }
 
-        if forum_topic_merge_subscription_reconciliation::Entity::find()
-            .filter(forum_topic_merge_subscription_reconciliation::Column::TenantId.eq(tenant_id))
+        if storage
+            .rows::<forum_topic_merge_subscription_reconciliation::Entity>()
             .filter(
                 forum_topic_merge_subscription_reconciliation::Column::MergeOperationId
                     .eq(merge_operation_id),
@@ -173,21 +170,22 @@ impl ForumTopicMergeSubscriptionReconciliationService {
             return Ok(None);
         }
 
-        let merge =
-            forum_topic_merge_operation::Entity::find_by_id((tenant_id, merge_operation_id))
-                .one(txn)
-                .await?
-                .ok_or_else(|| {
-                    ForumError::Validation(
+        let merge = storage
+            .rows::<forum_topic_merge_operation::Entity>()
+            .filter(forum_topic_merge_operation::Column::OperationId.eq(merge_operation_id))
+            .one(txn)
+            .await?
+            .ok_or_else(|| {
+                ForumError::Validation(
                 "Forum topic merge subscription reconciliation requires an existing merge receipt"
                     .to_string(),
             )
-                })?;
-        validate_merge_event_in_tx(txn, &merge).await?;
+            })?;
+        validate_merge_event_in_tx(txn, storage, &merge).await?;
 
-        let topics = lock_topic_rows_for_subscription_in_tx(
+        let topics = super::topic::lock_live_topic_rows_in_tx(
             txn,
-            tenant_id,
+            storage,
             &[merge.source_topic_id, merge.target_topic_id],
         )
         .await?;
@@ -222,13 +220,13 @@ impl ForumTopicMergeSubscriptionReconciliationService {
 
         lock_topic_subscription_scopes_in_tx(
             txn,
-            tenant_id,
+            storage,
             &[merge.source_topic_id, merge.target_topic_id],
         )
         .await?;
 
-        let source_rows = forum_topic_subscription::Entity::find()
-            .filter(forum_topic_subscription::Column::TenantId.eq(tenant_id))
+        let source_rows = storage
+            .rows::<forum_topic_subscription::Entity>()
             .filter(forum_topic_subscription::Column::TopicId.eq(merge.source_topic_id))
             .order_by_asc(forum_topic_subscription::Column::UserId)
             .limit(MAX_FORUM_TOPIC_MERGE_SUBSCRIPTIONS + 1)
@@ -247,8 +245,8 @@ impl ForumTopicMergeSubscriptionReconciliationService {
         let target_rows = if source_user_ids.is_empty() {
             Vec::new()
         } else {
-            forum_topic_subscription::Entity::find()
-                .filter(forum_topic_subscription::Column::TenantId.eq(tenant_id))
+            storage
+                .rows::<forum_topic_subscription::Entity>()
                 .filter(forum_topic_subscription::Column::TopicId.eq(merge.target_topic_id))
                 .filter(forum_topic_subscription::Column::UserId.is_in(source_user_ids))
                 .all(txn)
@@ -281,9 +279,9 @@ impl ForumTopicMergeSubscriptionReconciliationService {
                             )
                         })?;
                 }
-                delete_source_row_in_tx(txn, source_row).await?;
+                delete_source_row_in_tx(txn, storage, source_row).await?;
             } else {
-                move_source_row_in_tx(txn, source_row, merge.target_topic_id).await?;
+                move_source_row_in_tx(txn, storage, source_row, merge.target_topic_id).await?;
                 moved_source_only_count =
                     moved_source_only_count.checked_add(1).ok_or_else(|| {
                         ForumError::Validation(
@@ -293,7 +291,7 @@ impl ForumTopicMergeSubscriptionReconciliationService {
             }
         }
 
-        ensure_source_subscriptions_empty_in_tx(txn, tenant_id, merge.source_topic_id).await?;
+        ensure_source_subscriptions_empty_in_tx(txn, storage, merge.source_topic_id).await?;
         let source_subscription_count = i32::try_from(source_rows.len()).map_err(|_| {
             ForumError::Validation(
                 "Forum topic merge subscription count exceeds supported range".to_string(),
@@ -323,51 +321,53 @@ impl ForumTopicMergeSubscriptionReconciliationService {
             target_authority_conflict_count,
             reason,
         );
-        forum_domain_event::ActiveModel {
-            sequence_no: NotSet,
-            event_id: Set(operation_id),
-            tenant_id: Set(tenant_id),
-            aggregate_type: Set(FORUM_TOPIC_MERGE_SUBSCRIPTIONS_AGGREGATE_TYPE.to_string()),
-            aggregate_id: Set(merge.target_topic_id),
-            event_type: Set(FORUM_TOPIC_MERGE_SUBSCRIPTIONS_RECONCILED_EVENT_TYPE.to_string()),
-            schema_version: Set(1),
-            actor_id: Set(Some(actor_id)),
-            payload: Set(payload),
-            created_at: Set(now.into()),
-        }
-        .insert(txn)
+        super::event::append_event(
+            txn,
+            storage,
+            forum_domain_event::ActiveModel {
+                event_id: Set(operation_id),
+                aggregate_type: Set(FORUM_TOPIC_MERGE_SUBSCRIPTIONS_AGGREGATE_TYPE.to_string()),
+                aggregate_id: Set(merge.target_topic_id),
+                event_type: Set(FORUM_TOPIC_MERGE_SUBSCRIPTIONS_RECONCILED_EVENT_TYPE.to_string()),
+                schema_version: Set(1),
+                actor_id: Set(Some(actor_id)),
+                payload: Set(payload),
+                created_at: Set(now.into()),
+                ..Default::default()
+            },
+        )
         .await?;
 
-        let operation = forum_topic_merge_subscription_reconciliation::ActiveModel {
-            tenant_id: Set(tenant_id),
-            operation_id: Set(operation_id),
-            merge_operation_id: Set(merge_operation_id),
-            source_topic_id: Set(merge.source_topic_id),
-            target_topic_id: Set(merge.target_topic_id),
-            actor_id: Set(actor_id),
-            reason: Set(reason.to_string()),
-            source_subscription_count: Set(source_subscription_count),
-            moved_source_only_count: Set(moved_source_only_count),
-            deduplicated_equal_count: Set(deduplicated_equal_count),
-            target_authority_conflict_count: Set(target_authority_conflict_count),
-            event_id: Set(operation_id),
-            reconciled_at: Set(now.into()),
-        }
-        .insert(txn)
-        .await?;
-
+        let operation = forum_topic_merge_subscription_reconciliation::Model {
+            operation_id,
+            merge_operation_id,
+            source_topic_id: merge.source_topic_id,
+            target_topic_id: merge.target_topic_id,
+            actor_id,
+            reason: reason.to_string(),
+            source_subscription_count,
+            moved_source_only_count,
+            deduplicated_equal_count,
+            target_authority_conflict_count,
+            event_id: operation_id,
+            reconciled_at: now.into(),
+        };
+        storage
+            .insert_on::<forum_topic_merge_subscription_reconciliation::Entity>(
+                txn,
+                [operation.clone()],
+            )
+            .await?;
         Ok(Some(operation))
     }
 }
 
 fn validate_input(
-    tenant_id: Uuid,
     merge_operation_id: Uuid,
     actor_id: Uuid,
     input: &ReconcileForumTopicMergeSubscriptionsInput,
 ) -> ForumResult<String> {
     for (label, value) in [
-        ("tenant", tenant_id),
         ("operation", input.operation_id),
         ("merge operation", merge_operation_id),
         ("actor", actor_id),
@@ -398,29 +398,37 @@ fn validate_input(
     Ok(reason.to_string())
 }
 
-async fn lock_reconciliation_tenant_in_tx(
+async fn lock_reconciliation_in_tx(
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: StorageScope,
 ) -> ForumResult<()> {
     match txn.get_database_backend() {
         DatabaseBackend::Postgres => {
             txn.execute_raw(Statement::from_sql_and_values(
                 DatabaseBackend::Postgres,
                 "SELECT pg_advisory_xact_lock(hashtextextended($1, 23))",
-                vec![format!("forum-topic-merge-subscription-reconciliation:{tenant_id}").into()],
+                vec![
+                    format!(
+                        "forum-topic-merge-subscription-reconciliation:{}",
+                        storage.for_adapter()
+                    )
+                    .into(),
+                ],
             ))
             .await?;
         }
         DatabaseBackend::Sqlite => {
             txn.execute_raw(Statement::from_sql_and_values(
                 DatabaseBackend::Sqlite,
-                r#"
+                format!(
+                    r#"
                 INSERT INTO forum_topic_merge_subscription_reconciliation_locks (
-                    tenant_id, touched_at
+                    {PARTITION}, touched_at
                 ) VALUES (?, CURRENT_TIMESTAMP)
-                ON CONFLICT(tenant_id) DO UPDATE SET touched_at = CURRENT_TIMESTAMP
-                "#,
-                vec![tenant_id.into()],
+                ON CONFLICT({PARTITION}) DO UPDATE SET touched_at = CURRENT_TIMESTAMP
+                "#
+                ),
+                vec![storage.for_adapter().into()],
             ))
             .await?;
         }
@@ -435,6 +443,7 @@ async fn lock_reconciliation_tenant_in_tx(
 
 async fn move_source_row_in_tx(
     txn: &DatabaseTransaction,
+    storage: StorageScope,
     source: &forum_topic_subscription::Model,
     target_topic_id: Uuid,
 ) -> ForumResult<()> {
@@ -444,7 +453,7 @@ async fn move_source_row_in_tx(
         )
     })?;
     let result = forum_topic_subscription::Entity::update_many()
-        .filter(forum_topic_subscription::Column::TenantId.eq(source.tenant_id))
+        .filter(storage.predicate::<forum_topic_subscription::Entity>())
         .filter(forum_topic_subscription::Column::TopicId.eq(source.topic_id))
         .filter(forum_topic_subscription::Column::UserId.eq(source.user_id))
         .filter(forum_topic_subscription::Column::Revision.eq(source.revision))
@@ -466,10 +475,11 @@ async fn move_source_row_in_tx(
 
 async fn delete_source_row_in_tx(
     txn: &DatabaseTransaction,
+    storage: StorageScope,
     source: &forum_topic_subscription::Model,
 ) -> ForumResult<()> {
     let result = forum_topic_subscription::Entity::delete_many()
-        .filter(forum_topic_subscription::Column::TenantId.eq(source.tenant_id))
+        .filter(storage.predicate::<forum_topic_subscription::Entity>())
         .filter(forum_topic_subscription::Column::TopicId.eq(source.topic_id))
         .filter(forum_topic_subscription::Column::UserId.eq(source.user_id))
         .filter(forum_topic_subscription::Column::Revision.eq(source.revision))
@@ -485,11 +495,11 @@ async fn delete_source_row_in_tx(
 
 async fn ensure_source_subscriptions_empty_in_tx(
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: StorageScope,
     source_topic_id: Uuid,
 ) -> ForumResult<()> {
-    let remaining = forum_topic_subscription::Entity::find()
-        .filter(forum_topic_subscription::Column::TenantId.eq(tenant_id))
+    let remaining = storage
+        .rows::<forum_topic_subscription::Entity>()
         .filter(forum_topic_subscription::Column::TopicId.eq(source_topic_id))
         .count(txn)
         .await?;
@@ -539,10 +549,11 @@ fn reconciliation_payload(
 
 async fn validate_merge_event_in_tx(
     txn: &DatabaseTransaction,
+    storage: StorageScope,
     merge: &forum_topic_merge_operation::Model,
 ) -> ForumResult<()> {
-    let event = forum_domain_event::Entity::find()
-        .filter(forum_domain_event::Column::TenantId.eq(merge.tenant_id))
+    let event = storage
+        .rows::<forum_domain_event::Entity>()
         .filter(forum_domain_event::Column::EventId.eq(merge.event_id))
         .one(txn)
         .await?
@@ -578,10 +589,11 @@ async fn validate_merge_event_in_tx(
 
 async fn validate_reconciliation_event_in_tx(
     txn: &DatabaseTransaction,
+    storage: StorageScope,
     operation: &forum_topic_merge_subscription_reconciliation::Model,
 ) -> ForumResult<()> {
-    let event = forum_domain_event::Entity::find()
-        .filter(forum_domain_event::Column::TenantId.eq(operation.tenant_id))
+    let event = storage
+        .rows::<forum_domain_event::Entity>()
         .filter(forum_domain_event::Column::EventId.eq(operation.event_id))
         .one(txn)
         .await?

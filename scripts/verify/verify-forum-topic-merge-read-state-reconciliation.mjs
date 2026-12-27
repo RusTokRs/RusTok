@@ -8,7 +8,7 @@ import { containsMarker, ledgerRowProblems } from "./lib/forum-source-verificati
 const contractPath =
   "crates/modules/rustok-forum/contracts/forum-topic-merge-read-state-reconciliation.json";
 const docsPath =
-  "crates/modules/rustok-forum/docs/forum-21d-topic-merge-read-state-reconciliation.md";
+  "crates/modules/rustok-forum/docs/README.md";
 const entityPath =
   "crates/modules/rustok-forum/src/entities/forum_topic_merge_read_state_reconciliation.rs";
 const topicEntityPath = "crates/modules/rustok-forum/src/entities/forum_topic.rs";
@@ -20,8 +20,6 @@ const migrationPath =
   "crates/modules/rustok-forum/src/migrations/m20260801_000012_add_forum_topic_merge_read_state_reconciliations.rs";
 const migrationsModPath = "crates/modules/rustok-forum/src/migrations/mod.rs";
 const readTrackingPath = "crates/modules/rustok-forum/src/services/read_tracking.rs";
-const readTrackingAudiencePath =
-  "crates/modules/rustok-forum/src/services/read_tracking_audience.rs";
 const servicePath =
   "crates/modules/rustok-forum/src/services/topic_merge_read_state_reconciliation.rs";
 const servicesModPath = "crates/modules/rustok-forum/src/services/mod.rs";
@@ -54,7 +52,11 @@ const lock = read(lockPath);
 const migration = read(migrationPath);
 const migrationsMod = read(migrationsModPath);
 const readTracking = read(readTrackingPath);
-const readTrackingAudience = read(readTrackingAudiencePath);
+const readTrackingAudience = readTracking.slice(
+  readTracking.indexOf("async fn mark_scope_read_with_audience_context("),
+);
+const topicService = read("crates/modules/rustok-forum/src/services/topic.rs");
+includesAll(topicService, ["query.lock_shared()", "live_topic_rows(storage)"], "live topic locks");
 const service = read(servicePath);
 const servicesMod = read(servicesModPath);
 const test = read(testPath);
@@ -186,9 +188,8 @@ includesAll(
   [
     "lock_active_topic_read_state_write_in_tx",
     "lock_active_topic_read_state_writes_in_tx",
-    "lock_topic_rows_for_read_state_in_tx",
+    "lock_live_topic_rows_in_tx",
     "lock_topic_read_state_scopes_in_tx",
-    "FOR SHARE",
     "forum-topic-read-state:",
     "forum_topic_read_state_locks",
     "TopicStatus::Archived",
@@ -200,11 +201,11 @@ includesAll(
 includesAll(
   readTracking,
   [
-    "lock_active_topic_read_state_write_in_tx(&txn, tenant_id, topic_id).await?;",
-    "lock_topic_read_state_scopes_in_tx(&txn, tenant_id, &[topic_id]).await?;",
+    "lock_active_topic_read_state_write_in_tx(&txn, storage, topic_id).await?;",
+    "lock_topic_read_state_scopes_in_tx(&txn, storage, &[topic_id]).await?;",
     "forum_topic::Column::Status.ne(TopicStatus::Archived)",
-    "lock_active_topic_read_state_writes_in_tx(&txn, tenant_id, &topic_ids).await?;",
-    "lock_topic_read_state_scopes_in_tx(&txn, tenant_id, &topic_ids).await?;",
+    "lock_active_topic_read_state_writes_in_tx(&txn, storage, &topic_ids).await?;",
+    "lock_topic_read_state_scopes_in_tx(&txn, storage, &topic_ids).await?;",
   ],
   "raw read tracking",
 );
@@ -217,23 +218,23 @@ assert.ok(
   "raw read tracking must not reference the nonexistent forum topic DeletedAt column",
 );
 const singleTopicLock = readTracking.indexOf(
-  "lock_active_topic_read_state_write_in_tx(&txn, tenant_id, topic_id).await?;",
+  "lock_active_topic_read_state_write_in_tx(&txn, storage, topic_id).await?;",
 );
 const singleScopeLock = readTracking.indexOf(
-  "lock_topic_read_state_scopes_in_tx(&txn, tenant_id, &[topic_id]).await?;",
+  "lock_topic_read_state_scopes_in_tx(&txn, storage, &[topic_id]).await?;",
 );
 const singleHighWater = readTracking.indexOf("let latest_public_position", singleScopeLock);
 assert.ok(singleTopicLock >= 0 && singleTopicLock < singleScopeLock);
 assert.ok(singleScopeLock < singleHighWater);
 const bulkTopicLock = readTracking.indexOf(
-  "lock_active_topic_read_state_writes_in_tx(&txn, tenant_id, &topic_ids).await?;",
+  "lock_active_topic_read_state_writes_in_tx(&txn, storage, &topic_ids).await?;",
 );
 const bulkScopeLock = readTracking.indexOf(
-  "lock_topic_read_state_scopes_in_tx(&txn, tenant_id, &topic_ids).await?;",
+  "lock_topic_read_state_scopes_in_tx(&txn, storage, &topic_ids).await?;",
   bulkTopicLock,
 );
 const bulkHighWater = readTracking.indexOf(
-  "latest_public_positions_in_tx(&txn, tenant_id, &topic_ids)",
+  "latest_public_positions_in_tx(&txn, storage, &topic_ids)",
   bulkScopeLock,
 );
 assert.ok(bulkTopicLock >= 0 && bulkTopicLock < bulkScopeLock);
@@ -243,9 +244,9 @@ includesAll(
   readTrackingAudience,
   [
     "forum_topic::Column::Status.ne(TopicStatus::Archived)",
-    "lock_active_topic_read_state_writes_in_tx(",
-    "lock_topic_read_state_scopes_in_tx(&write_txn, tenant_id, &visible_topic_ids)",
-    "latest_public_positions_in_tx(&write_txn, tenant_id, &visible_topic_ids)",
+    "lock_live_topic_rows_in_tx(&txn, storage, &candidate_ids)",
+    "lock_topic_read_state_scopes_in_tx(&txn, storage, &visible_topic_ids)",
+    "latest_public_positions_in_tx(&txn, storage, &visible_topic_ids)",
   ],
   "visibility-scoped read tracking",
 );
@@ -254,17 +255,17 @@ assert.ok(
   "visibility-scoped read tracking must not reference the nonexistent forum topic DeletedAt column",
 );
 assert.ok(
-  readTrackingAudience.indexOf("lock_active_topic_read_state_writes_in_tx(") <
+  readTrackingAudience.indexOf("lock_live_topic_rows_in_tx(&txn, storage, &candidate_ids)") <
     readTrackingAudience.indexOf(
-      "lock_topic_read_state_scopes_in_tx(&write_txn, tenant_id, &visible_topic_ids)",
+      "lock_topic_read_state_scopes_in_tx(&txn, storage, &visible_topic_ids)",
     ),
 );
 assert.ok(
   readTrackingAudience.indexOf(
-    "lock_topic_read_state_scopes_in_tx(&write_txn, tenant_id, &visible_topic_ids)",
+    "lock_topic_read_state_scopes_in_tx(&txn, storage, &visible_topic_ids)",
   ) <
     readTrackingAudience.indexOf(
-      "latest_public_positions_in_tx(&write_txn, tenant_id, &visible_topic_ids)",
+      "latest_public_positions_in_tx(&txn, storage, &visible_topic_ids)",
     ),
 );
 
@@ -277,12 +278,12 @@ includesAll(
     "pub struct ForumTopicMergeReadStateReconciliationService",
     "pub async fn reconcile_merge_read_states(",
     "enforce_scope(&security, Resource::ForumTopics, Action::Manage)?;",
-    "lock_reconciliation_tenant_in_tx(txn, tenant_id).await?;",
-    "forum_topic_merge_read_state_reconciliation::Entity::find_by_id",
+    "lock_reconciliation_in_tx(txn, storage).await?;",
+    "rows::<forum_topic_merge_read_state_reconciliation::Entity>()",
     "TopicMergeReadStateReconciliationConflict",
-    "forum_topic_merge_operation::Entity::find_by_id",
+    "rows::<forum_topic_merge_operation::Entity>()",
     "validate_merge_event_in_tx",
-    "lock_topic_rows_for_read_state_in_tx",
+    "lock_live_topic_rows_in_tx",
     "lock_topic_read_state_scopes_in_tx",
     "source.status != TopicStatus::Archived || !source.is_locked",
     "target.status == TopicStatus::Archived",
@@ -292,26 +293,26 @@ includesAll(
     "forum_topic_read_state::Entity::delete_many()",
     "ensure_source_read_states_empty_in_tx",
     '"forum.topic.merge.read_state_reconciled"',
-    "forum_domain_event::ActiveModel",
-    "forum_topic_merge_read_state_reconciliation::ActiveModel",
+    "append_event",
+    "insert_on::<forum_topic_merge_read_state_reconciliation::Entity>",
     "txn.commit().await?;",
   ],
   "reconciliation owner",
 );
 assert.ok(
-  service.indexOf("forum_topic_merge_read_state_reconciliation::Entity::find_by_id") <
-    service.indexOf("forum_topic_merge_operation::Entity::find_by_id"),
+  service.indexOf("rows::<forum_topic_merge_read_state_reconciliation::Entity>()") <
+    service.indexOf("rows::<forum_topic_merge_operation::Entity>()"),
   "exact replay must precede current merge lookup",
 );
 assert.ok(
-  service.indexOf("lock_topic_rows_for_read_state_in_tx") <
+  service.indexOf("lock_live_topic_rows_in_tx") <
     service.lastIndexOf("lock_topic_read_state_scopes_in_tx"),
   "first execution must lock topic rows before read-state scopes",
 );
 const firstExecutionEmptiness = service.indexOf(
-  "ensure_source_read_states_empty_in_tx(txn, tenant_id, merge.source_topic_id).await?;",
+  "ensure_source_read_states_empty_in_tx(txn, storage, merge.source_topic_id).await?;",
 );
-const evidenceInsert = service.indexOf("forum_domain_event::ActiveModel");
+const evidenceInsert = service.indexOf("append_event");
 assert.ok(
   firstExecutionEmptiness >= 0 && firstExecutionEmptiness < evidenceInsert,
   "first-execution source emptiness must precede evidence insertion",
@@ -375,15 +376,13 @@ includesAll(
 includesAll(
   docs,
   [
-    "# FORUM-21D topic merge read-state reconciliation",
+    "### FORUM-21D topic merge read-state reconciliation",
     "`source_ready_maintainer_execution_pending`",
-    contractPath,
-    "Why source high-water is not translated",
-    "target rows are byte-semantic authoritative",
+    "../contracts/forum-topic-merge-read-state-reconciliation.json",
+    "target rows remain unchanged",
     "At most 500 source read-state rows",
     "exclude deleted and archived candidates",
     "FORUM_TOPIC_MERGE_READ_STATE_RECONCILIATION_CONFLICT",
-    "No command above was run by the implementation agent",
   ],
   "FORUM-21D handoff",
 );

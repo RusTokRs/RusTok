@@ -108,7 +108,8 @@ flag variables, alternate evidence repository selectors, dynamic-loader
 settings, HOME, TUF_ROOT or cache overrides. A private registry must mount
 its scoped read-only Docker configuration and explicitly select
 `DOCKER_CONFIG`; helper binaries, if needed, require an absolute trusted
-`PATH`. A private KMS/provider must explicitly select its needed supported
+`PATH`. Explicit Vault and Azure provider authorities require HTTPS; TLS bypass
+variables are not accepted. A private KMS/provider must explicitly select its needed supported
 inputs and use a read-only verification identity. Default provider metadata
 identity and read-only mounted files are controlled by the deployment, not
 isolated by environment clearing. Protect all imported configuration and
@@ -153,7 +154,9 @@ repositories at the policy level. The enclosing array is the single mounted
 routing table. The request cannot choose a route by revision, signer or trust
 mode. Overlapping repositories, empty policies, ambiguous registry strings
 (bare names, mixed case, default-port or Docker Hub aliases), and Docker Hub
-shorthand repository names fail validation. Unknown repositories and stale
+shorthand repository names fail validation. The shared Modules-owned canonical
+repository validator is also used by the publication signer; dot segments and
+invalid Distribution path separators cannot select trust. Unknown repositories and stale
 policy revisions fail before subprocess execution. Assign the same physical
 repository to only one trust class; deployment operators must not configure
 DNS or proxy aliases that map it to a different class.
@@ -277,6 +280,13 @@ python3 scripts/verify/run-signed-private-admission-fixture.py \
   --verification-worker target/debug/rustok-verification-worker \
   --pg-bindir /path/to/postgresql/bin --pg-sharedir /path/to/postgresql/share
 ```
+
+The separate [live KMS publication fixture](../../../../scripts/verify/run-kms-publication-fixture.py)
+starts before publication. It independently checks a real publisher's signed
+manifest and both attestations against the non-exportable Vault Transit key's
+public key; ordinary transparency verification rejects that key-only evidence.
+The fixture exercises the actual publisher and verifier adapters over TLS
+Registry/KMS, not production provider IAM or a public transparency log.
 
 For a verifier-only rehearsal (no server compilation), build the worker
 and invoke the same script with `--verification-only`. Pass the executable

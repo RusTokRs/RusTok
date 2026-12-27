@@ -45,10 +45,11 @@ function collectFiles(root, relative = "") {
   return files;
 }
 
-const apiLibPath = "crates/modules/rustok-notifications/src/lib.rs";
-const keysPath = "crates/modules/rustok-notifications/src/keys.rs";
-const modelPath = "crates/modules/rustok-notifications/src/model.rs";
-const providerPath = "crates/modules/rustok-notifications/src/provider.rs";
+const apiLibPath = "crates/modules/rustok-notifications/ports/src/lib.rs";
+const keysPath = "crates/modules/rustok-notifications/ports/src/keys.rs";
+const modelPath = "crates/modules/rustok-notifications/ports/src/model.rs";
+const providerPath = "crates/modules/rustok-notifications/ports/src/provider.rs";
+const embeddedPath = "crates/modules/rustok-notifications/embedded/src/provider.rs";
 const ownerLibPath = "crates/modules/rustok-notifications/src/lib.rs";
 const ownerModulePath = "crates/modules/rustok-notifications/src/module.rs";
 const ownerServicePath = "crates/modules/rustok-notifications/src/service.rs";
@@ -65,6 +66,7 @@ const apiLib = read(apiLibPath);
 const keys = read(keysPath);
 const model = read(modelPath);
 const provider = read(providerPath);
+const embedded = read(embeddedPath);
 const ownerLib = read(ownerLibPath);
 const ownerModule = read(ownerModulePath);
 const ownerService = read(ownerServicePath);
@@ -117,15 +119,19 @@ for (const marker of [
   "describe_event",
   "resolve_audience",
   "authorize_target_open",
+  ]) {
+  requireText(provider, marker, `${providerPath}: missing source port contract ${marker}`);
+}
+for (const marker of [
   "NotificationSourceRegistry",
   "register_notification_source_provider",
   "notification_source_registry_from_extensions",
   "DuplicateSource",
 ]) {
-  requireText(provider, marker, `${providerPath}: missing source registry contract ${marker}`);
+  requireText(embedded, marker, `${embeddedPath}: missing source registry contract ${marker}`);
 }
 
-requireText(ownerLib, "ensure_notification_source_registry", `${ownerLibPath}: module does not initialize the neutral source registry`);
+requireText(ownerModule, "ensure_notification_source_registry", `${ownerModulePath}: module does not initialize the neutral source registry`);
 reject(ownerModule, /"outbox"/, `${ownerModulePath}: notifications owner cannot require Outbox`);
 requireText(ownerService, "unwrap_or_else(|| Arc::new(NotificationSourceRegistry::default()))", `${ownerServicePath}: missing-source degraded mode must remain an empty registry`);
 requireText(manifest, 'slug = "notifications"', `${manifestPath}: notifications module slug is missing`);
@@ -145,6 +151,7 @@ const notificationSources = [
   keys,
   model,
   provider,
+  embedded,
   ownerLib,
   ownerService,
   adminCore,
@@ -156,7 +163,7 @@ const notificationSources = [
 ].join("\n");
 
 reject(notificationSources, /rustok_email|smtp|phone_number|email_address|rendered_html/i, "notification foundation must not own channel SDKs, contact data, or rendered HTML");
-reject(provider, /DatabaseConnection|sea_orm::|entities::/, `${providerPath}: neutral source provider contract must not expose persistence`);
+reject(provider, /HostRuntimeContext|ModuleRuntimeExtensions|DatabaseConnection|sea_orm::|entities::/, `${providerPath}: neutral source provider contract must not expose persistence`);
 reject(model, /serde_json::Value|HashMap<String,\s*serde_json::Value>/, `${modelPath}: semantic descriptor must not accept arbitrary JSON`);
 reject(model, /pub\s+source_revision\s*:/, `${modelPath}: source revision must remain constructor-validated and private`);
 reject(model, /pub\s+recipients\s*:/, `${modelPath}: audience recipients must remain constructor-validated and private`);

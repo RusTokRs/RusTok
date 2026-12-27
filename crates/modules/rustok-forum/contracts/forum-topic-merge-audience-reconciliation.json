@@ -114,7 +114,7 @@
   ],
   "test": "crates/modules/rustok-forum/tests/topic_merge_audience_reconciliation_sqlite.rs",
   "verifier": "scripts/verify/verify-forum-topic-merge-audience-reconciliation.mjs",
-  "documentation": "crates/modules/rustok-forum/docs/forum-21g-topic-merge-audience-reconciliation.md",
+  "documentation": "crates/modules/rustok-forum/docs/README.md",
   "maintainer_commands": [
     "node scripts/verify/verify-forum-topic-merge-audience-reconciliation.mjs",
     "cargo test -p rustok-forum --test topic_merge_audience_reconciliation_sqlite -- --nocapture"

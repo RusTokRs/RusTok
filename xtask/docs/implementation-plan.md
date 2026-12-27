@@ -1609,6 +1609,84 @@ This verifies the worker gate, not a qualified production server release or
 the real Core/Storefront role bundle. Actual selected platform surface
 tests and independent release admission remain separate evidence gates.
 
+### Independent native role-bundle qualification and admission
+
+The Modules release owner now accepts only the candidate/publication IDs and
+immutable build/test evidence coordinates. It reads the existing server
+publication receipt and reviewed build plan itself, checks the live lease
+and source overlay, re-verifies the original server signature and full layer
+bytes plus both signed evidence subjects under current trust, and reconstructs
+the observed Cargo dependency input set from the verified SBOM. Whitelist
+identity is the canonical exact reviewed set (package identity, source,
+registry checksum and selected features), pinned to the reviewed source/lock
+by host policy; an unreviewed extra/absent/changed input fails. This narrowly
+covers observed Cargo inputs, not frontend or broker dependency review.
+The current independent authorizer chooses the canonical required deployment
+roles and reviewed input-set digest; never accept a worker's proposed
+selection or success boolean. Recheck authority, original receipt, candidate
+base, exact plan and live lease after external verification.
+
+A sealed owner qualification creates the canonical complete selected role
+manifest: server and full shipped inventory, server/build/test signatures
+and references, independent policy/reviewer, role set digest, input-set
+digest and exact qualification evidence digest. A fourth distinct signed
+OCI referrer is required. The separate admission authority is checked before
+verification and at settlement; the owner requalifies, checks the exact
+signed manifest bytes and all eight distinct immutable coordinates; policy
+loss, incomplete role set, substituted signature or stale candidate refuses
+admission. The immutable native release admission ledger stores one receipt
+per build/publication/idempotency key; replay re-verifies without a new row.
+Empty rollback is permitted; history cannot be discarded or rewritten.
+This is an admitted deployment candidate, not an installation or active
+composition. Production publishing of the complete signed referrer, external
+launch/transport, actual selected Core/UI release qualification, and
+installer/deployment verification remain open. No synthetic platform pass.
+
+Fresh-main integration also adopts the deployment-pinned repository and
+signing mode. The native path requires private-key-only mode before build
+and credential acquisition and fixes the Cosign blob command to explicit
+empty service signing and trust documents with ambient OIDC disabled,
+rather than relying on a default public TUF signing configuration.
+The fresh selected worker profile passed 4/4 (39 filtered), log SHA-256
+`785cd5dc1e75685b25fdba4f95bba735c9bfc470118414007fe6ac9abee88234`.
+A disposable local key with actual pinned Cosign 3.1.7 signed and verified
+a fixture blob with these empty Sigstore service documents; only public-key
+verification material was present. This is actual CLI behavior, not a live
+production KMS or OCI publication. Sign/verify log SHA-256:
+`a3fc2b85de42d5f5e10e408baafd395cf6056600ca55f2e8d42ea4e7389ee36c`,
+`b680f07e29cddf7e0d407b1c1c25dd59e11081640e66caa9f6078cb560b1e069`.
+
+Executed focused owner qualification/admission tests: Modules 4/4 (762
+filtered), including the same owner transaction, actual SQLite and actual
+PostgreSQL 18.7 disposable databases and actual Ed25519 signatures over
+synthetic fixture documents, exact dependency-set/referrer negatives and
+one immutable admission receipt. The independent owner rejects a different
+authentic component set, missing/unordered roles, foreign publication,
+forbidden actor, aliased/incomplete signed bundle, revoked authority during
+verification, stale serving base and conflicting admission. Empty migration
+down/up succeeds; admitted history resists mutation and rollback on both
+backends. Serving revision/hash remain unchanged. Build-publication signer
+command gate 1/1 (36 filtered); no general tests. The combined invocation
+selected `native_release_qualification` with `--include-ignored` on the
+explicit disposable PostgreSQL instance; the worker package executed zero
+matching tests in that invocation (43 filtered; the separate worker run
+above executed four). Log SHA-256:
+`1862fa58a0ce6d77330ee1714391103f1b0bdb8826a783d5ed52ea69f47d6ef1`.
+This is owner transaction and local cryptographic fixture evidence; not a
+claim that actual Core/UI release tests, production KMS/registry, or external
+deployment were executed.
+
+The focused owner/signer execution used main `5fea8b4c` (worker run
+started on the preceding `5d3a8e63`, backup-only delta). Final integration
+with fresh main `5b338eb5` adds separate owner module splits, workspace lock
+and additive bound-table APIs; no native qualification, publication or
+admission code changed from that incoming main diff. The exact selected
+locked offline Cargo dependency tree is byte-identical before/after
+(SHA-256 `1bb4aff1aeb52d4793a9d5e67f744cef89d6dd6393831b07e308fdeed535a4bf`).
+Actual targeted execution is therefore reported against its tested base,
+not claimed as re-executed after the final main sync. Doctor and scoped
+formatting/diff checks run on the final integration.
+
 ## Module authoring sequence
 
 1. In parallel with isolation, close applicable [registration and consumer

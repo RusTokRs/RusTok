@@ -143,7 +143,7 @@ impl ForumImportWriteService {
         super::projection_invalidation::publish_forum_projection_scope_on_postgres_in_tx(
             Some(&self.event_bus),
             &txn,
-            relations.writes.tenant_id,
+            crate::services::storage_scope(relations.writes.tenant_id)?,
             security.user_id,
         )
         .await?;
@@ -466,7 +466,7 @@ impl ForumImportWriteService {
         super::projection_invalidation::publish_forum_projection_scope_on_postgres_in_tx(
             Some(&self.event_bus),
             &txn,
-            batch.writes.tenant_id,
+            crate::services::storage_scope(batch.writes.tenant_id)?,
             security.user_id,
         )
         .await?;

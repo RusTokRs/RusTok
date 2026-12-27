@@ -279,7 +279,7 @@ pub fn CommentsAdmin() -> impl IntoView {
                 let Some(Ok((key, loaded))) = untrack(|| detail.get()) else {
                     return;
                 };
-                if loaded.thread.tenant_id != current.scope.tenant_id
+                if loaded.thread.tenant_id != current.scope.binding
                     || key != rendered_key
                     || !key.admits(
                         &detail_key.get_untracked(),
@@ -309,7 +309,7 @@ pub fn CommentsAdmin() -> impl IntoView {
                 let Some(Ok((key, loaded))) = untrack(|| detail.get()) else {
                     return;
                 };
-                if loaded.thread.tenant_id != current.scope.tenant_id
+                if loaded.thread.tenant_id != current.scope.binding
                     || key != detail_key.get_untracked()
                     || key
                         .thread_id

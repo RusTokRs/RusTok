@@ -1011,8 +1011,8 @@ requireAll("crates/modules/rustok-blog/admin/src/transport/native_server_adapter
   "Err(_) => return Err(public_internal_error())",
 ]);
 requireAll("crates/modules/rustok-comments/src/services.rs", [
-  "Comment position is exhausted for thread",
-  "active.comment_count = Set(thread.comment_count)",
+  "comment::next_position_on_locked_thread(",
+  "comment_thread::refresh_counters_on_locked_thread(",
   ".lock_exclusive()",
 ]);
 requireAll("crates/modules/rustok-comments/src/entities/comment_thread.rs", [

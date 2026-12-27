@@ -432,8 +432,10 @@ pub(super) async fn load_published_quote_snapshot(
     }
     // Historical evidence must come from the immutable journal, not current
     // status, current text, or a numerically plausible event sequence alone.
-    let capture = forum_domain_event::Entity::find_by_id(snapshot.content_event_sequence_no)
-        .filter(forum_domain_event::Column::TenantId.eq(tenant_id))
+    let storage = super::storage_scope(tenant_id)?;
+    let capture = storage
+        .rows::<forum_domain_event::Entity>()
+        .filter(forum_domain_event::Column::SequenceNo.eq(snapshot.content_event_sequence_no))
         .filter(forum_domain_event::Column::AggregateType.eq(kind))
         .filter(forum_domain_event::Column::AggregateId.eq(target.id()))
         .one(txn)
@@ -480,14 +482,17 @@ pub(super) async fn load_published_quote_snapshot(
         "status_transition"
             if publication.evidence_event_sequence_no > snapshot.content_event_sequence_no =>
         {
-            let transition =
-                forum_domain_event::Entity::find_by_id(publication.evidence_event_sequence_no)
-                    .filter(forum_domain_event::Column::TenantId.eq(tenant_id))
-                    .filter(forum_domain_event::Column::AggregateType.eq(kind))
-                    .filter(forum_domain_event::Column::AggregateId.eq(target.id()))
-                    .one(txn)
-                    .await?
-                    .ok_or_else(unavailable)?;
+            let transition = storage
+                .rows::<forum_domain_event::Entity>()
+                .filter(
+                    forum_domain_event::Column::SequenceNo
+                        .eq(publication.evidence_event_sequence_no),
+                )
+                .filter(forum_domain_event::Column::AggregateType.eq(kind))
+                .filter(forum_domain_event::Column::AggregateId.eq(target.id()))
+                .one(txn)
+                .await?
+                .ok_or_else(unavailable)?;
             transition.schema_version == 1
                 && transition.event_type == format!("forum.{kind}.status_changed")
                 && transition

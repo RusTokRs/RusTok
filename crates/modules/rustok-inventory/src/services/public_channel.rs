@@ -15,98 +15,10 @@ use uuid::Uuid;
 mod storefront_stock;
 pub use storefront_stock::in_process_storefront_stock_read_port;
 
-pub fn normalize_public_channel_slug(channel_slug: Option<&str>) -> Option<String> {
-    channel_slug
-        .map(str::trim)
-        .filter(|slug| !slug.is_empty())
-        .map(|slug| slug.to_ascii_lowercase())
-}
-
-/// Best-effort extraction for display/legacy callers, not a visibility decision.
-/// Use `is_metadata_visible_for_public_channel` for admission.
-pub fn extract_allowed_channel_slugs(metadata: &Value) -> Vec<String> {
-    let Some(values) = metadata
-        .as_object()
-        .and_then(|object| object.get("channel_visibility"))
-        .and_then(|value| value.as_object())
-        .and_then(|object| object.get("allowed_channel_slugs"))
-        .and_then(|value| value.as_array())
-    else {
-        return Vec::new();
-    };
-
-    let mut normalized = BTreeSet::new();
-    for value in values {
-        if let Some(raw_slug) = value.as_str()
-            && let Some(slug) = normalize_public_channel_slug(Some(raw_slug))
-                .filter(|slug| slug.as_str() == raw_slug)
-        {
-            normalized.insert(slug);
-        }
-    }
-
-    normalized.into_iter().collect()
-}
-
-pub fn is_allowlist_visible_for_public_channel(
-    allowed_channel_slugs: &[String],
-    public_channel_slug: Option<&str>,
-) -> bool {
-    if allowed_channel_slugs.is_empty() {
-        return true;
-    }
-
-    let Some(public_channel_slug) = normalize_public_channel_slug(public_channel_slug) else {
-        return false;
-    };
-
-    allowed_channel_slugs
-        .iter()
-        .any(|slug| slug == &public_channel_slug)
-}
-
-pub fn is_metadata_visible_for_public_channel(
-    metadata: &Value,
-    public_channel_slug: Option<&str>,
-) -> bool {
-    let Some(object) = metadata.as_object() else {
-        return false;
-    };
-    let Some(visibility) = object.get("channel_visibility") else {
-        return true;
-    };
-    let Some(visibility) = visibility.as_object() else {
-        return false;
-    };
-    // The location owner also treats an omitted allowlist in a valid settings
-    // object as unrestricted. A malformed explicit value is never unrestricted.
-    let Some(values) = visibility.get("allowed_channel_slugs") else {
-        return true;
-    };
-    let Some(values) = values.as_array() else {
-        return false;
-    };
-    let mut seen = BTreeSet::new();
-    for value in values {
-        let Some(raw) = value.as_str() else {
-            return false;
-        };
-        if raw.contains('\0')
-            || normalize_public_channel_slug(Some(raw)).as_deref() != Some(raw)
-            || !seen.insert(raw)
-        {
-            return false;
-        }
-    }
-    // Validate the entire array before matching: a valid first entry must not
-    // hide an invalid later one. This also prevents duplicate/blank entries
-    // from becoming a weaker restriction through lossy extraction.
-    if seen.is_empty() {
-        return true;
-    }
-    normalize_public_channel_slug(public_channel_slug)
-        .is_some_and(|slug| seen.contains(slug.as_str()))
-}
+pub use rustok_inventory_ports::{
+    extract_allowed_channel_slugs, is_allowlist_visible_for_public_channel,
+    is_metadata_visible_for_public_channel, normalize_public_channel_slug,
+};
 
 /// Only native pool/transaction handles can participate in the selected
 /// Product transaction proof. No generic owner SQL fallback exists here.

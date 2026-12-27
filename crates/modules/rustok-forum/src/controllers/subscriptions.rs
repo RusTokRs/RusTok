@@ -66,7 +66,12 @@ pub async fn get_category_subscription_settings(
     .map_err(operation_error)?;
     let settings = runtime
         .subscription_service()
-        .get_category_subscription(tenant.id, id, security(&auth), context)
+        .get_category_subscription(
+            super::engagement_storage(&tenant, &auth)?,
+            id,
+            security(&auth),
+            context,
+        )
         .await
         .map_err(operation_error)?;
     Ok(Json(settings))
@@ -127,7 +132,13 @@ pub async fn update_category_subscription_settings(
     .map_err(operation_error)?;
     let settings = runtime
         .subscription_service()
-        .update_category_subscription(tenant.id, id, security(&auth), context, input)
+        .update_category_subscription(
+            super::engagement_storage(&tenant, &auth)?,
+            id,
+            security(&auth),
+            context,
+            input,
+        )
         .await
         .map_err(operation_error)?;
     Ok(Json(settings))
@@ -185,7 +196,12 @@ pub async fn get_topic_subscription_settings(
     .map_err(operation_error)?;
     let settings = runtime
         .subscription_service()
-        .get_topic_subscription(tenant.id, id, security(&auth), context)
+        .get_topic_subscription(
+            super::engagement_storage(&tenant, &auth)?,
+            id,
+            security(&auth),
+            context,
+        )
         .await
         .map_err(operation_error)?;
     Ok(Json(settings))
@@ -246,7 +262,13 @@ pub async fn update_topic_subscription_settings(
     .map_err(operation_error)?;
     let settings = runtime
         .subscription_service()
-        .update_topic_subscription(tenant.id, id, security(&auth), write_context, input)
+        .update_topic_subscription(
+            super::engagement_storage(&tenant, &auth)?,
+            id,
+            security(&auth),
+            write_context,
+            input,
+        )
         .await
         .map_err(operation_error)?;
     Ok(Json(settings))
@@ -287,7 +309,7 @@ pub async fn get_subscription_policy(
         "Permission denied: forum manage permission required",
     )?;
     let policy = SubscriptionService::new(runtime.db_clone())
-        .get_policy(tenant.id, security(&auth))
+        .get_policy(super::engagement_storage(&tenant, &auth)?, security(&auth))
         .await
         .map_err(operation_error)?;
     Ok(Json(policy))
@@ -331,7 +353,11 @@ pub async fn update_subscription_policy(
         "Permission denied: forum manage permission required",
     )?;
     let policy = SubscriptionService::new(runtime.db_clone())
-        .update_policy(tenant.id, security(&auth), input)
+        .update_policy(
+            super::engagement_storage(&tenant, &auth)?,
+            security(&auth),
+            input,
+        )
         .await
         .map_err(operation_error)?;
     Ok(Json(policy))

@@ -53,9 +53,9 @@ const serverCargoPath = "apps/server/Cargo.toml";
 const serverRuntimePath = "apps/server/src/services/module_event_dispatcher.rs";
 const adminCargoPath = "apps/admin/Cargo.toml";
 const storefrontCargoPath = "apps/storefront/Cargo.toml";
-const apiCargoPath = "crates/modules/rustok-notifications/Cargo.toml";
-const providerPath = "crates/modules/rustok-notifications/src/provider.rs";
-const keysPath = "crates/modules/rustok-notifications/src/keys.rs";
+const apiCargoPath = "crates/modules/rustok-notifications/embedded/Cargo.toml";
+const providerPath = "crates/modules/rustok-notifications/embedded/src/provider.rs";
+const keysPath = "crates/modules/rustok-notifications/ports/src/keys.rs";
 const forumCargoPath = "crates/modules/rustok-forum/Cargo.toml";
 const forumLibPath = "crates/modules/rustok-forum/src/module.rs";
 const forumSourcePath = "crates/modules/rustok-forum/src/notification_source.rs";
@@ -110,28 +110,31 @@ for (const marker of [
 ]) {
   requireText(provider, marker, `${providerPath}: missing deferred provider invariant ${marker}`);
 }
-reject(provider, /DatabaseConnection|sea_orm::|forum_domain_event/, `${providerPath}: neutral factory contract exposes source persistence`);
+reject(provider.split("#[cfg(test)]")[0], /DatabaseConnection|sea_orm::|forum_domain_event/, `${providerPath}: neutral factory contract exposes source persistence`);
 requireText(keys, "safe_route_query", `${keysPath}: target route query policy is not bounded`);
 reject(keys, /url::Url|reqwest/, `${keysPath}: safe internal route validation must not become an external URL resolver`);
 
 const forumProductionCargo = forumCargo.split("[dev-dependencies]")[0];
-requireText(forumProductionCargo, "rustok-notifications.workspace = true", `${forumCargoPath}: Forum must depend on the neutral API`);
+requireText(forumProductionCargo, "rustok-notifications-ports", `${forumCargoPath}: Forum must depend on the portable contract`);
+requireText(forumProductionCargo, "rustok-notifications-embedded", `${forumCargoPath}: Forum must use native registration`);
+reject(forumProductionCargo, /rustok-notifications\s*(?:\.workspace)?\s*=/, `${forumCargoPath}: Forum must not depend on Notifications owner root`);
 reject(forumProductionCargo, /rustok-notifications\s*=\s*\{[^}]*features\s*=\s*\[[^\]]*"server"/, `${forumCargoPath}: Forum production code depends on the notifications server feature`);
 requireText(forumLib, "register_notification_source_provider_factory", `${forumLibPath}: Forum does not publish its source factory`);
 
 for (const marker of [
   "forum.topic.created",
-  "forum_domain_event::Entity::find()",
+  "StorageScope::try_from(event.tenant_id())",
+  ".rows::<forum_domain_event::Entity>()",
+  "forum_domain_event::Column::EventId.eq(event.event_id())",
   // Durability invariants, pinned as the code that enforces them rather than as the prose comment the
   // provider used to carry: the journal row is matched on the exact sequence number (with the semantic
   // revision fallback for mention events), and visibility is decided by the audience owner instead of
   // this provider reading channel-access or audience-policy tables itself.
   "if requested_revision != persisted.sequence_no",
   "requested_revision != semantic_revision",
-  "TenantId.eq(event.tenant_id())",
   "TopicStatus::Open",
   ".visibility_service()",
-  ".is_topic_visible(tenant_id, topic_id, None, viewer)",
+  ".is_topic_visible(storage.for_adapter(), topic_id, None, viewer)",
   "NotifyNewTopics.eq(true)",
   "ForumSubscriptionLevel::Muted",
   "request.bounded_limit()",
@@ -152,7 +155,8 @@ for (const marker of [
   "materialize_notification_source_registry",
   "limit: 1",
   "cross-tenant authorization should fail closed",
-  "DROP TABLE forum_domain_events",
+  "HostRuntimeContext::new(missing_journal_db)",
+  "Database::connect(\"sqlite::memory:\")",
   "retryable: true",
 ]) {
   requireText(runtimeTest, marker, `${runtimeTestPath}: missing executable profile evidence ${marker}`);
@@ -160,7 +164,7 @@ for (const marker of [
 
 for (const filePath of collectRustFiles("crates/modules/rustok-forum/src/services")) {
   const source = readFileSync(filePath, "utf8");
-  if (/rustok_notifications(?!(?:_api))/.test(source)) {
+  if (/rustok_notifications::/.test(source)) {
     failures.push(`${path.relative(repoRoot, filePath)}: Forum command service calls the notifications owner synchronously`);
   }
 }

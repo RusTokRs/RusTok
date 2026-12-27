@@ -570,12 +570,19 @@ async fn admin_graphql_rejects_unknown_shipping_profile_references() {
         )))
         .await;
     assert_eq!(shipping_option_response.errors.len(), 1);
-    assert!(
+    assert_eq!(
+        shipping_option_response.errors[0].message,
+        "Shipping profile request is invalid"
+    );
+    assert_eq!(
         shipping_option_response.errors[0]
-            .message
-            .contains("Unknown shipping profile slug: missing-profile"),
-        "unexpected shipping option error: {}",
-        shipping_option_response.errors[0].message
+            .extensions
+            .as_ref()
+            .unwrap()
+            .get("code"),
+        Some(&async_graphql::Value::from(
+            "SHIPPING_PROFILE_REQUEST_INVALID"
+        )),
     );
 
     let product_response = schema
@@ -605,12 +612,17 @@ async fn admin_graphql_rejects_unknown_shipping_profile_references() {
         ))
         .await;
     assert_eq!(product_response.errors.len(), 1);
-    assert!(
+    assert_eq!(
+        product_response.errors[0].message,
+        "Product request is invalid"
+    );
+    assert_eq!(
         product_response.errors[0]
-            .message
-            .contains("Unknown shipping profile slug: missing-profile"),
-        "unexpected product error: {}",
-        product_response.errors[0].message
+            .extensions
+            .as_ref()
+            .unwrap()
+            .get("code"),
+        Some(&async_graphql::Value::from("PRODUCT_VALIDATION")),
     );
 }
 

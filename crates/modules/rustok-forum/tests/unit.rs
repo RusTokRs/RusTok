@@ -216,23 +216,10 @@ async fn vote_service_rejects_nil_uuids() {
     let context =
         rustok_api::PortContext::new("test", rustok_api::PortActor::system(), "en", "corr");
 
+    assert!(rustok_api::StorageScope::try_from(Uuid::nil()).is_err());
     let err = service
         .set_topic_vote(
-            Uuid::nil(),
-            Uuid::new_v4(),
-            security.clone(),
-            context.clone(),
-            1,
-        )
-        .await
-        .unwrap_err();
-    assert!(
-        matches!(err, ForumError::Validation(msg) if msg.contains("Tenant ID must not be nil"))
-    );
-
-    let err = service
-        .set_topic_vote(
-            Uuid::new_v4(),
+            rustok_api::StorageScope::try_from(Uuid::new_v4()).unwrap(),
             Uuid::nil(),
             security.clone(),
             context.clone(),
@@ -243,36 +230,18 @@ async fn vote_service_rejects_nil_uuids() {
     assert!(matches!(err, ForumError::Validation(msg) if msg.contains("Topic ID must not be nil")));
 
     let err = service
-        .clear_topic_vote(Uuid::nil(), Uuid::new_v4(), security.clone())
-        .await
-        .unwrap_err();
-    assert!(
-        matches!(err, ForumError::Validation(msg) if msg.contains("Tenant ID must not be nil"))
-    );
-
-    let err = service
-        .clear_topic_vote(Uuid::new_v4(), Uuid::nil(), security.clone())
+        .clear_topic_vote(
+            rustok_api::StorageScope::try_from(Uuid::new_v4()).unwrap(),
+            Uuid::nil(),
+            security.clone(),
+        )
         .await
         .unwrap_err();
     assert!(matches!(err, ForumError::Validation(msg) if msg.contains("Topic ID must not be nil")));
 
     let err = service
         .set_reply_vote(
-            Uuid::nil(),
-            Uuid::new_v4(),
-            security.clone(),
-            context.clone(),
-            1,
-        )
-        .await
-        .unwrap_err();
-    assert!(
-        matches!(err, ForumError::Validation(msg) if msg.contains("Tenant ID must not be nil"))
-    );
-
-    let err = service
-        .set_reply_vote(
-            Uuid::new_v4(),
+            rustok_api::StorageScope::try_from(Uuid::new_v4()).unwrap(),
             Uuid::nil(),
             security.clone(),
             context.clone(),
@@ -283,15 +252,11 @@ async fn vote_service_rejects_nil_uuids() {
     assert!(matches!(err, ForumError::Validation(msg) if msg.contains("Reply ID must not be nil")));
 
     let err = service
-        .clear_reply_vote(Uuid::nil(), Uuid::new_v4(), security.clone())
-        .await
-        .unwrap_err();
-    assert!(
-        matches!(err, ForumError::Validation(msg) if msg.contains("Tenant ID must not be nil"))
-    );
-
-    let err = service
-        .clear_reply_vote(Uuid::new_v4(), Uuid::nil(), security)
+        .clear_reply_vote(
+            rustok_api::StorageScope::try_from(Uuid::new_v4()).unwrap(),
+            Uuid::nil(),
+            security,
+        )
         .await
         .unwrap_err();
     assert!(matches!(err, ForumError::Validation(msg) if msg.contains("Reply ID must not be nil")));
@@ -305,22 +270,10 @@ async fn subscription_service_rejects_nil_uuids() {
     let context =
         rustok_api::PortContext::new("test", rustok_api::PortActor::system(), "en", "corr");
 
+    assert!(rustok_api::StorageScope::try_from(Uuid::nil()).is_err());
     let err = service
         .get_category_subscription(
-            Uuid::nil(),
-            Uuid::new_v4(),
-            security.clone(),
-            context.clone(),
-        )
-        .await
-        .unwrap_err();
-    assert!(
-        matches!(err, ForumError::Validation(msg) if msg.contains("Tenant ID must not be nil"))
-    );
-
-    let err = service
-        .get_category_subscription(
-            Uuid::new_v4(),
+            rustok_api::StorageScope::try_from(Uuid::new_v4()).unwrap(),
             Uuid::nil(),
             security.clone(),
             context.clone(),
@@ -333,19 +286,11 @@ async fn subscription_service_rejects_nil_uuids() {
 
     let err = service
         .get_topic_subscription(
+            rustok_api::StorageScope::try_from(Uuid::new_v4()).unwrap(),
             Uuid::nil(),
-            Uuid::new_v4(),
-            security.clone(),
-            context.clone(),
+            security,
+            context,
         )
-        .await
-        .unwrap_err();
-    assert!(
-        matches!(err, ForumError::Validation(msg) if msg.contains("Tenant ID must not be nil"))
-    );
-
-    let err = service
-        .get_topic_subscription(Uuid::new_v4(), Uuid::nil(), security, context)
         .await
         .unwrap_err();
     assert!(matches!(err, ForumError::Validation(msg) if msg.contains("Topic ID must not be nil")));

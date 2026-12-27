@@ -13,7 +13,7 @@ use rustok_forum::{
     ForumModerationReportPort, ForumModerationReportService, ForumModule, ModerationService,
     ReplyService, SharedForumModerationReportPort, TopicService,
 };
-use rustok_moderation::{ModerationReasonCode, ModerationScopeRef, ModerationSubjectKind};
+use rustok_moderation_ports::{ModerationReasonCode, ModerationScopeRef, ModerationSubjectKind};
 use rustok_outbox::{OutboxModule, OutboxTransport, TransactionalEventBus};
 use rustok_taxonomy::TaxonomyModule;
 use sea_orm::{ConnectOptions, ConnectionTrait, Database, DatabaseConnection};
@@ -504,4 +504,36 @@ async fn archived_and_deleted_topics_cannot_be_reported_through_hidden_subjects(
             .is_empty(),
         "hidden subjects must never reach Moderation intake"
     );
+}
+
+#[tokio::test]
+async fn selected_moderation_subject_factories_require_native_event_bus() {
+    use rustok_api::HostRuntimeContext;
+    use rustok_core::ModuleRegistry;
+    use rustok_moderation_embedded::{
+        ModerationSubjectAdapterRegistryError, materialize_moderation_subject_adapter_registry,
+    };
+    let (db, event_bus, _) = setup().await;
+    let mut withheld = ModuleRegistry::new()
+        .register(ForumModule)
+        .build_runtime_extensions()
+        .unwrap();
+    assert!(matches!(
+        materialize_moderation_subject_adapter_registry(
+            &mut withheld,
+            &HostRuntimeContext::new(db.clone())
+        ),
+        Err(ModerationSubjectAdapterRegistryError::FactoryBuild { .. })
+    ));
+    let mut selected = ModuleRegistry::new()
+        .register(ForumModule)
+        .build_runtime_extensions()
+        .unwrap();
+    let host =
+        selected.apply_to_host_runtime(HostRuntimeContext::new(db).with_shared_value(event_bus));
+    let adapters = materialize_moderation_subject_adapter_registry(&mut selected, &host).unwrap();
+    assert_eq!(adapters.len(), 2);
+    assert!(adapters.contains("forum", ModerationSubjectKind::ForumTopic));
+    assert!(adapters.contains("forum", ModerationSubjectKind::ForumPost));
+    assert!(!adapters.contains("groups", ModerationSubjectKind::GroupMembership));
 }

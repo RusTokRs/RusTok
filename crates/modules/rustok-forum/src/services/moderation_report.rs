@@ -1,6 +1,6 @@
 use rustok_api::{Action, PortContext, Resource};
 use rustok_core::SecurityContext;
-use rustok_moderation::{
+use rustok_moderation_ports::{
     ModerationReasonCode, ModerationScopeRef, ModerationSubjectKind, ModerationSubjectRef,
 };
 use sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, TransactionTrait};
@@ -93,7 +93,7 @@ impl ForumModerationReportService {
             &txn,
             self.audience_facts.clone(),
             self.taxonomy_port.clone(),
-            tenant_id,
+            super::storage_scope(tenant_id)?,
             topic_id,
             &security,
             context.clone(),
@@ -163,7 +163,7 @@ impl ForumModerationReportService {
             &txn,
             self.audience_facts.clone(),
             self.taxonomy_port.clone(),
-            tenant_id,
+            super::storage_scope(tenant_id)?,
             reply.topic_id,
             &security,
             context.clone(),

@@ -146,6 +146,18 @@ if (privateRootStart < 0 || privateRootEnd < 0
     || !verificationPolicy.includes("duplicate trust repository")) {
   failures.push("verification worker: private key-only trust must be exact-repository scoped and isolated from transparency trust");
 }
+requireMarkers("crates/workers/rustok-verification-worker/src/policy.rs", [
+  "OciArtifactReference::validate_canonical_repository"
+]);
+requireMarkers("crates/utils/rustok-build-publication/src/signing.rs", [
+  "OciArtifactReference::validate_canonical_repository",
+  "self.authorize_reference(artifact)?",
+  "self.mode.configure(command)",
+  "--tlog-upload=true", "--tlog-upload=false",
+]);
+requireMarkers("crates/utils/rustok-build-publication/src/publication.rs", [
+  "if !signer.authorizes_target(target)"
+]);
 requireMarkers("crates/workers/rustok-verification-worker/src/main.rs", [
   "RUSTOK_VERIFICATION_POLICIES_JSON", "VerificationRouter::new(policies"
 ]);

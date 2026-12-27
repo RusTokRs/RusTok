@@ -2,14 +2,14 @@ use std::collections::{HashMap, HashSet, VecDeque};
 
 use chrono::{DateTime, SecondsFormat, Utc};
 use sea_orm::{
-    ActiveValue::Set, ColumnTrait, Condition, DatabaseConnection, DatabaseTransaction, EntityTrait,
-    QueryFilter, QueryOrder, QuerySelect, TransactionTrait, sea_query::OnConflict,
+    ColumnTrait, Condition, DatabaseConnection, DatabaseTransaction, EntityTrait, QueryFilter,
+    QueryOrder, QuerySelect, sea_query::Expr,
 };
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use rustok_api::{Action, Resource};
+use rustok_api::{Action, Resource, StorageScope};
 use rustok_core::{PermissionScope, SecurityContext};
 
 use crate::dto::MAX_FORUM_CATEGORY_TREE_NODES;
@@ -23,7 +23,7 @@ use crate::state_machine::{ReplyStatus, TopicStatus};
 use super::category_audience::lock_category_tree_in_tx;
 use super::topic_read_state_lock::{
     lock_active_topic_read_state_write_in_tx, lock_active_topic_read_state_writes_in_tx,
-    lock_topic_read_state_scopes_in_tx, lock_topic_rows_for_read_state_in_tx,
+    lock_topic_read_state_scopes_in_tx,
 };
 use super::topic_visibility::{ForumTopicVisibilityScope, apply_storefront_visibility};
 
@@ -53,7 +53,6 @@ pub struct MarkForumTopicsReadBatchResult {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub struct ForumTopicReadState {
-    pub tenant_id: Uuid,
     pub topic_id: Uuid,
     pub user_id: Option<Uuid>,
     pub last_read_position: i64,
@@ -65,14 +64,14 @@ pub struct ForumTopicReadState {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum BulkReadScope {
-    Tenant,
+    All,
     Category(Uuid),
 }
 
 impl BulkReadScope {
     fn cursor_token(self) -> String {
         match self {
-            Self::Tenant => "all".to_string(),
+            Self::All => "all".to_string(),
             Self::Category(category_id) => category_id.to_string(),
         }
     }
@@ -103,19 +102,19 @@ impl ForumTopicReadStateService {
 
     pub async fn get_topic_read_state(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         topic_id: Uuid,
         security: SecurityContext,
     ) -> ForumResult<ForumTopicReadState> {
         enforce_scope(&security, Resource::ForumTopics, Action::Read)?;
-        ensure_topic_exists(&self.db, tenant_id, topic_id).await?;
+        ensure_topic_exists(&self.db, storage, topic_id).await?;
 
-        let Some(user_id) = security.user_id else {
-            return Ok(implicit_state(tenant_id, topic_id, None));
+        let Some(user_id) = security.user_id.filter(|id| !id.is_nil()) else {
+            return Ok(implicit_state(topic_id, None));
         };
 
-        let state = forum_topic_read_state::Entity::find()
-            .filter(forum_topic_read_state::Column::TenantId.eq(tenant_id))
+        let state = storage
+            .rows::<forum_topic_read_state::Entity>()
             .filter(forum_topic_read_state::Column::TopicId.eq(topic_id))
             .filter(forum_topic_read_state::Column::UserId.eq(user_id))
             .one(&self.db)
@@ -123,12 +122,12 @@ impl ForumTopicReadStateService {
 
         Ok(state
             .map(explicit_state)
-            .unwrap_or_else(|| implicit_state(tenant_id, topic_id, Some(user_id))))
+            .unwrap_or_else(|| implicit_state(topic_id, Some(user_id))))
     }
 
     pub async fn mark_topic_read(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         topic_id: Uuid,
         security: SecurityContext,
         input: MarkForumTopicReadInput,
@@ -140,11 +139,11 @@ impl ForumTopicReadStateService {
         )?;
         validate_nonnegative(&input)?;
 
-        let txn = self.db.begin().await?;
-        let topic = lock_active_topic_read_state_write_in_tx(&txn, tenant_id, topic_id).await?;
-        lock_topic_read_state_scopes_in_tx(&txn, tenant_id, &[topic_id]).await?;
+        let txn = rustok_api::bound_table::begin_storage_write(&self.db).await?;
+        let topic = lock_active_topic_read_state_write_in_tx(&txn, storage, topic_id).await?;
+        lock_topic_read_state_scopes_in_tx(&txn, storage, &[topic_id]).await?;
 
-        let state = mark_topic_read_in_tx(&txn, tenant_id, topic.id, user_id, Some(&input)).await?;
+        let state = mark_topic_read_in_tx(&txn, storage, topic.id, user_id, Some(&input)).await?;
         txn.commit().await?;
 
         Ok(explicit_state(state))
@@ -154,7 +153,7 @@ impl ForumTopicReadStateService {
     /// the same transaction that checks route and channel visibility.
     pub async fn mark_topic_read_current_storefront_visible(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         topic_id: Uuid,
         security: SecurityContext,
         channel_slug: Option<&str>,
@@ -166,12 +165,12 @@ impl ForumTopicReadStateService {
         )?;
         let route_scope = ForumTopicVisibilityScope::storefront_for_viewer(channel_slug, true)?;
 
-        let txn = self.db.begin().await?;
-        lock_category_tree_in_tx(&txn, tenant_id).await?;
+        let txn = rustok_api::bound_table::begin_storage_write(&self.db).await?;
+        lock_category_tree_in_tx(&txn, storage.for_adapter()).await?;
         let resolution =
             super::topic_canonical_resolution::ForumTopicCanonicalResolutionService::resolve_unchecked_in(
                 &txn,
-                tenant_id,
+                storage.for_adapter(),
                 topic_id,
             )
             .await?;
@@ -180,14 +179,14 @@ impl ForumTopicReadStateService {
         topic_ids.sort_unstable();
         topic_ids.dedup();
         let _locked_topics =
-            lock_topic_rows_for_read_state_in_tx(&txn, tenant_id, &topic_ids).await?;
+            super::topic::lock_live_topic_rows_in_tx(&txn, storage, &topic_ids).await?;
 
         for visible_topic_id in &topic_ids {
             let visible = apply_storefront_visibility(
-                forum_topic::Entity::find()
-                    .filter(forum_topic::Column::TenantId.eq(tenant_id))
+                storage
+                    .rows::<forum_topic::Entity>()
                     .filter(forum_topic::Column::Id.eq(*visible_topic_id)),
-                tenant_id,
+                storage.for_adapter(),
                 &route_scope,
                 &[],
             )
@@ -199,9 +198,8 @@ impl ForumTopicReadStateService {
             }
         }
 
-        lock_topic_read_state_scopes_in_tx(&txn, tenant_id, &[canonical_topic_id]).await?;
-        let state =
-            mark_topic_read_in_tx(&txn, tenant_id, canonical_topic_id, user_id, None).await?;
+        lock_topic_read_state_scopes_in_tx(&txn, storage, &[canonical_topic_id]).await?;
+        let state = mark_topic_read_in_tx(&txn, storage, canonical_topic_id, user_id, None).await?;
         txn.commit().await?;
         Ok(explicit_state(state))
     }
@@ -212,13 +210,13 @@ impl ForumTopicReadStateService {
     /// point are intentionally excluded and are picked up by a later operation.
     pub async fn mark_category_read(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         category_id: Uuid,
         security: SecurityContext,
         input: MarkForumTopicsReadBatchInput,
     ) -> ForumResult<MarkForumTopicsReadBatchResult> {
         self.mark_scope_read(
-            tenant_id,
+            storage,
             BulkReadScope::Category(category_id),
             security,
             input,
@@ -229,17 +227,17 @@ impl ForumTopicReadStateService {
     /// Marks all current tenant topics read in one bounded, resumable page.
     pub async fn mark_all_read(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         security: SecurityContext,
         input: MarkForumTopicsReadBatchInput,
     ) -> ForumResult<MarkForumTopicsReadBatchResult> {
-        self.mark_scope_read(tenant_id, BulkReadScope::Tenant, security, input)
+        self.mark_scope_read(storage, BulkReadScope::All, security, input)
             .await
     }
 
     async fn mark_scope_read(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         scope: BulkReadScope,
         security: SecurityContext,
         input: MarkForumTopicsReadBatchInput,
@@ -253,23 +251,22 @@ impl ForumTopicReadStateService {
         let cursor = input
             .cursor
             .as_deref()
-            .map(|value| decode_bulk_read_cursor(value, tenant_id, user_id, scope))
+            .map(|value| decode_bulk_read_cursor(value, storage, user_id, scope))
             .transpose()?;
         let snapshot_at = cursor
             .as_ref()
             .map(|cursor| cursor.snapshot_at)
             .unwrap_or_else(|| Utc::now().into());
 
-        let txn = self.db.begin().await?;
+        let txn = rustok_api::bound_table::begin_storage_write(&self.db).await?;
         let category_ids = match scope {
-            BulkReadScope::Tenant => None,
+            BulkReadScope::All => None,
             BulkReadScope::Category(category_id) => {
-                Some(category_subtree_ids_in_tx(&txn, tenant_id, category_id).await?)
+                Some(category_subtree_ids_in_tx(&txn, storage, category_id).await?)
             }
         };
 
-        let mut select = forum_topic::Entity::find()
-            .filter(forum_topic::Column::TenantId.eq(tenant_id))
+        let mut select = super::topic::live_topic_rows(storage)
             .filter(forum_topic::Column::Status.ne(TopicStatus::Archived))
             .filter(forum_topic::Column::CreatedAt.lte(snapshot_at));
         // Held topics are visible only to their author and moderators; a
@@ -308,15 +305,15 @@ impl ForumTopicReadStateService {
         topics.truncate(limit as usize);
 
         let topic_ids = topics.iter().map(|topic| topic.id).collect::<Vec<_>>();
-        lock_active_topic_read_state_writes_in_tx(&txn, tenant_id, &topic_ids).await?;
-        lock_topic_read_state_scopes_in_tx(&txn, tenant_id, &topic_ids).await?;
-        let public_positions = latest_public_positions_in_tx(&txn, tenant_id, &topic_ids).await?;
-        let topic_revisions = latest_topic_revisions_in_tx(&txn, tenant_id, &topic_ids).await?;
+        lock_active_topic_read_state_writes_in_tx(&txn, storage, &topic_ids).await?;
+        lock_topic_read_state_scopes_in_tx(&txn, storage, &topic_ids).await?;
+        let public_positions = latest_public_positions_in_tx(&txn, storage, &topic_ids).await?;
+        let topic_revisions = latest_topic_revisions_in_tx(&txn, storage, &topic_ids).await?;
         let now: sea_orm::prelude::DateTimeWithTimeZone = Utc::now().into();
         for topic in &topics {
             upsert_topic_read_high_water_in_tx(
                 &txn,
-                tenant_id,
+                storage,
                 user_id,
                 TopicReadHighWater {
                     topic_id: topic.id,
@@ -331,7 +328,7 @@ impl ForumTopicReadStateService {
         let next_cursor = has_more
             .then(|| {
                 topics.last().map(|topic| {
-                    encode_bulk_read_cursor(tenant_id, user_id, scope, &snapshot_at, topic)
+                    encode_bulk_read_cursor(storage, user_id, scope, &snapshot_at, topic)
                 })
             })
             .flatten();
@@ -379,13 +376,13 @@ fn validate_nonnegative(input: &MarkForumTopicReadInput) -> ForumResult<()> {
 
 async fn category_subtree_ids_in_tx(
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: StorageScope,
     root_category_id: Uuid,
 ) -> ForumResult<Vec<Uuid>> {
     category_subtree_ids_with_port_in_tx(
         &crate::ports::taxonomy::NoopForumTaxonomyPort,
         txn,
-        tenant_id,
+        storage,
         root_category_id,
     )
     .await
@@ -394,11 +391,11 @@ async fn category_subtree_ids_in_tx(
 async fn category_subtree_ids_with_port_in_tx(
     port: &dyn crate::ports::taxonomy::ForumTaxonomyPort,
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: StorageScope,
     root_category_id: Uuid,
 ) -> ForumResult<Vec<Uuid>> {
-    let categories = forum_category::Entity::find()
-        .filter(forum_category::Column::TenantId.eq(tenant_id))
+    let categories = storage
+        .rows::<forum_category::Entity>()
         .order_by_asc(forum_category::Column::Id)
         .limit(MAX_FORUM_CATEGORY_TREE_NODES + 1)
         .all(txn)
@@ -417,7 +414,7 @@ async fn category_subtree_ids_with_port_in_tx(
 
     let category_ids = categories.iter().map(|c| c.id).collect::<Vec<_>>();
     let parents = port
-        .load_category_parents(txn.into(), tenant_id, &category_ids)
+        .load_category_parents(txn.into(), storage.for_adapter(), &category_ids)
         .await?;
     crate::services::category_hierarchy::validate_category_parent_projection(
         &category_ids,
@@ -450,17 +447,17 @@ async fn category_subtree_ids_with_port_in_tx(
 
 async fn latest_public_positions_in_tx(
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: StorageScope,
     topic_ids: &[Uuid],
 ) -> ForumResult<HashMap<Uuid, i64>> {
     if topic_ids.is_empty() {
         return Ok(HashMap::new());
     }
-    let rows = forum_reply::Entity::find()
+    let rows = storage
+        .rows::<forum_reply::Entity>()
         .select_only()
         .column(forum_reply::Column::TopicId)
         .column_as(forum_reply::Column::Position.max(), "last_read_position")
-        .filter(forum_reply::Column::TenantId.eq(tenant_id))
         .filter(forum_reply::Column::TopicId.is_in(topic_ids.to_vec()))
         .filter(forum_reply::Column::Status.eq(ReplyStatus::Approved))
         .group_by(forum_reply::Column::TopicId)
@@ -475,17 +472,17 @@ async fn latest_public_positions_in_tx(
 
 async fn latest_topic_revisions_in_tx(
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: StorageScope,
     topic_ids: &[Uuid],
 ) -> ForumResult<HashMap<Uuid, i64>> {
     if topic_ids.is_empty() {
         return Ok(HashMap::new());
     }
-    let rows = forum_topic_revision::Entity::find()
+    let rows = storage
+        .rows::<forum_topic_revision::Entity>()
         .select_only()
         .column(forum_topic_revision::Column::TopicId)
         .column_as(forum_topic_revision::Column::Id.max(), "last_read_revision")
-        .filter(forum_topic_revision::Column::TenantId.eq(tenant_id))
         .filter(forum_topic_revision::Column::TopicId.is_in(topic_ids.to_vec()))
         .group_by(forum_topic_revision::Column::TopicId)
         .into_tuple::<(Uuid, Option<i64>)>()
@@ -499,13 +496,13 @@ async fn latest_topic_revisions_in_tx(
 
 async fn mark_topic_read_in_tx(
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: StorageScope,
     topic_id: Uuid,
     user_id: Uuid,
     input: Option<&MarkForumTopicReadInput>,
 ) -> ForumResult<forum_topic_read_state::Model> {
-    let latest_public_position = forum_reply::Entity::find()
-        .filter(forum_reply::Column::TenantId.eq(tenant_id))
+    let latest_public_position = storage
+        .rows::<forum_reply::Entity>()
         .filter(forum_reply::Column::TopicId.eq(topic_id))
         .filter(forum_reply::Column::Status.eq(ReplyStatus::Approved))
         .order_by_desc(forum_reply::Column::Position)
@@ -513,8 +510,8 @@ async fn mark_topic_read_in_tx(
         .await?
         .map(|reply| reply.position)
         .unwrap_or(0);
-    let latest_topic_revision = forum_topic_revision::Entity::find()
-        .filter(forum_topic_revision::Column::TenantId.eq(tenant_id))
+    let latest_topic_revision = storage
+        .rows::<forum_topic_revision::Entity>()
         .filter(forum_topic_revision::Column::TopicId.eq(topic_id))
         .order_by_desc(forum_topic_revision::Column::Id)
         .one(txn)
@@ -545,7 +542,7 @@ async fn mark_topic_read_in_tx(
     let now: sea_orm::prelude::DateTimeWithTimeZone = Utc::now().into();
     upsert_topic_read_high_water_in_tx(
         txn,
-        tenant_id,
+        storage,
         user_id,
         TopicReadHighWater {
             topic_id,
@@ -555,71 +552,64 @@ async fn mark_topic_read_in_tx(
         &now,
     )
     .await?;
-    load_explicit_state_in_tx(txn, tenant_id, topic_id, user_id).await
+    load_explicit_state_in_tx(txn, storage, topic_id, user_id).await
 }
 
 async fn upsert_topic_read_high_water_in_tx(
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: StorageScope,
     user_id: Uuid,
     high_water: TopicReadHighWater,
     observed_at: &sea_orm::prelude::DateTimeWithTimeZone,
 ) -> ForumResult<()> {
-    forum_topic_read_state::Entity::insert(forum_topic_read_state::ActiveModel {
-        tenant_id: Set(tenant_id),
-        topic_id: Set(high_water.topic_id),
-        user_id: Set(user_id),
-        last_read_position: Set(high_water.last_read_position),
-        last_read_revision: Set(high_water.last_read_revision),
-        created_at: Set(*observed_at),
-        updated_at: Set(*observed_at),
-    })
-    .on_conflict(
-        OnConflict::columns([
-            forum_topic_read_state::Column::TenantId,
-            forum_topic_read_state::Column::TopicId,
-            forum_topic_read_state::Column::UserId,
-        ])
-        .do_nothing()
-        .to_owned(),
-    )
-    .exec_without_returning(txn)
-    .await?;
-
-    forum_topic_read_state::Entity::update_many()
-        .filter(forum_topic_read_state::Column::TenantId.eq(tenant_id))
-        .filter(forum_topic_read_state::Column::TopicId.eq(high_water.topic_id))
-        .filter(forum_topic_read_state::Column::UserId.eq(user_id))
-        .filter(forum_topic_read_state::Column::LastReadPosition.lt(high_water.last_read_position))
-        .set(forum_topic_read_state::ActiveModel {
-            last_read_position: Set(high_water.last_read_position),
-            ..Default::default()
-        })
-        .exec(txn)
+    use forum_topic_read_state::Column;
+    let row = forum_topic_read_state::Model {
+        topic_id: high_water.topic_id,
+        user_id,
+        last_read_position: high_water.last_read_position,
+        last_read_revision: high_water.last_read_revision,
+        created_at: *observed_at,
+        updated_at: *observed_at,
+    };
+    storage
+        .upsert_on::<forum_topic_read_state::Entity>(txn, row, &[])
         .await?;
 
+    // Each high-water advances independently. Only a command covering both
+    // previous values may refresh the timestamp, even on an exact replay.
+    let position = high_water.last_read_position;
+    let revision = high_water.last_read_revision;
+    let covers_both = Condition::all()
+        .add(Column::LastReadPosition.lte(position))
+        .add(Column::LastReadRevision.lte(revision));
     forum_topic_read_state::Entity::update_many()
-        .filter(forum_topic_read_state::Column::TenantId.eq(tenant_id))
-        .filter(forum_topic_read_state::Column::TopicId.eq(high_water.topic_id))
-        .filter(forum_topic_read_state::Column::UserId.eq(user_id))
-        .filter(forum_topic_read_state::Column::LastReadRevision.lt(high_water.last_read_revision))
-        .set(forum_topic_read_state::ActiveModel {
-            last_read_revision: Set(high_water.last_read_revision),
-            ..Default::default()
-        })
-        .exec(txn)
-        .await?;
-
-    forum_topic_read_state::Entity::update_many()
-        .filter(forum_topic_read_state::Column::TenantId.eq(tenant_id))
-        .filter(forum_topic_read_state::Column::TopicId.eq(high_water.topic_id))
-        .filter(forum_topic_read_state::Column::UserId.eq(user_id))
-        .filter(forum_topic_read_state::Column::LastReadPosition.lte(high_water.last_read_position))
-        .filter(forum_topic_read_state::Column::LastReadRevision.lte(high_water.last_read_revision))
-        .set(forum_topic_read_state::ActiveModel {
-            updated_at: Set(*observed_at),
-            ..Default::default()
-        })
+        .filter(storage.predicate::<forum_topic_read_state::Entity>())
+        .filter(Column::TopicId.eq(high_water.topic_id))
+        .filter(Column::UserId.eq(user_id))
+        .filter(
+            Condition::any()
+                .add(covers_both.clone())
+                .add(Column::LastReadPosition.lt(position))
+                .add(Column::LastReadRevision.lt(revision)),
+        )
+        .col_expr(
+            Column::LastReadPosition,
+            Expr::case(Column::LastReadPosition.lt(position), position)
+                .finally(Expr::col(Column::LastReadPosition))
+                .into(),
+        )
+        .col_expr(
+            Column::LastReadRevision,
+            Expr::case(Column::LastReadRevision.lt(revision), revision)
+                .finally(Expr::col(Column::LastReadRevision))
+                .into(),
+        )
+        .col_expr(
+            Column::UpdatedAt,
+            Expr::case(covers_both, *observed_at)
+                .finally(Expr::col(Column::UpdatedAt))
+                .into(),
+        )
         .exec(txn)
         .await?;
 
@@ -628,12 +618,12 @@ async fn upsert_topic_read_high_water_in_tx(
 
 async fn load_explicit_state_in_tx(
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: StorageScope,
     topic_id: Uuid,
     user_id: Uuid,
 ) -> ForumResult<forum_topic_read_state::Model> {
-    forum_topic_read_state::Entity::find()
-        .filter(forum_topic_read_state::Column::TenantId.eq(tenant_id))
+    storage
+        .rows::<forum_topic_read_state::Entity>()
         .filter(forum_topic_read_state::Column::TopicId.eq(topic_id))
         .filter(forum_topic_read_state::Column::UserId.eq(user_id))
         .one(txn)
@@ -646,14 +636,15 @@ async fn load_explicit_state_in_tx(
 }
 
 fn encode_bulk_read_cursor(
-    tenant_id: Uuid,
+    storage: StorageScope,
     user_id: Uuid,
     scope: BulkReadScope,
     snapshot_at: &sea_orm::prelude::DateTimeWithTimeZone,
     topic: &forum_topic::Model,
 ) -> String {
     format!(
-        "{BULK_READ_CURSOR_VERSION}|{tenant_id}|{user_id}|{}|{}|{}|{}",
+        "{BULK_READ_CURSOR_VERSION}|{}|{user_id}|{}|{}|{}|{}",
+        storage.for_adapter(),
         scope.cursor_token(),
         snapshot_at.to_rfc3339_opts(SecondsFormat::Nanos, true),
         topic.created_at.to_rfc3339_opts(SecondsFormat::Nanos, true),
@@ -663,14 +654,14 @@ fn encode_bulk_read_cursor(
 
 fn decode_bulk_read_cursor(
     value: &str,
-    expected_tenant_id: Uuid,
+    expected_storage: StorageScope,
     expected_user_id: Uuid,
     expected_scope: BulkReadScope,
 ) -> ForumResult<BulkReadCursor> {
     let expected_scope_token = expected_scope.cursor_token();
     let mut parts = value.splitn(7, '|');
     if parts.next() != Some(BULK_READ_CURSOR_VERSION)
-        || parts.next() != Some(expected_tenant_id.to_string().as_str())
+        || parts.next() != Some(expected_storage.for_adapter().to_string().as_str())
         || parts.next() != Some(expected_user_id.to_string().as_str())
         || parts.next() != Some(expected_scope_token.as_str())
     {
@@ -704,11 +695,11 @@ fn invalid_bulk_read_cursor() -> ForumError {
 
 async fn ensure_topic_exists(
     db: &DatabaseConnection,
-    tenant_id: Uuid,
+    storage: StorageScope,
     topic_id: Uuid,
 ) -> ForumResult<()> {
-    forum_topic::Entity::find_by_id(topic_id)
-        .filter(forum_topic::Column::TenantId.eq(tenant_id))
+    super::topic::live_topic_rows(storage)
+        .filter(forum_topic::Column::Id.eq(topic_id))
         .one(db)
         .await?
         .map(|_| ())
@@ -717,7 +708,6 @@ async fn ensure_topic_exists(
 
 fn explicit_state(model: forum_topic_read_state::Model) -> ForumTopicReadState {
     ForumTopicReadState {
-        tenant_id: model.tenant_id,
         topic_id: model.topic_id,
         user_id: Some(model.user_id),
         last_read_position: model.last_read_position,
@@ -728,9 +718,8 @@ fn explicit_state(model: forum_topic_read_state::Model) -> ForumTopicReadState {
     }
 }
 
-fn implicit_state(tenant_id: Uuid, topic_id: Uuid, user_id: Option<Uuid>) -> ForumTopicReadState {
+fn implicit_state(topic_id: Uuid, user_id: Option<Uuid>) -> ForumTopicReadState {
     ForumTopicReadState {
-        tenant_id,
         topic_id,
         user_id,
         last_read_position: 0,
@@ -795,14 +784,14 @@ impl ForumVisibilityScopedReadStateService {
     /// Marks the exact currently visible topics in one category subtree read.
     pub async fn mark_category_read_with_audience_context(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         category_id: Uuid,
         security: SecurityContext,
         context: rustok_api::PortContext,
         input: MarkForumTopicsReadBatchInput,
     ) -> ForumResult<MarkForumTopicsReadBatchResult> {
         self.mark_scope_read_with_audience_context(
-            tenant_id,
+            storage,
             BulkReadScope::Category(category_id),
             security,
             context,
@@ -814,14 +803,14 @@ impl ForumVisibilityScopedReadStateService {
     /// Marks the exact currently visible topics in the tenant storefront read.
     pub async fn mark_all_read_with_audience_context(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         security: SecurityContext,
         context: rustok_api::PortContext,
         input: MarkForumTopicsReadBatchInput,
     ) -> ForumResult<MarkForumTopicsReadBatchResult> {
         self.mark_scope_read_with_audience_context(
-            tenant_id,
-            BulkReadScope::Tenant,
+            storage,
+            BulkReadScope::All,
             security,
             context,
             input,
@@ -838,16 +827,16 @@ impl ForumVisibilityScopedReadStateService {
     /// existence through read-state responses.
     pub async fn get_topic_read_state_with_audience_context(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         topic_id: Uuid,
         security: SecurityContext,
         context: rustok_api::PortContext,
     ) -> ForumResult<ForumTopicReadState> {
         enforce_scope(&security, Resource::ForumTopics, Action::Read)?;
-        self.require_topic_owner_visible(tenant_id, topic_id, &security, context)
+        self.require_topic_owner_visible(storage, topic_id, &security, context)
             .await?;
         ForumTopicReadStateService::new(self.db.clone())
-            .get_topic_read_state(tenant_id, topic_id, security)
+            .get_topic_read_state(storage, topic_id, security)
             .await
     }
 
@@ -858,14 +847,14 @@ impl ForumVisibilityScopedReadStateService {
     /// in that transaction.
     pub async fn mark_topic_read_with_audience_context(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         topic_id: Uuid,
         security: SecurityContext,
         context: rustok_api::PortContext,
         input: MarkForumTopicReadInput,
     ) -> ForumResult<ForumTopicReadState> {
         self.mark_topic_read_with_audience_context_inner(
-            tenant_id,
+            storage,
             topic_id,
             security,
             context,
@@ -879,7 +868,7 @@ impl ForumVisibilityScopedReadStateService {
     /// richer audience checks share the transaction with the read-state write.
     pub async fn mark_topic_read_current_with_audience_context(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         topic_id: Uuid,
         security: SecurityContext,
         context: rustok_api::PortContext,
@@ -887,7 +876,7 @@ impl ForumVisibilityScopedReadStateService {
         let route_scope =
             ForumTopicVisibilityScope::storefront_for_viewer(context.channel.as_deref(), true)?;
         self.mark_topic_read_with_audience_context_inner(
-            tenant_id,
+            storage,
             topic_id,
             security,
             context,
@@ -899,7 +888,7 @@ impl ForumVisibilityScopedReadStateService {
 
     async fn mark_topic_read_with_audience_context_inner(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         topic_id: Uuid,
         security: SecurityContext,
         context: rustok_api::PortContext,
@@ -911,7 +900,7 @@ impl ForumVisibilityScopedReadStateService {
             &security,
             "Authenticated user context is required to mark a topic read",
         )?;
-        validate_visibility_bulk_context(tenant_id, &context)?;
+        validate_visibility_bulk_context(storage, &context)?;
         if let Some(input) = input.as_ref() {
             validate_nonnegative(input)?;
         }
@@ -919,16 +908,16 @@ impl ForumVisibilityScopedReadStateService {
             security, context,
         )?;
 
-        let txn = self.db.begin().await?;
+        let txn = rustok_api::bound_table::begin_storage_write(&self.db).await?;
         // Category and topic audience policy writers acquire this same tree
         // scope before changing inherited or topic-local policy.
-        lock_category_tree_in_tx(&txn, tenant_id).await?;
+        lock_category_tree_in_tx(&txn, storage.for_adapter()).await?;
 
         let (read_topic_id, visibility_topic_ids) = if storefront_scope.is_some() {
             let resolution =
                 super::topic_canonical_resolution::ForumTopicCanonicalResolutionService::resolve_unchecked_in(
                     &txn,
-                    tenant_id,
+                    storage.for_adapter(),
                     topic_id,
                 )
                 .await?;
@@ -937,20 +926,20 @@ impl ForumVisibilityScopedReadStateService {
             ids.sort_unstable();
             ids.dedup();
             let _locked_topics =
-                lock_topic_rows_for_read_state_in_tx(&txn, tenant_id, &ids).await?;
+                super::topic::lock_live_topic_rows_in_tx(&txn, storage, &ids).await?;
             (canonical_topic_id, ids)
         } else {
-            let topic = lock_active_topic_read_state_write_in_tx(&txn, tenant_id, topic_id).await?;
+            let topic = lock_active_topic_read_state_write_in_tx(&txn, storage, topic_id).await?;
             (topic.id, vec![topic.id])
         };
 
         if let Some(route_scope) = storefront_scope.as_ref() {
             for visible_topic_id in &visibility_topic_ids {
                 let route_visible = apply_storefront_visibility(
-                    forum_topic::Entity::find()
-                        .filter(forum_topic::Column::TenantId.eq(tenant_id))
+                    storage
+                        .rows::<forum_topic::Entity>()
                         .filter(forum_topic::Column::Id.eq(*visible_topic_id)),
-                    tenant_id,
+                    storage.for_adapter(),
                     route_scope,
                     &[],
                 )
@@ -971,28 +960,33 @@ impl ForumVisibilityScopedReadStateService {
             .with_taxonomy_port(self.taxonomy_port.clone());
         for visible_topic_id in &visibility_topic_ids {
             if !visibility
-                .is_topic_owner_visible_in_tx(&txn, tenant_id, *visible_topic_id, &viewer)
+                .is_topic_owner_visible_in_tx(
+                    &txn,
+                    storage.for_adapter(),
+                    *visible_topic_id,
+                    &viewer,
+                )
                 .await?
             {
                 return Err(ForumError::TopicNotFound(topic_id));
             }
         }
 
-        lock_topic_read_state_scopes_in_tx(&txn, tenant_id, &[read_topic_id]).await?;
+        lock_topic_read_state_scopes_in_tx(&txn, storage, &[read_topic_id]).await?;
         let state =
-            mark_topic_read_in_tx(&txn, tenant_id, read_topic_id, user_id, input.as_ref()).await?;
+            mark_topic_read_in_tx(&txn, storage, read_topic_id, user_id, input.as_ref()).await?;
         txn.commit().await?;
         Ok(explicit_state(state))
     }
 
     async fn require_topic_owner_visible(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         topic_id: Uuid,
         security: &SecurityContext,
         context: rustok_api::PortContext,
     ) -> ForumResult<()> {
-        validate_visibility_bulk_context(tenant_id, &context)?;
+        validate_visibility_bulk_context(storage, &context)?;
         let viewer = if security.user_id.is_some() {
             super::topic_audience_visibility::ForumTopicAudienceViewer::authenticated(
                 security.clone(),
@@ -1006,7 +1000,7 @@ impl ForumVisibilityScopedReadStateService {
             self.audience_facts.clone(),
         )
         .with_taxonomy_port(self.taxonomy_port.clone())
-        .is_topic_owner_visible(tenant_id, topic_id, &viewer)
+        .is_topic_owner_visible(storage.for_adapter(), topic_id, &viewer)
         .await?;
         if !visible {
             return Err(ForumError::TopicNotFound(topic_id));
@@ -1016,7 +1010,7 @@ impl ForumVisibilityScopedReadStateService {
 
     async fn mark_scope_read_with_audience_context(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         scope: BulkReadScope,
         security: SecurityContext,
         context: rustok_api::PortContext,
@@ -1027,7 +1021,7 @@ impl ForumVisibilityScopedReadStateService {
             &security,
             "Authenticated user context is required to mark visible forum topics read",
         )?;
-        validate_visibility_bulk_context(tenant_id, &context)?;
+        validate_visibility_bulk_context(storage, &context)?;
         let limit = validated_bulk_read_limit(input.limit)?;
 
         let route_scope =
@@ -1039,7 +1033,7 @@ impl ForumVisibilityScopedReadStateService {
             .map(|value| {
                 decode_visibility_bulk_read_cursor(
                     value,
-                    tenant_id,
+                    storage,
                     user_id,
                     scope,
                     &channel_scope_token,
@@ -1064,10 +1058,10 @@ impl ForumVisibilityScopedReadStateService {
         // Candidate selection, policy evaluation and writes share one serialized
         // transaction. A concurrent audience revocation cannot slip between the
         // visibility check and the read-state upsert.
-        let txn = self.db.begin().await?;
-        lock_category_tree_in_tx(&txn, tenant_id).await?;
+        let txn = rustok_api::bound_table::begin_storage_write(&self.db).await?;
+        lock_category_tree_in_tx(&txn, storage.for_adapter()).await?;
         let category_ids = match scope {
-            BulkReadScope::Tenant => None,
+            BulkReadScope::All => None,
             BulkReadScope::Category(category_id) => {
                 let category_visible = super::category_audience_visibility::ForumCategoryAudienceVisibilityService::new(
                     self.db.clone(),
@@ -1076,7 +1070,7 @@ impl ForumVisibilityScopedReadStateService {
                 .with_taxonomy_port(self.taxonomy_port.clone())
                 .is_authenticated_category_visible_in_tx(
                     &txn,
-                    tenant_id,
+                    storage.for_adapter(),
                     category_id,
                     &category_viewer,
                 )
@@ -1088,7 +1082,7 @@ impl ForumVisibilityScopedReadStateService {
                     category_subtree_ids_with_port_in_tx(
                         self.taxonomy_port.as_ref(),
                         &txn,
-                        tenant_id,
+                        storage,
                         category_id,
                     )
                     .await?,
@@ -1096,8 +1090,7 @@ impl ForumVisibilityScopedReadStateService {
             }
         };
 
-        let mut select = forum_topic::Entity::find()
-            .filter(forum_topic::Column::TenantId.eq(tenant_id))
+        let mut select = super::topic::live_topic_rows(storage)
             .filter(forum_topic::Column::Status.ne(TopicStatus::Archived))
             .filter(forum_topic::Column::CreatedAt.lte(snapshot_at));
         if let Some(category_ids) = category_ids {
@@ -1126,7 +1119,7 @@ impl ForumVisibilityScopedReadStateService {
 
         let candidate_ids = candidates.iter().map(|topic| topic.id).collect::<Vec<_>>();
         let locked_topics =
-            lock_topic_rows_for_read_state_in_tx(&txn, tenant_id, &candidate_ids).await?;
+            super::topic::lock_live_topic_rows_in_tx(&txn, storage, &candidate_ids).await?;
         let mut locked_by_id = locked_topics
             .into_iter()
             .map(|topic| (topic.id, topic))
@@ -1149,10 +1142,10 @@ impl ForumVisibilityScopedReadStateService {
         let mut visible_topic_ids = Vec::with_capacity(topics.len());
         for topic in &topics {
             let route_visible = apply_storefront_visibility(
-                forum_topic::Entity::find()
-                    .filter(forum_topic::Column::TenantId.eq(tenant_id))
+                storage
+                    .rows::<forum_topic::Entity>()
                     .filter(forum_topic::Column::Id.eq(topic.id)),
-                tenant_id,
+                storage.for_adapter(),
                 &route_scope,
                 &[],
             )
@@ -1161,7 +1154,12 @@ impl ForumVisibilityScopedReadStateService {
             .is_some();
             if route_visible
                 && visibility
-                    .is_topic_owner_visible_in_tx(&txn, tenant_id, topic.id, &topic_viewer)
+                    .is_topic_owner_visible_in_tx(
+                        &txn,
+                        storage.for_adapter(),
+                        topic.id,
+                        &topic_viewer,
+                    )
                     .await?
             {
                 visible_topic_ids.push(topic.id);
@@ -1169,16 +1167,16 @@ impl ForumVisibilityScopedReadStateService {
         }
 
         if !visible_topic_ids.is_empty() {
-            lock_topic_read_state_scopes_in_tx(&txn, tenant_id, &visible_topic_ids).await?;
+            lock_topic_read_state_scopes_in_tx(&txn, storage, &visible_topic_ids).await?;
             let public_positions =
-                latest_public_positions_in_tx(&txn, tenant_id, &visible_topic_ids).await?;
+                latest_public_positions_in_tx(&txn, storage, &visible_topic_ids).await?;
             let topic_revisions =
-                latest_topic_revisions_in_tx(&txn, tenant_id, &visible_topic_ids).await?;
+                latest_topic_revisions_in_tx(&txn, storage, &visible_topic_ids).await?;
             let observed_at: sea_orm::prelude::DateTimeWithTimeZone = Utc::now().into();
             for topic_id in &visible_topic_ids {
                 upsert_topic_read_high_water_in_tx(
                     &txn,
-                    tenant_id,
+                    storage,
                     user_id,
                     TopicReadHighWater {
                         topic_id: *topic_id,
@@ -1194,7 +1192,7 @@ impl ForumVisibilityScopedReadStateService {
         let next_cursor = if has_more {
             topics.last().map(|topic| {
                 encode_visibility_bulk_read_cursor(
-                    tenant_id,
+                    storage,
                     user_id,
                     scope,
                     &channel_scope_token,
@@ -1218,15 +1216,15 @@ impl ForumVisibilityScopedReadStateService {
 }
 
 fn validate_visibility_bulk_context(
-    tenant_id: Uuid,
+    storage: StorageScope,
     context: &rustok_api::PortContext,
 ) -> ForumResult<()> {
-    let context_tenant_id = Uuid::parse_str(&context.tenant_id).map_err(|_| {
+    let binding = StorageScope::from_port(context).map_err(|_| {
         ForumError::Validation(
             "Forum visibility-scoped bulk read context tenant is invalid".to_string(),
         )
     })?;
-    if context_tenant_id != tenant_id {
+    if binding != storage {
         return Err(ForumError::Validation(
             "Forum visibility-scoped bulk read context tenant does not match the request"
                 .to_string(),
@@ -1244,7 +1242,7 @@ fn visibility_channel_scope_token(channel_slug: Option<&str>) -> String {
 }
 
 fn encode_visibility_bulk_read_cursor(
-    tenant_id: Uuid,
+    storage: StorageScope,
     user_id: Uuid,
     scope: BulkReadScope,
     channel_scope_token: &str,
@@ -1252,7 +1250,8 @@ fn encode_visibility_bulk_read_cursor(
     topic: &forum_topic::Model,
 ) -> String {
     format!(
-        "{VISIBILITY_BULK_READ_CURSOR_VERSION}|{tenant_id}|{user_id}|{}|{channel_scope_token}|{}|{}|{}",
+        "{VISIBILITY_BULK_READ_CURSOR_VERSION}|{}|{user_id}|{}|{channel_scope_token}|{}|{}|{}",
+        storage.for_adapter(),
         scope.cursor_token(),
         snapshot_at.to_rfc3339_opts(SecondsFormat::Nanos, true),
         topic.created_at.to_rfc3339_opts(SecondsFormat::Nanos, true),
@@ -1262,17 +1261,17 @@ fn encode_visibility_bulk_read_cursor(
 
 fn decode_visibility_bulk_read_cursor(
     value: &str,
-    expected_tenant_id: Uuid,
+    expected_storage: StorageScope,
     expected_user_id: Uuid,
     expected_scope: BulkReadScope,
     expected_channel_scope_token: &str,
 ) -> ForumResult<VisibilityBulkReadCursor> {
-    let expected_tenant = expected_tenant_id.to_string();
+    let expected_binding = expected_storage.for_adapter().to_string();
     let expected_user = expected_user_id.to_string();
     let expected_scope_token = expected_scope.cursor_token();
     let mut parts = value.splitn(8, '|');
     if parts.next() != Some(VISIBILITY_BULK_READ_CURSOR_VERSION)
-        || parts.next() != Some(expected_tenant.as_str())
+        || parts.next() != Some(expected_binding.as_str())
         || parts.next() != Some(expected_user.as_str())
         || parts.next() != Some(expected_scope_token.as_str())
         || parts.next() != Some(expected_channel_scope_token)

@@ -1,0 +1,18 @@
+[package]
+name = "rustok-notifications-embedded"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Native Notifications source registration and reconciliation factory"
+readme = "README.md"
+
+[dependencies]
+rustok-api = { workspace = true, features = ["runtime"] }
+rustok-core.workspace = true
+rustok-notifications-ports.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true

@@ -25,8 +25,8 @@ function rejectMarker(source, marker, label) {
   if (source.includes(marker)) failures.push(`${label}: forbidden ${marker}`);
 }
 
-const ownerPath = "crates/modules/rustok-forum/src/services/read_tracking_audience.rs";
-const storefrontOwnerPath = "crates/modules/rustok-forum/src/services/storefront_read_state_bulk.rs";
+const ownerPath = "crates/modules/rustok-forum/src/services/read_tracking.rs";
+const storefrontOwnerPath = "crates/modules/rustok-forum/src/services/storefront_read_state.rs";
 const servicesPath = "crates/modules/rustok-forum/src/services/mod.rs";
 const libPath = "crates/modules/rustok-forum/src/lib.rs";
 const contextPath = "crates/modules/rustok-forum/src/topic_read_transport.rs";
@@ -36,7 +36,7 @@ const runtimePath = "crates/modules/rustok-forum/src/graphql/runtime_data.rs";
 const storefrontGraphqlPath = "crates/modules/rustok-forum/src/graphql/storefront_read_state.rs";
 const storefrontSelectorPath = "crates/modules/rustok-forum/storefront/src/transport/mod.rs";
 const storefrontGraphqlAdapterPath = "crates/modules/rustok-forum/storefront/src/transport/graphql_adapter.rs";
-const storefrontNativeAdapterPath = "crates/modules/rustok-forum/storefront/src/transport/native_server_adapter_bulk.rs";
+const storefrontNativeAdapterPath = "crates/modules/rustok-forum/storefront/src/transport/native_server_adapter.rs";
 const sqliteTestPath = "crates/modules/rustok-forum/tests/topic_visibility_bulk_read_state_sqlite.rs";
 const transportTestPath = "crates/modules/rustok-forum/tests/read_state_transport_contract.rs";
 const storefrontTestPath = "crates/modules/rustok-forum/tests/storefront_read_state_contract.rs";
@@ -44,7 +44,7 @@ const contractPath = "crates/modules/rustok-forum/contracts/forum-visibility-sco
 const upstreamPath = "crates/modules/rustok-forum/contracts/forum-projection-invalidation.json";
 const rebuildPath = "crates/modules/rustok-forum/contracts/forum-search-rebuild-scope-preservation.json";
 const approvedReplyPath = "crates/modules/rustok-forum/contracts/forum-approved-reply-search.json";
-const notePath = "crates/modules/rustok-forum/docs/forum-20bl-visibility-scoped-bulk-read.md";
+const notePath = "crates/modules/rustok-forum/docs/README.md";
 
 const owner = read(ownerPath);
 const storefrontOwner = read(storefrontOwnerPath);
@@ -117,8 +117,8 @@ for (const marker of [
   requireMarker(storefrontOwner, marker, storefrontOwnerPath);
 }
 for (const marker of [
-  'include!("read_tracking_audience.rs")',
-  'include!("storefront_read_state_bulk.rs")',
+  'pub mod read_tracking;',
+  'pub mod storefront_read_state;',
   "ForumVisibilityScopedReadStateService",
 ]) {
   requireMarker(services, marker, servicesPath);
@@ -214,7 +214,7 @@ requireMarker(transportTest, "category_and_all_read_transports_use_exact_visibil
 for (const marker of [
   "markForumStorefrontCategoryRead",
   "markAllForumStorefrontTopicsRead",
-  "NATIVE_BULK_ADAPTER",
+  "NATIVE_ADAPTER",
 ]) {
   requireMarker(storefrontTest, marker, storefrontTestPath);
 }

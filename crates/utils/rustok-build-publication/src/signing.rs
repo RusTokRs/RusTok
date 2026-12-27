@@ -4,8 +4,14 @@ use std::{
     time::Duration,
 };
 
-use rustok_modules::{COSIGN_OCI_TAGGED_EVIDENCE_FLAG, OciArtifactReference};
+use rustok_modules::{
+    COSIGN_OCI_TAGGED_EVIDENCE_FLAG, OciArtifactPublicationTarget, OciArtifactReference,
+};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use thiserror::Error;
+
+use crate::CosignSigningEnvironment;
 use tokio::{
     io::AsyncReadExt,
     sync::Mutex,
@@ -35,12 +41,52 @@ impl CosignAttestationPredicate {
     }
 }
 
+/// Deployment-selected signing mode, never a request-level switch or fallback.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CosignSigningMode {
+    TransparencyRequired,
+    PrivateKeyOnly,
+}
+
+impl std::str::FromStr for CosignSigningMode {
+    type Err = String;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        match value {
+            "transparency_required" => Ok(Self::TransparencyRequired),
+            "private_key_only" => Ok(Self::PrivateKeyOnly),
+            _ => {
+                Err("Cosign signing mode must be transparency_required or private_key_only".into())
+            }
+        }
+    }
+}
+
+impl CosignSigningMode {
+    fn configure(self, command: &mut Command) {
+        // The pinned legacy OCI-tagged evidence contract already opts out of
+        // the new bundle format. Explicitly require or prohibit log upload;
+        // Cosign's default signing config cannot be combined with no log.
+        command.args([
+            "--use-signing-config=false",
+            match self {
+                Self::TransparencyRequired => "--tlog-upload=true",
+                Self::PrivateKeyOnly => "--tlog-upload=false",
+            },
+        ]);
+    }
+}
+
 const COSIGN_HOME_ENV: &str = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
 
 pub struct CosignArtifactSigner {
     program: PathBuf,
     program_digest: String,
     key_reference: String,
+    target: OciArtifactPublicationTarget,
+    mode: CosignSigningMode,
+    environment: CosignSigningEnvironment,
     // Take the cache out of its slot before a launch. Cancellation, timeout
     // or failed settlement drops that generation; the next invocation can
     // never use a directory that an abandoned updater may still access.
@@ -53,6 +99,8 @@ impl std::fmt::Debug for CosignArtifactSigner {
             .field("program", &self.program)
             .field("program_digest", &self.program_digest)
             .field("key_reference", &self.key_reference)
+            .field("target", &self.target)
+            .field("mode", &self.mode)
             .finish()
     }
 }
@@ -74,8 +122,14 @@ impl CosignArtifactSigner {
         program: PathBuf,
         program_digest: String,
         key_reference: String,
+        target: OciArtifactPublicationTarget,
+        mode: CosignSigningMode,
+        environment: CosignSigningEnvironment,
     ) -> Result<Self, String> {
         validate_publication_process_host()?;
+        environment.validate_mounted_paths()?;
+        OciArtifactReference::validate_canonical_repository(&target.registry, &target.repository)
+            .map_err(|error| error.to_string())?;
         validate_fixed_program(&program, &program_digest, "Cosign program")?;
         if !is_kms_key_reference(&key_reference) {
             return Err("Cosign key reference must use an approved KMS provider URI".to_string());
@@ -86,6 +140,9 @@ impl CosignArtifactSigner {
             program,
             program_digest,
             key_reference,
+            target,
+            mode,
+            environment,
             trust_home: Mutex::new(Some(trust_home)),
         })
     }
@@ -94,15 +151,56 @@ impl CosignArtifactSigner {
         validate_publication_process_host().is_ok()
             && validate_fixed_program(&self.program, &self.program_digest, "Cosign program").is_ok()
             && is_kms_key_reference(&self.key_reference)
+            && self.environment.validate_mounted_paths().is_ok()
+    }
+
+    /// The fixed deployment identity must match before credentials or uploads.
+    pub fn authorizes_target(&self, target: &OciArtifactPublicationTarget) -> bool {
+        self.target == *target
+    }
+
+    /// Non-secret configuration identity used to fence exact local result replay.
+    /// Provider credentials may rotate without changing the signer authority;
+    /// current trust is always decided by the independent verifier.
+    pub fn authority_digest(&self) -> Result<String, CosignSigningError> {
+        let bytes = serde_json::to_vec(&(
+            &self.program_digest,
+            &self.key_reference,
+            &self.target,
+            self.mode,
+        ))
+        .map_err(|_| CosignSigningError::Unavailable("signing authority encoding failed".into()))?;
+        let mut hasher = Sha256::new();
+        hasher.update(b"rustok.cosign.signing-authority\0");
+        hasher.update(bytes);
+        Ok(format!("sha256:{}", hex::encode(hasher.finalize())))
+    }
+
+    fn authorize_reference(
+        &self,
+        artifact: &OciArtifactReference,
+    ) -> Result<(), CosignSigningError> {
+        artifact
+            .validate()
+            .map_err(|_| CosignSigningError::Rejected)?;
+        if self.target.registry != artifact.registry
+            || self.target.repository != artifact.repository
+        {
+            return Err(CosignSigningError::Rejected);
+        }
+        Ok(())
     }
 
     fn command(&self, docker_config: &Path, trust_home: &Path) -> Command {
         let mut command = Command::new(&self.program);
+        self.environment.configure(&mut command);
         command
-            .env_clear()
             .env("DOCKER_CONFIG", docker_config)
             // Sigstore TUF defaults to a cache relative to the user's home.
             .env(COSIGN_HOME_ENV, trust_home)
+            .env("TUF_ROOT", trust_home.join(".sigstore/root"))
+            .env("TMPDIR", trust_home)
+            .current_dir(trust_home)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null());
@@ -125,6 +223,9 @@ impl CosignArtifactSigner {
         // against their original expiry, not merely current validity.
         ensure_signing_authority(credentials, deadline)?;
         validate_publication_process_host().map_err(CosignSigningError::Unavailable)?;
+        self.environment
+            .validate_mounted_paths()
+            .map_err(CosignSigningError::Unavailable)?;
         let docker_config =
             credentials.write_cosign_docker_config(&artifact.registry, &artifact.repository)?;
         let trust_home = match cache.take() {
@@ -137,6 +238,9 @@ impl CosignArtifactSigner {
         // File staging and hashing count against the original deadline. A
         // queued caller must never rely on a pre-lock binary or lease check.
         validate_fixed_program(&self.program, &self.program_digest, "Cosign program")
+            .map_err(CosignSigningError::Unavailable)?;
+        self.environment
+            .validate_mounted_paths()
             .map_err(CosignSigningError::Unavailable)?;
         ensure_signing_authority(credentials, deadline)?;
         run_cosign(&mut command, deadline).await?;
@@ -161,19 +265,18 @@ impl CosignArtifactSigner {
         credentials: &RegistryCredentialLease,
         deadline: Instant,
     ) -> Result<(), CosignSigningError> {
-        artifact
-            .validate()
-            .map_err(|_| CosignSigningError::Rejected)?;
+        self.authorize_reference(artifact)?;
         self.run_command(artifact, credentials, deadline, |command, directory| {
+            command.args([
+                "sign",
+                "--yes",
+                COSIGN_OCI_TAGGED_EVIDENCE_FLAG,
+                "--registry-referrers-mode=legacy",
+                "--key",
+                &self.key_reference,
+            ]);
+            self.mode.configure(command);
             command
-                .args([
-                    "sign",
-                    "--yes",
-                    COSIGN_OCI_TAGGED_EVIDENCE_FLAG,
-                    "--registry-referrers-mode=legacy",
-                    "--key",
-                    &self.key_reference,
-                ])
                 // Modern Cosign still needs a bundle output for tag-based evidence.
                 .arg("--bundle")
                 .arg(directory.path().join("signature.bundle.json"))
@@ -192,10 +295,14 @@ impl CosignArtifactSigner {
         credentials: &RegistryCredentialLease,
         deadline: Instant,
     ) -> Result<Vec<u8>, CosignSigningError> {
+        self.authorize_reference(artifact)?;
+        if self.mode != CosignSigningMode::PrivateKeyOnly {
+            return Err(CosignSigningError::Rejected);
+        }
         let payload = rustok_modules::native_server_signature_payload(artifact)
             .map_err(|_| CosignSigningError::Rejected)?;
         ensure_signing_authority(credentials, deadline)?;
-        let (files, payload_path) = timeout_at(
+        let (files, payload_path, signing_path, trust_path) = timeout_at(
             deadline,
             tokio::task::spawn_blocking(move || {
                 let files = CosignWorkDirectory::create().map_err(|_| {
@@ -204,7 +311,16 @@ impl CosignArtifactSigner {
                 let payload_path = files.write_file("subject", &payload).map_err(|_| {
                     CosignSigningError::Unavailable("could not stage native subject".into())
                 })?;
-                Ok::<_, CosignSigningError>((files, payload_path))
+                // Fixed empty Sigstore service config: no ambient TUF
+                // signing config, Fulcio, Rekor or TSA network authority.
+                // Key verification is independent and deployment-pinned.
+                let signing_path = files.write_file("signing.json",
+                    br#"{"mediaType":"application/vnd.dev.sigstore.signingconfig.v0.2+json","rekorTlogConfig":{},"tsaConfig":{}}"#,
+                ).map_err(|_| CosignSigningError::Unavailable("could not stage native signing policy".into()))?;
+                let trust_path = files.write_file("trust.json",
+                    br#"{"mediaType":"application/vnd.dev.sigstore.trustedroot+json;version=0.1"}"#,
+                ).map_err(|_| CosignSigningError::Unavailable("could not stage native trust config".into()))?;
+                Ok::<_, CosignSigningError>((files, payload_path, signing_path, trust_path))
             }),
         )
         .await
@@ -220,6 +336,10 @@ impl CosignArtifactSigner {
                     "--key",
                     &self.key_reference,
                 ])
+                .arg("--signing-config")
+                .arg(&signing_path)
+                .arg("--trusted-root")
+                .arg(&trust_path)
                 .arg("--bundle")
                 .arg(&bundle_path)
                 .arg("--")
@@ -287,9 +407,7 @@ impl CosignArtifactSigner {
         deadline: Instant,
     ) -> Result<(), CosignSigningError> {
         ensure_signing_time(deadline)?;
-        artifact
-            .validate()
-            .map_err(|_| CosignSigningError::Rejected)?;
+        self.authorize_reference(artifact)?;
         let normalized_predicate = normalize_cosign_predicate(predicate, predicate_bytes)?;
         self.run_command(artifact, credentials, deadline, |command, directory| {
             let predicate_path = directory
@@ -306,7 +424,9 @@ impl CosignArtifactSigner {
                     predicate.cosign_type(),
                     "--predicate",
                 ])
-                .arg(&predicate_path)
+                .arg(&predicate_path);
+            self.mode.configure(command);
+            command
                 .arg("--bundle")
                 .arg(directory.path().join("attestation.bundle.json"))
                 .arg(artifact.canonical());
@@ -437,7 +557,10 @@ fn normalize_cosign_predicate(
 fn is_kms_key_reference(value: &str) -> bool {
     value.trim() == value
         && !value.is_empty()
-        && !value.chars().any(char::is_whitespace)
+        && value.len() <= 4096
+        && !value
+            .chars()
+            .any(|ch| ch.is_whitespace() || ch.is_control())
         && ["awskms://", "azurekms://", "gcpkms://", "hashivault://"]
             .iter()
             .any(|prefix| value.starts_with(prefix) && value.len() > prefix.len())
@@ -448,8 +571,10 @@ mod tests {
     use serde_json::json;
 
     use super::{
-        COSIGN_HOME_ENV, CosignArtifactSigner, CosignAttestationPredicate, CosignSigningError,
-        ensure_signing_time, normalize_cosign_predicate, run_cosign, signing_deadline,
+        COSIGN_HOME_ENV, CosignArtifactSigner, CosignAttestationPredicate,
+        CosignSigningEnvironment, CosignSigningError, CosignSigningMode,
+        OciArtifactPublicationTarget, ensure_signing_time, normalize_cosign_predicate, run_cosign,
+        signing_deadline,
     };
 
     #[test]
@@ -461,6 +586,12 @@ mod tests {
             program: "fixture-cosign".into(),
             program_digest: String::new(),
             key_reference: "awskms://fixture".into(),
+            target: OciArtifactPublicationTarget {
+                registry: "registry.example".into(),
+                repository: "rustok/modules".into(),
+            },
+            mode: CosignSigningMode::TransparencyRequired,
+            environment: CosignSigningEnvironment::default(),
             trust_home: tokio::sync::Mutex::new(Some(
                 CosignWorkDirectory::create().expect("private trust home"),
             )),
@@ -486,6 +617,11 @@ mod tests {
                 explicit_env,
                 BTreeMap::from([
                     (COSIGN_HOME_ENV.into(), Some(home.as_os_str().into())),
+                    ("TMPDIR".into(), Some(home.as_os_str().into())),
+                    (
+                        "TUF_ROOT".into(),
+                        Some(home.join(".sigstore/root").into_os_string())
+                    ),
                     (
                         "DOCKER_CONFIG".into(),
                         Some(directory.path().as_os_str().into())
@@ -514,11 +650,25 @@ mod tests {
 
         impl Fixture {
             fn new() -> Self {
+                Self::for_mode(CosignSigningMode::TransparencyRequired)
+            }
+
+            fn for_mode(mode: CosignSigningMode) -> Self {
                 let directory = CosignWorkDirectory::create().unwrap();
                 let root = directory.path().display();
                 let script = format!(
                     r#"#!/bin/sh
 printf '%s\n%s\n' "$HOME" "$DOCKER_CONFIG" >> '{root}/observed'
+printf '%s\n' "$@" >> '{root}/arguments'
+if test "$1" = sign-blob; then
+    while test "$#" -gt 0; do
+        case "$1" in
+            --signing-config) /bin/cat "$2" > '{root}/signing-config'; shift ;;
+            --trusted-root) /bin/cat "$2" > '{root}/trusted-root'; shift ;;
+        esac
+        shift
+    done
+fi
 if test -f '{root}/residual'; then (sleep 2; touch '{root}/late') & exit 0; fi
 if test -f '{root}/block'; then sleep 2; touch '{root}/late'; fi
 "#
@@ -529,6 +679,12 @@ if test -f '{root}/block'; then sleep 2; touch '{root}/late'; fi
                     program,
                     format!("sha256:{}", hex::encode(Sha256::digest(script.as_bytes()))),
                     "awskms://fixture".into(),
+                    OciArtifactPublicationTarget {
+                        registry: "registry.example".into(),
+                        repository: "rustok/modules".into(),
+                    },
+                    mode,
+                    CosignSigningEnvironment::default(),
                 )
                 .unwrap();
                 let artifact = OciArtifactReference {
@@ -547,6 +703,154 @@ if test -f '{root}/block'; then sleep 2; touch '{root}/late'; fi
                 fs::read_to_string(self.directory.path().join("observed"))
                     .map(|text| text.lines().map(PathBuf::from).collect())
                     .unwrap_or_default()
+            }
+        }
+
+        #[test]
+        fn signing_authority_changes_with_mode_key_or_target() {
+            let mut fixture = Fixture::for_mode(CosignSigningMode::PrivateKeyOnly);
+            let original = fixture.signer.authority_digest().unwrap();
+            fixture.signer.mode = CosignSigningMode::TransparencyRequired;
+            assert_ne!(fixture.signer.authority_digest().unwrap(), original);
+            fixture.signer.mode = CosignSigningMode::PrivateKeyOnly;
+            fixture.signer.key_reference = "awskms://other".into();
+            assert_ne!(fixture.signer.authority_digest().unwrap(), original);
+            fixture.signer.key_reference = "awskms://fixture".into();
+            fixture.signer.target.repository = "rustok/other".into();
+            assert_ne!(fixture.signer.authority_digest().unwrap(), original);
+            fixture.signer.target.repository = "rustok/modules".into();
+            assert_eq!(fixture.signer.authority_digest().unwrap(), original);
+            fixture.signer.program_digest = format!("sha256:{}", "0".repeat(64));
+            assert_ne!(fixture.signer.authority_digest().unwrap(), original);
+        }
+
+        #[tokio::test]
+        async fn native_release_qualification_bundle_signing_requires_exact_target_and_private_config()
+         {
+            let lease = fixture_lease(Duration::from_secs(30));
+            let deadline = || signing_deadline(Duration::from_secs(5)).unwrap();
+            let rejected = Fixture::for_mode(CosignSigningMode::TransparencyRequired);
+            assert!(matches!(
+                rejected
+                    .signer
+                    .sign_native_server_bundle_until(&rejected.artifact, &lease, deadline())
+                    .await,
+                Err(CosignSigningError::Rejected)
+            ));
+            assert!(rejected.observed().is_empty());
+            let fixture = Fixture::for_mode(CosignSigningMode::PrivateKeyOnly);
+            let mut foreign = fixture.artifact.clone();
+            foreign.repository = "rustok/other".into();
+            assert!(matches!(
+                fixture
+                    .signer
+                    .sign_native_server_bundle_until(&foreign, &lease, deadline())
+                    .await,
+                Err(CosignSigningError::Rejected)
+            ));
+            assert!(fixture.observed().is_empty());
+            // The fake command intentionally writes no signature bundle.
+            assert!(matches!(
+                fixture
+                    .signer
+                    .sign_native_server_bundle_until(&fixture.artifact, &lease, deadline())
+                    .await,
+                Err(CosignSigningError::Rejected)
+            ));
+            let args = fs::read_to_string(fixture.directory.path().join("arguments")).unwrap();
+            assert!(args.starts_with("sign-blob\n"));
+            assert!(args.contains("--oidc-disable-ambient-providers=true"));
+            assert!(!args.contains("--tlog-upload"));
+            let signing: serde_json::Value = serde_json::from_slice(
+                &fs::read(fixture.directory.path().join("signing-config")).unwrap(),
+            )
+            .unwrap();
+            let trust: serde_json::Value = serde_json::from_slice(
+                &fs::read(fixture.directory.path().join("trusted-root")).unwrap(),
+            )
+            .unwrap();
+            assert_eq!(
+                signing,
+                json!({"mediaType":"application/vnd.dev.sigstore.signingconfig.v0.2+json","rekorTlogConfig":{},"tsaConfig":{}})
+            );
+            assert_eq!(
+                trust,
+                json!({"mediaType":"application/vnd.dev.sigstore.trustedroot+json;version=0.1"})
+            );
+        }
+
+        #[tokio::test]
+        async fn exact_target_and_mode_fence_both_signature_and_attestation() {
+            for (mode, expected, forbidden) in [
+                (
+                    CosignSigningMode::PrivateKeyOnly,
+                    "--tlog-upload=false",
+                    "--tlog-upload=true",
+                ),
+                (
+                    CosignSigningMode::TransparencyRequired,
+                    "--tlog-upload=true",
+                    "--tlog-upload=false",
+                ),
+            ] {
+                let fixture = Fixture::for_mode(mode);
+                let lease = fixture_lease(Duration::from_secs(30));
+                let mut foreign = fixture.artifact.clone();
+                foreign.repository = "rustok/other".into();
+                let sbom = br#"{"bomFormat":"CycloneDX","specVersion":"1.6"}"#;
+                assert!(matches!(
+                    fixture
+                        .signer
+                        .sign(&foreign, &lease, Duration::from_secs(5))
+                        .await,
+                    Err(CosignSigningError::Rejected)
+                ));
+                assert!(matches!(
+                    fixture
+                        .signer
+                        .attest(
+                            &foreign,
+                            &lease,
+                            CosignAttestationPredicate::CycloneDx,
+                            sbom,
+                            Duration::from_secs(5)
+                        )
+                        .await,
+                    Err(CosignSigningError::Rejected)
+                ));
+                assert!(fixture.observed().is_empty());
+                fixture
+                    .signer
+                    .sign(&fixture.artifact, &lease, Duration::from_secs(5))
+                    .await
+                    .unwrap();
+                fixture
+                    .signer
+                    .attest(
+                        &fixture.artifact,
+                        &lease,
+                        CosignAttestationPredicate::CycloneDx,
+                        sbom,
+                        Duration::from_secs(5),
+                    )
+                    .await
+                    .unwrap();
+                let args = fs::read_to_string(fixture.directory.path().join("arguments")).unwrap();
+                assert_eq!(args.lines().filter(|line| *line == expected).count(), 2);
+                assert_eq!(
+                    args.lines()
+                        .filter(|line| *line == "--use-signing-config=false")
+                        .count(),
+                    2
+                );
+                let canonical = fixture.artifact.canonical();
+                assert_eq!(
+                    args.lines()
+                        .filter(|line| *line == canonical.as_str())
+                        .count(),
+                    2
+                );
+                assert!(!args.contains(forbidden));
             }
         }
 

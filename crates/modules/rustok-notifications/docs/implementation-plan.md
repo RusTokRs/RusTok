@@ -6,6 +6,53 @@ owner-local boundaries that every Notifications slice must preserve. The program
 remains `in_progress` until maintainer-run verification and canonical promotion
 are recorded.
 
+
+## Public source contract separation
+
+Current base `6327825630`: the existing semantic source DTOs, bounded audience
+and route types, provider trait, and reconciliation inspection request/result
+and trait are defined in [ports](../ports/README.md). The selected source
+registry, deferred factory, and reconciliation factory are defined in
+[embedded](../embedded/README.md). The native host still materializes the same
+source identity and rejects duplicate, foreign or conflicting registration.
+Messenger, Groups and Forum import the defining packages directly; Forum
+retains Notifications runtime only as a dev fixture. The owner remains
+responsible for inbox/fanout/recipient policy, and producer transactions do not
+call Notifications. No database schema, wire format or capability selection
+changed. Portable graphs, selected registration and owner/consumer tests are
+the verification gates; deployed/independent transports are not claimed.
+
+The first locked offline scoped packet passed 92 distinct cases: 34 Groups
+unit, 14 Messenger unit and 8 Messenger SQLite source cases, 26 Notifications
+owner unit and 5 targeted SQLite cases, 2 registry admission/materialization
+cases, and 3 portable contract cases. The registry cases keep the established
+owner test path used by the selected-owner CI job; no workflow was edited.
+The original exact owner registration target passed again (2 cases); all-feature
+isolated portable consumer tests passed again (3 cases), and
+`cargo run --locked --offline -j 2 -p xtask -- module lint notifications --fba`
+passed. The three normal/build consumer graphs contain only the Notifications ports
+and embedded packages, and the isolated ports graph has no database or owner
+runtime. Foundation, runtime, source-fanout, candidate-policy, Forum
+reconciliation and target-open source guards and the changed-file remediation
+gate pass; the Foundation/runtime mutation suites reject both portable runtime
+leakage and a restored direct root dependency. The workflow's path filters for
+the former implementation file still need an explicit CI maintenance change;
+the existing exact owner test entrypoint remains intact.
+
+The six mounted Forum notification integration targets now pass all seven
+distinct cases. The first packet exposed an outdated profile fixture: the
+topic author is automatically Watching, a soft-deleted topic must be archived
+by the owner command, and the journal is protected by foreign keys. Its
+corrected fixture checks the exact author/watcher set, calls owner soft-delete,
+and injects an independent empty SQLite database for the real retryable query
+error. The other six cases passed unchanged. Overall: 99 distinct scoped
+Rust cases; two registry and three portable cases repeated successfully.
+A full host/server build, PostgreSQL and independent deployment acceptance
+were not run. CodeGraph resolved the three actual registration hooks and
+server materializer; full index sync was stopped due to memory pressure after
+the caller trace, with final fixture updates verified directly.
+
+
 ## Scope
 
 Preserve the neutral producer boundary, owner-only persistence, optional-module
@@ -118,7 +165,8 @@ delivery transports, and PostgreSQL cross-consumer evidence remain open.
 
 ## Invariants
 
-- producer modules depend only on `rustok-notifications-api`;
+- producer modules depend on `rustok-notifications-ports`; trusted native
+  registration uses `rustok-notifications-embedded`, not the owner root;
 - producer transactions never call the Notifications owner synchronously;
 - Notifications never reads producer-private or Modules-private tables;
 - executable hosts decode envelopes and compose cross-owner policy ports;
@@ -730,7 +778,7 @@ completion claim and retains its explicit degraded state.
 ```bash
 cargo fmt --all -- --check
 RUSTFLAGS="-Dwarnings" cargo check -p rustok-modules --all-targets
-RUSTFLAGS="-Dwarnings" cargo check -p rustok-notifications-api --all-targets --all-features
+RUSTFLAGS="-Dwarnings" cargo check -p rustok-notifications-ports -p rustok-notifications-embedded --all-targets --all-features
 RUSTFLAGS="-Dwarnings" cargo check -p rustok-notifications --all-targets
 RUSTFLAGS="-Dwarnings" cargo check -p rustok-social-graph --all-targets
 cargo test -p rustok-modules --test policy_commit_guard_sqlite -- --nocapture

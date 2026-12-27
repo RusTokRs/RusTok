@@ -132,8 +132,8 @@ for (const marker of [
   "validate_context(&context, request.tenant_id, request.user_id)?",
   "context.require_policy(PortCallPolicy::read())?",
   "PortActorKind::User",
-  "forum_topic_read_state::Entity::find()",
-  ".filter(forum_topic_read_state::Column::TenantId.eq(request.tenant_id))",
+  "rows::<forum_topic_read_state::Entity>()",
+  "StorageScope::from_port(&context)?",
   ".filter(forum_topic_read_state::Column::UserId.eq(request.user_id))",
   ".count(&self.db)",
   "PortError::unavailable(",
@@ -185,7 +185,6 @@ for (const marker of [
 
 for (const marker of [
   '#[sea_orm(table_name = "forum_topic_read_states")]',
-  "pub tenant_id: Uuid",
   "pub topic_id: Uuid",
   "pub user_id: Uuid",
   "pub last_read_position: i64",
@@ -194,13 +193,16 @@ for (const marker of [
 ]) {
   requireText(owner, marker, `topic read-state owner entity is missing ${marker}`);
 }
+if (owner.includes("pub tenant_id:")) {
+  failures.push("topic read-state partition must be bound by StorageScope");
+}
 
 for (const marker of [
   "pub struct ForumTopicReadStateService",
   "pub async fn mark_topic_read(",
   "pub async fn mark_category_read(",
   "pub async fn mark_all_read(",
-  "forum_topic_read_state::Entity::find()",
+  "rows::<forum_topic_read_state::Entity>()",
   "upsert_topic_read_high_water_in_tx(",
 ]) {
   requireText(ownerWrite, marker, `topic read-state owner service is missing ${marker}`);

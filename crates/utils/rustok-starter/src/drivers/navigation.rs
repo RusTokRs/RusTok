@@ -1,4 +1,4 @@
-use sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter};
+use sea_orm::DatabaseConnection;
 use uuid::Uuid;
 
 use rustok_api::{RequestContext, StorageScope};
@@ -76,9 +76,8 @@ pub async fn import_navigation(
 
         // If channels exist, bind the created menu to the default channel so it is immediately active on Storefront.
         // A channel lookup or binding failure is part of the import result; it must not be reported as success.
-        let channels = rustok_channel::entities::channel::Entity::find()
-            .filter(rustok_channel::entities::channel::Column::TenantId.eq(tenant_id))
-            .all(db)
+        let channels = rustok_channel::ChannelService::new(db.clone())
+            .list_channel_options(tenant_id, true)
             .await?;
         let target_channel = channels
             .iter()

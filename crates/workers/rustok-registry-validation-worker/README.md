@@ -63,7 +63,15 @@ Alloy OCI publication additionally requires:
   `RUSTOK_REGISTRY_VALIDATION_ALLOY_PUBLICATION_REPOSITORY`;
 - instance-relative `RUSTOK_REGISTRY_VALIDATION_COSIGN_PROGRAM`, its pinned
   `RUSTOK_REGISTRY_VALIDATION_COSIGN_PROGRAM_DIGEST`, and
-  `RUSTOK_REGISTRY_VALIDATION_COSIGN_KEY_REFERENCE`.
+  `RUSTOK_REGISTRY_VALIDATION_COSIGN_KEY_REFERENCE`;
+- `RUSTOK_REGISTRY_VALIDATION_COSIGN_SIGNING_MODE` (`transparency_required`
+  or `private_key_only`, required), plus optional absolute protected
+  `RUSTOK_REGISTRY_VALIDATION_COSIGN_SIGNING_ENV_FILE`.
+
+The shared signer binds this exact configured repository and explicit mode
+before a publication lease or registry write. Use a dedicated first-party
+route for key-only signing; the independent verifier does not fall back.
+Provider and CA inputs follow the [shared signer contract](../../utils/rustok-build-publication/docs/README.md), never Alloy or build request data.
 
 The selected verifier policy must allow the Alloy publication builder
 `https://rustok.dev/registry-validation-worker`, build type
@@ -87,6 +95,14 @@ request. The deadline does not itself interrupt an external IO operation.
 Only current contiguous evidence revisions attributed to that exact job can
 advance its reviewed revision. Terminal replay is exact and read-only.
 
+
+## Known Limitations / Pending Implementation
+
+Production provider IAM, public transparency and actual fleet rollout remain
+separate from local signer/registry verification. The shared publisher may
+leave a digest-pinned artifact or partial evidence when signing fails; only
+independent verification and owner-receipted settlement can admit a release.
+The live KMS fixture does not by itself execute the durable publication writer.
 
 ## Isolated initial-admission pull worker
 

@@ -5,11 +5,11 @@ use std::{future::Future, sync::Arc, time::Duration};
 use async_trait::async_trait;
 use rustok_api::{
     HostRuntimeContext, Permission, PortActorKind, PortContext, PortError, PortErrorKind,
-    RuntimeLocale, has_effective_permission,
+    RuntimeLocale, StorageScope, has_effective_permission,
     module_policy::{ModuleEffectivePolicyView, SharedModuleEffectivePolicyReader},
 };
-use rustok_outbox_storage::idempotency::{self, Admission, OwnerOperationScope};
-use sea_orm::{ActiveModelTrait, DatabaseConnection, DatabaseTransaction, TransactionTrait};
+use rustok_outbox_storage::idempotency::{self, Admission};
+use sea_orm::{DatabaseConnection, DatabaseTransaction, TransactionTrait};
 use serde::{Serialize, de::DeserializeOwned};
 use tokio::time::{Instant, timeout_at};
 use uuid::Uuid;
@@ -71,7 +71,7 @@ fn campaign_timeout() -> PortError {
 }
 
 struct CampaignWrite<'a> {
-    caller: (Uuid, Uuid),
+    caller: (StorageScope, Uuid),
     key: &'a str,
     deadline: CampaignDeadline,
 }
@@ -87,23 +87,28 @@ impl CampaignPortImpl {
         &self,
         context: &PortContext,
         required: Permission,
-    ) -> Result<(Uuid, Uuid), PortError> {
-        let (tenant_id, user_id, _) = self.admit_with_policy(context, required).await?;
-        Ok((tenant_id, user_id))
+    ) -> Result<(StorageScope, Uuid), PortError> {
+        let (storage, user_id, _) = self.admit_with_policy(context, required).await?;
+        Ok((storage, user_id))
     }
 
     async fn admit_with_policy(
         &self,
         context: &PortContext,
         required: Permission,
-    ) -> Result<(Uuid, Uuid, ModuleEffectivePolicyView), PortError> {
-        let (tenant_id, user_id) = admit_campaign(context, required)?;
-        let policy = self.policy.0.resolve(tenant_id).await.map_err(|_| {
-            PortError::unavailable(
-                "newsletter.policy_unavailable",
-                "Module policy is unavailable",
-            )
-        })?;
+    ) -> Result<(StorageScope, Uuid, ModuleEffectivePolicyView), PortError> {
+        let (storage, user_id) = admit_campaign(context, required)?;
+        let policy = self
+            .policy
+            .0
+            .resolve(storage.for_adapter())
+            .await
+            .map_err(|_| {
+                PortError::unavailable(
+                    "newsletter.policy_unavailable",
+                    "Module policy is unavailable",
+                )
+            })?;
         if !policy
             .decisions
             .iter()
@@ -114,7 +119,7 @@ impl CampaignPortImpl {
                 "Newsletter is not enabled for this tenant",
             ));
         }
-        Ok((tenant_id, user_id, policy))
+        Ok((storage, user_id, policy))
     }
 
     async fn write_once<T: Serialize + DeserializeOwned + Send>(
@@ -124,23 +129,17 @@ impl CampaignPortImpl {
         request: &(impl Serialize + Sync),
         apply: impl AsyncFnOnce(&DatabaseTransaction) -> Result<T, PortError> + Send,
     ) -> Result<T, PortError> {
-        let (tenant_id, actor_id) = command.caller;
+        let (storage, actor_id) = command.caller;
         command.deadline.check()?;
         const OWNER: &str = "newsletter";
-        let key = idempotency::scoped_caller_idempotency_key(
+        let lease = match idempotency::admit_bound(
+            &self.db,
+            storage,
             OWNER,
-            tenant_id,
             actor_id,
             operation,
             None,
             command.key,
-        );
-        let lease = match idempotency::admit(
-            &self.db,
-            OwnerOperationScope::Tenant(tenant_id),
-            OWNER,
-            &key,
-            operation,
             request,
         )
         .await?
@@ -239,8 +238,8 @@ impl NewsletterCampaignPort for CampaignPortImpl {
                         .collect(),
                     segment_id: None,
                 };
-                let draft = CampaignService::prepare_draft(caller.0, input.clone())
-                    .map_err(map_newsletter_error)?;
+                let draft =
+                    CampaignService::prepare_draft(input.clone()).map_err(map_newsletter_error)?;
                 let created: Uuid = self
                     .write_once(
                         CampaignWrite {
@@ -251,10 +250,12 @@ impl NewsletterCampaignPort for CampaignPortImpl {
                         "create_campaign",
                         &input,
                         async move |tx| {
-                            draft
-                                .insert(tx)
+                            let id = draft.id;
+                            caller
+                                .0
+                                .insert_on::<crate::entities::campaign::Entity>(tx, [draft])
                                 .await
-                                .map(|created| created.id)
+                                .map(|()| id)
                                 .map_err(|_| {
                                     tracing::warn!("Newsletter draft insert failed");
                                     PortError::unavailable(
@@ -368,7 +369,7 @@ impl NewsletterCampaignPort for CampaignPortImpl {
         let deadline = CampaignDeadline::from_context(&context)?;
         deadline
             .run(async {
-                let (tenant_id, _, policy) = self
+                let (storage, _, policy) = self
                     .admit_with_policy(&context, Permission::NEWSLETTER_READ)
                     .await?;
                 if campaign_id.is_nil() {
@@ -385,7 +386,7 @@ impl NewsletterCampaignPort for CampaignPortImpl {
                 })?;
                 let service = CampaignService::new(self.db.clone());
                 let campaign = service
-                    .get(tenant_id, campaign_id)
+                    .get(storage, campaign_id)
                     .await
                     .map_err(map_newsletter_error)?;
 
@@ -396,7 +397,7 @@ impl NewsletterCampaignPort for CampaignPortImpl {
                     ))?;
 
                 crate::provider::fetch_for_sources(
-                    &self.host, &policy, tenant_id, &slugs, &locale, storefront,
+                    &self.host, &policy, storage, &slugs, &locale, storefront,
                 )
                 .await
             })
@@ -434,16 +435,16 @@ fn map_campaign_command_error(error: crate::NewsletterError) -> PortError {
     }
 }
 
-fn admit_campaign(context: &PortContext, required: Permission) -> Result<(Uuid, Uuid), PortError> {
-    let tenant_id = Uuid::parse_str(&context.tenant_id)
-        .ok()
-        .filter(|tenant_id| !tenant_id.is_nil())
-        .ok_or_else(|| {
-            PortError::validation(
-                "newsletter.invalid_tenant_id",
-                "Port context tenant must be a non-nil UUID",
-            )
-        })?;
+fn admit_campaign(
+    context: &PortContext,
+    required: Permission,
+) -> Result<(StorageScope, Uuid), PortError> {
+    let storage = StorageScope::from_port(context).map_err(|_| {
+        PortError::validation(
+            "newsletter.invalid_tenant_id",
+            "Port context tenant must be a non-nil UUID",
+        )
+    })?;
     let denied = || {
         PortError::forbidden(
             "newsletter.campaign_permission_denied",
@@ -462,7 +463,7 @@ fn admit_campaign(context: &PortContext, required: Permission) -> Result<(Uuid, 
     {
         return Err(denied());
     }
-    Ok((tenant_id, user_id))
+    Ok((storage, user_id))
 }
 
 fn map_newsletter_error(error: crate::NewsletterError) -> PortError {
@@ -604,7 +605,7 @@ mod campaign_port_tests {
                 &context(tenant_id.to_string()).with_claim(Permission::NEWSLETTER_READ.to_string()),
                 Permission::NEWSLETTER_READ,
             )
-            .map(|(tenant, _)| tenant),
+            .map(|(storage, _)| storage.for_adapter()),
             Ok(tenant_id)
         );
     }
@@ -1591,20 +1592,24 @@ mod campaign_port_tests {
             content_sources: vec![],
             segment_id: None,
         };
-        let draft = CampaignService::prepare_draft(tenant, input.clone()).unwrap();
+        let storage = StorageScope::try_from(tenant).unwrap();
+        let draft = CampaignService::prepare_draft(input.clone()).unwrap();
         let reached_insert = &AtomicBool::new(false);
         let deadline = CampaignDeadline(Instant::now() + Duration::from_secs(1));
         let result = deadline
             .run(port.write_once(
                 CampaignWrite {
-                    caller: (tenant, actor),
+                    caller: (storage, actor),
                     key: "interrupted-draft",
                     deadline,
                 },
                 "create_campaign",
                 &input,
                 async move |tx| {
-                    draft.insert(tx).await.unwrap();
+                    storage
+                        .insert_on::<crate::entities::campaign::Entity>(tx, [draft])
+                        .await
+                        .unwrap();
                     reached_insert.store(true, Ordering::SeqCst);
                     std::future::pending::<Result<Uuid, PortError>>().await
                 },

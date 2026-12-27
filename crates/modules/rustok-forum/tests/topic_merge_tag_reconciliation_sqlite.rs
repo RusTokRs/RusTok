@@ -223,8 +223,25 @@ async fn merge_tag_reconciliation_is_atomic_idempotent_and_preserves_relation_id
         reason: "Union taxonomy tag membership after topic merge".to_string(),
     };
     let service = ForumTopicMergeTagReconciliationService::new(db.clone(), event_bus.clone());
+    let foreign = service
+        .reconcile_merge_tags(
+            rustok_api::StorageScope::try_from(Uuid::new_v4()).unwrap(),
+            merge_operation_id,
+            admin.clone(),
+            input.clone(),
+        )
+        .await;
+    assert!(matches!(
+        foreign,
+        Err(ForumError::Validation(message)) if message.contains("requires an existing merge receipt")
+    ));
     let reconciled = service
-        .reconcile_merge_tags(tenant_id, merge_operation_id, admin.clone(), input.clone())
+        .reconcile_merge_tags(
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            merge_operation_id,
+            admin.clone(),
+            input.clone(),
+        )
         .await?;
 
     assert_eq!(reconciled.operation_id, operation_id);
@@ -282,7 +299,12 @@ async fn merge_tag_reconciliation_is_atomic_idempotent_and_preserves_relation_id
     );
 
     let replay = service
-        .reconcile_merge_tags(tenant_id, merge_operation_id, admin.clone(), input.clone())
+        .reconcile_merge_tags(
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            merge_operation_id,
+            admin.clone(),
+            input.clone(),
+        )
         .await?;
     assert_eq!(replay, reconciled);
     assert_eq!(
@@ -297,7 +319,7 @@ async fn merge_tag_reconciliation_is_atomic_idempotent_and_preserves_relation_id
 
     let drift = service
         .reconcile_merge_tags(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             merge_operation_id,
             admin.clone(),
             ReconcileForumTopicMergeTagsInput {
@@ -313,7 +335,7 @@ async fn merge_tag_reconciliation_is_atomic_idempotent_and_preserves_relation_id
 
     let second_operation = service
         .reconcile_merge_tags(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             merge_operation_id,
             admin,
             ReconcileForumTopicMergeTagsInput {
@@ -355,7 +377,7 @@ async fn merge_tag_reconciliation_requires_a_real_merge_receipt() -> TestResult<
     insert_user(&db, tenant_id, actor_id).await?;
     let result = ForumTopicMergeTagReconciliationService::new(db, event_bus)
         .reconcile_merge_tags(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             Uuid::new_v4(),
             SecurityContext::new(UserRole::Admin, Some(actor_id)),
             ReconcileForumTopicMergeTagsInput {

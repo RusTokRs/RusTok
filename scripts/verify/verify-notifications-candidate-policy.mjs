@@ -45,7 +45,8 @@ const contract = JSON.parse(read(contractPath) || "{}");
 const migration = read(contract.migration ?? "");
 const service = read(contract.service ?? "");
 const library = read("crates/modules/rustok-notifications/src/lib.rs");
-const model = read("crates/modules/rustok-notifications/src/model.rs");
+const ownerModule = read("crates/modules/rustok-notifications/src/module.rs");
+const model = read("crates/modules/rustok-notifications/src/domain.rs");
 const migrations = read("crates/modules/rustok-notifications/src/migrations/mod.rs");
 const test = read("crates/modules/rustok-notifications/tests/candidate_sqlite.rs");
 const workerTest = read("crates/modules/rustok-notifications/tests/candidate_worker_sqlite.rs");
@@ -181,10 +182,10 @@ for (const marker of [
   "NotificationRecipientPolicy",
   "NotificationTenantCapabilityCommitGuard",
   "NotificationCandidateProcessResult",
-  "module.migrations().len(), 5",
 ]) {
   requireText(library, marker, `notifications facade is missing ${marker}`);
 }
+requireText(ownerModule, "module.migrations().len(), 12", "owner migration count must match the current twelve-migration registry");
 for (const marker of [
   "candidates_require_preference_privacy_and_source_authorization",
   "NotificationDeliveryMode::Off",

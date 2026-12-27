@@ -285,7 +285,12 @@ async fn selected_reply_split_is_atomic_idempotent_and_append_only() -> TestResu
     derived_topic_flex::install_defaults(&db, tenant_id).await;
     let detached = ForumTopicSplitService::new(db.clone(), event_bus.clone());
     let denied = detached
-        .split_selected_replies(tenant_id, source_topic_id, admin.clone(), input.clone())
+        .split_selected_replies(
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            source_topic_id,
+            admin.clone(),
+            input.clone(),
+        )
         .await;
     assert!(matches!(
         denied,
@@ -303,10 +308,32 @@ async fn selected_reply_split_is_atomic_idempotent_and_append_only() -> TestResu
     let service = ForumTopicSplitService::new(db.clone(), event_bus.clone())
         .with_flex_runtime(Some(derived_topic_flex::runtime()));
     let first = service
-        .split_selected_replies(tenant_id, source_topic_id, admin.clone(), input.clone())
+        .split_selected_replies(
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            source_topic_id,
+            admin.clone(),
+            input.clone(),
+        )
         .await?;
+    let foreign = service
+        .split_selected_replies(
+            rustok_api::StorageScope::try_from(Uuid::new_v4()).unwrap(),
+            source_topic_id,
+            admin.clone(),
+            input.clone(),
+        )
+        .await;
+    assert!(matches!(
+        foreign,
+        Err(rustok_forum::ForumError::TopicNotFound(id)) if id == source_topic_id
+    ));
     let replay = service
-        .split_selected_replies(tenant_id, source_topic_id, admin.clone(), input.clone())
+        .split_selected_replies(
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            source_topic_id,
+            admin.clone(),
+            input.clone(),
+        )
         .await?;
 
     derived_topic_flex::assert_defaults(&db, tenant_id, source_topic_id, target_topic_id).await;
@@ -415,7 +442,12 @@ async fn selected_reply_split_is_atomic_idempotent_and_append_only() -> TestResu
     conflict.reason = "Changed command".to_string();
     assert!(
         service
-            .split_selected_replies(tenant_id, source_topic_id, admin, conflict)
+            .split_selected_replies(
+                rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+                source_topic_id,
+                admin,
+                conflict
+            )
             .await
             .is_err()
     );
@@ -485,7 +517,7 @@ async fn selected_reply_split_rejects_cross_boundary_parent_edges() -> TestResul
     let operation_id = Uuid::new_v4();
     let error = ForumTopicSplitService::new(db.clone(), event_bus)
         .split_selected_replies(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             source_topic_id,
             admin,
             SplitForumTopicRepliesInput {

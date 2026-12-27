@@ -2112,6 +2112,10 @@ tests for long chains and context-sensitive cycles are present but unrun.
   without required relation ports remain unready rather than appearing disabled.
   Requirement decisions survive missing, cancelled, or drained task handles;
   a fresh runtime is needed to change the composition decision.
+- The [Forum Search adapter](../src/services/forum_search_owner_revision.rs)
+  converts Search port UUIDs to `StorageScope` for revision reads and head
+  cursors. The offline settlement scan verifies the exact root event for each
+  binding under the existing Forum and Search locks.
 - SEO bulk, sitemap, and index-repair readiness and Prometheus use the same
   inventory and a single observation of their shared task. Disabled or
   noncompiled SEO legs retain disabled metrics and noncritical readiness

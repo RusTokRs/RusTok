@@ -161,7 +161,7 @@ pub(crate) async fn promote_topic_to_post(
 
     let tags = load_forum_tag_names_for_topic_in_tx(
         txn,
-        tenant_id,
+        storage,
         topic.id,
         &resolved.effective_locale,
         None,

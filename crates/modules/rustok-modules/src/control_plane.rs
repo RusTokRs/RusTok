@@ -265,6 +265,27 @@ impl ModuleControlPlane {
         )
     }
 
+    /// Independently qualify a native candidate using the durable server
+    /// receipt and current role/dependency policy. No installation or
+    /// release-ledger mutation is available from this service.
+    pub fn native_release_qualification<A, V>(
+        &self,
+        authorizer: A,
+        verifier: V,
+        source_cas: rustok_build_source::CasArchiveStore,
+    ) -> crate::NativeReleaseQualificationService<A, V>
+    where
+        A: crate::NativeReleaseQualificationAuthorizer,
+        V: crate::NativeReleaseEvidenceVerifier,
+    {
+        crate::NativeReleaseQualificationService::new(
+            self.db.clone(),
+            authorizer,
+            verifier,
+            source_cas,
+        )
+    }
+
     /// Returns the separately authorized worker boundary for claiming,
     /// heartbeating, and completing immutable static distribution build intents.
     pub fn static_distribution_worker<A>(

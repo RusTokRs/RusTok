@@ -141,7 +141,8 @@ async fn storefront_forum_topic_page_native(
             .with_settings_providers(settings_providers.clone());
             let page = service
                 .list_topics_with_unread_audience_visible(
-                    tenant.id,
+                    rustok_api::StorageScope::admitted(&tenant, Some(auth), None)
+                        .map_err(|_| ServerFnError::new("Forum storage admission refused"))?,
                     security,
                     audience_context,
                     filter,

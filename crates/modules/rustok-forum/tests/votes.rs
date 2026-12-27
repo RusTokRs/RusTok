@@ -15,7 +15,7 @@ use rustok_forum::{
     TopicService, UpdateForumSubscriptionInput, VoteService,
 };
 use rustok_outbox::TransactionalEventBus;
-use sea_orm::{ActiveModelTrait, ActiveValue::Set, Database, DatabaseConnection, EntityTrait};
+use sea_orm::{ActiveValue::Set, Database, DatabaseConnection, EntityTrait, QueryFilter};
 use uuid::Uuid;
 
 /// Keeps the stored or default settings and disables the posting cooldowns, so tests that create
@@ -120,7 +120,7 @@ async fn topic_and_reply_votes_round_trip_through_read_paths() {
 
     vote_service
         .set_topic_vote(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             topic.id,
             voter.clone(),
             write_context(tenant_id, &voter),
@@ -130,7 +130,7 @@ async fn topic_and_reply_votes_round_trip_through_read_paths() {
         .expect("topic upvote should succeed");
     vote_service
         .set_reply_vote(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             reply.id,
             voter.clone(),
             write_context(tenant_id, &voter),
@@ -197,7 +197,7 @@ async fn topic_and_reply_votes_round_trip_through_read_paths() {
 
     vote_service
         .set_topic_vote(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             topic.id,
             voter.clone(),
             write_context(tenant_id, &voter),
@@ -220,23 +220,43 @@ async fn topic_and_reply_votes_round_trip_through_read_paths() {
     assert_eq!(topic_for_other_user.current_user_vote, None);
 
     vote_service
-        .clear_topic_vote(tenant_id, topic.id, voter.clone())
+        .clear_topic_vote(
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            topic.id,
+            voter.clone(),
+        )
         .await
         .expect("topic vote should clear");
     vote_service
-        .clear_reply_vote(tenant_id, reply.id, voter.clone())
+        .clear_reply_vote(
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            reply.id,
+            voter.clone(),
+        )
         .await
         .expect("reply vote should clear");
     vote_service
-        .clear_reply_vote(tenant_id, reply.id, voter.clone())
+        .clear_reply_vote(
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            reply.id,
+            voter.clone(),
+        )
         .await
         .expect("repeated reply clear must be idempotent");
     vote_service
-        .clear_reply_vote(tenant_id, Uuid::new_v4(), voter.clone())
+        .clear_reply_vote(
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            Uuid::new_v4(),
+            voter.clone(),
+        )
         .await
         .expect("missing reply clear must not disclose reply existence");
     vote_service
-        .clear_reply_vote(Uuid::new_v4(), reply.id, voter.clone())
+        .clear_reply_vote(
+            rustok_api::StorageScope::try_from(Uuid::new_v4()).unwrap(),
+            reply.id,
+            voter.clone(),
+        )
         .await
         .expect("foreign-tenant reply clear must not reach this tenant's vote");
 
@@ -255,17 +275,25 @@ async fn topic_and_reply_votes_round_trip_through_read_paths() {
     assert_eq!(reply_after_clear.current_user_vote, None);
 
     vote_service
-        .clear_topic_vote(tenant_id, Uuid::new_v4(), voter.clone())
+        .clear_topic_vote(
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            Uuid::new_v4(),
+            voter.clone(),
+        )
         .await
         .expect("missing topic clear must not disclose topic existence");
     vote_service
-        .clear_topic_vote(tenant_id, topic.id, voter.clone())
+        .clear_topic_vote(
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            topic.id,
+            voter.clone(),
+        )
         .await
         .expect("repeated topic clear must be idempotent");
 
     vote_service
         .set_topic_vote(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             topic.id,
             voter.clone(),
             write_context(tenant_id, &voter),
@@ -276,7 +304,7 @@ async fn topic_and_reply_votes_round_trip_through_read_paths() {
     let subscription_service = SubscriptionService::new(db.clone());
     subscription_service
         .set_topic_subscription(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             topic.id,
             voter.clone(),
             write_context(tenant_id, &voter),
@@ -293,16 +321,24 @@ async fn topic_and_reply_votes_round_trip_through_read_paths() {
         .await
         .expect("topic should archive");
     vote_service
-        .clear_topic_vote(tenant_id, topic.id, voter.clone())
+        .clear_topic_vote(
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            topic.id,
+            voter.clone(),
+        )
         .await
         .expect("archived topic must still allow removing the caller's vote");
     subscription_service
-        .clear_topic_subscription(tenant_id, topic.id, voter.clone())
+        .clear_topic_subscription(
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            topic.id,
+            voter.clone(),
+        )
         .await
         .expect("archived topic must still allow clearing its subscription");
     let archived_topic_vote = vote_service
         .set_topic_vote(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             topic.id,
             voter.clone(),
             write_context(tenant_id, &voter),
@@ -315,7 +351,7 @@ async fn topic_and_reply_votes_round_trip_through_read_paths() {
     );
     let archived_reply_vote = vote_service
         .set_reply_vote(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             reply.id,
             voter.clone(),
             write_context(tenant_id, &voter),
@@ -384,7 +420,7 @@ async fn internal_votes_switch_by_forum_setting_independently_of_reactions_modul
 
     vote_service
         .set_topic_vote(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             topic.id,
             voter.clone(),
             write_context(tenant_id, &voter),
@@ -394,7 +430,7 @@ async fn internal_votes_switch_by_forum_setting_independently_of_reactions_modul
         .expect("topic vote should be available while Forum uses internal voting");
     vote_service
         .set_reply_vote(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             reply.id,
             voter.clone(),
             write_context(tenant_id, &voter),
@@ -407,7 +443,7 @@ async fn internal_votes_switch_by_forum_setting_independently_of_reactions_modul
 
     let topic_vote_when_reactions_selected = vote_service
         .set_topic_vote(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             topic.id,
             voter.clone(),
             write_context(tenant_id, &voter),
@@ -422,7 +458,7 @@ async fn internal_votes_switch_by_forum_setting_independently_of_reactions_modul
 
     let reply_vote_when_reactions_selected = vote_service
         .set_reply_vote(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             reply.id,
             voter.clone(),
             write_context(tenant_id, &voter),
@@ -436,7 +472,11 @@ async fn internal_votes_switch_by_forum_setting_independently_of_reactions_modul
     ));
 
     let topic_clear_when_reactions_selected = vote_service
-        .clear_topic_vote(tenant_id, topic.id, voter.clone())
+        .clear_topic_vote(
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            topic.id,
+            voter.clone(),
+        )
         .await
         .expect_err("clearing internal topic voting must be disabled by the Forum setting");
     assert!(matches!(
@@ -445,7 +485,11 @@ async fn internal_votes_switch_by_forum_setting_independently_of_reactions_modul
     ));
 
     let reply_clear_when_reactions_selected = vote_service
-        .clear_reply_vote(tenant_id, reply.id, voter.clone())
+        .clear_reply_vote(
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            reply.id,
+            voter.clone(),
+        )
         .await
         .expect_err("clearing internal reply voting must be disabled by the Forum setting");
     assert!(matches!(
@@ -454,14 +498,22 @@ async fn internal_votes_switch_by_forum_setting_independently_of_reactions_modul
     ));
 
     let topic_summary = vote_service
-        .topic_vote_summary(tenant_id, topic.id, None)
+        .topic_vote_summary(
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            topic.id,
+            None,
+        )
         .await
         .expect("topic summary should load");
     assert_eq!(topic_summary.score, 0);
     assert_eq!(topic_summary.current_user_vote, None);
 
     let reply_summary = vote_service
-        .reply_vote_summary(tenant_id, reply.id, None)
+        .reply_vote_summary(
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            reply.id,
+            None,
+        )
         .await
         .expect("reply summary should load");
     assert_eq!(reply_summary.score, 0);
@@ -489,7 +541,7 @@ async fn internal_votes_switch_by_forum_setting_independently_of_reactions_modul
 
     vote_service
         .set_topic_vote(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             topic.id,
             voter.clone(),
             write_context(tenant_id, &voter),
@@ -499,7 +551,7 @@ async fn internal_votes_switch_by_forum_setting_independently_of_reactions_modul
         .expect("topic internal voting should resume when Forum selects voting");
     vote_service
         .set_reply_vote(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             reply.id,
             voter.clone(),
             write_context(tenant_id, &voter),
@@ -520,11 +572,19 @@ async fn vote_summary_preserves_missing_settings_capability_error() {
     let tenant = Uuid::new_v4();
     let target = Uuid::new_v4();
     let topic_error = service
-        .topic_vote_summary(tenant, target, None)
+        .topic_vote_summary(
+            rustok_api::StorageScope::try_from(tenant).unwrap(),
+            target,
+            None,
+        )
         .await
         .unwrap_err();
     let reply_error = service
-        .reply_vote_summary(tenant, target, None)
+        .reply_vote_summary(
+            rustok_api::StorageScope::try_from(tenant).unwrap(),
+            target,
+            None,
+        )
         .await
         .unwrap_err();
     for error in [topic_error, reply_error] {
@@ -581,7 +641,7 @@ async fn vote_validation_rejects_invalid_values_and_pending_replies() {
 
     let invalid_vote = vote_service
         .set_topic_vote(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             topic.id,
             voter.clone(),
             write_context(tenant_id, &voter),
@@ -593,7 +653,7 @@ async fn vote_validation_rejects_invalid_values_and_pending_replies() {
 
     let pending_reply_vote = vote_service
         .set_reply_vote(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             reply.id,
             voter.clone(),
             write_context(tenant_id, &voter),
@@ -605,7 +665,7 @@ async fn vote_validation_rejects_invalid_values_and_pending_replies() {
 
     let missing_user = vote_service
         .set_topic_vote(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             topic.id,
             SecurityContext::system(),
             write_context(tenant_id, &SecurityContext::system()),
@@ -741,7 +801,7 @@ async fn vote_and_subscription_writes_require_owner_audience_and_reject_self_vot
     // indistinguishable from absence, so the error names the requested id only.
     let low_topic_vote = vote_service
         .set_topic_vote(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             topic.id,
             low.clone(),
             write_context(tenant_id, &low),
@@ -754,7 +814,7 @@ async fn vote_and_subscription_writes_require_owner_audience_and_reject_self_vot
     );
     let low_reply_vote = vote_service
         .set_reply_vote(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             reply.id,
             low.clone(),
             write_context(tenant_id, &low),
@@ -769,7 +829,7 @@ async fn vote_and_subscription_writes_require_owner_audience_and_reject_self_vot
     // A trusted user passes the same gate.
     vote_service
         .set_topic_vote(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             topic.id,
             trusted.clone(),
             write_context(tenant_id, &trusted),
@@ -779,7 +839,7 @@ async fn vote_and_subscription_writes_require_owner_audience_and_reject_self_vot
         .expect("trusted user should vote on the restricted topic");
     vote_service
         .set_reply_vote(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             reply.id,
             trusted.clone(),
             write_context(tenant_id, &trusted),
@@ -791,7 +851,7 @@ async fn vote_and_subscription_writes_require_owner_audience_and_reject_self_vot
     // Authors cannot vote on their own content. The admin created both fixtures.
     let self_topic_vote = vote_service
         .set_topic_vote(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             topic.id,
             admin.clone(),
             write_context(tenant_id, &admin),
@@ -804,7 +864,7 @@ async fn vote_and_subscription_writes_require_owner_audience_and_reject_self_vot
     );
     let self_reply_vote = vote_service
         .set_reply_vote(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             reply.id,
             admin.clone(),
             write_context(tenant_id, &admin),
@@ -819,13 +879,17 @@ async fn vote_and_subscription_writes_require_owner_audience_and_reject_self_vot
     // Clearing a vote is not audience-gated, so a user who lost access can still remove
     // their own vote.
     vote_service
-        .clear_topic_vote(tenant_id, topic.id, low.clone())
+        .clear_topic_vote(
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            topic.id,
+            low.clone(),
+        )
         .await
         .expect("clearing a vote must not require audience access");
 
     let missing_topic_vote = vote_service
         .set_topic_vote(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             Uuid::new_v4(),
             trusted.clone(),
             write_context(tenant_id, &trusted),
@@ -843,7 +907,7 @@ async fn vote_and_subscription_writes_require_owner_audience_and_reject_self_vot
         }));
     let low_subscription = subscription_service
         .update_topic_subscription(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             topic.id,
             low.clone(),
             write_context(tenant_id, &low),
@@ -856,7 +920,7 @@ async fn vote_and_subscription_writes_require_owner_audience_and_reject_self_vot
     );
     subscription_service
         .set_topic_subscription(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             topic.id,
             trusted.clone(),
             write_context(tenant_id, &trusted),
@@ -864,7 +928,11 @@ async fn vote_and_subscription_writes_require_owner_audience_and_reject_self_vot
         .await
         .expect("trusted user should subscribe to the restricted topic");
     subscription_service
-        .clear_topic_subscription(tenant_id, topic.id, low.clone())
+        .clear_topic_subscription(
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            topic.id,
+            low.clone(),
+        )
         .await
         .expect("clearing a subscription must not require audience access");
 
@@ -887,7 +955,7 @@ async fn vote_and_subscription_writes_require_owner_audience_and_reject_self_vot
 
     let denied_topic = vote_service
         .set_topic_vote(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             topic.id,
             trusted.clone(),
             write_context(tenant_id, &trusted),
@@ -900,7 +968,7 @@ async fn vote_and_subscription_writes_require_owner_audience_and_reject_self_vot
     );
     let denied_reply = vote_service
         .set_reply_vote(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             reply.id,
             trusted.clone(),
             write_context(tenant_id, &trusted),
@@ -913,7 +981,7 @@ async fn vote_and_subscription_writes_require_owner_audience_and_reject_self_vot
     );
     let denied_subscription = subscription_service
         .update_topic_subscription(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             topic.id,
             trusted.clone(),
             write_context(tenant_id, &trusted),
@@ -925,7 +993,11 @@ async fn vote_and_subscription_writes_require_owner_audience_and_reject_self_vot
         "revoked subscriber must not update a subscription"
     );
     subscription_service
-        .clear_topic_subscription(tenant_id, topic.id, trusted)
+        .clear_topic_subscription(
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            topic.id,
+            trusted,
+        )
         .await
         .expect("revoked subscriber may still clear its own subscription");
 }
@@ -1011,7 +1083,7 @@ async fn downvotes_are_rejected_only_while_the_tenant_disables_them() {
 
     let topic_downvote = vote_service
         .set_topic_vote(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             topic_id,
             voter.clone(),
             write_context(tenant_id, &voter),
@@ -1023,7 +1095,7 @@ async fn downvotes_are_rejected_only_while_the_tenant_disables_them() {
 
     let reply_downvote = vote_service
         .set_reply_vote(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             reply_id,
             voter.clone(),
             write_context(tenant_id, &voter),
@@ -1035,7 +1107,7 @@ async fn downvotes_are_rejected_only_while_the_tenant_disables_them() {
 
     vote_service
         .set_topic_vote(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             topic_id,
             voter.clone(),
             write_context(tenant_id, &voter),
@@ -1044,7 +1116,11 @@ async fn downvotes_are_rejected_only_while_the_tenant_disables_them() {
         .await
         .expect("upvotes stay available when downvotes are disabled");
     let summary = vote_service
-        .topic_vote_summary(tenant_id, topic_id, voter.user_id)
+        .topic_vote_summary(
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            topic_id,
+            voter.user_id,
+        )
         .await
         .expect("topic vote summary should load");
     assert_eq!(summary.score, 1);
@@ -1057,7 +1133,7 @@ async fn downvotes_are_rejected_only_while_the_tenant_disables_them() {
     .await;
     vote_service
         .set_topic_vote(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             topic_id,
             voter.clone(),
             write_context(tenant_id, &voter),
@@ -1080,7 +1156,7 @@ async fn self_votes_are_forbidden_by_default_and_allowed_by_the_tenant_setting()
     // No settings row: the default keeps the F2 rule that authors cannot vote on their own content.
     let topic_self_vote = vote_service
         .set_topic_vote(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             topic_id,
             author.clone(),
             write_context(tenant_id, &author),
@@ -1091,7 +1167,7 @@ async fn self_votes_are_forbidden_by_default_and_allowed_by_the_tenant_setting()
     assert!(matches!(topic_self_vote, ForumError::Forbidden(_)));
     let reply_self_vote = vote_service
         .set_reply_vote(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             reply_id,
             author.clone(),
             write_context(tenant_id, &author),
@@ -1110,7 +1186,7 @@ async fn self_votes_are_forbidden_by_default_and_allowed_by_the_tenant_setting()
 
     vote_service
         .set_topic_vote(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             topic_id,
             author.clone(),
             write_context(tenant_id, &author),
@@ -1120,7 +1196,7 @@ async fn self_votes_are_forbidden_by_default_and_allowed_by_the_tenant_setting()
         .expect("authors may vote on their topic when the tenant allows self votes");
     vote_service
         .set_reply_vote(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             reply_id,
             author.clone(),
             write_context(tenant_id, &author),
@@ -1129,7 +1205,11 @@ async fn self_votes_are_forbidden_by_default_and_allowed_by_the_tenant_setting()
         .await
         .expect("authors may vote on their reply when the tenant allows self votes");
     let topic_summary = vote_service
-        .topic_vote_summary(tenant_id, topic_id, author.user_id)
+        .topic_vote_summary(
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            topic_id,
+            author.user_id,
+        )
         .await
         .expect("topic vote summary should load");
     assert_eq!(topic_summary.score, 1);
@@ -1149,15 +1229,16 @@ async fn repeated_identical_votes_preserve_owner_rows() {
     let (topic_id, reply_id) =
         create_topic_with_approved_reply(&db, &event_bus, tenant_id, admin, author).await;
 
-    let topic_key = (topic_id, user_id, tenant_id);
-    let reply_key = (reply_id, user_id, tenant_id);
+    let storage = rustok_api::StorageScope::try_from(tenant_id).unwrap();
+    let topic_key = (topic_id, user_id);
+    let reply_key = (reply_id, user_id);
     // Seed, retry, and then change each vote. A deliberately old update
     // timestamp makes the no-op assertion independent of clock resolution.
     let old_timestamp = (chrono::Utc::now() - chrono::Duration::days(1)).fixed_offset();
     for value in [1, -1] {
         vote_service
             .set_topic_vote(
-                tenant_id,
+                storage,
                 topic_id,
                 voter.clone(),
                 write_context(tenant_id, &voter),
@@ -1167,7 +1248,7 @@ async fn repeated_identical_votes_preserve_owner_rows() {
             .expect("setting a topic vote should succeed");
         vote_service
             .set_reply_vote(
-                tenant_id,
+                storage,
                 reply_id,
                 voter.clone(),
                 write_context(tenant_id, &voter),
@@ -1177,11 +1258,13 @@ async fn repeated_identical_votes_preserve_owner_rows() {
             .expect("setting a reply vote should succeed");
 
         let topic = forum_topic_vote::Entity::find_by_id(topic_key)
+            .filter(storage.predicate::<forum_topic_vote::Entity>())
             .one(&db)
             .await
             .unwrap()
             .unwrap();
         let reply = forum_reply_vote::Entity::find_by_id(reply_key)
+            .filter(storage.predicate::<forum_reply_vote::Entity>())
             .one(&db)
             .await
             .unwrap()
@@ -1191,14 +1274,26 @@ async fn repeated_identical_votes_preserve_owner_rows() {
 
         let mut topic_active: forum_topic_vote::ActiveModel = topic.into();
         topic_active.updated_at = Set(old_timestamp);
-        let topic_before = topic_active.update(&db).await.unwrap();
+        let topic_before = forum_topic_vote::Entity::update(topic_active)
+            .validate()
+            .unwrap()
+            .filter(storage.predicate::<forum_topic_vote::Entity>())
+            .exec(&db)
+            .await
+            .unwrap();
         let mut reply_active: forum_reply_vote::ActiveModel = reply.into();
         reply_active.updated_at = Set(old_timestamp);
-        let reply_before = reply_active.update(&db).await.unwrap();
+        let reply_before = forum_reply_vote::Entity::update(reply_active)
+            .validate()
+            .unwrap()
+            .filter(storage.predicate::<forum_reply_vote::Entity>())
+            .exec(&db)
+            .await
+            .unwrap();
 
         vote_service
             .set_topic_vote(
-                tenant_id,
+                storage,
                 topic_id,
                 voter.clone(),
                 write_context(tenant_id, &voter),
@@ -1208,7 +1303,7 @@ async fn repeated_identical_votes_preserve_owner_rows() {
             .unwrap();
         vote_service
             .set_reply_vote(
-                tenant_id,
+                storage,
                 reply_id,
                 voter.clone(),
                 write_context(tenant_id, &voter),
@@ -1218,6 +1313,7 @@ async fn repeated_identical_votes_preserve_owner_rows() {
             .unwrap();
         assert_eq!(
             forum_topic_vote::Entity::find_by_id(topic_key)
+                .filter(storage.predicate::<forum_topic_vote::Entity>())
                 .one(&db)
                 .await
                 .unwrap(),
@@ -1225,6 +1321,7 @@ async fn repeated_identical_votes_preserve_owner_rows() {
         );
         assert_eq!(
             forum_reply_vote::Entity::find_by_id(reply_key)
+                .filter(storage.predicate::<forum_reply_vote::Entity>())
                 .one(&db)
                 .await
                 .unwrap(),
@@ -1232,15 +1329,16 @@ async fn repeated_identical_votes_preserve_owner_rows() {
         );
     }
     vote_service
-        .clear_topic_vote(tenant_id, topic_id, voter.clone())
+        .clear_topic_vote(storage, topic_id, voter.clone())
         .await
         .unwrap();
     vote_service
-        .clear_reply_vote(tenant_id, reply_id, voter.clone())
+        .clear_reply_vote(storage, reply_id, voter.clone())
         .await
         .unwrap();
     assert!(
         forum_topic_vote::Entity::find_by_id(topic_key)
+            .filter(storage.predicate::<forum_topic_vote::Entity>())
             .one(&db)
             .await
             .unwrap()
@@ -1248,6 +1346,7 @@ async fn repeated_identical_votes_preserve_owner_rows() {
     );
     assert!(
         forum_reply_vote::Entity::find_by_id(reply_key)
+            .filter(storage.predicate::<forum_reply_vote::Entity>())
             .one(&db)
             .await
             .unwrap()
@@ -1255,7 +1354,7 @@ async fn repeated_identical_votes_preserve_owner_rows() {
     );
     vote_service
         .set_topic_vote(
-            tenant_id,
+            storage,
             topic_id,
             voter.clone(),
             write_context(tenant_id, &voter),
@@ -1265,7 +1364,7 @@ async fn repeated_identical_votes_preserve_owner_rows() {
         .unwrap();
     vote_service
         .set_reply_vote(
-            tenant_id,
+            storage,
             reply_id,
             voter.clone(),
             write_context(tenant_id, &voter),
@@ -1275,7 +1374,7 @@ async fn repeated_identical_votes_preserve_owner_rows() {
         .unwrap();
     assert_eq!(
         vote_service
-            .topic_vote_summary(tenant_id, topic_id, Some(user_id))
+            .topic_vote_summary(storage, topic_id, Some(user_id))
             .await
             .unwrap()
             .score,
@@ -1283,7 +1382,7 @@ async fn repeated_identical_votes_preserve_owner_rows() {
     );
     assert_eq!(
         vote_service
-            .reply_vote_summary(tenant_id, reply_id, Some(user_id))
+            .reply_vote_summary(storage, reply_id, Some(user_id))
             .await
             .unwrap()
             .score,
@@ -1306,7 +1405,7 @@ async fn vote_summaries_keep_mixed_scores_and_viewer_identity_separate() {
     for (voter, value) in [(&upvoter, 1), (&downvoter, -1)] {
         votes
             .set_topic_vote(
-                tenant_id,
+                rustok_api::StorageScope::try_from(tenant_id).unwrap(),
                 topic_id,
                 voter.clone(),
                 write_context(tenant_id, voter),
@@ -1316,7 +1415,7 @@ async fn vote_summaries_keep_mixed_scores_and_viewer_identity_separate() {
             .unwrap();
         votes
             .set_reply_vote(
-                tenant_id,
+                rustok_api::StorageScope::try_from(tenant_id).unwrap(),
                 reply_id,
                 voter.clone(),
                 write_context(tenant_id, voter),
@@ -1332,11 +1431,19 @@ async fn vote_summaries_keep_mixed_scores_and_viewer_identity_separate() {
         (None, None),
     ] {
         let topic = votes
-            .topic_vote_summary(tenant_id, topic_id, viewer)
+            .topic_vote_summary(
+                rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+                topic_id,
+                viewer,
+            )
             .await
             .unwrap();
         let reply = votes
-            .reply_vote_summary(tenant_id, reply_id, viewer)
+            .reply_vote_summary(
+                rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+                reply_id,
+                viewer,
+            )
             .await
             .unwrap();
         assert_eq!((topic.score, topic.current_user_vote), (0, expected));
@@ -1344,11 +1451,19 @@ async fn vote_summaries_keep_mixed_scores_and_viewer_identity_separate() {
     }
     let foreign_tenant = Uuid::new_v4();
     let topic = votes
-        .topic_vote_summary(foreign_tenant, topic_id, upvoter.user_id)
+        .topic_vote_summary(
+            rustok_api::StorageScope::try_from(foreign_tenant).unwrap(),
+            topic_id,
+            upvoter.user_id,
+        )
         .await
         .unwrap();
     let reply = votes
-        .reply_vote_summary(foreign_tenant, reply_id, downvoter.user_id)
+        .reply_vote_summary(
+            rustok_api::StorageScope::try_from(foreign_tenant).unwrap(),
+            reply_id,
+            downvoter.user_id,
+        )
         .await
         .unwrap();
     assert_eq!((topic.score, topic.current_user_vote), (0, None));

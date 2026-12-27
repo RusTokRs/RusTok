@@ -1,0 +1,23 @@
+[package]
+name = "rustok-moderation-embedded"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Trusted native Moderation subject adapter registry and factory composition"
+readme = "README.md"
+
+[dependencies]
+rustok-api = { workspace = true, features = ["runtime"] }
+rustok-core.workspace = true
+rustok-moderation-ports.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+async-trait.workspace = true
+sea-orm.workspace = true
+sea-orm-migration.workspace = true
+
+[lints]
+workspace = true

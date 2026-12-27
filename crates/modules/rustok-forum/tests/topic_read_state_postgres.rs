@@ -66,7 +66,7 @@ async fn concurrent_devices_converge_to_component_wise_maximum_on_postgres() -> 
         let writes = async {
             tokio::try_join!(
                 first.mark_topic_read(
-                    tenant_id,
+                    rustok_api::StorageScope::try_from(tenant_id).unwrap(),
                     topic_id,
                     first_security,
                     MarkForumTopicReadInput {
@@ -75,7 +75,7 @@ async fn concurrent_devices_converge_to_component_wise_maximum_on_postgres() -> 
                     },
                 ),
                 second.mark_topic_read(
-                    tenant_id,
+                    rustok_api::StorageScope::try_from(tenant_id).unwrap(),
                     topic_id,
                     second_security,
                     MarkForumTopicReadInput {
@@ -92,7 +92,7 @@ async fn concurrent_devices_converge_to_component_wise_maximum_on_postgres() -> 
 
         let final_state = ForumTopicReadStateService::new(context.db.clone())
             .get_topic_read_state(
-                tenant_id,
+                rustok_api::StorageScope::try_from(tenant_id).unwrap(),
                 topic_id,
                 SecurityContext::new(UserRole::Customer, Some(concurrent_user_id)),
             )
@@ -119,12 +119,12 @@ async fn concurrent_devices_converge_to_component_wise_maximum_on_postgres() -> 
                 PostgresRejection::Trigger(diagnosis),
             ).await?;
             let state = ForumTopicReadStateService::new(context.db.clone())
-                .get_topic_read_state(tenant_id, topic_id, SecurityContext::new(UserRole::Customer, Some(concurrent_user_id))).await?;
+                .get_topic_read_state(rustok_api::StorageScope::try_from(tenant_id).unwrap(), topic_id, SecurityContext::new(UserRole::Customer, Some(concurrent_user_id))).await?;
             assert_eq!(state, final_state, "rejected direct update changed read state");
         }
         let service = ForumTopicReadStateService::new(context.db.clone());
         let security = SecurityContext::new(UserRole::Customer, Some(concurrent_user_id));
-        let stale = service.mark_topic_read(tenant_id, topic_id, security.clone(), MarkForumTopicReadInput {
+        let stale = service.mark_topic_read(rustok_api::StorageScope::try_from(tenant_id).unwrap(), topic_id, security.clone(), MarkForumTopicReadInput {
             last_read_position: 0,
             last_read_revision: 0,
         }).await?;
@@ -133,10 +133,10 @@ async fn concurrent_devices_converge_to_component_wise_maximum_on_postgres() -> 
             MarkForumTopicReadInput { last_read_position: REPLIES_PER_TOPIC + 1, last_read_revision: latest_revision },
             MarkForumTopicReadInput { last_read_position: REPLIES_PER_TOPIC, last_read_revision: latest_revision + 1 },
         ] {
-            let result = service.mark_topic_read(tenant_id, topic_id, security.clone(), input).await;
+            let result = service.mark_topic_read(rustok_api::StorageScope::try_from(tenant_id).unwrap(), topic_id, security.clone(), input).await;
             assert!(matches!(&result, Err(ForumError::Validation(_))), "future high-water mark must be refused: {result:?}");
         }
-        assert_eq!(service.get_topic_read_state(tenant_id, topic_id, security).await?, final_state);
+        assert_eq!(service.get_topic_read_state(rustok_api::StorageScope::try_from(tenant_id).unwrap(), topic_id, security).await?, final_state);
         Ok(())
     })
     .await
@@ -166,7 +166,7 @@ async fn bounded_unread_aggregate_matches_large_fixture_and_plan_contract_on_pos
 
         let summaries = ForumReadModelService::new(context.db.clone())
             .with_taxonomy_port(taxonomy)
-            .summarize_topic_ids(tenant_id, security, projection_ids.clone())
+            .summarize_topic_ids(rustok_api::StorageScope::try_from(tenant_id).unwrap(), security, projection_ids.clone())
             .await
             .map_err(|error| fixture_diagnostic("owner summary", error))?;
         if summaries.len() != PROJECTION_TOPIC_COUNT {

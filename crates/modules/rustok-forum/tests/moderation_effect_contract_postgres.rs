@@ -5,11 +5,11 @@ use std::{sync::Arc, time::Duration};
 use rustok_api::{HostRuntimeContext, PortActor, PortContext, PortErrorKind};
 use rustok_core::events::EventTransport;
 use rustok_forum::ForumModerationSubjectAdapterFactory;
-use rustok_moderation::{
+use rustok_moderation_embedded::ModerationSubjectAdapterFactory;
+use rustok_moderation_ports::{
     ApplyModerationDecisionCommand, ModerationDecisionEffect, ModerationDecisionEffectAction,
-    ModerationDecisionKind, ModerationReasonCode, ModerationSubjectAdapterFactory,
-    ModerationSubjectCommandPort, ModerationSubjectKind, ModerationSubjectRef,
-    ModerationVisibilityState,
+    ModerationDecisionKind, ModerationReasonCode, ModerationSubjectCommandPort,
+    ModerationSubjectKind, ModerationSubjectRef, ModerationVisibilityState,
 };
 use sea_orm::{ConnectionTrait, DatabaseBackend, DatabaseConnection, Statement};
 use uuid::Uuid;

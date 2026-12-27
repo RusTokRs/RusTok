@@ -121,7 +121,7 @@ impl CategoryCommandProjectionOwnerService {
         super::projection_invalidation::publish_forum_projection_scope_on_postgres_in_tx(
             self.event_bus.as_ref(),
             &txn,
-            tenant_id,
+            crate::services::storage_scope(tenant_id)?,
             security.user_id,
         )
         .await?;
@@ -211,7 +211,7 @@ impl CategoryCommandProjectionOwnerService {
         super::projection_invalidation::publish_forum_projection_scope_on_postgres_in_tx(
             self.event_bus.as_ref(),
             &txn,
-            tenant_id,
+            crate::services::storage_scope(tenant_id)?,
             security.user_id,
         )
         .await?;

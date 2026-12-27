@@ -3,11 +3,12 @@ use std::{sync::Arc, time::Duration};
 use rustok_api::{HostRuntimeContext, PortActor, PortContext, PortErrorKind};
 use rustok_core::MigrationSource;
 use rustok_groups::{GroupsModerationSubjectAdapterFactory, GroupsModule};
-use rustok_moderation::{
+use rustok_moderation_embedded::ModerationSubjectAdapterFactory;
+use rustok_moderation_ports::{
     ApplyModerationDecisionCommand, ModerationDecisionEffect, ModerationDecisionEffectAction,
     ModerationDecisionKind, ModerationReasonCode, ModerationScopeKind, ModerationScopeRef,
-    ModerationSubjectAdapterFactory, ModerationSubjectCommandPort, ModerationSubjectKind,
-    ModerationSubjectRef, moderation_scope_claim,
+    ModerationSubjectCommandPort, ModerationSubjectKind, ModerationSubjectRef,
+    moderation_scope_claim,
 };
 use rustok_outbox::OutboxModule;
 use sea_orm::{

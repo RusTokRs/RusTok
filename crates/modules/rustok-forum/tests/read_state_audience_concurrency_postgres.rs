@@ -174,7 +174,7 @@ async fn exercise_read_state_audience_race(database: &PostgresForumTestDb) -> Te
     let mut task = tokio::spawn(async move {
         service
             .mark_topic_read_with_audience_context(
-                tenant,
+                rustok_api::StorageScope::try_from(tenant).unwrap(),
                 topic_id,
                 viewer_for_task,
                 viewer_context(tenant, user_id),
@@ -215,7 +215,7 @@ async fn exercise_read_state_audience_race(database: &PostgresForumTestDb) -> Te
     let mut task = tokio::spawn(async move {
         service
             .mark_topic_read_current_with_audience_context(
-                tenant,
+                rustok_api::StorageScope::try_from(tenant).unwrap(),
                 topic_id,
                 viewer_for_task,
                 viewer_context(tenant, user_id),
@@ -251,7 +251,7 @@ async fn exercise_read_state_audience_race(database: &PostgresForumTestDb) -> Te
     let mut task = tokio::spawn(async move {
         service
             .mark_all_read_with_audience_context(
-                tenant,
+                rustok_api::StorageScope::try_from(tenant).unwrap(),
                 viewer_for_task,
                 viewer_context(tenant, user_id),
                 MarkForumTopicsReadBatchInput {
@@ -293,7 +293,7 @@ async fn exercise_read_state_audience_race(database: &PostgresForumTestDb) -> Te
     let mut task = tokio::spawn(async move {
         service
             .mark_category_read_with_audience_context(
-                tenant,
+                rustok_api::StorageScope::try_from(tenant).unwrap(),
                 category_id,
                 viewer_for_task,
                 viewer_context(tenant, user_id),

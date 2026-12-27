@@ -247,7 +247,7 @@ impl ForumTopicAudienceListService {
     /// full unread page plus one authorized unread lookahead is found.
     pub async fn list_authenticated_owner_visible_with_unread_audience_context(
         &self,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         security: SecurityContext,
         context: PortContext,
         query: TopicUnreadCursorQuery,
@@ -282,14 +282,14 @@ impl ForumTopicAudienceListService {
         };
         let viewer = ForumTopicAudienceViewer::authenticated(security.clone(), context)?;
         self.visibility
-            .validate_viewer_context(tenant_id, &viewer)?;
+            .validate_viewer_context(storage.for_adapter(), &viewer)?;
         let read_model = ForumReadModelService::new(self.db.clone())
             .with_settings_providers(self.settings.clone());
 
         if !query.unread_only {
             let AdmittedTopicAudiencePage { page, admissions } = self
                 .list_visible_admitted(
-                    tenant_id,
+                    storage.for_adapter(),
                     security.clone(),
                     viewer.clone(),
                     filter,
@@ -299,11 +299,11 @@ impl ForumTopicAudienceListService {
                 .await?;
             let topic_ids = page.items.iter().map(|topic| topic.id).collect::<Vec<_>>();
             let summaries = read_model
-                .summarize_admitted_topic_ids(tenant_id, security.clone(), topic_ids.clone())
+                .summarize_admitted_topic_ids(storage, security.clone(), topic_ids.clone())
                 .await?;
             let topics = read_model
                 .materialize_topic_ids_for_audience(
-                    tenant_id,
+                    storage.for_adapter(),
                     security,
                     &topic_ids,
                     &locale,
@@ -311,7 +311,7 @@ impl ForumTopicAudienceListService {
                 )
                 .await?;
             self.recheck_read_models(&topics, &admissions)?;
-            self.recheck_admissions(tenant_id, &viewer, None, &admissions)
+            self.recheck_admissions(storage.for_adapter(), &viewer, None, &admissions)
                 .await?;
             return Ok(TopicUnreadCursorPage {
                 items: combine_unread_topic_models(topics, summaries)?,
@@ -333,7 +333,7 @@ impl ForumTopicAudienceListService {
             candidate_filter.after = candidate_after.clone();
             let AdmittedTopicAudiencePage { page, admissions } = self
                 .list_visible_admitted(
-                    tenant_id,
+                    storage.for_adapter(),
                     security.clone(),
                     viewer.clone(),
                     candidate_filter,
@@ -347,7 +347,7 @@ impl ForumTopicAudienceListService {
 
             let topic_ids = page.items.iter().map(|topic| topic.id).collect::<Vec<_>>();
             let summaries = read_model
-                .summarize_admitted_topic_ids(tenant_id, security.clone(), topic_ids)
+                .summarize_admitted_topic_ids(storage, security.clone(), topic_ids)
                 .await?;
             let mut summaries_by_id = summaries
                 .into_iter()
@@ -401,7 +401,7 @@ impl ForumTopicAudienceListService {
             .collect::<Vec<_>>();
         let topics = read_model
             .materialize_topic_ids_for_audience(
-                tenant_id,
+                storage.for_adapter(),
                 security,
                 &topic_ids,
                 &locale,
@@ -410,7 +410,7 @@ impl ForumTopicAudienceListService {
             .await?;
 
         self.recheck_read_models(&topics, &selected_admissions)?;
-        self.recheck_admissions(tenant_id, &viewer, None, &selected_admissions)
+        self.recheck_admissions(storage.for_adapter(), &viewer, None, &selected_admissions)
             .await?;
         Ok(TopicUnreadCursorPage {
             items: combine_unread_topic_models(topics, summaries)?,

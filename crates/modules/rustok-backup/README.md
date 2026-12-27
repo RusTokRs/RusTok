@@ -20,6 +20,8 @@ application backup/restore domains. Use trusted deployment configuration
     rustok-backup-control init --confirm
     rustok-backup-control init-catalog --confirm
     rustok-backup-control init-vaults --confirm
+    rustok-backup-control init-retention --confirm
+    rustok-backup-control init-schedule --confirm
     rustok-backup-control status --operation-id <uuid>
 
 Initialize explicitly once, never during application recovery. The ledger
@@ -85,7 +87,7 @@ catalog records no path or credentials and does not guarantee the file
 is still available, its provenance, actual capture time, coordinated
 capture or recovery/serving authority. The archived manifest, not the
 catalog, owns the exact module inventory. All actual restores must verify
-archive bytes again. Retention, holds and deletion remain unimplemented; no removal is exposed.
+archive bytes again. Manual holds and non-destructive retention review are available; no removal is exposed.
 The optional local vault adapter can bind an exact verified physical copy.
 
 [Run 52013775613](https://github.com/RusTokRs/RusTok/actions/runs/52013775613) on `c6999da2` passed all 21 targeted invocations and scoped formatting. The real historical archive and a valid distinct padded archive registered in the independent PostgreSQL 16 catalog. Wrong digest and truncated archive were refused before registration; exact retry, conflicting facts, bounded pagination, direct UPDATE/DELETE/TRUNCATE refusal, reconnect, and stock CLI list/lookup passed. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52013775613/artifacts/17937003583).
@@ -119,13 +121,67 @@ rereads the full file; the immutable record is historical, not availability.
 This adapter requires independently trusted host and mount placement and
 exclusive operator write/mount control. Device/inode is host-local, not proof
 of remote replication or independent disk. No remote vault, encryption/key
-management, retention, deletion or automatic repair is implemented. Actual
+management, physical retention deletion or automatic repair is implemented. Actual
 copy publication, replay and refusal passed [Run 52018734407](https://github.com/RusTokRs/RusTok/actions/runs/52018734407) on `6099701a` (21 targeted invocations and scoped formatting). The real historical archive was written to the private vault, read back and compared byte-for-byte. A verified unjournaled copy was reconciled; wrong root, bad input, links, conflicting files, missing/corrupt registered copies and direct database mutations were refused. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52018734407/artifacts/17939564202).
+
+## Holds and retention review
+
+The separately initialized independent schema records explicit manual,
+investigation or recovery-drill holds. A hold UUID is permanently bound to
+one archive SHA-256, actor attribution and reason code. A release is a separate
+immutable event; one release cannot clear another hold or a recovery reference.
+Exact concurrent retries return the recorded state; reusing a released hold
+UUID does not reactivate it. A new hold needs a new UUID.
+
+    rustok-backup-control hold --archive-sha256 <sha256> --hold-id <uuid> --actor-id <uuid> --reason manual
+    rustok-backup-control hold-status --hold-id <uuid>
+    rustok-backup-control archive-holds --archive-sha256 <sha256>
+    rustok-backup-control release-hold --archive-sha256 <sha256> --hold-id <uuid> --actor-id <uuid> --confirm
+    rustok-backup-control retention-preview --keep-latest 7 --minimum-age-days 30
+
+The preview is a bounded read-only page, not a persisted schedule or deletion
+request. Keep at least the selected count of the newest catalog entries with
+historical managed-copy records, ordered by UTC registration timestamp then
+digest; catalog-only entries do not contribute to that count. Protect archives
+younger than the minimum registration age (24-hour days, not source capture
+dates), every active hold and every recovery journal reference, including
+Verified operations pending explicit future reconciliation. Catalog-only
+archives are never removal candidates. The preview uses one repeatable-read
+snapshot per page and marks review candidates only; `deletion_authorized`
+is always false. Live copy verification, independent authority and a future
+transactional deletion fence are required before any removal. Input actor
+UUIDs are attribution from a trusted offline operator, not proof of current
+RBAC. No automatic retention purge is exposed. [Run 52058458408](https://github.com/RusTokRs/RusTok/actions/runs/52058458408) on `5d3a8e63` passed all 22 targeted invocations and scoped formatting. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52058458408/artifacts/17954973371). Concurrent exact holds/releases, independent references, age/count and bounded pages were verified against the disposable independent PostgreSQL.
+
+## Durable installation-wide schedule
+
+The schedule is kept outside the restored database. Create or edit it with
+an explicit future first firing (Unix seconds UTC), an interval of 1–168
+hours, a registered vault UUID and expected revision (0 on creation):
+
+    rustok-backup-control schedule-status
+    rustok-backup-control schedule-set --request-id <uuid> --actor-id <uuid> --expected-revision 0 --enabled true --first-due-epoch <utc-seconds> --interval-hours 24 --vault-id <uuid>
+
+A disabled revision pauses future firings, not the Core module. Exact request
+replay returns its original revision; stale edits and altered retries refuse.
+The independent control database clock selects only the latest eligible
+slot, not a burst of missed firings. Claims are serialized and immutable;
+only one unresolved claim can exist across all revisions. Reconnect/retry
+returns an existing claim, never a newly acquired one. Clock rollback cannot
+reclaim an earlier slot. A trusted operator may record abandonment only
+after independently confirming no capture is running:
+
+    rustok-backup-control schedule-abandon --claim-id <uuid> --actor-id <uuid> --confirm-no-capture-running
+
+Abandonment never rewinds a slot or deletes data. This slice provides a typed
+claim API, not a running scheduler, capture-success journal, RBAC grant or
+permission to execute archive I/O. A real capture adapter and its verified
+terminal receipt must be wired before automatic backup runs. Targeted CI pending.
 
 ## Known limitations / pending implementation
 
-Actual Core composition, connected CLI and both Admin UIs, durable schedules,
-remote archive location/retention/holds/operation claims, current operator authorization,
+Actual Core composition, connected CLI and both Admin UIs, schedule execution and terminal capture receipts,
+remote archive location/retention execution/hold authorization/operation claims, current operator authorization,
 issuer revocation, authenticated endpoint and independent rollback
 protection, external effect reconciliation and explicit cutover remain open.
 The ledger does not currently journal every capture or ordinary restored

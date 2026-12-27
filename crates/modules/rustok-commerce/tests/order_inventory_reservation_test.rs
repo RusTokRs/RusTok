@@ -350,9 +350,14 @@ async fn fulfillment_shipping_consumes_reservation_and_gates_order_delivery() {
     // `fulfillment_inventory_consume_on_ship` trigger is gone.
     let fulfillment_service = rustok_commerce::fulfillment_service(
         db.clone(),
-        support::outbox_event_bus(&db),
         rustok_order::in_process_order_read_port(db.clone(), mock_non_durable_event_bus()),
-        crate::product_reference::transaction(),
+        Some(
+            rustok_inventory::shipment_stock::in_process_inventory_shipment_port(
+                crate::product_reference::transaction(),
+                db.clone(),
+                support::outbox_event_bus(&db),
+            ),
+        ),
     );
     let fulfillment = fulfillment_service
         .create_fulfillment(
@@ -818,9 +823,14 @@ async fn cancelling_a_shipped_fulfillment_returns_stock_and_reopening_takes_it_a
     let (db, catalog, inventory, orders) = setup().await;
     let service = rustok_commerce::fulfillment_service(
         db.clone(),
-        support::outbox_event_bus(&db),
         rustok_order::in_process_order_read_port(db.clone(), mock_non_durable_event_bus()),
-        crate::product_reference::transaction(),
+        Some(
+            rustok_inventory::shipment_stock::in_process_inventory_shipment_port(
+                crate::product_reference::transaction(),
+                db.clone(),
+                support::outbox_event_bus(&db),
+            ),
+        ),
     );
     let (tenant_id, variant_id, fulfillment) =
         paid_order_with_pending_fulfillment(&db, &catalog, &inventory, &orders, &service).await;
@@ -877,9 +887,14 @@ async fn shipping_through_an_unwired_fulfillment_service_fails_closed() {
     let (db, catalog, inventory, orders) = setup().await;
     let wired = rustok_commerce::fulfillment_service(
         db.clone(),
-        support::outbox_event_bus(&db),
         rustok_order::in_process_order_read_port(db.clone(), mock_non_durable_event_bus()),
-        crate::product_reference::transaction(),
+        Some(
+            rustok_inventory::shipment_stock::in_process_inventory_shipment_port(
+                crate::product_reference::transaction(),
+                db.clone(),
+                support::outbox_event_bus(&db),
+            ),
+        ),
     );
     let (tenant_id, variant_id, fulfillment) =
         paid_order_with_pending_fulfillment(&db, &catalog, &inventory, &orders, &wired).await;
@@ -911,9 +926,14 @@ async fn return_restock_adds_stock_once_and_skips_untracked_lines() {
     let (db, catalog, inventory, orders) = setup().await;
     let service = rustok_commerce::fulfillment_service(
         db.clone(),
-        support::outbox_event_bus(&db),
         rustok_order::in_process_order_read_port(db.clone(), mock_non_durable_event_bus()),
-        crate::product_reference::transaction(),
+        Some(
+            rustok_inventory::shipment_stock::in_process_inventory_shipment_port(
+                crate::product_reference::transaction(),
+                db.clone(),
+                support::outbox_event_bus(&db),
+            ),
+        ),
     );
     let (tenant_id, variant_id, fulfillment) =
         paid_order_with_pending_fulfillment(&db, &catalog, &inventory, &orders, &service).await;
@@ -1018,9 +1038,14 @@ async fn shipped_return_stock_fixture() -> ReturnStockFixture {
     let (db, catalog, inventory, orders) = setup().await;
     let service = rustok_commerce::fulfillment_service(
         db.clone(),
-        support::outbox_event_bus(&db),
         rustok_order::in_process_order_read_port(db.clone(), mock_non_durable_event_bus()),
-        crate::product_reference::transaction(),
+        Some(
+            rustok_inventory::shipment_stock::in_process_inventory_shipment_port(
+                crate::product_reference::transaction(),
+                db.clone(),
+                support::outbox_event_bus(&db),
+            ),
+        ),
     );
     let (tenant_id, variant_id, fulfillment) =
         paid_order_with_pending_fulfillment(&db, &catalog, &inventory, &orders, &service).await;
@@ -1296,9 +1321,14 @@ async fn return_restock_global_primary_key_collision_never_adopts_a_foreign_tena
     let (db, catalog, inventory, orders) = setup().await;
     let service = rustok_commerce::fulfillment_service(
         db.clone(),
-        support::outbox_event_bus(&db),
         rustok_order::in_process_order_read_port(db.clone(), mock_non_durable_event_bus()),
-        crate::product_reference::transaction(),
+        Some(
+            rustok_inventory::shipment_stock::in_process_inventory_shipment_port(
+                crate::product_reference::transaction(),
+                db.clone(),
+                support::outbox_event_bus(&db),
+            ),
+        ),
     );
     let (tenant_a, variant_a, a) =
         paid_order_with_pending_fulfillment(&db, &catalog, &inventory, &orders, &service).await;

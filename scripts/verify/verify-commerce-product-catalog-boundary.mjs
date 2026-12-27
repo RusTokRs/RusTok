@@ -57,7 +57,7 @@ export function verifyCommerceProductCatalogBoundary(s) {
   need("journal", s.journal, "legacy_checkout.selected_product_catalog_read_port()");
   need("journal", s.journal, "legacy_checkout.selected_inventory_reservation_port()");
   need("journal", s.journal, "let reservation_port = self.inventory_reservation_identity_port.clone()");
-  forbid("journal", s.journal.split("#[cfg(test)]")[0], "InventoryCheckoutRuntime::in_process");
+  forbid("journal", s.journal.split("#[cfg(test)]")[0], "in_process_inventory_checkout_ports");
   need("parser", s.parser, "pub trait StorefrontProductListQueryInputExt");
   need("parser", s.parser, "pub trait AdminProductListQueryInputExt");
   need("media", s.media, "use rustok_product_ports::{ StorefrontCategoryOption, media_presentation::{");

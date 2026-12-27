@@ -117,13 +117,6 @@ pub enum ModerationScopeClaimError {
     InvalidClaim,
 }
 
-#[cfg(feature = "server")]
-impl From<ModerationScopeClaimError> for rustok_core::Error {
-    fn from(err: ModerationScopeClaimError) -> Self {
-        Self::Validation(err.to_string())
-    }
-}
-
 pub fn moderation_scope_claim(
     scope: &ModerationScopeRef,
 ) -> Result<String, ModerationScopeClaimError> {
@@ -451,13 +444,6 @@ pub enum ModerationEffectValidationError {
     CapabilitiesNotCanonical,
 }
 
-#[cfg(feature = "server")]
-impl From<ModerationEffectValidationError> for rustok_core::Error {
-    fn from(err: ModerationEffectValidationError) -> Self {
-        Self::Validation(err.to_string())
-    }
-}
-
 #[derive(Debug, thiserror::Error, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ModerationCommandValidationError {
@@ -475,13 +461,6 @@ pub enum ModerationCommandValidationError {
     AppliedRevisionRegression,
     #[error("effect validation failed: {0}")]
     Effect(#[from] ModerationEffectValidationError),
-}
-
-#[cfg(feature = "server")]
-impl From<ModerationCommandValidationError> for rustok_core::Error {
-    fn from(err: ModerationCommandValidationError) -> Self {
-        Self::Validation(err.to_string())
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

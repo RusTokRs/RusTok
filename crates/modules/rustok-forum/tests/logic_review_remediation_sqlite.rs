@@ -179,7 +179,7 @@ async fn auto_subscribe_never_overwrites_explicit_rows() {
     // Topic creation auto-subscribes the author at the default level.
     let author_sub = subscriptions
         .get_topic_subscription(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             topic_id,
             author.clone(),
             write_context(tenant_id, &author),
@@ -191,7 +191,11 @@ async fn auto_subscribe_never_overwrites_explicit_rows() {
     // The author explicitly clears; a later approved reply by the author
     // (participant path) must not resurrect the subscription.
     subscriptions
-        .clear_topic_subscription(tenant_id, topic_id, author.clone())
+        .clear_topic_subscription(
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            topic_id,
+            author.clone(),
+        )
         .await
         .expect("clear should succeed");
     reply_service
@@ -205,7 +209,7 @@ async fn auto_subscribe_never_overwrites_explicit_rows() {
         .expect("author reply should be created");
     let author_sub = subscriptions
         .get_topic_subscription(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             topic_id,
             author.clone(),
             write_context(tenant_id, &author),
@@ -230,7 +234,7 @@ async fn auto_subscribe_never_overwrites_explicit_rows() {
         .expect("participant reply should be created");
     let participant_sub = subscriptions
         .get_topic_subscription(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             topic_id,
             participant.clone(),
             write_context(tenant_id, &participant),
@@ -242,7 +246,7 @@ async fn auto_subscribe_never_overwrites_explicit_rows() {
     // ...mutes explicitly, and keeps the mute after further replies.
     subscriptions
         .update_topic_subscription(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             topic_id,
             participant.clone(),
             write_context(tenant_id, &participant),
@@ -268,7 +272,7 @@ async fn auto_subscribe_never_overwrites_explicit_rows() {
         .expect("participant second reply should be created");
     let participant_sub = subscriptions
         .get_topic_subscription(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             topic_id,
             participant.clone(),
             write_context(tenant_id, &participant),
@@ -300,7 +304,7 @@ async fn digest_selection_is_rejected() {
     for digest_mode in [ForumDigestMode::Daily, ForumDigestMode::Weekly] {
         let result = subscriptions
             .update_topic_subscription(
-                tenant_id,
+                rustok_api::StorageScope::try_from(tenant_id).unwrap(),
                 topic_id,
                 author.clone(),
                 write_context(tenant_id, &author),
@@ -594,11 +598,13 @@ async fn assert_reply_repending(
         i32::from(solution),
     )
     .await;
-    let expected_solution =
-        rustok_forum::entities::forum_solution::Entity::find_by_id((topic_id, tenant_id))
-            .one(&db)
-            .await
-            .unwrap();
+    let expected_solution = rustok_api::StorageScope::try_from(tenant_id)
+        .unwrap()
+        .rows::<rustok_forum::entities::forum_solution::Entity>()
+        .filter(rustok_forum::entities::forum_solution::Column::TopicId.eq(topic_id))
+        .one(&db)
+        .await
+        .unwrap();
     moderation
         .archive_topic(tenant_id, topic_id, admin.clone())
         .await
@@ -662,7 +668,10 @@ async fn assert_reply_repending(
     )
     .await;
     assert_eq!(
-        rustok_forum::entities::forum_solution::Entity::find_by_id((topic_id, tenant_id))
+        rustok_api::StorageScope::try_from(tenant_id)
+            .unwrap()
+            .rows::<rustok_forum::entities::forum_solution::Entity>()
+            .filter(rustok_forum::entities::forum_solution::Column::TopicId.eq(topic_id))
             .one(&db)
             .await
             .unwrap(),
@@ -729,7 +738,10 @@ async fn reply_restore_checkpoint(
         .all(db)
         .await
         .unwrap();
-    let solution = forum_solution::Entity::find_by_id((topic_id, tenant))
+    let solution = rustok_api::StorageScope::try_from(tenant)
+        .unwrap()
+        .rows::<forum_solution::Entity>()
+        .filter(forum_solution::Column::TopicId.eq(topic_id))
         .one(db)
         .await
         .unwrap();
@@ -841,7 +853,10 @@ async fn assert_archived_topic_snapshot_restore(
             .await
             .unwrap();
     }
-    let expected_solution = forum_solution::Entity::find_by_id((topic, tenant))
+    let expected_solution = rustok_api::StorageScope::try_from(tenant)
+        .unwrap()
+        .rows::<forum_solution::Entity>()
+        .filter(forum_solution::Column::TopicId.eq(topic))
         .one(&db)
         .await
         .unwrap();
@@ -860,7 +875,10 @@ async fn assert_archived_topic_snapshot_restore(
         ReplyStatus::Deleted
     );
     assert!(
-        forum_solution::Entity::find_by_id((topic, tenant))
+        rustok_api::StorageScope::try_from(tenant)
+            .unwrap()
+            .rows::<forum_solution::Entity>()
+            .filter(forum_solution::Column::TopicId.eq(topic))
             .one(&db)
             .await
             .unwrap()
@@ -912,7 +930,10 @@ async fn assert_archived_topic_snapshot_restore(
         ReplyStatus::Deleted
     );
     assert_eq!(
-        forum_solution::Entity::find_by_id((topic, tenant))
+        rustok_api::StorageScope::try_from(tenant)
+            .unwrap()
+            .rows::<forum_solution::Entity>()
+            .filter(forum_solution::Column::TopicId.eq(topic))
             .one(&db)
             .await
             .unwrap(),
@@ -1003,7 +1024,10 @@ async fn assert_public_reply_counts(
         .await
         .unwrap()
         .unwrap();
-    let accepted = forum_solution::Entity::find_by_id((topic_id, tenant))
+    let accepted = rustok_api::StorageScope::try_from(tenant)
+        .unwrap()
+        .rows::<forum_solution::Entity>()
+        .filter(forum_solution::Column::TopicId.eq(topic_id))
         .one(db)
         .await
         .unwrap();
@@ -1038,7 +1062,7 @@ async fn pending_topic_rejects_votes() {
 
     let result = votes
         .set_topic_vote(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             topic_id,
             voter.clone(),
             write_context(tenant_id, &voter),
@@ -1470,7 +1494,10 @@ async fn assert_solution_commands(
         .unwrap();
 
     let read_solution = || async {
-        forum_solution::Entity::find_by_id((topic, tenant))
+        rustok_api::StorageScope::try_from(tenant)
+            .unwrap()
+            .rows::<forum_solution::Entity>()
+            .filter(forum_solution::Column::TopicId.eq(topic))
             .one(&db)
             .await
             .unwrap()
@@ -1486,8 +1513,9 @@ async fn assert_solution_commands(
         }
     };
     let journal_count = || async {
-        forum_domain_event::Entity::find()
-            .filter(forum_domain_event::Column::TenantId.eq(tenant))
+        rustok_api::StorageScope::try_from(tenant)
+            .unwrap()
+            .rows::<forum_domain_event::Entity>()
             .filter(forum_domain_event::Column::AggregateId.eq(topic))
             .filter(
                 forum_domain_event::Column::EventType

@@ -5,7 +5,7 @@ use rustok_ui_leptos::retained_journal::{self as persistent, JournalError};
 fn key(scope: ModerationScope) -> String {
     format!(
         "rustok:comments:moderation:leptos:v1:{}:{}",
-        scope.tenant_id, scope.actor_id
+        scope.binding, scope.actor_id
     )
 }
 
@@ -52,7 +52,7 @@ mod tests {
     #[test]
     fn journal_roundtrip_binds_actor_tenant_revision_and_locale() {
         let scope = ModerationScope {
-            tenant_id: Uuid::new_v4(),
+            binding: Uuid::new_v4(),
             actor_id: Uuid::new_v4(),
         };
         let request = RetainedModeration::new(
@@ -82,7 +82,7 @@ mod tests {
         assert!(
             decode(
                 ModerationScope {
-                    tenant_id: Uuid::new_v4(),
+                    binding: Uuid::new_v4(),
                     ..scope
                 },
                 &raw
@@ -102,7 +102,7 @@ mod tests {
         assert_ne!(
             key(scope),
             key(ModerationScope {
-                tenant_id: Uuid::new_v4(),
+                binding: Uuid::new_v4(),
                 ..scope
             })
         );
@@ -111,7 +111,7 @@ mod tests {
     #[test]
     fn thread_decision_roundtrip_is_disjoint_from_comment_decisions() {
         let scope = ModerationScope {
-            tenant_id: Uuid::new_v4(),
+            binding: Uuid::new_v4(),
             actor_id: Uuid::new_v4(),
         };
         let request = RetainedModeration::new_thread(

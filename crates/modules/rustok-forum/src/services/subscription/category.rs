@@ -1,9 +1,8 @@
+use rustok_api::StorageScope;
 use std::collections::HashMap;
 
 use chrono::Utc;
-use sea_orm::{
-    ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, QueryFilter, TransactionTrait,
-};
+use sea_orm::{ActiveValue::Set, ColumnTrait, EntityTrait, QueryFilter, TransactionTrait};
 use tracing::instrument;
 use uuid::Uuid;
 
@@ -32,13 +31,13 @@ impl SubscriptionService {
     #[instrument(skip(self, security, context))]
     pub async fn set_category_subscription(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         category_id: Uuid,
         security: SecurityContext,
         context: PortContext,
     ) -> ForumResult<()> {
         self.update_category_subscription(
-            tenant_id,
+            storage,
             category_id,
             security,
             context,
@@ -51,7 +50,7 @@ impl SubscriptionService {
     #[instrument(skip(self, security, context))]
     pub async fn clear_category_subscription(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         category_id: Uuid,
         security: SecurityContext,
         context: PortContext,
@@ -59,7 +58,7 @@ impl SubscriptionService {
         // Keep the existing category audience requirement, even for a no-op,
         // and decide whether a subscription exists only under the writer lock.
         self.write_category_subscription(
-            tenant_id,
+            storage,
             category_id,
             security,
             context,
@@ -80,16 +79,11 @@ impl SubscriptionService {
     #[instrument(skip(self, security, context))]
     pub async fn get_category_subscription(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         category_id: Uuid,
         security: SecurityContext,
         context: PortContext,
     ) -> ForumResult<ForumSubscriptionResponse> {
-        if tenant_id.is_nil() {
-            return Err(ForumError::Validation(
-                "Tenant ID must not be nil".to_string(),
-            ));
-        }
         if category_id.is_nil() {
             return Err(ForumError::Validation(
                 "Category ID must not be nil".to_string(),
@@ -97,16 +91,16 @@ impl SubscriptionService {
         }
         enforce_scope(&security, Resource::ForumCategories, Action::Read)?;
         let user_id = require_authenticated_user(&security)?;
-        self.require_category_visible(tenant_id, category_id, &security, context)
+        self.require_category_visible(storage, category_id, &security, context)
             .await?;
         Ok(
             match self
-                .find_category_subscription(tenant_id, category_id, user_id)
+                .find_category_subscription(storage, category_id, user_id)
                 .await?
             {
-                Some(model) => category_response(model),
+                Some(model) => category_response(storage, model),
                 None => implicit_response(
-                    tenant_id,
+                    storage,
                     ForumSubscriptionTargetType::Category,
                     category_id,
                     user_id,
@@ -120,30 +114,25 @@ impl SubscriptionService {
     #[instrument(skip(self, security, context, input))]
     pub async fn update_category_subscription(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         category_id: Uuid,
         security: SecurityContext,
         context: PortContext,
         input: UpdateForumSubscriptionInput,
     ) -> ForumResult<ForumSubscriptionResponse> {
-        self.write_category_subscription(tenant_id, category_id, security, context, input, false)
+        self.write_category_subscription(storage, category_id, security, context, input, false)
             .await
     }
 
     async fn write_category_subscription(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         category_id: Uuid,
         security: SecurityContext,
         context: PortContext,
         input: UpdateForumSubscriptionInput,
         clear_only: bool,
     ) -> ForumResult<ForumSubscriptionResponse> {
-        if tenant_id.is_nil() {
-            return Err(ForumError::Validation(
-                "Tenant ID must not be nil".to_string(),
-            ));
-        }
         if category_id.is_nil() {
             return Err(ForumError::Validation(
                 "Category ID must not be nil".to_string(),
@@ -153,20 +142,21 @@ impl SubscriptionService {
         let user_id = require_authenticated_user(&security)?;
         let preferences = resolve_preferences(&input)?;
         let txn = self.db.begin().await?;
-        crate::services::category_audience::lock_category_tree_in_tx(&txn, tenant_id).await?;
+        crate::services::category_audience::lock_category_tree_in_tx(&txn, storage.for_adapter())
+            .await?;
         let viewer = ForumCategoryAudienceViewer::authenticated(security, context)?;
         if !ForumCategoryAudienceVisibilityService::new(
             self.db.clone(),
             self.audience_facts.clone(),
         )
         .with_taxonomy_port(self.taxonomy_port.clone())
-        .is_authenticated_category_visible_in_tx(&txn, tenant_id, category_id, &viewer)
+        .is_authenticated_category_visible_in_tx(&txn, storage.for_adapter(), category_id, &viewer)
         .await?
         {
             return Err(ForumError::CategoryNotFound(category_id));
         }
-        let existing = forum_category_subscription::Entity::find()
-            .filter(forum_category_subscription::Column::TenantId.eq(tenant_id))
+        let existing = storage
+            .rows::<forum_category_subscription::Entity>()
             .filter(forum_category_subscription::Column::CategoryId.eq(category_id))
             .filter(forum_category_subscription::Column::UserId.eq(user_id))
             .one(&txn)
@@ -179,7 +169,7 @@ impl SubscriptionService {
                 let previous_revision = existing.revision;
                 let next_revision = next_revision(previous_revision)?;
                 let result = forum_category_subscription::Entity::update_many()
-                    .filter(forum_category_subscription::Column::TenantId.eq(tenant_id))
+                    .filter(storage.predicate::<forum_category_subscription::Entity>())
                     .filter(forum_category_subscription::Column::CategoryId.eq(category_id))
                     .filter(forum_category_subscription::Column::UserId.eq(user_id))
                     .filter(forum_category_subscription::Column::Revision.eq(previous_revision))
@@ -196,8 +186,8 @@ impl SubscriptionService {
                     .exec(&txn)
                     .await?;
                 ensure_revision_update(result.rows_affected)?;
-                forum_category_subscription::Entity::find()
-                    .filter(forum_category_subscription::Column::TenantId.eq(tenant_id))
+                storage
+                    .rows::<forum_category_subscription::Entity>()
                     .filter(forum_category_subscription::Column::CategoryId.eq(category_id))
                     .filter(forum_category_subscription::Column::UserId.eq(user_id))
                     .one(&txn)
@@ -211,7 +201,7 @@ impl SubscriptionService {
             None if clear_only => {
                 txn.commit().await?;
                 return Ok(implicit_response(
-                    tenant_id,
+                    storage,
                     ForumSubscriptionTargetType::Category,
                     category_id,
                     user_id,
@@ -219,31 +209,32 @@ impl SubscriptionService {
             }
             None => {
                 validate_new_revision(input.expected_revision)?;
-                forum_category_subscription::ActiveModel {
-                    category_id: Set(category_id),
-                    user_id: Set(user_id),
-                    tenant_id: Set(tenant_id),
-                    level: Set(input.level),
-                    notify_mentions: Set(preferences.notify_mentions),
-                    notify_replies: Set(preferences.notify_replies),
-                    notify_new_topics: Set(preferences.notify_new_topics),
-                    digest_mode: Set(preferences.digest_mode),
-                    last_notified_at: Set(None),
-                    revision: Set(INITIAL_REVISION),
-                    created_at: Set(now.into()),
-                    updated_at: Set(now.into()),
-                }
-                .insert(&txn)
-                .await?
+                let row = forum_category_subscription::Model {
+                    category_id,
+                    user_id,
+                    level: input.level,
+                    notify_mentions: preferences.notify_mentions,
+                    notify_replies: preferences.notify_replies,
+                    notify_new_topics: preferences.notify_new_topics,
+                    digest_mode: preferences.digest_mode,
+                    last_notified_at: None,
+                    revision: INITIAL_REVISION,
+                    created_at: now.into(),
+                    updated_at: now.into(),
+                };
+                storage
+                    .insert_on::<forum_category_subscription::Entity>(&txn, [row.clone()])
+                    .await?;
+                row
             }
         };
         txn.commit().await?;
-        Ok(category_response(model))
+        Ok(category_response(storage, model))
     }
 
     pub async fn category_subscription_flags(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         category_ids: &[Uuid],
         user_id: Option<Uuid>,
     ) -> ForumResult<HashMap<Uuid, bool>> {
@@ -253,8 +244,8 @@ impl SubscriptionService {
         if category_ids.is_empty() {
             return Ok(HashMap::new());
         }
-        Ok(forum_category_subscription::Entity::find()
-            .filter(forum_category_subscription::Column::TenantId.eq(tenant_id))
+        Ok(storage
+            .rows::<forum_category_subscription::Entity>()
             .filter(forum_category_subscription::Column::UserId.eq(user_id))
             .filter(forum_category_subscription::Column::CategoryId.is_in(category_ids.to_vec()))
             .all(&self.db)
@@ -271,12 +262,12 @@ impl SubscriptionService {
 
     async fn find_category_subscription(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         category_id: Uuid,
         user_id: Uuid,
     ) -> ForumResult<Option<forum_category_subscription::Model>> {
-        Ok(forum_category_subscription::Entity::find()
-            .filter(forum_category_subscription::Column::TenantId.eq(tenant_id))
+        Ok(storage
+            .rows::<forum_category_subscription::Entity>()
             .filter(forum_category_subscription::Column::CategoryId.eq(category_id))
             .filter(forum_category_subscription::Column::UserId.eq(user_id))
             .one(&self.db)
@@ -285,7 +276,7 @@ impl SubscriptionService {
 
     async fn require_category_visible(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         category_id: Uuid,
         security: &SecurityContext,
         context: PortContext,
@@ -296,7 +287,7 @@ impl SubscriptionService {
             self.audience_facts.clone(),
         )
         .with_taxonomy_port(self.taxonomy_port.clone())
-        .is_category_visible(tenant_id, category_id, &viewer)
+        .is_category_visible(storage.for_adapter(), category_id, &viewer)
         .await?
         {
             return Err(ForumError::CategoryNotFound(category_id));

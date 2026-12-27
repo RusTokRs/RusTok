@@ -118,8 +118,8 @@ def sign(root, cosign, env, artifact):
         return
     locator = "{registry}/{repository}@{digest}".format(**reference)
     key = root / ("wrong-key" if label == "wrong_key" else "key") / "cosign.key"
-    # Fixture-local signing only. The production signing adapter is not
-    # configured by this test; it retains its normal transparency policy.
+    # Fixture-local signing only; the production KMS signing adapter is
+    # exercised separately by run-kms-publication-fixture.py.
     common = ["--key", str(key), "--tlog-upload=false", "--use-signing-config=false",
               "--new-bundle-format=false", "--yes"]
     def invoke(command, *args):

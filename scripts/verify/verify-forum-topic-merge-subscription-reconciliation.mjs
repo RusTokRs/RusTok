@@ -12,6 +12,7 @@ const paths = {
   entitiesMod: "crates/modules/rustok-forum/src/entities/mod.rs",
   error: "crates/modules/rustok-forum/src/error.rs",
   lib: "crates/modules/rustok-forum/src/lib.rs",
+  topic: "crates/modules/rustok-forum/src/services/topic.rs",
   lock: "crates/modules/rustok-forum/src/services/topic_subscription_lock.rs",
   migration:
     "crates/modules/rustok-forum/src/migrations/m20260801_000011_add_forum_topic_merge_subscription_reconciliations.rs",
@@ -224,9 +225,8 @@ includesAll(
   source.lock,
   [
     "lock_active_topic_subscription_write_in_tx",
-    "lock_topic_rows_for_subscription_in_tx",
+    "lock_live_topic_rows_in_tx",
     "lock_topic_subscription_scopes_in_tx",
-    "FOR SHARE",
     "forum-topic-subscription:",
     "forum_topic_subscription_locks",
     "TopicStatus::Archived",
@@ -234,15 +234,16 @@ includesAll(
   ],
   "shared subscription locks",
 );
+includesAll(source.topic, ["query.lock_shared()", "rows::<forum_topic::Entity>()"], "bound topic locks");
 
 const normalTopicLock = source.subscriptionWrite.indexOf(
-  "lock_active_topic_subscription_write_in_tx(&txn, tenant_id, topic_id).await?;",
+  "lock_active_topic_subscription_write_in_tx(&txn, storage, topic_id).await?;",
 );
 const normalScopeLock = source.subscriptionWrite.indexOf(
-  "lock_topic_subscription_scopes_in_tx(&txn, tenant_id, &[topic_id]).await?;",
+  "lock_topic_subscription_scopes_in_tx(&txn, storage, &[topic_id]).await?;",
 );
 const normalLookup = source.subscriptionWrite.indexOf(
-  "let existing = forum_topic_subscription::Entity::find()",
+  "rows::<forum_topic_subscription::Entity>()",
   normalScopeLock,
 );
 assert.ok(normalTopicLock >= 0 && normalScopeLock >= 0 && normalLookup >= 0);
@@ -263,10 +264,10 @@ includesAll(
     "pub struct ForumTopicMergeSubscriptionReconciliationService",
     "pub async fn reconcile_merge_subscriptions(",
     "enforce_scope(&security, Resource::ForumTopics, Action::Manage)?;",
-    "lock_reconciliation_tenant_in_tx(txn, tenant_id).await?;",
-    "forum_topic_merge_subscription_reconciliation::Entity::find_by_id",
+    "lock_reconciliation_in_tx(txn, storage).await?;",
+    "rows::<forum_topic_merge_subscription_reconciliation::Entity>()",
     "TopicMergeSubscriptionReconciliationConflict(input.operation_id)",
-    "forum_topic_merge_operation::Entity::find_by_id",
+    "rows::<forum_topic_merge_operation::Entity>()",
     "validate_merge_event_in_tx",
     "source.status != TopicStatus::Archived || !source.is_locked",
     "target.status == TopicStatus::Archived",
@@ -280,20 +281,20 @@ includesAll(
     "updated_at: Set(Utc::now().into())",
     '"forum.topic.merge.subscriptions_reconciled"',
     "forum_domain_event::ActiveModel",
-    "forum_topic_merge_subscription_reconciliation::ActiveModel",
+    "insert_on::<forum_topic_merge_subscription_reconciliation::Entity>",
     "txn.commit().await?;",
   ],
   "reconciliation owner",
 );
 assert.ok(
   source.service.indexOf(
-    "forum_topic_merge_subscription_reconciliation::Entity::find_by_id",
-  ) < source.service.indexOf("forum_topic_merge_operation::Entity::find_by_id"),
+    "rows::<forum_topic_merge_subscription_reconciliation::Entity>()",
+  ) < source.service.indexOf("rows::<forum_topic_merge_operation::Entity>()"),
 );
 
 const topicRowCalls = indexes(
   source.service,
-  "lock_topic_rows_for_subscription_in_tx(\n",
+  "lock_live_topic_rows_in_tx(\n",
 );
 const scopeCalls = indexes(
   source.service,
@@ -303,7 +304,7 @@ const scopeCalls = indexes(
 // rather than a trailing newline that rustfmt may or may not insert.
 const emptyProofs = indexes(
   source.service,
-  "ensure_source_subscriptions_empty_in_tx(txn, tenant_id",
+  "ensure_source_subscriptions_empty_in_tx(txn, storage",
 );
 assert.equal(topicRowCalls.length, 1, "only first execution requires current topic rows");
 assert.equal(scopeCalls.length, 2, "replay and first execution require subscription scopes");

@@ -177,7 +177,11 @@ async fn topic_read_state_is_bounded_authenticated_and_monotonic() {
     let service = ForumTopicReadStateService::new(db.clone());
 
     let anonymous_state = service
-        .get_topic_read_state(tenant_id, topic_id, anonymous.clone())
+        .get_topic_read_state(
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            topic_id,
+            anonymous.clone(),
+        )
         .await
         .expect("anonymous read state should be implicit");
     assert!(!anonymous_state.explicit);
@@ -186,7 +190,7 @@ async fn topic_read_state_is_bounded_authenticated_and_monotonic() {
 
     let anonymous_write = service
         .mark_topic_read(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             topic_id,
             anonymous,
             MarkForumTopicReadInput {
@@ -201,7 +205,11 @@ async fn topic_read_state_is_bounded_authenticated_and_monotonic() {
     );
     assert_eq!(
         forum_topic_read_state::Entity::find()
-            .filter(forum_topic_read_state::Column::TenantId.eq(tenant_id))
+            .filter(
+                rustok_api::StorageScope::try_from(tenant_id)
+                    .unwrap()
+                    .predicate::<forum_topic_read_state::Entity>()
+            )
             .filter(forum_topic_read_state::Column::TopicId.eq(topic_id))
             .count(&db)
             .await
@@ -211,7 +219,7 @@ async fn topic_read_state_is_bounded_authenticated_and_monotonic() {
 
     let first = service
         .mark_topic_read(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             topic_id,
             reader.clone(),
             MarkForumTopicReadInput {
@@ -227,7 +235,7 @@ async fn topic_read_state_is_bounded_authenticated_and_monotonic() {
 
     let advanced = service
         .mark_topic_read(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             topic_id,
             reader.clone(),
             MarkForumTopicReadInput {
@@ -239,10 +247,11 @@ async fn topic_read_state_is_bounded_authenticated_and_monotonic() {
         .expect("read position should advance without regressing revision");
     assert_eq!(advanced.last_read_position, 2);
     assert_eq!(advanced.last_read_revision, latest_topic_revision);
+    assert_eq!(advanced.updated_at, first.updated_at);
 
     let regressed_input = service
         .mark_topic_read(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             topic_id,
             reader.clone(),
             MarkForumTopicReadInput {
@@ -254,10 +263,11 @@ async fn topic_read_state_is_bounded_authenticated_and_monotonic() {
         .expect("stale device progress should become a no-op");
     assert_eq!(regressed_input.last_read_position, 2);
     assert_eq!(regressed_input.last_read_revision, latest_topic_revision);
+    assert_eq!(regressed_input.updated_at, advanced.updated_at);
 
     let future_position = service
         .mark_topic_read(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             topic_id,
             reader.clone(),
             MarkForumTopicReadInput {
@@ -273,7 +283,7 @@ async fn topic_read_state_is_bounded_authenticated_and_monotonic() {
 
     let future_revision = service
         .mark_topic_read(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             topic_id,
             reader,
             MarkForumTopicReadInput {
@@ -288,7 +298,11 @@ async fn topic_read_state_is_bounded_authenticated_and_monotonic() {
     );
 
     let direct_regression = forum_topic_read_state::Entity::update_many()
-        .filter(forum_topic_read_state::Column::TenantId.eq(tenant_id))
+        .filter(
+            rustok_api::StorageScope::try_from(tenant_id)
+                .unwrap()
+                .predicate::<forum_topic_read_state::Entity>(),
+        )
         .filter(forum_topic_read_state::Column::TopicId.eq(topic_id))
         .filter(forum_topic_read_state::Column::UserId.eq(reader_id))
         .set(forum_topic_read_state::ActiveModel {

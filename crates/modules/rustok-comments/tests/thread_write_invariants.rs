@@ -1,11 +1,11 @@
-use chrono::Utc;
+use rustok_api::StorageScope;
 use rustok_comments::entities::{comment, comment_thread};
 use rustok_comments::migrations;
-use rustok_comments::{CommentStatus, CommentThreadStatus};
+use rustok_comments::{CommentStatus, CommentThreadStatus, CommentsService, CreateCommentInput};
+use rustok_core::{SecurityContext, UserRole};
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectOptions, ConnectionTrait, Database, DatabaseConnection,
-    DatabaseTransaction, DbErr, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder, Set,
-    TransactionTrait,
+    ColumnTrait, ConnectOptions, ConnectionTrait, Database, DatabaseConnection, DbErr, EntityTrait,
+    PaginatorTrait, QueryFilter, QueryOrder, Set, TransactionTrait,
 };
 use sea_orm_migration::SchemaManager;
 use std::{collections::HashSet, error::Error};
@@ -37,210 +37,109 @@ async fn apply_comments_migrations(db: &DatabaseConnection) -> Result<(), DbErr>
     Ok(())
 }
 
-fn new_thread(tenant_id: Uuid, thread_id: Uuid, target_id: Uuid) -> comment_thread::ActiveModel {
-    let now = Utc::now();
-    comment_thread::ActiveModel {
-        id: Set(thread_id),
-        tenant_id: Set(tenant_id),
-        target_type: Set("blog_post".to_string()),
-        target_id: Set(target_id),
-        status: Set(CommentThreadStatus::Open.into()),
-        status_revision: Set(1),
-        comment_count: Set(0),
-        last_commented_at: Set(None),
-        created_at: Set(now.into()),
-        updated_at: Set(now.into()),
+fn author() -> SecurityContext {
+    SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()))
+}
+
+fn approved_comment(target_id: Uuid) -> CreateCommentInput {
+    CreateCommentInput {
+        target_type: "blog_post".into(),
+        target_id,
+        locale: "en".into(),
+        body: rustok_api::RichTextDocument::single_paragraph("Comment"),
+        parent_comment_id: None,
+        status: CommentStatus::Approved,
     }
-}
-
-fn new_comment(
-    tenant_id: Uuid,
-    thread_id: Uuid,
-    comment_id: Uuid,
-    supplied_position: i64,
-) -> comment::ActiveModel {
-    let now = Utc::now();
-    comment::ActiveModel {
-        id: Set(comment_id),
-        tenant_id: Set(tenant_id),
-        thread_id: Set(thread_id),
-        author_id: Set(Uuid::new_v4()),
-        parent_comment_id: Set(None),
-        status: Set(CommentStatus::Approved.into()),
-        position: Set(supplied_position),
-        revision: Set(1),
-        created_at: Set(now.into()),
-        updated_at: Set(now.into()),
-        deleted_at: Set(None),
-    }
-}
-
-async fn refresh_thread_count_in_tx(
-    txn: &DatabaseTransaction,
-    tenant_id: Uuid,
-    thread_id: Uuid,
-) -> Result<comment_thread::Model, DbErr> {
-    let thread = comment_thread::Entity::find_by_id(thread_id)
-        .filter(comment_thread::Column::TenantId.eq(tenant_id))
-        .one(txn)
-        .await?
-        .ok_or_else(|| DbErr::Custom(format!("comment thread {thread_id} is missing")))?;
-    let mut stale_thread: comment_thread::ActiveModel = thread.into();
-    stale_thread.comment_count = Set(i32::MAX);
-    stale_thread.updated_at = Set(Utc::now().into());
-    stale_thread.update(txn).await
-}
-
-async fn insert_comment_and_refresh_count(
-    db: &DatabaseConnection,
-    tenant_id: Uuid,
-    thread_id: Uuid,
-    supplied_position: i64,
-) -> Result<comment::Model, DbErr> {
-    let txn = db.begin().await?;
-    let inserted = new_comment(tenant_id, thread_id, Uuid::new_v4(), supplied_position)
-        .insert(&txn)
-        .await?;
-    refresh_thread_count_in_tx(&txn, tenant_id, thread_id).await?;
-    txn.commit().await?;
-    Ok(inserted)
-}
-
-async fn soft_delete_comment_and_refresh_count(
-    db: &DatabaseConnection,
-    tenant_id: Uuid,
-    thread_id: Uuid,
-    comment_id: Uuid,
-) -> Result<(), DbErr> {
-    let txn = db.begin().await?;
-    let existing = comment::Entity::find_by_id(comment_id)
-        .filter(comment::Column::TenantId.eq(tenant_id))
-        .filter(comment::Column::ThreadId.eq(thread_id))
-        .one(&txn)
-        .await?
-        .ok_or_else(|| DbErr::Custom(format!("comment {comment_id} is missing")))?;
-    let mut active: comment::ActiveModel = existing.into();
-    active.deleted_at = Set(Some(Utc::now().into()));
-    active.updated_at = Set(Utc::now().into());
-    active.update(&txn).await?;
-    refresh_thread_count_in_tx(&txn, tenant_id, thread_id).await?;
-    txn.commit().await?;
-    Ok(())
 }
 
 #[tokio::test]
-async fn active_model_hooks_override_stale_positions_and_counts() {
+async fn owner_writes_allocate_positions_and_repair_stale_counts() {
     let db = setup_sqlite_database().await;
-    let tenant_id = Uuid::new_v4();
-    let thread_id = Uuid::new_v4();
-
-    new_thread(tenant_id, thread_id, Uuid::new_v4())
-        .insert(&db)
+    let service = CommentsService::new(db.clone());
+    let storage = StorageScope::try_from(Uuid::new_v4()).unwrap();
+    let author = author();
+    let input = approved_comment(Uuid::new_v4());
+    let first = service
+        .create_comment(storage, author.clone(), input.clone())
         .await
-        .expect("thread should insert");
-
-    let first = new_comment(tenant_id, thread_id, Uuid::new_v4(), 99)
-        .insert(&db)
+        .unwrap();
+    let second = service
+        .create_comment(storage, author.clone(), input)
         .await
-        .expect("first comment should insert");
-    assert_eq!(first.position, 1);
+        .unwrap();
+    assert_eq!((first.position, second.position), (1, 2));
+    assert_eq!(second.thread_id, first.thread_id);
 
-    let second = new_comment(tenant_id, thread_id, Uuid::new_v4(), -5)
-        .insert(&db)
+    comment_thread::Entity::update_many()
+        .set(comment_thread::ActiveModel {
+            comment_count: Set(999),
+            ..Default::default()
+        })
+        .filter(storage.predicate::<comment_thread::Entity>())
+        .filter(comment_thread::Column::Id.eq(first.thread_id))
+        .exec(&db)
         .await
-        .expect("second comment should insert");
-    assert_eq!(second.position, 2);
-
-    let mut deleted_first: comment::ActiveModel = first.into();
-    deleted_first.deleted_at = Set(Some(Utc::now().into()));
-    deleted_first.updated_at = Set(Utc::now().into());
-    deleted_first
-        .update(&db)
+        .unwrap();
+    service
+        .delete_comment(storage, author, first.id, first.revision)
         .await
-        .expect("first comment should soft-delete");
+        .unwrap();
 
-    let thread = comment_thread::Entity::find_by_id(thread_id)
+    let repaired = storage
+        .rows::<comment_thread::Entity>()
+        .filter(comment_thread::Column::Id.eq(first.thread_id))
         .one(&db)
         .await
-        .expect("thread lookup should succeed")
-        .expect("thread should exist");
-    let mut stale_thread: comment_thread::ActiveModel = thread.into();
-    stale_thread.comment_count = Set(999);
-    stale_thread.updated_at = Set(Utc::now().into());
-    let repaired = stale_thread
-        .update(&db)
-        .await
-        .expect("thread update should recompute its count");
-
+        .unwrap()
+        .unwrap();
     assert_eq!(repaired.comment_count, 1);
+    assert_eq!(
+        repaired.last_commented_at.unwrap(),
+        chrono::DateTime::parse_from_rfc3339(&second.created_at).unwrap()
+    );
 }
 
 #[tokio::test]
 async fn status_only_thread_update_preserves_comment_count() {
     let db = setup_sqlite_database().await;
-    let tenant_id = Uuid::new_v4();
-    let thread_id = Uuid::new_v4();
-
-    new_thread(tenant_id, thread_id, Uuid::new_v4())
-        .insert(&db)
+    let service = CommentsService::new(db);
+    let storage = StorageScope::try_from(Uuid::new_v4()).unwrap();
+    let comment = service
+        .create_comment(storage, author(), approved_comment(Uuid::new_v4()))
         .await
-        .expect("thread should insert");
-    insert_comment_and_refresh_count(&db, tenant_id, thread_id, 999)
-        .await
-        .expect("comment should insert and refresh count");
-
-    let thread = comment_thread::Entity::find_by_id(thread_id)
-        .filter(comment_thread::Column::TenantId.eq(tenant_id))
-        .one(&db)
-        .await
-        .expect("thread lookup should succeed")
-        .expect("thread should exist");
-    assert_eq!(thread.comment_count, 1);
-
-    let mut status_update: comment_thread::ActiveModel = thread.into();
-    status_update.status = Set(CommentThreadStatus::Closed.into());
-    status_update.updated_at = Set(Utc::now().into());
-    let updated = status_update
-        .update(&db)
+        .unwrap();
+    let updated = service
+        .set_thread_status(
+            storage,
+            author(),
+            comment.thread_id,
+            CommentThreadStatus::Closed,
+            1,
+        )
         .await
         .expect("status-only update should succeed");
-
-    assert_eq!(
-        CommentThreadStatus::from(updated.status),
-        CommentThreadStatus::Closed
-    );
+    assert_eq!(updated.status, CommentThreadStatus::Closed);
     assert_eq!(updated.comment_count, 1);
 }
 
 #[tokio::test]
 async fn thread_status_commands_preserve_noop_timestamp_and_tenant_scope() {
-    use rustok_comments::{CommentsError, CommentsService};
-    use rustok_core::{SecurityContext, UserRole};
+    use rustok_comments::CommentsError;
 
     let db = setup_sqlite_database().await;
     let service = CommentsService::new(db.clone());
-    let tenant_id = Uuid::new_v4();
+    let storage = StorageScope::try_from(Uuid::new_v4()).unwrap();
     let foreign_tenant_id = Uuid::new_v4();
-    let thread_id = Uuid::new_v4();
     let target_id = Uuid::new_v4();
-    let actor = || SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
-
-    new_thread(tenant_id, thread_id, target_id)
-        .insert(&db)
+    let actor = author;
+    let thread_id = service
+        .create_comment(storage, actor(), approved_comment(target_id))
         .await
-        .expect("thread should insert");
-    insert_comment_and_refresh_count(&db, tenant_id, thread_id, 1)
-        .await
-        .expect("comment should insert");
+        .expect("comment should insert")
+        .thread_id;
 
     let closed = service
-        .set_thread_status(
-            tenant_id,
-            actor(),
-            thread_id,
-            CommentThreadStatus::Closed,
-            1,
-        )
+        .set_thread_status(storage, actor(), thread_id, CommentThreadStatus::Closed, 1)
         .await
         .expect("close should succeed");
     assert_eq!(closed.status, CommentThreadStatus::Closed);
@@ -248,7 +147,7 @@ async fn thread_status_commands_preserve_noop_timestamp_and_tenant_scope() {
 
     service
         .set_thread_status_for_target(
-            tenant_id,
+            storage,
             actor(),
             "blog_post",
             target_id,
@@ -258,13 +157,7 @@ async fn thread_status_commands_preserve_noop_timestamp_and_tenant_scope() {
         .await
         .expect("repeated close should succeed");
     let same = service
-        .set_thread_status(
-            tenant_id,
-            actor(),
-            thread_id,
-            CommentThreadStatus::Closed,
-            2,
-        )
+        .set_thread_status(storage, actor(), thread_id, CommentThreadStatus::Closed, 2)
         .await
         .expect("repeated close by ID should succeed");
     assert_eq!(same.updated_at, closed.updated_at);
@@ -272,7 +165,7 @@ async fn thread_status_commands_preserve_noop_timestamp_and_tenant_scope() {
 
     let foreign = service
         .set_thread_status(
-            foreign_tenant_id,
+            rustok_api::StorageScope::try_from(foreign_tenant_id).unwrap(),
             actor(),
             thread_id,
             CommentThreadStatus::Open,
@@ -285,7 +178,7 @@ async fn thread_status_commands_preserve_noop_timestamp_and_tenant_scope() {
     ));
     let foreign_target = service
         .set_thread_status_for_target(
-            foreign_tenant_id,
+            rustok_api::StorageScope::try_from(foreign_tenant_id).unwrap(),
             actor(),
             "blog_post",
             target_id,
@@ -299,6 +192,7 @@ async fn thread_status_commands_preserve_noop_timestamp_and_tenant_scope() {
     ));
 
     let persisted = comment_thread::Entity::find_by_id(thread_id)
+        .filter(storage.predicate::<comment_thread::Entity>())
         .one(&db)
         .await
         .expect("lookup should succeed")
@@ -310,7 +204,7 @@ async fn thread_status_commands_preserve_noop_timestamp_and_tenant_scope() {
 
     service
         .set_thread_status_for_target(
-            tenant_id,
+            storage,
             actor(),
             "blog_post",
             target_id,
@@ -320,7 +214,7 @@ async fn thread_status_commands_preserve_noop_timestamp_and_tenant_scope() {
         .await
         .expect("reopen should succeed");
     let opened = service
-        .set_thread_status(tenant_id, actor(), thread_id, CommentThreadStatus::Open, 3)
+        .set_thread_status(storage, actor(), thread_id, CommentThreadStatus::Open, 3)
         .await
         .expect("repeated open should succeed");
     assert_eq!(opened.status, CommentThreadStatus::Open);
@@ -331,13 +225,7 @@ async fn thread_status_commands_preserve_noop_timestamp_and_tenant_scope() {
 
     // Reject a delayed close after the thread has returned to open (ABA).
     let stale = service
-        .set_thread_status(
-            tenant_id,
-            actor(),
-            thread_id,
-            CommentThreadStatus::Closed,
-            1,
-        )
+        .set_thread_status(storage, actor(), thread_id, CommentThreadStatus::Closed, 1)
         .await;
     assert!(matches!(
         stale,
@@ -348,7 +236,7 @@ async fn thread_status_commands_preserve_noop_timestamp_and_tenant_scope() {
     ));
     let stale_noop = service
         .set_thread_status_for_target(
-            tenant_id,
+            storage,
             actor(),
             "blog_post",
             target_id,
@@ -364,20 +252,16 @@ async fn thread_status_commands_preserve_noop_timestamp_and_tenant_scope() {
         })
     ));
     let invalid = service
-        .set_thread_status(
-            tenant_id,
-            actor(),
-            thread_id,
-            CommentThreadStatus::Closed,
-            0,
-        )
+        .set_thread_status(storage, actor(), thread_id, CommentThreadStatus::Closed, 0)
         .await;
     assert!(matches!(invalid, Err(CommentsError::Validation(_))));
 
-    insert_comment_and_refresh_count(&db, tenant_id, thread_id, 2)
+    service
+        .create_comment(storage, actor(), approved_comment(target_id))
         .await
         .expect("counter refresh should not change the status revision");
     let after = comment_thread::Entity::find_by_id(thread_id)
+        .filter(storage.predicate::<comment_thread::Entity>())
         .one(&db)
         .await
         .expect("lookup should succeed")
@@ -391,28 +275,36 @@ async fn thread_status_commands_preserve_noop_timestamp_and_tenant_scope() {
 }
 
 #[tokio::test]
-async fn unique_position_index_rejects_active_model_bypass() {
+async fn unique_position_index_rejects_direct_duplicate() {
     let db = setup_sqlite_database().await;
-    let tenant_id = Uuid::new_v4();
-    let thread_id = Uuid::new_v4();
-
-    new_thread(tenant_id, thread_id, Uuid::new_v4())
-        .insert(&db)
+    let storage = StorageScope::try_from(Uuid::new_v4()).unwrap();
+    let comment = CommentsService::new(db.clone())
+        .create_comment(storage, author(), approved_comment(Uuid::new_v4()))
         .await
-        .expect("thread should insert");
-
-    comment::Entity::insert(new_comment(tenant_id, thread_id, Uuid::new_v4(), 1))
-        .exec(&db)
+        .unwrap();
+    let model = comment::Entity::find_by_id(comment.id)
+        .filter(storage.predicate::<comment::Entity>())
+        .one(&db)
         .await
-        .expect("first direct insert should succeed");
-    let duplicate = comment::Entity::insert(new_comment(tenant_id, thread_id, Uuid::new_v4(), 1))
-        .exec(&db)
+        .unwrap()
+        .unwrap();
+
+    // Exercise the physical invariant without allocating a position through the owner.
+    let txn = db.begin().await.unwrap();
+    let duplicate = storage
+        .insert_on::<comment::Entity>(
+            &txn,
+            [comment::Model {
+                id: Uuid::new_v4(),
+                ..model
+            }],
+        )
         .await;
-
-    assert!(
-        duplicate.is_err(),
-        "unique thread position must reject bypass"
-    );
+    assert!(matches!(
+        duplicate.err().and_then(|error| error.sql_err()),
+        Some(sea_orm::SqlErr::UniqueConstraintViolation(_))
+    ));
+    txn.rollback().await.unwrap();
 }
 
 struct PostgresCommentsTestDb {
@@ -491,31 +383,32 @@ async fn postgres_concurrent_creates_and_delete_preserve_thread_invariants() -> 
         return Ok(());
     };
 
-    let tenant_id = Uuid::new_v4();
-    let thread_id = Uuid::new_v4();
-    new_thread(tenant_id, thread_id, Uuid::new_v4())
-        .insert(&test_db.db_a)
-        .await?;
-
+    let storage = StorageScope::try_from(Uuid::new_v4()).unwrap();
+    let input = approved_comment(Uuid::new_v4());
+    let actor = author();
+    let a = CommentsService::new(test_db.db_a.clone());
+    let b = CommentsService::new(test_db.db_b.clone());
     let (first, second) = tokio::join!(
-        insert_comment_and_refresh_count(&test_db.db_a, tenant_id, thread_id, 99),
-        insert_comment_and_refresh_count(&test_db.db_b, tenant_id, thread_id, -5),
+        a.create_comment(storage, actor.clone(), input.clone()),
+        b.create_comment(storage, actor.clone(), input.clone()),
     );
     let first = first?;
     let second = second?;
+    assert_eq!(first.thread_id, second.thread_id);
+    let thread_id = first.thread_id;
     let first_positions: HashSet<i64> = [first.position, second.position].into_iter().collect();
     assert_eq!(first_positions, HashSet::from([1, 2]));
 
     let (third, deleted) = tokio::join!(
-        insert_comment_and_refresh_count(&test_db.db_a, tenant_id, thread_id, 777),
-        soft_delete_comment_and_refresh_count(&test_db.db_b, tenant_id, thread_id, first.id,),
+        a.create_comment(storage, actor.clone(), input),
+        b.delete_comment(storage, actor, first.id, first.revision),
     );
     let third = third?;
     deleted?;
     assert_eq!(third.position, 3);
 
-    let comments = comment::Entity::find()
-        .filter(comment::Column::TenantId.eq(tenant_id))
+    let comments = storage
+        .rows::<comment::Entity>()
         .filter(comment::Column::ThreadId.eq(thread_id))
         .order_by_asc(comment::Column::Position)
         .all(&test_db.db_a)
@@ -525,14 +418,14 @@ async fn postgres_concurrent_creates_and_delete_preserve_thread_invariants() -> 
     assert_eq!(positions, vec![1, 2, 3]);
     assert_eq!(unique_positions.len(), positions.len());
 
-    let active_count = comment::Entity::find()
-        .filter(comment::Column::TenantId.eq(tenant_id))
+    let active_count = storage
+        .rows::<comment::Entity>()
         .filter(comment::Column::ThreadId.eq(thread_id))
         .filter(comment::Column::DeletedAt.is_null())
         .count(&test_db.db_a)
         .await?;
     let thread = comment_thread::Entity::find_by_id(thread_id)
-        .filter(comment_thread::Column::TenantId.eq(tenant_id))
+        .filter(storage.predicate::<comment_thread::Entity>())
         .one(&test_db.db_a)
         .await?
         .expect("thread should exist after concurrent writes");
@@ -586,19 +479,19 @@ fn sanitize_identifier(value: &str) -> String {
 // Moderation is an owner command, not a direct ActiveModel status change.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn postgres_concurrent_moderation_and_delete_serialize_owner_revision() -> TestResult<()> {
-    use rustok_comments::{CommentsError, CommentsService, CreateCommentInput};
-    use rustok_core::SecurityContext;
+    use rustok_comments::CommentsError;
 
     let Some(test_db) = PostgresCommentsTestDb::setup("moderate_delete").await? else {
         return Ok(());
     };
     let tenant = Uuid::new_v4();
+    let storage = rustok_api::StorageScope::try_from(tenant).unwrap();
     let actor = SecurityContext::new(rustok_core::UserRole::Admin, Some(Uuid::new_v4()));
     let a = CommentsService::new(test_db.db_a.clone());
     let b = CommentsService::new(test_db.db_b.clone());
     let created = a
         .create_comment(
-            tenant,
+            storage,
             actor.clone(),
             CreateCommentInput {
                 target_type: "blog_post".into(),
@@ -614,7 +507,7 @@ async fn postgres_concurrent_moderation_and_delete_serialize_owner_revision() ->
     let (first, second) = tokio::time::timeout(std::time::Duration::from_secs(10), async {
         tokio::join!(
             a.set_comment_status(
-                tenant,
+                storage,
                 actor.clone(),
                 id,
                 CommentStatus::Approved,
@@ -623,7 +516,7 @@ async fn postgres_concurrent_moderation_and_delete_serialize_owner_revision() ->
                 None
             ),
             b.set_comment_status(
-                tenant,
+                storage,
                 actor.clone(),
                 id,
                 CommentStatus::Approved,
@@ -651,6 +544,7 @@ async fn postgres_concurrent_moderation_and_delete_serialize_owner_revision() ->
         )
     ));
     let approved = comment::Entity::find_by_id(id)
+        .filter(storage.predicate::<comment::Entity>())
         .one(&test_db.db_a)
         .await?
         .unwrap();
@@ -666,7 +560,7 @@ async fn postgres_concurrent_moderation_and_delete_serialize_owner_revision() ->
     let (moderated, deleted) = tokio::time::timeout(std::time::Duration::from_secs(10), async {
         tokio::join!(
             a.set_comment_status(
-                tenant,
+                storage,
                 actor.clone(),
                 id,
                 CommentStatus::Spam,
@@ -674,7 +568,7 @@ async fn postgres_concurrent_moderation_and_delete_serialize_owner_revision() ->
                 "en",
                 None
             ),
-            b.delete_comment(tenant, actor.clone(), id, Some(2)),
+            b.delete_comment(storage, actor.clone(), id, Some(2)),
         )
     })
     .await?;
@@ -687,11 +581,13 @@ async fn postgres_concurrent_moderation_and_delete_serialize_owner_revision() ->
             actual: 3
         })
     ) {
-        b.delete_comment(tenant, actor.clone(), id, Some(3)).await?;
+        b.delete_comment(storage, actor.clone(), id, Some(3))
+            .await?;
     } else {
         deleted?;
     }
     let final_row = comment::Entity::find_by_id(id)
+        .filter(storage.predicate::<comment::Entity>())
         .one(&test_db.db_a)
         .await?
         .unwrap();
@@ -712,6 +608,7 @@ async fn postgres_concurrent_moderation_and_delete_serialize_owner_revision() ->
         Err(error) => return Err(error.into()),
     }
     let thread = comment_thread::Entity::find_by_id(final_row.thread_id)
+        .filter(storage.predicate::<comment_thread::Entity>())
         .one(&test_db.db_a)
         .await?
         .unwrap();

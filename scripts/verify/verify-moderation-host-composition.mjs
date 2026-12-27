@@ -22,14 +22,13 @@ function forbidText(source, needle, message) {
 
 requireText(
   serverCargo,
-  'mod-moderation = ["dep:rustok-moderation", "rustok-distribution/mod-moderation"]',
+  'mod-moderation = ["dep:rustok-moderation", "rustok-distribution/mod-moderation", "rustok-migrations/moderation-schema"]',
   "server must select Moderation owner explicitly through mod-moderation",
 );
-requireText(
-  serverCargo,
-  'mod-forum     = ["dep:rustok-forum", "mod-content", "mod-media", "mod-taxonomy", "rustok-content-orchestration/mod-forum", "rustok-distribution/mod-forum"]',
-  "Forum server feature must remain independent from Moderation owner selection",
-);
+const forumFeature = serverCargo.match(/^mod-forum\s*=\s*\[([^\]]*)\]/m)?.[1] ?? "";
+requireText(forumFeature, '"dep:rustok-forum"', "Forum feature must select its own owner");
+forbidText(forumFeature, "mod-moderation", "Forum server feature must remain independent from Moderation owner selection");
+forbidText(forumFeature, "dep:rustok-moderation", "Forum feature must not activate Moderation owner");
 
 
 requireText(
@@ -76,9 +75,11 @@ for (const marker of [
   requireText(profiles, marker, `Moderation composition profile source is missing ${marker}`);
 }
 
+if (/rustok-moderation(?:\.workspace)?\s*=/.test(forumCargo.split("[dev-dependencies]")[0])) throw new Error("Forum must not depend on Moderation owner runtime");
+requireText(forumCargo, "rustok-moderation-embedded", "Forum must select native Moderation registry");
 requireText(
   forumCargo,
-  "rustok-moderation.workspace = true",
+  "rustok-moderation-ports",
   "Forum must keep only the neutral Moderation API dependency",
 );
 requireText(
@@ -93,7 +94,7 @@ requireText(
 );
 requireText(
   forumModule,
-  '&["content", "media", "taxonomy"]',
+  '&["content", "events", "media", "taxonomy"]',
   "Forum module dependencies must remain owner-neutral and exclude Moderation",
 );
 

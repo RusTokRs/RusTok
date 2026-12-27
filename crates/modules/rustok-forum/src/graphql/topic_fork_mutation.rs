@@ -1,6 +1,6 @@
 use async_graphql::{Context, InputObject, Object, Result, SimpleObject};
 use rustok_api::graphql::require_module_enabled;
-use rustok_api::{AuthContext, Permission, TenantContext};
+use rustok_api::{AuthContext, Permission, StorageScope};
 use rustok_core::events::TransactionalEventBus;
 use sea_orm::DatabaseConnection;
 use uuid::Uuid;
@@ -17,7 +17,7 @@ impl ForumTopicForkMutation {
     async fn fork_forum_topic_reply_branch(
         &self,
         ctx: &Context<'_>,
-        tenant_id: Option<Uuid>,
+        #[graphql(name = "tenantId")] binding_hint: Option<Uuid>,
         source_topic_id: Uuid,
         input: ForkForumTopicReplyBranchGraphqlInput,
     ) -> Result<GqlForumTopicFork> {
@@ -29,15 +29,14 @@ impl ForumTopicForkMutation {
             &[Permission::FORUM_TOPICS_MANAGE],
             "Permission denied: forum_topics:manage required",
         )?;
-        let tenant = ctx.data::<TenantContext>()?;
-        let tenant_id = super::resolve_tenant_scope(tenant, tenant_id)?;
+        let (storage, _) = super::request_storage(ctx, binding_hint)?;
         let runtime = ctx.data::<super::ForumGraphqlRuntimeData>()?;
 
         execute_fork_forum_topic_reply_branch(
             runtime,
             db,
             event_bus,
-            tenant_id,
+            storage,
             auth,
             source_topic_id,
             input,
@@ -50,7 +49,7 @@ async fn execute_fork_forum_topic_reply_branch(
     runtime: &super::ForumGraphqlRuntimeData,
     db: &DatabaseConnection,
     event_bus: &TransactionalEventBus,
-    tenant_id: Uuid,
+    storage: StorageScope,
     auth: &AuthContext,
     source_topic_id: Uuid,
     input: ForkForumTopicReplyBranchGraphqlInput,
@@ -59,7 +58,7 @@ async fn execute_fork_forum_topic_reply_branch(
         .with_taxonomy_port(runtime.taxonomy_port())
         .with_flex_runtime(runtime.flex_runtime())
         .fork_reply_branch(
-            tenant_id,
+            storage,
             source_topic_id,
             rustok_core::SecurityContext::from_permission_snapshot(
                 Some(auth.user_id),

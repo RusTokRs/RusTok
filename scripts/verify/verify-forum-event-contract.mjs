@@ -108,7 +108,6 @@ function verifyStatic() {
   for (const token of [
     "sequence_no",
     "event_id",
-    "tenant_id",
     "aggregate_type",
     "aggregate_id",
     "event_type",
@@ -126,10 +125,20 @@ function verifyStatic() {
     "MAX_EVENT_LIMIT: u64 = 100",
     "after_sequence",
     "order_by_asc",
-    "TenantId.eq(tenant_id)",
+    "rows::<forum_domain_event::Entity>()",
+    "insert_generated_on::<forum_domain_event::Entity>",
   ]) {
     if (!service.includes(token)) {
       fail(`${files.service}: missing bounded-query token ${token}`);
+    }
+  }
+
+  if (entity.includes("tenant_id") || text(files.dto).includes("tenant_id")) {
+    fail("Journal business rows must use the platform storage binding");
+  }
+  for (const migration of [postgresMigration, sqliteMigration]) {
+    if (!migration.includes("tenant_id, sequence_no")) {
+      fail("Journal storage must retain the scoped sequence index");
     }
   }
 

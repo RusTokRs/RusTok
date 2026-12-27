@@ -1,41 +1,32 @@
 use std::collections::HashMap;
 
-use chrono::Utc;
+use rustok_api::StorageScope;
 use rustok_content::ContentResult;
-use rustok_forum::forum_topic_tag;
+use rustok_forum::TopicService;
 use rustok_taxonomy::{TaxonomyOwnerReader, TaxonomyService, TaxonomyTermKind};
-use sea_orm::{
-    ActiveModelTrait, ActiveValue::Set, ColumnTrait, DatabaseTransaction, EntityTrait, QueryFilter,
-    QueryOrder,
-};
+use sea_orm::DatabaseTransaction;
 use uuid::Uuid;
 
 use crate::bridge::helpers::{normalize_locale, taxonomy_error_to_content_error};
+use crate::errors::forum_error_to_content_error;
 
 pub(crate) async fn load_forum_tag_names_for_topic_in_tx(
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: StorageScope,
     topic_id: Uuid,
     locale: &str,
     fallback_locale: Option<&str>,
 ) -> ContentResult<Vec<String>> {
-    let relations = forum_topic_tag::Entity::find()
-        .filter(forum_topic_tag::Column::TenantId.eq(tenant_id))
-        .filter(forum_topic_tag::Column::TopicId.eq(topic_id))
-        .order_by_asc(forum_topic_tag::Column::CreatedAt)
-        .all(txn)
-        .await?;
-    if relations.is_empty() {
+    let term_ids = TopicService::load_conversion_tag_terms_in_tx(txn, storage, topic_id)
+        .await
+        .map_err(forum_error_to_content_error)?;
+    if term_ids.is_empty() {
         return Ok(Vec::new());
     }
 
-    let term_ids = relations
-        .iter()
-        .map(|item| item.term_id)
-        .collect::<Vec<_>>();
     let terms = TaxonomyOwnerReader::load_terms_by_ids_in_tx(
         txn,
-        tenant_id,
+        storage.for_adapter(),
         TaxonomyTermKind::Tag,
         &term_ids,
         locale,
@@ -48,20 +39,16 @@ pub(crate) async fn load_forum_tag_names_for_topic_in_tx(
         .map(|term| (term.id, term))
         .collect::<HashMap<_, _>>();
 
-    Ok(relations
+    Ok(term_ids
         .into_iter()
-        .filter_map(|relation| {
-            terms_by_id
-                .get(&relation.term_id)
-                .map(|term| term.name.clone())
-        })
+        .filter_map(|term_id| terms_by_id.get(&term_id).map(|term| term.name.clone()))
         .collect())
 }
 
 pub(crate) async fn sync_forum_tags_for_topic_in_tx(
     taxonomy: &TaxonomyService,
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: StorageScope,
     topic_id: Uuid,
     tag_names: &[String],
     locale: &str,
@@ -75,16 +62,10 @@ pub(crate) async fn sync_forum_tags_for_topic_in_tx(
     names.sort();
     names.dedup();
 
-    forum_topic_tag::Entity::delete_many()
-        .filter(forum_topic_tag::Column::TenantId.eq(tenant_id))
-        .filter(forum_topic_tag::Column::TopicId.eq(topic_id))
-        .exec(txn)
-        .await?;
-
     let term_ids = taxonomy
         .ensure_terms_for_module_in_tx(
             txn,
-            tenant_id,
+            storage.for_adapter(),
             TaxonomyTermKind::Tag,
             "forum",
             &locale,
@@ -93,17 +74,7 @@ pub(crate) async fn sync_forum_tags_for_topic_in_tx(
         .await
         .map_err(taxonomy_error_to_content_error)?;
 
-    for term_id in term_ids {
-        forum_topic_tag::ActiveModel {
-            id: Set(Uuid::new_v4()),
-            topic_id: Set(topic_id),
-            term_id: Set(term_id),
-            tenant_id: Set(tenant_id),
-            created_at: Set(Utc::now().into()),
-        }
-        .insert(txn)
-        .await?;
-    }
-
-    Ok(())
+    TopicService::initialize_conversion_tag_terms_in_tx(txn, storage, topic_id, term_ids)
+        .await
+        .map_err(forum_error_to_content_error)
 }

@@ -256,3 +256,102 @@ pub fn validate_native_server_build_evidence(
     }
     Ok(())
 }
+
+/// One independently reviewed Cargo build input. Package versions are Cargo
+/// identity, not versions of the native release contract. Workspace inputs are
+/// pinned by the reviewed source/overlay; registry inputs require a checksum.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NativeBuildInputPolicyEntry {
+    pub name: String,
+    pub version: String,
+    pub source: String,
+    pub checksum: Option<String>,
+    pub features: Vec<String>,
+}
+
+/// Canonical digest of the exact reviewed observed build input set. Policy
+/// provisioning can compute this from its independent review, never by
+/// accepting the worker's proposed digest as review. Includes build/proc-macro
+/// inputs and selected features; no claim about frontend or runtime linkage.
+pub fn native_build_input_set_digest(
+    entries: &[NativeBuildInputPolicyEntry],
+) -> Result<String, NativeServerPublicationError> {
+    let rejected = || NativeServerPublicationError::VerificationRejected;
+    if entries.is_empty() || entries.len() > 100_000 {
+        return Err(rejected());
+    }
+    let mut entries = entries.to_vec();
+    entries.sort();
+    let mut identities = BTreeSet::new();
+    for entry in &entries {
+        let valid_text =
+            |s: &str| !s.is_empty() && s.len() <= 512 && !s.chars().any(char::is_control);
+        if !valid_text(&entry.name)
+            || !valid_text(&entry.version)
+            || !valid_text(&entry.source)
+            || !identities.insert((&entry.name, &entry.version, &entry.source))
+            || entry
+                .features
+                .iter()
+                .any(|f| !valid_text(f) || f.contains(','))
+            || entry.features.windows(2).any(|pair| pair[0] >= pair[1])
+        {
+            return Err(rejected());
+        }
+        match (&*entry.source, &entry.checksum) {
+            ("workspace", None) => {}
+            (source, Some(checksum))
+                if source.starts_with("registry+https://")
+                    && !source.contains(['@', '?', '#'])
+                    && is_sha256_digest(checksum) => {}
+            _ => return Err(rejected()),
+        }
+    }
+    let encoded = serde_json::to_vec(&entries).map_err(|_| rejected())?;
+    Ok(sha256_digest(&encoded))
+}
+
+/// Reconstruct the policy input set from the validated signed SBOM, not from a
+/// worker-declared boolean or hash. The registry adapter separately verifies
+/// the exact referrer, signature and full evidence bytes.
+pub fn native_server_observed_build_inputs_digest(
+    receipt: &NativeServerPublicationReceipt,
+    plan: &BuildExecutionPlan,
+    bytes: &[u8],
+) -> Result<String, NativeServerPublicationError> {
+    validate_native_server_build_evidence(receipt, plan, bytes)?;
+    let rejected = || NativeServerPublicationError::VerificationRejected;
+    let doc: Document = serde_json::from_slice(bytes).map_err(|_| rejected())?;
+    let entries = doc.sbom["components"]
+        .as_array()
+        .ok_or_else(rejected)?
+        .iter()
+        .map(|component| {
+            let text = |value: &Value| value.as_str().map(str::to_owned).ok_or_else(rejected);
+            let source = text(&component["properties"][0]["value"])?;
+            let feature_text = text(&component["properties"][1]["value"])?;
+            let features = if feature_text.is_empty() {
+                Vec::new()
+            } else {
+                feature_text.split(',').map(str::to_owned).collect()
+            };
+            let checksum = if source == "workspace" {
+                None
+            } else {
+                Some(format!(
+                    "sha256:{}",
+                    text(&component["hashes"][0]["content"])?
+                ))
+            };
+            Ok(NativeBuildInputPolicyEntry {
+                name: text(&component["name"])?,
+                version: text(&component["version"])?,
+                source,
+                checksum,
+                features,
+            })
+        })
+        .collect::<Result<Vec<_>, NativeServerPublicationError>>()?;
+    native_build_input_set_digest(&entries)
+}

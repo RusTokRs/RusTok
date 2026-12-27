@@ -34,6 +34,8 @@ async-trait.workspace = true
 chrono = { workspace = true, optional = true }
 rustok-api = { workspace = true, features = ["runtime"] }
 rustok-core.workspace = true
+rustok-notifications-ports.workspace = true
+rustok-notifications-embedded.workspace = true
 sea-orm = { workspace = true, optional = true }
 sea-orm-migration = { workspace = true, optional = true }
 serde = { workspace = true, features = ["derive"] }

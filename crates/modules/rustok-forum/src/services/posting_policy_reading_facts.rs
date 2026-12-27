@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use rustok_api::{PortActorKind, PortCallPolicy, PortContext, PortError};
-use sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, PaginatorTrait, QueryFilter};
+use sea_orm::{ColumnTrait, DatabaseConnection, PaginatorTrait, QueryFilter};
 use uuid::Uuid;
 
 use crate::entities::forum_topic_read_state;
@@ -65,8 +65,8 @@ impl ForumPostingPolicyOwnerFactPort for ForumTopicReadPostingFactPort {
             ));
         }
 
-        let topics_read = forum_topic_read_state::Entity::find()
-            .filter(forum_topic_read_state::Column::TenantId.eq(request.tenant_id))
+        let topics_read = rustok_api::StorageScope::from_port(&context)?
+            .rows::<forum_topic_read_state::Entity>()
             .filter(forum_topic_read_state::Column::UserId.eq(request.user_id))
             .count(&self.db)
             .await

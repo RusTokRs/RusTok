@@ -141,7 +141,7 @@ includesAll(
   solutionLock,
   [
     "pub(crate) async fn lock_topic_solution_scopes_in_tx",
-    "ids.sort();",
+    "ids.sort_unstable();",
     "ids.dedup();",
     "hashtextextended($1, 31)",
     "forum_topic_solution_locks",
@@ -160,7 +160,7 @@ includesAll(
     "pub async fn merge_topic(",
     "pub async fn merge_topic_resolving_solution(",
     "async fn merge_topic_internal(",
-    "lock_topic_solution_scopes_in_tx(&txn, tenant_id, &[source.id, target.id])",
+    "lock_solution_keys_in_tx(&txn, storage, solution_topics)",
     "load_valid_solution_in_tx",
     "plan_solution_merge(",
     "TopicMergeSolutionConflict(operation_id)",
@@ -172,7 +172,7 @@ includesAll(
     "transferred.marked_by_user_id != solution.marked_by_user_id",
     "transferred.marked_at != solution.marked_at",
     "schema_version: Set(FORUM_TOPIC_MERGED_SCHEMA_VERSION)",
-    "forum_topic_merge_solution_resolution::ActiveModel",
+    "insert_on::<forum_topic_merge_solution_resolution::Entity>",
     "load_solution_resolution_audit_in_tx",
   ],
   "merge solution policy",
@@ -180,19 +180,18 @@ includesAll(
 assert.equal((merge.match(/self\.db\.begin\(\)\.await\?/g) ?? []).length, 1);
 assert.ok(!merge.includes("FORUM_TOPIC_MERGED_SOLUTION_RESOLUTION_SCHEMA_VERSION"));
 assert.ok(!merge.includes('"solution_resolution"'));
-const solutionLocks = merge.indexOf("lock_topic_solution_scopes_in_tx(");
+const solutionLocks = merge.indexOf("lock_solution_keys_in_tx(");
 const planIndex = merge.indexOf("let solution_plan = plan_solution_merge");
-const sourceDelete = merge.indexOf("delete_solution_in_tx(&txn, tenant_id, source.id");
-const targetDelete = merge.indexOf("delete_solution_in_tx(&txn, tenant_id, target.id");
+const sourceDelete = merge.indexOf("delete_solution_in_tx(&txn, storage, source.id");
+const targetDelete = merge.indexOf("delete_solution_in_tx(&txn, storage, target.id");
 const statDelta = merge.indexOf("UserStatsService::adjust_solution_count_in_tx");
 const replyMove = merge.indexOf("move_replies_in_tx(", sourceDelete);
 const transferInsert = merge.indexOf("insert_transferred_solution_in_tx", replyMove);
 const receiptInsert = merge.indexOf("forum_topic_merge_operation::ActiveModel");
-const auditInsert = merge.indexOf("forum_topic_merge_solution_resolution::ActiveModel");
+const auditInsert = merge.indexOf("insert_on::<forum_topic_merge_solution_resolution::Entity>");
 assert.ok(solutionLocks >= 0 && solutionLocks < planIndex);
-assert.ok(planIndex < sourceDelete && sourceDelete < statDelta && statDelta < replyMove);
-assert.ok(targetDelete > sourceDelete && targetDelete < statDelta);
-assert.ok(replyMove < transferInsert);
+assert.ok(planIndex < sourceDelete && sourceDelete < targetDelete && targetDelete < replyMove);
+assert.ok(replyMove < transferInsert && transferInsert < statDelta);
 assert.ok(receiptInsert < auditInsert);
 for (const forbidden of [
   "newest_solution",

@@ -218,7 +218,7 @@ check(
     'TaxonomyOwnerReader',
     'load_terms_by_ids_in_tx(',
     'load_post_tag_names_in_tx(',
-    '.filter(forum_topic_tag::Column::TenantId.eq(tenant_id))',
+    'TopicService::load_conversion_tag_terms_in_tx(',
   ]) &&
     !productionBridge.includes('taxonomy_term::Entity') &&
     !productionBridge.includes('taxonomy_term_translation::Entity') &&
@@ -261,8 +261,8 @@ check(
       : read('crates/modules/rustok-blog/src/services/tag.rs'),
     [
       'pub async fn replace_post_tag_links_in_tx(',
-      'blog_post_tag::Column::TenantId.eq(tenant_id)',
-      'tenant_id: Set(tenant_id)',
+      'storage.predicate::<blog_post_tag::Entity>()',
+      'insert_on::<blog_post_tag::Entity>',
     ],
   ),
   'Blog owner relation replacement must constrain deletion and insert to the tenant',
@@ -281,14 +281,18 @@ check(
   'Blog drafts and scheduled drafts must not be silently promoted to public Forum topics',
 );
 check(
-  'forum conversion tag sync is tenant-safe on delete and insert',
+  'forum conversion delegates tag bindings to the Forum owner',
   includesAll(forumTagSync, [
-    'forum_topic_tag::Entity::delete_many()',
-    '.filter(forum_topic_tag::Column::TenantId.eq(tenant_id))',
-    '.filter(forum_topic_tag::Column::TopicId.eq(topic_id))',
-    'tenant_id: Set(tenant_id)',
-  ]),
-  'Forum conversion tag sync must constrain relation deletion to the tenant and persist tenant_id on new relations',
+    'storage: StorageScope',
+    'TopicService::initialize_conversion_tag_terms_in_tx(txn, storage, topic_id, term_ids)',
+  ]) && !productionBridge.includes('forum_topic_tag::'),
+  'conversion resolves Taxonomy terms and delegates scoped assignment to Forum in the caller transaction',
+);
+check(
+  'blog demotion delegates empty thread cleanup to the Comments owner',
+  productionBridge.includes('CommentsService::remove_empty_thread_for_conversion_in_tx(') &&
+    !productionBridge.includes('comment_thread::Entity'),
+  'Comments must verify and remove an empty source thread in the conversion transaction',
 );
 check(
   'local docs mention the compile-free content verifier',

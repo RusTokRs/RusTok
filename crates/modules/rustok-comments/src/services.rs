@@ -8,7 +8,7 @@ use tracing::instrument;
 use uuid::Uuid;
 
 use rustok_api::locale::{normalize_locale_code, resolve_by_locale_with_fallback};
-use rustok_api::{Action, Resource};
+use rustok_api::{Action, Resource, StorageScope};
 use rustok_core::events::TransactionalEventBus;
 use rustok_core::{PermissionScope, SecurityActorKind, SecurityContext};
 use rustok_events::DomainEvent;
@@ -46,12 +46,39 @@ pub(crate) struct DeletedCommentReceipt {
 }
 
 struct CommentEventContext {
-    tenant_id: Uuid,
+    storage: StorageScope,
     actor_id: Option<Uuid>,
     comment_id: Uuid,
     target_type: String,
     target_id: Uuid,
     author_id: Uuid,
+}
+
+async fn write_locked_comment(
+    txn: &DatabaseTransaction,
+    storage: StorageScope,
+    current: &comment::Model,
+    changes: comment::ActiveModel,
+) -> CommentsResult<()> {
+    let updated = comment::Entity::update_many()
+        .set(changes)
+        .filter(storage.predicate::<comment::Entity>())
+        .filter(comment::Column::Id.eq(current.id))
+        .filter(comment::Column::Revision.eq(current.revision))
+        .filter(comment::Column::DeletedAt.is_null())
+        .exec(txn)
+        .await?;
+    check_one_write(
+        updated.rows_affected,
+        "Comment revision write lost its locked row",
+    )
+}
+
+fn check_one_write(rows_affected: u64, message: &'static str) -> CommentsResult<()> {
+    if rows_affected != 1 {
+        return Err(sea_orm::DbErr::Custom(message.into()).into());
+    }
+    Ok(())
 }
 
 const MODULE: &str = "comments";
@@ -187,10 +214,75 @@ impl CommentsService {
         }
     }
 
-    #[instrument(skip(self, security, input), fields(tenant_id = %tenant_id, target_type = %input.target_type, target_id = %input.target_id))]
+    /// Remove an empty thread in the caller's admitted content conversion.
+    /// Returns false when any comment history prevents conversion.
+    pub async fn remove_empty_thread_for_conversion_in_tx(
+        txn: &DatabaseTransaction,
+        storage: StorageScope,
+        target_type: &str,
+        target_id: Uuid,
+    ) -> CommentsResult<bool> {
+        use sea_orm::ConnectionTrait;
+        use sea_orm::sea_query::Expr;
+
+        if target_id.is_nil() || target_type.is_empty() {
+            return Err(CommentsError::Validation(
+                "Invalid comment target".to_owned(),
+            ));
+        }
+        let target_type = comment_thread::Column::TargetType.eq(target_type);
+        let target_id = comment_thread::Column::TargetId.eq(target_id);
+        if txn.get_database_backend() == sea_orm::DbBackend::Sqlite {
+            comment_thread::Entity::update_many()
+                .col_expr(
+                    comment_thread::Column::UpdatedAt,
+                    Expr::col(comment_thread::Column::UpdatedAt),
+                )
+                .filter(storage.predicate::<comment_thread::Entity>())
+                .filter(target_type.clone())
+                .filter(target_id.clone())
+                .exec(txn)
+                .await?;
+        }
+        let Some(thread) = storage
+            .rows::<comment_thread::Entity>()
+            .filter(target_type)
+            .filter(target_id)
+            .lock_exclusive()
+            .one(txn)
+            .await?
+        else {
+            return Ok(true);
+        };
+        if storage
+            .rows::<comment::Entity>()
+            .filter(comment::Column::ThreadId.eq(thread.id))
+            .select_only()
+            .column(comment::Column::Id)
+            .into_tuple::<Uuid>()
+            .one(txn)
+            .await?
+            .is_some()
+        {
+            return Ok(false);
+        }
+        let removed = comment_thread::Entity::delete_many()
+            .filter(storage.predicate::<comment_thread::Entity>())
+            .filter(comment_thread::Column::Id.eq(thread.id))
+            .exec(txn)
+            .await?;
+        if removed.rows_affected != 1 {
+            return Err(
+                sea_orm::DbErr::Custom("Conversion lost the locked comment thread".into()).into(),
+            );
+        }
+        Ok(true)
+    }
+
+    #[instrument(skip(self, security, input), fields(storage = ?storage, target_type = %input.target_type, target_id = %input.target_id))]
     pub async fn create_comment(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         security: SecurityContext,
         input: CreateCommentInput,
     ) -> CommentsResult<CommentRecord> {
@@ -199,7 +291,7 @@ impl CommentsService {
         let result = async {
             let txn = self.db.begin().await?;
             let record = self
-                .create_comment_record_in_tx(&txn, tenant_id, security, input)
+                .create_comment_record_in_tx(&txn, storage, security, input)
                 .await?;
             txn.commit().await?;
             Ok(record)
@@ -209,35 +301,30 @@ impl CommentsService {
         result
     }
 
-    #[instrument(skip(self, txn, security, input), fields(tenant_id = %tenant_id, target_type = %input.target_type, target_id = %input.target_id))]
+    #[instrument(skip(self, txn, security, input), fields(storage = ?storage, target_type = %input.target_type, target_id = %input.target_id))]
     pub(crate) async fn create_comment_record_in_tx(
         &self,
         txn: &DatabaseTransaction,
-        tenant_id: Uuid,
+        storage: StorageScope,
         security: SecurityContext,
         input: CreateCommentInput,
     ) -> CommentsResult<CommentRecord> {
         let locale = input.locale.clone();
         let comment_id = self
-            .create_comment_in_tx(txn, tenant_id, security, input)
+            .create_comment_in_tx(txn, storage, security, input)
             .await?;
-        self.get_comment_record_in_tx(txn, tenant_id, comment_id, &locale, None)
+        self.get_comment_record_in_tx(txn, storage, comment_id, &locale, None)
             .await
     }
 
-    #[instrument(skip(self, txn, security, input), fields(tenant_id = %tenant_id, target_type = %input.target_type, target_id = %input.target_id))]
+    #[instrument(skip(self, txn, security, input), fields(storage = ?storage, target_type = %input.target_type, target_id = %input.target_id))]
     pub async fn create_comment_in_tx(
         &self,
         txn: &DatabaseTransaction,
-        tenant_id: Uuid,
+        storage: StorageScope,
         security: SecurityContext,
         input: CreateCommentInput,
     ) -> CommentsResult<Uuid> {
-        if tenant_id.is_nil() {
-            return Err(CommentsError::Validation(
-                "tenant_id cannot be nil".to_string(),
-            ));
-        }
         if input.target_type.trim().is_empty() {
             return Err(CommentsError::Validation(
                 "target_type cannot be empty".to_string(),
@@ -256,15 +343,15 @@ impl CommentsService {
         let author_id = self.enforce_create_scope(&security)?;
         let body = serialize_comment_body(input.body)?;
 
-        let thread = self
-            .find_or_create_thread_in_tx(txn, tenant_id, &input.target_type, input.target_id)
-            .await?;
+        let thread =
+            comment_thread::find_or_create_in_tx(txn, storage, &input.target_type, input.target_id)
+                .await?;
         self.ensure_thread_is_open(&thread)?;
         let status = self.resolve_create_status(&security, input.status)?;
 
         if let Some(parent_comment_id) = input.parent_comment_id {
             let parent = self
-                .find_comment_in_tx(txn, tenant_id, parent_comment_id, true)
+                .find_comment_in_tx(txn, storage, parent_comment_id, true)
                 .await?;
             if parent.thread_id != thread.id {
                 return Err(CommentsError::Validation(
@@ -274,25 +361,27 @@ impl CommentsService {
         }
 
         let now = Utc::now();
-        let position = self.next_position_in_tx(txn, tenant_id, thread.id).await?;
+        let position = comment::next_position_on_locked_thread(txn, storage, thread.id).await?;
         let comment_id = Uuid::new_v4();
         let locale = normalize_locale(&input.locale)?;
 
-        comment::ActiveModel {
-            id: Set(comment_id),
-            tenant_id: Set(tenant_id),
-            thread_id: Set(thread.id),
-            author_id: Set(author_id),
-            parent_comment_id: Set(input.parent_comment_id),
-            status: Set(status.into()),
-            position: Set(position),
-            revision: Set(1),
-            created_at: Set(now.into()),
-            updated_at: Set(now.into()),
-            deleted_at: Set(None),
-        }
-        .insert(txn)
-        .await?;
+        storage
+            .insert_on::<comment::Entity>(
+                txn,
+                [comment::Model {
+                    id: comment_id,
+                    thread_id: thread.id,
+                    author_id,
+                    parent_comment_id: input.parent_comment_id,
+                    status: status.into(),
+                    position,
+                    revision: 1,
+                    created_at: now.into(),
+                    updated_at: now.into(),
+                    deleted_at: None,
+                }],
+            )
+            .await?;
 
         comment_body::ActiveModel {
             id: Set(Uuid::new_v4()),
@@ -305,13 +394,12 @@ impl CommentsService {
         .insert(txn)
         .await?;
 
-        self.update_thread_counters_in_tx(txn, &thread, 1, Some(now.into()))
-            .await?;
+        comment_thread::refresh_counters_on_locked_thread(txn, storage, thread.id).await?;
 
         self.publish_comment_created_in_tx(
             txn,
             CommentEventContext {
-                tenant_id,
+                storage,
                 actor_id: security.user_id,
                 comment_id,
                 target_type: thread.target_type,
@@ -326,7 +414,7 @@ impl CommentsService {
     #[instrument(skip(self, security))]
     pub async fn get_comment(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         security: SecurityContext,
         comment_id: Uuid,
         locale: &str,
@@ -335,11 +423,6 @@ impl CommentsService {
         record_entrypoint("get_comment");
         let started = Instant::now();
         let result = async {
-            if tenant_id.is_nil() {
-                return Err(CommentsError::Validation(
-                    "tenant_id cannot be nil".to_string(),
-                ));
-            }
             if comment_id.is_nil() {
                 return Err(CommentsError::Validation(
                     "comment_id cannot be nil".to_string(),
@@ -351,7 +434,7 @@ impl CommentsService {
 
             let txn = crate::public_read::begin_comment_read_snapshot(&self.db).await?;
             let comment = self
-                .find_comment_in_tx(&txn, tenant_id, comment_id, false)
+                .find_comment_in_tx(&txn, storage, comment_id, false)
                 .await?;
             // The canonical owner cannot determine whether an arbitrary
             // consumer target is publicly visible. Generic COMMENTS_READ
@@ -362,14 +445,15 @@ impl CommentsService {
                 return Err(CommentsError::CommentNotFound(comment_id));
             }
             let thread = comment_thread::Entity::find_by_id(comment.thread_id)
-                .filter(comment_thread::Column::TenantId.eq(tenant_id))
+                .filter(storage.predicate::<comment_thread::Entity>())
                 .one(&txn)
                 .await?
                 .ok_or_else(|| CommentsError::CommentThreadNotFound {
                     target_type: "unknown".to_string(),
                     target_id: Uuid::nil(),
                 })?;
-            let bodies = comment_body::Entity::find()
+            let bodies = storage
+                .children::<comment::Entity, comment_body::Entity>()
                 .filter(comment_body::Column::CommentId.eq(comment.id))
                 .all(&txn)
                 .await?;
@@ -385,7 +469,7 @@ impl CommentsService {
     #[instrument(skip(self, security, input))]
     pub async fn update_comment(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         security: SecurityContext,
         comment_id: Uuid,
         input: UpdateCommentInput,
@@ -395,7 +479,7 @@ impl CommentsService {
         let result = async {
             let txn = self.db.begin().await?;
             let record = self
-                .update_comment_in_tx(&txn, tenant_id, security, comment_id, input)
+                .update_comment_in_tx(&txn, storage, security, comment_id, input)
                 .await?;
             txn.commit().await?;
             Ok(record)
@@ -405,20 +489,15 @@ impl CommentsService {
         result
     }
 
-    #[instrument(skip(self, txn, security, input), fields(tenant_id = %tenant_id, comment_id = %comment_id))]
+    #[instrument(skip(self, txn, security, input), fields(storage = ?storage, comment_id = %comment_id))]
     pub(crate) async fn update_comment_in_tx(
         &self,
         txn: &DatabaseTransaction,
-        tenant_id: Uuid,
+        storage: StorageScope,
         security: SecurityContext,
         comment_id: Uuid,
         input: UpdateCommentInput,
     ) -> CommentsResult<CommentRecord> {
-        if tenant_id.is_nil() {
-            return Err(CommentsError::Validation(
-                "tenant_id cannot be nil".to_string(),
-            ));
-        }
         if comment_id.is_nil() {
             return Err(CommentsError::Validation(
                 "comment_id cannot be nil".to_string(),
@@ -426,11 +505,11 @@ impl CommentsService {
         }
         let locale = normalize_locale(&input.locale)?;
         let candidate = self
-            .find_comment_in_tx(txn, tenant_id, comment_id, false)
+            .find_comment_in_tx(txn, storage, comment_id, false)
             .await?;
         self.enforce_owned_scope(&security, Action::Update, candidate.author_id)?;
         let (thread, existing) = self
-            .lock_live_comment_in_tx(txn, tenant_id, candidate)
+            .lock_live_comment_in_tx(txn, storage, candidate)
             .await?;
         self.enforce_owned_scope(&security, Action::Update, existing.author_id)?;
         require_comment_revision(input.expected_revision, existing.revision)?;
@@ -438,18 +517,18 @@ impl CommentsService {
         if let Some(body) = input.body {
             let body = serialize_comment_body(body)?;
             if self
-                .upsert_body_in_tx(txn, comment_id, &locale, body)
+                .upsert_body_in_tx(txn, storage, comment_id, &locale, body)
                 .await?
             {
-                let mut active: comment::ActiveModel = existing.clone().into();
+                let mut active: comment::ActiveModel = Default::default();
                 active.revision = Set(next_comment_revision(existing.revision)?);
                 active.updated_at = Set(Utc::now().into());
-                active.update(txn).await?;
+                write_locked_comment(txn, storage, &existing, active).await?;
 
                 self.publish_comment_updated_in_tx(
                     txn,
                     CommentEventContext {
-                        tenant_id,
+                        storage,
                         actor_id: security.user_id,
                         comment_id,
                         target_type: thread.target_type,
@@ -461,14 +540,14 @@ impl CommentsService {
             }
         }
 
-        self.get_comment_record_in_tx(txn, tenant_id, comment_id, &locale, None)
+        self.get_comment_record_in_tx(txn, storage, comment_id, &locale, None)
             .await
     }
 
     #[instrument(skip(self, security))]
     pub async fn delete_comment(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         security: SecurityContext,
         comment_id: Uuid,
         expected_revision: Option<i64>,
@@ -479,7 +558,7 @@ impl CommentsService {
             let txn = self.db.begin().await?;
             self.delete_comment_record_in_tx(
                 &txn,
-                tenant_id,
+                storage,
                 security,
                 comment_id,
                 expected_revision,
@@ -493,34 +572,29 @@ impl CommentsService {
         result
     }
 
-    #[instrument(skip(self, txn, security), fields(tenant_id = %tenant_id, comment_id = %comment_id))]
+    #[instrument(skip(self, txn, security), fields(storage = ?storage, comment_id = %comment_id))]
     pub async fn delete_comment_in_tx(
         &self,
         txn: &DatabaseTransaction,
-        tenant_id: Uuid,
+        storage: StorageScope,
         security: SecurityContext,
         comment_id: Uuid,
         expected_revision: Option<i64>,
     ) -> CommentsResult<()> {
-        self.delete_comment_record_in_tx(txn, tenant_id, security, comment_id, expected_revision)
+        self.delete_comment_record_in_tx(txn, storage, security, comment_id, expected_revision)
             .await
             .map(|_| ())
     }
 
-    #[instrument(skip(self, txn, security), fields(tenant_id = %tenant_id, comment_id = %comment_id))]
+    #[instrument(skip(self, txn, security), fields(storage = ?storage, comment_id = %comment_id))]
     pub(crate) async fn delete_comment_record_in_tx(
         &self,
         txn: &DatabaseTransaction,
-        tenant_id: Uuid,
+        storage: StorageScope,
         security: SecurityContext,
         comment_id: Uuid,
         expected_revision: Option<i64>,
     ) -> CommentsResult<DeletedCommentReceipt> {
-        if tenant_id.is_nil() {
-            return Err(CommentsError::Validation(
-                "tenant_id cannot be nil".to_string(),
-            ));
-        }
         if comment_id.is_nil() {
             return Err(CommentsError::Validation(
                 "comment_id cannot be nil".to_string(),
@@ -533,11 +607,11 @@ impl CommentsService {
             ));
         }
         let candidate = self
-            .find_comment_in_tx(txn, tenant_id, comment_id, false)
+            .find_comment_in_tx(txn, storage, comment_id, false)
             .await?;
         self.enforce_owned_scope(&security, Action::Delete, candidate.author_id)?;
         let (thread, existing) = self
-            .lock_live_comment_in_tx(txn, tenant_id, candidate)
+            .lock_live_comment_in_tx(txn, storage, candidate)
             .await?;
         self.enforce_owned_scope(&security, Action::Delete, existing.author_id)?;
         if let Some(expected) = expected_revision {
@@ -546,17 +620,16 @@ impl CommentsService {
 
         let revision = next_comment_revision(existing.revision)?;
         let author_id = existing.author_id;
-        let mut active: comment::ActiveModel = existing.into();
+        let mut active: comment::ActiveModel = Default::default();
         active.revision = Set(revision);
         active.deleted_at = Set(Some(Utc::now().into()));
         active.updated_at = Set(Utc::now().into());
-        active.update(txn).await?;
-        self.update_thread_counters_in_tx(txn, &thread, -1, None)
-            .await?;
+        write_locked_comment(txn, storage, &existing, active).await?;
+        comment_thread::refresh_counters_on_locked_thread(txn, storage, thread.id).await?;
         self.publish_comment_deleted_in_tx(
             txn,
             CommentEventContext {
-                tenant_id,
+                storage,
                 actor_id: security.user_id,
                 comment_id,
                 target_type: thread.target_type.clone(),
@@ -577,21 +650,19 @@ impl CommentsService {
     /// comment bodies or returns an identity for a still-live comment.
     pub(crate) async fn deleted_comment_identity(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         comment_id: Uuid,
     ) -> CommentsResult<Option<DeletedCommentReceipt>> {
         let Some((comment, Some(thread))) = comment::Entity::find_by_id(comment_id)
-            .filter(comment::Column::TenantId.eq(tenant_id))
+            .filter(storage.predicate::<comment::Entity>())
             .filter(comment::Column::DeletedAt.is_not_null())
             .find_also_related(comment_thread::Entity)
+            .filter(storage.predicate::<comment_thread::Entity>())
             .one(&self.db)
             .await?
         else {
             return Ok(None);
         };
-        if thread.tenant_id != tenant_id {
-            return Ok(None);
-        }
         Ok(Some(DeletedCommentReceipt {
             comment_id,
             target_type: thread.target_type,
@@ -610,9 +681,9 @@ impl CommentsService {
         };
 
         event_bus
-            .publish_in_tx(
+            .publish_bound_in_tx(
                 txn,
-                event.tenant_id,
+                event.storage,
                 event.actor_id,
                 DomainEvent::CommentCreated {
                     comment_id: event.comment_id,
@@ -635,9 +706,9 @@ impl CommentsService {
         };
 
         event_bus
-            .publish_in_tx(
+            .publish_bound_in_tx(
                 txn,
-                event.tenant_id,
+                event.storage,
                 event.actor_id,
                 DomainEvent::CommentUpdated {
                     comment_id: event.comment_id,
@@ -662,9 +733,9 @@ impl CommentsService {
         };
 
         event_bus
-            .publish_in_tx(
+            .publish_bound_in_tx(
                 txn,
-                event.tenant_id,
+                event.storage,
                 event.actor_id,
                 DomainEvent::CommentStatusChanged {
                     comment_id: event.comment_id,
@@ -689,9 +760,9 @@ impl CommentsService {
         };
 
         event_bus
-            .publish_in_tx(
+            .publish_bound_in_tx(
                 txn,
-                event.tenant_id,
+                event.storage,
                 event.actor_id,
                 DomainEvent::CommentDeleted {
                     comment_id: event.comment_id,
@@ -707,7 +778,7 @@ impl CommentsService {
     #[instrument(skip(self, security))]
     pub async fn list_comments_for_target(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         security: SecurityContext,
         target_type: &str,
         target_id: Uuid,
@@ -717,11 +788,6 @@ impl CommentsService {
         record_entrypoint("list_comments_for_target");
         let started = Instant::now();
         let result = async {
-            if tenant_id.is_nil() {
-                return Err(CommentsError::Validation(
-                    "tenant_id cannot be nil".to_string(),
-                ));
-            }
             if target_type.trim().is_empty() {
                 return Err(CommentsError::Validation(
                     "target_type cannot be empty".to_string(),
@@ -743,8 +809,8 @@ impl CommentsService {
 
             let txn = crate::public_read::begin_comment_read_snapshot(&self.db).await?;
             let thread_lookup_started = Instant::now();
-            let thread = comment_thread::Entity::find()
-                .filter(comment_thread::Column::TenantId.eq(tenant_id))
+            let thread = storage
+                .rows::<comment_thread::Entity>()
                 .filter(comment_thread::Column::TargetType.eq(target_type))
                 .filter(comment_thread::Column::TargetId.eq(target_id))
                 .one(&txn)
@@ -769,8 +835,8 @@ impl CommentsService {
                 return Ok((Vec::new(), 0));
             };
 
-            let paginator = comment::Entity::find()
-                .filter(comment::Column::TenantId.eq(tenant_id))
+            let paginator = storage
+                .rows::<comment::Entity>()
                 .filter(comment::Column::ThreadId.eq(thread.id))
                 .filter(comment::Column::DeletedAt.is_null())
                 .order_by_asc(comment::Column::Position)
@@ -789,7 +855,8 @@ impl CommentsService {
 
             let comment_ids: Vec<Uuid> = comments.iter().map(|item| item.id).collect();
             let body_query_started = Instant::now();
-            let bodies = comment_body::Entity::find()
+            let bodies = storage
+                .children::<comment::Entity, comment_body::Entity>()
                 .filter(comment_body::Column::CommentId.is_in(comment_ids))
                 .all(&txn)
                 .await?;
@@ -851,10 +918,10 @@ impl CommentsService {
         result
     }
 
-    #[instrument(skip(self, security), fields(tenant_id = %tenant_id, target_type = %target_type, target_id = %target_id, status = ?status))]
+    #[instrument(skip(self, security), fields(storage = ?storage, target_type = %target_type, target_id = %target_id, status = ?status))]
     pub async fn set_thread_status_for_target(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         security: SecurityContext,
         target_type: &str,
         target_id: Uuid,
@@ -864,11 +931,6 @@ impl CommentsService {
         record_entrypoint("set_thread_status_for_target");
         let started = Instant::now();
         let result = async {
-            if tenant_id.is_nil() {
-                return Err(CommentsError::Validation(
-                    "tenant_id cannot be nil".to_string(),
-                ));
-            }
             if target_type.trim().is_empty() {
                 return Err(CommentsError::Validation(
                     "target_type cannot be empty".to_string(),
@@ -888,7 +950,7 @@ impl CommentsService {
                     comment_thread::Column::UpdatedAt,
                     sea_orm::sea_query::Expr::col(comment_thread::Column::UpdatedAt),
                 )
-                .filter(comment_thread::Column::TenantId.eq(tenant_id))
+                .filter(storage.predicate::<comment_thread::Entity>())
                 .filter(comment_thread::Column::TargetType.eq(target_type))
                 .filter(comment_thread::Column::TargetId.eq(target_id))
                 .exec(&txn)
@@ -900,15 +962,16 @@ impl CommentsService {
             if fence.rows_affected != 1 {
                 return Err(missing());
             }
-            let thread = comment_thread::Entity::find()
-                .filter(comment_thread::Column::TenantId.eq(tenant_id))
+            let thread = storage
+                .rows::<comment_thread::Entity>()
                 .filter(comment_thread::Column::TargetType.eq(target_type))
                 .filter(comment_thread::Column::TargetId.eq(target_id))
                 .lock_exclusive()
                 .one(&txn)
                 .await?
                 .ok_or_else(missing)?;
-            Self::apply_locked_thread_status(&txn, thread, status, expected_revision).await?;
+            Self::apply_locked_thread_status(&txn, storage, thread, status, expected_revision)
+                .await?;
             txn.commit().await?;
             Ok(())
         }
@@ -920,28 +983,24 @@ impl CommentsService {
     #[instrument(skip(self, security))]
     pub async fn list_threads(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         security: SecurityContext,
         filter: crate::dto::ListThreadsFilter,
     ) -> CommentsResult<(Vec<CommentThreadSummary>, u64)> {
         record_entrypoint("list_threads");
         let started = Instant::now();
         let result = async {
-            if tenant_id.is_nil() {
-                return Err(CommentsError::Validation(
-                    "tenant_id cannot be nil".to_string(),
-                ));
-            }
             // Full thread state contains pending/spam/trash entries, so a
             // generic read/list grant cannot authorize this owner projection.
             self.enforce_moderation_scope(&security)?;
 
             let per_page = filter.per_page.max(1);
             let page_index = checked_page_index(filter.page, per_page)?;
-            let mut query = comment_thread::Entity::find()
-                .filter(comment_thread::Column::TenantId.eq(tenant_id))
+            let mut query = storage
+                .rows::<comment_thread::Entity>()
                 .order_by_desc(comment_thread::Column::LastCommentedAt)
-                .order_by_desc(comment_thread::Column::UpdatedAt);
+                .order_by_desc(comment_thread::Column::UpdatedAt)
+                .order_by_asc(comment_thread::Column::Id);
 
             if let Some(target_type) = filter
                 .target_type
@@ -964,6 +1023,7 @@ impl CommentsService {
                         JoinType::InnerJoin,
                         comment_thread::Relation::Comments.def(),
                     )
+                    .filter(storage.predicate::<comment::Entity>())
                     .filter(comment::Column::DeletedAt.is_null())
                     .filter(comment::Column::Status.eq(
                         crate::entities::status::StoredCommentStatus::from(comment_status),
@@ -971,14 +1031,16 @@ impl CommentsService {
                     .distinct();
             }
 
-            let paginator = query.paginate(&self.db, per_page);
+            let txn = crate::public_read::begin_comment_read_snapshot(&self.db).await?;
+            let paginator = query.paginate(&txn, per_page);
             let total = paginator.num_items().await?;
             let threads = paginator.fetch_page(page_index).await?;
+            txn.commit().await?;
 
             Ok((
                 threads
                     .into_iter()
-                    .map(Self::map_thread_summary)
+                    .map(|thread| Self::map_thread_summary(storage, thread))
                     .collect::<Vec<_>>(),
                 total,
             ))
@@ -991,18 +1053,13 @@ impl CommentsService {
     #[instrument(skip(self, security))]
     pub async fn get_thread_detail(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         security: SecurityContext,
         filter: crate::dto::GetThreadDetailFilter,
     ) -> CommentsResult<CommentThreadDetail> {
         record_entrypoint("get_thread_detail");
         let started = Instant::now();
         let result = async {
-            if tenant_id.is_nil() {
-                return Err(CommentsError::Validation(
-                    "tenant_id cannot be nil".to_string(),
-                ));
-            }
             if filter.thread_id.is_nil() {
                 return Err(CommentsError::Validation(
                     "thread_id cannot be nil".to_string(),
@@ -1021,7 +1078,7 @@ impl CommentsService {
             let page_index = checked_page_index(filter.page, per_page)?;
             let txn = crate::public_read::begin_comment_read_snapshot(&self.db).await?;
             let thread = comment_thread::Entity::find_by_id(filter.thread_id)
-                .filter(comment_thread::Column::TenantId.eq(tenant_id))
+                .filter(storage.predicate::<comment_thread::Entity>())
                 .one(&txn)
                 .await?
                 .ok_or_else(|| CommentsError::CommentThreadNotFound {
@@ -1029,8 +1086,8 @@ impl CommentsService {
                     target_id: Uuid::nil(),
                 })?;
 
-            let paginator = comment::Entity::find()
-                .filter(comment::Column::TenantId.eq(tenant_id))
+            let paginator = storage
+                .rows::<comment::Entity>()
                 .filter(comment::Column::ThreadId.eq(thread.id))
                 .filter(comment::Column::DeletedAt.is_null())
                 .order_by_asc(comment::Column::Position)
@@ -1041,7 +1098,8 @@ impl CommentsService {
             let comment_ids = comments.iter().map(|item| item.id).collect::<Vec<_>>();
             let mut bodies_map: HashMap<Uuid, Vec<comment_body::Model>> = HashMap::new();
             if !comment_ids.is_empty() {
-                let bodies = comment_body::Entity::find()
+                let bodies = storage
+                    .children::<comment::Entity, comment_body::Entity>()
                     .filter(comment_body::Column::CommentId.is_in(comment_ids))
                     .all(&txn)
                     .await?;
@@ -1066,7 +1124,7 @@ impl CommentsService {
                 .collect::<CommentsResult<Vec<_>>>()?;
 
             Ok(CommentThreadDetail {
-                thread: Self::map_thread_summary(thread),
+                thread: Self::map_thread_summary(storage, thread),
                 comments,
                 total_comments,
             })
@@ -1076,10 +1134,10 @@ impl CommentsService {
         result
     }
 
-    #[instrument(skip(self, security), fields(tenant_id = %tenant_id, comment_id = %comment_id, status = ?status))]
+    #[instrument(skip(self, security), fields(storage = ?storage, comment_id = %comment_id, status = ?status))]
     pub async fn set_comment_status(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         security: SecurityContext,
         comment_id: Uuid,
         status: crate::dto::CommentStatus,
@@ -1094,7 +1152,7 @@ impl CommentsService {
             let record = self
                 .set_comment_status_in_tx(
                     &txn,
-                    tenant_id,
+                    storage,
                     security,
                     comment_id,
                     status,
@@ -1111,11 +1169,11 @@ impl CommentsService {
         result
     }
 
-    #[instrument(skip(self, txn, security), fields(tenant_id = %tenant_id, comment_id = %comment_id, status = ?status))]
+    #[instrument(skip(self, txn, security), fields(storage = ?storage, comment_id = %comment_id, status = ?status))]
     pub(crate) async fn set_comment_status_in_tx(
         &self,
         txn: &DatabaseTransaction,
-        tenant_id: Uuid,
+        storage: StorageScope,
         security: SecurityContext,
         comment_id: Uuid,
         status: crate::dto::CommentStatus,
@@ -1123,11 +1181,6 @@ impl CommentsService {
         locale: &str,
         fallback_locale: Option<&str>,
     ) -> CommentsResult<CommentRecord> {
-        if tenant_id.is_nil() {
-            return Err(CommentsError::Validation(
-                "tenant_id cannot be nil".to_string(),
-            ));
-        }
         if comment_id.is_nil() {
             return Err(CommentsError::Validation(
                 "comment_id cannot be nil".to_string(),
@@ -1143,26 +1196,26 @@ impl CommentsService {
         let fallback_locale = fallback_locale.map(normalize_locale).transpose()?;
 
         let candidate = self
-            .find_comment_in_tx(txn, tenant_id, comment_id, false)
+            .find_comment_in_tx(txn, storage, comment_id, false)
             .await?;
         let (thread, existing) = self
-            .lock_live_comment_in_tx(txn, tenant_id, candidate)
+            .lock_live_comment_in_tx(txn, storage, candidate)
             .await?;
         require_comment_revision(expected_revision, existing.revision)?;
         if existing.status != status.into() {
             let old_status = comment_status_wire(existing.status.into());
             let new_status = comment_status_wire(status);
 
-            let mut active: comment::ActiveModel = existing.clone().into();
+            let mut active: comment::ActiveModel = Default::default();
             active.revision = Set(next_comment_revision(existing.revision)?);
             active.status = Set(status.into());
             active.updated_at = Set(Utc::now().into());
-            active.update(txn).await?;
+            write_locked_comment(txn, storage, &existing, active).await?;
 
             self.publish_comment_status_changed_in_tx(
                 txn,
                 CommentEventContext {
-                    tenant_id,
+                    storage,
                     actor_id: security.user_id,
                     comment_id,
                     target_type: thread.target_type,
@@ -1177,7 +1230,7 @@ impl CommentsService {
 
         self.get_comment_record_in_tx(
             txn,
-            tenant_id,
+            storage,
             comment_id,
             &locale,
             fallback_locale.as_deref(),
@@ -1185,10 +1238,10 @@ impl CommentsService {
         .await
     }
 
-    #[instrument(skip(self, security), fields(tenant_id = %tenant_id, thread_id = %thread_id, status = ?status))]
+    #[instrument(skip(self, security), fields(storage = ?storage, thread_id = %thread_id, status = ?status))]
     pub async fn set_thread_status(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         security: SecurityContext,
         thread_id: Uuid,
         status: crate::dto::CommentThreadStatus,
@@ -1201,7 +1254,7 @@ impl CommentsService {
             let thread = self
                 .set_thread_status_in_tx(
                     &txn,
-                    tenant_id,
+                    storage,
                     security,
                     thread_id,
                     status,
@@ -1220,17 +1273,12 @@ impl CommentsService {
     pub(crate) async fn set_thread_status_in_tx(
         &self,
         txn: &DatabaseTransaction,
-        tenant_id: Uuid,
+        storage: StorageScope,
         security: SecurityContext,
         thread_id: Uuid,
         status: crate::dto::CommentThreadStatus,
         expected_revision: i64,
     ) -> CommentsResult<CommentThreadSummary> {
-        if tenant_id.is_nil() {
-            return Err(CommentsError::Validation(
-                "tenant_id cannot be nil".to_string(),
-            ));
-        }
         if thread_id.is_nil() {
             return Err(CommentsError::Validation(
                 "thread_id cannot be nil".to_string(),
@@ -1242,7 +1290,7 @@ impl CommentsService {
                 comment_thread::Column::UpdatedAt,
                 sea_orm::sea_query::Expr::col(comment_thread::Column::UpdatedAt),
             )
-            .filter(comment_thread::Column::TenantId.eq(tenant_id))
+            .filter(storage.predicate::<comment_thread::Entity>())
             .filter(comment_thread::Column::Id.eq(thread_id))
             .exec(txn)
             .await?;
@@ -1254,19 +1302,21 @@ impl CommentsService {
             return Err(missing());
         }
         let thread = comment_thread::Entity::find_by_id(thread_id)
-            .filter(comment_thread::Column::TenantId.eq(tenant_id))
+            .filter(storage.predicate::<comment_thread::Entity>())
             .lock_exclusive()
             .one(txn)
             .await?
             .ok_or_else(missing)?;
         let thread =
-            Self::apply_locked_thread_status(txn, thread, status, expected_revision).await?;
-        Ok(Self::map_thread_summary(thread))
+            Self::apply_locked_thread_status(txn, storage, thread, status, expected_revision)
+                .await?;
+        Ok(Self::map_thread_summary(storage, thread))
     }
 
     /// Caller must hold the tenant-qualified thread writer fence in this transaction.
     async fn apply_locked_thread_status(
         txn: &DatabaseTransaction,
+        storage: StorageScope,
         thread: comment_thread::Model,
         status: crate::dto::CommentThreadStatus,
         expected_revision: i64,
@@ -1295,128 +1345,52 @@ impl CommentsService {
             .status_revision
             .checked_add(1)
             .ok_or_else(|| sea_orm::DbErr::Custom("Thread status revision exhausted".into()))?;
-        let mut active: comment_thread::ActiveModel = thread.into();
-        active.status = Set(status.into());
-        active.status_revision = Set(revision);
-        active.updated_at = Set(Utc::now().into());
-        Ok(active.update(txn).await?)
-    }
-
-    async fn find_or_create_thread_in_tx(
-        &self,
-        txn: &DatabaseTransaction,
-        tenant_id: Uuid,
-        target_type: &str,
-        target_id: Uuid,
-    ) -> CommentsResult<comment_thread::Model> {
-        if tenant_id.is_nil() {
-            return Err(CommentsError::Validation(
-                "tenant_id cannot be nil".to_string(),
-            ));
-        }
-        if target_type.trim().is_empty() {
-            return Err(CommentsError::Validation(
-                "target_type cannot be empty".to_string(),
-            ));
-        }
-        if target_id.is_nil() {
-            return Err(CommentsError::Validation(
-                "target_id cannot be nil".to_string(),
-            ));
-        }
-        if let Some(thread) = comment_thread::Entity::find()
-            .filter(comment_thread::Column::TenantId.eq(tenant_id))
-            .filter(comment_thread::Column::TargetType.eq(target_type))
-            .filter(comment_thread::Column::TargetId.eq(target_id))
-            .lock_exclusive()
+        let updated = comment_thread::Entity::update_many()
+            .set(comment_thread::ActiveModel {
+                status: Set(status.into()),
+                status_revision: Set(revision),
+                updated_at: Set(Utc::now().into()),
+                ..Default::default()
+            })
+            .filter(storage.predicate::<comment_thread::Entity>())
+            .filter(comment_thread::Column::Id.eq(thread.id))
+            .filter(comment_thread::Column::StatusRevision.eq(expected_revision))
+            .exec(txn)
+            .await?;
+        check_one_write(
+            updated.rows_affected,
+            "Comment thread status write lost its locked row",
+        )?;
+        comment_thread::Entity::find_by_id(thread.id)
+            .filter(storage.predicate::<comment_thread::Entity>())
             .one(txn)
             .await?
-        {
-            return Ok(thread);
-        }
-
-        let now = Utc::now();
-        let thread = comment_thread::ActiveModel {
-            id: Set(Uuid::new_v4()),
-            tenant_id: Set(tenant_id),
-            target_type: Set(target_type.to_string()),
-            target_id: Set(target_id),
-            status: Set(crate::dto::CommentThreadStatus::Open.into()),
-            status_revision: Set(1),
-            comment_count: Set(0),
-            last_commented_at: Set(None),
-            created_at: Set(now.into()),
-            updated_at: Set(now.into()),
-        };
-
-        match thread.insert(txn).await {
-            Ok(thread) => Ok(thread),
-            Err(error)
-                if comment_thread::is_thread_identity_conflict(
-                    &error,
-                    tenant_id,
-                    target_type,
-                    target_id,
-                ) =>
-            {
-                comment_thread::Entity::find()
-                    .filter(comment_thread::Column::TenantId.eq(tenant_id))
-                    .filter(comment_thread::Column::TargetType.eq(target_type))
-                    .filter(comment_thread::Column::TargetId.eq(target_id))
-                    .lock_exclusive()
-                    .one(txn)
-                    .await?
-                    .ok_or_else(|| CommentsError::CommentThreadNotFound {
-                        target_type: target_type.to_string(),
-                        target_id,
-                    })
-            }
-            Err(error) => Err(error.into()),
-        }
-    }
-
-    async fn next_position_in_tx(
-        &self,
-        txn: &DatabaseTransaction,
-        tenant_id: Uuid,
-        thread_id: Uuid,
-    ) -> CommentsResult<i64> {
-        match comment::Entity::find()
-            .filter(comment::Column::TenantId.eq(tenant_id))
-            .filter(comment::Column::ThreadId.eq(thread_id))
-            .order_by_desc(comment::Column::Position)
-            .one(txn)
-            .await?
-        {
-            Some(item) => item.position.checked_add(1).ok_or_else(|| {
-                CommentsError::Validation(format!(
-                    "Comment position is exhausted for thread {thread_id}"
-                ))
-            }),
-            None => Ok(1),
-        }
+            .ok_or_else(|| {
+                sea_orm::DbErr::Custom("Updated comment thread could not be read".into()).into()
+            })
     }
 
     async fn get_comment_record_in_tx(
         &self,
         txn: &DatabaseTransaction,
-        tenant_id: Uuid,
+        storage: StorageScope,
         comment_id: Uuid,
         locale: &str,
         fallback_locale: Option<&str>,
     ) -> CommentsResult<CommentRecord> {
         let comment = self
-            .find_comment_in_tx(txn, tenant_id, comment_id, false)
+            .find_comment_in_tx(txn, storage, comment_id, false)
             .await?;
         let thread = comment_thread::Entity::find_by_id(comment.thread_id)
-            .filter(comment_thread::Column::TenantId.eq(tenant_id))
+            .filter(storage.predicate::<comment_thread::Entity>())
             .one(txn)
             .await?
             .ok_or_else(|| CommentsError::CommentThreadNotFound {
                 target_type: "unknown".to_string(),
                 target_id: Uuid::nil(),
             })?;
-        let bodies = comment_body::Entity::find()
+        let bodies = storage
+            .children::<comment::Entity, comment_body::Entity>()
             .filter(comment_body::Column::CommentId.eq(comment.id))
             .all(txn)
             .await?;
@@ -1426,33 +1400,28 @@ impl CommentsService {
     async fn find_comment_in_tx(
         &self,
         txn: &DatabaseTransaction,
-        tenant_id: Uuid,
+        storage: StorageScope,
         comment_id: Uuid,
         include_deleted: bool,
     ) -> CommentsResult<comment::Model> {
-        self.find_comment_inner(txn, tenant_id, comment_id, include_deleted)
+        self.find_comment_inner(txn, storage, comment_id, include_deleted)
             .await
     }
 
     async fn find_comment_inner(
         &self,
         conn: &impl sea_orm::ConnectionTrait,
-        tenant_id: Uuid,
+        storage: StorageScope,
         comment_id: Uuid,
         include_deleted: bool,
     ) -> CommentsResult<comment::Model> {
-        if tenant_id.is_nil() {
-            return Err(CommentsError::Validation(
-                "tenant_id cannot be nil".to_string(),
-            ));
-        }
         if comment_id.is_nil() {
             return Err(CommentsError::Validation(
                 "comment_id cannot be nil".to_string(),
             ));
         }
         let mut query =
-            comment::Entity::find_by_id(comment_id).filter(comment::Column::TenantId.eq(tenant_id));
+            comment::Entity::find_by_id(comment_id).filter(storage.predicate::<comment::Entity>());
         if !include_deleted {
             query = query.filter(comment::Column::DeletedAt.is_null());
         }
@@ -1467,7 +1436,7 @@ impl CommentsService {
     async fn lock_live_comment_in_tx(
         &self,
         txn: &DatabaseTransaction,
-        tenant_id: Uuid,
+        storage: StorageScope,
         candidate: comment::Model,
     ) -> CommentsResult<(comment_thread::Model, comment::Model)> {
         let comment_id = candidate.id;
@@ -1476,7 +1445,7 @@ impl CommentsService {
                 comment_thread::Column::UpdatedAt,
                 sea_orm::sea_query::Expr::col(comment_thread::Column::UpdatedAt),
             )
-            .filter(comment_thread::Column::TenantId.eq(tenant_id))
+            .filter(storage.predicate::<comment_thread::Entity>())
             .filter(comment_thread::Column::Id.eq(candidate.thread_id))
             .exec(txn)
             .await?;
@@ -1484,13 +1453,13 @@ impl CommentsService {
             return Err(CommentsError::CommentNotFound(comment_id));
         }
         let thread = comment_thread::Entity::find_by_id(candidate.thread_id)
-            .filter(comment_thread::Column::TenantId.eq(tenant_id))
+            .filter(storage.predicate::<comment_thread::Entity>())
             .lock_exclusive()
             .one(txn)
             .await?
             .ok_or(CommentsError::CommentNotFound(comment_id))?;
         let existing = comment::Entity::find_by_id(comment_id)
-            .filter(comment::Column::TenantId.eq(tenant_id))
+            .filter(storage.predicate::<comment::Entity>())
             .filter(comment::Column::ThreadId.eq(thread.id))
             .filter(comment::Column::DeletedAt.is_null())
             .lock_exclusive()
@@ -1503,11 +1472,13 @@ impl CommentsService {
     async fn upsert_body_in_tx(
         &self,
         txn: &DatabaseTransaction,
+        storage: StorageScope,
         comment_id: Uuid,
         locale: &str,
         body: String,
     ) -> CommentsResult<bool> {
-        let existing = comment_body::Entity::find()
+        let existing = storage
+            .children::<comment::Entity, comment_body::Entity>()
             .filter(comment_body::Column::CommentId.eq(comment_id))
             .filter(comment_body::Column::Locale.eq(locale))
             .one(txn)
@@ -1536,24 +1507,6 @@ impl CommentsService {
         }
 
         Ok(true)
-    }
-
-    async fn update_thread_counters_in_tx(
-        &self,
-        txn: &DatabaseTransaction,
-        thread: &comment_thread::Model,
-        _delta: i32,
-        _last_commented_at: Option<sea_orm::prelude::DateTimeWithTimeZone>,
-    ) -> CommentsResult<()> {
-        // The thread ActiveModel hook recomputes both denormalized counters from
-        // the transactionally visible live comments. Keep the supplied delta only
-        // for API compatibility with existing callers; never perform unchecked
-        // arithmetic on persisted counter state here.
-        let mut active: comment_thread::ActiveModel = thread.clone().into();
-        active.comment_count = Set(thread.comment_count);
-        active.updated_at = Set(Utc::now().into());
-        active.update(txn).await?;
-        Ok(())
     }
 
     fn build_comment_record(
@@ -1585,10 +1538,13 @@ impl CommentsService {
         })
     }
 
-    fn map_thread_summary(thread: comment_thread::Model) -> CommentThreadSummary {
+    fn map_thread_summary(
+        storage: StorageScope,
+        thread: comment_thread::Model,
+    ) -> CommentThreadSummary {
         CommentThreadSummary {
             id: thread.id,
-            tenant_id: thread.tenant_id,
+            tenant_id: storage.for_adapter(),
             target_type: thread.target_type,
             target_id: thread.target_id,
             status: thread.status.into(),
@@ -1797,10 +1753,11 @@ mod richtext_validation_tests {
             TransactionalEventBus::new(Arc::new(SelectedWriter)),
         );
         let tenant_id = Uuid::new_v4();
+        let storage = rustok_api::StorageScope::try_from(tenant_id).unwrap();
         let author = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
         let created = service
             .create_comment(
-                tenant_id,
+                storage,
                 author.clone(),
                 CreateCommentInput {
                     target_type: "blog_post".into(),
@@ -1823,7 +1780,7 @@ mod richtext_validation_tests {
         assert!(
             service
                 .set_comment_status(
-                    tenant_id,
+                    storage,
                     author.clone(),
                     created.id,
                     CommentStatus::Approved,
@@ -1849,7 +1806,7 @@ mod richtext_validation_tests {
             .expect("remove writer failure");
         service
             .set_comment_status(
-                tenant_id,
+                storage,
                 author.clone(),
                 created.id,
                 CommentStatus::Approved,
@@ -1861,7 +1818,7 @@ mod richtext_validation_tests {
             .expect("retry through selected writer");
         service
             .update_comment(
-                tenant_id,
+                storage,
                 author.clone(),
                 created.id,
                 UpdateCommentInput {
@@ -1873,7 +1830,7 @@ mod richtext_validation_tests {
             .await
             .expect("body mutation through selected writer");
         service
-            .delete_comment(tenant_id, author, created.id, Some(3))
+            .delete_comment(storage, author, created.id, Some(3))
             .await
             .expect("delete through selected writer");
 
@@ -1928,6 +1885,7 @@ mod richtext_validation_tests {
         let bus = TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone())));
         let service = CommentsService::with_event_bus(db.clone(), bus);
         let tenant_id = Uuid::new_v4();
+        let storage = rustok_api::StorageScope::try_from(tenant_id).unwrap();
         let author = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
         let target_id = Uuid::new_v4();
 
@@ -1950,7 +1908,7 @@ mod richtext_validation_tests {
         let comment_id = service
             .create_comment_in_tx(
                 &txn,
-                tenant_id,
+                storage,
                 author.clone(),
                 CreateCommentInput {
                     target_type: "blog_post".into(),
@@ -1976,7 +1934,7 @@ mod richtext_validation_tests {
         assert!(
             service
                 .set_comment_status(
-                    tenant_id,
+                    storage,
                     author.clone(),
                     comment_id,
                     CommentStatus::Approved,
@@ -2005,7 +1963,7 @@ mod richtext_validation_tests {
         for expected_revision in 1..=2 {
             service
                 .set_comment_status(
-                    tenant_id,
+                    storage,
                     author.clone(),
                     comment_id,
                     CommentStatus::Approved,
@@ -2026,7 +1984,7 @@ mod richtext_validation_tests {
 
         let txn = db.begin().await.expect("begin delete");
         service
-            .delete_comment_in_tx(&txn, tenant_id, author, comment_id, Some(2))
+            .delete_comment_in_tx(&txn, storage, author, comment_id, Some(2))
             .await
             .expect("delete");
         txn.commit().await.expect("commit delete");
@@ -2046,10 +2004,11 @@ mod richtext_validation_tests {
 
         let service = setup_comments_service().await;
         let tenant_id = Uuid::new_v4();
+        let storage = rustok_api::StorageScope::try_from(tenant_id).unwrap();
         let author = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
         let created = service
             .create_comment(
-                tenant_id,
+                storage,
                 author.clone(),
                 CreateCommentInput {
                     target_type: "blog_post".into(),
@@ -2073,7 +2032,7 @@ mod richtext_validation_tests {
 
         service
             .update_comment(
-                tenant_id,
+                storage,
                 author.clone(),
                 created.id,
                 UpdateCommentInput {
@@ -2086,7 +2045,7 @@ mod richtext_validation_tests {
             .expect("identical body");
         service
             .set_comment_status(
-                tenant_id,
+                storage,
                 author.clone(),
                 created.id,
                 CommentStatus::Pending,
@@ -2100,7 +2059,7 @@ mod richtext_validation_tests {
 
         service
             .set_comment_status(
-                tenant_id,
+                storage,
                 author.clone(),
                 created.id,
                 CommentStatus::Approved,
@@ -2114,7 +2073,7 @@ mod richtext_validation_tests {
 
         service
             .update_comment(
-                tenant_id,
+                storage,
                 author.clone(),
                 created.id,
                 UpdateCommentInput {
@@ -2130,7 +2089,7 @@ mod richtext_validation_tests {
         for body in [Some(test_document("stale body")), None] {
             let error = service
                 .update_comment(
-                    tenant_id,
+                    storage,
                     author.clone(),
                     created.id,
                     UpdateCommentInput {
@@ -2151,7 +2110,7 @@ mod richtext_validation_tests {
         }
         assert!(matches!(
             service
-                .delete_comment(tenant_id, author.clone(), created.id, Some(2))
+                .delete_comment(storage, author.clone(), created.id, Some(2))
                 .await,
             Err(CommentsError::StaleRevision {
                 expected: 2,
@@ -2160,20 +2119,20 @@ mod richtext_validation_tests {
         ));
         assert!(matches!(
             service
-                .delete_comment(tenant_id, author.clone(), created.id, None)
+                .delete_comment(storage, author.clone(), created.id, None)
                 .await,
             Err(CommentsError::Validation(_))
         ));
         assert_eq!(load().await.revision, 3);
         let current = service
-            .get_comment(tenant_id, author.clone(), created.id, "en", None)
+            .get_comment(storage, author.clone(), created.id, "en", None)
             .await
             .unwrap();
         assert_eq!(current.body_text, "second");
         assert_eq!(current.revision, Some(3));
 
         service
-            .delete_comment(tenant_id, author, created.id, Some(3))
+            .delete_comment(storage, author, created.id, Some(3))
             .await
             .expect("soft delete");
         let deleted = load().await;
@@ -2187,10 +2146,11 @@ mod richtext_validation_tests {
 
         let service = setup_comments_service().await;
         let tenant_id = Uuid::new_v4();
+        let storage = rustok_api::StorageScope::try_from(tenant_id).unwrap();
         let author = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
         let created = service
             .create_comment(
-                tenant_id,
+                storage,
                 author.clone(),
                 CreateCommentInput {
                     target_type: "blog_post".into(),
@@ -2209,14 +2169,14 @@ mod richtext_validation_tests {
                 sea_orm::sea_query::Expr::value(i64::MAX),
             )
             .filter(comment::Column::Id.eq(created.id))
-            .filter(comment::Column::TenantId.eq(tenant_id))
+            .filter(storage.predicate::<comment::Entity>())
             .exec(&service.db)
             .await
             .expect("exhausted revision fixture");
         assert!(
             service
                 .update_comment(
-                    tenant_id,
+                    storage,
                     author.clone(),
                     created.id,
                     UpdateCommentInput {
@@ -2229,7 +2189,7 @@ mod richtext_validation_tests {
                 .is_err()
         );
         let current = service
-            .get_comment(tenant_id, author, created.id, "en", None)
+            .get_comment(storage, author, created.id, "en", None)
             .await
             .expect("read after failed mutation");
         assert_eq!(current.body_text, created.body_text);
@@ -2253,13 +2213,14 @@ mod richtext_validation_tests {
     async fn closed_thread_rejects_new_comment_creation() {
         let service = setup_comments_service().await;
         let tenant_id = Uuid::new_v4();
+        let storage = rustok_api::StorageScope::try_from(tenant_id).unwrap();
         let target_id = Uuid::new_v4();
         let customer = SecurityContext::new(UserRole::Customer, Some(Uuid::new_v4()));
         let moderator = SecurityContext::system();
 
         service
             .create_comment(
-                tenant_id,
+                storage,
                 customer.clone(),
                 CreateCommentInput {
                     target_type: "blog_post".to_string(),
@@ -2275,7 +2236,7 @@ mod richtext_validation_tests {
 
         service
             .set_thread_status_for_target(
-                tenant_id,
+                storage,
                 moderator,
                 "blog_post",
                 target_id,
@@ -2287,7 +2248,7 @@ mod richtext_validation_tests {
 
         let err = service
             .create_comment(
-                tenant_id,
+                storage,
                 customer,
                 CreateCommentInput {
                     target_type: "blog_post".to_string(),
@@ -2314,6 +2275,7 @@ mod richtext_validation_tests {
     async fn only_moderators_can_create_an_already_moderated_comment() {
         let service = setup_comments_service().await;
         let tenant_id = Uuid::new_v4();
+        let storage = rustok_api::StorageScope::try_from(tenant_id).unwrap();
         let customer = SecurityContext::new(UserRole::Customer, Some(Uuid::new_v4()));
         let target = Uuid::new_v4();
 
@@ -2324,7 +2286,7 @@ mod richtext_validation_tests {
         ] {
             let error = service
                 .create_comment(
-                    tenant_id,
+                    storage,
                     customer.clone(),
                     CreateCommentInput {
                         target_type: "blog_post".to_string(),
@@ -2343,7 +2305,7 @@ mod richtext_validation_tests {
         let moderator = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
         let approved = service
             .create_comment(
-                tenant_id,
+                storage,
                 moderator,
                 CreateCommentInput {
                     target_type: "blog_post".to_string(),
@@ -2365,6 +2327,7 @@ mod richtext_validation_tests {
 
         let service = setup_comments_service().await;
         let tenant = Uuid::new_v4();
+        let storage = rustok_api::StorageScope::try_from(tenant).unwrap();
         let target = Uuid::new_v4();
         let author_id = Uuid::new_v4();
         let other_id = Uuid::new_v4();
@@ -2384,7 +2347,7 @@ mod richtext_validation_tests {
         );
         let created = service
             .create_comment(
-                tenant,
+                storage,
                 author.clone(),
                 CreateCommentInput {
                     target_type: "blog_post".into(),
@@ -2399,7 +2362,7 @@ mod richtext_validation_tests {
             .expect("comment created");
         assert_eq!(
             service
-                .get_comment(tenant, author, created.id, "en", None)
+                .get_comment(storage, author, created.id, "en", None)
                 .await
                 .expect("own read")
                 .id,
@@ -2410,7 +2373,7 @@ mod richtext_validation_tests {
         assert!(
             matches!(
                 service
-                    .get_comment(tenant, other.clone(), created.id, "en", None)
+                    .get_comment(storage, other.clone(), created.id, "en", None)
                     .await,
                 Err(CommentsError::CommentNotFound(_))
             ),
@@ -2425,7 +2388,7 @@ mod richtext_validation_tests {
         assert!(matches!(
             service
                 .list_comments_for_target(
-                    tenant,
+                    storage,
                     other.clone(),
                     "blog_post",
                     target,
@@ -2438,7 +2401,7 @@ mod richtext_validation_tests {
         assert!(matches!(
             service
                 .list_threads(
-                    tenant,
+                    storage,
                     other.clone(),
                     crate::dto::ListThreadsFilter::default()
                 )
@@ -2448,7 +2411,7 @@ mod richtext_validation_tests {
         assert!(matches!(
             service
                 .get_thread_detail(
-                    tenant,
+                    storage,
                     other.clone(),
                     crate::dto::GetThreadDetailFilter {
                         thread_id: created.thread_id,
@@ -2467,7 +2430,7 @@ mod richtext_validation_tests {
         assert_eq!(
             crate::public_read::list_public_comments_for_target(
                 &service.db,
-                tenant,
+                storage,
                 "blog_post",
                 target,
                 filter,
@@ -2482,7 +2445,7 @@ mod richtext_validation_tests {
         assert_eq!(
             service
                 .list_comments_for_target(
-                    tenant,
+                    storage,
                     moderator.clone(),
                     "blog_post",
                     target,
@@ -2501,7 +2464,7 @@ mod richtext_validation_tests {
 
         service
             .set_comment_status(
-                tenant,
+                storage,
                 moderator,
                 created.id,
                 crate::dto::CommentStatus::Approved,
@@ -2514,7 +2477,7 @@ mod richtext_validation_tests {
         assert!(
             matches!(
                 service
-                    .get_comment(tenant, other, created.id, "en", None)
+                    .get_comment(storage, other, created.id, "en", None)
                     .await,
                 Err(CommentsError::CommentNotFound(_))
             ),
@@ -2523,7 +2486,7 @@ mod richtext_validation_tests {
         assert_eq!(
             crate::public_read::list_public_comments_for_target(
                 &service.db,
-                tenant,
+                storage,
                 "blog_post",
                 target,
                 ListCommentsFilter {
@@ -2541,6 +2504,63 @@ mod richtext_validation_tests {
     }
 
     #[tokio::test]
+    async fn identical_comment_commands_replay_only_within_the_admitted_store() {
+        use crate::dto::CommentStatus;
+        use rustok_api::{PortActor, PortErrorKind};
+        use rustok_outbox::{OutboxTransport, SysEventsMigration};
+        use sea_orm_migration::{MigrationTrait, SchemaManager};
+        use std::{sync::Arc, time::Duration};
+
+        let service = setup_comments_service().await;
+        SysEventsMigration
+            .up(&SchemaManager::new(&service.db))
+            .await
+            .unwrap();
+        let events = TransactionalEventBus::new(Arc::new(OutboxTransport::new(service.db.clone())));
+        let port = crate::ports::in_process_comments_thread_port(service.db.clone(), events);
+        let first_store = StorageScope::try_from(Uuid::new_v4()).unwrap();
+        let second_store = StorageScope::try_from(Uuid::new_v4()).unwrap();
+        let actor = Uuid::new_v4();
+        let request = CreateCommentInput {
+            target_type: "blog_post".into(),
+            target_id: Uuid::new_v4(),
+            parent_comment_id: None,
+            locale: "en".into(),
+            body: test_document("Shared command"),
+            status: CommentStatus::Pending,
+        };
+        let context = |storage: StorageScope| {
+            storage
+                .port_context(
+                    PortActor::user(actor.to_string()),
+                    "en",
+                    "comment-scope-replay",
+                )
+                .with_claim("comments:create")
+                .with_claim("comments:read")
+                .with_role("admin")
+                .with_deadline(Duration::from_secs(10))
+        };
+        let create = |storage| {
+            port.create_comment(
+                context(storage).with_idempotency_key("same-command"),
+                request.clone(),
+            )
+        };
+        let first = create(first_store).await.unwrap();
+        let second = create(second_store).await.unwrap();
+        assert_ne!(first.id, second.id);
+        assert_ne!(first.thread_id, second.thread_id);
+        assert_eq!((first.position, second.position), (1, 1));
+        assert_eq!(create(first_store).await.unwrap().id, first.id);
+        let foreign = port
+            .get_comment(context(second_store), first.id, None)
+            .await
+            .unwrap_err();
+        assert_eq!(foreign.kind, PortErrorKind::NotFound);
+    }
+
+    #[tokio::test]
     async fn public_comment_pages_use_owner_state_without_event_delivery() {
         use crate::dto::CommentStatus;
         use rustok_api::{PortActor, PortContext, PortErrorKind};
@@ -2549,6 +2569,7 @@ mod richtext_validation_tests {
 
         let service = setup_comments_service().await;
         let tenant_id = Uuid::new_v4();
+        let storage = rustok_api::StorageScope::try_from(tenant_id).unwrap();
         let target_id = Uuid::new_v4();
         let moderator = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
         let mut approved_ids = Vec::new();
@@ -2560,7 +2581,7 @@ mod richtext_validation_tests {
         ] {
             let item = service
                 .create_comment(
-                    tenant_id,
+                    storage,
                     moderator.clone(),
                     CreateCommentInput {
                         target_type: "blog_post".into(),
@@ -2628,7 +2649,7 @@ mod richtext_validation_tests {
 
         service
             .set_comment_status(
-                tenant_id,
+                storage,
                 moderator.clone(),
                 approved_ids[0],
                 CommentStatus::Trash,
@@ -2642,7 +2663,7 @@ mod richtext_validation_tests {
         assert_eq!(total, 1);
         assert_eq!(items[0].id, approved_ids[1]);
         service
-            .delete_comment(tenant_id, moderator, approved_ids[1], Some(1))
+            .delete_comment(storage, moderator, approved_ids[1], Some(1))
             .await
             .expect("delete second");
         let (items, total) = read(1, 10).await.expect("empty first page");
@@ -2654,6 +2675,7 @@ mod richtext_validation_tests {
     async fn moderation_readers_reject_unrepresentable_sql_pages() {
         let service = setup_comments_service().await;
         let tenant = Uuid::new_v4();
+        let storage = rustok_api::StorageScope::try_from(tenant).unwrap();
         let target = Uuid::new_v4();
         let moderator = SecurityContext::system();
 
@@ -2662,7 +2684,7 @@ mod richtext_validation_tests {
         for (page, per_page) in [(1, u64::MAX), (u64::MAX, 2), (1 << 63, 2)] {
             let list = service
                 .list_comments_for_target(
-                    tenant,
+                    storage,
                     moderator.clone(),
                     "blog_post",
                     target,
@@ -2676,7 +2698,7 @@ mod richtext_validation_tests {
                 .await;
             let threads = service
                 .list_threads(
-                    tenant,
+                    storage,
                     moderator.clone(),
                     crate::dto::ListThreadsFilter {
                         page,
@@ -2687,7 +2709,7 @@ mod richtext_validation_tests {
                 .await;
             let detail = service
                 .get_thread_detail(
-                    tenant,
+                    storage,
                     moderator.clone(),
                     crate::dto::GetThreadDetailFilter {
                         thread_id: Uuid::new_v4(),
@@ -2712,7 +2734,7 @@ mod richtext_validation_tests {
 
         let err = service
             .create_comment(
-                tenant_id,
+                rustok_api::StorageScope::try_from(tenant_id).unwrap(),
                 customer,
                 CreateCommentInput {
                     target_type: "   ".to_string(),

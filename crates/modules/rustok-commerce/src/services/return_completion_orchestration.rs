@@ -33,7 +33,8 @@ use super::return_completion_operation::{
     ReturnCompletionOperationJournal, ReturnCompletionOperationStage,
 };
 use super::return_restock::{
-    PreparedReturnRestock, apply_restock_plan, parse_restock_decision, prepare_restock_plan,
+    PreparedReturnRestock, admit_fresh_restock, apply_restock_plan, parse_restock_decision,
+    prepare_restock_plan,
 };
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
@@ -78,8 +79,7 @@ pub struct CompleteReturnClaimInput {
 /// identities and a completed owner return.
 pub struct ReturnCompletionOrchestrationService {
     db: DatabaseConnection,
-    return_restock_port: std::sync::Arc<dyn InventoryReturnRestockPort>,
-    native_restock_available: bool,
+    return_restock_port: Option<std::sync::Arc<dyn InventoryReturnRestockPort>>,
     order_read_port: std::sync::Arc<dyn OrderReadPort>,
     order_post_order_command_port: std::sync::Arc<dyn OrderPostOrderCommandPort>,
     payment_admin_read_port: std::sync::Arc<dyn PaymentAdminReadPort>,
@@ -89,17 +89,15 @@ pub struct ReturnCompletionOrchestrationService {
 impl ReturnCompletionOrchestrationService {
     pub fn new(
         db: DatabaseConnection,
-        return_restock_port: std::sync::Arc<dyn InventoryReturnRestockPort>,
+        return_restock_port: Option<std::sync::Arc<dyn InventoryReturnRestockPort>>,
         order_read_port: std::sync::Arc<dyn OrderReadPort>,
         order_post_order_command_port: std::sync::Arc<dyn OrderPostOrderCommandPort>,
         payment_admin_read_port: std::sync::Arc<dyn PaymentAdminReadPort>,
         payment_admin_refund_command_port: std::sync::Arc<dyn PaymentAdminRefundCommandPort>,
-        native_restock_available: bool,
     ) -> Self {
         Self {
             db,
             return_restock_port,
-            native_restock_available,
             order_read_port,
             order_post_order_command_port,
             payment_admin_read_port,
@@ -268,15 +266,7 @@ impl ReturnCompletionOrchestrationService {
             return Ok(current_return);
         }
 
-        if restock_plan.requires_variant_reference() && !self.native_restock_available {
-            return Err(PostOrderOrchestrationError::OwnerPort {
-                owner: "rustok_inventory",
-                error: rustok_api::PortError::unavailable(
-                    "return_completion.inventory_transaction_unavailable",
-                    "Return Inventory transaction capability is unavailable",
-                ),
-            });
-        }
+        admit_fresh_restock(self.return_restock_port.as_deref(), &restock_plan)?;
 
         let CompleteReturnResolutionInput {
             resolution_type,
@@ -425,7 +415,7 @@ impl ReturnCompletionOrchestrationService {
         plan: &PreparedReturnRestock,
     ) -> PostOrderOrchestrationResult<()> {
         apply_restock_plan(
-            self.return_restock_port.as_ref(),
+            self.return_restock_port.as_deref(),
             self.write_context(
                 tenant_id,
                 actor_id,

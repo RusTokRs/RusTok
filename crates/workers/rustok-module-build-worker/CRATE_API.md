@@ -50,7 +50,7 @@ The worker initializes exclusively via `OciJobBuildWorker::from_env(request_time
 - `RUSTOK_MODULE_BUILD_ISOLATION_ATTESTATION`: Path to strict deployment-owned JSON attestation configuration (not cryptographic remote execution evidence).
 - `RUSTOK_MODULE_BUILD_PUBLICATION_REGISTRY` & `RUSTOK_MODULE_BUILD_PUBLICATION_REPOSITORY`: OCI registry targets.
 - `RUSTOK_MODULE_BUILD_REGISTRY_CREDENTIAL_BROKER` & `..._DIGEST`: Credential broker executable and pinned hash.
-- `RUSTOK_MODULE_BUILD_COSIGN_PROGRAM`, `..._DIGEST`, `..._KEY_REFERENCE`: Cosign binary, pinned hash, and KMS key URI.
+- `RUSTOK_MODULE_BUILD_COSIGN_PROGRAM`, `..._DIGEST`, `..._KEY_REFERENCE`, `..._SIGNING_MODE`: Cosign binary, pinned hash, KMS key URI, and explicit signing mode. Optional `..._SIGNING_ENV_FILE` selects protected provider/CA input mount.
 
 ## Minimum Contract Set
 

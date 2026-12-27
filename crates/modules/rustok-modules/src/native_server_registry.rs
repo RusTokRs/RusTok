@@ -112,37 +112,50 @@ impl<S: NativeServerSignatureVerifier> OciNativeServerPublicationVerifier<S> {
         build: &crate::NativeServerBuildEvidenceReference,
         tests: &crate::NativeReleaseTestEvidenceReference,
     ) -> Result<crate::NativeReleaseTestEvidence, NativeServerPublicationError> {
-        tests.validate_for(&receipt.command.artifact, &receipt.command.signature, build)?;
-        if authority != &receipt.authority {
-            return Err(NativeServerPublicationError::Unauthorized);
-        }
         let operation = async {
-            let build_bytes = self
-                .read_signed_server_referrer(
-                    receipt,
-                    authority,
-                    &build.artifact,
-                    &build.signature,
-                    crate::NATIVE_SERVER_BUILD_EVIDENCE_MEDIA_TYPE,
-                    crate::MAX_NATIVE_SERVER_BUILD_EVIDENCE_BYTES,
-                )
+            let documents = self
+                .read_release_documents(receipt, authority, build, tests)
                 .await?;
-            crate::validate_native_server_build_evidence(receipt, plan, &build_bytes)?;
-            let test_bytes = self
-                .read_signed_server_referrer(
-                    receipt,
-                    authority,
-                    &tests.artifact,
-                    &tests.signature,
-                    crate::NATIVE_RELEASE_TEST_EVIDENCE_MEDIA_TYPE,
-                    crate::MAX_NATIVE_RELEASE_TEST_EVIDENCE_BYTES,
-                )
-                .await?;
-            crate::NativeReleaseTestEvidence::verify_for(&test_bytes, receipt, build, plan)
+            crate::validate_native_server_build_evidence(receipt, plan, &documents.build)?;
+            crate::NativeReleaseTestEvidence::verify_for(&documents.tests, receipt, build, plan)
         };
         tokio::time::timeout(VERIFICATION_TIMEOUT, operation)
             .await
             .map_err(|_| NativeServerPublicationError::VerificationUnavailable)?
+    }
+
+    async fn read_release_documents(
+        &self,
+        receipt: &crate::NativeServerPublicationReceipt,
+        authority: &NativeServerPublicationAuthority,
+        build: &crate::NativeServerBuildEvidenceReference,
+        tests: &crate::NativeReleaseTestEvidenceReference,
+    ) -> Result<crate::NativeReleaseEvidenceDocuments, NativeServerPublicationError> {
+        tests.validate_for(&receipt.command.artifact, &receipt.command.signature, build)?;
+        if authority != &receipt.authority {
+            return Err(NativeServerPublicationError::Unauthorized);
+        }
+        let build = self
+            .read_signed_server_referrer(
+                receipt,
+                authority,
+                &build.artifact,
+                &build.signature,
+                crate::NATIVE_SERVER_BUILD_EVIDENCE_MEDIA_TYPE,
+                crate::MAX_NATIVE_SERVER_BUILD_EVIDENCE_BYTES,
+            )
+            .await?;
+        let tests = self
+            .read_signed_server_referrer(
+                receipt,
+                authority,
+                &tests.artifact,
+                &tests.signature,
+                crate::NATIVE_RELEASE_TEST_EVIDENCE_MEDIA_TYPE,
+                crate::MAX_NATIVE_RELEASE_TEST_EVIDENCE_BYTES,
+            )
+            .await?;
+        Ok(crate::NativeReleaseEvidenceDocuments { build, tests })
     }
 
     async fn read_signed_server_referrer(
@@ -365,6 +378,77 @@ impl<S: NativeServerSignatureVerifier> NativeServerPublicationVerifier
         tokio::time::timeout(VERIFICATION_TIMEOUT, operation)
             .await
             .map_err(|_| NativeServerPublicationError::VerificationUnavailable)?
+    }
+}
+
+#[async_trait]
+impl<S: NativeServerSignatureVerifier> crate::NativeReleaseEvidenceVerifier
+    for OciNativeServerPublicationVerifier<S>
+{
+    async fn verify_evidence(
+        &self,
+        receipt: &crate::NativeServerPublicationReceipt,
+        authority: &NativeServerPublicationAuthority,
+        plan: &rustok_build::BuildExecutionPlan,
+        build: &crate::NativeServerBuildEvidenceReference,
+        tests: &crate::NativeReleaseTestEvidenceReference,
+    ) -> Result<crate::NativeReleaseEvidenceDocuments, NativeServerPublicationError> {
+        if authority != &receipt.authority {
+            return Err(NativeServerPublicationError::Unauthorized);
+        }
+        let operation = async {
+            // Recheck the original server signature AND full shipped bytes
+            // under the current trust policy, rather than trusting historical
+            // signature success or merely hashing the evidence manifests.
+            let server = self.verify(&receipt.command, authority).await?;
+            let inventory = verify_native_server_inventory(
+                &receipt.command.artifact,
+                &server.manifest_bytes,
+                &server.config_bytes,
+            )
+            .map_err(|_| NativeServerPublicationError::VerificationRejected)?;
+            if server.verified_files != receipt.inventory.files || inventory != receipt.inventory {
+                return Err(NativeServerPublicationError::VerificationRejected);
+            }
+            let docs = self
+                .read_release_documents(receipt, authority, build, tests)
+                .await?;
+            crate::validate_native_server_build_evidence(receipt, plan, &docs.build)?;
+            crate::NativeReleaseTestEvidence::verify_for(&docs.tests, receipt, build, plan)?;
+            Ok(docs)
+        };
+        tokio::time::timeout(VERIFICATION_TIMEOUT, operation)
+            .await
+            .map_err(|_| NativeServerPublicationError::VerificationUnavailable)?
+    }
+}
+
+#[async_trait]
+impl<S: NativeServerSignatureVerifier> crate::NativeReleaseBundleVerifier
+    for OciNativeServerPublicationVerifier<S>
+{
+    async fn verify_bundle(
+        &self,
+        publication: &crate::NativeServerPublicationReceipt,
+        authority: &NativeServerPublicationAuthority,
+        bundle: &crate::NativeReleaseBundleReference,
+    ) -> Result<Vec<u8>, NativeServerPublicationError> {
+        if authority != &publication.authority {
+            return Err(NativeServerPublicationError::Unauthorized);
+        }
+        tokio::time::timeout(
+            VERIFICATION_TIMEOUT,
+            self.read_signed_server_referrer(
+                publication,
+                authority,
+                &bundle.artifact,
+                &bundle.signature,
+                crate::NATIVE_RELEASE_BUNDLE_MEDIA_TYPE,
+                crate::MAX_NATIVE_RELEASE_BUNDLE_BYTES,
+            ),
+        )
+        .await
+        .map_err(|_| NativeServerPublicationError::VerificationUnavailable)?
     }
 }
 

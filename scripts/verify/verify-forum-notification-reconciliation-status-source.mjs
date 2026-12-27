@@ -25,7 +25,7 @@ function requireAbsent(text, marker, message) {
 
 const ownerPath = "crates/modules/rustok-notifications/src/inbox_reconcile.rs";
 const surfacePath = "crates/modules/rustok-notifications/src/module.rs";
-const apiPath = "crates/modules/rustok-notifications/src/reconciliation.rs";
+const apiPath = "crates/modules/rustok-notifications/ports/src/reconciliation.rs";
 const forumQueryPath = "crates/modules/rustok-forum/src/graphql/reconciliation_query.rs";
 const forumRuntimePath = "crates/modules/rustok-forum/src/graphql/runtime_data.rs";
 const forumGraphqlModPath = "crates/modules/rustok-forum/src/graphql/mod.rs";
@@ -38,6 +38,8 @@ const guardPath = "apps/server/tests/module_surface_boundary_guard.rs";
 const owner = read(ownerPath);
 const surface = read("crates/modules/rustok-notifications/src/lib.rs") + "\n" + read(surfacePath);
 const api = read(apiPath);
+const nativePath = "crates/modules/rustok-notifications/embedded/src/reconciliation.rs";
+const native = read(nativePath);
 const forumQuery = read(forumQueryPath);
 const forumRuntime = read(forumRuntimePath);
 const forumGraphqlMod = read(forumGraphqlModPath);
@@ -83,12 +85,13 @@ for (const marker of [
   "NotificationInboxReconciliationInspectRequest",
   "NotificationInboxReconciliationInspectPage",
   "NotificationInboxReconciliationInspectPort",
-  "NotificationInboxReconciliationInspectPortFactory",
 ]) {
   requireText(api, marker, apiPath + ": missing " + marker);
 }
 
+requireText(native, "NotificationInboxReconciliationInspectPortFactory", nativePath + ": missing native factory");
 for (const forbidden of [
+  "HostRuntimeContext",
   "NotificationInboxReconcileService",
   "crate::entities",
   "DatabaseConnection",
@@ -113,7 +116,6 @@ for (const marker of [
 
 for (const marker of [
   "ensure_notification_source_registry(extensions)",
-  "NotificationInboxReconciliationInspectPortFactory",
   "NotificationInboxReconciliationInspectPortFactoryImpl",
 ]) {
   requireText(surface, marker, surfacePath + ": missing " + marker);
@@ -163,7 +165,6 @@ for (const forbidden of [
 
 for (const marker of [
   "NotificationInboxReconciliationInspectPort",
-  "NotificationInboxReconciliationInspectPortFactory",
   "notification_reconciliation: Option<Arc<dyn NotificationInboxReconciliationInspectPort>>",
   "inputs.shared_get::<Arc<dyn NotificationInboxReconciliationInspectPortFactory>>()",
   "factory.build(inputs.host())",

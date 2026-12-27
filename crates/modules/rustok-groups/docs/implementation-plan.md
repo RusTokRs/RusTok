@@ -15,6 +15,22 @@ last_reviewed: 2026-11-10
 
 # `rustok-groups` canonical implementation plan
 
+
+## Moderation public contract boundary
+
+The owner selects the existing subject enforcement through [Moderation ports](../../rustok-moderation/ports/README.md) and [native registration](../../rustok-moderation/embedded/README.md). Moderation runtime is no longer a normal/build dependency. Existing receipt, exact revision and policy admission remain canonical. 35 Groups unit and 26 command lifecycle tests pass including native selected/withheld membership adapter; PostgreSQL subject fixture compiled but was not executed.
+
+## Notifications source boundary
+
+The source contributes through the Notifications-owned
+[portable source contract](../../rustok-notifications/ports/README.md) and
+[trusted native registration adapter](../../rustok-notifications/embedded/README.md).
+The production owner package no longer declares Notifications runtime.
+Source-specific event identity, audience/visibility and target admission remain
+local to this owner. Neither a remote delivery transport nor a new
+Notifications authorization grant is implied. Actual selected registration and
+producer/notification regressions remain the local verification gate. The selected/withheld native registration regression and 34 Groups unit cases passed. Existing business workflow and remote verification remain separate.
+
 ## Canonical-source policy
 
 This file is the single source of truth for the Groups roadmap, implementation backlog,

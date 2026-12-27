@@ -70,6 +70,7 @@ mod native_build_evidence;
 mod native_candidate_admission;
 mod native_candidate_lease;
 mod native_candidate_publication;
+mod native_release_qualification;
 mod native_release_test_evidence;
 mod native_server_inventory;
 #[cfg(feature = "oci-distribution")]
@@ -77,8 +78,9 @@ mod native_server_registry;
 mod native_server_signature;
 pub use native_build_evidence::{
     MAX_NATIVE_SERVER_BUILD_EVIDENCE_BYTES, NATIVE_SERVER_BUILD_EVIDENCE_MEDIA_TYPE,
-    NativeServerBuildEvidenceReference, native_server_build_cargo_args,
-    native_server_build_evidence_descriptor, validate_native_server_build_evidence,
+    NativeBuildInputPolicyEntry, NativeServerBuildEvidenceReference, native_build_input_set_digest,
+    native_server_build_cargo_args, native_server_build_evidence_descriptor,
+    native_server_observed_build_inputs_digest, validate_native_server_build_evidence,
 };
 pub use native_candidate_admission::{
     NativeCandidateBuildAdmission, NativeCandidateBuildAdmissionAuthorizer,
@@ -95,6 +97,14 @@ pub use native_candidate_publication::{
     NativeServerPublicationCommand, NativeServerPublicationError, NativeServerPublicationReceipt,
     NativeServerPublicationService, NativeServerPublicationVerification,
     NativeServerPublicationVerifier,
+};
+pub use native_release_qualification::{
+    MAX_NATIVE_RELEASE_BUNDLE_BYTES, NATIVE_RELEASE_BUNDLE_MEDIA_TYPE,
+    NativeReleaseAdmissionAuthorizer, NativeReleaseAdmissionCommand, NativeReleaseAdmissionReceipt,
+    NativeReleaseBundlePayload, NativeReleaseBundleReference, NativeReleaseBundleVerifier,
+    NativeReleaseEvidenceDocuments, NativeReleaseEvidenceVerifier, NativeReleaseQualification,
+    NativeReleaseQualificationAuthority, NativeReleaseQualificationAuthorizer,
+    NativeReleaseQualificationCommand, NativeReleaseQualificationService,
 };
 pub use native_release_test_evidence::{
     MAX_NATIVE_RELEASE_TEST_EVIDENCE_BYTES, MAX_NATIVE_RELEASE_TEST_TRANSCRIPT_BYTES,

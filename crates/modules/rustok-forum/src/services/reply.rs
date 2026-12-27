@@ -134,7 +134,7 @@ impl ReplyService {
             .await?;
         let vote_summary = VoteService::new(self.db.clone())
             .with_settings_providers(self.settings.clone())
-            .reply_vote_summary(tenant_id, reply_id, security.user_id)
+            .reply_vote_summary(super::storage_scope(tenant_id)?, reply_id, security.user_id)
             .await?;
         to_reply_response(
             reply,
@@ -179,7 +179,11 @@ impl ReplyService {
         let bodies_map = self.load_bodies_map(tenant_id, &reply_ids).await?;
         let vote_summaries = VoteService::new(self.db.clone())
             .with_settings_providers(self.settings.clone())
-            .reply_vote_summaries(tenant_id, &reply_ids, security.user_id)
+            .reply_vote_summaries(
+                super::storage_scope(tenant_id)?,
+                &reply_ids,
+                security.user_id,
+            )
             .await?;
 
         let items = replies
@@ -269,7 +273,11 @@ impl ReplyService {
         txn.commit().await?;
         let vote_summaries = VoteService::new(self.db.clone())
             .with_settings_providers(self.settings.clone())
-            .reply_vote_summaries(tenant_id, &reply_ids, security.user_id)
+            .reply_vote_summaries(
+                super::storage_scope(tenant_id)?,
+                &reply_ids,
+                security.user_id,
+            )
             .await?;
 
         let items = replies
@@ -373,8 +381,8 @@ impl ReplyService {
         tenant_id: Uuid,
         topic_id: Uuid,
     ) -> ForumResult<Option<Uuid>> {
-        Ok(forum_solution::Entity::find()
-            .filter(forum_solution::Column::TenantId.eq(tenant_id))
+        Ok(crate::services::storage_scope(tenant_id)?
+            .rows::<forum_solution::Entity>()
             .filter(forum_solution::Column::TopicId.eq(topic_id))
             .one(&self.db)
             .await?
@@ -832,7 +840,7 @@ impl ReplyService {
         )?;
         super::topic_solution_lock::lock_topic_solution_scopes_in_tx(
             &txn,
-            tenant_id,
+            crate::services::storage_scope(tenant_id)?,
             &[initial_topic_id],
         )
         .await?;
@@ -973,7 +981,7 @@ impl ReplyService {
             super::projection_invalidation::publish_forum_category_projection_in_tx(
                 &self.event_bus,
                 &txn,
-                tenant_id,
+                crate::services::storage_scope(tenant_id)?,
                 security.user_id,
                 category_id,
             )
@@ -982,7 +990,7 @@ impl ReplyService {
         super::projection_invalidation::publish_forum_topic_projection_in_tx(
             &self.event_bus,
             &txn,
-            tenant_id,
+            crate::services::storage_scope(tenant_id)?,
             security.user_id,
             topic_id,
         )

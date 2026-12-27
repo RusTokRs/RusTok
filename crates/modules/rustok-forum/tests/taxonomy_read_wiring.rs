@@ -503,7 +503,7 @@ async fn category_subscriptions_use_inherited_provider_policy_for_reads_and_writ
     // A clear of a missing subscription must remain a no-op.
     writes
         .clear_category_subscription(
-            port.tenant,
+            rustok_api::StorageScope::try_from(port.tenant).unwrap(),
             port.category,
             security.clone(),
             context.clone(),
@@ -512,7 +512,7 @@ async fn category_subscriptions_use_inherited_provider_policy_for_reads_and_writ
         .unwrap();
     let initial = reads
         .get_category_subscription(
-            port.tenant,
+            rustok_api::StorageScope::try_from(port.tenant).unwrap(),
             port.category,
             security.clone(),
             context.clone(),
@@ -523,7 +523,7 @@ async fn category_subscriptions_use_inherited_provider_policy_for_reads_and_writ
 
     writes
         .set_category_subscription(
-            port.tenant,
+            rustok_api::StorageScope::try_from(port.tenant).unwrap(),
             port.category,
             security.clone(),
             context.clone(),
@@ -551,20 +551,24 @@ async fn category_subscriptions_use_inherited_provider_policy_for_reads_and_writ
     .unwrap();
 
     assert!(matches!(
-        reads.get_category_subscription(port.tenant, port.category, security.clone(), context.clone()).await,
+        reads.get_category_subscription(rustok_api::StorageScope::try_from(port.tenant).unwrap(), port.category, security.clone(), context.clone()).await,
         Err(ForumError::CategoryNotFound(id)) if id == port.category
     ));
     assert!(matches!(
-        writes.set_category_subscription(port.tenant, port.category, security.clone(), context.clone()).await,
+        writes.set_category_subscription(rustok_api::StorageScope::try_from(port.tenant).unwrap(), port.category, security.clone(), context.clone()).await,
         Err(ForumError::CategoryNotFound(id)) if id == port.category
     ));
     assert!(matches!(
-        writes.clear_category_subscription(port.tenant, port.category, security.clone(), context.clone()).await,
+        writes.clear_category_subscription(rustok_api::StorageScope::try_from(port.tenant).unwrap(), port.category, security.clone(), context.clone()).await,
         Err(ForumError::CategoryNotFound(id)) if id == port.category
     ));
     assert!(
         writes
-            .category_subscription_flags(port.tenant, &[port.category], Some(user))
+            .category_subscription_flags(
+                rustok_api::StorageScope::try_from(port.tenant).unwrap(),
+                &[port.category],
+                Some(user)
+            )
             .await
             .unwrap()[&port.category]
     );
@@ -575,7 +579,12 @@ async fn category_subscriptions_use_inherited_provider_policy_for_reads_and_writ
         rustok_forum::SubscriptionService::new(db).with_taxonomy_port(Arc::new(transactional));
     assert!(matches!(
         failing
-            .clear_category_subscription(port.tenant, port.category, security, context)
+            .clear_category_subscription(
+                rustok_api::StorageScope::try_from(port.tenant).unwrap(),
+                port.category,
+                security,
+                context
+            )
             .await,
         Err(ForumError::CapabilityFailure { .. })
     ));

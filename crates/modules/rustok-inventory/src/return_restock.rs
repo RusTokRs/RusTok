@@ -66,6 +66,10 @@ struct EmbeddedReturnRestock {
 
 #[async_trait]
 impl InventoryReturnRestockPort for EmbeddedReturnRestock {
+    fn supports_tracked_restock(&self) -> bool {
+        self.product.has_native_reference()
+    }
+
     async fn restock(
         &self,
         context: PortContext,

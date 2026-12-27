@@ -57,53 +57,28 @@ pub fn in_process_inventory_reservation_port(
     ))
 }
 
-/// The two Inventory capabilities used by one checkout must refer to the same
-/// stock authority. The embedded owner composes both over one storage and event bus.
-#[derive(Clone)]
-pub struct InventoryCheckoutRuntime {
-    availability: Arc<dyn InventoryReservationPort>,
-    reservations: Arc<dyn rustok_inventory_ports::InventoryReservationIdentityPort>,
-}
-
-impl InventoryCheckoutRuntime {
-    pub fn in_process(
-        product: crate::InventoryProductAvailabilityRuntime,
-        db: DatabaseConnection,
-        events: TransactionalEventBus,
-    ) -> Self {
-        Self::with_product_availability(db, events, product)
-    }
-
-    pub fn with_product_availability(
-        db: DatabaseConnection,
-        events: TransactionalEventBus,
-        product: crate::InventoryProductAvailabilityRuntime,
-    ) -> Self {
-        Self {
-            availability: Arc::new(
-                InProcessInventoryReservationPort::with_product_availability(
-                    db.clone(),
-                    events.clone(),
-                    product.clone(),
-                ),
+/// Compose both checkout capabilities over the same Inventory owner storage,
+/// event publisher and selected Product reference. Only the executable host or
+/// explicitly native test composition invokes this factory.
+pub fn in_process_inventory_checkout_ports(
+    product: crate::InventoryProductAvailabilityRuntime,
+    db: DatabaseConnection,
+    events: TransactionalEventBus,
+) -> rustok_inventory_ports::InventoryCheckoutPorts {
+    rustok_inventory_ports::InventoryCheckoutPorts::new(
+        Arc::new(
+            InProcessInventoryReservationPort::with_product_availability(
+                db.clone(),
+                events.clone(),
+                product.clone(),
             ),
-            reservations: Arc::new(
-                crate::PersistentInventoryReservationIdentityPort::with_product_availability(
-                    db, events, product,
-                ),
+        ),
+        Arc::new(
+            crate::PersistentInventoryReservationIdentityPort::with_product_availability(
+                db, events, product,
             ),
-        }
-    }
-
-    pub fn availability_port(&self) -> Arc<dyn InventoryReservationPort> {
-        self.availability.clone()
-    }
-
-    pub fn reservation_port(
-        &self,
-    ) -> Arc<dyn rustok_inventory_ports::InventoryReservationIdentityPort> {
-        self.reservations.clone()
-    }
+        ),
+    )
 }
 
 #[async_trait]

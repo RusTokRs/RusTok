@@ -111,7 +111,7 @@ use utoipa::OpenApi;
             crate::TopicCursorPage,
             crate::TopicUnreadCursorPage,
             crate::ReplyCursorPage,
-            crate::ForumTopicReadState,
+            crate::controllers::read_state::TopicReadStateResponse,
             crate::MarkForumTopicReadInput,
             crate::MarkForumTopicsReadBatchInput,
             crate::MarkForumTopicsReadBatchResult,

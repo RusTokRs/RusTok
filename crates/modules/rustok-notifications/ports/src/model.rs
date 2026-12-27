@@ -362,13 +362,3 @@ pub enum NotificationOpenAuthorization {
     Allowed { route: NotificationTargetRoute },
     Unavailable,
 }
-
-#[cfg(feature = "server")]
-impl From<NotificationContractError> for rustok_core::Error {
-    fn from(err: NotificationContractError) -> Self {
-        rustok_core::Error::Validation(err.to_string())
-    }
-}
-
-#[cfg(feature = "server")]
-pub use crate::domain::*;

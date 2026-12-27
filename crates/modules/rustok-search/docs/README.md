@@ -57,6 +57,10 @@ category and attribute queries no longer depend on the retired Index projections
 
 - The public `SearchProjector` facade is backed by the canonical `projector_core.rs` implementation; repository filenames must not preserve retired `legacy` naming for current code.
 - Search projector operations are tenant-scoped: ingestion always takes `tenant_id` from `EventEnvelope`, and `PgSearchEngine` requires `SearchQuery.tenant_id`.
+- The [Forum revision port](../src/forum_owner_contracts.rs) checks ordered
+  heads and contiguous revision pages. The host translates its UUIDs to
+  Forum storage bindings. The [checkpoint reconciler](../src/forum_owner_checkpoint.rs)
+  checks delivery in batches and advances only after any required rebuild commits.
 - Registered native publication sources require a current Channel binding as
   well as tenant discovery and current publication. Mounted generated records
   project a locale-qualified module route. Search validates the route against

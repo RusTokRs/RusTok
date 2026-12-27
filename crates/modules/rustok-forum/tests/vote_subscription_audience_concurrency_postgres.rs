@@ -173,7 +173,7 @@ async fn exercise(database: &PostgresForumTestDb) -> TestResult<()> {
             ))))
             .with_audience_facts(Arc::new(FixedTrustFacts))
             .set_topic_vote(
-                tenant,
+                rustok_api::StorageScope::try_from(tenant).unwrap(),
                 topic.id,
                 vote_viewer,
                 viewer_context(tenant, user_id),
@@ -217,7 +217,12 @@ async fn exercise(database: &PostgresForumTestDb) -> TestResult<()> {
     let mut subscription = tokio::spawn(async move {
         SubscriptionService::new(subscription_db)
             .with_audience_facts(Arc::new(FixedTrustFacts))
-            .set_topic_subscription(tenant, topic.id, viewer, viewer_context(tenant, user_id))
+            .set_topic_subscription(
+                rustok_api::StorageScope::try_from(tenant).unwrap(),
+                topic.id,
+                viewer,
+                viewer_context(tenant, user_id),
+            )
             .await
     });
     assert!(
@@ -328,7 +333,7 @@ async fn exercise_vote_noop(database: &PostgresForumTestDb) -> TestResult<()> {
     for (value, delta) in [(1, 1), (1, 0), (-1, 1), (-1, 0)] {
         votes
             .set_topic_vote(
-                tenant,
+                rustok_api::StorageScope::try_from(tenant).unwrap(),
                 topic.id,
                 voter.clone(),
                 viewer_context(tenant, user_id),
@@ -339,7 +344,7 @@ async fn exercise_vote_noop(database: &PostgresForumTestDb) -> TestResult<()> {
         assert_eq!(projection_revision(db, tenant).await?, expected);
         votes
             .set_reply_vote(
-                tenant,
+                rustok_api::StorageScope::try_from(tenant).unwrap(),
                 reply.id,
                 voter.clone(),
                 viewer_context(tenant, user_id),
@@ -349,10 +354,18 @@ async fn exercise_vote_noop(database: &PostgresForumTestDb) -> TestResult<()> {
         expected += delta;
         assert_eq!(projection_revision(db, tenant).await?, expected);
         let topic_vote = votes
-            .topic_vote_summary(tenant, topic.id, Some(user_id))
+            .topic_vote_summary(
+                rustok_api::StorageScope::try_from(tenant).unwrap(),
+                topic.id,
+                Some(user_id),
+            )
             .await?;
         let reply_vote = votes
-            .reply_vote_summary(tenant, reply.id, Some(user_id))
+            .reply_vote_summary(
+                rustok_api::StorageScope::try_from(tenant).unwrap(),
+                reply.id,
+                Some(user_id),
+            )
             .await?;
         assert_eq!(
             (topic_vote.score, topic_vote.current_user_vote),
@@ -381,7 +394,11 @@ async fn exercise_vote_noop(database: &PostgresForumTestDb) -> TestResult<()> {
             .with_event_bus(TransactionalEventBus::new(Arc::new(OutboxTransport::new(
                 peer,
             ))))
-            .clear_topic_vote(tenant, topic_id, clear_voter)
+            .clear_topic_vote(
+                rustok_api::StorageScope::try_from(tenant).unwrap(),
+                topic_id,
+                clear_voter,
+            )
             .await
     });
     assert!(
@@ -406,7 +423,11 @@ async fn exercise_vote_noop(database: &PostgresForumTestDb) -> TestResult<()> {
             .with_event_bus(TransactionalEventBus::new(Arc::new(OutboxTransport::new(
                 peer,
             ))))
-            .clear_reply_vote(tenant, reply_id, clear_voter)
+            .clear_reply_vote(
+                rustok_api::StorageScope::try_from(tenant).unwrap(),
+                reply_id,
+                clear_voter,
+            )
             .await
     });
     assert!(
@@ -421,16 +442,32 @@ async fn exercise_vote_noop(database: &PostgresForumTestDb) -> TestResult<()> {
 
     // Repeated and missing-target clears are still blind no-ops.
     votes
-        .clear_topic_vote(tenant, topic.id, voter.clone())
+        .clear_topic_vote(
+            rustok_api::StorageScope::try_from(tenant).unwrap(),
+            topic.id,
+            voter.clone(),
+        )
         .await?;
     votes
-        .clear_reply_vote(tenant, reply.id, voter.clone())
+        .clear_reply_vote(
+            rustok_api::StorageScope::try_from(tenant).unwrap(),
+            reply.id,
+            voter.clone(),
+        )
         .await?;
     votes
-        .clear_topic_vote(tenant, Uuid::new_v4(), voter.clone())
+        .clear_topic_vote(
+            rustok_api::StorageScope::try_from(tenant).unwrap(),
+            Uuid::new_v4(),
+            voter.clone(),
+        )
         .await?;
     votes
-        .clear_reply_vote(tenant, Uuid::new_v4(), voter)
+        .clear_reply_vote(
+            rustok_api::StorageScope::try_from(tenant).unwrap(),
+            Uuid::new_v4(),
+            voter,
+        )
         .await?;
     assert_eq!(projection_revision(db, tenant).await?, expected);
     Ok(())
@@ -458,7 +495,7 @@ async fn exercise_subscription_policy_race(database: &PostgresForumTestDb) -> Te
         writers.push(tokio::spawn(async move {
             SubscriptionService::new(peer)
                 .update_policy(
-                    tenant,
+                    rustok_api::StorageScope::try_from(tenant).unwrap(),
                     security,
                     UpdateForumSubscriptionPolicyInput {
                         auto_subscribe_topic_authors: enabled,
@@ -490,7 +527,7 @@ async fn exercise_subscription_policy_race(database: &PostgresForumTestDb) -> Te
     }
     assert_eq!((successes, conflicts), (1, 1));
     let stored = SubscriptionService::new(database.db.clone())
-        .get_policy(tenant, admin)
+        .get_policy(rustok_api::StorageScope::try_from(tenant).unwrap(), admin)
         .await?;
     assert!(stored.explicit);
     assert_eq!(stored.revision, 1);
@@ -552,7 +589,7 @@ async fn exercise_subscription_clear_race(database: &PostgresForumTestDb) -> Tes
     let subscriptions = SubscriptionService::new(db.clone());
     let initial = subscriptions
         .get_topic_subscription(
-            tenant,
+            rustok_api::StorageScope::try_from(tenant).unwrap(),
             topic_id,
             viewer.clone(),
             viewer_context(tenant, user_id),
@@ -567,7 +604,11 @@ async fn exercise_subscription_clear_race(database: &PostgresForumTestDb) -> Tes
     let security = viewer.clone();
     let mut clear = tokio::spawn(async move {
         SubscriptionService::new(peer)
-            .clear_topic_subscription(tenant, topic_id, security)
+            .clear_topic_subscription(
+                rustok_api::StorageScope::try_from(tenant).unwrap(),
+                topic_id,
+                security,
+            )
             .await
     });
     assert!(
@@ -589,7 +630,7 @@ async fn exercise_subscription_clear_race(database: &PostgresForumTestDb) -> Tes
     timeout(Duration::from_secs(5), clear).await???;
     let cleared = subscriptions
         .get_topic_subscription(
-            tenant,
+            rustok_api::StorageScope::try_from(tenant).unwrap(),
             topic_id,
             viewer.clone(),
             viewer_context(tenant, user_id),
@@ -613,7 +654,11 @@ async fn exercise_subscription_clear_race(database: &PostgresForumTestDb) -> Tes
     let security = viewer.clone();
     let mut clear = tokio::spawn(async move {
         SubscriptionService::new(peer)
-            .clear_topic_subscription(tenant, topic_id, security)
+            .clear_topic_subscription(
+                rustok_api::StorageScope::try_from(tenant).unwrap(),
+                topic_id,
+                security,
+            )
             .await
     });
     assert!(
@@ -632,7 +677,7 @@ async fn exercise_subscription_clear_race(database: &PostgresForumTestDb) -> Tes
     timeout(Duration::from_secs(5), clear).await???;
     let missing = subscriptions
         .get_topic_subscription(
-            tenant,
+            rustok_api::StorageScope::try_from(tenant).unwrap(),
             topic_id,
             viewer.clone(),
             viewer_context(tenant, user_id),
@@ -641,7 +686,11 @@ async fn exercise_subscription_clear_race(database: &PostgresForumTestDb) -> Tes
     assert!(!missing.explicit);
     assert_eq!(missing.revision, 0);
     subscriptions
-        .clear_topic_subscription(tenant, Uuid::new_v4(), viewer)
+        .clear_topic_subscription(
+            rustok_api::StorageScope::try_from(tenant).unwrap(),
+            Uuid::new_v4(),
+            viewer,
+        )
         .await?;
     Ok(())
 }

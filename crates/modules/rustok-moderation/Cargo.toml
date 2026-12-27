@@ -30,6 +30,8 @@ chrono.workspace = true
 hex = { workspace = true, optional = true }
 rustok-api = { workspace = true, features = ["runtime"] }
 rustok-core.workspace = true
+rustok-moderation-ports.workspace = true
+rustok-moderation-embedded.workspace = true
 rustok-runtime = { workspace = true, optional = true }
 sea-orm = { workspace = true, optional = true }
 sea-orm-migration = { workspace = true, optional = true }

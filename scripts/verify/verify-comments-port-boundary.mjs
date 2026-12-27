@@ -228,7 +228,7 @@ for (const marker of [
   "pub fn in_process_comments_thread_port(",
   "CommentsService::with_event_bus(db.clone(), event_bus)",
   "impl CommentsThreadPort for InProcessCommentsThreadProvider",
-  "fn parse_tenant_id(context: &PortContext)",
+  "fn storage_scope(context: &PortContext)",
   "fn comments_error_to_port_error(error: CommentsError)",
   "CommentsError::Database(source)",
   "PortError::unavailable(\"comments.database\"",
@@ -309,10 +309,10 @@ requireNoMarker(
 );
 
 for (const marker of [
-  "comment_thread::Column::TenantId.eq(tenant_id)",
+  "rows::<comment_thread::Entity>()",
   "comment_thread::Column::TargetType.eq(target_type)",
   "comment_thread::Column::TargetId.eq(target_id)",
-  "comment::Column::TenantId.eq(tenant_id)",
+  "rows::<comment::Entity>()",
   "comment::Column::DeletedAt.is_null()",
   "comment::Column::Status.eq(StoredCommentStatus::Approved)",
   "filter.per_page.clamp(1, MAX_PUBLIC_COMMENTS_PER_PAGE)",

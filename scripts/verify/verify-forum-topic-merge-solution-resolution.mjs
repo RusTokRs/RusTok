@@ -143,7 +143,6 @@ includesAll(
   entity,
   [
     '#[sea_orm(table_name = "forum_topic_merge_solution_resolutions")]',
-    "pub tenant_id: Uuid",
     "pub operation_id: Uuid",
     "pub source_solution_reply_id: Uuid",
     "pub target_solution_reply_id: Uuid",
@@ -206,14 +205,14 @@ includesAll(
     "TopicMergeSolutionConflict(operation_id)",
     "selected == source.reply_id",
     "selected == target.reply_id",
-    "delete_solution_in_tx(&txn, tenant_id, source.id, \"source\")",
-    "delete_solution_in_tx(&txn, tenant_id, target.id, \"target\")",
+    "delete_solution_in_tx(&txn, storage, source.id, \"source\")",
+    "delete_solution_in_tx(&txn, storage, target.id, \"target\")",
     "UserStatsService::adjust_solution_count_in_tx",
     "solution_plan.losing_solution_author_id",
     "insert_transferred_solution_in_tx",
     "schema_version: Set(FORUM_TOPIC_MERGED_SCHEMA_VERSION)",
     "forum_topic_merge_operation::ActiveModel",
-    "forum_topic_merge_solution_resolution::ActiveModel",
+    "insert_on::<forum_topic_merge_solution_resolution::Entity>",
     "validate_solution_resolution_audit",
   ],
   "merge solution-resolution owner",
@@ -226,16 +225,17 @@ const replayEvent = owner.indexOf("validate_existing_semantic_event_in_tx(&txn, 
 const replayAudit = owner.indexOf("load_solution_resolution_audit_in_tx(");
 const preliminaryRead = owner.indexOf("let preliminary_source =");
 const solutionPlan = owner.indexOf("let solution_plan = plan_solution_merge");
-const sourceDelete = owner.indexOf("delete_solution_in_tx(&txn, tenant_id, source.id");
+const sourceDelete = owner.indexOf("delete_solution_in_tx(&txn, storage, source.id");
 const statChange = owner.indexOf("UserStatsService::adjust_solution_count_in_tx");
 const replyMove = owner.indexOf("move_replies_in_tx(", sourceDelete);
 const eventInsert = owner.indexOf("forum_domain_event::ActiveModel");
 const receiptInsert = owner.indexOf("forum_topic_merge_operation::ActiveModel");
-const auditInsert = owner.indexOf("forum_topic_merge_solution_resolution::ActiveModel");
+const auditInsert = owner.indexOf("insert_on::<forum_topic_merge_solution_resolution::Entity>");
 const invalidations = owner.indexOf("publish_forum_topic_projection_in_tx(");
 assert.ok(replayLookup < replayEvent && replayEvent < replayAudit && replayAudit < preliminaryRead);
 assert.ok(preliminaryRead < solutionPlan && solutionPlan < sourceDelete);
-assert.ok(sourceDelete < statChange && statChange < replyMove);
+const transferInsert = owner.indexOf("insert_transferred_solution_in_tx(", replyMove);
+assert.ok(sourceDelete < replyMove && replyMove < transferInsert && transferInsert < statChange);
 assert.ok(replyMove < eventInsert && eventInsert < receiptInsert);
 assert.ok(receiptInsert < auditInsert && auditInsert < invalidations);
 

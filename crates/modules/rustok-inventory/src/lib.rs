@@ -43,7 +43,7 @@ pub mod ports {
         PersistentInventoryReservationIdentityPort, in_process_inventory_reservation_identity_port,
     };
     pub use crate::reservation_port_context::{
-        InProcessInventoryReservationPort, InventoryCheckoutRuntime,
+        InProcessInventoryReservationPort, in_process_inventory_checkout_ports,
         in_process_inventory_reservation_port,
     };
 }
@@ -82,9 +82,9 @@ mod contract_tests;
 pub use module::{InventoryModule, InventoryRuntimeSelected};
 #[cfg(feature = "server")]
 pub use ports::{
-    InProcessInventoryReservationPort, InventoryCheckoutRuntime, InventoryProductVariantInfo,
-    PersistentInventoryReservationIdentityPort, in_process_inventory_reservation_identity_port,
-    in_process_inventory_reservation_port,
+    InProcessInventoryReservationPort, InventoryProductVariantInfo,
+    PersistentInventoryReservationIdentityPort, in_process_inventory_checkout_ports,
+    in_process_inventory_reservation_identity_port, in_process_inventory_reservation_port,
 };
 #[cfg(feature = "server")]
 pub use product_inventory_port::{

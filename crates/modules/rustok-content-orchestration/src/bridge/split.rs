@@ -64,9 +64,11 @@ pub(crate) async fn split_topic(
 
     let target_topic_id = Uuid::new_v4();
     let now = Utc::now();
+    let storage = rustok_api::StorageScope::try_from(tenant_id)
+        .map_err(|_| ContentError::validation("Invalid Forum storage binding"))?;
     let source_tags = load_forum_tag_names_for_topic_in_tx(
         txn,
-        tenant_id,
+        storage,
         source_topic.id,
         &resolved.effective_locale,
         None,
@@ -118,7 +120,7 @@ pub(crate) async fn split_topic(
     sync_forum_tags_for_topic_in_tx(
         taxonomy,
         txn,
-        tenant_id,
+        storage,
         target_topic_id,
         &source_tags,
         &resolved.effective_locale,

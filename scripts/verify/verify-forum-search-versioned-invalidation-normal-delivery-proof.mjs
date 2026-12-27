@@ -200,7 +200,7 @@ const ownerCheckpoint = read(ownerCheckpointPath);
 requireAll(
   ownerCheckpoint,
   [
-    "load_delivery_coverage",
+    "load_batch_delivery_coverage",
     "DeliveryCoverage::Covered",
     "DELIVERY_COVERED_OUTCOME",
     "advance_checkpoint",
@@ -213,7 +213,7 @@ const projector = read(projectorPath);
 requireAll(
   projector,
   [
-    ".list_public_documents(",
+    ".list_public_documents_in_transaction(",
     "self.delete_scope(&tx, tenant_id).await?",
     "INSERT INTO search_documents",
     "tx.commit().await",

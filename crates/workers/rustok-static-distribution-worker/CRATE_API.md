@@ -33,7 +33,7 @@ Trusted CI executor and evidence publisher boundary for reviewed native module p
 ### Input DTOs/Commands
 - `StaticDistributionJobRequest`: Inputs passed from worker to launcher.
 - `StaticDistributionJobConfig`: Strict JSON configuration pinning CAS root, toolchains, and timeouts.
-- `StaticDistributionPublisherConfig`: Strict JSON configuration pinning OCI target and KMS key reference.
+- `StaticDistributionPublisherConfig`: Strict JSON configuration pinning canonical OCI target, KMS key reference, explicit signing mode and optional protected provider/CA input mount.
 
 ### Domain Invariants
 - **Digest Pinning & Anti-Tamper**: Launcher, job configuration, toolchain, cargo, rustc, and publisher binaries must match their lowercase SHA-256 digests (`verify_file_digest`).

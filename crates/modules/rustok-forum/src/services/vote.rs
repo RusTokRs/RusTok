@@ -2,17 +2,17 @@ use std::collections::HashMap;
 
 use chrono::Utc;
 use sea_orm::{
-    ActiveValue::Set, ColumnTrait, ConnectionTrait, DatabaseBackend, DatabaseConnection,
-    DatabaseTransaction, EntityTrait, QueryFilter, QuerySelect,
+    ColumnTrait, ConnectionTrait, DatabaseBackend, DatabaseConnection, DatabaseTransaction,
+    EntityTrait, QueryFilter, QuerySelect,
 };
 use tracing::instrument;
 use uuid::Uuid;
 
-use sea_orm::sea_query::{Expr, Func, OnConflict};
+use sea_orm::sea_query::{Expr, Func};
 
 use rustok_core::SecurityContext;
 
-use rustok_api::{Action, PortContext, Resource};
+use rustok_api::{Action, PortContext, Resource, StorageScope};
 
 use crate::audience::SharedForumAudienceFactsPort;
 use crate::entities::{forum_reply, forum_reply_vote, forum_topic_vote};
@@ -52,9 +52,11 @@ impl ForumVotePolicy {
     async fn resolve_in_tx(
         providers: &ForumSettingsProviders,
         txn: &DatabaseTransaction,
-        tenant_id: Uuid,
+        storage: StorageScope,
     ) -> ForumResult<Self> {
-        let settings = providers.module_settings_in_tx(txn, tenant_id).await?;
+        let settings = providers
+            .module_settings_in_tx(txn, storage.for_adapter())
+            .await?;
         Ok(Self {
             allow_downvotes: settings.allow_downvotes,
             allow_self_voting: settings.allow_self_voting,
@@ -120,17 +122,12 @@ impl VoteService {
     #[instrument(skip(self, security, context))]
     pub async fn set_topic_vote(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         topic_id: Uuid,
         security: SecurityContext,
         context: PortContext,
         value: i32,
     ) -> ForumResult<()> {
-        if tenant_id.is_nil() {
-            return Err(ForumError::Validation(
-                "Tenant ID must not be nil".to_string(),
-            ));
-        }
         if topic_id.is_nil() {
             return Err(ForumError::Validation(
                 "Topic ID must not be nil".to_string(),
@@ -141,13 +138,13 @@ impl VoteService {
         validate_vote_value(value)?;
 
         let txn = super::engagement_mode::begin_settings_write(&self.db).await?;
-        lock_category_tree_in_tx(&txn, tenant_id).await?;
+        lock_category_tree_in_tx(&txn, storage.for_adapter()).await?;
         if !topic_write_audience_allows_in_tx(
             &self.db,
             &txn,
             self.audience_facts.clone(),
             self.taxonomy_port.clone(),
-            tenant_id,
+            storage,
             topic_id,
             &security,
             context,
@@ -156,32 +153,32 @@ impl VoteService {
         {
             return Err(ForumError::TopicNotFound(topic_id));
         }
-        ForumEngagementMode::resolve_in_tx(&self.settings, &txn, tenant_id)
+        ForumEngagementMode::resolve_in_tx(&self.settings, &txn, storage.for_adapter())
             .await?
             .require_internal_voting()?;
-        let policy = ForumVotePolicy::resolve_in_tx(&self.settings, &txn, tenant_id).await?;
+        let policy = ForumVotePolicy::resolve_in_tx(&self.settings, &txn, storage).await?;
         policy.require_value_allowed(value)?;
-        let topic = lock_active_topic_vote_write_in_tx(&txn, tenant_id, topic_id).await?;
+        let topic = lock_active_topic_vote_write_in_tx(&txn, storage, topic_id).await?;
         enforce_topic_engagement(
             &topic,
             TopicEngagementKind::Vote,
             &security,
             Resource::ForumTopics,
         )?;
-        lock_topic_vote_scopes_in_tx(&txn, tenant_id, &[topic_id]).await?;
+        lock_topic_vote_scopes_in_tx(&txn, storage, &[topic_id]).await?;
         if topic.author_id == Some(user_id) && !policy.allow_self_voting {
             return Err(ForumError::forbidden(
                 "Forum topic authors cannot vote on their own topic",
             ));
         }
         if self
-            .upsert_topic_vote_in_tx(&txn, tenant_id, topic_id, user_id, value)
+            .upsert_topic_vote_in_tx(&txn, storage, topic_id, user_id, value)
             .await?
         {
             publish_forum_topic_projection_on_postgres_in_tx(
                 self.event_bus.as_ref(),
                 &txn,
-                tenant_id,
+                storage,
                 Some(user_id),
                 topic_id,
             )
@@ -194,15 +191,10 @@ impl VoteService {
     #[instrument(skip(self, security))]
     pub async fn clear_topic_vote(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         topic_id: Uuid,
         security: SecurityContext,
     ) -> ForumResult<()> {
-        if tenant_id.is_nil() {
-            return Err(ForumError::Validation(
-                "Tenant ID must not be nil".to_string(),
-            ));
-        }
         if topic_id.is_nil() {
             return Err(ForumError::Validation(
                 "Topic ID must not be nil".to_string(),
@@ -212,7 +204,7 @@ impl VoteService {
         let user_id = require_authenticated_user(&security)?;
 
         let txn = super::engagement_mode::begin_settings_write(&self.db).await?;
-        ForumEngagementMode::resolve_in_tx(&self.settings, &txn, tenant_id)
+        ForumEngagementMode::resolve_in_tx(&self.settings, &txn, storage.for_adapter())
             .await?
             .require_internal_voting()?;
         // This is an actor-scoped blind delete, not a topic mutation.
@@ -223,10 +215,10 @@ impl VoteService {
         // SQLite's scope table has a topic FK; the DELETE itself acquires its
         // single-writer lock without materializing a lock row for an absent topic.
         if txn.get_database_backend() == DatabaseBackend::Postgres {
-            lock_topic_vote_scopes_in_tx(&txn, tenant_id, &[topic_id]).await?;
+            lock_topic_vote_scopes_in_tx(&txn, storage, &[topic_id]).await?;
         }
         let deleted = forum_topic_vote::Entity::delete_many()
-            .filter(forum_topic_vote::Column::TenantId.eq(tenant_id))
+            .filter(storage.predicate::<forum_topic_vote::Entity>())
             .filter(forum_topic_vote::Column::TopicId.eq(topic_id))
             .filter(forum_topic_vote::Column::UserId.eq(user_id))
             .exec(&txn)
@@ -235,7 +227,7 @@ impl VoteService {
             publish_forum_topic_projection_on_postgres_in_tx(
                 self.event_bus.as_ref(),
                 &txn,
-                tenant_id,
+                storage,
                 Some(user_id),
                 topic_id,
             )
@@ -251,17 +243,12 @@ impl VoteService {
     #[instrument(skip(self, security, context))]
     pub async fn set_reply_vote(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         reply_id: Uuid,
         security: SecurityContext,
         context: PortContext,
         value: i32,
     ) -> ForumResult<()> {
-        if tenant_id.is_nil() {
-            return Err(ForumError::Validation(
-                "Tenant ID must not be nil".to_string(),
-            ));
-        }
         if reply_id.is_nil() {
             return Err(ForumError::Validation(
                 "Reply ID must not be nil".to_string(),
@@ -275,9 +262,9 @@ impl VoteService {
         // shared with reply moves, in the vote transaction. Never disclose
         // whether a reply exists when its parent is audience-denied.
         let txn = super::engagement_mode::begin_settings_write(&self.db).await?;
-        lock_category_tree_in_tx(&txn, tenant_id).await?;
+        lock_category_tree_in_tx(&txn, storage.for_adapter()).await?;
         let parent = forum_reply::Entity::find_by_id(reply_id)
-            .filter(forum_reply::Column::TenantId.eq(tenant_id))
+            .filter(storage.predicate::<forum_reply::Entity>())
             .one(&txn)
             .await?
             .ok_or(ForumError::ReplyNotFound(reply_id))?;
@@ -286,7 +273,7 @@ impl VoteService {
             &txn,
             self.audience_facts.clone(),
             self.taxonomy_port.clone(),
-            tenant_id,
+            storage,
             parent.topic_id,
             &security,
             context,
@@ -296,17 +283,17 @@ impl VoteService {
             return Err(ForumError::ReplyNotFound(reply_id));
         }
 
-        ForumEngagementMode::resolve_in_tx(&self.settings, &txn, tenant_id)
+        ForumEngagementMode::resolve_in_tx(&self.settings, &txn, storage.for_adapter())
             .await?
             .require_internal_voting()?;
-        let policy = ForumVotePolicy::resolve_in_tx(&self.settings, &txn, tenant_id).await?;
+        let policy = ForumVotePolicy::resolve_in_tx(&self.settings, &txn, storage).await?;
         policy.require_value_allowed(value)?;
         // Match topic-vote rules and the category -> topic -> reply lock
         // order. An approved reply must not be votable after its parent
         // topic left the public engagement set while authorization ran.
         let parent_topic = crate::services::TopicService::find_topic_for_update_in_tx(
             &txn,
-            tenant_id,
+            storage.for_adapter(),
             parent.topic_id,
         )
         .await?;
@@ -316,9 +303,12 @@ impl VoteService {
             &security,
             Resource::ForumReplies,
         )?;
-        let reply =
-            crate::services::ReplyService::find_reply_for_update_in_tx(&txn, tenant_id, reply_id)
-                .await?;
+        let reply = crate::services::ReplyService::find_reply_for_update_in_tx(
+            &txn,
+            storage.for_adapter(),
+            reply_id,
+        )
+        .await?;
         if reply.status != ReplyStatus::Approved {
             return Err(ForumError::Validation(
                 "Only approved replies can receive votes".to_string(),
@@ -331,13 +321,13 @@ impl VoteService {
         }
 
         if self
-            .upsert_reply_vote_in_tx(&txn, tenant_id, reply_id, user_id, value)
+            .upsert_reply_vote_in_tx(&txn, storage, reply_id, user_id, value)
             .await?
         {
             publish_forum_topic_projection_on_postgres_in_tx(
                 self.event_bus.as_ref(),
                 &txn,
-                tenant_id,
+                storage,
                 Some(user_id),
                 parent.topic_id,
             )
@@ -350,15 +340,10 @@ impl VoteService {
     #[instrument(skip(self, security))]
     pub async fn clear_reply_vote(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         reply_id: Uuid,
         security: SecurityContext,
     ) -> ForumResult<()> {
-        if tenant_id.is_nil() {
-            return Err(ForumError::Validation(
-                "Tenant ID must not be nil".to_string(),
-            ));
-        }
         if reply_id.is_nil() {
             return Err(ForumError::Validation(
                 "Reply ID must not be nil".to_string(),
@@ -370,29 +355,29 @@ impl VoteService {
         // Reply moves, splits and merges take this same scope. Keep the
         // parent binding stable through deletion and projection publication,
         // without requiring a visible or even existing reply.
-        lock_category_tree_in_tx(&txn, tenant_id).await?;
-        ForumEngagementMode::resolve_in_tx(&self.settings, &txn, tenant_id)
+        lock_category_tree_in_tx(&txn, storage.for_adapter()).await?;
+        ForumEngagementMode::resolve_in_tx(&self.settings, &txn, storage.for_adapter())
             .await?
             .require_internal_voting()?;
         // Blindly delete only this principal's vote. Requiring the reply row
         // here leaks whether an inaccessible or deleted reply still exists
         // and contradicts the accepted vote-clear owner contract.
         let deleted = forum_reply_vote::Entity::delete_many()
-            .filter(forum_reply_vote::Column::TenantId.eq(tenant_id))
+            .filter(storage.predicate::<forum_reply_vote::Entity>())
             .filter(forum_reply_vote::Column::ReplyId.eq(reply_id))
             .filter(forum_reply_vote::Column::UserId.eq(user_id))
             .exec(&txn)
             .await?;
         if deleted.rows_affected > 0
             && let Some(reply) = forum_reply::Entity::find_by_id(reply_id)
-                .filter(forum_reply::Column::TenantId.eq(tenant_id))
+                .filter(storage.predicate::<forum_reply::Entity>())
                 .one(&txn)
                 .await?
         {
             publish_forum_topic_projection_on_postgres_in_tx(
                 self.event_bus.as_ref(),
                 &txn,
-                tenant_id,
+                storage,
                 Some(user_id),
                 reply.topic_id,
             )
@@ -402,8 +387,8 @@ impl VoteService {
         Ok(())
     }
 
-    async fn internal_voting_enabled_for_read(&self, tenant_id: Uuid) -> ForumResult<bool> {
-        match ForumEngagementMode::resolve(&self.settings, tenant_id).await {
+    async fn internal_voting_enabled_for_read(&self, storage: StorageScope) -> ForumResult<bool> {
+        match ForumEngagementMode::resolve(&self.settings, storage.for_adapter()).await {
             Ok(mode) => Ok(mode.is_internal_voting()),
             Err(ForumError::CapabilityUnavailable {
                 capability: "reactions",
@@ -413,7 +398,7 @@ impl VoteService {
                 // fails vote writes closed; keep reads from silently hiding
                 // the vote UI without an operator-visible signal.
                 tracing::warn!(
-                    tenant_id = %tenant_id,
+                    storage = ?storage,
                     "forum vote summaries hidden: use_reactions is enabled but the reactions module is unavailable"
                 );
                 Ok(false)
@@ -424,12 +409,12 @@ impl VoteService {
 
     pub async fn topic_vote_summary(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         topic_id: Uuid,
         user_id: Option<Uuid>,
     ) -> ForumResult<VoteSummary> {
         Ok(self
-            .topic_vote_summaries(tenant_id, &[topic_id], user_id)
+            .topic_vote_summaries(storage, &[topic_id], user_id)
             .await?
             .remove(&topic_id)
             .unwrap_or_default())
@@ -437,7 +422,7 @@ impl VoteService {
 
     pub async fn topic_vote_summaries(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         topic_ids: &[Uuid],
         user_id: Option<Uuid>,
     ) -> ForumResult<HashMap<Uuid, VoteSummary>> {
@@ -445,7 +430,7 @@ impl VoteService {
             return Ok(HashMap::new());
         }
 
-        if !self.internal_voting_enabled_for_read(tenant_id).await? {
+        if !self.internal_voting_enabled_for_read(storage).await? {
             return Ok(HashMap::new());
         }
 
@@ -462,12 +447,12 @@ impl VoteService {
             .into(),
             None => Expr::val(None::<i32>),
         };
-        let rows = forum_topic_vote::Entity::find()
+        let rows = storage
+            .rows::<forum_topic_vote::Entity>()
             .select_only()
             .column(forum_topic_vote::Column::TopicId)
             .column_as(forum_topic_vote::Column::Value.sum(), "score")
             .column_as(viewer_vote, "current_user_vote")
-            .filter(forum_topic_vote::Column::TenantId.eq(tenant_id))
             .filter(forum_topic_vote::Column::TopicId.is_in(topic_ids.to_vec()))
             .group_by(forum_topic_vote::Column::TopicId)
             .into_tuple::<(Uuid, Option<i64>, Option<i32>)>()
@@ -489,12 +474,12 @@ impl VoteService {
 
     pub async fn reply_vote_summary(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         reply_id: Uuid,
         user_id: Option<Uuid>,
     ) -> ForumResult<VoteSummary> {
         Ok(self
-            .reply_vote_summaries(tenant_id, &[reply_id], user_id)
+            .reply_vote_summaries(storage, &[reply_id], user_id)
             .await?
             .remove(&reply_id)
             .unwrap_or_default())
@@ -502,7 +487,7 @@ impl VoteService {
 
     pub async fn reply_vote_summaries(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         reply_ids: &[Uuid],
         user_id: Option<Uuid>,
     ) -> ForumResult<HashMap<Uuid, VoteSummary>> {
@@ -510,7 +495,7 @@ impl VoteService {
             return Ok(HashMap::new());
         }
 
-        if !self.internal_voting_enabled_for_read(tenant_id).await? {
+        if !self.internal_voting_enabled_for_read(storage).await? {
             return Ok(HashMap::new());
         }
 
@@ -527,12 +512,12 @@ impl VoteService {
             .into(),
             None => Expr::val(None::<i32>),
         };
-        let rows = forum_reply_vote::Entity::find()
+        let rows = storage
+            .rows::<forum_reply_vote::Entity>()
             .select_only()
             .column(forum_reply_vote::Column::ReplyId)
             .column_as(forum_reply_vote::Column::Value.sum(), "score")
             .column_as(viewer_vote, "current_user_vote")
-            .filter(forum_reply_vote::Column::TenantId.eq(tenant_id))
             .filter(forum_reply_vote::Column::ReplyId.is_in(reply_ids.to_vec()))
             .group_by(forum_reply_vote::Column::ReplyId)
             .into_tuple::<(Uuid, Option<i64>, Option<i32>)>()
@@ -555,81 +540,66 @@ impl VoteService {
     async fn upsert_topic_vote_in_tx(
         &self,
         txn: &DatabaseTransaction,
-        tenant_id: Uuid,
+        storage: StorageScope,
         topic_id: Uuid,
         user_id: Uuid,
         value: i32,
     ) -> ForumResult<bool> {
         let now = Utc::now();
-        let affected = forum_topic_vote::Entity::insert(forum_topic_vote::ActiveModel {
-            topic_id: Set(topic_id),
-            user_id: Set(user_id),
-            tenant_id: Set(tenant_id),
-            value: Set(value),
-            created_at: Set(now.into()),
-            updated_at: Set(now.into()),
-        })
-        .on_conflict(
-            OnConflict::columns([
-                forum_topic_vote::Column::TopicId,
-                forum_topic_vote::Column::UserId,
-                forum_topic_vote::Column::TenantId,
-            ])
-            .update_columns([
+        let row = forum_topic_vote::Model {
+            topic_id,
+            user_id,
+            value,
+            created_at: now.into(),
+            updated_at: now.into(),
+        };
+        Ok(storage
+            .upsert_if_changed_on::<forum_topic_vote::Entity>(
+                txn,
+                row,
+                &[
+                    forum_topic_vote::Column::Value,
+                    forum_topic_vote::Column::UpdatedAt,
+                ],
                 forum_topic_vote::Column::Value,
-                forum_topic_vote::Column::UpdatedAt,
-            ])
-            // Compare and write atomically, including concurrent vote clears.
-            .action_and_where(forum_topic_vote::Column::Value.ne(value))
-            .to_owned(),
-        )
-        .exec_without_returning(txn)
-        .await?;
-
-        Ok(affected > 0)
+            )
+            .await?)
     }
 
     async fn upsert_reply_vote_in_tx(
         &self,
         txn: &DatabaseTransaction,
-        tenant_id: Uuid,
+        storage: StorageScope,
         reply_id: Uuid,
         user_id: Uuid,
         value: i32,
     ) -> ForumResult<bool> {
         let now = Utc::now();
-        let affected = forum_reply_vote::Entity::insert(forum_reply_vote::ActiveModel {
-            reply_id: Set(reply_id),
-            user_id: Set(user_id),
-            tenant_id: Set(tenant_id),
-            value: Set(value),
-            created_at: Set(now.into()),
-            updated_at: Set(now.into()),
-        })
-        .on_conflict(
-            OnConflict::columns([
-                forum_reply_vote::Column::ReplyId,
-                forum_reply_vote::Column::UserId,
-                forum_reply_vote::Column::TenantId,
-            ])
-            .update_columns([
+        let row = forum_reply_vote::Model {
+            reply_id,
+            user_id,
+            value,
+            created_at: now.into(),
+            updated_at: now.into(),
+        };
+        Ok(storage
+            .upsert_if_changed_on::<forum_reply_vote::Entity>(
+                txn,
+                row,
+                &[
+                    forum_reply_vote::Column::Value,
+                    forum_reply_vote::Column::UpdatedAt,
+                ],
                 forum_reply_vote::Column::Value,
-                forum_reply_vote::Column::UpdatedAt,
-            ])
-            // Compare and write atomically, including concurrent vote clears.
-            .action_and_where(forum_reply_vote::Column::Value.ne(value))
-            .to_owned(),
-        )
-        .exec_without_returning(txn)
-        .await?;
-
-        Ok(affected > 0)
+            )
+            .await?)
     }
 }
 
 fn require_authenticated_user(security: &SecurityContext) -> ForumResult<Uuid> {
     security
         .user_id
+        .filter(|id| !id.is_nil())
         .ok_or_else(|| ForumError::forbidden("Authenticated user context is required for voting"))
 }
 

@@ -643,20 +643,22 @@ async fn publish_forum_mention_event_in_tx(
         }
     };
 
-    forum_domain_event::ActiveModel {
-        sequence_no: NotSet,
-        event_id: Set(event_id),
-        tenant_id: Set(tenant_id),
-        aggregate_type: Set(aggregate_type),
-        aggregate_id: Set(aggregate_id),
-        event_type: Set(event_type),
-        schema_version: Set(1),
-        actor_id: Set(actor_id),
-        payload: Set(payload),
-        // Use the journal's database timestamp for ordering against email consent.
-        created_at: NotSet,
-    }
-    .insert(txn)
+    crate::services::event::append_event(
+        txn,
+        crate::services::storage_scope(tenant_id)?,
+        forum_domain_event::ActiveModel {
+            sequence_no: NotSet,
+            event_id: Set(event_id),
+            aggregate_type: Set(aggregate_type),
+            aggregate_id: Set(aggregate_id),
+            event_type: Set(event_type),
+            schema_version: Set(1),
+            actor_id: Set(actor_id),
+            payload: Set(payload),
+            // Use the journal's database timestamp for ordering against email consent.
+            created_at: NotSet,
+        },
+    )
     .await?;
     Ok(())
 }

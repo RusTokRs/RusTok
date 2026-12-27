@@ -1,4 +1,4 @@
-use rustok_api::PortContext;
+use rustok_api::{PortContext, StorageScope};
 use rustok_core::SecurityContext;
 use sea_orm::DatabaseConnection;
 use uuid::Uuid;
@@ -23,7 +23,7 @@ pub(crate) async fn topic_write_audience_allows(
     db: &DatabaseConnection,
     facts_port: Option<SharedForumAudienceFactsPort>,
     taxonomy_port: std::sync::Arc<dyn crate::ForumTaxonomyPort>,
-    tenant_id: Uuid,
+    storage: StorageScope,
     topic_id: Uuid,
     security: &SecurityContext,
     context: PortContext,
@@ -31,7 +31,7 @@ pub(crate) async fn topic_write_audience_allows(
     let viewer = ForumTopicAudienceViewer::authenticated(security.clone(), context)?;
     ForumTopicAudienceVisibilityService::new(db.clone(), facts_port)
         .with_taxonomy_port(taxonomy_port)
-        .is_topic_owner_visible(tenant_id, topic_id, &viewer)
+        .is_topic_owner_visible(storage.for_adapter(), topic_id, &viewer)
         .await
 }
 
@@ -43,7 +43,7 @@ pub(crate) async fn topic_write_audience_allows_in_tx(
     txn: &sea_orm::DatabaseTransaction,
     facts_port: Option<SharedForumAudienceFactsPort>,
     taxonomy_port: std::sync::Arc<dyn crate::ForumTaxonomyPort>,
-    tenant_id: Uuid,
+    storage: StorageScope,
     topic_id: Uuid,
     security: &SecurityContext,
     context: PortContext,
@@ -51,6 +51,6 @@ pub(crate) async fn topic_write_audience_allows_in_tx(
     let viewer = ForumTopicAudienceViewer::authenticated(security.clone(), context)?;
     ForumTopicAudienceVisibilityService::new(db.clone(), facts_port)
         .with_taxonomy_port(taxonomy_port)
-        .is_topic_owner_visible_in_tx(txn, tenant_id, topic_id, &viewer)
+        .is_topic_owner_visible_in_tx(txn, storage.for_adapter(), topic_id, &viewer)
         .await
 }

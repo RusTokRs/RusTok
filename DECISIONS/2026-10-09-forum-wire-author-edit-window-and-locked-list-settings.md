@@ -49,7 +49,7 @@ this decision.
 
 - `edit_grace_period_minutes`. It needs an edited marker, which the model does not have. It stays unread and needs its
   own decision.
-- Locked topics in the widget preview (`topic_widget_preview.rs`). The preview is a separate read path and keeps its
+- Locked topics in the widget preview (`TopicService::list_widget_preview_owner_visible`). The preview is a separate read path and keeps its
   own list rules. It is listed in the README as a gap.
 - Closing rights for authors (`allow_user_topic_closing`). That changes the moderation authorisation and needs its own
   decision.

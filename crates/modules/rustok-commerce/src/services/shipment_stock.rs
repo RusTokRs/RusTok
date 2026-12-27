@@ -2,15 +2,13 @@
 //! perform peer I/O under Fulfillment's transaction. An unavailable selected owner is not Noop.
 use async_trait::async_trait;
 use rustok_api::{PortCallPolicy, PortContext, PortError};
-use rustok_core::events::TransactionalEventBus;
 use rustok_fulfillment::providers::FulfillmentProviderRegistry;
 use rustok_fulfillment::{
     FulfillmentAdminCommandRuntime, FulfillmentService, PreparedShipmentStock, ShipmentStockAction,
     ShipmentStockError, ShipmentStockPort, ShipmentStockRequest, ShipmentStockScope,
 };
-use rustok_inventory::shipment_stock::InventoryShipmentRuntime;
 use rustok_inventory_ports::{
-    InventoryShipmentPreparationPort, ShipmentStockAction as InventoryShipmentAction,
+    InventoryShipmentNativePort, ShipmentStockAction as InventoryShipmentAction,
     ShipmentStockBatch, ShipmentStockLine,
 };
 use rustok_order::{OrderReadPort, ReadOrderLineInventoryBindingsRequest};
@@ -24,12 +22,12 @@ use uuid::Uuid;
 
 #[derive(Clone)]
 pub struct InventoryShipmentStockPort {
-    inventory: InventoryShipmentRuntime,
+    inventory: InventoryShipmentNativePort<DatabaseTransaction>,
     order_reads: Arc<dyn OrderReadPort>,
 }
 
 struct InventoryShipmentPlan {
-    inventory: InventoryShipmentRuntime,
+    inventory: InventoryShipmentNativePort<DatabaseTransaction>,
     context: PortContext,
     started: Instant,
     action: InventoryShipmentAction,
@@ -243,42 +241,38 @@ fn deadline_expired() -> ShipmentStockError {
     ))
 }
 
-/// Selected Order capability is mandatory; construction never silently captures a native fallback.
+/// Selected Order and native Inventory capabilities are mandatory for physical
+/// movement; a missing owner installs Fulfillment's explicit closed adapter.
 pub fn inventory_shipment_stock_port(
-    db: DatabaseConnection,
-    events: TransactionalEventBus,
     order_reads: Arc<dyn OrderReadPort>,
-    inventory_reference: rustok_inventory::InventoryProductAvailabilityRuntime,
+    inventory: Option<InventoryShipmentNativePort<DatabaseTransaction>>,
 ) -> Arc<dyn ShipmentStockPort> {
-    Arc::new(InventoryShipmentStockPort {
-        inventory: InventoryShipmentRuntime::in_process(inventory_reference, db, events),
-        order_reads,
-    })
+    match inventory {
+        Some(inventory) => Arc::new(InventoryShipmentStockPort {
+            inventory,
+            order_reads,
+        }),
+        None => Arc::new(rustok_fulfillment::UnconfiguredShipmentStockPort),
+    }
 }
 pub fn fulfillment_service(
     db: DatabaseConnection,
-    events: TransactionalEventBus,
     order_reads: Arc<dyn OrderReadPort>,
-    inventory_reference: rustok_inventory::InventoryProductAvailabilityRuntime,
+    inventory: Option<InventoryShipmentNativePort<DatabaseTransaction>>,
 ) -> FulfillmentService {
-    FulfillmentService::new(db.clone()).with_shipment_stock_port(inventory_shipment_stock_port(
-        db,
-        events,
-        order_reads,
-        inventory_reference,
-    ))
+    FulfillmentService::new(db)
+        .with_shipment_stock_port(inventory_shipment_stock_port(order_reads, inventory))
 }
 pub fn fulfillment_admin_command_runtime(
     db: DatabaseConnection,
-    events: TransactionalEventBus,
     provider_registry: FulfillmentProviderRegistry,
     order_reads: Arc<dyn OrderReadPort>,
-    inventory_reference: rustok_inventory::InventoryProductAvailabilityRuntime,
+    inventory: Option<InventoryShipmentNativePort<DatabaseTransaction>>,
 ) -> FulfillmentAdminCommandRuntime {
     FulfillmentAdminCommandRuntime::in_process_with_shipment_stock(
-        db.clone(),
+        db,
         provider_registry,
-        inventory_shipment_stock_port(db, events, order_reads, inventory_reference),
+        inventory_shipment_stock_port(order_reads, inventory),
     )
 }
 
