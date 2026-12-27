@@ -514,6 +514,13 @@
       "mode": "none",
       "owner": "rustok-modules",
       "reason": "Creates empty immutable signing intent records and exact receipt guard; existing receipts never confer signing permission and are not backfilled"
+    },
+    {
+      "id": "modules-native-release-bundle-intents",
+      "migration": "m20261227_000360_native_release_bundle_intents",
+      "mode": "none",
+      "owner": "rustok-modules",
+      "reason": "Creates an empty immutable owner bundle signing intent ledger and exact admission guard; no previous receipt confers a signing attempt"
     }
   ]
 }

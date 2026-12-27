@@ -99,8 +99,11 @@ With the host-only feature, `NativeBuildOwnerHost` takes the existing trusted
 actual TLS peer into a worker ID/transactional authorizer and resolves a
 release assignment to the host-owned command context. The adapter rechecks
 the mapped worker on every owner authorization. A bounded ephemeral ticket
-stores the sealed permit on the host; recheck binds the peer/request/payload
-and current grant/lease. Admission independently verifies signed evidence;
+stores the sealed permit on the host; the immutable owner bundle intent
+binds one worker-generated attempt UUID to the exact qualified payload and
+authority across host restart. Recheck binds the peer/request/payload,
+durable reservation and current grant/lease. Admission independently verifies
+signed evidence and requires the saved attempt;
 exact replay uses the original command rather than an old ticket.
 An expired or lost ticket fails recheck. No worker-side database or activation
 operation is part of this protocol.

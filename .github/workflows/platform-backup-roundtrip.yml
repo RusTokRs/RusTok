@@ -196,6 +196,7 @@ jobs:
           target/debug/rustok-backup-control init-schedule --confirm
           target/debug/rustok-backup-control init-capture-publication --confirm
           target/debug/rustok-backup-control init-writer-drain --confirm
+          target/debug/rustok-backup-control init-writer-reconciliation --confirm
       - name: Forward migration of restored historical data with canonical runner
         shell: bash
         run: |

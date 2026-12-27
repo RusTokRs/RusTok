@@ -185,6 +185,7 @@ mod m20261226_000356_native_server_publications;
 mod m20261227_000357_native_release_admissions;
 mod m20261227_000358_native_owner_assignments;
 mod m20261227_000359_native_server_publication_intents;
+mod m20261227_000360_native_release_bundle_intents;
 
 use sea_orm_migration::prelude::MigrationTrait;
 
@@ -377,6 +378,7 @@ pub fn migrations() -> Vec<Box<dyn MigrationTrait>> {
         Box::new(m20261227_000357_native_release_admissions::Migration),
         Box::new(m20261227_000358_native_owner_assignments::Migration),
         Box::new(m20261227_000359_native_server_publication_intents::Migration),
+        Box::new(m20261227_000360_native_release_bundle_intents::Migration),
     ]
 }
 

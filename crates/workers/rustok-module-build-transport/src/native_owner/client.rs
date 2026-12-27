@@ -231,6 +231,7 @@ impl GrpcNativeBuildOwner {
         )?;
         if receipt.request != request.request
             || receipt.bundle != request.bundle
+            || receipt.bundle_payload.attempt_id != request.request.attempt_id
             || receipt.bundle_payload.publication.command.publication_id
                 != request.request.publication_id
             || receipt

@@ -240,7 +240,10 @@ The native path now holds an actual PostgreSQL table-write fence through staging
 and database capture, with bounded wait and verified release.
 [Run 52073085894](https://github.com/RusTokRs/RusTok/actions/runs/52073085894) on `deda7cbc` passed 26 exact targeted invocations and scoped formatting. The actual PostgreSQL capture held the fence; an independent writer was blocked, reads remained available, existing contention refused within the bounded wait and rollback/session exit released the locks. [Redacted roundtrip evidence](https://github.com/RusTokRs/RusTok/actions/runs/52073085894/artifacts/17962150340). Global writer and external effects remain separate.
 Explicit local Docker managed capture now records exact writer intent, observed
-clean stop and resumption; targeted disposable Docker evidence pending.
+clean stop and resumption. [Run 52075225629](https://github.com/RusTokRs/RusTok/actions/runs/52075225629) on `04dff628` passed all 26 exact targeted invocations and scoped formatting. The disposable Docker fixture stopped the initially running container, retained the previously created/stopped container, captured the actual PostgreSQL + Local Storage bytes and resumed only the original running writer with durable stop/resume checkpoints. [Redacted roundtrip evidence](https://github.com/RusTokRs/RusTok/actions/runs/52075225629/artifacts/17962561563).
+Explicit interrupted-writer reconciliation now records actor and observed
+original running/stopped state, blocks concurrent operation and permits
+abandonment without successful publication. Targeted fixture CI pending.
 
 ## Main Documents
 

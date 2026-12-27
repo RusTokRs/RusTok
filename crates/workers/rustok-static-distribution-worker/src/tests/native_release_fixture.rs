@@ -89,6 +89,7 @@ impl Fixture {
         )
         .unwrap();
         let qualification = NativeReleaseQualificationCommand {
+            attempt_id: Uuid::new_v4(),
             context: ModuleCommandContext {
                 actor_id: Uuid::new_v4(),
                 tenant_id: None,

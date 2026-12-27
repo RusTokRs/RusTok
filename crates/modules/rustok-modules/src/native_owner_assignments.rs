@@ -228,6 +228,7 @@ impl NativeOwnerAuthorityRegistry {
             "SELECT build_id,input_json FROM module_native_candidate_build_inputs LIMIT 0",
             "SELECT build_id,receipt_json FROM module_native_server_publications LIMIT 0",
             "SELECT build_id,intent_json,authority_json FROM module_native_server_publication_intents LIMIT 0",
+            "SELECT build_id,command_json,authority_json,payload_json,payload_digest FROM module_native_release_bundle_intents LIMIT 0",
             "SELECT build_id,receipt_json FROM module_native_release_admissions LIMIT 0",
         ] {
             tx.query_all_raw(Statement::from_string(backend.db_backend(), sql))

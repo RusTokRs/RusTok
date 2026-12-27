@@ -67,13 +67,16 @@ and makes injected clock/ID/event-writer infrastructure request-dependent.
   digest and role coverage, and rechecks authority and the live lease. The
   sealed qualification derives the canonical complete bundle payload.
   `prepare_bundle_publication` additionally requires a distinct
-  `NativeReleaseBundlePublicationAuthorizer`, issues a sealed ephemeral
-  `NativeReleaseBundlePublication`, and
+  `NativeReleaseBundlePublicationAuthorizer`, durably reserves one exact
+  attempt UUID, owner-reviewed authority and canonical complete payload,
+  then issues a sealed ephemeral `NativeReleaseBundlePublication`.
   `ensure_bundle_publication_current` fences each subsequent external
-  credential/registry/KMS boundary against the same owner-reviewed source,
-  publication, policy and live lease. No JSON verdict may issue a permit.
-  `admit` additionally requires `NativeReleaseAdmissionAuthorizer` and
-  `NativeReleaseBundleVerifier`, the exact fourth signed referrer, and current
+  credential/registry/KMS boundary against the same immutable reservation,
+  owner-reviewed source, publication, policy and live lease. A different
+  attempt cannot prepare, even after the host loses its ticket cache.
+  No JSON verdict may issue a permit. `admit` additionally requires
+  `NativeReleaseAdmissionAuthorizer` and `NativeReleaseBundleVerifier`,
+  the exact fourth signed referrer matching the saved attempt, and current
   authority before recording one immutable native admission receipt. Exact
   replay re-verifies all evidence; no installation or serving mutation.
   `native_build_input_set_digest` defines the exact independently reviewed

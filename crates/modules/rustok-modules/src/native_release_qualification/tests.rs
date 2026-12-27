@@ -112,6 +112,11 @@ async fn owner_contract(db: DatabaseConnection, base_hash: String) {
         .find(|m| m.name() == "m20261227_000359_native_server_publication_intents")
         .unwrap();
     intent_migration.up(&SchemaManager::new(&db)).await.unwrap();
+    let bundle_intent = crate::migrations::migrations()
+        .into_iter()
+        .find(|m| m.name() == "m20261227_000360_native_release_bundle_intents")
+        .unwrap();
+    bundle_intent.up(&SchemaManager::new(&db)).await.unwrap();
     let cas = tempfile::tempdir().unwrap();
     let candidate = candidate_with_target(
         &db,
@@ -245,6 +250,7 @@ async fn owner_contract(db: DatabaseConnection, base_hash: String) {
     };
     let tests = SignedDocument::new(test_document(&receipt, plan, build_ref.clone()), &key);
     let command = NativeReleaseQualificationCommand {
+        attempt_id: Uuid::new_v4(),
         context: candidate.context.clone(),
         build_id: candidate.build_id,
         publication_id: publication_command.publication_id,
@@ -405,6 +411,12 @@ async fn owner_contract(db: DatabaseConnection, base_hash: String) {
         .await
         .unwrap();
     assert_eq!(permit.payload(), first.bundle_payload());
+    let mut rival = command.clone();
+    rival.attempt_id = Uuid::new_v4();
+    assert!(matches!(
+        authority.prepare_bundle_publication(rival).await,
+        Err(NativeServerPublicationError::ReleaseConflict)
+    ));
     authority
         .ensure_bundle_publication_current(&permit)
         .await

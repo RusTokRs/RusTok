@@ -63,7 +63,8 @@ struct TicketEntry {
 }
 
 /// The host retains the sealed permit in a process-local bounded cache. A
-/// restart or expired ticket cannot authorize additional external signing.
+/// restart or expired ticket cannot authorize another attempt: the owner
+/// independently persists the exact signed payload reservation.
 /// A signed bundle journal can still replay admission without a live ticket.
 pub struct NativeBuildOwnerHost<R, V> {
     plane: ModuleControlPlane,
@@ -125,6 +126,7 @@ where
             ));
         }
         Ok(NativeReleaseQualificationCommand {
+            attempt_id: request.attempt_id,
             context,
             build_id: request.build_id,
             publication_id: request.publication_id,

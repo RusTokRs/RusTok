@@ -2078,6 +2078,63 @@ migration-harness structural check and Doctor (0 new findings) passed.
 No general suite.
 
 
+### Durable complete native release bundle signing intent
+
+The final complete-role manifest has its own freshly generated attempt UUID,
+separate from the server signing attempt and stable release admission ID.
+The owner binds it to the exact independently qualified command, reviewed
+authority, current receipted server/lease and canonical complete-role
+payload digest. The attempt UUID is itself part of the signed manifest and
+qualification commitment. A qualification-only operation does not reserve
+signing permission. The existing prepare/recheck owner RPCs now require the
+durable reservation as well as the independently granted live publication
+permission before credential/OCI/KMS stages. The bounded process-local
+ticket is only a transport witness; losing or replacing that cache does not
+allow a rival attempt. An exact request may reacquire a current ticket
+without changing the immutable owner reservation; an already admitted
+release cannot reacquire signing permission.
+
+A fresh worker journal uses a new attempt UUID, while a complete signed
+journal retains the original exact UUID and admits without preparing or
+signing again. An incomplete marker still refuses replay. Separate fresh
+directories cannot acquire signing rights for the same build. The owner
+independently requalifies the receipt and verifies signed complete-role
+bytes, requiring the exact saved attempt, authority and payload before
+admission. The immutable database table starts empty and its admission
+trigger requires that exact intent; no old wire/manifest/journal format
+or automatic backfill exists. Empty rollback/reapply is allowed; nonempty
+intent history cannot be erased. These gates constrain the trusted
+orchestration, not credentials already issued or in-flight external I/O;
+neither a successful reservation nor admission installs or activates
+the artifact.
+
+
+Focused verification, 2026-12-27, synchronized main `24c87420` (incoming
+Backup-only changes, initial compile from `04dff628`). Actual transport
+and worker library profiles **23/23 PASS** (3 + 20); log SHA-256
+`d296a3b3efcf1a06315eb9fbec411191bcb3026e9d01b74aa5a9ab7605e2eeb9`.
+The actual SQLite owner refuses a locally signed complete manifest without
+reservation even through raw admission insertion; mTLS owner-registry
+restart loses its original ticket but retains the immutable attempt,
+rejects a rival UUID, permits only the same requalified payload and blocks
+altered admission, mutation/delete/replace and nonempty rollback. The
+separate worker remote fixture tests two fresh directories and proves the
+rival cannot enter its publisher; exact signed journal recovery never
+prepares anew. Actual PostgreSQL 18.7 owner-registry profile **1/1 PASS**,
+log `e61c16e4facd6be25a7196d172da6c98430caf4c4a653d3419a5f6141785787d`;
+same durable owner restart, mutation/truncate refusal, rollback/reapply,
+independent grant and unchanged serving. Both standalone binaries built;
+actual owner/operator process **1/1 PASS**, log
+`63b15315bf3fe77a889532b5b75dceee921090ae556ff7ce05ffe8f3f16e3c10`,
+actual worker launcher signed recovery **1/1 PASS**, log
+`ebb555ff18e14ad1b36170c6ff4bb786998da6d3c19e182b62db284d11580f5a`.
+The owner process uses pinned real Cosign v3.0.2 public-key verifier
+composition; no external OCI/KMS signing was executed. Exact generated
+publication code only needed rollback ordering for the new empty ledger;
+this increment does not claim a second generated profile run. Scoped
+rustfmt/diff, migration structural check and Doctor (0 findings) passed.
+No general suite or serving activation.
+
 ## Module authoring sequence
 
 1. In parallel with isolation, close applicable [registration and consumer

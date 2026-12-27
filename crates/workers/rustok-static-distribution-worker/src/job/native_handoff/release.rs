@@ -58,7 +58,8 @@ impl NativeServerHandoff<'_> {
         let (server, mut lease) = self
             .run_server(request.server.clone(), &owner, None)
             .await?;
-        let command = NativeReleaseQualificationCommand {
+        let mut command = NativeReleaseQualificationCommand {
+            attempt_id: Uuid::new_v4(),
             context: request.context,
             build_id: lease.build_id,
             publication_id: request.server.publication_id,
@@ -76,10 +77,14 @@ impl NativeServerHandoff<'_> {
             &journal,
             &mut lease,
             &renew,
-            |_| async {
-                let permit = releases.prepare_bundle_publication(command.clone()).await?;
-                let digest = crate::job::digest_bytes(&permit.payload().encode()?);
-                Ok((permit, digest))
+            |request| {
+                let mut fresh = command.clone();
+                fresh.attempt_id = request.attempt_id;
+                async move {
+                    let permit = releases.prepare_bundle_publication(fresh).await?;
+                    let digest = crate::job::digest_bytes(&permit.payload().encode()?);
+                    Ok((permit, digest))
+                }
             },
             |permit| async move {
                 Ok(publish_qualified_native_bundle(
@@ -92,6 +97,7 @@ impl NativeServerHandoff<'_> {
         )
         .await?;
         renew_once(&mut lease, &renew).await?;
+        command.attempt_id = signed.command.request.attempt_id;
         let admission = NativeReleaseAdmissionCommand {
             qualification: command,
             bundle: signed.command.bundle,

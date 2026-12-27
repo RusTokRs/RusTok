@@ -66,6 +66,7 @@ impl ReleaseJournal {
                 .map_err(|_| NativeServerHandoffError::InvalidAttempt)?,
         );
         let request = NativeOwnerReleaseRequest {
+            attempt_id: qualification.attempt_id,
             build_id: qualification.build_id,
             publication_id: qualification.publication_id,
             release_request_id: qualification.context.idempotency_key,
@@ -81,8 +82,17 @@ impl ReleaseJournal {
         request: NativeOwnerReleaseRequest,
         lease: &NativeCandidateLease,
     ) -> Result<Self, NativeServerHandoffError> {
+        // Bind the reviewed assignment separately from the freshly generated
+        // attempt UUID; the marker and signed command pin the attempt itself.
         let binding = crate::job::digest_bytes(
-            &serde_json::to_vec(&request).map_err(|_| NativeServerHandoffError::InvalidAttempt)?,
+            &serde_json::to_vec(&(
+                request.build_id,
+                request.publication_id,
+                request.release_request_id,
+                &request.build_evidence,
+                &request.test_evidence,
+            ))
+            .map_err(|_| NativeServerHandoffError::InvalidAttempt)?,
         );
         Self::new(dir, server, request, binding, lease)
     }
@@ -154,7 +164,12 @@ impl ReleaseJournal {
 
     fn read_marker(&self) -> Result<Attempt, NativeServerHandoffError> {
         let marker: Attempt = super::super::journal::read_json(&self.dir.join(ATTEMPT))?;
-        if !digest_valid(&marker.payload_digest) || marker != self.marker(&marker.payload_digest) {
+        let mut expected = self.marker(&marker.payload_digest);
+        expected.request.attempt_id = marker.request.attempt_id;
+        if marker.request.attempt_id.is_nil()
+            || !digest_valid(&marker.payload_digest)
+            || marker != expected
+        {
             return Err(NativeServerHandoffError::InvalidAttempt);
         }
         Ok(marker)
@@ -165,7 +180,8 @@ impl ReleaseJournal {
         marker: &Attempt,
         signed: &SignedRelease,
     ) -> Result<(), NativeServerHandoffError> {
-        if signed.command.request != self.request || signed.payload_digest != marker.payload_digest
+        if signed.command.request != marker.request
+            || signed.payload_digest != marker.payload_digest
         {
             return Err(NativeServerHandoffError::InvalidAttempt);
         }
@@ -237,7 +253,11 @@ impl ReleaseJournal {
             command,
             payload_digest,
         };
-        self.check_signed(&self.read_marker()?, &signed)?;
+        let marker = self.read_marker()?;
+        if marker.request != self.request {
+            return Err(NativeServerHandoffError::InvalidAttempt);
+        }
+        self.check_signed(&marker, &signed)?;
         super::super::journal::write_json_new(&self.dir.join(SIGNED), &signed)?;
         Ok(signed)
     }

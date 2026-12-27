@@ -187,6 +187,7 @@ async fn native_owner_mtls_real_owner_claim_publish_ticket_and_admission() {
     let (artifact, signature) =
         verifier.sign(test_document(&receipt, &work.execution_plan, build.clone()));
     let release = NativeOwnerReleaseRequest {
+        attempt_id: Uuid::new_v4(),
         build_id: work.lease.build_id,
         publication_id: receipt.command.publication_id,
         release_request_id: context.idempotency_key,
@@ -196,6 +197,54 @@ async fn native_owner_mtls_real_owner_claim_publish_ticket_and_admission() {
             signature,
         },
     };
+    // An independently qualified and correctly signed payload still cannot
+    // become an admission before the owner records the signing attempt.
+    let qualification = NativeReleaseQualificationCommand {
+        attempt_id: release.attempt_id,
+        context: context.clone(),
+        build_id: release.build_id,
+        publication_id: release.publication_id,
+        build_evidence: release.build_evidence.clone(),
+        test_evidence: release.test_evidence.clone(),
+    };
+    let qualified = ModuleControlPlane::new(db.clone())
+        .native_release_qualification(
+            Auth(grants.clone()),
+            verifier.clone(),
+            CasArchiveStore::new(cas.path().to_owned()).unwrap(),
+        )
+        .qualify(qualification.clone())
+        .await
+        .unwrap();
+    let payload = qualified.bundle_payload();
+    let bytes = payload.encode().unwrap();
+    let (artifact, signature) = verifier.sign(bytes.clone());
+    let unreserved = NativeReleaseBundleReference {
+        artifact,
+        signature,
+    };
+    let error = primary
+        .admit_bundle(NativeOwnerAdmitRequest {
+            request: release.clone(),
+            bundle: unreserved.clone(),
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(error.code(), tonic::Code::FailedPrecondition);
+    let forged = NativeReleaseAdmissionReceipt {
+        command: NativeReleaseAdmissionCommand {
+            qualification,
+            bundle: unreserved,
+        },
+        bundle_payload: payload,
+        payload_digest: sha2_local::digest(&bytes),
+    };
+    let error = db.execute_raw(sea_orm::Statement::from_sql_and_values(
+        sea_orm::DbBackend::Sqlite,
+        "INSERT INTO module_native_release_admissions (build_id,publication_id,admission_id,receipt_json) VALUES (?,?,?,?)",
+        [release.build_id.to_string().into(), release.publication_id.to_string().into(), release.release_request_id.to_string().into(), serde_json::to_string(&forged).unwrap().into()],
+    )).await.unwrap_err();
+    assert!(error.to_string().contains("exact bundle signing intent"));
     let mut foreign = release.clone();
     foreign.release_request_id = Uuid::new_v4();
     assert_eq!(

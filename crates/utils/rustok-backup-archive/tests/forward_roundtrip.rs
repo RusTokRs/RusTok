@@ -3292,5 +3292,138 @@ async fn scheduled_capture_publishes_actual_archive_once() {
     fs::remove_file(&archived).unwrap();
     assert!(!call(&source_json, claim_id).status.success());
     assert!(!archived.exists());
+    // Simulate interruption between actual stop and its terminal drain
+    // checkpoint. The next operator may reconcile the exact roster only
+    // after the original execution guard has gone away.
+    let now = control.schedule_status().await.unwrap();
+    let interrupted_change = ScheduleChange {
+        request_id: "00000000-0000-0000-0000-000000000101".parse().unwrap(),
+        expected_revision: now.schedule.unwrap().revision,
+        first_due_epoch: now.observed_epoch + 3,
+        ..change.clone()
+    };
+    let interrupted_schedule = control.change_schedule(&interrupted_change).await.unwrap();
+    for _ in 0..80 {
+        if control.schedule_status().await.unwrap().observed_epoch
+            >= interrupted_change.first_due_epoch
+        {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let interrupted_id = "00000000-0000-0000-0000-000000000102".parse().unwrap();
+    let rustok_backup::ClaimOutcome::Acquired { claim: interrupted } = control
+        .claim_due(
+            interrupted_id,
+            worker_id.parse().unwrap(),
+            interrupted_schedule.revision,
+        )
+        .await
+        .unwrap()
+    else {
+        panic!("expected interrupted fixture claim");
+    };
+    let guard = control
+        .acquire_writer_operation(interrupted_id)
+        .await
+        .unwrap();
+    let start = control
+        .start_scheduled_capture(&interrupted, &source)
+        .await
+        .unwrap();
+    let supervisor = rustok_backup_archive::docker_drain::DockerWriterConfig::from_env().unwrap();
+    let plan = supervisor.prepare(&start).unwrap();
+    control.record_writer_drain_plan(&plan).await.unwrap();
+    supervisor.stop(&plan).unwrap();
+    assert_eq!(inspect(&original_running), "exited");
+    assert_eq!(inspect(&original_stopped), "created");
+    assert!(
+        control
+            .abandon_claim(interrupted_id, change.actor_id)
+            .await
+            .is_err()
+    );
+    let recover = |actor: &str| {
+        Command::new(BINARY)
+            .args([
+                "reconcile-writers",
+                "--claim-id",
+                &interrupted_id.to_string(),
+                "--actor-id",
+                actor,
+                "--confirm-no-capture-running",
+            ])
+            .output()
+            .unwrap()
+    };
+    assert!(!recover(&change.actor_id.to_string()).status.success());
+    assert_eq!(inspect(&original_running), "exited");
+    guard.release().await.unwrap();
+    let recovered: rustok_backup::WriterDrainStatus = serde_json::from_str(&success(
+        recover(&change.actor_id.to_string()),
+        "reconcile interrupted clean stop",
+    ))
+    .unwrap();
+    assert!(recovered.resolved());
+    assert!(!recovered.drained && !recovered.resumed);
+    assert!(
+        recovered
+            .reconciliation
+            .as_ref()
+            .unwrap()
+            .observed
+            .is_some()
+    );
+    assert_eq!(inspect(&original_running), "running");
+    assert_eq!(inspect(&original_stopped), "created");
+    let started = || {
+        success(
+            Command::new("docker")
+                .args([
+                    "inspect",
+                    "--format",
+                    "{{.State.StartedAt}}",
+                    &original_running,
+                ])
+                .output()
+                .unwrap(),
+            "inspect resumed writer timestamp",
+        )
+    };
+    let timestamp = started();
+    let replay: rustok_backup::WriterDrainStatus = serde_json::from_str(&success(
+        recover(&change.actor_id.to_string()),
+        "exact reconciliation replay",
+    ))
+    .unwrap();
+    assert_eq!(replay, recovered);
+    assert_eq!(timestamp, started());
+    assert!(
+        !recover("00000000-0000-0000-0000-000000000103")
+            .status
+            .success()
+    );
+    // Reconciliation proves writer state, not a completed backup.
+    assert!(
+        control
+            .finish_scheduled_capture(&start, &interrupted, &receipt.archive_sha256, &pin)
+            .await
+            .is_err()
+    );
+    assert!(
+        control
+            .scheduled_publication(interrupted_id)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        control
+            .abandon_claim(interrupted_id, change.actor_id)
+            .await
+            .unwrap()
+            .abandoned_by
+            .is_some()
+    );
     control.close().await.unwrap();
 }

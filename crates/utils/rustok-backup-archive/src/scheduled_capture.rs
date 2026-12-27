@@ -196,6 +196,11 @@ async fn capture_due(
         }
         ClaimOutcome::Acquired { claim } => claim,
     };
+    let operation_guard = if managed.is_some() {
+        Some(control.acquire_writer_operation(claim.claim_id).await?)
+    } else {
+        None
+    };
     let start = control.start_scheduled_capture(&claim, &source).await?;
     // Persist exact initial states before external stop. A partial/uncertain
     // stop leaves a durable unresolved intent for operator reconciliation.
@@ -204,9 +209,19 @@ async fn capture_due(
         let capture_start = start.clone();
         let plan = tokio::task::spawn_blocking(move || prepare.prepare(&capture_start)).await??;
         control.record_writer_drain_plan(&plan).await?;
+        operation_guard
+            .as_ref()
+            .context("missing writer operation guard")?
+            .verify()
+            .await?;
         let stop = config.clone();
         let pending = plan.clone();
         tokio::task::spawn_blocking(move || stop.stop(&pending)).await??;
+        operation_guard
+            .as_ref()
+            .context("missing writer operation guard")?
+            .verify()
+            .await?;
         control.record_writer_drain_phase(&plan, false).await?;
         Some((config, plan))
     } else {
@@ -250,9 +265,22 @@ async fn capture_due(
     // Even if archive capture fails, resume only the exact cleanly drained
     // originally running writers; unresolved supervisor failures stay visible.
     if let Some((config, plan)) = drain {
+        operation_guard
+            .as_ref()
+            .context("missing writer operation guard")?
+            .verify()
+            .await?;
         let resume_plan = plan.clone();
         tokio::task::spawn_blocking(move || config.resume(&resume_plan)).await??;
+        operation_guard
+            .as_ref()
+            .context("missing writer operation guard")?
+            .verify()
+            .await?;
         control.record_writer_drain_phase(&plan, true).await?;
+    }
+    if let Some(guard) = operation_guard {
+        guard.release().await?;
     }
     let (temporary, archive, facts) = captured??;
     control.register_archive(&facts).await?;

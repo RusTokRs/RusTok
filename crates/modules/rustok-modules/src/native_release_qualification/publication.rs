@@ -54,7 +54,7 @@ impl<A: NativeReleaseBundlePublicationAuthorizer, V: NativeReleaseEvidenceVerifi
             return Err(NativeServerPublicationError::Unauthorized);
         }
         let permit = NativeReleaseBundlePublication { qualification };
-        self.ensure_bundle_publication_current(&permit).await?;
+        self.fence_bundle_publication(&permit, true).await?;
         Ok(permit)
     }
 
@@ -65,6 +65,14 @@ impl<A: NativeReleaseBundlePublicationAuthorizer, V: NativeReleaseEvidenceVerifi
     pub async fn ensure_bundle_publication_current(
         &self,
         permit: &NativeReleaseBundlePublication,
+    ) -> Result<(), NativeServerPublicationError> {
+        self.fence_bundle_publication(permit, false).await
+    }
+
+    async fn fence_bundle_publication(
+        &self,
+        permit: &NativeReleaseBundlePublication,
+        reserve: bool,
     ) -> Result<(), NativeServerPublicationError> {
         let qualification = permit.qualification();
         let command = qualification.command();
@@ -108,8 +116,134 @@ impl<A: NativeReleaseBundlePublicationAuthorizer, V: NativeReleaseEvidenceVerifi
         if existing.is_some() {
             return Err(NativeServerPublicationError::ReleaseConflict);
         }
+        if reserve {
+            reserve_exact(&current.tx, qualification).await?;
+        } else {
+            require_reservation(&current.tx, qualification).await?;
+        }
         ensure_lease_live(&current.tx, backend, &current.lease).await?;
         current.tx.commit().await?;
         Ok(())
     }
+}
+
+/// The owner retains one exact current command, reviewed authority and
+/// canonical payload. A lost process-local ticket cannot reopen a build
+/// with another attempt UUID or a different digest.
+#[derive(Debug, PartialEq, Eq)]
+struct ReservedBundle {
+    command: NativeReleaseQualificationCommand,
+    authority: NativeReleaseQualificationAuthority,
+    payload: NativeReleaseBundlePayload,
+    digest: String,
+}
+
+impl ReservedBundle {
+    fn exact(
+        qualification: &NativeReleaseQualification,
+    ) -> Result<Self, NativeServerPublicationError> {
+        let payload = qualification.bundle_payload();
+        let digest = sha256_digest(&payload.encode()?);
+        Ok(Self {
+            command: qualification.command.clone(),
+            authority: qualification.authority.clone(),
+            payload,
+            digest,
+        })
+    }
+}
+
+async fn read_reservation(
+    tx: &DatabaseTransaction,
+    build_id: Uuid,
+) -> Result<Option<ReservedBundle>, NativeServerPublicationError> {
+    let backend = SupportedBackend::new(tx.get_database_backend()).map_err(sea_orm::DbErr::from)?;
+    let row = tx.query_one_raw(Statement::from_sql_and_values(
+        backend.db_backend(),
+        format!("SELECT publication_id,admission_id,attempt_id,command_json,authority_json,payload_json,payload_digest FROM module_native_release_bundle_intents WHERE build_id={}", backend.placeholder(1)),
+        [build_id.to_string().into()],
+    )).await?;
+    row.map(|row| {
+        let command_json: String = row.try_get("", "command_json")?;
+        let authority_json: String = row.try_get("", "authority_json")?;
+        let payload_json: String = row.try_get("", "payload_json")?;
+        if command_json.len() > 32 * 1024
+            || authority_json.len() > 32 * 1024
+            || payload_json.len() as u64 > MAX_NATIVE_RELEASE_BUNDLE_BYTES
+        {
+            return Err(NativeServerPublicationError::ReleaseConflict);
+        }
+        let command: NativeReleaseQualificationCommand = serde_json::from_str(&command_json)
+            .map_err(|_| NativeServerPublicationError::ReleaseConflict)?;
+        let authority: NativeReleaseQualificationAuthority = serde_json::from_str(&authority_json)
+            .map_err(|_| NativeServerPublicationError::ReleaseConflict)?;
+        let payload: NativeReleaseBundlePayload = serde_json::from_str(&payload_json)
+            .map_err(|_| NativeServerPublicationError::ReleaseConflict)?;
+        let digest: String = row.try_get("", "payload_digest")?;
+        if command.build_id != build_id
+            || command.attempt_id.is_nil()
+            || command.publication_id.to_string() != row.try_get::<String>("", "publication_id")?
+            || command.context.idempotency_key.to_string()
+                != row.try_get::<String>("", "admission_id")?
+            || command.attempt_id.to_string() != row.try_get::<String>("", "attempt_id")?
+            || payload.attempt_id != command.attempt_id
+            || sha256_digest(&payload.encode()?) != digest
+        {
+            return Err(NativeServerPublicationError::ReleaseConflict);
+        }
+        Ok(ReservedBundle {
+            command,
+            authority,
+            payload,
+            digest,
+        })
+    })
+    .transpose()
+}
+
+pub(super) async fn require_reservation(
+    tx: &DatabaseTransaction,
+    qualification: &NativeReleaseQualification,
+) -> Result<(), NativeServerPublicationError> {
+    let expected = ReservedBundle::exact(qualification)?;
+    if read_reservation(tx, expected.command.build_id)
+        .await?
+        .as_ref()
+        != Some(&expected)
+    {
+        return Err(NativeServerPublicationError::ReleaseConflict);
+    }
+    Ok(())
+}
+
+async fn reserve_exact(
+    tx: &DatabaseTransaction,
+    qualification: &NativeReleaseQualification,
+) -> Result<(), NativeServerPublicationError> {
+    let expected = ReservedBundle::exact(qualification)?;
+    let command = &expected.command;
+    if let Some(existing) = read_reservation(tx, command.build_id).await? {
+        return if existing == expected {
+            Ok(())
+        } else {
+            Err(NativeServerPublicationError::ReleaseConflict)
+        };
+    }
+    let backend = SupportedBackend::new(tx.get_database_backend()).map_err(sea_orm::DbErr::from)?;
+    let arguments = (1..=8)
+        .map(|i| backend.placeholder(i))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let command_json =
+        serde_json::to_string(command).map_err(|_| NativeServerPublicationError::InvalidCommand)?;
+    let authority_json = serde_json::to_string(&expected.authority)
+        .map_err(|_| NativeServerPublicationError::InvalidCommand)?;
+    let payload_json = serde_json::to_string(&expected.payload)
+        .map_err(|_| NativeServerPublicationError::InvalidCommand)?;
+    tx.execute_raw(Statement::from_sql_and_values(
+        backend.db_backend(),
+        format!("INSERT INTO module_native_release_bundle_intents (build_id,publication_id,admission_id,attempt_id,command_json,authority_json,payload_json,payload_digest) VALUES ({arguments}) ON CONFLICT DO NOTHING"),
+        [command.build_id.to_string().into(), command.publication_id.to_string().into(), command.context.idempotency_key.to_string().into(), command.attempt_id.to_string().into(), command_json.into(), authority_json.into(), payload_json.into(), expected.digest.into()],
+    )).await?;
+    require_reservation(tx, qualification).await
 }

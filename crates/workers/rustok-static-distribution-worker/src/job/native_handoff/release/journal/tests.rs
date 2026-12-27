@@ -50,6 +50,9 @@ fn native_release_handoff_bundle_journal_exact_replay_and_no_resigning() {
     ));
     assert!(journal.reserve(&expected).is_err());
 
+    let mut rival = command.clone();
+    rival.request.attempt_id = Uuid::new_v4();
+    assert!(journal.store_signed(rival, expected.clone()).is_err());
     let mut wrong = command.clone();
     wrong.request.release_request_id = Uuid::new_v4();
     assert!(journal.store_signed(wrong, expected.clone()).is_err());

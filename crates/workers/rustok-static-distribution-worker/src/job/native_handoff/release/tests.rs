@@ -44,10 +44,12 @@ async fn native_release_handoff_replays_exact_bundle_without_preparing_or_signin
         .unwrap();
     // Owner admission response could be lost after this durable signed
     // intent. Reopen with the same original request and renewed lease.
+    let mut retry = fixture.qualification.clone();
+    retry.attempt_id = Uuid::new_v4();
     let reopened = ReleaseJournal::new_local(
         dir.path().to_owned(),
         fixture.receipt.clone(),
-        fixture.qualification.clone(),
+        retry,
         &lease,
     )
     .unwrap();

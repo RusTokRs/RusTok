@@ -36,6 +36,7 @@ use crate::{
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct NativeReleaseQualificationCommand {
+    pub attempt_id: Uuid,
     pub context: ModuleCommandContext,
     pub build_id: Uuid,
     pub publication_id: Uuid,
@@ -179,6 +180,7 @@ impl<A: NativeReleaseQualificationAuthorizer, V: NativeReleaseEvidenceVerifier>
     ) -> Result<NativeReleaseQualification, NativeServerPublicationError> {
         if command.context.validate().is_err()
             || command.context.tenant_id.is_some()
+            || command.attempt_id.is_nil()
             || command.build_id.is_nil()
             || command.publication_id.is_nil()
         {

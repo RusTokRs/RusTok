@@ -137,7 +137,12 @@ async fn postgres_generated_native_server_publication_contract() {
             .into_iter()
             .find(|m| m.name() == "m20261227_000359_native_server_publication_intents")
             .unwrap();
+        let bundle_intent = rustok_modules::migrations::migrations()
+            .into_iter()
+            .find(|m| m.name() == "m20261227_000360_native_release_bundle_intents")
+            .unwrap();
         let tx = db.begin().await.unwrap();
+        bundle_intent.down(&SchemaManager::new(&tx)).await.unwrap();
         signing_intent.down(&SchemaManager::new(&tx)).await.unwrap();
         release_admission
             .down(&SchemaManager::new(&tx))
@@ -150,6 +155,7 @@ async fn postgres_generated_native_server_publication_contract() {
             .await
             .unwrap();
         signing_intent.up(&SchemaManager::new(&tx)).await.unwrap();
+        bundle_intent.up(&SchemaManager::new(&tx)).await.unwrap();
         tx.commit().await.unwrap();
         let plane = ModuleControlPlane::new(db.clone());
         let scratch = tempfile::tempdir().unwrap();

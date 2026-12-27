@@ -64,6 +64,7 @@ impl NativeReleaseBundleReference {
 #[serde(deny_unknown_fields)]
 pub struct NativeReleaseBundlePayload {
     contract: String,
+    pub attempt_id: Uuid,
     pub publication: NativeServerPublicationReceipt,
     pub build_evidence: NativeServerBuildEvidenceReference,
     pub test_evidence: NativeReleaseTestEvidenceReference,
@@ -91,6 +92,7 @@ impl NativeReleaseQualification {
     pub fn bundle_payload(&self) -> NativeReleaseBundlePayload {
         NativeReleaseBundlePayload {
             contract: "rustok.native-server.release-bundle".into(),
+            attempt_id: self.command.attempt_id,
             publication: self.publication.clone(),
             build_evidence: self.command.build_evidence.clone(),
             test_evidence: self.command.test_evidence.clone(),
@@ -179,6 +181,22 @@ impl<
             .bundle
             .validate_for(qualification.publication(), qualification.command())?;
         let expected = qualification.bundle_payload();
+        // Refuse an unreserved or substituted attempt before fetching the
+        // complete bundle. Qualification alone never authorizes signing.
+        let tx = begin_fenced_transaction(&self.db).await?;
+        set_platform_scope(&tx).await?;
+        let current_authority = self.authorizer.authorize_admission(&tx, &command).await?;
+        let current =
+            fenced_input_with_authority(tx, &command.qualification, true, current_authority)
+                .await?;
+        if current.authority != qualification.authority
+            || current.receipt != qualification.publication
+            || current.source.release_input().execution_plan() != &qualification.plan
+        {
+            return Err(NativeServerPublicationError::Unauthorized);
+        }
+        publication::require_reservation(&current.tx, &qualification).await?;
+        current.tx.commit().await?;
         let bytes = self
             .verifier
             .verify_bundle(
@@ -204,6 +222,7 @@ impl<
         }
         let backend = SupportedBackend::new(current.tx.get_database_backend())
             .map_err(sea_orm::DbErr::from)?;
+        publication::require_reservation(&current.tx, &qualification).await?;
         let receipt = NativeReleaseAdmissionReceipt {
             command,
             bundle_payload: expected,

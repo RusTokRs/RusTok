@@ -49,6 +49,12 @@ async fn run() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             ledger.close().await?;
             println!("independent Backup writer drain schema initialized");
         }
+        [command, confirm] if command == "init-writer-reconciliation" && confirm == "--confirm" => {
+            let ledger = RecoveryLedger::connect(ControlDatabaseConfig::from_env()?).await?;
+            ledger.initialize_writer_reconciliation().await?;
+            ledger.close().await?;
+            println!("independent Backup writer reconciliation schema initialized");
+        }
         [command, flag, id] if command == "writer-drain-status" && flag == "--claim-id" => {
             let ledger = RecoveryLedger::connect(ControlDatabaseConfig::from_env()?).await?;
             let result = ledger.writer_drain_status(Uuid::parse_str(id)?).await;
@@ -230,7 +236,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         }
         _ => {
             return Err(io::Error::other(
-                "usage: rustok-backup-control init --confirm | init-catalog --confirm | init-vaults --confirm | status --operation-id <uuid> | archive --sha256 <sha256> | archives [--after <sha256>] | init-retention --confirm | hold --archive-sha256 <sha256> --hold-id <uuid> --actor-id <uuid> --reason <manual|investigation|recovery_drill> | release-hold --archive-sha256 <sha256> --hold-id <uuid> --actor-id <uuid> --confirm | hold-status --hold-id <uuid> | archive-holds --archive-sha256 <sha256> [--after <uuid>] | retention-preview --keep-latest <count> --minimum-age-days <days> [--after <sha256>] | init-schedule --confirm | init-capture-publication --confirm | init-writer-drain --confirm | writer-drain-status --claim-id <uuid> | schedule-publication --claim-id <uuid> | schedule-status | schedule-set --request-id <uuid> --actor-id <uuid> --expected-revision <n> --enabled <true|false> --first-due-epoch <utc-seconds> --interval-hours <hours> --vault-id <uuid> | schedule-abandon --claim-id <uuid> --actor-id <uuid> --confirm-no-capture-running",
+                "usage: rustok-backup-control init --confirm | init-catalog --confirm | init-vaults --confirm | status --operation-id <uuid> | archive --sha256 <sha256> | archives [--after <sha256>] | init-retention --confirm | hold --archive-sha256 <sha256> --hold-id <uuid> --actor-id <uuid> --reason <manual|investigation|recovery_drill> | release-hold --archive-sha256 <sha256> --hold-id <uuid> --actor-id <uuid> --confirm | hold-status --hold-id <uuid> | archive-holds --archive-sha256 <sha256> [--after <uuid>] | retention-preview --keep-latest <count> --minimum-age-days <days> [--after <sha256>] | init-schedule --confirm | init-capture-publication --confirm | init-writer-drain --confirm | init-writer-reconciliation --confirm | writer-drain-status --claim-id <uuid> | schedule-publication --claim-id <uuid> | schedule-status | schedule-set --request-id <uuid> --actor-id <uuid> --expected-revision <n> --enabled <true|false> --first-due-epoch <utc-seconds> --interval-hours <hours> --vault-id <uuid> | schedule-abandon --claim-id <uuid> --actor-id <uuid> --confirm-no-capture-running",
             )
             .into());
         }

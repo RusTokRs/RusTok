@@ -118,6 +118,25 @@ async fn run_registry(db: DatabaseConnection) {
         .unwrap();
     tx.commit().await.unwrap();
     registry.validate_ready().await.unwrap();
+    let bundle_migration = rustok_modules::migrations::migrations()
+        .into_iter()
+        .find(|m| m.name() == "m20261227_000360_native_release_bundle_intents")
+        .unwrap();
+    let tx = db.begin().await.unwrap();
+    bundle_migration
+        .down(&sea_orm_migration::SchemaManager::new(&tx))
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    assert!(registry.validate_ready().await.is_err());
+    let tx = db.begin().await.unwrap();
+    bundle_migration
+        .up(&sea_orm_migration::SchemaManager::new(&tx))
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    registry.validate_ready().await.unwrap();
+
     let tls = tls::TlsFixture::new();
     let peer = NativeOwnerPeerBinding {
         worker_id: Uuid::new_v4(),
@@ -358,13 +377,6 @@ async fn run_registry(db: DatabaseConnection) {
     )
     .await
     .unwrap();
-    let other = GrpcNativeBuildOwner::connect_with_tls(
-        endpoint,
-        &tls.client("other"),
-        Duration::from_secs(15),
-    )
-    .await
-    .unwrap();
     primary.check_server(intent.clone()).await.unwrap();
     let mut rival = intent.clone();
     rival.attempt_id = Uuid::new_v4();
@@ -419,6 +431,7 @@ async fn run_registry(db: DatabaseConnection) {
     let (artifact, signature) =
         verifier.sign(test_document(&receipt, &work.execution_plan, build.clone()));
     let release = NativeOwnerReleaseRequest {
+        attempt_id: Uuid::new_v4(),
         build_id: candidate.build_id,
         publication_id: assignment.identity.publication_id,
         release_request_id: assignment.identity.context.idempotency_key,
@@ -454,7 +467,51 @@ async fn run_registry(db: DatabaseConnection) {
         .change_grants(candidate.build_id, no_sign, original_grants)
         .await
         .unwrap();
+    let original_ticket = primary.prepare_bundle(release.clone()).await.unwrap();
+    primary.recheck_bundle(&original_ticket).await.unwrap();
+    let mut rival = release.clone();
+    rival.attempt_id = Uuid::new_v4();
+    assert_eq!(
+        primary
+            .prepare_bundle(rival.clone())
+            .await
+            .unwrap_err()
+            .code(),
+        tonic::Code::FailedPrecondition
+    );
+    // Rebuild the owner and its ephemeral ticket cache. The exact durable
+    // reservation still excludes a rival attempt, even without cached tickets.
+    task.abort();
+    let restarted = Arc::new(NativeBuildOwnerHost::new(
+        ModuleControlPlane::new(db.clone()),
+        RegistryNativeOwnerResolver::new(registry.clone()),
+        verifier.clone(),
+        CasArchiveStore::new(cas.path().to_owned()).unwrap(),
+    ));
+    let (endpoint, task) = tls.serve(restarted).await;
+    let primary = GrpcNativeBuildOwner::connect_with_tls(
+        endpoint.clone(),
+        &tls.client("worker"),
+        Duration::from_secs(15),
+    )
+    .await
+    .unwrap();
+    let other = GrpcNativeBuildOwner::connect_with_tls(
+        endpoint,
+        &tls.client("other"),
+        Duration::from_secs(15),
+    )
+    .await
+    .unwrap();
+    assert!(primary.recheck_bundle(&original_ticket).await.is_err());
+    assert_eq!(
+        primary.prepare_bundle(rival).await.unwrap_err().code(),
+        tonic::Code::FailedPrecondition
+    );
     let ticket = primary.prepare_bundle(release.clone()).await.unwrap();
+    assert_ne!(ticket.ticket_id, original_ticket.ticket_id);
+    assert_eq!(ticket.payload, original_ticket.payload);
+    assert_eq!(ticket.payload_digest, original_ticket.payload_digest);
     primary.recheck_bundle(&ticket).await.unwrap();
     let (artifact, signature) = verifier.sign(ticket.payload.encode().unwrap());
     let admit = NativeOwnerAdmitRequest {
@@ -464,6 +521,40 @@ async fn run_registry(db: DatabaseConnection) {
             signature,
         },
     };
+
+    let mut wrong_attempt = admit.clone();
+    wrong_attempt.request.attempt_id = Uuid::new_v4();
+    assert_eq!(
+        primary
+            .admit_bundle(wrong_attempt)
+            .await
+            .unwrap_err()
+            .code(),
+        tonic::Code::FailedPrecondition
+    );
+    for sql in [
+        "UPDATE module_native_release_bundle_intents SET payload_digest=payload_digest",
+        "DELETE FROM module_native_release_bundle_intents",
+    ] {
+        assert!(db.execute_unprepared(sql).await.is_err(), "{sql}");
+    }
+    if db.get_database_backend() == DbBackend::Sqlite {
+        assert!(db.execute_unprepared("INSERT OR REPLACE INTO module_native_release_bundle_intents SELECT * FROM module_native_release_bundle_intents").await.is_err());
+    } else {
+        assert!(
+            db.execute_unprepared("TRUNCATE module_native_release_bundle_intents")
+                .await
+                .is_err()
+        );
+    }
+    let tx = db.begin().await.unwrap();
+    assert!(
+        bundle_migration
+            .down(&sea_orm_migration::SchemaManager::new(&tx))
+            .await
+            .is_err()
+    );
+    tx.rollback().await.unwrap();
 
     // Revocation in the real database invalidates an issued ticket and
     // admission authority independently. Rotation rejects the old leaf
@@ -535,6 +626,17 @@ async fn run_registry(db: DatabaseConnection) {
         .try_get("", "count")
         .unwrap();
     assert_eq!(count, 1);
+    let reserved: i64 = db
+        .query_one_raw(Statement::from_string(
+            db.get_database_backend(),
+            "SELECT count(*) AS count FROM module_native_release_bundle_intents",
+        ))
+        .await
+        .unwrap()
+        .unwrap()
+        .try_get("", "count")
+        .unwrap();
+    assert_eq!(reserved, 1);
     assert_eq!(
         SeaOrmModuleCompositionService::active_snapshot_on(&db)
             .await

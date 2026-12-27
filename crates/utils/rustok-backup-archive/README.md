@@ -975,9 +975,34 @@ immutable checkpoints. Capture failures after a fully observed clean drain
 attempt to resume the exact original running set; partial stop, daemon loss,
 unexpected restart or uncertain resumption leave an unresolved intent and
 block new claims/abandonment/publication until reconciled. No automatic
-retry or takeover of an ambiguous intent is provided yet. Explicit operator
-reconciliation after a failed stop/resume is a remaining implementation gate.
+retry or takeover of an ambiguous intent is provided. Explicit operator
+reconciliation is available as described below.
 This adapter does not prove fleet completeness, provider/external quiescence,
 mount authority, current operator RBAC or service health. All non-nominated
-writers and external effects must independently be fenced. Targeted real
-disposable Docker fixture CI pending.
+writers and external effects must independently be fenced. [Run 52075225629](https://github.com/RusTokRs/RusTok/actions/runs/52075225629) on `04dff628` passed all 26 exact targeted invocations and scoped formatting. The disposable Docker fixture stopped the initially running container, retained the previously created/stopped container, captured the actual PostgreSQL + Local Storage bytes and resumed only the original running writer with durable stop/resume checkpoints. [Redacted roundtrip evidence](https://github.com/RusTokRs/RusTok/actions/runs/52075225629/artifacts/17962561563).
+
+
+### Interrupted managed writer drain reconciliation
+
+Initialize the independent reconciliation schema before any schedule operation
+after upgrading the writer-drain schema:
+
+    rustok-backup-control init-writer-reconciliation --confirm
+    rustok-backup-control writer-drain-status --claim-id <uuid>
+    rustok-backup-archive reconcile-writers --claim-id <uuid> --actor-id <uuid> --confirm-no-capture-running
+
+The operator must independently confirm the original capture and any delayed
+supervisor command are no longer running. The normal managed capture and
+explicit reconciler also share a claim-scoped PostgreSQL transaction advisory
+lock; a second live operation is refused. A lost database session is not
+proof that the original worker stopped. The independent control ledger first
+records the exact reconciliation actor/intent, then the adapter verifies
+the same daemon and labeled roster. Already running original writers stay
+running; only original running writers with the exact cleanly exited
+incarnation can start. A forced/uncertain exit needs independent operator
+recovery; initially stopped writers must still be identical. On completion,
+record the observed original running/stopped state. Exact completed retries
+return the historical receipt without restarting, conflicting actors refuse.
+The receipt permits explicit claim abandonment without rewinding the firing;
+it never grants successful archive publication. Health, current RBAC,
+external activity and global fleet admission remain separate. Targeted CI pending.

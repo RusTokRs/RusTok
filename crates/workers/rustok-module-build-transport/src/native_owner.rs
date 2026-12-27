@@ -44,6 +44,7 @@ pub struct NativeOwnerRenewRequest {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct NativeOwnerReleaseRequest {
+    pub attempt_id: Uuid,
     pub build_id: Uuid,
     pub publication_id: Uuid,
     pub release_request_id: Uuid,
@@ -53,7 +54,8 @@ pub struct NativeOwnerReleaseRequest {
 
 impl NativeOwnerReleaseRequest {
     pub fn validate(&self) -> Result<(), Status> {
-        if self.build_id.is_nil()
+        if self.attempt_id.is_nil()
+            || self.build_id.is_nil()
             || self.publication_id.is_nil()
             || self.release_request_id.is_nil()
         {
@@ -96,6 +98,7 @@ impl NativeOwnerBundleTicket {
             || self.lease_id.is_nil()
             || self.worker_id.is_nil()
             || &self.request != request
+            || self.payload.attempt_id != request.attempt_id
             || self.payload.publication.command.publication_id != request.publication_id
             || self.payload.publication.command.lease_request.build_id != request.build_id
             || self.payload.publication.command.lease_id != self.lease_id

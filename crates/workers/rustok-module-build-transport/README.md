@@ -36,6 +36,12 @@ The worker checks the same reservation at each external publisher boundary;
 a valid lease by itself is insufficient. The separate server grant and live
 lease are rechecked, and the verified receipt must settle the same attempt.
 
+The final complete bundle also has a separate worker-generated attempt UUID
+and durable owner reservation of the exact qualified payload. Replacing the
+owner process or losing a ticket cannot authorize a rival attempt. Signed
+journal recovery submits only the original admission; the owner independently
+verifies the same payload against the immutable reservation.
+
 ## Trusted native owner host
 
 Build the standalone trusted listener explicitly:

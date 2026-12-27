@@ -93,6 +93,8 @@ server and release UUIDs and locally expected worker identity; the owner
 resolves the release context. No raw signature/publisher endpoint is exported
 for an unfenced native server build. The launcher binary
 `rustok-native-release-worker` returns the worker-facing admission receipt.
-One canonical journal binds the assignment/payload digests and exact signed
-refs; recovery never reconstructs a sealed permit or re-signs an incomplete
-attempt. Installation/activation is a different owner operation.
+One canonical journal binds the assignment/payload digests, separate bundle
+attempt UUID and exact signed refs. The owner reserves that exact attempt and
+qualified payload before signing; a rival fresh directory cannot use a
+previous reservation. Signed recovery retains the original attempt UUID
+and never reconstructs a sealed permit or re-signs an incomplete attempt. Installation/activation is a different owner operation.

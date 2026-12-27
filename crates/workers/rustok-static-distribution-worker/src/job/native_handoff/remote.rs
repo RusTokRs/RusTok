@@ -217,6 +217,7 @@ impl NativeServerHandoff<'_> {
             return Err(NativeServerHandoffError::InvalidAttempt);
         }
         let release = NativeOwnerReleaseRequest {
+            attempt_id: Uuid::new_v4(),
             build_id: lease.build_id,
             publication_id: request.server.publication_id,
             release_request_id: request.release_request_id,
@@ -264,6 +265,7 @@ impl NativeServerHandoff<'_> {
         if admitted.request != signed.command.request
             || admitted.bundle != signed.command.bundle
             || admitted.payload_digest != signed.payload_digest
+            || admitted.bundle_payload.attempt_id != signed.command.request.attempt_id
             || admitted.bundle_payload.publication != server.publication
             || admitted.bundle_payload.build_evidence != signed.command.request.build_evidence
             || admitted.bundle_payload.test_evidence != signed.command.request.test_evidence

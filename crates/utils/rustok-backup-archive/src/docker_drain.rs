@@ -1,7 +1,10 @@
 //! Explicit local Docker writer supervisor. Never discovers authority from
 //! arbitrary containers; trusted deployment config pins the daemon and roster.
 use anyhow::{Context, Result, ensure};
-use rustok_backup::{CaptureStart, DockerWriter, WriterDrainPlan};
+use rustok_backup::{
+    CaptureStart, DockerWriter, RecoveryLedger, WriterDrainPlan, WriterDrainStatus,
+    WriterReconcileRequest,
+};
 use serde::Deserialize;
 use std::process::{Command, Stdio};
 
@@ -258,4 +261,98 @@ impl DockerWriterConfig {
         }
         Ok(())
     }
+    /// Resume a partial or lost-response drain only after the operator
+    /// independently established that the original capture cannot run.
+    /// Start only exact original running, cleanly exited incarnations.
+    fn reconcile(&self, plan: &WriterDrainPlan) -> Result<Vec<DockerWriter>> {
+        self.require_plan(plan)?;
+        let mut args = vec!["start"];
+        for before in &plan.writers {
+            let state = self.inspect(&before.id)?;
+            if before.status == "running" {
+                if state.status == "running" {
+                    ensure!(
+                        !state.oom_killed,
+                        "running Docker writer requires operator investigation"
+                    );
+                } else {
+                    ensure!(
+                        state.status == "exited"
+                            && state.exit_code == 0
+                            && !state.oom_killed
+                            && state.started_at == before.started_at
+                            && state.finished_at != before.finished_at
+                            && state.restart_count == before.restart_count,
+                        "ambiguous or failed Docker exit requires independent operator recovery"
+                    );
+                    args.push(&before.id);
+                }
+            } else {
+                ensure!(
+                    state.status == before.status
+                        && state.started_at == before.started_at
+                        && state.finished_at == before.finished_at
+                        && state.restart_count == before.restart_count,
+                    "previously stopped Docker writer changed"
+                );
+            }
+        }
+        if args.len() > 1 {
+            docker(&args, 60)?;
+        }
+        self.require_plan(plan)?;
+        let mut observed = Vec::new();
+        for before in &plan.writers {
+            let state = self.inspect(&before.id)?;
+            ensure!(
+                state.status == before.status && !state.oom_killed,
+                "original writer running/stopped state not restored"
+            );
+            let current = DockerWriter {
+                id: state.id,
+                status: state.status,
+                started_at: state.started_at,
+                finished_at: state.finished_at,
+                restart_count: state.restart_count,
+            };
+            ensure!(
+                before.status == "running" || current == *before,
+                "previously stopped Docker writer changed"
+            );
+            observed.push(current);
+        }
+        Ok(observed)
+    }
+}
+
+/// Caller explicitly confirms the original capture process and its effects
+/// are no longer running. This restores writers, not a successful backup.
+pub async fn reconcile_writer_drain(
+    control: &RecoveryLedger,
+    request: &WriterReconcileRequest,
+    config: DockerWriterConfig,
+) -> Result<WriterDrainStatus> {
+    let guard = control.acquire_writer_operation(request.claim_id).await?;
+    let result: Result<WriterDrainStatus> = async {
+        guard.verify().await?;
+        let pending = control
+            .begin_writer_reconciliation(request.claim_id, request.actor_id)
+            .await?;
+        if pending
+            .reconciliation
+            .as_ref()
+            .is_some_and(|r| r.observed.is_some())
+        {
+            return Ok(pending);
+        }
+        let plan = pending.plan;
+        let observed = tokio::task::spawn_blocking(move || config.reconcile(&plan)).await??;
+        guard.verify().await?;
+        Ok(control
+            .finish_writer_reconciliation(request.claim_id, request.actor_id, &observed)
+            .await?)
+    }
+    .await;
+    guard.release().await?;
+    result
 }

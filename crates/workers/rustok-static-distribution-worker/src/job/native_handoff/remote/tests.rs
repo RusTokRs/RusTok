@@ -78,6 +78,7 @@ impl Scenario {
             expected_worker_id: fixture.lease.worker_id,
         };
         let release = NativeOwnerReleaseRequest {
+            attempt_id: fixture.qualification.attempt_id,
             build_id: fixture.lease.build_id,
             publication_id: request.server.publication_id,
             release_request_id: request.release_request_id,
@@ -89,6 +90,7 @@ impl Scenario {
         let roles_digest = ModuleStaticDistributionBuildEvidence::role_set_digest(&roles).unwrap();
         let payload: NativeReleaseBundlePayload = serde_json::from_value(json!({
             "contract":"rustok.native-server.release-bundle",
+            "attempt_id":release.attempt_id,
             "publication":fixture.receipt,
             "build_evidence":release.build_evidence,
             "test_evidence":release.test_evidence,
@@ -140,12 +142,20 @@ struct OwnerFixture {
     peer: PeerCertificateFingerprint,
     lease: Mutex<NativeCandidateLease>,
     admits: Mutex<Vec<NativeOwnerAdmitRequest>>,
+    prepared: Mutex<Option<NativeOwnerBundleTicket>>,
     prepares: AtomicUsize,
     records: AtomicUsize,
     renewals: AtomicUsize,
     rechecks: AtomicUsize,
 }
 impl OwnerFixture {
+    fn current_ticket(&self) -> NativeOwnerBundleTicket {
+        self.prepared
+            .lock()
+            .unwrap()
+            .clone()
+            .unwrap_or_else(|| self.scenario.ticket.clone())
+    }
     fn check(&self, peer: &PeerCertificateFingerprint) -> Result<(), Status> {
         if peer != &self.peer {
             return Err(Status::permission_denied("wrong fixture TLS worker"));
@@ -222,11 +232,23 @@ impl NativeBuildOwnerPort for OwnerFixture {
         request: NativeOwnerReleaseRequest,
     ) -> Result<NativeOwnerBundleTicket, Status> {
         self.check(peer)?;
-        if request != self.scenario.ticket.request || !self.admits.lock().unwrap().is_empty() {
+        let mut ticket = self.scenario.ticket.clone();
+        ticket.request.attempt_id = request.attempt_id;
+        if request != ticket.request || !self.admits.lock().unwrap().is_empty() {
             return Err(Status::permission_denied("wrong/already settled release"));
         }
+        ticket.payload.attempt_id = request.attempt_id;
+        ticket.payload_digest = crate::job::digest_bytes(&ticket.payload.encode().unwrap());
+        let mut prepared = self.prepared.lock().unwrap();
+        if let Some(previous) = prepared.as_ref() {
+            if previous != &ticket {
+                return Err(Status::failed_precondition("competing release attempt"));
+            }
+        } else {
+            *prepared = Some(ticket.clone());
+        }
         self.prepares.fetch_add(1, Ordering::SeqCst);
-        Ok(self.scenario.ticket.clone())
+        Ok(ticket)
     }
     async fn recheck_bundle(
         &self,
@@ -234,7 +256,7 @@ impl NativeBuildOwnerPort for OwnerFixture {
         request: NativeOwnerBundleRecheck,
     ) -> Result<NativeOwnerBundleConfirmation, Status> {
         self.check(peer)?;
-        if request != self.scenario.ticket.recheck_request()
+        if request != self.current_ticket().recheck_request()
             || !self.admits.lock().unwrap().is_empty()
         {
             return Err(Status::permission_denied("wrong/already settled ticket"));
@@ -251,9 +273,8 @@ impl NativeBuildOwnerPort for OwnerFixture {
         request: NativeOwnerAdmitRequest,
     ) -> Result<NativeOwnerAdmissionReceipt, Status> {
         self.check(peer)?;
-        if request.request != self.scenario.ticket.request
-            || request.bundle != self.scenario.fixture.bundle
-        {
+        let ticket = self.current_ticket();
+        if request.request != ticket.request || request.bundle != self.scenario.fixture.bundle {
             return Err(Status::permission_denied("wrong signed intent"));
         }
         let mut commands = self.admits.lock().unwrap();
@@ -266,8 +287,8 @@ impl NativeBuildOwnerPort for OwnerFixture {
         Ok(NativeOwnerAdmissionReceipt {
             request: request.request,
             bundle: request.bundle,
-            bundle_payload: self.scenario.ticket.payload.clone(),
-            payload_digest: self.scenario.ticket.payload_digest.clone(),
+            bundle_payload: ticket.payload,
+            payload_digest: ticket.payload_digest,
         })
     }
 }
@@ -365,6 +386,7 @@ async fn tls_owner(
         scenario,
         peer,
         admits: Mutex::new(Vec::new()),
+        prepared: Mutex::new(None),
         prepares: AtomicUsize::new(0),
         records: AtomicUsize::new(0),
         renewals: AtomicUsize::new(0),
@@ -478,7 +500,7 @@ async fn native_remote_real_mtls_replays_journal_without_signing_after_lost_admi
     assert_eq!(recovered.bundle, owner.scenario.fixture.bundle);
     assert_eq!(
         recovered.payload_digest,
-        owner.scenario.ticket.payload_digest
+        owner.current_ticket().payload_digest
     );
     assert_eq!(owner.prepares.load(Ordering::SeqCst), 1);
     assert_eq!(owner.rechecks.load(Ordering::SeqCst), 1);
@@ -568,6 +590,76 @@ async fn native_remote_incomplete_bundle_intent_never_signs_again() {
     assert_eq!(owner.prepares.load(Ordering::SeqCst), 1);
     assert_eq!(owner.rechecks.load(Ordering::SeqCst), 1);
     assert!(owner.admits.lock().unwrap().is_empty());
+    task.abort();
+}
+
+#[tokio::test]
+async fn native_remote_bundle_rival_directory_refused_before_second_publisher() {
+    let first_dir = private_dir();
+    let rival_dir = private_dir();
+    let scenario = Scenario::new();
+    scenario.seed_server(first_dir.path());
+    scenario.seed_server(rival_dir.path());
+    let request = scenario.request.clone();
+    let (client, owner, task, _material) = tls_owner(scenario).await;
+    let config = crate::contract_tests::sample_job_config();
+    let first = NativeServerHandoff {
+        job_dir: first_dir.path(),
+        config: &config,
+        admin_tools: None,
+    };
+    let (receipt, lease) = first
+        .run_server(
+            request.server.clone(),
+            &client,
+            Some(request.expected_worker_id),
+        )
+        .await
+        .unwrap();
+    let client_ref = &client;
+    let failed = first
+        .drive_remote_bundle(
+            request.clone(),
+            receipt,
+            lease,
+            &client,
+            |ticket| async move {
+                client_ref.recheck_bundle(&ticket).await?;
+                Err(NativeServerHandoffError::InvalidAttempt)
+            },
+        )
+        .await;
+    assert!(failed.is_err());
+    assert_eq!(owner.prepares.load(Ordering::SeqCst), 1);
+    let rival = NativeServerHandoff {
+        job_dir: rival_dir.path(),
+        config: &config,
+        admin_tools: None,
+    };
+    let (receipt, lease) = rival
+        .run_server(
+            request.server.clone(),
+            &client,
+            Some(request.expected_worker_id),
+        )
+        .await
+        .unwrap();
+    let refused = rival
+        .drive_remote_bundle(request, receipt, lease, &client, |_| async {
+            panic!("a different journal may not enter the publisher")
+        })
+        .await;
+    assert!(
+        matches!(refused, Err(NativeServerHandoffError::RemoteOwner(ref status)) if status.code()==tonic::Code::FailedPrecondition)
+    );
+    assert_eq!(owner.prepares.load(Ordering::SeqCst), 1);
+    assert_eq!(owner.rechecks.load(Ordering::SeqCst), 1);
+    assert!(
+        !rival_dir
+            .path()
+            .join("native-release-bundle-attempt.json")
+            .exists()
+    );
     task.abort();
 }
 
