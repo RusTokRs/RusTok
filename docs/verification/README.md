@@ -158,7 +158,8 @@ The connected native registry review extends the same exact real
 operator-read fixture for host admission, missing optional/always-on,
 additional owners, changed/equal versions, absent passport, missing target
 registry, strict decoder and unchanged catalog/schedule. The mounted Core
-schema guard covers the new query. Evidence is pending. This is not actual
+schema guard covers the new query. [Roundtrip 52162413945](https://github.com/RusTokRs/RusTok/actions/runs/52162413945) on `93c366a` passed all 38 exact targeted invocations and scoped formatting, including the real operator registry review. The first run's fixture expected the wrong internal error code; the canonical error code assertion was corrected without weakening the refusal. [Core 52161648185](https://github.com/RusTokRs/RusTok/actions/runs/52161648185) passed both jobs, including the actual mounted guard. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52162413945/artifacts/17997865363).
+This is not actual
 migration or restore admission.
 
 The [Platform Backup Roundtrip workflow](../../.github/workflows/platform-backup-roundtrip.yml)
