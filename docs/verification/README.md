@@ -150,8 +150,16 @@ diagnostic archive passport: absent-schema refusal without a catalog row,
 explicit upgrade of a populated historical catalog, exact byte-derived
 backfill and conflict/immutability refusal. The scheduled and manual actual
 archive fixtures compare their registered passport to the verified stream.
-Passport-extension evidence is pending; no serving or migration authority
-is inferred.
+[Roundtrip 52159511373](https://github.com/RusTokRs/RusTok/actions/runs/52159511373)
+passed all 38 exact invocations and scoped formatting, including extended
+historical registration and physical worker checks.
+[Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52159511373/artifacts/17995769840).
+The connected native registry review extends the same exact real
+operator-read fixture for host admission, missing optional/always-on,
+additional owners, changed/equal versions, absent passport, missing target
+registry, strict decoder and unchanged catalog/schedule. The mounted Core
+schema guard covers the new query. Evidence is pending. This is not actual
+migration or restore admission.
 
 The [Platform Backup Roundtrip workflow](../../.github/workflows/platform-backup-roundtrip.yml)
 runs exact archive/refusal and module composition preview controls and the real isolated PostgreSQL +

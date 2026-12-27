@@ -22,6 +22,10 @@ checkpoints, not cutover or serving permission.
   schema. Status/cancellation remain available with admission disabled.
   Only the independently configured worker claims the request; no claim,
   source or mount parameters are accepted by connected callers.
+- `rustok-backup-ports::BackupRestoreReviewPort`: read-only exact passport
+  versus current native host registry; source/target membership and registry
+  version diagnostics only. No installed-release, tenant activation,
+  migration or restore admission.
 - `ControlDatabaseConfig`: independently configured private control database
   URI and pinned physical identity.
 - `RecoveryLedger::initialize`: explicit initialization of a new empty

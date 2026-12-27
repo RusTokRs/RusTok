@@ -554,3 +554,100 @@ mod manual_tests {
         assert!(decode_manual_status(expired, id, None).is_ok());
     }
 }
+
+/// Decode a complete exact native registry review. Nullable fields must be
+/// explicitly present; omission must not masquerade as a missing owner.
+pub fn decode_restore_review(
+    payload: Value,
+    archive_sha256: &str,
+) -> Result<crate::BackupRestoreReview, crate::BackupRestoreReviewError> {
+    use crate::{
+        BackupRestoreModuleReview, BackupRestoreReview, BackupRestoreReviewError,
+        BackupRestoreVersionRelation, validate_restore_review,
+    };
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase", deny_unknown_fields)]
+    struct WireReview {
+        archive_sha256: String,
+        source_composition_sha256: String,
+        migration_journal_sha256: String,
+        migration_count: u32,
+        modules: Vec<WireModule>,
+        membership_complete: bool,
+        migration_compatibility_verified: bool,
+        restore_authorized: bool,
+    }
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase", deny_unknown_fields)]
+    struct WireModule {
+        slug: String,
+        source_always_on: Option<bool>,
+        source_default_enabled: Option<bool>,
+        source_declared_version: Option<String>,
+        source_registry_version: Option<String>,
+        target_always_on: Option<bool>,
+        target_registry_version: Option<String>,
+        version_relation: WireRelation,
+    }
+    #[derive(Deserialize)]
+    #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+    enum WireRelation {
+        NotComparable,
+        UnknownSource,
+        Equal,
+        Different,
+    }
+    let rows = payload
+        .get("modules")
+        .and_then(Value::as_array)
+        .ok_or(BackupRestoreReviewError::Unavailable)?;
+    if rows.len() > 512
+        || rows.iter().any(|row| {
+            [
+                "sourceAlwaysOn",
+                "sourceDefaultEnabled",
+                "sourceDeclaredVersion",
+                "sourceRegistryVersion",
+                "targetAlwaysOn",
+                "targetRegistryVersion",
+            ]
+            .iter()
+            .any(|key| row.get(*key).is_none())
+        })
+    {
+        return Err(BackupRestoreReviewError::Unavailable);
+    }
+    let wire: WireReview =
+        serde_json::from_value(payload).map_err(|_| BackupRestoreReviewError::Unavailable)?;
+    validate_restore_review(
+        BackupRestoreReview {
+            archive_sha256: wire.archive_sha256,
+            source_composition_sha256: wire.source_composition_sha256,
+            migration_journal_sha256: wire.migration_journal_sha256,
+            migration_count: wire.migration_count,
+            modules: wire
+                .modules
+                .into_iter()
+                .map(|row| BackupRestoreModuleReview {
+                    slug: row.slug,
+                    source_always_on: row.source_always_on,
+                    source_default_enabled: row.source_default_enabled,
+                    source_declared_version: row.source_declared_version,
+                    source_registry_version: row.source_registry_version,
+                    target_always_on: row.target_always_on,
+                    target_registry_version: row.target_registry_version,
+                    version_relation: match row.version_relation {
+                        WireRelation::NotComparable => BackupRestoreVersionRelation::NotComparable,
+                        WireRelation::UnknownSource => BackupRestoreVersionRelation::UnknownSource,
+                        WireRelation::Equal => BackupRestoreVersionRelation::Equal,
+                        WireRelation::Different => BackupRestoreVersionRelation::Different,
+                    },
+                })
+                .collect(),
+            membership_complete: wire.membership_complete,
+            migration_compatibility_verified: wire.migration_compatibility_verified,
+            restore_authorized: wire.restore_authorized,
+        },
+        archive_sha256,
+    )
+}

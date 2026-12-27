@@ -474,6 +474,7 @@ mod backup_contract_tests {
         .finish();
         for operation in [
             "{ backupOverview { captureAuthorized } }",
+            r#"{ backupRestoreReview(archiveSha256:"invalid") { restoreAuthorized } }"#,
             "{ backupScheduleSettings { enrolledVaultIds } }",
             "{ backupManualCaptureSettings { vaultId } }",
             r#"{ backupManualCaptureStatus(requestId:"00000000-0000-0000-0000-000000000001") { state } }"#,

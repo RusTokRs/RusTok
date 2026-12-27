@@ -1,0 +1,21 @@
+query BackupRestoreReview($archiveSha256: String!) {
+  backupRestoreReview(archiveSha256: $archiveSha256) {
+    archiveSha256
+    sourceCompositionSha256
+    migrationJournalSha256
+    migrationCount
+    membershipComplete
+    migrationCompatibilityVerified
+    restoreAuthorized
+    modules {
+      slug
+      sourceAlwaysOn
+      sourceDefaultEnabled
+      sourceDeclaredVersion
+      sourceRegistryVersion
+      targetAlwaysOn
+      targetRegistryVersion
+      versionRelation
+    }
+  }
+}
