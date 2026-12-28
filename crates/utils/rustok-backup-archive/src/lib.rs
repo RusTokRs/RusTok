@@ -48,7 +48,7 @@ pub use restore_db::{
 pub use restore_storage::{LocalStorageVerification, restore_local_storage, verify_local_storage};
 pub use restored_request::{
     prepare_full_migration_request, prepare_partial_migration_request,
-    prepare_standard_scope_review,
+    prepare_standard_scope_review, preview_restored_history,
 };
 pub use reviewed_import::{
     ExcludedOptionalModule, ReviewedRestorePlan, ReviewedRestorePreview, preview_full_restore,

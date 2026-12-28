@@ -47,6 +47,12 @@
 - `MigrationInventoryError`: typed failures for ambiguous identities/owners,
   foreign/absent or duplicate declarations, duplicate edges, missing dependency
   targets, cycles, and invalid order. Construction and export execute no SQL.
+- `execution::RestoredHistoryCandidate` / `RestoredHistoryRequest`: bounded,
+  checksum-bound pre-import candidate without an isolated database identity
+  or authority. `review_restored_history_candidate` checks separately selected
+  archive/manifest identities and the exact linked inventory through
+  `plan_restored_migrations`, returning `RestoredHistoryReview` with all
+  execution/restore/serving flags false.
 - `execution::StepRunner` (also with `--no-default-features`): owns a single,
   non-reconnecting PostgreSQL session and its migration writer lock.
   `connect(url, migrations)` validates a nonempty unique transactional plan and
@@ -172,4 +178,3 @@ observer:
     - `cargo test -p rustok-migrations --test payment_provider_event_recovery_smoke`: 2 passed.
     - `cargo test -p rustok-migrations --test payment_provider_event_replay_smoke`: 1 passed.
   - Clippy verification: 0 warnings with `-D warnings`.
-

@@ -27,6 +27,125 @@ pub struct CapturedMigration {
     pub owner: MigrationOwner,
 }
 
+/// Exact pre-import history candidate; no database identity or execution
+/// permit exists yet. The archive owner derives it from verified bytes and
+/// reviewed source evidence. It must be checked against the linked inventory.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RestoredHistoryRequest {
+    pub archive_sha256: String,
+    pub target_manifest_sha256: String,
+    pub import_acknowledgement_sha256: String,
+    pub target_inventory_sha256: String,
+    pub captured: Vec<CapturedMigration>,
+    pub excluded_modules: Vec<String>,
+    pub steps: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RestoredHistoryCandidate {
+    pub request: RestoredHistoryRequest,
+    pub acknowledgement_sha256: String,
+    pub execution_authorized: bool,
+    pub restore_authorized: bool,
+    pub serving_authorized: bool,
+}
+
+impl RestoredHistoryCandidate {
+    pub fn new(request: RestoredHistoryRequest) -> Result<Self> {
+        if ![
+            &request.archive_sha256,
+            &request.target_manifest_sha256,
+            &request.import_acknowledgement_sha256,
+            &request.target_inventory_sha256,
+        ]
+        .iter()
+        .all(|value| valid_digest(value))
+            || request.captured.is_empty()
+            || request.captured.len().saturating_add(request.steps.len()) > MAX_HISTORY
+            || request.excluded_modules.len() > 256
+        {
+            return Err(invalid("invalid pre-import history candidate"));
+        }
+        let acknowledgement_sha256 = digest(&serde_json::to_vec(&request)?);
+        Ok(Self {
+            request,
+            acknowledgement_sha256,
+            execution_authorized: false,
+            restore_authorized: false,
+            serving_authorized: false,
+        })
+    }
+
+    pub fn read(reader: impl Read) -> Result<Self> {
+        let mut bytes = Vec::new();
+        const LIMIT: u64 = 8 * 1024 * 1024;
+        reader.take(LIMIT + 1).read_to_end(&mut bytes)?;
+        if bytes.len() as u64 > LIMIT {
+            return Err(invalid("pre-import history candidate too large"));
+        }
+        Ok(serde_json::from_slice(&bytes)?)
+    }
+}
+
+/// A linked target's read-only review is not release/source provenance,
+/// current operator authorization, a database observation, or a restore permit.
+#[derive(Debug, PartialEq, Eq, serde::Serialize)]
+pub struct RestoredHistoryReview {
+    pub acknowledgement_sha256: String,
+    pub archive_sha256: String,
+    pub target_manifest_sha256: String,
+    pub target_inventory_sha256: String,
+    pub migration_plan: RestoredMigrationPlan,
+    pub execution_authorized: bool,
+    pub restore_authorized: bool,
+    pub serving_authorized: bool,
+}
+
+/// Compare the candidate's exact captured owners, history, prerequisites and
+/// pending steps to the actual linked inventory, without a database connection.
+pub fn review_restored_history_candidate(
+    inventory: &MigrationInventory,
+    candidate: &RestoredHistoryCandidate,
+    expected_archive_sha256: &str,
+    expected_target_manifest_sha256: &str,
+    acknowledgement: &str,
+) -> Result<RestoredHistoryReview> {
+    let canonical = RestoredHistoryCandidate::new(candidate.request.clone())?;
+    let request = &candidate.request;
+    if candidate.execution_authorized
+        || candidate.restore_authorized
+        || candidate.serving_authorized
+        || canonical.acknowledgement_sha256 != acknowledgement
+        || candidate.acknowledgement_sha256 != acknowledgement
+        || request.archive_sha256 != expected_archive_sha256
+        || request.target_manifest_sha256 != expected_target_manifest_sha256
+        || restored_inventory_sha256(inventory)? != request.target_inventory_sha256
+    {
+        return Err(invalid(
+            "pre-import candidate differs from selected archive, target or linked inventory",
+        ));
+    }
+    let migration_plan =
+        plan_restored_migrations(inventory, &request.captured, &request.excluded_modules)?;
+    if migration_plan.pending != request.steps {
+        return Err(invalid(
+            "pre-import steps differ from exact linked target plan",
+        ));
+    }
+    Ok(RestoredHistoryReview {
+        acknowledgement_sha256: canonical.acknowledgement_sha256,
+        archive_sha256: request.archive_sha256.clone(),
+        target_manifest_sha256: request.target_manifest_sha256.clone(),
+        target_inventory_sha256: request.target_inventory_sha256.clone(),
+        migration_plan,
+        execution_authorized: false,
+        restore_authorized: false,
+        serving_authorized: false,
+    })
+}
+
 /// Untrusted operational restriction. The recovery owner must independently
 /// admit the exact target, archive, source code/schema, and optional exclusions.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
