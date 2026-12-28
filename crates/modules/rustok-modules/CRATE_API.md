@@ -204,8 +204,16 @@ and makes injected clock/ID/event-writer infrastructure request-dependent.
   the host-only `reconcile_absent` operation. It accepts an exact existing
   direct allocation and independently verified terminal evidence, observes
   absence outside the owner transaction, then rechecks authority/identity
-  and commits one immutable receipt plus one-way abandonment. It never
-  deletes bytes or accepts restore/migration keys, and has no default host
+  and commits one immutable receipt plus one-way abandonment. Migration
+  000364 can be rolled back only with a globally empty direct receipt ledger
+  under the transactional allocation/receipt fence; it restores the
+  preceding restore-only guard without modifying any physical identity.
+  A recorded direct receipt permanently refuses schema rollback. Targeted
+  SQLite and PostgreSQL 17.12 rollback/reapply tests passed (2/2): existing
+  and newly abandoned restore keys stay terminal, empty direct ledger can
+  roll back, a direct receipt refuses rollback, and PostgreSQL rejects
+  a stale snapshot or concurrent writer. It never deletes bytes or accepts
+  restore/migration keys, and has no default host
   verifier. These checks do not prove external process/traffic/provider
   quiescence or replace independent hold/continuity policy.
 - `ModuleControlPlane::queue_drain(authorizer)` owns a bounded,

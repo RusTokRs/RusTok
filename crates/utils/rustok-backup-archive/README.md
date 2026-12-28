@@ -1114,3 +1114,5 @@ from the signed target inventory; any unexplained contributor or attempt to
 exclude retained shared schema fails. No module is installed or enabled by
 this diagnostic. Removing a previously registered optional runtime while
 retaining its schema remains a separate admission policy.
+
+[Roundtrip 52251676681](https://github.com/RusTokRs/RusTok/actions/runs/52251676681) on `f5edd6a` passed all 38 exact targeted invocations and scoped formatting. The historical schema-only fixture verified fresh isolated import and two forward steps, preserved original rows, journal timestamps and object hash, and refused unexplained or forged contributors before database creation. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52251676681/artifacts/18031924272).

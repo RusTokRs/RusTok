@@ -37,4 +37,4 @@ and observed versions. The shared authenticated gateway sends only the exact
 digest and validates the report before rendering. Missing passport, missing
 archive, permission refusal and unavailable control have distinct messages.
 No migration, tenant activation or restoration authorization is inferred.
-Targeted CI evidence pending.
+[Admin 52249435701](https://github.com/RusTokRs/RusTok/actions/runs/52249435701) on `5ec5363` passed both exact owner jobs (including actual compiled Core SSR registration) and all six real Chromium scenarios (54.5 s). Both existing shared grids displayed the exact ordered archive module comparison; the mounted native review, host permission refusal, URL/cursor selection, schedule and manual request replay/cancellation passed. The independent PostgreSQL assertions verified 26 unchanged archives, two schedule revisions, two manual requests, and no claims or publications. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52249435701/artifacts/18034825253).
