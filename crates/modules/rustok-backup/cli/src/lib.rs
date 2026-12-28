@@ -3,7 +3,7 @@ mod transport;
 
 use rustok_backup_ports::{
     BackupManualCapturePort, BackupManualCaptureRequest, BackupOverviewRequest, BackupReadPort,
-    BackupScheduleChangeRequest, BackupSchedulePort, valid_archive_digest,
+    BackupRestoreReviewPort, BackupScheduleChangeRequest, BackupSchedulePort, valid_archive_digest,
 };
 use rustok_cli_core::{
     CliCoreError, CliCoreResult, CommandDescriptor, CommandOutcome, CommandProvider, CommandRequest,
@@ -38,6 +38,7 @@ fn failed(message: &'static str) -> CliCoreError {
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum ConnectedAction {
     Overview(BackupOverviewRequest),
+    RestoreReview(String),
     ManualSettings,
     Create(BackupManualCaptureRequest),
     Status(Uuid),
@@ -91,6 +92,7 @@ fn parse(request: &CommandRequest) -> CliCoreResult<(reqwest::Url, ConnectedActi
     }
     let allowed: &[&str] = match request.name.as_str() {
         "overview" => &["endpoint", "limit", "after"],
+        "restore-review" => &["endpoint", "archive_sha256"],
         "manual-settings" | "schedule-settings" => &["endpoint"],
         "create" => &["endpoint", "request_id", "vault_id"],
         "status" | "cancel" => &["endpoint", "request_id"],
@@ -147,6 +149,17 @@ fn parse(request: &CommandRequest) -> CliCoreResult<(reqwest::Url, ConnectedActi
                 })
                 .transpose()?;
             ConnectedAction::Overview(BackupOverviewRequest { after, limit })
+        }
+        "restore-review" => {
+            let digest = required_string(
+                options,
+                "archive_sha256",
+                "Expected --archive-sha256 archive digest",
+            )?;
+            if !valid_archive_digest(digest) {
+                return Err(invalid("Expected --archive-sha256 archive digest"));
+            }
+            ConnectedAction::RestoreReview(digest.to_owned())
         }
         "manual-settings" => ConnectedAction::ManualSettings,
         "create" => ConnectedAction::Create(BackupManualCaptureRequest {
@@ -216,6 +229,7 @@ impl CommandProvider for BackupCommandProvider {
     fn commands(&self) -> Vec<CommandDescriptor> {
         [
             ("overview","Read the installation Backup catalog and schedule through authenticated host GraphQL"),
+            ("restore-review","Compare one exact archive with the current native registry; diagnostic only (host Read or Manage)"),
             ("manual-settings","Read the configured manual backup destination (host Manage)"),
             ("create","Submit one exact manual backup request; acceptance is not completed capture (host Manage)"),
             ("status","Read one exact manual backup request by UUID (host Manage)"),
@@ -243,6 +257,7 @@ impl CommandProvider for BackupCommandProvider {
         let client = ConnectedBackupClient::new(endpoint, &secret)?;
         match action {
             ConnectedAction::Overview(request) => outcome(client.overview(request).await),
+            ConnectedAction::RestoreReview(digest) => outcome(client.review_restore(digest).await),
             ConnectedAction::ManualSettings => outcome(client.manual_settings().await),
             ConnectedAction::Create(request) => outcome(client.request_capture(request).await),
             ConnectedAction::Status(id) => outcome(client.capture_status(id).await),
@@ -271,7 +286,7 @@ mod tests {
     fn explicit_target_rejects_unsafe_urls_and_unknown_inputs_before_credentials() {
         let provider = BackupCommandProvider;
         let descriptors = provider.commands();
-        assert_eq!(descriptors.len(), 7);
+        assert_eq!(descriptors.len(), 8);
         assert!(
             descriptors
                 .iter()
@@ -307,6 +322,33 @@ mod tests {
                 .extend(extra.as_object().unwrap().clone());
             assert!(parse(&request("overview", options)).is_err());
         }
+        let sha = "a".repeat(64);
+        let endpoint = "https://example.test/api/graphql";
+        assert_eq!(
+            parse(&request(
+                "restore-review",
+                json!({"endpoint":endpoint,"archive_sha256":sha})
+            ))
+            .unwrap()
+            .1,
+            ConnectedAction::RestoreReview(sha.clone())
+        );
+        for options in [
+            json!({"endpoint":endpoint}),
+            json!({"endpoint":endpoint,"archive_sha256":"A".repeat(64)}),
+            json!({"endpoint":endpoint,"archive_sha256":"../archive.tar"}),
+            json!({"endpoint":endpoint,"archive_sha256":sha,"target_modules":["backup"]}),
+            json!({"endpoint":endpoint,"archive_sha256":sha,"force":true}),
+            json!({"endpoint":endpoint,"archive_sha256":sha,"tenant_id":"forbidden"}),
+        ] {
+            assert!(parse(&request("restore-review", options)).is_err());
+        }
+        let mut dry = request(
+            "restore-review",
+            json!({"endpoint":endpoint,"archive_sha256":sha}),
+        );
+        dry.dry_run = true;
+        assert!(parse(&dry).is_err());
         let (_, action) = parse(&request(
             "overview",
             json!({"endpoint":"http://127.0.0.1:12000/api/graphql","limit":"1"}),

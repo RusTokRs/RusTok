@@ -385,6 +385,20 @@ operator-read fixture checks missing optional, missing always-on, extra,
 changed/equal versions, unknown version decoding, exact digest, host scope
 denial, missing passport/registry, no changes to catalog or schedule, and
 native/GraphQL parity; mounted Core guard includes this new query.
-Targeted CI is pending. Connected CLI and both Admin displays, target
+[Roundtrip 52162413945](https://github.com/RusTokRs/RusTok/actions/runs/52162413945) on `93c366a` passed all 38 exact targeted invocations and scoped formatting, including the real operator registry review. The first run's fixture expected the wrong internal error code; the canonical error code assertion was corrected without weakening the refusal. [Core 52161648185](https://github.com/RusTokRs/RusTok/actions/runs/52161648185) passed both jobs, including the actual mounted guard. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52162413945/artifacts/17997865363).
+[Admin regression 52161648212](https://github.com/RusTokRs/RusTok/actions/runs/52161648212) on `e97d3f7` passed both owner jobs and all six existing Chromium catalog, schedule and manual scenarios (1.3 minutes); the new review field has not yet been connected to the clients. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52161648212/artifacts/18000325644).
+Connected CLI targeted acceptance and both Admin displays, target
 installed-release/migration evidence, explicit optional exclusion and
 restore execution remain separate open boundaries. No cutover authority.
+
+
+The stock CLI review command takes the explicit endpoint and exact selected
+archive SHA-256 only, uses the existing authenticated no-redirect/no-retry
+HTTP client and canonical portable review decoder, maps missing archive/
+passport to distinct typed errors, and prints the read-only owner report.
+No caller composition, force, path or tenant parameters. The real stock
+subprocess fixture extends the existing read test with native parity,
+missing/extra owners, malformed digest before credentials, denial, missing
+passport/archive, redirect refusal and forged success-response rejection.
+CI evidence is pending; both shared-grid Admin clients and actual signed
+migration/exclusion admission remain open.

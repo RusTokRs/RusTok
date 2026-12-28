@@ -929,7 +929,11 @@ async fn native_owner_registry_actual_owner_host_process_and_operator_revocation
     assert!(!denied.status.success());
     assert!(String::from_utf8_lossy(&denied.stderr).contains("native installation grant"));
     assert!(!target.deployment_cache().join("sha256").exists());
-    for action in ["materialize-install", "probe-install"] {
+    for action in [
+        "materialize-install",
+        "probe-install",
+        "prepare-local-install",
+    ] {
         let denied = tokio::time::timeout(
             Duration::from_secs(10),
             tokio::process::Command::new(&executable)

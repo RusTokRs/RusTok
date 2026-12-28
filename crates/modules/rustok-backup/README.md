@@ -229,9 +229,12 @@ installed signed release, target tenant enablement, migration compatibility,
 available bytes, data absence, or restore/serving permission. It does not
 execute the separate offline full/partial preview or replace it. The
 portable port and strict GraphQL decoder reject inconsistent or redirected
-responses. Connected CLI and both Admin review displays, independently
+responses. The stock [connected CLI](cli/README.md) now reads this report
+using `backup restore-review --archive-sha256 <sha256>` and the shared strict
+transport. Its targeted CI and both Admin review displays, independently
 signed target/migration preflight and explicit partial admission remain
-pending. Targeted owner/mounted-schema evidence is pending. Manual holds and non-destructive retention review are available; no removal is exposed.
+pending. [Roundtrip 52162413945](https://github.com/RusTokRs/RusTok/actions/runs/52162413945) on `93c366a` passed all 38 exact targeted invocations and scoped formatting, including the real operator registry review. The first run's fixture expected the wrong internal error code; the canonical error code assertion was corrected without weakening the refusal. [Core 52161648185](https://github.com/RusTokRs/RusTok/actions/runs/52161648185) passed both jobs, including the actual mounted guard. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52162413945/artifacts/17997865363).
+[Admin regression 52161648212](https://github.com/RusTokRs/RusTok/actions/runs/52161648212) on `e97d3f7` passed both owner jobs and all six existing Chromium catalog, schedule and manual scenarios (1.3 minutes); the new review field has not yet been connected to the clients. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52161648212/artifacts/18000325644). Manual holds and non-destructive retention review are available; no removal is exposed.
 The optional local vault adapter can bind an exact verified physical copy.
 
 [Run 52013775613](https://github.com/RusTokRs/RusTok/actions/runs/52013775613) on `c6999da2` passed all 21 targeted invocations and scoped formatting. The real historical archive and a valid distinct padded archive registered in the independent PostgreSQL 16 catalog. Wrong digest and truncated archive were refused before registration; exact retry, conflicting facts, bounded pagination, direct UPDATE/DELETE/TRUNCATE refusal, reconnect, and stock CLI list/lookup passed. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52013775613/artifacts/17937003583).
@@ -438,7 +441,7 @@ and exact published worker status. [Redacted evidence](https://github.com/RusTok
 
 ## Known limitations / pending implementation
 
-Hydrated/scriptless standalone browser parity, connected restore review CLI/Admin and signed migration preflight, retention/restore actions, full writer fencing coverage and production scheduler deployment,
+Hydrated/scriptless standalone browser parity, connected restore review CLI verification/Admin and signed migration preflight, retention/restore actions, full writer fencing coverage and production scheduler deployment,
 remote archive location/retention execution/hold authorization/operation claims, current operator authorization,
 issuer revocation, authenticated endpoint and independent rollback
 protection, external effect reconciliation and explicit cutover remain open.

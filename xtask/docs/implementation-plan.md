@@ -2406,6 +2406,45 @@ with the separately built actual Core binary case explicitly ignored (not
 a pass), log SHA-256 `cccdacaaaea56df9ffc5fbad9e5ad12d1ad8c57a3da404d68b15ab482811d365`. Both consumers use the same
 owned-child runner. Total nine executed targeted cases, zero failures.
 
+### Complete local native release preparation
+
+The explicit trusted `prepare-local-install` action takes the same pinned
+operator configuration and exact existing instance marker. It obtains one
+sealed independently reviewed selection and composes the current cache stage,
+role materializer and offline probe, in that order. The sole descriptive
+aggregate returns the binding, existing role receipts and fresh process-only
+observation only after every selected role, companion and journal has been
+verified again and the live grant checked after child settlement. The
+operation adds neither a second journal nor another release format. Failed
+or interrupted preparation returns no aggregate, and exact replay converges
+on the existing inert immutable cache and journals with a fresh probe nonce.
+Unsupported probe platforms refuse before local writes. This is an actual
+local preparation entrypoint, not migration/seed, application health,
+distribution rollout or serving activation; those remain separate gates.
+
+Focused verification, 2026-12-28: actual signed local fixture and independent
+owner with SQLite and disposable PostgreSQL 17.12 **2/2 PASS**, log SHA-256
+`a4dcc00bd4ed4941f64987d767cc568ea73ef8603efce3e92bce0e436ef6f6ab` and
+`43320089bcf70c56f21a3253d6b95e578a08169148397490697f667b2c603251`.
+Both started from a clean exact target, refused second-layer substitution
+without publishing either cache or creating roles, prepared the signed role
+set, and repeated after re-verification using the same operation journals
+and fresh child nonce. Foreign/revoked grant refused; serving composition
+unchanged. Actual separately signed inconsistent composition **1/1 PASS**
+(`49793254b8edb524506a8280f7f04da6cc2dd05f457e5cfee40d66d95ca2df07`):
+valid cache and role copies cannot yield an aggregate after incorrect
+process composition. Actual built owner CLI with checksum-pinned real
+Cosign 3.0.2 **1/1 PASS**
+(`4486c5c857a0fc29dbf12ef31a88448e182b6ec68f1aaade4f9a35629322dabb`):
+`prepare-local-install` without independent grant refused before any role or
+cache write; binary SHA-256
+`443440eb476787bdbebfcecb25375e578ca392bddf1c019d53bf12df81cebfe7`.
+Positive chain uses the actual owner, runtime materializer and local signed
+fixture executable. Production registry/KMS, live application health and
+serving activation are not demonstrated. Targeted tests only; a direct
+PostgreSQL test binary initially omitted the repository's 8 MiB
+`RUST_MIN_STACK`, then passed on a fresh database with the configured value.
+
 ### Flex donor profile (opt-in, conformity gate)
 
 The generated owner integration guide now points to the

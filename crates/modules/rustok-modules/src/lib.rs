@@ -114,9 +114,9 @@ pub use native_release_qualification::{
     NativeReleaseBundleVerifier, NativeReleaseEvidenceDocuments, NativeReleaseEvidenceVerifier,
     NativeReleaseExecutableReader, NativeReleaseInstallBinding, NativeReleaseInstallGrant,
     NativeReleaseInstallRegistry, NativeReleaseInstallRequest, NativeReleaseInstallSelection,
-    NativeReleaseInstallService, NativeReleaseQualification, NativeReleaseQualificationAuthority,
-    NativeReleaseQualificationAuthorizer, NativeReleaseQualificationCommand,
-    NativeReleaseQualificationService,
+    NativeReleaseInstallService, NativeReleasePreparedTarget, NativeReleaseQualification,
+    NativeReleaseQualificationAuthority, NativeReleaseQualificationAuthorizer,
+    NativeReleaseQualificationCommand, NativeReleaseQualificationService,
 };
 pub use native_release_test_evidence::{
     MAX_NATIVE_RELEASE_TEST_EVIDENCE_BYTES, MAX_NATIVE_RELEASE_TEST_TRANSCRIPT_BYTES,

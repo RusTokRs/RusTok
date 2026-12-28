@@ -79,12 +79,17 @@ async fn stock_cli_reads_real_operator_catalog_and_refuses_invalid_credentials_a
     let expected = ledger.archives(None, 100).await.unwrap();
     assert_eq!(expected.records.len(), 5);
     let schedule = ledger.schedule_status().await.unwrap();
-    let schema = Arc::new(Schema::build(BackupQuery, EmptyMutation, EmptySubscription).finish());
+    let registry = rustok_core::ModuleRegistry::new().register(rustok_backup::BackupModule);
+    let schema = Arc::new(
+        Schema::build(BackupQuery, EmptyMutation, EmptySubscription)
+            .data(registry.clone())
+            .finish(),
+    );
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     let app = Router::new()
         .route("/api/graphql", post(graphql))
-        .with_state(schema);
+        .with_state(schema.clone());
     let task = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
     let endpoint = format!("http://{address}/api/graphql");
 
@@ -121,6 +126,157 @@ async fn stock_cli_reads_real_operator_catalog_and_refuses_invalid_credentials_a
         }
         after = page.next_after;
     }
+
+    // The actual owner root reads the verified passport and the trusted
+    // native registry behind this HTTP endpoint. No local database is opened.
+    use rustok_backup_ports::{BackupRestoreReview, BackupRestoreReviewPort};
+    let archive = expected
+        .records
+        .iter()
+        .find(|record| {
+            !["1".repeat(64), "2".repeat(64), "3".repeat(64)].contains(&record.facts.archive_sha256)
+        })
+        .unwrap();
+    let sha = &archive.facts.archive_sha256;
+    let expected_review = with_host_authority_scope(
+        HostAuthorityContext::read(Uuid::new_v4()),
+        rustok_backup::BackupRestoreReader::new(registry).review_restore(sha.clone()),
+    )
+    .await
+    .unwrap();
+    let reviewed: BackupRestoreReview = decoded(
+        operator_cli(
+            binary,
+            &endpoint,
+            TOKEN,
+            "restore-review",
+            &["--archive-sha256", sha],
+        )
+        .await,
+    );
+    assert_eq!(reviewed, expected_review);
+    assert!(
+        !reviewed.membership_complete
+            && !reviewed.migration_compatibility_verified
+            && !reviewed.restore_authorized
+    );
+    for slug in ["business_plus", "fixture_base"] {
+        let row = reviewed
+            .modules
+            .iter()
+            .find(|row| row.slug == slug)
+            .unwrap();
+        assert!(row.source_always_on.is_some() && row.target_always_on.is_none());
+    }
+    let extra = reviewed
+        .modules
+        .iter()
+        .find(|row| row.slug == "backup")
+        .unwrap();
+    assert_eq!(extra.target_always_on, Some(true));
+    assert!(extra.source_always_on.is_none());
+    refused(
+        operator_cli(
+            binary,
+            &endpoint,
+            "wrong-fixture-token",
+            "restore-review",
+            &["--archive-sha256", sha],
+        )
+        .await,
+        "Host-global authority required",
+    );
+    refused(
+        operator_cli(
+            binary,
+            &endpoint,
+            TOKEN,
+            "restore-review",
+            &["--archive-sha256", &"0".repeat(64)],
+        )
+        .await,
+        "Backup archive not found",
+    );
+    refused(
+        operator_cli(
+            binary,
+            &endpoint,
+            TOKEN,
+            "restore-review",
+            &["--archive-sha256", &"1".repeat(64)],
+        )
+        .await,
+        "Verified archive passport missing",
+    );
+    let invalid = operator_cli(
+        binary,
+        &endpoint,
+        "",
+        "restore-review",
+        &["--archive-sha256", "not-a-digest"],
+    )
+    .await;
+    refused(invalid, "Expected --archive-sha256 archive digest");
+
+    // Verify the stock command also refuses a successful HTTP envelope that
+    // redirects the selected digest or falsely grants restore authority.
+    let raw = with_host_authority_scope(
+        HostAuthorityContext::read(Uuid::new_v4()),
+        schema.execute(
+            Request::new(include_str!(
+                "../../contracts/graphql/restore-review.graphql"
+            ))
+            .variables(async_graphql::Variables::from_json(
+                json!({"archiveSha256":sha}),
+            )),
+        ),
+    )
+    .await;
+    assert!(raw.errors.is_empty());
+    let original = raw.data.into_json().unwrap();
+    let mut redirected = original.clone();
+    redirected["backupRestoreReview"]["archiveSha256"] = json!("f".repeat(64));
+    let mut authorized = original.clone();
+    authorized["backupRestoreReview"]["restoreAuthorized"] = json!(true);
+    let mut incomplete = original;
+    incomplete["backupRestoreReview"]["modules"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("sourceAlwaysOn");
+    let bad_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let bad_address = bad_listener.local_addr().unwrap();
+    let replies = Arc::new(vec![redirected, authorized, incomplete]);
+    let bad_calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let bad_count = bad_calls.clone();
+    let bad_task = tokio::spawn(async move {
+        let router = Router::new().route(
+            "/api/graphql",
+            post(move || {
+                let replies = replies.clone();
+                let count = bad_count.clone();
+                async move {
+                    let position = count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    Json(json!({"data":replies[position]}))
+                }
+            }),
+        );
+        axum::serve(bad_listener, router).await.unwrap();
+    });
+    for _ in 0..3 {
+        refused(
+            operator_cli(
+                binary,
+                &format!("http://{bad_address}/api/graphql"),
+                TOKEN,
+                "restore-review",
+                &["--archive-sha256", sha],
+            )
+            .await,
+            "Independent Backup control or native registry is unavailable",
+        );
+    }
+    assert_eq!(bad_calls.load(std::sync::atomic::Ordering::SeqCst), 3);
+    bad_task.abort();
 
     let refused = cli(binary, &endpoint, "wrong-fixture-token-value", None).await;
     assert!(!refused.status.success());
@@ -182,6 +338,15 @@ async fn stock_cli_reads_real_operator_catalog_and_refuses_invalid_credentials_a
     )
     .await;
     assert!(!denied_mutation.status.success() && denied_mutation.stdout.is_empty());
+    let redirected_review = operator_cli(
+        binary,
+        &format!("http://{redirector_address}/api/graphql"),
+        TOKEN,
+        "restore-review",
+        &["--archive-sha256", sha],
+    )
+    .await;
+    assert!(!redirected_review.status.success() && redirected_review.stdout.is_empty());
     assert_eq!(requests.load(std::sync::atomic::Ordering::SeqCst), 0);
     assert_eq!(ledger.archives(None, 100).await.unwrap(), expected);
     assert_eq!(

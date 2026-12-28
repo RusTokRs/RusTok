@@ -80,7 +80,11 @@ and makes injected clock/ID/event-writer infrastructure request-dependent.
   challenge under the live independent grant. The fresh nonce and composition
   identity must match the child and the reverified signed test evidence,
   respectively. Authority withdrawal, timeout, missing bytes or unconfirmed
-  child settlement prevents success. No distribution release, rollout or
+  child settlement prevents success. `prepare_local_target` composes those
+  same three stages under a single sealed selection and returns
+  `NativeReleasePreparedTarget` (binding, existing role receipts, fresh
+  process-only observation) only after all stages succeed. It creates no
+  second journal or lifecycle. No distribution release, rollout or
   activation is performed.
 
 - `NativeServerPublicationService::reserve_publication` persists one exact

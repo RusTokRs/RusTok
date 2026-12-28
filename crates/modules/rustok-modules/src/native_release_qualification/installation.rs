@@ -151,6 +151,16 @@ pub struct NativeReleaseInstallBinding {
     pub admission: NativeReleaseAdmissionReceipt,
 }
 
+/// Descriptive result of the complete local target preparation. It combines
+/// existing owner binding, runtime journals and process-only observation;
+/// it is neither an install credential nor a rollout/health receipt.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct NativeReleasePreparedTarget {
+    pub binding: NativeReleaseInstallBinding,
+    pub roles: Vec<RoleMaterializationReceipt>,
+    pub startup_probe: rustok_runtime::NativeStartupProbeResponse,
+}
+
 /// Sealed read-only preflight result. Only the independent owner can create
 /// it after re-verifying all four signed subjects and executable layer bytes.
 pub struct NativeReleaseInstallSelection {
@@ -305,6 +315,52 @@ impl<
                 Err(_) => return NativeServerPublicationError::Unauthorized,
             }
         }
+    }
+
+    /// Complete the local preparation in one trusted owner operation. Reuse
+    /// the already verified selection and the sole runtime cache/materializer
+    /// and offline probe, rather than re-authorizing each stage or inventing a
+    /// second lifecycle. Return evidence only after all stages succeed.
+    ///
+    /// A failed or interrupted call may retain inert immutable cache/role
+    /// files and operation journals; exact replay converges through the same
+    /// existing stages. No migration, seed, serving or rollout is authorized.
+    #[cfg(any(target_os = "linux", windows))]
+    pub async fn prepare_local_target(
+        &self,
+        selection: &NativeReleaseInstallSelection,
+        instance_root: &Path,
+    ) -> Result<NativeReleasePreparedTarget, NativeServerPublicationError>
+    where
+        V: NativeReleaseExecutableReader,
+    {
+        self.stage_executables(selection, instance_root).await?;
+        let roles = self
+            .materialize_selected_roles(selection, instance_root)
+            .await?;
+        // The probe independently revalidates the entire cached inventory,
+        // every materialized role and operation journal before and after the
+        // child, and rechecks the current grant after confirmed settlement.
+        let startup_probe = Box::pin(self.probe_prepared_roles(selection, instance_root)).await?;
+        Ok(NativeReleasePreparedTarget {
+            binding: selection.binding.clone(),
+            roles,
+            startup_probe,
+        })
+    }
+
+    #[cfg(not(any(target_os = "linux", windows)))]
+    pub async fn prepare_local_target(
+        &self,
+        _selection: &NativeReleaseInstallSelection,
+        _instance_root: &Path,
+    ) -> Result<NativeReleasePreparedTarget, NativeServerPublicationError>
+    where
+        V: NativeReleaseExecutableReader,
+    {
+        // Refuse before any local mutation where process observation is not
+        // supported, rather than return partially prepared success.
+        Err(NativeServerPublicationError::VerificationUnavailable)
     }
 
     /// Stage every signed executable (including an optional Iggy companion)

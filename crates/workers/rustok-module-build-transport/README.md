@@ -222,3 +222,19 @@ cannot yield successful evidence. The probe does not open the application
 database, migrate, seed, bind serving listeners, activate roles or grant a
 rollout. Running an independently reviewed binary as the operator is not a
 sandbox; use the dedicated operations account and its protected instance root.
+
+To perform the complete local preparation with one independently reviewed
+selection, rather than re-run registry preflight for each individual step:
+
+```text
+rustok-native-owner-host prepare-local-install --config /etc/rustok/install-check.json --config-digest sha256:<digest> --instance-root /srv/rustok/instance
+```
+
+This uses the same exact target, pinned configuration and independent
+operator grant. It stages every signed executable, materializes only the
+reviewed roles, then runs the same bounded offline challenge. Only successful
+completion of all three stages prints the binding, existing role receipts and
+fresh process-only observation together. A failed operation can leave inert
+digest-addressed cache entries and role journals; replay the same request and
+target to reuse them, not a different installation ID. There is no new state
+machine, migration/seed, application-readiness claim or serving activation.

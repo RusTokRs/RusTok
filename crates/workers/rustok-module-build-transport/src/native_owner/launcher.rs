@@ -7,8 +7,8 @@ use rustok_modules::{
     ModuleControlPlane, NativeOwnerAssignment, NativeOwnerAuthorityRegistry, NativeOwnerGrants,
     NativeOwnerPeerBinding, NativeReleaseInstallBinding, NativeReleaseInstallGrant,
     NativeReleaseInstallRegistry, NativeReleaseInstallRequest, NativeReleaseInstallSelection,
-    NativeReleaseInstallService, NativeServerPublicationError, OciNativeServerPublicationVerifier,
-    OciNativeServerSignatureBundleReader,
+    NativeReleaseInstallService, NativeReleasePreparedTarget, NativeServerPublicationError,
+    OciNativeServerPublicationVerifier, OciNativeServerSignatureBundleReader,
 };
 use rustok_verification_worker::{
     CosignExecutionEnvironment, CosignNativeServerSignatureVerifier, NativeServerSignaturePolicy,
@@ -395,6 +395,18 @@ pub async fn run_native_owner_install_probe(
 ) -> Result<rustok_runtime::NativeStartupProbeResponse, NativeOwnerHostError> {
     let (service, selection) = prepare_native_owner_install(config).await?;
     Box::pin(service.probe_prepared_roles(&selection, instance_root))
+        .await
+        .map_err(install_error)
+}
+
+/// Complete local preparation with one independently verified selection.
+/// Evidence is returned only after the existing stages and offline probe.
+pub async fn run_native_owner_install_prepare_local(
+    config: NativeOwnerInstallConfig,
+    instance_root: &Path,
+) -> Result<NativeReleasePreparedTarget, NativeOwnerHostError> {
+    let (service, selection) = prepare_native_owner_install(config).await?;
+    Box::pin(service.prepare_local_target(&selection, instance_root))
         .await
         .map_err(install_error)
 }

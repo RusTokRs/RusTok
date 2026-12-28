@@ -8,6 +8,7 @@ Examples, after setting the credential securely in the process environment:
 
 ```bash
 rustok-cli backup overview --endpoint https://rustok.example/api/graphql --limit 25
+rustok-cli backup restore-review --endpoint https://rustok.example/api/graphql --archive-sha256 <sha256>
 rustok-cli backup manual-settings --endpoint https://rustok.example/api/graphql
 rustok-cli backup create --endpoint https://rustok.example/api/graphql --request-id <uuid> --vault-id <uuid>
 rustok-cli backup status --endpoint https://rustok.example/api/graphql --request-id <uuid>
@@ -19,6 +20,17 @@ rustok-cli backup schedule-set --endpoint https://rustok.example/api/graphql --r
 Pass `--after <next_after>` for the next bounded catalog page. Management
 commands require host Manage; ordinary tenant sessions and host Read cannot
 admit manual requests, observe/cancel them or edit schedule configuration.
+
+Select an exact archive SHA-256 from the catalog and run `restore-review`
+with host Read or Manage. The JSON reports a sorted union of source and
+current native registered modules, source/target always-on flags and observed
+registry versions. A null source or target presence indicates an additional
+or missing owner; equal versions and complete membership do not certify
+migration compatibility. A historical archive without a verified passport
+requires exact re-registration. The command is read-only, cannot accept
+a force flag, target module list, path or tenant selector, and never executes
+restore or authorizes cutover. Actual migration/recovery admission remains
+independent.
 
 Before creating a request, get the configured vault from `manual-settings`,
 choose a new nonzero UUID and retain it. The exact same command with that
@@ -57,3 +69,11 @@ lost in transit and exact replay, cancellation and exact published status.
 on `52082f7` passed all 38 exact targeted invocations, including the actual
 stock management subprocess and independent published-worker lookup.
 [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52155270763/artifacts/17993814995).
+
+
+The existing targeted stock CLI read fixture also exercises the new
+`restore-review` command through the actual owner schema and PostgreSQL
+passport, checking exact native parity, missing/extra owners, wrong
+credentials, missing archive/passport, invalid digest before credentials,
+redirect refusal and malformed successful responses. Targeted evidence is
+pending.

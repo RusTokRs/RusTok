@@ -285,7 +285,7 @@ async fn operator_graphql_reads_catalog_and_schedule_without_tenant_or_execution
     );
     assert_error(
         with_host_authority_scope(Some(read), schema.execute(review(sha))).await,
-        "INTERNAL_SERVER_ERROR",
+        rustok_api::graphql::ErrorCode::InternalError.as_str(),
     );
     assert_error(
         with_host_authority_scope(
@@ -293,7 +293,7 @@ async fn operator_graphql_reads_catalog_and_schedule_without_tenant_or_execution
             schema.execute(review(sha).data(ModuleRegistry::new())),
         )
         .await,
-        "INTERNAL_SERVER_ERROR",
+        rustok_api::graphql::ErrorCode::InternalError.as_str(),
     );
     assert_error(
         with_host_authority_scope(

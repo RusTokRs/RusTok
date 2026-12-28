@@ -167,3 +167,12 @@ target. It re-verifies every prepared role and companion, launches only the
 shared offline startup challenge with the current independent grant, matches
 the response against the signed test composition, and explicitly settles the
 child. It returns process-only evidence, never health or a rollout admission.
+
+`prepare-local-install` uses the same pinned preflight once, stages the
+complete signed inventory, materializes exactly the selected roles and then
+performs the offline probe. The aggregate `NativeReleasePreparedTarget`
+reports the binding, existing role receipts and fresh process-only response
+for that one reviewed target; it is not accepted as an authorization input.
+A failed stage returns no aggregate. Cleared/private probe state and inert
+cache/journal replay follow the individual stages; no migration, seed,
+rollout, health or serving activation is performed.

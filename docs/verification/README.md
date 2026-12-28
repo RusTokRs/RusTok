@@ -158,8 +158,17 @@ The connected native registry review extends the same exact real
 operator-read fixture for host admission, missing optional/always-on,
 additional owners, changed/equal versions, absent passport, missing target
 registry, strict decoder and unchanged catalog/schedule. The mounted Core
-schema guard covers the new query. Evidence is pending. This is not actual
+schema guard covers the new query. [Roundtrip 52162413945](https://github.com/RusTokRs/RusTok/actions/runs/52162413945) on `93c366a` passed all 38 exact targeted invocations and scoped formatting, including the real operator registry review. The first run's fixture expected the wrong internal error code; the canonical error code assertion was corrected without weakening the refusal. [Core 52161648185](https://github.com/RusTokRs/RusTok/actions/runs/52161648185) passed both jobs, including the actual mounted guard. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52162413945/artifacts/17997865363).
+[Admin regression 52161648212](https://github.com/RusTokRs/RusTok/actions/runs/52161648212) on `e97d3f7` passed both owner jobs and all six existing Chromium catalog, schedule and manual scenarios (1.3 minutes); the new review field has not yet been connected to the clients. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52161648212/artifacts/18000325644).
+This is not actual
 migration or restore admission.
+
+The stock connected `backup restore-review` command extends the exact CLI
+argument-guard and real owner/independent PostgreSQL subprocess checks. It
+must return the same review as the native port for the selected archive,
+reject missing archive/passport, invalid digest, credentials, redirects
+and forged/omitted response fields, never access local DB or execute
+restoration. Targeted evidence is pending.
 
 The [Platform Backup Roundtrip workflow](../../.github/workflows/platform-backup-roundtrip.yml)
 runs exact archive/refusal and module composition preview controls and the real isolated PostgreSQL +

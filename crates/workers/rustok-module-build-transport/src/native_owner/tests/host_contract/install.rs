@@ -344,6 +344,114 @@ pub(super) async fn check_install(
         assert_eq!(work_entries(&work), work_before);
     }
 
+    // The complete local owner action starts from a fresh target and a
+    // distinct independent grant. It emits one aggregate only after the
+    // actual cache, role journals and process observation all agree.
+    #[cfg(target_os = "linux")]
+    {
+        let mut local_grant = grant.clone();
+        local_grant.request.context.idempotency_key = Uuid::new_v4();
+        local_grant.request.target_id = Uuid::new_v4();
+        assert!(registry.approve(local_grant.clone()).await.unwrap());
+        let fresh_layout = layout_for(local_grant.request.target_id);
+        let local_service = make_service();
+        let local_selection = local_service
+            .prepare(local_grant.request.clone())
+            .await
+            .unwrap();
+        let fresh_cache = fresh_layout.deployment_cache_entry(&file.digest).unwrap();
+        let fresh_iggy = fresh_layout.deployment_cache_entry(&iggy.digest).unwrap();
+        let bundle = fresh_layout
+            .platform_bundle(&admitted.payload_digest)
+            .unwrap();
+        assert!(!fresh_cache.exists() && !fresh_iggy.exists() && !bundle.exists());
+        assert!(matches!(
+            Box::pin(local_service.prepare_local_target(&local_selection, foreign.root())).await,
+            Err(NativeServerPublicationError::Unauthorized)
+        ));
+
+        // Failed second-layer transfer cannot publish either cache entry or
+        // advance to role creation; aggregate success is impossible.
+        let original = verifier.replace_iggy_file(b"substituted companion".to_vec());
+        assert!(
+            Box::pin(local_service.prepare_local_target(&local_selection, fresh_layout.root()))
+                .await
+                .is_err()
+        );
+        assert!(!fresh_cache.exists() && !fresh_iggy.exists() && !bundle.exists());
+        verifier.replace_iggy_file(original);
+
+        let work_before = work_entries(&fresh_layout.work());
+        let prepared =
+            Box::pin(local_service.prepare_local_target(&local_selection, fresh_layout.root()))
+                .await;
+        if _expected_composition_match {
+            let prepared = prepared.unwrap();
+            assert_eq!(&prepared.binding, local_selection.binding());
+            assert_eq!(prepared.roles.len(), roles.len());
+            assert!(
+                prepared
+                    .startup_probe
+                    .matches_challenge(prepared.startup_probe.nonce)
+            );
+            assert_eq!(prepared.startup_probe.composition_hash, "a".repeat(64));
+            for (receipt, role) in prepared.roles.iter().zip(roles) {
+                assert_eq!(
+                    receipt.operation_id,
+                    local_grant.request.context.idempotency_key
+                );
+                assert_eq!(receipt.role, role.role.as_str());
+                assert_eq!(receipt.bundle_digest, admitted.payload_digest);
+                assert_eq!(receipt.artifact_digest, role.artifact_digest);
+                assert!(!receipt.resumed);
+            }
+            // An explicit restart re-verifies the exact admission and grant,
+            // then reuses the very same local journal, without a new bundle
+            // or operation, and observes a fresh process nonce.
+            let restarted = make_service();
+            let reselected = restarted
+                .prepare(local_grant.request.clone())
+                .await
+                .unwrap();
+            let replay = Box::pin(restarted.prepare_local_target(&reselected, fresh_layout.root()))
+                .await
+                .unwrap();
+            assert_eq!(replay.binding, prepared.binding);
+            assert_ne!(replay.startup_probe.nonce, prepared.startup_probe.nonce);
+            assert_eq!(
+                replay.startup_probe.composition_hash,
+                prepared.startup_probe.composition_hash
+            );
+            assert_eq!(replay.roles.len(), prepared.roles.len());
+            for (replayed, previous) in replay.roles.iter().zip(&prepared.roles) {
+                assert!(replayed.resumed);
+                let mut expected = previous.clone();
+                expected.resumed = true;
+                assert_eq!(*replayed, expected);
+            }
+        } else {
+            assert!(matches!(
+                prepared,
+                Err(NativeServerPublicationError::VerificationRejected)
+            ));
+        }
+        assert!(verified_native_cache_entry(&fresh_layout, &file.digest, file.bytes).unwrap());
+        assert!(verified_native_cache_entry(&fresh_layout, &iggy.digest, iggy.bytes).unwrap());
+        assert!(
+            !fresh_layout
+                .platform_role(&admitted.payload_digest, "monolith")
+                .unwrap()
+                .exists()
+        );
+        assert_eq!(work_entries(&fresh_layout.work()), work_before);
+        registry.revoke(local_grant).await.unwrap();
+        assert!(matches!(
+            Box::pin(local_service.prepare_local_target(&local_selection, fresh_layout.root()))
+                .await,
+            Err(NativeServerPublicationError::Unauthorized)
+        ));
+    }
+
     // A distinct target grant is revoked while its download is in flight.
     let mut stage_grant = grant.clone();
     stage_grant.request.context.idempotency_key = Uuid::new_v4();
@@ -531,7 +639,7 @@ pub(super) async fn check_install(
         .unwrap()
         .try_get("", "count")
         .unwrap();
-    assert_eq!(count, if cfg!(target_os = "linux") { 5 } else { 4 });
+    assert_eq!(count, if cfg!(target_os = "linux") { 6 } else { 4 });
     let remaining: i64 = db
         .query_one_raw(Statement::from_string(
             db.get_database_backend(),

@@ -13251,6 +13251,7 @@ dependencies = [
  "rustok-backup",
  "rustok-backup-ports",
  "rustok-cli-core",
+ "rustok-core",
  "rustok-runtime",
  "serde",
  "serde_json",
