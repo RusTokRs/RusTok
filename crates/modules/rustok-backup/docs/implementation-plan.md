@@ -561,6 +561,10 @@ owner. The existing targeted Installer test exercises the actual linked Core
 observer, repeated byte equality, stock signed target parity, and the real
 archive identity reader as a test-only dependency. It deliberately uses a
 fixture journal and does not pretend to authenticate the source or restore
-from two actual stock distributions. Targeted CI pending. Separately bind
+from two actual stock distributions. Targeted CI passed.
+
+[Installer CLI 52372034585](https://github.com/RusTokRs/RusTok/actions/runs/52372034585) on `27c25a3` passed all 16 exact targeted invocations and scoped formatting, including actual linked Core offline observation, deterministic exact registry/plan bytes and hashes, real archive reader and migration-name preview, signed target parity, empty registry and unsupported-option refusal, explicit-target descriptor, and stock signed base CLI dispatch. The observed journal is a fixture, not a physical stock capture; standalone observer and combined-command subprocess evidence remain separate.
+[Roundtrip 52372034691](https://github.com/RusTokRs/RusTok/actions/runs/52372034691) on `27c25a3` passed all 38 exact targeted invocations and scoped formatting, including actual isolated PostgreSQL and Local Storage forward/retry/partial regressions and stock migration exporter/review. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52372034691/artifacts/18085060075).
+Repository Rules 52372034679 passed; global formatting 52372034717 reported only concurrent Forum/Distribution paths. Separately bind
 local migration source evidence from each stock build and capture the
 physical source; then run the combined stock target preflight.
