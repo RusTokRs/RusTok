@@ -1,8 +1,12 @@
 # rustok-order / CRATE_API
 
 Native Commerce owner adapters register through [`rustok-order-ports`](ports/README.md).
-The existing engine imports remain compatibility re-exports; runtime composition and
-embedded persistence remain outside the contract crate.
+Public Order read, admin and post-order command types belong to the
+defining portable package. `OrderAdminCommandRuntime` and
+`OrderPostOrderCommandRuntime` carry an optional selected public trait
+object; absence refuses commands and never constructs a native owner.
+The host composes native adapter factories with its selected collaborators;
+embedded persistence, receipts and transaction authority remain in Order.
 
 ## Public Modules
 - `analytics`: Dashboard order statistics snapshot helpers.
@@ -42,6 +46,9 @@ embedded persistence remain outside the contract crate.
 - Persists item-level return lines in `order_return_items` with quantity and line-item validation.
 - Persists typed adjustments (`order_adjustments`) as language-neutral promotion/discount snapshots.
 - Exposes `CheckoutCompletionPort` and `CheckoutOrderIdentityPort` for durable transactional checkout completion.
+- Exposes `CheckoutOrderLifecyclePort` and `CheckoutOrderLifecycleBinding` from ports for selected pending creation and separate confirmation with exact identity replay.
+- Exposes `PaidOrderAdmissionReadPort`: bounded paid subset for selected recovery worker, owner-local exact lifecycle query.
+- Exposes `CheckoutOrderProjectionReadPort` from the defining portable package for read-only, exact checkout operation/Cart/Order projections selected by the host.
 - Publishes transactional order lifecycle domain events through the configured Events writer.
 - Leptos admin package in `admin/` (`rustok-order-admin`).
 
@@ -107,18 +114,23 @@ remote-provider, recovery or readiness certification. See the [read contract](do
 
 ### Embedded cancellation effects
 
-`OrderService::cancel_order_with_local_effect` accepts a `LocalOrderCancellationEffect`.
-Order admits the transition and passes bounded, saved Order and line facts in the same
-locked transaction used for status and events. The embedded effect must not open a second
-transaction or perform remote I/O; failures abort the entire operation. Ordinary
-`cancel_order` remains unchanged for hosts using the existing cancellation path.
+The public `rustok-order-ports` defines `OrderCancellationTransactionPort<T>`,
+`LocalOrderCancellationEffect<T>`, `LocalCheckoutOrderCompensationEffect<T>`
+and the saved `OrderCancellationScope`. The native Order adapter is composed by
+the host with `in_process_order_cancellation_transaction_port`; absence is
+authoritative, not permission to construct a local service in Commerce.
+Preflight and final cancellation use the same authority. The owner validates
+the context and scope, admits the transition and runs the effect under the
+same locked transaction as status and events. The native generic error
+adapter and row decoding are private; callers only receive `PortError`.
+The effect must not open another transaction, commit or perform remote I/O.
+Ordinary no-effect cancellation retains its existing owner-native path.
 
-For an incomplete checkout the embedded host can configure
-`InProcessCheckoutOrderCompensationPort::with_local_effect` with a
-`LocalCheckoutOrderCompensationEffect`. The regular compensation context and
-durable Order-to-Cart binding must match before the effect can run. Order admits
-only unpaid, pending or confirmed Orders under its status lock, then runs the
-effect in the same transaction as cancellation and its outbox. Already-cancelled
-replays never invoke the effect. The host must fence any trigger that writes the
-same disposition before selecting the effect. The default port and mounted
-Commerce composition are unchanged.
+For incomplete checkout, the host composes
+`in_process_checkout_order_compensation_with_effect` using the selected
+Commerce transaction participant. The regular compensation context and
+durable Order-to-Cart binding must match before the effect can run. Order
+admits only unpaid pending or confirmed Orders under its status lock;
+already-cancelled replays never invoke the effect. The host fences any
+trigger that would repeat the same stock disposition. Neither the scope
+nor the participant trait imports a native database dependency in ports.

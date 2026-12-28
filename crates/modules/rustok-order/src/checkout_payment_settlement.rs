@@ -4,7 +4,6 @@ use async_trait::async_trait;
 use rustok_api::{PortCallPolicy, PortContext, PortError};
 use rustok_core::events::TransactionalEventBus;
 use sea_orm::DatabaseConnection;
-use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::{
@@ -59,26 +58,9 @@ struct OrderPaymentSettlementOwnerErrorFacts {
     opaque_payload_present: bool,
 }
 
-#[async_trait]
-pub trait CheckoutOrderPaymentSettlementPort: Send + Sync {
-    async fn settle_checkout_payment(
-        &self,
-        context: PortContext,
-        request: SettleCheckoutOrderPaymentRequest,
-    ) -> Result<OrderResponse, PortError>;
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct SettleCheckoutOrderPaymentRequest {
-    pub checkout_operation_id: Uuid,
-    pub cart_id: Uuid,
-    pub order_id: Uuid,
-    pub payment_collection_id: Uuid,
-    pub payment_reference: String,
-    pub payment_method: String,
-    pub locale: Option<String>,
-    pub fallback_locale: Option<String>,
-}
+pub use rustok_order_ports::{
+    CheckoutOrderPaymentSettlementPort, SettleCheckoutOrderPaymentRequest,
+};
 
 pub struct InProcessCheckoutOrderPaymentSettlementPort {
     service: OrderService,
@@ -233,6 +215,9 @@ impl CheckoutOrderPaymentSettlementPort for InProcessCheckoutOrderPaymentSettlem
                 "checkout order is settled by another payment identity",
             ));
         }
+        rustok_order_ports::validate_checkout_payment_settlement_response(
+            tenant_id, &request, &settled,
+        )?;
         Ok(settled)
     }
 }

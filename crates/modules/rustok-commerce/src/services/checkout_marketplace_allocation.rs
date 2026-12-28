@@ -5,7 +5,7 @@ use rustok_marketplace_allocation_ports::{
     AllocateMarketplaceOrderLineInput, AllocateMarketplaceOrderLinesInput,
     AllocateMarketplaceOrderLinesResponse, MarketplaceAllocationCommandPort,
 };
-use rustok_order::OrderResponse;
+use rustok_order_ports::OrderResponse;
 use thiserror::Error;
 use uuid::Uuid;
 

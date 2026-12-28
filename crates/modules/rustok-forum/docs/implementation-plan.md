@@ -38,7 +38,9 @@ producer/notification regressions remain the local verification gate. All seven 
 The [core Tenant decision](../../../../DECISIONS/2026-12-26-core-tenant-isolation.md)
 governs the incremental migration. Votes, subscriptions, subscription policy,
 topic read state, unread summaries, tag assignments, accepted solutions, their merge receipts,
-topic move, split and fork, the event journal, notification delivery and projection revisions use the
+topic move, merge, split, fork, reply-range move and slug rename, the event
+journal, notification delivery, projection revisions and topic and category
+route resolution use the
 [platform binding](./README.md#storage-binding).
 The shared reader takes one ordered snapshot of live topic rows. The widget
 score correlates votes with the topic and its partition. The original
@@ -3794,7 +3796,7 @@ The runner `apps/next-admin/tests/forum-category-taxonomy/browser-evidence.spec.
 - mergeForumTopicResolvingSolution
 - /modules/forum/merge
 - /dashboard/forum/merge
-- pub const FORUM_TOPIC_ROUTE_SHORT_ID_LEN: usize = 12
+- pub const FORUM_TOPIC_ROUTE_SHORT_ID_LEN: usize = 16
 - # FORUM-21H topic merge accepted-solution policy
 - FORUM-21L
 - ## Explicit competing-solution resolution

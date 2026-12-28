@@ -22,33 +22,33 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use rust_decimal::Decimal;
 use rustok_api::{PortContext, PortError};
-use rustok_core::events::TransactionalEventBus;
 use rustok_fulfillment_ports::{CancelAdminFulfillmentRequest, FulfillmentAdminCommandPort};
 use rustok_fulfillment_ports::{
     FulfillmentReadPort, FulfillmentStatusKind, ListFulfillmentProjectionsRequest,
 };
-use rustok_order::{
-    CancelOrderRequest, DeliverOrderRequest, MarkOrderPaidRequest, OrderAdminCommandPort,
-    OrderAdminCommandRuntime, OrderError, OrderResponse, OrderService, ShipOrderRequest,
+use rustok_order_ports::OrderAdminCommandRuntime;
+use rustok_order_ports::{
+    CancelOrderRequest, DeliverOrderRequest, LocalOrderCancellationEffect, MarkOrderPaidRequest,
+    OrderAdminCommandPort, OrderCancellationTransactionPort, OrderResponse, ShipOrderRequest,
+    validate_cancellation_order,
 };
-use rustok_payment::dto::{
-    CancelPaymentInput, CreateRefundInput, PaymentCollectionResponse, PaymentCollectionStatusKind,
-    RefundStatusKind,
-};
-use rustok_payment::{
+use rustok_payment_ports::{
     CancelAdminPaymentCollectionRequest, CreateAdminRefundRequest,
     ListPaymentCollectionProjectionsRequest, PaymentAdminCollectionCommandPort,
     PaymentAdminReadPort, PaymentAdminRefundCommandPort,
 };
-use sea_orm::DatabaseConnection;
+use rustok_payment_ports::{
+    CancelPaymentInput, CreateRefundInput, PaymentCollectionResponse, PaymentCollectionStatusKind,
+    RefundStatusKind,
+};
+use sea_orm::{DatabaseConnection, DatabaseTransaction};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::dto::{CancelFulfillmentInput, FulfillmentResponse};
 
 use super::checkout_inventory_order_cancellation::{
-    CheckoutCancellationRoute, CompletedCheckoutCancellationError,
-    MountedCheckoutCancellationEffect, plan_checkout_cancellation,
+    CheckoutCancellationRoute, MountedCheckoutCancellationEffect, plan_checkout_cancellation,
 };
 use super::order_shipment_projection::{ManualShipmentCommand, OrderShipmentProjector};
 
@@ -214,9 +214,8 @@ fn refund_creation_key(collection_id: Uuid) -> String {
 /// Orchestrates the cancellation of an order across the fulfillment and payment owners.
 #[derive(Clone)]
 pub struct OrderCancellationOrchestrator {
-    order_native_runtime: Option<rustok_order::OrderServiceRuntime>,
+    order_cancellation: Option<Arc<dyn OrderCancellationTransactionPort<DatabaseTransaction>>>,
     db: DatabaseConnection,
-    event_bus: TransactionalEventBus,
     inventory: Option<
         rustok_inventory_ports::InventoryCheckoutCancellationNativePort<
             sea_orm::DatabaseTransaction,
@@ -234,7 +233,7 @@ impl OrderCancellationOrchestrator {
     /// substitutes a native owner or executes a payment provider itself.
     pub fn new(
         db: DatabaseConnection,
-        event_bus: TransactionalEventBus,
+        order_cancellation: Option<Arc<dyn OrderCancellationTransactionPort<DatabaseTransaction>>>,
         fulfillment_reads: Arc<dyn FulfillmentReadPort>,
         fulfillment_commands: Arc<dyn FulfillmentAdminCommandPort>,
         payment_reads: Arc<dyn PaymentAdminReadPort>,
@@ -247,9 +246,8 @@ impl OrderCancellationOrchestrator {
         >,
     ) -> Self {
         Self {
-            order_native_runtime: None,
+            order_cancellation,
             db,
-            event_bus,
             inventory,
             payment_reads,
             payment_collections,
@@ -257,14 +255,6 @@ impl OrderCancellationOrchestrator {
             fulfillment_reads,
             fulfillment_commands,
         }
-    }
-
-    pub fn with_order_native_runtime(
-        mut self,
-        runtime: Option<rustok_order::OrderServiceRuntime>,
-    ) -> Self {
-        self.order_native_runtime = runtime;
-        self
     }
 
     /// Cancels the order and unwinds its fulfillments and payments. Safe to repeat.
@@ -282,7 +272,7 @@ impl OrderCancellationOrchestrator {
         }
         validate_cancellation_reason(request.reason.as_deref())?;
         let tenant_id = parse_uuid(context.tenant_id.as_str(), "tenant_id")?;
-        let actor_id = parse_uuid(context.actor.id.as_str(), "actor_id")?;
+        let _actor_id = parse_uuid(context.actor.id.as_str(), "actor_id")?;
         let order_id = request.order_id;
         tracing::debug!(
             boundary = ORDER_CANCELLATION_BOUNDARY,
@@ -291,12 +281,16 @@ impl OrderCancellationOrchestrator {
             "order cancellation entered"
         );
 
-        let order_service = OrderService::new(self.db.clone(), self.event_bus.clone())
-            .with_native_runtime(self.order_native_runtime.clone());
-        let order = order_service
-            .get_order(tenant_id, order_id)
-            .await
-            .map_err(map_order_error)?;
+        let owner = self.order_cancellation.as_deref().ok_or_else(|| {
+            PortError::unavailable(
+                "order_cancellation.embedded_order_required",
+                "Commerce cancellation requires the selected Order transaction owner",
+            )
+        })?;
+        let order = owner
+            .read_for_cancellation(context.clone(), order_id)
+            .await?;
+        validate_cancellation_order(tenant_id, order_id, &order, false)?;
         if order.status == "cancelled" {
             return Ok(order);
         }
@@ -314,10 +308,10 @@ impl OrderCancellationOrchestrator {
                 Ok(route) => route,
                 Err(error) => {
                     // A concurrent winner may have written the fence after our initial read.
-                    let current = order_service
-                        .get_order(tenant_id, order_id)
-                        .await
-                        .map_err(map_order_error)?;
+                    let current = owner
+                        .read_for_cancellation(context.clone(), order_id)
+                        .await?;
+                    validate_cancellation_order(tenant_id, order_id, &current, false)?;
                     if current.status == "cancelled" {
                         return Ok(current);
                     }
@@ -340,39 +334,16 @@ impl OrderCancellationOrchestrator {
         self.unwind_payments(&context, tenant_id, &request, &payment_actions)
             .await?;
 
-        let result = if checkout_route != CheckoutCancellationRoute::Ordinary {
-            order_service
-                .cancel_order_with_local_effect(
-                    tenant_id,
-                    actor_id,
-                    order_id,
-                    request.reason,
-                    &MountedCheckoutCancellationEffect {
-                        context: &context,
-                        expected_route: checkout_route,
-                        inventory: self.inventory.as_deref(),
-                    },
-                )
-                .await
-        } else {
-            order_service
-                .cancel_order(tenant_id, actor_id, order_id, request.reason)
-                .await
-                .map_err(CompletedCheckoutCancellationError::from)
+        let effect = MountedCheckoutCancellationEffect {
+            context: &context,
+            expected_route: checkout_route,
+            inventory: self.inventory.as_deref(),
         };
-        match result {
-            Ok(order) => Ok(order),
-            // A concurrent cancellation won the race; the result is the same cancelled order.
-            Err(CompletedCheckoutCancellationError::Order(OrderError::InvalidTransition {
-                from,
-                ..
-            })) if from == "cancelled" => order_service
-                .get_order(tenant_id, order_id)
-                .await
-                .map_err(map_order_error),
-            Err(CompletedCheckoutCancellationError::Order(error)) => Err(map_order_error(error)),
-            Err(CompletedCheckoutCancellationError::Inventory(error)) => Err(error),
-        }
+        let participant: Option<&dyn LocalOrderCancellationEffect<DatabaseTransaction>> =
+            (checkout_route != CheckoutCancellationRoute::Ordinary).then_some(&effect);
+        let cancelled = owner.cancel(context.clone(), request, participant).await?;
+        validate_cancellation_order(tenant_id, order_id, &cancelled, true)?;
+        Ok(cancelled)
     }
 
     async fn read_fulfillments(
@@ -631,39 +602,16 @@ pub(super) fn parse_uuid(value: &str, field: &'static str) -> Result<Uuid, PortE
     })
 }
 
-pub(super) fn unavailable(code: &'static str, error: impl std::fmt::Display) -> PortError {
-    PortError::unavailable(code, error.to_string())
-}
-
-pub(super) fn map_order_error(error: OrderError) -> PortError {
-    match error {
-        OrderError::OrderNotFound(order_id) => PortError::not_found(
-            "order.order_not_found",
-            format!("order {order_id} was not found"),
-        ),
-        OrderError::Validation(message) => PortError::validation("order.validation", message),
-        OrderError::InvalidTransition { from, to } => PortError::conflict(
-            "order.invalid_transition",
-            format!("invalid order status transition: {from} -> {to}"),
-        ),
-        OrderError::IdempotencyConflict => PortError::conflict(
-            "order.idempotency_conflict",
-            "order command idempotency key conflicts with another request",
-        ),
-        other => unavailable("order.storage_unavailable", other),
-    }
-}
-
 /// Order admin command port that routes `cancel` through [`OrderCancellationOrchestrator`] and
 /// delegates every other command to the order owner unchanged.
-pub struct OrchestratedOrderAdminCommandPort {
+struct OrchestratedOrderAdminCommandPort {
     inner: OrderAdminCommandRuntime,
     orchestrator: OrderCancellationOrchestrator,
     shipment_projector: OrderShipmentProjector,
 }
 
 impl OrchestratedOrderAdminCommandPort {
-    pub fn new(
+    fn new(
         inner: OrderAdminCommandRuntime,
         orchestrator: OrderCancellationOrchestrator,
         shipment_projector: OrderShipmentProjector,
@@ -717,12 +665,6 @@ impl OrderAdminCommandPort for OrchestratedOrderAdminCommandPort {
         context: PortContext,
         request: CancelOrderRequest,
     ) -> Result<OrderResponse, PortError> {
-        if !self.inner.is_in_process() {
-            return Err(PortError::unavailable(
-                "order_cancellation.embedded_order_required",
-                "Commerce cancellation requires the embedded Order transaction owner",
-            ));
-        }
         self.orchestrator.cancel(context, request).await
     }
 }
@@ -733,6 +675,9 @@ pub fn orchestrated_order_admin_command_runtime(
     orchestrator: OrderCancellationOrchestrator,
     shipment_projector: OrderShipmentProjector,
 ) -> OrderAdminCommandRuntime {
+    if inner.selected_command_port().is_none() {
+        return OrderAdminCommandRuntime::unavailable();
+    }
     OrderAdminCommandRuntime::new(Arc::new(OrchestratedOrderAdminCommandPort::new(
         inner,
         orchestrator,
@@ -745,7 +690,7 @@ mod tests {
     use chrono::Utc;
     use rust_decimal_macros::dec;
     use rustok_fulfillment_ports::FulfillmentItemResponse;
-    use rustok_payment::dto::RefundResponse;
+    use rustok_payment_ports::RefundResponse;
 
     use super::*;
 

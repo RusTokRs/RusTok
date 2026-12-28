@@ -13,7 +13,8 @@ const readDirect = (relativePath) => readFileSync(new URL(relativePath, root), '
 const read = (file) => readOwnerPortSource(readDirect, file);
 const failures = [];
 
-const ownerRuntime = read('crates/modules/rustok-payment/src/collection_runtime.rs');
+const ownerRuntime = readDirect('crates/modules/rustok-payment/ports/src/collection.rs');
+const ownerAdapter = readDirect('crates/modules/rustok-payment/src/collection_runtime.rs');
 const paymentLib = read('crates/modules/rustok-payment/src/lib.rs');
 const paymentPort = read('crates/modules/rustok-payment/src/ports.rs');
 const paymentCartRead = read('crates/modules/rustok-payment/src/cart_read.rs');
@@ -39,13 +40,14 @@ const sliceBetween = (source, start, end) => {
 
 for (const marker of [
   'pub struct PaymentCollectionRuntime',
-  'port: Arc<dyn PaymentCollectionPort>',
+  'port: Option<Arc<dyn PaymentCollectionPort>>',
   'pub fn new(port: Arc<dyn PaymentCollectionPort>)',
-  'pub fn in_process(db: DatabaseConnection)',
-  'PaymentService::new(db)',
+  'pub fn unavailable()',
+  'pub fn selected_port(&self)',
   'pub fn port(&self) -> Arc<dyn PaymentCollectionPort>',
 ]) need(ownerRuntime, marker, 'Payment collection owner runtime');
-need(paymentLib, 'pub use collection_runtime::PaymentCollectionRuntime;', 'Payment public runtime export');
+need(paymentLib, 'pub use collection_runtime::in_process_payment_collection_port;', 'Payment native factory export');
+need(ownerAdapter, 'PaymentService::new(db)', 'Payment owner-local native creation');
 
 for (const marker of [
   'pub trait PaymentCollectionPort',
@@ -64,16 +66,16 @@ for (const marker of [
 for (const marker of [
   'PaymentCollectionRuntime',
   'collection_create_or_reuse: PaymentCollectionRuntime',
-  'PaymentCollectionRuntime::in_process(db.clone())',
+  'PaymentCollectionRuntime::unavailable',
   'pub fn collection_create_or_reuse_port(&self) -> Arc<dyn PaymentCollectionPort>',
 ]) need(paymentCommands, marker, 'Commerce Payment command composition');
 
 for (const marker of [
-  'shared_get::<rustok_payment::PaymentCollectionRuntime>()',
-  'server.shared_get::<rustok_payment::PaymentCollectionRuntime>()',
-  'rustok_payment::PaymentCollectionRuntime::in_process(server.db_clone())',
-  'require_host_runtime::<rustok_payment::PaymentCollectionRuntime>(',
-  'server.shared_insert(runtime.clone());',
+  'shared_get::<PaymentCollectionRuntime>()',
+  'shared_get::<Option<Command>>()',
+  'rustok_payment::in_process_payment_collection_port(',
+  'require_host_runtime::<rustok_payment_ports::PaymentCollectionRuntime>(',
+  'host.with_shared_value(selected).with_shared_value(runtime)',
   'host.with_shared_value(runtime)',
 ]) need(server, marker, 'server Payment collection host composition');
 
@@ -94,7 +96,7 @@ for (const marker of [
   'ReusablePaymentCollectionByCartRequest',
   'PaymentCollectionCreateOrReuseRequest',
   'storefront_payment_collection_read_context(',
-  'payment_read_runtime_for_current_graphql_scope(',
+  'payment_read_runtime_from_context(',
   '.cart_read_port()',
   '.find_reusable_collection_by_cart(',
   'return Ok(existing.into());',

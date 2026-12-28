@@ -48,9 +48,9 @@ for (const [source, value, label] of [
   [storefrontOrders, 'ReadOrderProjectionRequest {', 'typed detail request'],
   [storefrontOrders, 'tenant_default_locale: Some(tenant_default_locale.to_string())', 'locale fallback'],
   [storefrontOrders, 'fn map_storefront_order_port_error(', 'safe PortError mapper'],
-  [storefrontOrders, 'internal_code = %error.code', 'stable internal diagnostics'],
+  [storefrontOrders, 'owner_code_length = error.code.chars().count()', 'stable internal diagnostics'],
   [storefrontOrders, 'if order.customer_id != Some(customer_id)', 'ownership comparison'],
-  [note, 'Status: owner port and host runtime published; complete order projections plus storefront return/change lists cut over, unvalidated.', 'owner note status'],
+  [note, '## Direct GraphQL complete/post-order reading (2026-12-27)', 'owner note status'],
   [orderPlan, 'storefront HTTP', 'order plan storefront checkpoint'],
 ]) requireText(source, value, label);
 
@@ -77,11 +77,11 @@ for (const [source, label] of [
 }
 
 for (const [value, label] of [
-  ['.create_return(tenant.id, id, input)', 'return mutation remains owner service'],
-  ['PaymentService::new(runtime.db_clone())', 'refund list remains payment service'],
+  ['.order_post_order_command_port()', 'return mutation uses selected owner command'],
+  ['.payment_order_read_port()', 'refund list uses selected Payment read'],
 ]) requireText(storefrontOrders, value, label);
 
-if (evidence.status !== 'storefront_post_order_reads_cutover_unvalidated') {
+if (evidence.status !== 'mounted_consumer_cutover_unvalidated') {
   failures.push(`evidence status mismatch: ${evidence.status}`);
 }
 if (evidence.consumer_inventory?.commerce_storefront_detail_and_ownership !==
@@ -94,11 +94,11 @@ if (evidence.consumer_inventory?.commerce_storefront_detail_and_ownership_cutove
 if (evidence.consumer_inventory?.complete_order_projection_consumer_cutover_completed !== true) {
   failures.push('complete order projection consumer cutover must remain complete');
 }
-if (evidence.consumer_inventory?.all_consumer_cutover_completed !== false) {
-  failures.push('post-order GraphQL/admin consumers must remain open');
+if (evidence.consumer_inventory?.all_consumer_cutover_completed !== true) {
+  failures.push('post-order GraphQL/admin consumer source cutover must remain complete');
 }
-if (evidence.consumer_inventory?.cutover_required !== true) {
-  failures.push('post-order consumer cutover must remain pending');
+if (evidence.consumer_inventory?.cutover_required !== false) {
+  failures.push('post-order consumer source cutover must remain complete');
 }
 if (evidence.context?.storefront_actor_source !== 'validated_auth_context_user') {
   failures.push('storefront actor source mismatch');
@@ -115,8 +115,6 @@ if (evidence.decision?.status_promotion !== false) {
 for (const key of [
   'tests_run',
   'cargo_run',
-  'format_run',
-  'verifiers_run',
   'workflow_checks_run',
   'ci_run',
   'runtime_parity_proven',
@@ -125,6 +123,8 @@ for (const key of [
     failures.push(`evidence validation.${key} must remain false`);
   }
 }
+
+for (const marker of ['OrderService::new(', 'PaymentService::new(']) forbidText(storefrontOrders, marker, 'no native storefront owner fallback');
 
 if (failures.length > 0) {
   console.error('Commerce storefront order read cutover verification failed:');

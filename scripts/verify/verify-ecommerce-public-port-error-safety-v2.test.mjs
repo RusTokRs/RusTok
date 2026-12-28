@@ -460,7 +460,7 @@ tracing::warn!(code = "order.checkout_recovery_validation");
 tracing::warn!(code = "order.checkout_hash_invalid");
 "checkout hash evidence is invalid";
 "order request context is invalid";
-"confirm_recovered_checkout_order";
+"load_checkout_order";
 hash_json(context, "encode_checkout_snapshot_hash", snapshot);
 `;
 }

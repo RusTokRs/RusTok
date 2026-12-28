@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use rust_decimal::Decimal;
 use rustok_api::{Permission, PortActorKind, PortContext, PortError};
-use rustok_payment::{
+use rustok_payment_ports::{
     CancelAdminPaymentCollectionRequest, CancelPaymentInput, CreateAdminRefundRequest,
     CreateRefundInput, PaymentAdminCollectionCommandPort, PaymentAdminReadPort,
     PaymentAdminRefundCommandPort, ReadPaymentCollectionProjectionRequest, RefundResponse,
@@ -773,7 +773,7 @@ impl CheckoutReconciliationService {
         &self,
         request: &CheckoutReconciliationActionRequest,
         operation: &checkout_operation::Model,
-    ) -> CheckoutReconciliationResult<rustok_payment::PaymentCollectionResponse> {
+    ) -> CheckoutReconciliationResult<rustok_payment_ports::PaymentCollectionResponse> {
         let collection_id = operation.payment_collection_id.ok_or_else(|| {
             CheckoutReconciliationError::Conflict(format!(
                 "checkout operation {} is not bound to a payment collection",

@@ -117,10 +117,6 @@ impl StoreContextService {
         self.storefront_languages.clone()
     }
 
-    pub(crate) fn selected_region_read_port(&self) -> Option<Arc<dyn RegionReadPort>> {
-        self.region_read_port.clone()
-    }
-
     /// Read the current default from the admitted storefront policy.
     pub async fn load_default_locale(&self, tenant_id: Uuid) -> StoreContextResult<String> {
         let (default_locale, _) = self.load_language_context(tenant_id).await?;

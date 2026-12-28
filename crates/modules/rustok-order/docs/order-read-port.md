@@ -18,10 +18,12 @@ It is separate from:
 
 The owner boundary and host-selected runtime are published. Mounted admin REST,
 mounted GraphQL, and storefront HTTP complete-order and post-order query consumers
-use the port. Runtime evidence remains unvalidated. The superseded admin GET
-functions have already been removed from the admin return/change source; compilation
-and mounted-parity verification remain open. The original six-projection publication
-is retained as historical evidence, not the current operation inventory.
+use the port. The 2026-12-27 direct GraphQL continuation passed scoped compilation,
+mounted/detached read selection and the parity packet; deployed/restart and remote
+acceptance remain separate. The unvalidated status line above records the historical
+source checkpoint. Superseded admin GET handlers and the GraphQL read compatibility
+facade are removed; the original six-projection publication is historical evidence,
+not the current operation inventory.
 
 ## Operations
 
@@ -127,18 +129,29 @@ Both handlers use the validated user actor, resolved channel, request locale,
 resource-scoped correlation id, two-second deadline, and stable storefront public
 error policy.
 
-## GraphQL post-order read cutover
+## Direct GraphQL complete/post-order reading (2026-12-27)
 
-The Commerce safe-query compatibility facade calls the original six complete/post-order
-projection operations. The saved-binding batch is consumed by return-restock orchestration,
-not added as a public query. Return/order-change detail and list methods use the scoped host-selected runtime
-instead of constructing `OrderService`. Existing DTOs, filters, totals, and query
-method signatures are unchanged.
+The original six complete/post-order projections are now called directly
+through the selected public OrderReadPort from the GraphQL resolver.
+The saved-binding batch remains a separate operator return-restock read,
+not a public query. Host runtime, explicit host inputs and detached
+fixtures select one authority; explicit absence supersedes a stale
+runtime/bare port. No task-local Order runtime or native fallback exists.
+The resolver uses validated AuthContext, trusted RequestContext actor/channel/
+locale, resource correlation and bounded read deadline. Typed NotFound alone
+maps to a detail null; other PortError kinds cross the bounded static
+envelope without any raw OrderError conversion.
 
-The facade stores only `Arc<dyn OrderReadPort>`. It retains the resolved actor,
-channel, effective locale, correlation id, and two-second deadline. Typed
-`NotFound` results map back to `OrderReturnNotFound` or
-`OrderChangeNotFound`, preserving the existing GraphQL error boundary.
+The six portable response validators are shared by the native owner adapter
+and GraphQL consumer, confirming exact tenant/resource, known lifecycle,
+nested owner scope, bounded unique page identities and applied filters
+(customer, order, status, change type). The Order read contract package
+also defines an explicit unavailable port that has no native dependencies.
+The consumer does not infer another authority or attempt a second read
+to fill an invalid page. Existing wire DTOs and native ordering are unchanged.
+See the current implementation plan for executed scoped tests and remaining
+deployed/remote acceptance. Earlier source-only evidence and its
+unvalidated status are historical, not current runtime selection authority.
 
 ## Admin post-order read cutover
 
@@ -209,7 +222,7 @@ are separate from runtime and regression evidence.
 
 ```bash
 node scripts/verify/verify-order-read-port.mjs
-node scripts/verify/verify-commerce-graphql-order-read-shim.mjs
+node scripts/verify/verify-commerce-graphql-order-read-port.mjs
 node scripts/verify/verify-commerce-storefront-order-read-cutover.mjs
 node scripts/verify/verify-commerce-storefront-post-order-read-cutover.mjs
 node scripts/verify/verify-commerce-admin-post-order-read-cutover.mjs

@@ -111,7 +111,7 @@ async fn fixture() -> (DatabaseConnection, Uuid, FulfillmentResponse) {
 
 fn commands(
     db: &DatabaseConnection,
-    stock: Arc<dyn ShipmentStockPort>,
+    stock: Arc<dyn ShipmentStockPort<sea_orm::DatabaseTransaction>>,
     calls: Arc<AtomicUsize>,
 ) -> Arc<dyn FulfillmentAdminCommandPort> {
     let mut registry = FulfillmentProviderRegistry::new();
@@ -164,18 +164,20 @@ struct RecordingStock {
     change_snapshot: bool,
 }
 #[async_trait]
-impl ShipmentStockPort for RecordingStock {
+impl ShipmentStockPort<sea_orm::DatabaseTransaction> for RecordingStock {
     async fn prepare(
         &self,
         ctx: &PortContext,
         scope: &ShipmentStockScope,
-    ) -> Result<Arc<dyn PreparedShipmentStock>, ShipmentStockError> {
+    ) -> Result<Arc<dyn PreparedShipmentStock<sea_orm::DatabaseTransaction>>, ShipmentStockError>
+    {
         self.contexts.lock().expect("contexts").push(ctx.clone());
         // This callback deliberately uses a peer connection before the F write transaction.
         if entities::fulfillment::Entity::find_by_id(scope.fulfillment_id)
             .filter(entities::fulfillment::Column::TenantId.eq(scope.tenant_id))
             .one(&self.db)
-            .await?
+            .await
+            .map_err(|_| ShipmentStockError::Database)?
             .is_none()
         {
             return Err(ShipmentStockError::Rejected(
@@ -190,7 +192,8 @@ impl ShipmentStockPort for RecordingStock {
                 )
                 .filter(entities::fulfillment::Column::Id.eq(scope.fulfillment_id))
                 .exec(&self.db)
-                .await?;
+                .await
+                .map_err(|_| ShipmentStockError::Database)?;
         }
         Ok(Arc::new(NoopShipmentStockPort))
     }
@@ -655,7 +658,7 @@ async fn shipment_header_only_scope_needs_an_explicit_opt_out_not_an_unconfigure
             .await
             .expect("historical header-only fixture");
         let calls = Arc::new(AtomicUsize::new(0));
-        let stock: Arc<dyn ShipmentStockPort> = if opt_out {
+        let stock: Arc<dyn ShipmentStockPort<sea_orm::DatabaseTransaction>> = if opt_out {
             Arc::new(NoopShipmentStockPort)
         } else {
             Arc::new(UnconfiguredShipmentStockPort)

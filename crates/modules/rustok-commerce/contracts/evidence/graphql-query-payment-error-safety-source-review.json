@@ -71,5 +71,33 @@
     "remote_adapter_proven": false
   },
   "execution": [],
-  "validation_disclosure": "Source/GitHub inspection only. No tests, Node verifiers, Cargo commands, formatting, mounted GraphQL scenarios, workflows, CI, runtime calls, or remote-adapter execution were performed."
+  "validation_disclosure": "Source/GitHub inspection only. No tests, Node verifiers, Cargo commands, formatting, mounted GraphQL scenarios, workflows, CI, runtime calls, or remote-adapter execution were performed.",
+  "direct_selected_read_continuation": {
+    "date": "2026-12-27",
+    "local_base": "c94551431eab0b389cb5fae47559b7bd836601e9",
+    "native_payment_read_runtimes_removed": true,
+    "portable_read_carriers": 3,
+    "graphql_direct_selected_reads": 7,
+    "payment_service_shim_removed": true,
+    "native_detached_fallback_removed": true,
+    "task_local_bridge_removed": true,
+    "typed_port_error_retryability_preserved": true,
+    "shared_projection_response_proof": true,
+    "refund_page_order_scope_attested": true,
+    "locked_scoped_rust_passed": 609,
+    "ignored": 2,
+    "failed": 0,
+    "source_mutation_regressions_passed": 106,
+    "architecture_table_check": true,
+    "portable_normal_build_without_orm": true,
+    "production_server_check_pending": false,
+    "leptos_ssr_repeat_pending": false,
+    "production_postgresql_or_deployed_acceptance_executed": false,
+    "codegraph_index_stale": true,
+    "production_marketplace_financial_server_library_check": true,
+    "leptos_ssr_distinct_passed": 42,
+    "total_distinct_scoped_rust_passed": 651,
+    "commerce_unit_repeat_passed": 399,
+    "server_host_regression_authored_not_run": true
+  }
 }

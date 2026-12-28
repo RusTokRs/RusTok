@@ -18,13 +18,15 @@ const mounted = read("crates/modules/rustok-commerce/src/controllers/admin/payme
 const adminModule = read("crates/modules/rustok-commerce/src/controllers/admin/mod.rs");
 const httpRuntime = read("crates/modules/rustok-commerce/src/controllers/mod.rs");
 const paymentLib = read("crates/modules/rustok-payment/src/lib.rs");
+const portable = readDirect("crates/modules/rustok-payment/ports/src/admin_refund_command.rs");
+const host = read("apps/server/src/services/commerce_provider_runtime.rs");
 const owner = read("crates/modules/rustok-payment/src/admin_refund_command.rs");
 const plan = read("crates/modules/rustok-commerce/docs/implementation-plan.md");
 
 
 requireText(paymentLib, "mod admin_refund_command;", "Payment refund command module");
 requireText(paymentLib, "PaymentAdminRefundCommandPort", "Payment refund command port export");
-requireText(paymentLib, "PaymentAdminRefundCommandRuntime", "Payment refund command runtime export");
+requireText(portable, "PaymentAdminRefundCommandRuntime", "Payment refund command runtime export");
 requireText(owner, "pub trait PaymentAdminRefundCommandPort", "owner refund command trait");
 requireText(owner, "PaymentRefundCreationService::new(db.clone())", "owner-local refund reservation service");
 requireText(owner, "PaymentProviderOperationJournal::new(db)", "owner-local provider journal");
@@ -35,7 +37,7 @@ requireText(owner, 'operation: "refund".to_string()', "provider refund operation
 requireText(owner, "refund_id: Some(refund_id)", "provider journal refund relation");
 requireText(owner, '"operation": "create_refund"', "legacy provider metadata operation");
 requireText(owner, 'format!("payment_collection:{}:authorize", request.collection_id)', "authorize provider identity recovery");
-requireText(owner, "self.provider_registry.execute_refund", "Payment-owned provider execution");
+requireText(owner, ".execute_refund(provider_id, request)", "Payment-owned provider execution");
 requireText(owner, "payment.refund_reserved_reconciliation_required", "reserved refund reconciliation outcome");
 requireText(owner, "payment.refund_reserved_provider_unavailable", "reserved refund unavailable outcome");
 requireText(owner, ".complete_refund(tenant_id, request.refund_id, request.input)", "owner refund completion");
@@ -48,9 +50,9 @@ for (const symbol of ["create_refund", "complete_refund", "cancel_refund"]) {
 }
 requireText(mounted, ".payment_admin_refund_command_port()", "mounted refund owner runtime access");
 requireText(mounted, "Permission::PAYMENTS_UPDATE", "refund update permission");
-requireText(mounted, 'headers.get("idempotency-key")', "caller refund idempotency header");
+requireText(mounted, '.get("idempotency-key")', "caller refund idempotency header");
 requireText(mounted, "MAX_REFUND_CREATION_KEY_LENGTH: usize = 191", "refund creation key bound");
-requireText(mounted, ".with_idempotency_key(creation_key.to_string())", "caller key write admission propagation");
+requireText(mounted, ".with_idempotency_key(creation_key.clone())", "caller key write admission propagation");
 requireText(mounted, ".with_deadline(std::time::Duration::from_secs(2))", "bounded refund command deadline");
 requireText(mounted, "request_context.channel_slug.as_deref()", "refund channel propagation");
 requireText(mounted, "payment.refund_reserved_reconciliation_required", "refund-specific reconciliation HTTP mapping");
@@ -60,11 +62,11 @@ forbidText(mounted, "PaymentOrchestrationService::new", "mounted Commerce Paymen
 forbidText(mounted, "PaymentService::new", "mounted concrete Payment service construction");
 
 requireText(adminModule, '#[path = "payments_owner_reads.rs"]\npub mod payments;', "owner-mounted admin Payment module");
-requireText(httpRuntime, "payment_admin_refund_command_runtime: rustok_payment::PaymentAdminRefundCommandRuntime", "refund command runtime field");
-requireText(httpRuntime, ".shared_get::<rustok_payment::PaymentAdminRefundCommandRuntime>()", "host-selected refund command runtime preference");
-requireText(httpRuntime, "rustok_payment::PaymentAdminRefundCommandRuntime::in_process(", "built-in Payment refund owner fallback");
-requireText(httpRuntime, "payment_provider_registry.clone()", "host provider registry reuse");
-
+requireText(httpRuntime, "payment_admin_refund_command_runtime: rustok_payment_ports::PaymentAdminRefundCommandRuntime", "portable refund command field");
+requireText(httpRuntime, "selected_payment_admin_refund_command_from_host(runtime)", "host-selected refund runtime");
+requireText(host, "rustok_payment::in_process_payment_admin_refund_command_port(", "native owner factory in host");
+requireText(portable, "pub fn selected_command_port", "withdrawable public capability");
+forbidText(adminModule, "payments_legacy", "duplicate native HTTP handler");
 requireText(
   plan,
   "- [ ] Move remaining mounted Commerce REST/GraphQL construction of Product, Order,\n  Payment, and Fulfillment concrete services behind host-composed owner ports.",

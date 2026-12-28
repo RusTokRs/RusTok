@@ -4,20 +4,20 @@ Status: **source-reviewed / unvalidated**
 
 ## Scope
 
-Staged checkout keeps three in-process Order owner call sites, and all three
-project owner failures onto a bounded Commerce vocabulary:
+Staged checkout has one selected public Order projection and one selected lifecycle/identity bundle. All three operation paths project owner failures onto a bounded Commerce vocabulary:
 
 - `CheckoutOrderStageExecutor::load_payment_ready_state` reads the owner
-  projection through `CheckoutOrderRecoveryAdapter::read_checkout_order`, so the
+  projection through the selected `CheckoutOrderProjectionReadPort::read_checkout_order`, so the
   read is policy-checked and arrives as a bounded `PortError`;
 - `CheckoutOrderCreationExecutor` creates the order, and re-reads it after an
   identity conflict;
 - `CheckoutOrderConfirmationExecutor` validates the projection and confirms the
   pending order.
 
-The shared projection lives in `checkout_order_owner_failure.rs`. It is total
-over `OrderError`, so a new owner variant cannot quietly start leaking text
-through a transparent conversion.
+The native total `OrderError` mapping now lives in the Order owner
+`checkout_order_lifecycle.rs`; the Commerce shared projection in
+`checkout_order_owner_failure.rs` classifies only the selected public
+`PortError` and never receives a raw native error.
 
 The staged-checkout journal persists `pipeline_failure_message`, never the raw
 owner `Display`.
@@ -31,7 +31,10 @@ These must not return; the guards fail when the files reappear:
 - `checkout_stage_pipeline.rs` — a dead duplicate of
   `checkout_stage_pipeline_owner_ports.rs`, which is the mounted module;
 - Commerce-side `CheckoutCompletionPort` writes — the owner trait remains in
-  `rustok-order`, but Commerce no longer drives it.
+  `rustok-order-ports`, but Commerce no longer drives it;
+- the unused recovery writer, dual hash comparison and resume/confirm path.
+  The checkout projection only reads the exact existing persisted operation,
+  Cart and Order identity.
 
 ## Public and persisted error policy
 

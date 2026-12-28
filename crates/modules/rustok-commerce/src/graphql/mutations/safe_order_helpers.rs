@@ -3,7 +3,7 @@ use rustok_api::{
     AuthContext, PortActor, PortContext, PortError, PortErrorKind, RequestContext, TenantContext,
     graphql::GraphQLError,
 };
-use rustok_order::ReadOrderProjectionRequest;
+use rustok_order_ports::ReadOrderProjectionRequest;
 use uuid::Uuid;
 
 pub(crate) use super::cart_safe_helpers::*;
@@ -263,8 +263,6 @@ fn shipping_profile_graphql_error(
 }
 
 pub(crate) async fn ensure_storefront_order_access(
-    db: &sea_orm::DatabaseConnection,
-    event_bus: &rustok_core::events::TransactionalEventBus,
     tenant_id: Uuid,
     ctx: &Context<'_>,
     order_id: Uuid,
@@ -306,10 +304,7 @@ pub(crate) async fn ensure_storefront_order_access(
     .await?
     .ok_or_else(<FieldError as GraphQLError>::unauthenticated)?;
 
-    let runtime = crate::graphql_runtime::order_read_runtime_for_current_graphql_scope(
-        db.clone(),
-        event_bus.clone(),
-    );
+    let runtime = crate::graphql_runtime::order_read_runtime_from_context(ctx);
     let port_context = storefront_order_read_context(
         ctx,
         tenant_id,
@@ -317,16 +312,18 @@ pub(crate) async fn ensure_storefront_order_access(
         tenant.default_locale.as_str(),
         order_id,
     );
+    let request = ReadOrderProjectionRequest {
+        order_id,
+        tenant_default_locale: None,
+    };
     let order = runtime
         .order_read_port()
-        .read_order_projection(
-            port_context.clone(),
-            ReadOrderProjectionRequest {
-                order_id,
-                tenant_default_locale: None,
-            },
-        )
+        .read_order_projection(port_context.clone(), request.clone())
         .await
+        .and_then(|order| {
+            rustok_order_ports::validate_order_projection_response(tenant_id, &request, &order)?;
+            Ok(order)
+        })
         .map_err(|error| {
             order_graphql_error(
                 StorefrontOrderGraphqlErrorContext::new(

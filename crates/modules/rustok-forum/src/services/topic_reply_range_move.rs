@@ -1,15 +1,16 @@
 use std::collections::HashSet;
 
 use chrono::{DateTime, Utc};
-use rustok_api::{Action, Resource};
+use rustok_api::{
+    Action, Resource, StorageScope,
+    bound_table::{PARTITION, begin_storage_write},
+};
 use rustok_core::SecurityContext;
 use rustok_core::events::TransactionalEventBus;
 use sea_orm::{
-    ActiveModelTrait,
     ActiveValue::{NotSet, Set},
     ColumnTrait, ConnectionTrait, DatabaseBackend, DatabaseConnection, DatabaseTransaction,
-    EntityTrait, PaginatorTrait, QueryFilter, QueryOrder, QueryResult, QuerySelect, Statement,
-    TransactionTrait,
+    EntityTrait, PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, Statement,
     prelude::DateTimeWithTimeZone,
 };
 use serde::{Deserialize, Serialize};
@@ -19,8 +20,8 @@ use tracing::instrument;
 use uuid::Uuid;
 
 use crate::entities::{
-    forum_category, forum_domain_event, forum_reply, forum_solution, forum_topic,
-    forum_topic_channel_access,
+    forum_category, forum_domain_event, forum_reply, forum_reply_range_move_item,
+    forum_reply_range_move_operation, forum_solution, forum_topic, forum_topic_channel_access,
 };
 use crate::error::{ForumError, ForumResult};
 use crate::state_machine::{ReplyStatus, TopicStatus};
@@ -38,6 +39,7 @@ use super::topic_audience::load_policy_for_topic_with_port;
 use super::topic_audience_lock::lock_topic_audience_scopes_in_tx;
 use super::topic_reply_create_audience::load_topic_reply_create_audience_policy_for_topic;
 use super::topic_solution_lock::lock_topic_solution_scopes_in_tx;
+use super::topic_split::{lock_source_topic_in_tx, lock_topic_reply_create_scopes_in_tx};
 
 pub const MAX_FORUM_REPLY_RANGE_MOVE_REASON_LEN: usize = 500;
 pub const MAX_FORUM_REPLY_RANGE_MOVE_REPLIES: usize = 500;
@@ -94,40 +96,6 @@ struct SolutionCandidate {
     marked_at: DateTimeWithTimeZone,
 }
 
-struct RangeReplyAudit {
-    reply_id: Uuid,
-    source_parent_reply_id: Option<Uuid>,
-    target_parent_reply_id: Option<Uuid>,
-    source_position: i64,
-    target_position: i64,
-    was_published: bool,
-}
-
-struct StoredRangeMoveOperation {
-    tenant_id: Uuid,
-    operation_id: Uuid,
-    source_topic_id: Uuid,
-    target_topic_id: Uuid,
-    source_category_id: Uuid,
-    target_category_id: Uuid,
-    actor_id: Uuid,
-    reason: String,
-    command_fingerprint: String,
-    source_start_position: i64,
-    source_end_position: i64,
-    target_start_position: i64,
-    target_end_position: i64,
-    moved_reply_count: i32,
-    moved_published_reply_count: i32,
-    source_resulting_published_reply_count: i32,
-    target_resulting_published_reply_count: i32,
-    moved_solution_reply_id: Option<Uuid>,
-    source_resulting_solution_reply_id: Option<Uuid>,
-    target_resulting_solution_reply_id: Option<Uuid>,
-    event_id: Uuid,
-    moved_at: DateTimeWithTimeZone,
-}
-
 /// Idempotently moves one bounded inclusive source-position range into an existing topic.
 ///
 /// Every current reply whose source position is inside the exact occupied endpoints is selected.
@@ -142,14 +110,20 @@ pub struct ForumReplyRangeMoveService {
     db: DatabaseConnection,
     event_bus: TransactionalEventBus,
     taxonomy_port: std::sync::Arc<dyn crate::ForumTaxonomyPort>,
+    storage: StorageScope,
 }
 
 impl ForumReplyRangeMoveService {
-    pub fn new(db: DatabaseConnection, event_bus: TransactionalEventBus) -> Self {
+    pub fn new(
+        db: DatabaseConnection,
+        event_bus: TransactionalEventBus,
+        storage: StorageScope,
+    ) -> Self {
         Self {
             db,
             event_bus,
             taxonomy_port: std::sync::Arc::new(crate::NoopForumTaxonomyPort),
+            storage,
         }
     }
 
@@ -164,7 +138,6 @@ impl ForumReplyRangeMoveService {
     #[instrument(skip(self, security, input))]
     pub async fn move_reply_range(
         &self,
-        tenant_id: Uuid,
         source_topic_id: Uuid,
         security: SecurityContext,
         input: MoveForumReplyRangeInput,
@@ -173,26 +146,39 @@ impl ForumReplyRangeMoveService {
         let actor_id = security.user_id.ok_or_else(|| {
             ForumError::Validation("Forum reply range move requires a human actor".to_string())
         })?;
-        let prepared = prepare_input(tenant_id, source_topic_id, actor_id, input)?;
+        let prepared = prepare_input(source_topic_id, actor_id, input)?;
+        let storage = self.storage;
 
-        let txn = self.db.begin().await?;
-        lock_range_move_tenant_in_tx(&txn, tenant_id).await?;
-        if let Some(existing) = load_operation_in_tx(&txn, tenant_id, prepared.operation_id).await?
-        {
-            validate_replay_in_tx(&txn, &existing, source_topic_id, actor_id, &prepared).await?;
+        let txn = begin_storage_write(&self.db).await?;
+        lock_range_move_in_tx(&txn, storage).await?;
+        let receipt = storage
+            .rows::<forum_reply_range_move_operation::Entity>()
+            .filter(
+                forum_reply_range_move_operation::Column::OperationId.eq(prepared.operation_id),
+            );
+        if let Some(existing) = receipt.clone().one(&txn).await? {
+            validate_replay_in_tx(
+                &txn,
+                storage,
+                &existing,
+                source_topic_id,
+                actor_id,
+                &prepared,
+            )
+            .await?;
             txn.commit().await?;
             return Ok(operation_to_result(existing));
         }
 
         // Match delete/restore: lock the hierarchy before any topic/counter row.
         // Exact receipt replay above intentionally does not consult current policy.
-        lock_category_tree_in_tx(&txn, tenant_id).await?;
-        let preliminary_source = find_active_topic_in_tx(&txn, tenant_id, source_topic_id).await?;
+        lock_category_tree_in_tx(&txn, storage.for_adapter()).await?;
+        let preliminary_source = find_active_topic_in_tx(&txn, storage, source_topic_id).await?;
         let preliminary_target =
-            find_active_topic_in_tx(&txn, tenant_id, prepared.target_topic_id).await?;
+            find_active_topic_in_tx(&txn, storage, prepared.target_topic_id).await?;
         lock_counter_scopes_in_tx(
             &txn,
-            tenant_id,
+            storage.for_adapter(),
             &[
                 preliminary_source.category_id,
                 preliminary_target.category_id,
@@ -200,14 +186,9 @@ impl ForumReplyRangeMoveService {
             &[source_topic_id, prepared.target_topic_id],
         )
         .await?;
-        lock_topic_rows_in_tx(
-            &txn,
-            tenant_id,
-            &[source_topic_id, prepared.target_topic_id],
-        )
-        .await?;
-        let source = find_active_topic_in_tx(&txn, tenant_id, source_topic_id).await?;
-        let target = find_active_topic_in_tx(&txn, tenant_id, prepared.target_topic_id).await?;
+        lock_topic_rows_in_tx(&txn, storage, [source_topic_id, prepared.target_topic_id]).await?;
+        let source = find_active_topic_in_tx(&txn, storage, source_topic_id).await?;
+        let target = find_active_topic_in_tx(&txn, storage, prepared.target_topic_id).await?;
         if source.category_id != preliminary_source.category_id
             || target.category_id != preliminary_target.category_id
         {
@@ -219,39 +200,28 @@ impl ForumReplyRangeMoveService {
         ensure_category_active_in_tx(
             self.taxonomy_port.as_ref(),
             &txn,
-            tenant_id,
+            storage,
             source.category_id,
         )
         .await?;
         ensure_category_active_in_tx(
             self.taxonomy_port.as_ref(),
             &txn,
-            tenant_id,
+            storage,
             target.category_id,
         )
         .await?;
 
         let topic_ids = [source_topic_id, prepared.target_topic_id];
-        lock_topic_audience_scopes_in_tx(&txn, tenant_id, &topic_ids).await?;
-        lock_topic_reply_create_scopes_in_tx(&txn, tenant_id, &topic_ids).await?;
-        lock_topic_solution_scopes_in_tx(
-            &txn,
-            crate::services::storage_scope(tenant_id)?,
-            &topic_ids,
-        )
-        .await?;
-        validate_equal_access_in_tx(
-            self.taxonomy_port.as_ref(),
-            &txn,
-            tenant_id,
-            &source,
-            &target,
-        )
-        .await?;
+        lock_topic_audience_scopes_in_tx(&txn, storage.for_adapter(), &topic_ids).await?;
+        lock_topic_reply_create_scopes_in_tx(&txn, storage, &topic_ids).await?;
+        lock_topic_solution_scopes_in_tx(&txn, storage, &topic_ids).await?;
+        validate_equal_access_in_tx(self.taxonomy_port.as_ref(), &txn, storage, &source, &target)
+            .await?;
 
         let selected = load_range_replies_in_tx(
             &txn,
-            tenant_id,
+            storage,
             source_topic_id,
             prepared.start_position,
             prepared.end_position,
@@ -270,11 +240,11 @@ impl ForumReplyRangeMoveService {
             .iter()
             .map(|reply| reply.id)
             .collect::<HashSet<_>>();
-        validate_parent_boundary_in_tx(&txn, tenant_id, source_topic_id, &selected, &selected_ids)
+        validate_parent_boundary_in_tx(&txn, storage, source_topic_id, &selected, &selected_ids)
             .await?;
 
-        let source_total = forum_reply::Entity::find()
-            .filter(forum_reply::Column::TenantId.eq(tenant_id))
+        let source_total = storage
+            .rows::<forum_reply::Entity>()
             .filter(forum_reply::Column::TopicId.eq(source_topic_id))
             .count(&txn)
             .await?;
@@ -286,9 +256,9 @@ impl ForumReplyRangeMoveService {
         }
 
         let source_published_before =
-            approved_reply_count_in_tx(&txn, tenant_id, source_topic_id).await?;
+            approved_reply_count_in_tx(&txn, storage, source_topic_id).await?;
         let target_published_before =
-            approved_reply_count_in_tx(&txn, tenant_id, prepared.target_topic_id).await?;
+            approved_reply_count_in_tx(&txn, storage, prepared.target_topic_id).await?;
         if source_published_before != source.reply_count
             || target_published_before != target.reply_count
         {
@@ -327,9 +297,9 @@ impl ForumReplyRangeMoveService {
                 )
             })?;
 
-        let source_solution = load_valid_solution_in_tx(&txn, tenant_id, source_topic_id).await?;
+        let source_solution = load_valid_solution_in_tx(&txn, storage, source_topic_id).await?;
         let target_solution =
-            load_valid_solution_in_tx(&txn, tenant_id, prepared.target_topic_id).await?;
+            load_valid_solution_in_tx(&txn, storage, prepared.target_topic_id).await?;
         let moved_solution = source_solution
             .as_ref()
             .filter(|solution| selected_ids.contains(&solution.reply_id))
@@ -341,7 +311,7 @@ impl ForumReplyRangeMoveService {
         }
 
         let target_start_position =
-            next_moved_reply_position_in_tx(&txn, tenant_id, prepared.target_topic_id).await?;
+            next_moved_reply_position_in_tx(&txn, storage, prepared.target_topic_id).await?;
         let last_moved_position = target_start_position
             .checked_add(i64::from(moved_reply_count) - 1)
             .ok_or_else(|| {
@@ -355,10 +325,7 @@ impl ForumReplyRangeMoveService {
         // when we try to insert it; SQLite has no equivalent cascade.
         if let Some(solution) = moved_solution.as_ref() {
             let removed = forum_solution::Entity::delete_many()
-                .filter(
-                    crate::services::storage_scope(tenant_id)?
-                        .predicate::<forum_solution::Entity>(),
-                )
+                .filter(storage.predicate::<forum_solution::Entity>())
                 .filter(forum_solution::Column::TopicId.eq(source_topic_id))
                 .filter(forum_solution::Column::ReplyId.eq(solution.reply_id))
                 .exec(&txn)
@@ -372,8 +339,8 @@ impl ForumReplyRangeMoveService {
 
         let audit = move_replies_in_tx(
             &txn,
-            tenant_id,
-            prepared.target_topic_id,
+            storage,
+            &prepared,
             selected,
             &selected_ids,
             target_start_position,
@@ -389,9 +356,9 @@ impl ForumReplyRangeMoveService {
                 })?;
 
         let actual_source_published =
-            approved_reply_count_in_tx(&txn, tenant_id, source_topic_id).await?;
+            approved_reply_count_in_tx(&txn, storage, source_topic_id).await?;
         let actual_target_published =
-            approved_reply_count_in_tx(&txn, tenant_id, prepared.target_topic_id).await?;
+            approved_reply_count_in_tx(&txn, storage, prepared.target_topic_id).await?;
         if actual_source_published != source_resulting_published_reply_count
             || actual_target_published != target_resulting_published_reply_count
         {
@@ -411,7 +378,7 @@ impl ForumReplyRangeMoveService {
             .or_else(|| target_solution.as_ref().map(|solution| solution.reply_id));
 
         if let Some(solution) = moved_solution.as_ref() {
-            crate::services::storage_scope(tenant_id)?
+            storage
                 .insert_on::<forum_solution::Entity>(
                     &txn,
                     [forum_solution::Model {
@@ -426,7 +393,7 @@ impl ForumReplyRangeMoveService {
 
         validate_solution_state_in_tx(
             &txn,
-            tenant_id,
+            storage,
             source_topic_id,
             prepared.target_topic_id,
             source_solution.as_ref(),
@@ -437,23 +404,25 @@ impl ForumReplyRangeMoveService {
 
         update_topic_counters_in_tx(
             &txn,
+            storage,
             source,
             source_resulting_published_reply_count,
-            last_approved_reply_at_in_tx(&txn, tenant_id, source_topic_id).await?,
+            last_approved_reply_at_in_tx(&txn, storage, source_topic_id).await?,
             now,
         )
         .await?;
         update_topic_counters_in_tx(
             &txn,
+            storage,
             target,
             target_resulting_published_reply_count,
-            last_approved_reply_at_in_tx(&txn, tenant_id, prepared.target_topic_id).await?,
+            last_approved_reply_at_in_tx(&txn, storage, prepared.target_topic_id).await?,
             now,
         )
         .await?;
         reconcile_category_counters_in_tx(
             &txn,
-            tenant_id,
+            storage,
             preliminary_source.category_id,
             preliminary_target.category_id,
             moved_published_reply_count,
@@ -461,12 +430,18 @@ impl ForumReplyRangeMoveService {
         )
         .await?;
 
-        let move_params = TopicReplyRangeMoveOperationParams {
+        let operation = forum_reply_range_move_operation::Model {
+            operation_id: prepared.operation_id,
+            event_id: prepared.operation_id,
             source_topic_id,
+            target_topic_id: prepared.target_topic_id,
             source_category_id: preliminary_source.category_id,
             target_category_id: preliminary_target.category_id,
             actor_id,
-            prepared: &prepared,
+            reason: prepared.reason,
+            command_fingerprint: prepared.command_fingerprint,
+            source_start_position: prepared.start_position,
+            source_end_position: prepared.end_position,
             target_start_position,
             target_end_position,
             moved_reply_count,
@@ -476,12 +451,13 @@ impl ForumReplyRangeMoveService {
             moved_solution_reply_id: moved_solution.as_ref().map(|solution| solution.reply_id),
             source_resulting_solution_reply_id,
             target_resulting_solution_reply_id,
+            moved_at: now.into(),
         };
 
-        let payload = event_payload(&move_params);
+        let payload = event_payload(&operation);
         crate::services::event::append_event(
             &txn,
-            crate::services::storage_scope(tenant_id)?,
+            storage,
             forum_domain_event::ActiveModel {
                 sequence_no: NotSet,
                 event_id: Set(prepared.operation_id),
@@ -496,13 +472,21 @@ impl ForumReplyRangeMoveService {
         )
         .await?;
 
-        insert_operation_in_tx(&txn, tenant_id, &move_params, now).await?;
-        insert_reply_audit_in_tx(&txn, tenant_id, prepared.operation_id, &audit, now).await?;
+        storage
+            .insert_on::<forum_reply_range_move_operation::Entity>(&txn, [operation])
+            .await?;
+        storage
+            .insert_on::<forum_reply_range_move_item::Entity>(&txn, audit)
+            .await?;
+        // Return the stored timestamp precision on the initial response as well as replay.
+        let operation = receipt.one(&txn).await?.ok_or_else(|| {
+            ForumError::Validation("Forum reply range move receipt is missing after insert".into())
+        })?;
 
         publish_forum_topic_projection_in_tx(
             &self.event_bus,
             &txn,
-            crate::services::storage_scope(tenant_id)?,
+            storage,
             Some(actor_id),
             source_topic_id,
         )
@@ -510,7 +494,7 @@ impl ForumReplyRangeMoveService {
         publish_forum_topic_projection_in_tx(
             &self.event_bus,
             &txn,
-            crate::services::storage_scope(tenant_id)?,
+            storage,
             Some(actor_id),
             prepared.target_topic_id,
         )
@@ -518,7 +502,7 @@ impl ForumReplyRangeMoveService {
         publish_forum_category_projection_in_tx(
             &self.event_bus,
             &txn,
-            crate::services::storage_scope(tenant_id)?,
+            storage,
             Some(actor_id),
             preliminary_source.category_id,
         )
@@ -527,7 +511,7 @@ impl ForumReplyRangeMoveService {
             publish_forum_category_projection_in_tx(
                 &self.event_bus,
                 &txn,
-                crate::services::storage_scope(tenant_id)?,
+                storage,
                 Some(actor_id),
                 preliminary_target.category_id,
             )
@@ -535,39 +519,16 @@ impl ForumReplyRangeMoveService {
         }
 
         txn.commit().await?;
-        Ok(ForumReplyRangeMoveResult {
-            operation_id: prepared.operation_id,
-            event_id: prepared.operation_id,
-            source_topic_id,
-            target_topic_id: prepared.target_topic_id,
-            source_category_id: preliminary_source.category_id,
-            target_category_id: preliminary_target.category_id,
-            actor_id,
-            reason: prepared.reason,
-            source_start_position: prepared.start_position,
-            source_end_position: prepared.end_position,
-            target_start_position,
-            target_end_position,
-            moved_reply_count,
-            moved_published_reply_count,
-            source_resulting_published_reply_count,
-            target_resulting_published_reply_count,
-            moved_solution_reply_id: moved_solution.map(|solution| solution.reply_id),
-            source_resulting_solution_reply_id,
-            target_resulting_solution_reply_id,
-            moved_at: now,
-        })
+        Ok(operation_to_result(operation))
     }
 }
 
 fn prepare_input(
-    tenant_id: Uuid,
     source_topic_id: Uuid,
     actor_id: Uuid,
     input: MoveForumReplyRangeInput,
 ) -> ForumResult<PreparedRangeMoveInput> {
     for (label, value) in [
-        ("tenant", tenant_id),
         ("source topic", source_topic_id),
         ("target topic", input.target_topic_id),
         ("operation", input.operation_id),
@@ -673,9 +634,9 @@ fn validate_topic_pair(
     Ok(())
 }
 
-async fn lock_range_move_tenant_in_tx(
+async fn lock_range_move_in_tx(
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: StorageScope,
 ) -> ForumResult<()> {
     match txn.get_database_backend() {
         DatabaseBackend::Postgres => {
@@ -684,7 +645,7 @@ async fn lock_range_move_tenant_in_tx(
             txn.execute_raw(Statement::from_sql_and_values(
                 DatabaseBackend::Postgres,
                 "SELECT pg_advisory_xact_lock(hashtextextended($1, 24))",
-                vec![format!("forum-reply-range-move:{tenant_id}").into()],
+                vec![format!("forum-reply-range-move:{}", storage.for_adapter()).into()],
             ))
             .await?;
             Ok(())
@@ -692,12 +653,14 @@ async fn lock_range_move_tenant_in_tx(
         DatabaseBackend::Sqlite => {
             txn.execute_raw(Statement::from_sql_and_values(
                 DatabaseBackend::Sqlite,
-                r#"
-                INSERT INTO forum_reply_range_move_locks (tenant_id, touched_at)
+                format!(
+                    r#"
+                INSERT INTO forum_reply_range_move_locks ({PARTITION}, touched_at)
                 VALUES (?, CURRENT_TIMESTAMP)
-                ON CONFLICT(tenant_id) DO UPDATE SET touched_at = CURRENT_TIMESTAMP
-                "#,
-                vec![tenant_id.into()],
+                ON CONFLICT({PARTITION}) DO UPDATE SET touched_at = CURRENT_TIMESTAMP
+                "#
+                ),
+                vec![storage.for_adapter().into()],
             ))
             .await?;
             Ok(())
@@ -710,44 +673,23 @@ async fn lock_range_move_tenant_in_tx(
 
 async fn lock_topic_rows_in_tx(
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
-    topic_ids: &[Uuid],
+    storage: StorageScope,
+    mut topic_ids: [Uuid; 2],
 ) -> ForumResult<()> {
-    let mut ids = topic_ids.to_vec();
-    ids.sort();
-    ids.dedup();
-    for topic_id in ids {
-        let statement = match txn.get_database_backend() {
-            DatabaseBackend::Postgres => Statement::from_sql_and_values(
-                DatabaseBackend::Postgres,
-                "SELECT id FROM forum_topics WHERE tenant_id = $1 AND id = $2 AND deleted_at IS NULL FOR UPDATE",
-                vec![tenant_id.into(), topic_id.into()],
-            ),
-            DatabaseBackend::Sqlite => Statement::from_sql_and_values(
-                DatabaseBackend::Sqlite,
-                "SELECT id FROM forum_topics WHERE tenant_id = ? AND id = ? AND deleted_at IS NULL",
-                vec![tenant_id.into(), topic_id.into()],
-            ),
-            backend => {
-                return Err(ForumError::Validation(format!(
-                    "Forum reply range move topic locking does not support {backend:?}"
-                )));
-            }
-        };
-        if txn.query_one_raw(statement).await?.is_none() {
-            return Err(ForumError::TopicNotFound(topic_id));
-        }
+    topic_ids.sort_unstable();
+    for topic_id in topic_ids {
+        lock_source_topic_in_tx(txn, storage, topic_id).await?;
     }
     Ok(())
 }
 
 async fn find_active_topic_in_tx(
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: StorageScope,
     topic_id: Uuid,
 ) -> ForumResult<forum_topic::Model> {
-    forum_topic::Entity::find_by_id(topic_id)
-        .filter(forum_topic::Column::TenantId.eq(tenant_id))
+    super::topic::live_topic_rows(storage)
+        .filter(forum_topic::Column::Id.eq(topic_id))
         .one(txn)
         .await?
         .ok_or(ForumError::TopicNotFound(topic_id))
@@ -756,49 +698,22 @@ async fn find_active_topic_in_tx(
 async fn ensure_category_active_in_tx(
     port: &dyn crate::ForumTaxonomyPort,
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: StorageScope,
     category_id: Uuid,
 ) -> ForumResult<()> {
     super::category_lifecycle::ensure_category_tree_target_is_active_in_tx(
         port,
         txn,
-        tenant_id,
+        storage.for_adapter(),
         category_id,
     )
     .await
 }
 
-async fn lock_topic_reply_create_scopes_in_tx(
-    txn: &DatabaseTransaction,
-    tenant_id: Uuid,
-    topic_ids: &[Uuid],
-) -> ForumResult<()> {
-    match txn.get_database_backend() {
-        DatabaseBackend::Postgres => {
-            let mut ids = topic_ids.to_vec();
-            ids.sort();
-            ids.dedup();
-            for topic_id in ids {
-                txn.execute_raw(Statement::from_sql_and_values(
-                    DatabaseBackend::Postgres,
-                    "SELECT pg_advisory_xact_lock(hashtextextended($1, 5))",
-                    vec![format!("{tenant_id}:{topic_id}:reply-create").into()],
-                ))
-                .await?;
-            }
-            Ok(())
-        }
-        DatabaseBackend::Sqlite => Ok(()),
-        backend => Err(ForumError::Validation(format!(
-            "Forum reply range move reply-create locking does not support {backend:?}"
-        ))),
-    }
-}
-
 async fn validate_equal_access_in_tx(
     port: &dyn crate::ForumTaxonomyPort,
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: StorageScope,
     source: &forum_topic::Model,
     target: &forum_topic::Model,
 ) -> ForumResult<()> {
@@ -806,7 +721,7 @@ async fn validate_equal_access_in_tx(
         port,
         txn,
         txn.into(),
-        tenant_id,
+        storage.for_adapter(),
         source.category_id,
     )
     .await?;
@@ -814,7 +729,7 @@ async fn validate_equal_access_in_tx(
         port,
         txn,
         txn.into(),
-        tenant_id,
+        storage.for_adapter(),
         target.category_id,
     )
     .await?;
@@ -824,9 +739,11 @@ async fn validate_equal_access_in_tx(
         ));
     }
     let source_visibility =
-        load_policy_for_topic_with_port(port, txn, txn.into(), tenant_id, source).await?;
+        load_policy_for_topic_with_port(port, txn, txn.into(), storage.for_adapter(), source)
+            .await?;
     let target_visibility =
-        load_policy_for_topic_with_port(port, txn, txn.into(), tenant_id, target).await?;
+        load_policy_for_topic_with_port(port, txn, txn.into(), storage.for_adapter(), target)
+            .await?;
     if source_visibility.inherited_category_layers != target_visibility.inherited_category_layers
         || source_visibility.configured_constraints != target_visibility.configured_constraints
     {
@@ -835,9 +752,11 @@ async fn validate_equal_access_in_tx(
         ));
     }
     let source_reply_create =
-        load_topic_reply_create_audience_policy_for_topic(port, txn, tenant_id, source).await?;
+        load_topic_reply_create_audience_policy_for_topic(port, txn, storage.for_adapter(), source)
+            .await?;
     let target_reply_create =
-        load_topic_reply_create_audience_policy_for_topic(port, txn, tenant_id, target).await?;
+        load_topic_reply_create_audience_policy_for_topic(port, txn, storage.for_adapter(), target)
+            .await?;
     if source_reply_create.inherited_category_layers
         != target_reply_create.inherited_category_layers
         || source_reply_create.configured_constraints != target_reply_create.configured_constraints
@@ -847,8 +766,8 @@ async fn validate_equal_access_in_tx(
                 .to_string(),
         ));
     }
-    let source_channels = load_topic_channels_in_tx(txn, tenant_id, source.id).await?;
-    let target_channels = load_topic_channels_in_tx(txn, tenant_id, target.id).await?;
+    let source_channels = load_topic_channels_in_tx(txn, storage, source.id).await?;
+    let target_channels = load_topic_channels_in_tx(txn, storage, target.id).await?;
     if source_channels != target_channels {
         return Err(ForumError::Validation(
             "Forum reply range move requires exactly equal topic channel access".to_string(),
@@ -859,11 +778,11 @@ async fn validate_equal_access_in_tx(
 
 async fn load_topic_channels_in_tx(
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: StorageScope,
     topic_id: Uuid,
 ) -> ForumResult<Vec<String>> {
-    let mut channels = forum_topic_channel_access::Entity::find()
-        .filter(forum_topic_channel_access::Column::TenantId.eq(tenant_id))
+    let mut channels = storage
+        .rows::<forum_topic_channel_access::Entity>()
         .filter(forum_topic_channel_access::Column::TopicId.eq(topic_id))
         .all(txn)
         .await?
@@ -876,13 +795,13 @@ async fn load_topic_channels_in_tx(
 
 async fn load_range_replies_in_tx(
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: StorageScope,
     source_topic_id: Uuid,
     start_position: i64,
     end_position: i64,
 ) -> ForumResult<Vec<forum_reply::Model>> {
-    let replies = forum_reply::Entity::find()
-        .filter(forum_reply::Column::TenantId.eq(tenant_id))
+    let replies = storage
+        .rows::<forum_reply::Entity>()
         .filter(forum_reply::Column::TopicId.eq(source_topic_id))
         .filter(forum_reply::Column::Position.gte(start_position))
         .filter(forum_reply::Column::Position.lte(end_position))
@@ -916,7 +835,7 @@ async fn load_range_replies_in_tx(
 
 async fn validate_parent_boundary_in_tx(
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: StorageScope,
     source_topic_id: Uuid,
     selected: &[forum_reply::Model],
     selected_ids: &HashSet<Uuid>,
@@ -943,8 +862,8 @@ async fn validate_parent_boundary_in_tx(
         }
     }
     let selected_vec = selected_ids.iter().copied().collect::<Vec<_>>();
-    let crossing_child = forum_reply::Entity::find()
-        .filter(forum_reply::Column::TenantId.eq(tenant_id))
+    let crossing_child = storage
+        .rows::<forum_reply::Entity>()
         .filter(forum_reply::Column::TopicId.eq(source_topic_id))
         .filter(forum_reply::Column::ParentReplyId.is_in(selected_vec.clone()))
         .filter(forum_reply::Column::Id.is_not_in(selected_vec))
@@ -960,10 +879,10 @@ async fn validate_parent_boundary_in_tx(
 
 async fn load_valid_solution_in_tx(
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: StorageScope,
     topic_id: Uuid,
 ) -> ForumResult<Option<SolutionCandidate>> {
-    let Some(solution) = crate::services::storage_scope(tenant_id)?
+    let Some(solution) = storage
         .rows::<forum_solution::Entity>()
         .filter(forum_solution::Column::TopicId.eq(topic_id))
         .one(txn)
@@ -971,8 +890,9 @@ async fn load_valid_solution_in_tx(
     else {
         return Ok(None);
     };
-    let reply = forum_reply::Entity::find_by_id(solution.reply_id)
-        .filter(forum_reply::Column::TenantId.eq(tenant_id))
+    let reply = storage
+        .rows::<forum_reply::Entity>()
+        .filter(forum_reply::Column::Id.eq(solution.reply_id))
         .filter(forum_reply::Column::TopicId.eq(topic_id))
         .filter(forum_reply::Column::Status.eq(ReplyStatus::Approved))
         .one(txn)
@@ -991,13 +911,14 @@ async fn load_valid_solution_in_tx(
 
 async fn move_replies_in_tx(
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
-    target_topic_id: Uuid,
+    storage: StorageScope,
+    prepared: &PreparedRangeMoveInput,
     selected: Vec<forum_reply::Model>,
     selected_ids: &HashSet<Uuid>,
     target_start_position: i64,
     now: DateTime<Utc>,
-) -> ForumResult<Vec<RangeReplyAudit>> {
+) -> ForumResult<Vec<forum_reply_range_move_item::Model>> {
+    let target_topic_id = prepared.target_topic_id;
     let mut audit = Vec::with_capacity(selected.len());
     for (index, reply) in selected.into_iter().enumerate() {
         let offset = i64::try_from(index).map_err(|_| {
@@ -1013,7 +934,9 @@ async fn move_replies_in_tx(
         let target_parent_reply_id = reply
             .parent_reply_id
             .filter(|parent_id| selected_ids.contains(parent_id));
-        audit.push(RangeReplyAudit {
+        audit.push(forum_reply_range_move_item::Model {
+            operation_id: prepared.operation_id,
+            moved_at: now.into(),
             reply_id: reply.id,
             source_parent_reply_id: reply.parent_reply_id,
             target_parent_reply_id,
@@ -1021,22 +944,28 @@ async fn move_replies_in_tx(
             target_position,
             was_published: reply.status == ReplyStatus::Approved,
         });
+        let source_topic_id = reply.topic_id;
         let mut active: forum_reply::ActiveModel = reply.into();
         active.topic_id = Set(target_topic_id);
         active.parent_reply_id = Set(target_parent_reply_id);
         active.position = Set(target_position);
         active.updated_at = Set(now.into());
-        active.update(txn).await?;
+        forum_reply::Entity::update(active)
+            .validate()?
+            .filter(storage.predicate::<forum_reply::Entity>())
+            .filter(forum_reply::Column::TopicId.eq(source_topic_id))
+            .exec_without_returning(txn)
+            .await?;
     }
     let moved_ids = audit.iter().map(|item| item.reply_id).collect::<Vec<_>>();
-    let target_count = forum_reply::Entity::find()
-        .filter(forum_reply::Column::TenantId.eq(tenant_id))
+    let target_count = storage
+        .rows::<forum_reply::Entity>()
         .filter(forum_reply::Column::TopicId.eq(target_topic_id))
         .filter(forum_reply::Column::Id.is_in(moved_ids.clone()))
         .count(txn)
         .await?;
-    let source_count = forum_reply::Entity::find()
-        .filter(forum_reply::Column::TenantId.eq(tenant_id))
+    let source_count = storage
+        .rows::<forum_reply::Entity>()
         .filter(forum_reply::Column::Id.is_in(moved_ids))
         .filter(forum_reply::Column::TopicId.ne(target_topic_id))
         .count(txn)
@@ -1051,11 +980,11 @@ async fn move_replies_in_tx(
 
 async fn approved_reply_count_in_tx(
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: StorageScope,
     topic_id: Uuid,
 ) -> ForumResult<i32> {
-    let count = forum_reply::Entity::find()
-        .filter(forum_reply::Column::TenantId.eq(tenant_id))
+    let count = storage
+        .rows::<forum_reply::Entity>()
         .filter(forum_reply::Column::TopicId.eq(topic_id))
         .filter(forum_reply::Column::Status.eq(ReplyStatus::Approved))
         .count(txn)
@@ -1069,11 +998,11 @@ async fn approved_reply_count_in_tx(
 
 async fn last_approved_reply_at_in_tx(
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: StorageScope,
     topic_id: Uuid,
 ) -> ForumResult<Option<DateTimeWithTimeZone>> {
-    Ok(forum_reply::Entity::find()
-        .filter(forum_reply::Column::TenantId.eq(tenant_id))
+    Ok(storage
+        .rows::<forum_reply::Entity>()
         .filter(forum_reply::Column::TopicId.eq(topic_id))
         .filter(forum_reply::Column::Status.eq(ReplyStatus::Approved))
         .order_by_desc(forum_reply::Column::CreatedAt)
@@ -1084,19 +1013,19 @@ async fn last_approved_reply_at_in_tx(
 
 async fn validate_solution_state_in_tx(
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: StorageScope,
     source_topic_id: Uuid,
     target_topic_id: Uuid,
     source_before: Option<&SolutionCandidate>,
     target_before: Option<&SolutionCandidate>,
     moved: Option<&SolutionCandidate>,
 ) -> ForumResult<()> {
-    let source_after = crate::services::storage_scope(tenant_id)?
+    let source_after = storage
         .rows::<forum_solution::Entity>()
         .filter(forum_solution::Column::TopicId.eq(source_topic_id))
         .one(txn)
         .await?;
-    let target_after = crate::services::storage_scope(tenant_id)?
+    let target_after = storage
         .rows::<forum_solution::Entity>()
         .filter(forum_solution::Column::TopicId.eq(target_topic_id))
         .one(txn)
@@ -1142,6 +1071,7 @@ async fn validate_solution_state_in_tx(
 
 async fn update_topic_counters_in_tx(
     txn: &DatabaseTransaction,
+    storage: StorageScope,
     topic: forum_topic::Model,
     reply_count: i32,
     last_reply_at: Option<DateTimeWithTimeZone>,
@@ -1151,13 +1081,17 @@ async fn update_topic_counters_in_tx(
     active.reply_count = Set(reply_count);
     active.last_reply_at = Set(last_reply_at);
     active.updated_at = Set(now.into());
-    active.update(txn).await?;
+    forum_topic::Entity::update(active)
+        .validate()?
+        .filter(storage.predicate::<forum_topic::Entity>())
+        .exec_without_returning(txn)
+        .await?;
     Ok(())
 }
 
 async fn reconcile_category_counters_in_tx(
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: StorageScope,
     source_category_id: Uuid,
     target_category_id: Uuid,
     moved_published_reply_count: i32,
@@ -1166,13 +1100,15 @@ async fn reconcile_category_counters_in_tx(
     if source_category_id == target_category_id {
         return Ok(());
     }
-    let source = forum_category::Entity::find_by_id(source_category_id)
-        .filter(forum_category::Column::TenantId.eq(tenant_id))
+    let source = storage
+        .rows::<forum_category::Entity>()
+        .filter(forum_category::Column::Id.eq(source_category_id))
         .one(txn)
         .await?
         .ok_or(ForumError::CategoryNotFound(source_category_id))?;
-    let target = forum_category::Entity::find_by_id(target_category_id)
-        .filter(forum_category::Column::TenantId.eq(tenant_id))
+    let target = storage
+        .rows::<forum_category::Entity>()
+        .filter(forum_category::Column::Id.eq(target_category_id))
         .one(txn)
         .await?
         .ok_or(ForumError::CategoryNotFound(target_category_id))?;
@@ -1200,263 +1136,58 @@ async fn reconcile_category_counters_in_tx(
     let mut source_active: forum_category::ActiveModel = source.into();
     source_active.reply_count = Set(source_count);
     source_active.updated_at = Set(now.into());
-    source_active.update(txn).await?;
+    forum_category::Entity::update(source_active)
+        .validate()?
+        .filter(storage.predicate::<forum_category::Entity>())
+        .exec_without_returning(txn)
+        .await?;
     let mut target_active: forum_category::ActiveModel = target.into();
     target_active.reply_count = Set(target_count);
     target_active.updated_at = Set(now.into());
-    target_active.update(txn).await?;
+    forum_category::Entity::update(target_active)
+        .validate()?
+        .filter(storage.predicate::<forum_category::Entity>())
+        .exec_without_returning(txn)
+        .await?;
     Ok(())
 }
 
-struct TopicReplyRangeMoveOperationParams<'a> {
-    source_topic_id: Uuid,
-    source_category_id: Uuid,
-    target_category_id: Uuid,
-    actor_id: Uuid,
-    prepared: &'a PreparedRangeMoveInput,
-    target_start_position: i64,
-    target_end_position: i64,
-    moved_reply_count: i32,
-    moved_published_reply_count: i32,
-    source_resulting_published_reply_count: i32,
-    target_resulting_published_reply_count: i32,
-    moved_solution_reply_id: Option<Uuid>,
-    source_resulting_solution_reply_id: Option<Uuid>,
-    target_resulting_solution_reply_id: Option<Uuid>,
-}
-
-fn event_payload(params: &TopicReplyRangeMoveOperationParams<'_>) -> JsonValue {
+fn event_payload(operation: &forum_reply_range_move_operation::Model) -> JsonValue {
     json!({
-        "operation_id": params.prepared.operation_id,
-        "source_topic_id": params.source_topic_id,
-        "target_topic_id": params.prepared.target_topic_id,
-        "source_category_id": params.source_category_id,
-        "target_category_id": params.target_category_id,
-        "actor_id": params.actor_id,
-        "reason": params.prepared.reason,
-        "command_fingerprint": params.prepared.command_fingerprint,
-        "source_start_position": params.prepared.start_position,
-        "source_end_position": params.prepared.end_position,
-        "target_start_position": params.target_start_position,
-        "target_end_position": params.target_end_position,
-        "moved_reply_count": params.moved_reply_count,
-        "moved_published_reply_count": params.moved_published_reply_count,
-        "source_resulting_published_reply_count": params.source_resulting_published_reply_count,
-        "target_resulting_published_reply_count": params.target_resulting_published_reply_count,
-        "moved_solution_reply_id": params.moved_solution_reply_id,
-        "source_resulting_solution_reply_id": params.source_resulting_solution_reply_id,
-        "target_resulting_solution_reply_id": params.target_resulting_solution_reply_id,
+        "operation_id": operation.operation_id,
+        "source_topic_id": operation.source_topic_id,
+        "target_topic_id": operation.target_topic_id,
+        "source_category_id": operation.source_category_id,
+        "target_category_id": operation.target_category_id,
+        "actor_id": operation.actor_id,
+        "reason": operation.reason,
+        "command_fingerprint": operation.command_fingerprint,
+        "source_start_position": operation.source_start_position,
+        "source_end_position": operation.source_end_position,
+        "target_start_position": operation.target_start_position,
+        "target_end_position": operation.target_end_position,
+        "moved_reply_count": operation.moved_reply_count,
+        "moved_published_reply_count": operation.moved_published_reply_count,
+        "source_resulting_published_reply_count": operation.source_resulting_published_reply_count,
+        "target_resulting_published_reply_count": operation.target_resulting_published_reply_count,
+        "moved_solution_reply_id": operation.moved_solution_reply_id,
+        "source_resulting_solution_reply_id": operation.source_resulting_solution_reply_id,
+        "target_resulting_solution_reply_id": operation.target_resulting_solution_reply_id,
         "parent_policy": "detach_incoming_reject_outgoing_preserve_internal",
         "reference_policy": "preserve_reply_revision_mention_quote_and_vote_identity",
     })
 }
 
-async fn insert_operation_in_tx(
-    txn: &DatabaseTransaction,
-    tenant_id: Uuid,
-    params: &TopicReplyRangeMoveOperationParams<'_>,
-    now: DateTime<Utc>,
-) -> ForumResult<()> {
-    let (sql, backend) = match txn.get_database_backend() {
-        DatabaseBackend::Postgres => (
-            r#"
-            INSERT INTO forum_reply_range_move_operations (
-                tenant_id, operation_id, source_topic_id, target_topic_id,
-                source_category_id, target_category_id, actor_id, reason,
-                command_fingerprint, source_start_position, source_end_position,
-                target_start_position, target_end_position, moved_reply_count,
-                moved_published_reply_count, source_resulting_published_reply_count,
-                target_resulting_published_reply_count, moved_solution_reply_id,
-                source_resulting_solution_reply_id, target_resulting_solution_reply_id,
-                event_id, moved_at
-            ) VALUES (
-                $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11,
-                $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22
-            )
-            "#,
-            DatabaseBackend::Postgres,
-        ),
-        DatabaseBackend::Sqlite => (
-            r#"
-            INSERT INTO forum_reply_range_move_operations (
-                tenant_id, operation_id, source_topic_id, target_topic_id,
-                source_category_id, target_category_id, actor_id, reason,
-                command_fingerprint, source_start_position, source_end_position,
-                target_start_position, target_end_position, moved_reply_count,
-                moved_published_reply_count, source_resulting_published_reply_count,
-                target_resulting_published_reply_count, moved_solution_reply_id,
-                source_resulting_solution_reply_id, target_resulting_solution_reply_id,
-                event_id, moved_at
-            ) VALUES (
-                ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
-            )
-            "#,
-            DatabaseBackend::Sqlite,
-        ),
-        backend => {
-            return Err(ForumError::Validation(format!(
-                "Forum reply range move receipt does not support {backend:?}"
-            )));
-        }
-    };
-    txn.execute_raw(Statement::from_sql_and_values(
-        backend,
-        sql,
-        vec![
-            tenant_id.into(),
-            params.prepared.operation_id.into(),
-            params.source_topic_id.into(),
-            params.prepared.target_topic_id.into(),
-            params.source_category_id.into(),
-            params.target_category_id.into(),
-            params.actor_id.into(),
-            params.prepared.reason.clone().into(),
-            params.prepared.command_fingerprint.clone().into(),
-            params.prepared.start_position.into(),
-            params.prepared.end_position.into(),
-            params.target_start_position.into(),
-            params.target_end_position.into(),
-            params.moved_reply_count.into(),
-            params.moved_published_reply_count.into(),
-            params.source_resulting_published_reply_count.into(),
-            params.target_resulting_published_reply_count.into(),
-            params.moved_solution_reply_id.into(),
-            params.source_resulting_solution_reply_id.into(),
-            params.target_resulting_solution_reply_id.into(),
-            params.prepared.operation_id.into(),
-            now.into(),
-        ],
-    ))
-    .await?;
-    Ok(())
-}
-
-async fn insert_reply_audit_in_tx(
-    txn: &DatabaseTransaction,
-    tenant_id: Uuid,
-    operation_id: Uuid,
-    audit: &[RangeReplyAudit],
-    now: DateTime<Utc>,
-) -> ForumResult<()> {
-    let (sql, backend) = match txn.get_database_backend() {
-        DatabaseBackend::Postgres => (
-            r#"
-            INSERT INTO forum_reply_range_move_items (
-                tenant_id, operation_id, reply_id, source_parent_reply_id,
-                target_parent_reply_id, source_position, target_position,
-                was_published, moved_at
-            ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-            "#,
-            DatabaseBackend::Postgres,
-        ),
-        DatabaseBackend::Sqlite => (
-            r#"
-            INSERT INTO forum_reply_range_move_items (
-                tenant_id, operation_id, reply_id, source_parent_reply_id,
-                target_parent_reply_id, source_position, target_position,
-                was_published, moved_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-            "#,
-            DatabaseBackend::Sqlite,
-        ),
-        backend => {
-            return Err(ForumError::Validation(format!(
-                "Forum reply range move audit does not support {backend:?}"
-            )));
-        }
-    };
-    for item in audit {
-        txn.execute_raw(Statement::from_sql_and_values(
-            backend,
-            sql,
-            vec![
-                tenant_id.into(),
-                operation_id.into(),
-                item.reply_id.into(),
-                item.source_parent_reply_id.into(),
-                item.target_parent_reply_id.into(),
-                item.source_position.into(),
-                item.target_position.into(),
-                item.was_published.into(),
-                now.into(),
-            ],
-        ))
-        .await?;
-    }
-    Ok(())
-}
-
-async fn load_operation_in_tx(
-    txn: &DatabaseTransaction,
-    tenant_id: Uuid,
-    operation_id: Uuid,
-) -> ForumResult<Option<StoredRangeMoveOperation>> {
-    let (sql, backend) = match txn.get_database_backend() {
-        DatabaseBackend::Postgres => (
-            "SELECT * FROM forum_reply_range_move_operations WHERE tenant_id = $1 AND operation_id = $2",
-            DatabaseBackend::Postgres,
-        ),
-        DatabaseBackend::Sqlite => (
-            "SELECT * FROM forum_reply_range_move_operations WHERE tenant_id = ? AND operation_id = ?",
-            DatabaseBackend::Sqlite,
-        ),
-        backend => {
-            return Err(ForumError::Validation(format!(
-                "Forum reply range move receipt lookup does not support {backend:?}"
-            )));
-        }
-    };
-    Ok(txn
-        .query_one_raw(Statement::from_sql_and_values(
-            backend,
-            sql,
-            vec![tenant_id.into(), operation_id.into()],
-        ))
-        .await?
-        .map(stored_operation_from_row)
-        .transpose()?)
-}
-
-fn stored_operation_from_row(row: QueryResult) -> Result<StoredRangeMoveOperation, sea_orm::DbErr> {
-    Ok(StoredRangeMoveOperation {
-        tenant_id: row.try_get("", "tenant_id")?,
-        operation_id: row.try_get("", "operation_id")?,
-        source_topic_id: row.try_get("", "source_topic_id")?,
-        target_topic_id: row.try_get("", "target_topic_id")?,
-        source_category_id: row.try_get("", "source_category_id")?,
-        target_category_id: row.try_get("", "target_category_id")?,
-        actor_id: row.try_get("", "actor_id")?,
-        reason: row.try_get("", "reason")?,
-        command_fingerprint: row.try_get("", "command_fingerprint")?,
-        source_start_position: row.try_get("", "source_start_position")?,
-        source_end_position: row.try_get("", "source_end_position")?,
-        target_start_position: row.try_get("", "target_start_position")?,
-        target_end_position: row.try_get("", "target_end_position")?,
-        moved_reply_count: row.try_get("", "moved_reply_count")?,
-        moved_published_reply_count: row.try_get("", "moved_published_reply_count")?,
-        source_resulting_published_reply_count: row
-            .try_get("", "source_resulting_published_reply_count")?,
-        target_resulting_published_reply_count: row
-            .try_get("", "target_resulting_published_reply_count")?,
-        moved_solution_reply_id: row.try_get("", "moved_solution_reply_id")?,
-        source_resulting_solution_reply_id: row
-            .try_get("", "source_resulting_solution_reply_id")?,
-        target_resulting_solution_reply_id: row
-            .try_get("", "target_resulting_solution_reply_id")?,
-        event_id: row.try_get("", "event_id")?,
-        moved_at: row.try_get("", "moved_at")?,
-    })
-}
-
 async fn validate_replay_in_tx(
     txn: &DatabaseTransaction,
-    existing: &StoredRangeMoveOperation,
+    storage: StorageScope,
+    existing: &forum_reply_range_move_operation::Model,
     source_topic_id: Uuid,
     actor_id: Uuid,
     prepared: &PreparedRangeMoveInput,
 ) -> ForumResult<()> {
-    let matches = !existing.tenant_id.is_nil()
-        && existing.operation_id == prepared.operation_id
+    let conflict = || ForumError::TopicReplyRangeMoveOperationConflict(prepared.operation_id);
+    let matches = existing.operation_id == prepared.operation_id
         && existing.source_topic_id == source_topic_id
         && existing.target_topic_id == prepared.target_topic_id
         && existing.actor_id == actor_id
@@ -1466,76 +1197,37 @@ async fn validate_replay_in_tx(
         && existing.source_end_position == prepared.end_position
         && existing.event_id == existing.operation_id;
     if !matches {
-        return Err(ForumError::TopicReplyRangeMoveOperationConflict(
-            prepared.operation_id,
-        ));
+        return Err(conflict());
     }
-    let item_count =
-        count_audit_items_in_tx(txn, existing.tenant_id, existing.operation_id).await?;
-    if item_count != i64::from(existing.moved_reply_count) {
-        return Err(ForumError::TopicReplyRangeMoveOperationConflict(
-            prepared.operation_id,
-        ));
+    let item_count = storage
+        .rows::<forum_reply_range_move_item::Entity>()
+        .filter(forum_reply_range_move_item::Column::OperationId.eq(existing.operation_id))
+        .count(txn)
+        .await?;
+    if u64::try_from(existing.moved_reply_count).ok() != Some(item_count) {
+        return Err(conflict());
     }
-    let event_count = count_event_in_tx(txn, existing.tenant_id, existing.event_id).await?;
-    if event_count != 1 {
-        return Err(ForumError::TopicReplyRangeMoveOperationConflict(
-            prepared.operation_id,
-        ));
+    let event = storage
+        .rows::<forum_domain_event::Entity>()
+        .filter(forum_domain_event::Column::EventId.eq(existing.event_id))
+        .one(txn)
+        .await?
+        .ok_or_else(conflict)?;
+    if event.aggregate_type != FORUM_REPLY_RANGE_MOVE_AGGREGATE_TYPE
+        || event.aggregate_id != existing.target_topic_id
+        || event.event_type != FORUM_REPLY_RANGE_MOVE_EVENT_TYPE
+        || event.schema_version != FORUM_REPLY_RANGE_MOVE_SCHEMA_VERSION
+        || event.actor_id != Some(existing.actor_id)
+        || event.payload != event_payload(existing)
+    {
+        return Err(conflict());
     }
     Ok(())
 }
 
-async fn count_audit_items_in_tx(
-    txn: &DatabaseTransaction,
-    tenant_id: Uuid,
-    operation_id: Uuid,
-) -> ForumResult<i64> {
-    let (sql, backend) = match txn.get_database_backend() {
-        DatabaseBackend::Postgres => (
-            "SELECT COUNT(*)::bigint AS value FROM forum_reply_range_move_items WHERE tenant_id = $1 AND operation_id = $2",
-            DatabaseBackend::Postgres,
-        ),
-        DatabaseBackend::Sqlite => (
-            "SELECT COUNT(*) AS value FROM forum_reply_range_move_items WHERE tenant_id = ? AND operation_id = ?",
-            DatabaseBackend::Sqlite,
-        ),
-        backend => {
-            return Err(ForumError::Validation(format!(
-                "Forum reply range move audit replay does not support {backend:?}"
-            )));
-        }
-    };
-    let row = txn
-        .query_one_raw(Statement::from_sql_and_values(
-            backend,
-            sql,
-            vec![tenant_id.into(), operation_id.into()],
-        ))
-        .await?
-        .ok_or_else(|| {
-            ForumError::Validation("Forum reply range move audit count is unavailable".to_string())
-        })?;
-    Ok(row.try_get("", "value")?)
-}
-
-async fn count_event_in_tx(
-    txn: &DatabaseTransaction,
-    tenant_id: Uuid,
-    event_id: Uuid,
-) -> ForumResult<i64> {
-    let count = crate::services::storage_scope(tenant_id)?
-        .rows::<forum_domain_event::Entity>()
-        .filter(forum_domain_event::Column::EventId.eq(event_id))
-        .filter(forum_domain_event::Column::EventType.eq(FORUM_REPLY_RANGE_MOVE_EVENT_TYPE))
-        .count(txn)
-        .await?;
-    i64::try_from(count).map_err(|_| {
-        ForumError::Validation("Forum reply range move event count overflow".to_string())
-    })
-}
-
-fn operation_to_result(operation: StoredRangeMoveOperation) -> ForumReplyRangeMoveResult {
+fn operation_to_result(
+    operation: forum_reply_range_move_operation::Model,
+) -> ForumReplyRangeMoveResult {
     ForumReplyRangeMoveResult {
         operation_id: operation.operation_id,
         event_id: operation.event_id,

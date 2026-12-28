@@ -2,22 +2,22 @@ use rust_decimal::Decimal;
 use rustok_api::{PortActor, PortContext, PortError, PortErrorKind};
 use rustok_core::generate_id;
 use rustok_inventory_ports::InventoryReturnRestockPort;
-use rustok_order::dto::{
+use rustok_order_ports::{
     CompleteOrderReturnInput, CreateOrderChangeInput, OrderChangeResponse, OrderReturnResponse,
 };
-use rustok_order::{
+use rustok_order_ports::{
     CompleteOrderReturnRequest, CreateOrderChangeRequest, ListOrderChangeProjectionsRequest,
     OrderPostOrderCommandPort, OrderReadPort, ReadOrderChangeProjectionRequest,
     ReadOrderReturnProjectionRequest,
 };
-use rustok_payment::dto::{
-    CompleteRefundInput, CreateRefundInput, PaymentCollectionResponse, PaymentCollectionStatusKind,
-    RefundResponse, RefundStatusKind,
-};
-use rustok_payment::{
+use rustok_payment_ports::{
     CompleteAdminRefundRequest, CreateAdminRefundRequest, ListPaymentCollectionProjectionsRequest,
     PaymentAdminReadPort, PaymentAdminRefundCommandPort, ReadPaymentCollectionProjectionRequest,
     ReadRefundProjectionRequest,
+};
+use rustok_payment_ports::{
+    CompleteRefundInput, CreateRefundInput, PaymentCollectionResponse, PaymentCollectionStatusKind,
+    RefundResponse, RefundStatusKind,
 };
 use sea_orm::DatabaseConnection;
 use serde::{Deserialize, Serialize};
@@ -811,7 +811,7 @@ impl ReturnCompletionOrchestrationService {
         tenant_id: Uuid,
         actor_id: Uuid,
         request: ListOrderChangeProjectionsRequest,
-    ) -> PostOrderOrchestrationResult<rustok_order::OrderChangeProjectionPage> {
+    ) -> PostOrderOrchestrationResult<rustok_order_ports::OrderChangeProjectionPage> {
         self.order_read_port
             .list_order_change_projections(
                 self.read_context(
@@ -1024,10 +1024,7 @@ enum FailureDisposition {
 fn failure_disposition(error: &PostOrderOrchestrationError) -> FailureDisposition {
     match error {
         PostOrderOrchestrationError::OwnerPort { error, .. } => port_failure_disposition(error),
-        PostOrderOrchestrationError::Order(_)
-        | PostOrderOrchestrationError::Payment(_)
-        | PostOrderOrchestrationError::PaymentOrchestration(_)
-        | PostOrderOrchestrationError::Validation(_) => FailureDisposition::Failed,
+        PostOrderOrchestrationError::Validation(_) => FailureDisposition::Failed,
     }
 }
 
@@ -1081,13 +1078,6 @@ fn bounded_failure_note(error: &PostOrderOrchestrationError) -> String {
             )
         }
         PostOrderOrchestrationError::Validation(_) => "Return completion validation failed".into(),
-        PostOrderOrchestrationError::Order(_) => "Return completion Order boundary failed".into(),
-        PostOrderOrchestrationError::Payment(_) => {
-            "Return completion Payment boundary failed".into()
-        }
-        PostOrderOrchestrationError::PaymentOrchestration(_) => {
-            "Return completion payment orchestration failed".into()
-        }
     }
 }
 
@@ -1270,7 +1260,9 @@ fn normalize_object_or_empty(value: Value, field: &str) -> PostOrderOrchestratio
     }
 }
 
-fn map_journal_error(error: ReturnCompletionOperationError) -> PostOrderOrchestrationError {
+pub(super) fn map_journal_error(
+    error: ReturnCompletionOperationError,
+) -> PostOrderOrchestrationError {
     match error {
         ReturnCompletionOperationError::Database(_) => PostOrderOrchestrationError::OwnerPort {
             owner: "rustok_commerce.return_completion_operation",

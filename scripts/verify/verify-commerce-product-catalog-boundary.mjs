@@ -9,7 +9,7 @@ export const files = {
   http: c + "src/controllers/mod.rs",
   checkout: c + "src/storefront_checkout_runtime.rs",
   checkoutCatalog: c + "src/services/checkout_catalog.rs",
-  journal: c + "src/services/journaled_checkout.rs",
+  journal: c + "src/storefront_staged_checkout_runtime.rs",
   parser: p + "ports/src/catalog_query_input.rs",
   media: c + "src/graphql/product_media.rs",
   productCatalog: c + "src/graphql/product_catalog.rs",
@@ -54,9 +54,9 @@ export function verifyCommerceProductCatalogBoundary(s) {
   need("checkout", s.checkout, "crate::graphql_runtime::selected_product_read_from_host(");
   need("checkoutCatalog", s.checkoutCatalog, "channel_visibility::is_metadata_visible_for_public_channel");
   forbid("checkoutCatalog", s.checkoutCatalog, "rustok_product::");
-  need("journal", s.journal, "legacy_checkout.selected_product_catalog_read_port()");
-  need("journal", s.journal, "legacy_checkout.selected_inventory_reservation_port()");
-  need("journal", s.journal, "let reservation_port = self.inventory_reservation_identity_port.clone()");
+  need("journal", s.journal, "runtime.selected_product_catalog_read_port()");
+  need("journal", s.journal, "inventory.availability_port()");
+  need("journal", s.journal, "let reservation_port = inventory.reservation_port()");
   forbid("journal", s.journal.split("#[cfg(test)]")[0], "in_process_inventory_checkout_ports");
   need("parser", s.parser, "pub trait StorefrontProductListQueryInputExt");
   need("parser", s.parser, "pub trait AdminProductListQueryInputExt");

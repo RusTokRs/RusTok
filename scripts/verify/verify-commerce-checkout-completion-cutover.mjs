@@ -8,7 +8,7 @@
  * the `checkout_order_stages_legacy.rs` include source, and the dead
  * `checkout_stage_pipeline.rs` duplicate of the mounted owner-port pipeline.
  *
- * The stage reads the owner projection through `CheckoutOrderRecoveryAdapter`
+ * The stage reads the owner projection through the selected `CheckoutOrderProjectionReadPort`
  * and projects owner failures onto the bounded stage boundary, so the mounted
  * source never writes an owner payload into a Commerce error or the operation
  * journal.
@@ -40,6 +40,7 @@ const files = {
     "crates/modules/rustok-commerce/src/services/checkout_order_confirmation.rs",
   recovery: "crates/modules/rustok-order/src/checkout_order_recovery.rs",
   ports: "crates/modules/rustok-order/src/ports.rs",
+  portable: "crates/modules/rustok-order/ports/src/checkout.rs",
   orderLib: "crates/modules/rustok-order/src/lib.rs",
 };
 
@@ -71,7 +72,7 @@ export function verifyCommerceCheckoutCompletionCutover({ root = defaultRoot } =
 
   for (const marker of [
     "pub struct CheckoutOrderStageExecutor",
-    "order_recovery: CheckoutOrderRecoveryAdapter",
+    "order_projection: Arc<dyn CheckoutOrderProjectionReadPort>",
     "pub async fn advance_to_payment_ready(",
     ".reserve_and_checkpoint(",
     ".create_pending_and_adopt(",
@@ -97,7 +98,7 @@ export function verifyCommerceCheckoutCompletionCutover({ root = defaultRoot } =
     "include!(",
     "CheckoutCompletionPort",
     "SanitizingCheckoutCompletionPort",
-    "OrderService",
+    "OrderService::",
     "order_service",
     ": {err}",
     ": {error}",
@@ -109,9 +110,7 @@ export function verifyCommerceCheckoutCompletionCutover({ root = defaultRoot } =
     "pub(crate) const CHECKOUT_ORDER_OWNER_BOUNDARY",
     "pub(crate) struct CheckoutOrderDiagnosticError",
     'formatter.write_str("redacted")',
-    "pub(crate) fn from_owner_error(error: &OrderError) -> Self",
     "pub(crate) fn from_port_error(error: PortError) -> Self",
-    "pub(crate) fn observe_owner_error(",
     "pub(crate) fn observe_port_error(",
     "owner_message_shape",
     "owner_message_len",
@@ -139,24 +138,35 @@ export function verifyCommerceCheckoutCompletionCutover({ root = defaultRoot } =
     for (const marker of [
       "OrderBoundary {",
       "fn owner_failure(",
-      "CheckoutOrderBoundaryFailure::from_owner_error(&error)",
-      "failure.observe_owner_error(",
+      "CheckoutOrderBoundaryFailure::from_port_error(error)",
+      "failure.observe_port_error(",
       "pub fn bounded_failure(&self) -> Option<(&str, bool)>",
     ]) {
       requireMarker(failures, source, marker, file);
     }
-    for (const marker of ["Order(#[from] OrderError)", ": {error}", ": {err}"]) {
+    for (const marker of ["Order(#[from] OrderError)", "OrderService::", "order_service:", ": {error}", ": {err}"]) {
       forbidMarker(failures, source, marker, file);
     }
   }
 
+  for (const marker of ["create_pending_checkout_order(", "validate_checkout_order_creation_response(", "checkout_order_request_hash(", "validate_checkout_order_economics_response("]) {
+    requireMarker(failures, sources.creation, marker, files.creation);
+  }
+  for (const marker of ["confirm_checkout_order(", "validate_checkout_order_confirmation_response(", "read_checkout_order("]) {
+    requireMarker(failures, sources.confirmation, marker, files.confirmation);
+  }
+  for (const marker of ["from_owner_error(", "observe_owner_error(", "rustok_order::OrderError"]) {
+    forbidMarker(failures, sources.ownerFailure, marker, files.ownerFailure);
+  }
   requireMarker(
     failures,
     sources.pipeline,
     ".order_stage\n            .load_payment_ready_state",
     files.pipeline,
   );
-  forbidMarker(failures, sources.pipeline, "OrderService", files.pipeline);
+  for (const [source, file] of [[sources.stage, files.stage], [sources.pipeline, files.pipeline]]) {
+    if (/\bOrderService\b/.test(source)) failures.push(`${file}: forbidden OrderService`);
+  }
 
   for (const marker of [
     "order.status_kind(),",
@@ -168,13 +178,13 @@ export function verifyCommerceCheckoutCompletionCutover({ root = defaultRoot } =
   }
 
   for (const marker of [
-    "pub struct CheckoutOrderRecoveryAdapter",
+    "pub struct InProcessCheckoutOrderProjectionReadPort",
     "CheckoutOrderIdentityPort",
     "read_by_operation(",
-    "recover_existing_checkout(",
     "read_checkout_order(",
-    "owner_hashes_match",
-    "legacy_hashes_match",
+    "identity.order_id != request.expected_order_id",
+    "identity.source_cart_id != Some(request.expected_cart_id)",
+    "validate_checkout_order_projection_response(",
     "PortError::unavailable(",
     "PortError::conflict(",
   ]) {
@@ -184,7 +194,7 @@ export function verifyCommerceCheckoutCompletionCutover({ root = defaultRoot } =
   requireMarker(
     failures,
     sources.orderLib,
-    "pub mod checkout_order_recovery;",
+    "mod checkout_order_recovery;",
     files.orderLib,
   );
   requireMarker(
@@ -195,13 +205,20 @@ export function verifyCommerceCheckoutCompletionCutover({ root = defaultRoot } =
   );
 
   for (const marker of [
-    "trait CheckoutCompletionPort",
     "struct InProcessCheckoutCompletionPort",
     "read_checkout_result_by_operation(",
   ]) {
     requireMarker(failures, sources.ports, marker, files.ports);
   }
 
+  for (const marker of ["trait CheckoutCompletionPort", "trait CheckoutOrderProjectionReadPort", "validate_checkout_order_projection_response("]) {
+    requireMarker(failures, sources.portable, marker, files.portable);
+  }
+  for (const marker of ["recover_existing_checkout(", "legacy_hashes_match", "legacy_request_hash", ".confirm_order(", "PortCallPolicy::write()"]) {
+    forbidMarker(failures, sources.recovery, marker, files.recovery);
+  }
+  forbidMarker(failures, sources.stage, "CheckoutOrderRecoveryAdapter", files.stage);
+  forbidMarker(failures, sources.stage, "in_process_checkout_order_projection_read_port(", files.stage);
   if (failures.length > 0) {
     throw new CommerceCheckoutCompletionCutoverError(failures.join("\n"));
   }

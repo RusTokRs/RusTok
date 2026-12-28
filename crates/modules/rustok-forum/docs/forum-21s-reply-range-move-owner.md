@@ -1,31 +1,22 @@
-# forum 21s reply range move owner
+# FORUM-21S bounded reply-range move owner
 
-Status: source-ready / unvalidated.
+The [owner contract](../contracts/forum-reply-range-move-owner.json) has status
+`source_ready_maintainer_execution_pending`.
 
-This owner note records the source boundary checked by `verify-forum-reply-range-move-owner.mjs`. It is a maintainer handoff, not evidence of execution: tests, Cargo, formatting, and CI were not run by the implementation agent, and runtime execution or evidence admission remains maintainer-owned.
+The command selects all replies between two occupied inclusive source positions.
+A selected reply whose parent remains outside the range is detached. Internal
+parent links are preserved, and an unselected child may not remain in source
+when its parent moves. The source topic retains a reply. The target appends at
+its persisted `next_reply_position` watermark and advances it to at least
+`target_end_position + 1`. Reply IDs and their associated records retain their
+identity.
 
-## Source contract
+Both topics must agree on effective visibility, reply creation and channel
+access. A moved accepted solution retains its marker and follows a reply only
+if the destination is unsolved. A competing solution returns
+`FORUM_TOPIC_REPLY_RANGE_MOVE_SOLUTION_CONFLICT`.
 
-- Owner note for `forum 21s reply range move owner`.
-- Verifier: `scripts/verify/verify-forum-reply-range-move-owner.mjs`.
-
-## Maintainer boundary
-
-- Source markers and contract paths below are retained for maintainer review only.
-- No runtime result, migration application, or admission decision is claimed here.
-- # FORUM-21S bounded reply-range move owner
-- `source_ready_maintainer_execution_pending`
-- crates/modules/rustok-forum/contracts/forum-reply-range-move-owner.json
-- a selected reply whose parent remains outside the range is detached
-- an unselected child may not remain in source
-- next_reply_position
-- target_end_position + 1
-- FORUM_TOPIC_REPLY_RANGE_MOVE_SOLUTION_CONFLICT
-- No command above was run by the implementation agent
-- # FORUM-21T reply-range move GraphQL transport
-- moveForumTopicReplyRange
-- forum_topics:manage
-- ForumReplyRangeMoveService::move_reply_range
-- immutable owner receipt
-- FORUM-21` entry remains `planned`
-- forum.topic.reply_range_moved
+The service binds `StorageScope` at construction. Moves, counters, immutable
+receipt, batch audit and `forum.topic.reply_range_moved` commit together. An
+exact replay uses the same binding to check the audit count and semantic event
+and returns the persisted result, including its stored timestamp.

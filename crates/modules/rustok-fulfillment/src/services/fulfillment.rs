@@ -71,7 +71,7 @@ pub(crate) struct CheckoutFulfillmentRecord {
 
 pub struct FulfillmentService {
     db: DatabaseConnection,
-    shipment_stock: Arc<dyn ShipmentStockPort>,
+    shipment_stock: Arc<dyn ShipmentStockPort<sea_orm::DatabaseTransaction>>,
 }
 
 impl FulfillmentService {
@@ -87,7 +87,10 @@ impl FulfillmentService {
 
     /// Wires the stock owner that moves stock atomically with shipment state.
     #[must_use]
-    pub fn with_shipment_stock_port(mut self, port: Arc<dyn ShipmentStockPort>) -> Self {
+    pub fn with_shipment_stock_port(
+        mut self,
+        port: Arc<dyn ShipmentStockPort<sea_orm::DatabaseTransaction>>,
+    ) -> Self {
         self.shipment_stock = port;
         self
     }

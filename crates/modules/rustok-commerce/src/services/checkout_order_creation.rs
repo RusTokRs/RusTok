@@ -1,18 +1,16 @@
 use rustok_api::{PLATFORM_FALLBACK_LOCALE, PortActor, PortContext, PortError};
 use rustok_core::events::TransactionalEventBus;
 use rustok_inventory_ports::InventoryReservationIdentityPort;
-use rustok_order::{
-    CheckoutOrderIdentityPort, CheckoutOrderIdentitySnapshot, CreateCheckoutOrderIdentityInput,
-    CreateOrderInput, OrderError, OrderResponse, OrderService, OrderStatusKind,
-    ReadCheckoutOrderIdentityByOperationRequest, in_process_checkout_order_identity_port,
+use rustok_order_ports::{
+    CheckoutOrderIdentityPort, CheckoutOrderIdentitySnapshot, CheckoutOrderLifecycleBinding,
+    CheckoutOrderLifecyclePort, CheckoutOrderProjectionReadPort, CreateOrderInput,
+    CreatePendingCheckoutOrderRequest, OrderResponse, OrderStatusKind,
+    ReadCheckoutOrderIdentityByOperationRequest, ReadCheckoutOrderProjectionRequest,
+    checkout_order_request_hash, validate_checkout_order_creation_response,
+    validate_checkout_order_economics_response, validate_checkout_order_projection_response,
 };
 use serde_json::Value;
-use sha2::{Digest, Sha256};
-use std::{
-    collections::{BTreeMap, HashSet},
-    sync::Arc,
-    time::Duration,
-};
+use std::{collections::HashSet, sync::Arc, time::Duration};
 use thiserror::Error;
 use uuid::Uuid;
 
@@ -72,13 +70,11 @@ impl CheckoutOrderCreationError {
 
     fn owner_failure(
         owner_operation: &'static str,
-        tenant_id: Uuid,
-        operation_id: Uuid,
-        order_id: Option<Uuid>,
-        error: OrderError,
+        context: &PortContext,
+        error: PortError,
     ) -> Self {
-        let failure = CheckoutOrderBoundaryFailure::from_owner_error(&error);
-        failure.observe_owner_error(owner_operation, tenant_id, operation_id, order_id);
+        let failure = CheckoutOrderBoundaryFailure::from_port_error(error);
+        failure.observe_port_error(context, owner_operation, "create_pending_order");
         Self::OrderBoundary {
             code: failure.code,
             message: failure.message.to_string(),
@@ -89,7 +85,8 @@ impl CheckoutOrderCreationError {
 
 pub struct CheckoutOrderCreationExecutor {
     stored_channel_admission: Option<Arc<dyn rustok_channel_ports::ActiveChannelSelectionPort>>,
-    order_service: OrderService,
+    order_commands: Arc<dyn CheckoutOrderLifecyclePort>,
+    order_projection: Arc<dyn CheckoutOrderProjectionReadPort>,
     order_identity_port: Arc<dyn CheckoutOrderIdentityPort>,
     operation_journal: CheckoutOperationJournal,
     adoption_service: CheckoutInventoryOrderAdoptionService,
@@ -101,27 +98,23 @@ impl CheckoutOrderCreationExecutor {
         db: sea_orm::DatabaseConnection,
         event_bus: TransactionalEventBus,
         inventory_port: Arc<dyn InventoryReservationIdentityPort>,
+        lifecycle: CheckoutOrderLifecycleBinding,
+        order_projection: Arc<dyn CheckoutOrderProjectionReadPort>,
     ) -> Self {
         Self {
             stored_channel_admission: None,
-            order_service: OrderService::new(db.clone(), event_bus.clone()),
-            order_identity_port: in_process_checkout_order_identity_port(db.clone()),
+            order_commands: lifecycle.commands(),
+            order_projection,
+            order_identity_port: lifecycle.identity(),
             operation_journal: CheckoutOperationJournal::new(db.clone(), event_bus.clone()),
             adoption_service: CheckoutInventoryOrderAdoptionService::new(
                 db,
                 event_bus,
                 inventory_port,
-            ),
+            )
+            .with_order_identity_read_port(lifecycle.identity()),
             port_deadline: Duration::from_secs(ORDER_IDENTITY_PORT_DEADLINE_SECONDS),
         }
-    }
-
-    pub fn with_order_native_runtime(
-        mut self,
-        runtime: Option<rustok_order::OrderServiceRuntime>,
-    ) -> Self {
-        self.order_service = self.order_service.with_native_runtime(runtime);
-        self
     }
 
     pub fn with_stored_channel_admission(
@@ -129,14 +122,6 @@ impl CheckoutOrderCreationExecutor {
         owner: Option<Arc<dyn rustok_channel_ports::ActiveChannelSelectionPort>>,
     ) -> Self {
         self.stored_channel_admission = owner;
-        self
-    }
-
-    pub fn with_order_identity_port(
-        mut self,
-        order_identity_port: Arc<dyn CheckoutOrderIdentityPort>,
-    ) -> Self {
-        self.order_identity_port = order_identity_port;
         self
     }
 
@@ -206,8 +191,23 @@ impl CheckoutOrderCreationExecutor {
         let saved_inventory_channel = channel_slug.clone();
         attach_checkout_identity(&mut input.metadata, operation_id, snapshot_hash)?;
         validate_line_item_provenance(&input)?;
-        let request_hash = order_request_hash(&input, channel_id, channel_slug.as_deref())?;
+        let request_hash = checkout_order_request_hash(&input, channel_id, channel_slug.as_deref())
+            .map_err(|_| {
+                CheckoutOrderCreationError::Conflict(
+                    "checkout order creation request could not be encoded".into(),
+                )
+            })?;
         attach_order_request_hash(&mut input.metadata, request_hash.as_str())?;
+
+        let request = CreatePendingCheckoutOrderRequest {
+            checkout_operation_id: operation_id,
+            cart_id: operation.cart_id,
+            snapshot_hash: snapshot_hash.to_string(),
+            request_hash: request_hash.clone(),
+            channel_id,
+            channel_slug: channel_slug.clone(),
+            input,
+        };
 
         let identity = self
             .order_identity_port
@@ -239,23 +239,16 @@ impl CheckoutOrderCreationExecutor {
                     request_hash.as_str(),
                 )?;
                 let order = self
-                    .order_service
-                    .get_order_with_locale_fallback(
+                    .read_bound_order(
                         tenant_id,
+                        actor_id,
+                        operation_id,
+                        operation.cart_id,
                         identity.order_id,
                         locale,
                         fallback_locale,
                     )
-                    .await
-                    .map_err(|error| {
-                        CheckoutOrderCreationError::owner_failure(
-                            "get_order_after_identity_recovery",
-                            tenant_id,
-                            operation_id,
-                            Some(identity.order_id),
-                            error,
-                        )
-                    })?;
+                    .await?;
                 (order, identity)
             }
             None => {
@@ -268,14 +261,6 @@ impl CheckoutOrderCreationExecutor {
                         super::DEFAULT_CHECKOUT_LEASE_SECONDS,
                     )
                     .await?;
-                let checkout_identity = CreateCheckoutOrderIdentityInput {
-                    checkout_operation_id: operation_id,
-                    source_cart_id: operation.cart_id,
-                    payment_collection_id: None,
-                    shipping_option_id: None,
-                    snapshot_hash: snapshot_hash.to_string(),
-                    request_hash: request_hash.clone(),
-                };
                 // Only admission of a new order depends on current Channel state.
                 // Recovery of an already committed order above must remain possible
                 // after a Channel is disabled or deleted.
@@ -298,30 +283,30 @@ impl CheckoutOrderCreationExecutor {
                     code: error.code,
                     retryable: error.retryable,
                 })?;
+                let mut create_context = identity_context(
+                    tenant_id,
+                    actor_id,
+                    operation_id,
+                    self.port_deadline,
+                    "create",
+                    true,
+                );
+                create_context.channel = channel_slug.clone();
                 let create_result = self
-                    .order_service
-                    .create_checkout_order_with_channel(
-                        tenant_id,
-                        actor_id,
-                        input,
-                        channel_id,
-                        channel_slug,
-                        checkout_identity,
-                    )
+                    .order_commands
+                    .create_pending_checkout_order(create_context.clone(), request.clone())
                     .await;
                 match create_result {
-                    Ok(order) => {
-                        let identity = CheckoutOrderIdentitySnapshot {
-                            checkout_operation_id: operation_id,
-                            tenant_id,
-                            order_id: order.id,
-                            source_cart_id: Some(operation.cart_id),
-                            payment_collection_id: None,
-                            shipping_option_id: None,
-                            snapshot_hash: Some(snapshot_hash.to_string()),
-                            request_hash: Some(request_hash.clone()),
-                        };
-                        (order, identity)
+                    Ok(created) => {
+                        validate_checkout_order_creation_response(tenant_id, &request, &created)
+                            .map_err(|error| {
+                                CheckoutOrderCreationError::owner_failure(
+                                    "validate_create_checkout_order",
+                                    &create_context,
+                                    error,
+                                )
+                            })?;
+                        (created.order, created.identity)
                     }
                     Err(create_error) => {
                         let Some(identity) = self
@@ -344,30 +329,30 @@ impl CheckoutOrderCreationExecutor {
                         else {
                             return Err(CheckoutOrderCreationError::owner_failure(
                                 "create_checkout_order",
-                                tenant_id,
-                                operation_id,
-                                None,
+                                &create_context,
                                 create_error,
                             ));
                         };
+                        validate_identity(
+                            &identity,
+                            tenant_id,
+                            operation_id,
+                            operation.cart_id,
+                            None,
+                            snapshot_hash,
+                            request_hash.as_str(),
+                        )?;
                         let order = self
-                            .order_service
-                            .get_order_with_locale_fallback(
+                            .read_bound_order(
                                 tenant_id,
+                                actor_id,
+                                operation_id,
+                                operation.cart_id,
                                 identity.order_id,
                                 locale,
                                 fallback_locale,
                             )
-                            .await
-                            .map_err(|error| {
-                                CheckoutOrderCreationError::owner_failure(
-                                    "get_order_after_create_conflict",
-                                    tenant_id,
-                                    operation_id,
-                                    Some(identity.order_id),
-                                    error,
-                                )
-                            })?;
+                            .await?;
                         (order, identity)
                     }
                 }
@@ -384,19 +369,38 @@ impl CheckoutOrderCreationExecutor {
             request_hash.as_str(),
         )?;
         // INVARIANT: cross-module order contract validation ensures foreign order response matches checkout tenant.
-        if order.tenant_id != tenant_id {
-            return Err(CheckoutOrderCreationError::Conflict(format!(
-                "order {} belongs to another tenant",
-                order.id
-            )));
+        if order.tenant_id != tenant_id
+            || order.channel_id != request.channel_id
+            || order.channel_slug.as_deref() != request.channel_slug.as_deref()
+            || order.customer_id != request.input.customer_id
+            || !order
+                .currency_code
+                .eq_ignore_ascii_case(request.input.currency_code.trim())
+        {
+            return Err(CheckoutOrderCreationError::Conflict(
+                "checkout Order projection does not match the original order scope".into(),
+            ));
         }
+        validate_checkout_order_economics_response(&request.input, &order).map_err(|error| {
+            CheckoutOrderCreationError::owner_failure(
+                "validate_checkout_order_economics",
+                &identity_context(
+                    tenant_id,
+                    actor_id,
+                    operation_id,
+                    self.port_deadline,
+                    "validate-economics",
+                    false,
+                ),
+                error,
+            )
+        })?;
         if operation.stage == CheckoutOperationStage::InventoryReserved.as_str()
             && order.status_kind() != OrderStatusKind::Pending
         {
-            return Err(CheckoutOrderCreationError::Conflict(format!(
-                "order {} advanced to `{}` before inventory adoption was checkpointed",
-                order.id, order.status
-            )));
+            return Err(CheckoutOrderCreationError::Conflict(
+                "checkout Order advanced before inventory adoption was checkpointed".into(),
+            ));
         }
 
         let mut inventory_context = PortContext::new(
@@ -416,6 +420,49 @@ impl CheckoutOrderCreationExecutor {
         self.adoption_service
             .adopt_and_checkpoint(inventory_context, operation_id, lease_owner, &order)
             .await?;
+        Ok(order)
+    }
+    async fn read_bound_order(
+        &self,
+        tenant_id: Uuid,
+        actor_id: Uuid,
+        operation_id: Uuid,
+        cart_id: Uuid,
+        order_id: Uuid,
+        locale: &str,
+        fallback_locale: Option<&str>,
+    ) -> CheckoutOrderCreationResult<OrderResponse> {
+        let context = identity_context(
+            tenant_id,
+            actor_id,
+            operation_id,
+            self.port_deadline,
+            "read-projection",
+            false,
+        );
+        let request = ReadCheckoutOrderProjectionRequest {
+            checkout_operation_id: operation_id,
+            expected_order_id: order_id,
+            expected_cart_id: cart_id,
+            locale: Some(locale.into()),
+            fallback_locale: fallback_locale.map(str::to_owned),
+        };
+        let order = self
+            .order_projection
+            .read_checkout_order(context.clone(), request.clone())
+            .await
+            .map_err(|error| {
+                CheckoutOrderCreationError::owner_failure("read_checkout_order", &context, error)
+            })?;
+        validate_checkout_order_projection_response(tenant_id, &request, &order).map_err(
+            |error| {
+                CheckoutOrderCreationError::owner_failure(
+                    "validate_checkout_order",
+                    &context,
+                    error,
+                )
+            },
+        )?;
         Ok(order)
     }
 }
@@ -506,7 +553,8 @@ fn validate_identity(
     // INVARIANT: database query filtered by tenant_id precedes in-memory order identity validation.
     if identity.tenant_id != tenant_id
         || identity.checkout_operation_id != operation_id
-        || identity.source_cart_id.is_some() && identity.source_cart_id != Some(cart_id)
+        || identity.source_cart_id != Some(cart_id)
+        || identity.order_id.is_nil()
         || order_id.is_some() && Some(identity.order_id) != order_id
         || identity.snapshot_hash.as_deref() != Some(snapshot_hash)
         || identity.request_hash.as_deref() != Some(request_hash)
@@ -542,57 +590,10 @@ fn identity_context(
 }
 
 fn identity_boundary_error(error: PortError) -> CheckoutOrderCreationError {
+    let failure = CheckoutOrderBoundaryFailure::from_port_error(error);
     CheckoutOrderCreationError::IdentityBoundary {
-        code: error.code,
-        message: error.message,
-        retryable: error.retryable,
-    }
-}
-
-fn order_request_hash(
-    input: &CreateOrderInput,
-    channel_id: Option<Uuid>,
-    channel_slug: Option<&str>,
-) -> CheckoutOrderCreationResult<String> {
-    let value = serde_json::to_value((input, channel_id, channel_slug)).map_err(|_| {
-        tracing::error!(
-            owner = "rustok_commerce",
-            owner_operation = "order_request_hash",
-            boundary = "commerce_checkout_order_creation_adapter",
-            "checkout order creation request could not be serialized"
-        );
-        CheckoutOrderCreationError::Conflict(
-            "checkout order creation request could not be serialized".to_string(),
-        )
-    })?;
-    let canonical = canonicalize_json(value);
-    let payload = serde_json::to_vec(&canonical).map_err(|_| {
-        tracing::error!(
-            owner = "rustok_commerce",
-            owner_operation = "order_request_hash",
-            boundary = "commerce_checkout_order_creation_adapter",
-            "checkout order creation request could not be encoded"
-        );
-        CheckoutOrderCreationError::Conflict(
-            "checkout order creation request could not be encoded".to_string(),
-        )
-    })?;
-    Ok(Sha256::digest(payload)
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect())
-}
-
-fn canonicalize_json(value: Value) -> Value {
-    match value {
-        Value::Object(values) => {
-            let ordered = values
-                .into_iter()
-                .map(|(key, value)| (key, canonicalize_json(value)))
-                .collect::<BTreeMap<_, _>>();
-            Value::Object(ordered.into_iter().collect())
-        }
-        Value::Array(values) => Value::Array(values.into_iter().map(canonicalize_json).collect()),
-        value => value,
+        code: failure.code,
+        message: failure.message.into(),
+        retryable: failure.retryable,
     }
 }

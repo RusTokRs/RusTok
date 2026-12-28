@@ -68,33 +68,6 @@ pub fn in_process_payment_admin_collection_command_port(
     ))
 }
 
-#[derive(Clone)]
-pub struct PaymentAdminCollectionCommandRuntime {
-    command_port: Arc<dyn PaymentAdminCollectionCommandPort>,
-}
-
-impl PaymentAdminCollectionCommandRuntime {
-    pub fn new(command_port: Arc<dyn PaymentAdminCollectionCommandPort>) -> Self {
-        Self { command_port }
-    }
-
-    pub fn in_process(
-        db: DatabaseConnection,
-        provider_registry: PaymentProviderRegistry,
-        checkout_admission: Arc<dyn CheckoutExecutionAdmissionPort>,
-    ) -> Self {
-        Self::new(in_process_payment_admin_collection_command_port(
-            db,
-            provider_registry,
-            checkout_admission,
-        ))
-    }
-
-    pub fn command_port(&self) -> Arc<dyn PaymentAdminCollectionCommandPort> {
-        self.command_port.clone()
-    }
-}
-
 #[async_trait]
 impl PaymentAdminCollectionCommandPort for InProcessPaymentAdminCollectionCommandPort {
     async fn authorize_payment_collection(

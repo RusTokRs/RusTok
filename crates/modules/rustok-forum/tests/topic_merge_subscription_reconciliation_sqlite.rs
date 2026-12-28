@@ -299,9 +299,12 @@ async fn merge_subscription_reconciliation_is_atomic_idempotent_and_target_autho
     .await?;
 
     let merge_operation_id = Uuid::new_v4();
-    ForumTopicMergeService::new(db.clone(), event_bus)
+    ForumTopicMergeService::new(
+        db.clone(),
+        event_bus,
+        rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+    )
         .merge_topic(
-            tenant_id,
             target_topic_id,
             admin.clone(),
             MergeForumTopicInput {

@@ -1,6 +1,6 @@
 use async_graphql::{Context, InputObject, Object, Result, SimpleObject};
 use rustok_api::graphql::require_module_enabled;
-use rustok_api::{AuthContext, Permission, TenantContext};
+use rustok_api::{AuthContext, Permission, StorageScope};
 use rustok_core::events::TransactionalEventBus;
 use sea_orm::DatabaseConnection;
 use uuid::Uuid;
@@ -17,7 +17,6 @@ impl ForumTopicMergeMutation {
     async fn merge_forum_topic(
         &self,
         ctx: &Context<'_>,
-        tenant_id: Option<Uuid>,
         target_topic_id: Uuid,
         input: MergeForumTopicGraphqlInput,
     ) -> Result<GqlForumTopicMerge> {
@@ -29,14 +28,13 @@ impl ForumTopicMergeMutation {
             &[Permission::FORUM_TOPICS_MANAGE],
             "Permission denied: forum_topics:manage required",
         )?;
-        let tenant = ctx.data::<TenantContext>()?;
-        let tenant_id = super::resolve_tenant_scope(tenant, tenant_id)?;
+        let (storage, _) = StorageScope::graphql(ctx, None)?;
 
         execute_merge_forum_topic(
             super::forum_graphql_runtime(ctx).taxonomy_port(),
             db,
             event_bus,
-            tenant_id,
+            storage,
             auth,
             target_topic_id,
             input,
@@ -47,7 +45,6 @@ impl ForumTopicMergeMutation {
     async fn merge_forum_topic_resolving_solution(
         &self,
         ctx: &Context<'_>,
-        tenant_id: Option<Uuid>,
         target_topic_id: Uuid,
         input: ResolveForumTopicMergeSolutionGraphqlInput,
     ) -> Result<GqlForumTopicMergeSolutionResolution> {
@@ -59,14 +56,13 @@ impl ForumTopicMergeMutation {
             &[Permission::FORUM_TOPICS_MANAGE],
             "Permission denied: forum_topics:manage required",
         )?;
-        let tenant = ctx.data::<TenantContext>()?;
-        let tenant_id = super::resolve_tenant_scope(tenant, tenant_id)?;
+        let (storage, _) = StorageScope::graphql(ctx, None)?;
 
         execute_merge_forum_topic_resolving_solution(
             super::forum_graphql_runtime(ctx).taxonomy_port(),
             db,
             event_bus,
-            tenant_id,
+            storage,
             auth,
             target_topic_id,
             input,
@@ -79,15 +75,14 @@ async fn execute_merge_forum_topic(
     taxonomy: std::sync::Arc<dyn crate::ForumTaxonomyPort>,
     db: &DatabaseConnection,
     event_bus: &TransactionalEventBus,
-    tenant_id: Uuid,
+    storage: StorageScope,
     auth: &AuthContext,
     target_topic_id: Uuid,
     input: MergeForumTopicGraphqlInput,
 ) -> Result<GqlForumTopicMerge> {
-    let result = ForumTopicMergeService::new(db.clone(), event_bus.clone())
+    let result = ForumTopicMergeService::new(db.clone(), event_bus.clone(), storage)
         .with_taxonomy_port(taxonomy)
         .merge_topic(
-            tenant_id,
             target_topic_id,
             rustok_core::SecurityContext::from_permission_snapshot(
                 Some(auth.user_id),
@@ -108,17 +103,16 @@ async fn execute_merge_forum_topic_resolving_solution(
     taxonomy: std::sync::Arc<dyn crate::ForumTaxonomyPort>,
     db: &DatabaseConnection,
     event_bus: &TransactionalEventBus,
-    tenant_id: Uuid,
+    storage: StorageScope,
     auth: &AuthContext,
     target_topic_id: Uuid,
     input: ResolveForumTopicMergeSolutionGraphqlInput,
 ) -> Result<GqlForumTopicMergeSolutionResolution> {
     let selected_solution_reply_id = input.selected_solution_reply_id;
 
-    let result = ForumTopicMergeService::new(db.clone(), event_bus.clone())
+    let result = ForumTopicMergeService::new(db.clone(), event_bus.clone(), storage)
         .with_taxonomy_port(taxonomy)
         .merge_topic_resolving_solution(
-            tenant_id,
             target_topic_id,
             rustok_core::SecurityContext::from_permission_snapshot(
                 Some(auth.user_id),
@@ -199,7 +193,7 @@ impl From<ForumTopicMergeResult> for GqlForumTopicMerge {
 mod tests {
     use std::sync::Arc;
 
-    use rustok_api::{AuthContext, Permission, TenantContext};
+    use rustok_api::{AuthContext, Permission, StorageScope, TenantContext};
     use rustok_core::{MigrationSource, SecurityContext, UserRole};
     use rustok_outbox::{OutboxModule, OutboxTransport, TransactionalEventBus};
     use rustok_taxonomy::TaxonomyModule;
@@ -337,16 +331,6 @@ mod tests {
         Ok((source_topic_id, target_topic_id))
     }
 
-    fn error_code(error: &async_graphql::Error) -> Option<String> {
-        error
-            .extensions
-            .as_ref()
-            .and_then(|extensions| extensions.get("code"))
-            .cloned()
-            .and_then(|value| value.into_json().ok())
-            .and_then(|value| value.as_str().map(ToOwned::to_owned))
-    }
-
     fn test_graphql_error(error: async_graphql::Error) -> std::io::Error {
         std::io::Error::other(format!("{error:?}"))
     }
@@ -379,20 +363,19 @@ mod tests {
             &[Permission::FORUM_TOPICS_MANAGE]
         ));
 
-        assert_eq!(
-            crate::graphql::resolve_tenant_scope(&tenant, None)
-                .expect("routed tenant must resolve"),
-            tenant_id
+        let storage = StorageScope::admitted(&tenant, Some(&manage_auth), None)?;
+        let other_actor = auth_context(
+            Uuid::new_v4(),
+            actor_id,
+            vec![Permission::FORUM_TOPICS_MANAGE],
         );
-        let mismatch = crate::graphql::resolve_tenant_scope(&tenant, Some(Uuid::new_v4()))
-            .expect_err("tenant override must fail closed");
-        assert_eq!(error_code(&mismatch).as_deref(), Some("FORBIDDEN"));
+        assert!(StorageScope::admitted(&tenant, Some(&other_actor), None).is_err());
 
         let first = execute_merge_forum_topic(
             std::sync::Arc::new(crate::NoopForumTaxonomyPort),
             &db,
             &event_bus,
-            tenant_id,
+            storage,
             &manage_auth,
             target_topic_id,
             input.clone(),
@@ -403,7 +386,7 @@ mod tests {
             std::sync::Arc::new(crate::NoopForumTaxonomyPort),
             &db,
             &event_bus,
-            tenant_id,
+            storage,
             &manage_auth,
             target_topic_id,
             input,

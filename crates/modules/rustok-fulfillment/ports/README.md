@@ -28,6 +28,29 @@ the root `fluent-bundle` and `fluent-syntax` patches while `rustok-api` uses the
 vendored localization runtime. Cargo does not inherit patches from a path
 dependency's workspace.
 
+## Native shipment-stock participant
+
+`ShipmentStockPort<T>` and `PreparedShipmentStock<T>` are the defining
+Fulfillment-owned consumer capability for one shared native transaction
+handle. Like the Inventory native movement contract, the host selects its
+transaction type (for the native server, the existing SeaORM transaction).
+The public package never imports an ORM, storage engine, events runtime or
+Fulfillment root. Preparation is outside the owner write transaction and
+before a fresh carrier effect. It retains the exact actor, claims, scope,
+operation key and remaining deadline. The returned per-call plan can only
+apply the complete locked movement batch to the existing owner transaction;
+it cannot commit or open a second transaction. The owner correlates the
+plan to its private saved token and rolls back on any failure, including a
+subsequent owner checkpoint failure. Storage failures cross as a bounded
+typed refusal, not a database exception.
+
+`UnconfiguredShipmentStockPort` is fail-closed; `NoopShipmentStockPort`
+is an explicit opt-out only, never a fallback for a missing selected
+Inventory capability. This is not a remote transaction API. The native
+Fulfillment module re-exports the same types and owns the private prepared
+token; Commerce implements the adapter using selected Order/Inventory
+contracts and never constructs a native Fulfillment owner in production.
+
 ## Shipment lifecycle reads
 
 A trusted native module can supply shipment detail, filtered pages and
@@ -48,6 +71,16 @@ the corresponding writers, not a second catalog of shipments. The adapter must h
 authority and deadline; failures are returned as typed errors, never retried
 against embedded storage. A page includes the complete items for its
 shipments and its total, but subsequent calls do not share a snapshot.
+The public `owner_port_error` retains the typed peer cause while preventing
+an invariant violation from advertising automatic retry.
+The public `MAX_SHIPMENT_STOCK_ITEMS` (1024) bounds each complete shipment;
+`MANUAL_FULFILLMENT_PROVIDER_ID` preserves the built-in manual provider
+identity. Native re-exports refer to the same public constants. Explicit
+embedded Commerce return-refund callers also supply this lifecycle reader;
+missing selection refuses before creating a return.
+`read_complete_order_shipment_history` exposes the shared bounded history
+proof: no changing totals, incomplete pages, repeated identities or
+foreign parent/item facts. It does not turn pagination into a snapshot lease.
 Administrative reconciliation requires `fulfillments:manage`; if unsupported,
 the default method returns typed unavailability, not an empty queue.
 The native reader remains the default at host composition when the owner

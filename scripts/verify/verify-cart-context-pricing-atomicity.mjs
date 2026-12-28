@@ -32,7 +32,7 @@ export const sourceFiles = {
   gqlError:
     "crates/modules/rustok-commerce/src/graphql/mutations/typed_reprice_helper.rs",
   native: "crates/modules/rustok-commerce/src/storefront_checkout_runtime.rs",
-  direct: "crates/modules/rustok-commerce/src/services/checkout.rs",
+  staged: "crates/modules/rustok-commerce/src/services/staged_checkout.rs",
   region: "crates/modules/rustok-commerce/src/services/context.rs",
   evidence:
     "crates/modules/rustok-cart/contracts/evidence/cart-contract-test-static-matrix.json",
@@ -300,21 +300,9 @@ export function verifyCartContextPricingAtomicity({ root = repository } = {}) {
     "cart_context_preparation_error",
   ), "public_graphql_error(error.retryable)", "exact retry metadata on preparation failures");
 
-  const direct = body(sources.direct, "complete_checkout");
-  before(
-    direct,
-    'cart.status == "completed"',
-    "context_is_current(",
-    "completed recovery before mutable context",
-  );
-  before(
-    direct,
-    'cart.status == "checking_out"',
-    "context_is_current(",
-    "locked recovery before mutable context",
-  );
-  require(direct, "CartContextPricing::Preserve", "availability-only checkout cannot invent a price plan");
-  require(direct, "CartError::Validation(message) => CheckoutError::Validation(message)", "pure context refusal keeps validation classification");
+  const staged = body(sources.staged, "complete_checkout");
+  before(staged, "CheckoutOperationStatus::Completed.as_str()", ".prepare(", "completed checkout recovery before new atomic Cart preparation");
+  require(staged, "self.atomic_cart_checkout", "canonical atomic checkout binding");
   require(body(
     sources.checkout,
     "prepare_checkout_with_pricing",

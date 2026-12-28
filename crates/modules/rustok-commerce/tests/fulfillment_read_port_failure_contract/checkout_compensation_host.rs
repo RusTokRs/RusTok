@@ -1035,7 +1035,7 @@ async fn assert_sweep_reclaim_by_same_admin(fixture: CompensationFixture) {
                     crate::product_reference::transaction(),
                     cancellation_events.clone(),
                 );
-            rustok_commerce::services::checkout_inventory_order_cancellation::in_process_order_compensation_with_inventory(db.clone(), cancellation_events, Some(cancellation))
+            rustok_order::in_process_checkout_order_compensation_with_effect(db.clone(), cancellation_events, rustok_commerce::services::checkout_inventory_order_cancellation::checkout_inventory_compensation_effect(Some(cancellation)), None)
         }),
         ..Default::default()
     });
@@ -1138,9 +1138,7 @@ async fn assert_operator_retry_after_exhaustion(fixture: CompensationFixture) {
                     crate::product_reference::transaction(),
                     cancellation_events.clone()
                 );
-                rustok_commerce::services::checkout_inventory_order_cancellation::in_process_order_compensation_with_inventory(
-                    db.clone(), cancellation_events, Some(cancellation)
-                )
+                rustok_order::in_process_checkout_order_compensation_with_effect(db.clone(), cancellation_events, rustok_commerce::services::checkout_inventory_order_cancellation::checkout_inventory_compensation_effect(Some(cancellation)), None)
             },
         );
     let operator_retry = |key: &'static str| {
@@ -2400,7 +2398,7 @@ async fn assert_order_cancellation_releases_adopted_stock(
                     crate::product_reference::transaction(),
                     cancellation_events.clone(),
                 );
-            rustok_commerce::services::checkout_inventory_order_cancellation::in_process_order_compensation_with_inventory(fixture.db.clone(), cancellation_events, Some(cancellation))
+            rustok_order::in_process_checkout_order_compensation_with_effect(fixture.db.clone(), cancellation_events, rustok_commerce::services::checkout_inventory_order_cancellation::checkout_inventory_compensation_effect(Some(cancellation)), None)
         }
     } else {
         rustok_order::in_process_checkout_order_compensation_port(fixture.db.clone(), events)
@@ -2524,9 +2522,7 @@ async fn assert_typed_order_cancellation_closes_cart_bound_stock(db: DatabaseCon
                     crate::product_reference::transaction(),
                     cancellation_events.clone()
                 );
-                rustok_commerce::services::checkout_inventory_order_cancellation::in_process_order_compensation_with_inventory(
-                    fixture.db.clone(), cancellation_events, Some(cancellation)
-                )
+                rustok_order::in_process_checkout_order_compensation_with_effect(fixture.db.clone(), cancellation_events, rustok_commerce::services::checkout_inventory_order_cancellation::checkout_inventory_compensation_effect(Some(cancellation)), None)
             },
         );
     // Interrupt the outer Cart settlement after Order commits, leaving the
@@ -2608,9 +2604,7 @@ async fn assert_superseded_attempt_cannot_cancel_order(db: DatabaseConnection, w
                     crate::product_reference::transaction(),
                     cancellation_events.clone()
                 );
-                rustok_commerce::services::checkout_inventory_order_cancellation::in_process_order_compensation_with_inventory(
-                    db.clone(), cancellation_events, Some(cancellation)
-                )
+                rustok_order::in_process_checkout_order_compensation_with_effect(db.clone(), cancellation_events, rustok_commerce::services::checkout_inventory_order_cancellation::checkout_inventory_compensation_effect(Some(cancellation)), None)
             },
         );
     let order_events = || async {
@@ -2737,9 +2731,7 @@ async fn assert_typed_cancellation_refuses_conflicting_adoption(db: DatabaseConn
                     crate::product_reference::transaction(),
                     cancellation_events.clone()
                 );
-                rustok_commerce::services::checkout_inventory_order_cancellation::in_process_order_compensation_with_inventory(
-                    fixture.db.clone(), cancellation_events, Some(cancellation)
-                )
+                rustok_order::in_process_checkout_order_compensation_with_effect(fixture.db.clone(), cancellation_events, rustok_commerce::services::checkout_inventory_order_cancellation::checkout_inventory_compensation_effect(Some(cancellation)), None)
             },
         );
     let (status, body) = compensate_request(fixture.router(&host), &fixture.single).await;

@@ -37,7 +37,7 @@ Leptos admin UI package for the `rustok-forum` module.
 - `admin/src/transport/reply_create_native_server_adapter.rs` calls `ReplyService` directly with request-derived tenant and actor scope.
 - `admin/src/transport/topic_merge_graphql_adapter.rs` preserves CSR/headless parity through `mergeForumTopic` and `mergeForumTopicResolvingSolution`.
 - `admin/src/transport/graphql_adapter.rs` preserves reply-create CSR/headless parity through `createForumReply`; tenant scope is resolved from the trusted GraphQL request context unless an exact matching tenant UUID is supplied by a headless client.
-- `admin/src/transport/topic_slug_rename_graphql_adapter.rs` composes `renameForumTopicSlug` and bounded localized topic candidates without reading route alias state.
+- `admin/src/transport/topic_slug_rename_graphql_adapter.rs` loads bounded localized topic candidates and sends `renameForumTopicSlug(topicId, input)` with the authenticated request.
 - `admin/src/transport/topic_split_graphql_adapter.rs` composes `splitForumTopicReplies` and bounded candidate/reply reads without owner policy.
 - `admin/src/transport/topic_reply_range_graphql_adapter.rs` composes `moveForumTopicReplyRange` without inferring owner positions or reading audit state.
 - `admin/src/i18n.rs` declares the package catalog and the bound-argument resolvers
@@ -60,6 +60,10 @@ Leptos admin UI package for the `rustok-forum` module.
 - `csr` and headless/default builds use GraphQL;
 - a failed selected path is returned as an error and never triggers cross-path fallback;
 - native request DTOs contain the locale or command and the observed `expected_session_id` comparison assertion, never access tokens, tenant IDs, actor IDs, permission snapshots, database handles, or event-bus handles.
+
+Both merge paths bind the owner to the authenticated request's `StorageScope`
+and the host-selected Taxonomy provider. The GraphQL mutations accept
+`targetTopicId` and `input`.
 
 Reply creation follows the same compile-profile selection. The shared
 `discussion` editor produces one canonical `RichTextDocument`; native and

@@ -402,11 +402,11 @@ names are unchanged.
 - Runtime verification and storefront UI consumption remain release work.
 
 ### Topic slug rename
-- `TopicService::rename_slug` owns localized slug mutation and is exposed as `renameForumTopicSlug` with `RenameForumTopicSlugGraphqlInput` and `GqlForumTopicSlugRename`.
-- GraphQL requires the enabled Forum module and `forum_topics:update`; tenant authority comes from routed `TenantContext`, and any optional tenant argument must match it. Ownership remains owner-defined, never bypassed by the adapter.
+- `TopicService::rename_slug` takes the admitted `StorageScope`. GraphQL exposes `renameForumTopicSlug(topicId, input)` with `RenameForumTopicSlugGraphqlInput` and `GqlForumTopicSlugRename`.
+- GraphQL derives the storage binding from the authenticated request and requires the enabled Forum module and `forum_topics:update`. Ownership remains owner-defined.
 - GraphQL composes the configured topic owner through `ForumGraphqlRuntimeData`, including its transactional author edit window. The locked owner rechecks ownership, the window and archived state before writing.
 - The route owner locks the localized route, writes one immutable old-route alias with reason `Topic slug changed`, and updates the canonical slug in the same transaction as topic projection invalidation.
-- An exact normalized replay returns `changed = false`; a changed write returns its alias identity, previous slug/path and canonical descriptor. Deleted and merged route resolution remain owned by the route lifecycle services.
+- An exact normalized replay returns `changed = false`, a null alias ID and the current canonical descriptor. It creates no alias or projection invalidation. A changed write returns its alias identity, previous slug and path, and canonical descriptor. The route lifecycle services resolve aliases for deleted and merged topics.
 - The adapter never reads route-alias tables or implements route business logic. Schema and owner regression sources exist; Rust execution remains a release check in a toolchain-enabled environment.
 - Source checks: `node scripts/verify/verify-forum-topic-slug-rename-owner.mjs` and `node scripts/verify/verify-forum-topic-slug-rename-graphql-transport.mjs`.
 
@@ -512,10 +512,22 @@ adapter converts the Search port's UUIDs at the boundary.
 
 ### Topic restructuring
 
+`ForumTopicMergeService::new` takes the admitted `StorageScope`. The ordinary
+merge and the merge with explicit accepted-solution selection share one
+transaction. `mergeForumTopic` and `mergeForumTopicResolvingSolution` both
+accept `targetTopicId` and `input`. The receipt, solution audit, event and all
+five follow-up reconciliations use the command's binding.
+
 `ForumTopicMoveService::new` binds the service to admitted storage.
 `move_topic` takes a topic ID, actor permissions and the command. `moveForumTopic`
 accepts `topicId` and `input`. Placement, counter transfer, journal event,
 receipt and projection invalidations use one transaction.
+
+`ForumReplyRangeMoveService::new` binds the service to admitted storage.
+`move_reply_range` accepts a source topic ID, actor permissions and a
+`MoveForumReplyRangeInput`. `moveForumTopicReplyRange` accepts `sourceTopicId`
+and `input`. The original response and exact replay use the same persisted
+`ForumReplyRangeMoveResult` receipt fields and timestamp.
 
 `ForumTopicSplitService::split_selected_replies` and
 `ForumTopicForkService::fork_reply_branch` take the admitted `StorageScope`
@@ -542,9 +554,12 @@ The `effective_locale` field indicates which locale was actually returned.
 Quote owner commands and inline quote preservation intentionally use an exact existing source locale and do not use fallback.
 
 ## Slug contract
-- `CategoryResponse` / `CategoryListItem` return locale-aware slug at the `forum_category_translation` level; the slug follows the same resolved translation as `name` / `description`.
+- `CategoryResponse` and `CategoryListItem` return the slug from the same Taxonomy translation as the name and description.
+- `ForumCategoryRouteService::resolve` and `canonical_descriptor` take an admitted `StorageScope`. Taxonomy resolves the localized key and aliases. Forum checks category membership and archive state in that scope before returning the canonical descriptor.
+- `forumStorefrontCategoryRoute(locale, slug)` derives storage from the routed request. It returns the canonical category or an alias redirect after the current audience and channel checks. Missing, hidden and archived routes return null.
 - `TopicResponse` / `TopicListItem` return a stable topic slug. When creating a new topic translation, the slug is copied from the seed translation; subsequent localized slug changes use `TopicService::rename_slug`.
-- ID-based content APIs remain available. Public topic-route resolution uses the stable short ID plus localized slug through `ForumTopicRouteService`, retaining shared locale fallback and audience admission; slug text alone is not topic identity.
+- `ForumTopicRouteService::resolve`, `canonical_descriptor`, and `TopicService::resolve_canonical_topic` take an admitted `StorageScope`. The locale, stable short ID and slug identify a storefront path. The owner uses the same binding for current and historical routes and every merge hop.
+- `forumStorefrontTopicRoute(locale, shortId, slug)` returns a canonical target or a redirect. `forumStorefrontTopicRouteDecision(locale, shortId, slug)` can also return `GONE` with a null canonical target. GraphQL and native storefront derive the storage binding from the request and enforce current audience and channel policy. `GONE` requires the latest eligible deletion snapshot in that same binding.
 
 ## Events
 Forum publishes domain events through the host-selected transactional Events writer:

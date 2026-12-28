@@ -778,7 +778,7 @@ mod tests {
 
 use crate::model::StorefrontForumCategoryRouteResolution;
 
-const STOREFRONT_FORUM_CATEGORY_ROUTE_QUERY: &str = "query StorefrontForumCategoryRoute($tenantId: UUID, $locale: String!, $slug: String!) { forumStorefrontCategoryRoute(tenantId: $tenantId, locale: $locale, slug: $slug) { requestedLocale requestedSlug disposition canonical { categoryId locale slug path } } }";
+const STOREFRONT_FORUM_CATEGORY_ROUTE_QUERY: &str = "query StorefrontForumCategoryRoute($locale: String!, $slug: String!) { forumStorefrontCategoryRoute(locale: $locale, slug: $slug) { requestedLocale requestedSlug disposition canonical { categoryId locale slug path } } }";
 
 #[derive(Debug, Deserialize)]
 struct StorefrontForumCategoryRouteResponse {
@@ -788,8 +788,6 @@ struct StorefrontForumCategoryRouteResponse {
 
 #[derive(Debug, Serialize)]
 struct StorefrontForumCategoryRouteVariables {
-    #[serde(rename = "tenantId")]
-    tenant_id: Option<String>,
     locale: String,
     slug: String,
 }
@@ -801,11 +799,7 @@ pub async fn resolve_storefront_category_route_graphql(
     let response: StorefrontForumCategoryRouteResponse = request(
         None,
         STOREFRONT_FORUM_CATEGORY_ROUTE_QUERY,
-        StorefrontForumCategoryRouteVariables {
-            tenant_id: None,
-            locale,
-            slug,
-        },
+        StorefrontForumCategoryRouteVariables { locale, slug },
     )
     .await?;
     Ok(response.forum_storefront_category_route)
@@ -813,7 +807,7 @@ pub async fn resolve_storefront_category_route_graphql(
 
 use crate::model::StorefrontForumTopicRouteResolution;
 
-const STOREFRONT_FORUM_TOPIC_ROUTE_QUERY: &str = "query StorefrontForumTopicRouteDecision($tenantId: UUID, $locale: String!, $shortId: String!, $slug: String!) { forumStorefrontTopicRouteDecision(tenantId: $tenantId, locale: $locale, shortId: $shortId, slug: $slug) { requestedLocale requestedShortId requestedSlug disposition canonical { topicId locale shortId slug path } } }";
+const STOREFRONT_FORUM_TOPIC_ROUTE_QUERY: &str = "query StorefrontForumTopicRouteDecision($locale: String!, $shortId: String!, $slug: String!) { forumStorefrontTopicRouteDecision(locale: $locale, shortId: $shortId, slug: $slug) { requestedLocale requestedShortId requestedSlug disposition canonical { topicId locale shortId slug path } } }";
 
 #[derive(Debug, Deserialize)]
 struct StorefrontForumTopicRouteResponse {
@@ -823,8 +817,6 @@ struct StorefrontForumTopicRouteResponse {
 
 #[derive(Debug, Serialize)]
 struct StorefrontForumTopicRouteVariables {
-    #[serde(rename = "tenantId")]
-    tenant_id: Option<String>,
     locale: String,
     #[serde(rename = "shortId")]
     short_id: String,
@@ -840,7 +832,6 @@ pub async fn resolve_storefront_topic_route_graphql(
         None,
         STOREFRONT_FORUM_TOPIC_ROUTE_QUERY,
         StorefrontForumTopicRouteVariables {
-            tenant_id: None,
             locale,
             short_id,
             slug,

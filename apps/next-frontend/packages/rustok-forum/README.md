@@ -7,6 +7,8 @@ Next.js storefront package for RusToK community forum discussions, topic feeds, 
 A tagged feed can be narrowed by category or subcategory. Category links and
 alias redirects retain the validated tag, search query, and selected tab. Clearing the tag
 leaves the current category and search query intact.
+The category route query sends `locale` and `slug`. The storefront gateway
+provides the routed context for the backend to bind storage.
 
 “Link to this search” reopens the query and retains the current category,
 tag, and feed tab, if selected. The URL does not carry the reader's personal read state or
@@ -40,6 +42,8 @@ already been returned for the current viewer.
 
 
 The localized topic route accepts exactly two owner route segments or the existing single-UUID compatibility path. A missing, hidden or gone owner decision is terminal and does not fall back to an ID read. Canonical path normalization and authorized redirects preserve the reply anchor; extra path segments are rejected.
+The route query sends `locale`, `shortId` and `slug`. The storefront gateway
+provides the routed context for the backend to bind storage.
 
 On a topic card, a nonzero reply count opens the standalone topic at its
 replies section. The ordinary title link still opens the opening post.

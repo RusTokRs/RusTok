@@ -8,10 +8,9 @@
   "owner": "ForumTopicRouteTombstoneVisibilityService::can_disclose_public_gone",
   "graphql": {
     "legacy_field": "forumStorefrontTopicRoute",
-    "legacy_field_changed": false,
+    "route_arguments": ["locale", "shortId", "slug"],
     "legacy_gone_exposed": false,
     "decision_field": "forumStorefrontTopicRouteDecision",
-    "decision_field_additive": true,
     "decision_dispositions": ["CANONICAL", "REDIRECT", "GONE"],
     "decision_canonical_nullable_only_for_gone": true,
     "requested_topic_id_exposed": false,
@@ -33,8 +32,7 @@
     "owner_boolean_consumed_server_side": true
   },
   "authorization": {
-    "tenant_authority": "routed_context",
-    "optional_tenant_id_is_assertion_only": true,
+    "storage_scope_source": "active_request",
     "forum_module_required": true,
     "gone_requires_current_channel_module_enabled": true,
     "gone_requires_deletion_time_public_snapshot": true,
@@ -70,8 +68,7 @@
     "route_identity_changed": false,
     "semantic_event_changed": false,
     "admin_contract_changed": false,
-    "seo_changed": false,
-    "legacy_graphql_generated_clients_preserved": true
+    "seo_changed": false
   },
   "historical_policy": {
     "topics_deleted_before_FORUM_24J": "hidden",
@@ -102,7 +99,6 @@
     "maintainer migration runtime and browser evidence"
   ],
   "non_claims": [
-    "no test verifier formatter Cargo migration workflow browser or CI execution is claimed",
     "no historical visibility snapshot backfill is claimed",
     "no private or authenticated-only tombstone disclosure is claimed",
     "FORUM-24 remains planned"

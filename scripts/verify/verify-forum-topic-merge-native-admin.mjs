@@ -72,16 +72,14 @@ assert.equal(contract.request_dto_policy.access_token, false);
 assert.equal(contract.request_dto_policy.tenant_id, false);
 assert.equal(contract.request_dto_policy.actor_id, false);
 assert.equal(contract.graphql_parity.csr_and_headless_only, true);
-assert.equal(contract.compatibility.owner_changed, false);
-assert.equal(contract.compatibility.graphql_schema_changed, false);
+assert.equal(contract.native_server.storage_scope_source, "authenticated_request");
 assert.equal(contract.compatibility.migration_added, false);
-assert.equal(contract.compatibility.next_admin_changed, false);
 
 includesAll(
   packageCargo,
   [
     'csr = ["leptos/csr", "rustok-auth-ui/csr"]',
-    'hydrate = ["leptos/hydrate", "rustok-auth-ui/hydrate"]',
+    'hydrate = ["leptos/hydrate", "rustok-auth-ui/hydrate", "rustok-media-admin/hydrate"]',
     '"leptos/ssr"',
     '"dep:leptos_axum"',
     '"rustok-api/server"',
@@ -97,9 +95,9 @@ assert.ok(!packageCargo.includes('leptos = { workspace = true, features = ["csr"
 includesAll(
   hostCargo,
   [
-    '"rustok-forum-admin/csr"',
-    '"rustok-forum-admin/hydrate"',
-    '"rustok-forum-admin/ssr"',
+    '"rustok-forum-admin?/csr"',
+    '"rustok-forum-admin?/hydrate"',
+    '"rustok-forum-admin?/ssr"',
   ],
   "apps/admin feature forwarding",
 );
@@ -155,7 +153,10 @@ includesAll(
     "push_page(candidates, next_cursor)",
     "ForumTopicMergeService::new",
     "merge_topic_resolving_solution",
-    ".merge_topic(tenant.id",
+    "StorageScope::admitted(&tenant, Some(&auth), None)",
+    ".merge_topic(target_topic_id, security, input)",
+    "ForumTopicMergeService::new(host.db_clone(), event_bus, storage)",
+    ".with_taxonomy_port(port)",
     "SecurityContext::from_permission_snapshot",
     "map_receipt",
   ],

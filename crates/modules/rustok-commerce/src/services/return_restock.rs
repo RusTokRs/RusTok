@@ -7,7 +7,7 @@ use rustok_api::{PortCallPolicy, PortContext, PortError};
 use rustok_inventory_ports::{
     InventoryReturnRestockPort, MAX_RETURN_RESTOCK_ITEMS, ReturnRestockLine, ReturnRestockOutcome,
 };
-use rustok_order::{
+use rustok_order_ports::{
     OrderLineInventoryBindingsSnapshot, OrderReadPort, OrderReturnItemResponse,
     OrderReturnResponse, ReadOrderLineInventoryBindingsRequest,
 };
@@ -492,7 +492,7 @@ fn validate_restock_outcome(
 mod tests {
     use super::*;
     use chrono::Utc;
-    use rustok_order::dto::OrderReturnItemResponse;
+    use rustok_order_ports::OrderReturnItemResponse;
     use serde_json::json;
 
     fn item(id: Uuid, line: Uuid, quantity: i32) -> OrderReturnItemResponse {
@@ -550,7 +550,7 @@ mod tests {
             items: ret
                 .items
                 .iter()
-                .map(|item| rustok_order::OrderLineInventoryBinding {
+                .map(|item| rustok_order_ports::OrderLineInventoryBinding {
                     order_line_item_id: item.line_item_id,
                     variant_id: Some(Uuid::new_v4()),
                     quantity: item.quantity,
@@ -887,43 +887,43 @@ mod tests {
         async fn read_order_projection(
             &self,
             _: PortContext,
-            _: rustok_order::ReadOrderProjectionRequest,
-        ) -> Result<rustok_order::OrderResponse, PortError> {
+            _: rustok_order_ports::ReadOrderProjectionRequest,
+        ) -> Result<rustok_order_ports::OrderResponse, PortError> {
             panic!("full/priced Order read is forbidden")
         }
         async fn list_order_projections(
             &self,
             _: PortContext,
-            _: rustok_order::ListOrderProjectionsRequest,
-        ) -> Result<rustok_order::OrderProjectionPage, PortError> {
+            _: rustok_order_ports::ListOrderProjectionsRequest,
+        ) -> Result<rustok_order_ports::OrderProjectionPage, PortError> {
             panic!("unrelated read")
         }
         async fn read_order_return_projection(
             &self,
             _: PortContext,
-            _: rustok_order::ReadOrderReturnProjectionRequest,
+            _: rustok_order_ports::ReadOrderReturnProjectionRequest,
         ) -> Result<OrderReturnResponse, PortError> {
             panic!("unrelated read")
         }
         async fn list_order_return_projections(
             &self,
             _: PortContext,
-            _: rustok_order::ListOrderReturnProjectionsRequest,
-        ) -> Result<rustok_order::OrderReturnProjectionPage, PortError> {
+            _: rustok_order_ports::ListOrderReturnProjectionsRequest,
+        ) -> Result<rustok_order_ports::OrderReturnProjectionPage, PortError> {
             panic!("unrelated read")
         }
         async fn read_order_change_projection(
             &self,
             _: PortContext,
-            _: rustok_order::ReadOrderChangeProjectionRequest,
-        ) -> Result<rustok_order::OrderChangeResponse, PortError> {
+            _: rustok_order_ports::ReadOrderChangeProjectionRequest,
+        ) -> Result<rustok_order_ports::OrderChangeResponse, PortError> {
             panic!("unrelated read")
         }
         async fn list_order_change_projections(
             &self,
             _: PortContext,
-            _: rustok_order::ListOrderChangeProjectionsRequest,
-        ) -> Result<rustok_order::OrderChangeProjectionPage, PortError> {
+            _: rustok_order_ports::ListOrderChangeProjectionsRequest,
+        ) -> Result<rustok_order_ports::OrderChangeProjectionPage, PortError> {
             panic!("unrelated read")
         }
     }

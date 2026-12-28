@@ -32,40 +32,17 @@ for (const value of [
 for (const [value, label] of [
   ['ErrorExtensions', 'GraphQL extension support'],
   ['fn public_fulfillment_graphql_error(', 'public envelope constructor'],
-  ['fn order_error_envelope(', 'order envelope mapper'],
-  ['fn payment_error_envelope(', 'payment envelope mapper'],
-  ['fn payment_orchestration_error_envelope(', 'payment orchestration mapper'],
-  ['fn order_mutation_graphql_error(', 'order mutation logger'],
+  ['fn order_port_error_envelope(', 'selected Order envelope mapper'],
+  ['fn payment_port_error_envelope(', 'selected Payment envelope mapper'],
   ['fn post_order_graphql_error(', 'post-order logger'],
-  ['tenant_id = %tenant_id', 'tenant logging'],
-  ['resource_id = %resource_id', 'resource logging'],
+  ['tenant_id_non_nil = !tenant_id.is_nil()', 'bounded tenant shape'],
+  ['resource_id_non_nil = !resource_id.is_nil()', 'bounded resource shape'],
   ['operation,', 'operation logging'],
   ['extensions.set("code", code)', 'stable code extension'],
   ['extensions.set("retryable", retryable)', 'retryability extension'],
-  ['OrderError::Validation(_)', 'order validation mapping'],
-  ['OrderError::OrderNotFound(_)', 'order not-found mapping'],
-  ['OrderError::OrderReturnNotFound(_)', 'order-return mapping'],
-  ['OrderError::OrderChangeNotFound(_)', 'order-change mapping'],
-  ['OrderError::InvalidTransition { .. }', 'order conflict mapping'],
-  ['OrderError::Database(_)', 'order database mapping'],
-  ['OrderError::Core(_)', 'order fallback mapping'],
-  ['PaymentError::Validation(_)', 'payment validation mapping'],
-  ['PaymentError::PaymentCollectionNotFound(_)', 'payment collection mapping'],
-  ['PaymentError::PaymentNotFound(_)', 'payment mapping'],
-  ['PaymentError::RefundNotFound(_)', 'refund mapping'],
-  ['PaymentError::InvalidTransition { .. }', 'payment conflict mapping'],
-  ['PaymentError::ProviderUnavailable { .. }', 'provider unavailable mapping'],
-  ['PaymentError::ProviderRejected { .. }', 'provider rejected mapping'],
-  ['PaymentError::ProviderInvalidResponse { .. }', 'invalid provider response mapping'],
-  ['PaymentError::ProviderOutcomeUnknown { .. }', 'unknown provider outcome mapping'],
-  ['PaymentError::ProviderConfiguration { .. }', 'provider configuration mapping'],
-  ['PaymentError::Database(_)', 'payment database mapping'],
-  ['PaymentOrchestrationError::Provider(source)', 'payment provider orchestration mapping'],
-  ['PaymentOrchestrationError::ProviderAfterRefundReservation { .. }', 'reserved refund reconciliation mapping'],
-  ['PaymentOrchestrationError::Payment(source)', 'payment owner orchestration mapping'],
-  ['PostOrderOrchestrationError::Order(source)', 'post-order order mapping'],
-  ['PostOrderOrchestrationError::Payment(source)', 'post-order payment mapping'],
-  ['PostOrderOrchestrationError::PaymentOrchestration(source)', 'post-order orchestration mapping'],
+  ['PostOrderOrchestrationError::OwnerPort { owner, error }', 'selected owner mapping'],
+  ['"rustok_payment" => payment_port_error_envelope(error)', 'selected Payment mapping'],
+  ['_ => order_port_error_envelope(error)', 'selected Order mapping'],
   ['PostOrderOrchestrationError::Validation(_)', 'post-order validation mapping'],
   ['"ORDER_REQUEST_INVALID"', 'order validation code'],
   ['"ORDER_RESOURCE_NOT_FOUND"', 'order resource code'],
@@ -76,8 +53,7 @@ for (const [value, label] of [
   ['"PAYMENT_RESOURCE_NOT_FOUND"', 'payment resource code'],
   ['"PAYMENT_STATE_CONFLICT"', 'payment conflict code'],
   ['"PAYMENT_TEMPORARILY_UNAVAILABLE"', 'payment temporary code'],
-  ['"PAYMENT_RECONCILIATION_REQUIRED"', 'payment reconciliation code'],
-  ['"PAYMENT_CONFIGURATION_ERROR"', 'payment configuration code'],
+  ['"PAYMENT_OPERATION_FAILED"', 'payment invariant code'],
   ['"POST_ORDER_REQUEST_INVALID"', 'post-order validation code'],
 ]) {
   requireText(value, label);
@@ -109,9 +85,16 @@ for (const mutation of [
   requireText(mutation, `${mutation} mutation preservation`);
 }
 
-const orderMapperCalls = source.match(/order_mutation_graphql_error\(/g) ?? [];
-if (orderMapperCalls.length !== 2) {
-  failures.push(`expected order mapper definition plus one call, found ${orderMapperCalls.length}`);
+for (const retired of ['OrderError::', 'PaymentError::', 'PaymentOrchestrationError::', 'order_mutation_graphql_error(', 'error = ?error']) {
+  forbidText(retired, 'retired raw owner error path');
+}
+for (const mapper of ['fn order_port_error_envelope(', 'fn payment_port_error_envelope(']) {
+  const a = source.indexOf(mapper);
+  const b = source.indexOf("\nfn ", a + mapper.length);
+  const block = source.slice(a, b < 0 ? undefined : b);
+  for (const kind of ['Validation', 'NotFound', 'Conflict', 'Unavailable', 'Timeout', 'InvariantViolation', 'Forbidden']) {
+    if (!block.includes(`PortErrorKind::${kind}`)) failures.push(`${mapper}: missing ${kind}`);
+  }
 }
 const postOrderMapperCalls = source.match(/post_order_graphql_error\(/g) ?? [];
 if (postOrderMapperCalls.length !== 4) {

@@ -1,6 +1,11 @@
+use rustok_api::{PortActor, PortContext, PortError};
 use rustok_core::events::TransactionalEventBus;
-use rustok_order::{OrderError, OrderResponse, OrderService, OrderStatusKind};
-use serde_json::Value;
+use rustok_order_ports::{
+    CheckoutOrderLifecyclePort, CheckoutOrderProjectionReadPort, ConfirmCheckoutOrderRequest,
+    OrderResponse, OrderStatusKind, ReadCheckoutOrderProjectionRequest,
+    validate_checkout_order_confirmation_response, validate_checkout_order_projection_response,
+};
+use std::{sync::Arc, time::Duration};
 use thiserror::Error;
 use uuid::Uuid;
 
@@ -43,13 +48,11 @@ impl CheckoutOrderConfirmationError {
 
     fn owner_failure(
         owner_operation: &'static str,
-        tenant_id: Uuid,
-        operation_id: Uuid,
-        order_id: Option<Uuid>,
-        error: OrderError,
+        context: &PortContext,
+        error: PortError,
     ) -> Self {
-        let failure = CheckoutOrderBoundaryFailure::from_owner_error(&error);
-        failure.observe_owner_error(owner_operation, tenant_id, operation_id, order_id);
+        let failure = CheckoutOrderBoundaryFailure::from_port_error(error);
+        failure.observe_port_error(context, owner_operation, "confirm_order");
         Self::OrderBoundary {
             code: failure.code,
             message: failure.message.to_string(),
@@ -59,26 +62,25 @@ impl CheckoutOrderConfirmationError {
 }
 
 pub struct CheckoutOrderConfirmationExecutor {
-    order_service: OrderService,
+    order_commands: Arc<dyn CheckoutOrderLifecyclePort>,
+    order_projection: Arc<dyn CheckoutOrderProjectionReadPort>,
     operation_journal: CheckoutOperationJournal,
     lease_seconds: i64,
 }
 
 impl CheckoutOrderConfirmationExecutor {
-    pub fn new(db: sea_orm::DatabaseConnection, event_bus: TransactionalEventBus) -> Self {
+    pub fn new(
+        db: sea_orm::DatabaseConnection,
+        event_bus: TransactionalEventBus,
+        order_commands: Arc<dyn CheckoutOrderLifecyclePort>,
+        order_projection: Arc<dyn CheckoutOrderProjectionReadPort>,
+    ) -> Self {
         Self {
-            order_service: OrderService::new(db.clone(), event_bus.clone()),
+            order_commands,
+            order_projection,
             operation_journal: CheckoutOperationJournal::new(db, event_bus),
             lease_seconds: DEFAULT_CHECKOUT_LEASE_SECONDS,
         }
-    }
-
-    pub fn with_order_native_runtime(
-        mut self,
-        runtime: Option<rustok_order::OrderServiceRuntime>,
-    ) -> Self {
-        self.order_service = self.order_service.with_native_runtime(runtime);
-        self
     }
 
     pub fn with_lease_seconds(mut self, lease_seconds: i64) -> Self {
@@ -123,20 +125,41 @@ impl CheckoutOrderConfirmationExecutor {
                 operation.id
             ))
         })?;
+        let context = PortContext::new(
+            tenant_id.to_string(),
+            PortActor::user(actor_id.to_string()),
+            locale,
+            format!("checkout:{operation_id}:order:confirm"),
+        )
+        .with_causation_id(operation_id.to_string())
+        .with_deadline(Duration::from_secs(3));
+        let projection = ReadCheckoutOrderProjectionRequest {
+            checkout_operation_id: operation_id,
+            expected_order_id: order_id,
+            expected_cart_id: operation.cart_id,
+            locale: Some(locale.into()),
+            fallback_locale: fallback_locale.map(str::to_owned),
+        };
         let order = self
-            .order_service
-            .get_order_with_locale_fallback(tenant_id, order_id, locale, fallback_locale)
+            .order_projection
+            .read_checkout_order(context.clone(), projection.clone())
             .await
             .map_err(|error| {
                 CheckoutOrderConfirmationError::owner_failure(
                     "get_order_before_confirmation",
-                    tenant_id,
-                    operation_id,
-                    Some(order_id),
+                    &context,
                     error,
                 )
             })?;
-        validate_order_identity(&order, operation_id)?;
+        validate_checkout_order_projection_response(tenant_id, &projection, &order).map_err(
+            |error| {
+                CheckoutOrderConfirmationError::owner_failure(
+                    "validate_order_before_confirmation",
+                    &context,
+                    error,
+                )
+            },
+        )?;
 
         if operation.stage == CheckoutOperationStage::PaymentReady.as_str() {
             if !matches!(
@@ -160,29 +183,71 @@ impl CheckoutOrderConfirmationExecutor {
             )));
         }
 
+        let expected_economics = (
+            order.customer_id,
+            order.channel_id,
+            order.channel_slug.clone(),
+            order.currency_code.clone(),
+            order.subtotal_amount,
+            order.adjustment_total,
+            order.shipping_total,
+            order.total_amount,
+            order.tax_total,
+            order.tax_included,
+        );
+        let request = ConfirmCheckoutOrderRequest { projection };
         let order = match order.status_kind() {
-            OrderStatusKind::Pending => self
-                .order_service
-                .confirm_order(tenant_id, actor_id, order_id)
-                .await
-                .map_err(|error| {
-                    CheckoutOrderConfirmationError::owner_failure(
-                        "confirm_order",
-                        tenant_id,
-                        operation_id,
-                        Some(order_id),
-                        error,
-                    )
-                })?,
+            OrderStatusKind::Pending => {
+                let write_context = context
+                    .clone()
+                    .with_idempotency_key(format!("checkout:{operation_id}:order:confirm"));
+                self.order_commands
+                    .confirm_checkout_order(write_context.clone(), request.clone())
+                    .await
+                    .map_err(|error| {
+                        CheckoutOrderConfirmationError::owner_failure(
+                            "confirm_order",
+                            &write_context,
+                            error,
+                        )
+                    })?
+            }
             OrderStatusKind::Confirmed => order,
             _ => {
-                return Err(CheckoutOrderConfirmationError::Conflict(format!(
-                    "order {} cannot be adopted into payment_ready from status `{}`",
-                    order_id, order.status
-                )));
+                return Err(CheckoutOrderConfirmationError::Conflict(
+                    "checkout Order cannot be adopted into payment_ready from current status"
+                        .into(),
+                ));
             }
         };
-        validate_order_identity(&order, operation_id)?;
+        validate_checkout_order_confirmation_response(tenant_id, &request, &order).map_err(
+            |error| {
+                CheckoutOrderConfirmationError::owner_failure(
+                    "validate_confirmed_order",
+                    &context,
+                    error,
+                )
+            },
+        )?;
+
+        if expected_economics
+            != (
+                order.customer_id,
+                order.channel_id,
+                order.channel_slug.clone(),
+                order.currency_code.clone(),
+                order.subtotal_amount,
+                order.adjustment_total,
+                order.shipping_total,
+                order.total_amount,
+                order.tax_total,
+                order.tax_included,
+            )
+        {
+            return Err(CheckoutOrderConfirmationError::Conflict(
+                "checkout Order confirmation changed the frozen economics or scope".into(),
+            ));
+        }
 
         self.operation_journal
             .checkpoint(CheckoutOperationCheckpoint {
@@ -200,23 +265,4 @@ impl CheckoutOrderConfirmationExecutor {
 
         Ok(order)
     }
-}
-
-fn validate_order_identity(
-    order: &OrderResponse,
-    operation_id: Uuid,
-) -> CheckoutOrderConfirmationResult<()> {
-    let source_operation = order
-        .metadata
-        .get("checkout")
-        .and_then(|checkout| checkout.get("operation_id"))
-        .and_then(Value::as_str)
-        .and_then(|value| Uuid::parse_str(value).ok());
-    if source_operation != Some(operation_id) {
-        return Err(CheckoutOrderConfirmationError::Conflict(format!(
-            "order {} is not bound to checkout operation {}",
-            order.id, operation_id
-        )));
-    }
-    Ok(())
 }

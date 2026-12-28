@@ -4,10 +4,9 @@ use chrono::Utc;
 use rustok_api::{PortActor, PortContext};
 use rustok_core::generate_id;
 use rustok_inventory_ports::InventoryReturnRestockPort;
-use rustok_order::dto::OrderReturnResponse;
-use rustok_order::error::OrderError;
-use rustok_order::{OrderReadPort, ReadOrderReturnProjectionRequest};
-use rustok_payment::{PaymentAdminReadPort, PaymentAdminRefundCommandPort};
+use rustok_order_ports::OrderReturnResponse;
+use rustok_order_ports::{OrderReadPort, ReadOrderReturnProjectionRequest};
+use rustok_payment_ports::{PaymentAdminReadPort, PaymentAdminRefundCommandPort};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, PaginatorTrait, QueryFilter,
     QueryOrder, QuerySelect, Set, TransactionTrait, sea_query::Expr,
@@ -22,7 +21,7 @@ use crate::entities::{return_completion_command, return_completion_operation};
 
 use super::post_order::{PostOrderOrchestrationError, PostOrderOrchestrationResult};
 use super::return_completion_operation::{
-    ReturnCompletionOperationStage, ReturnCompletionOperationStatus,
+    ReturnCompletionOperationError, ReturnCompletionOperationStage, ReturnCompletionOperationStatus,
 };
 use super::return_completion_orchestration as core;
 
@@ -68,7 +67,8 @@ pub struct ReturnCompletionOrchestrationService {
     db: DatabaseConnection,
     return_restock_port: Option<std::sync::Arc<dyn InventoryReturnRestockPort>>,
     order_read_port: std::sync::Arc<dyn OrderReadPort>,
-    order_post_order_command_port: std::sync::Arc<dyn rustok_order::OrderPostOrderCommandPort>,
+    order_post_order_command_port:
+        std::sync::Arc<dyn rustok_order_ports::OrderPostOrderCommandPort>,
     payment_admin_read_port: std::sync::Arc<dyn PaymentAdminReadPort>,
     payment_admin_refund_command_port: std::sync::Arc<dyn PaymentAdminRefundCommandPort>,
 }
@@ -77,7 +77,9 @@ impl ReturnCompletionOrchestrationService {
     pub fn new(
         db: DatabaseConnection,
         order_read_port: std::sync::Arc<dyn OrderReadPort>,
-        order_post_order_command_port: std::sync::Arc<dyn rustok_order::OrderPostOrderCommandPort>,
+        order_post_order_command_port: std::sync::Arc<
+            dyn rustok_order_ports::OrderPostOrderCommandPort,
+        >,
         payment_admin_read_port: std::sync::Arc<dyn PaymentAdminReadPort>,
         payment_admin_refund_command_port: std::sync::Arc<dyn PaymentAdminRefundCommandPort>,
         return_restock_port: Option<std::sync::Arc<dyn InventoryReturnRestockPort>>,
@@ -784,7 +786,7 @@ fn canonical_json(value: &Value) -> Value {
 }
 
 fn storage_error(error: sea_orm::DbErr) -> PostOrderOrchestrationError {
-    OrderError::Database(error).into()
+    core::map_journal_error(ReturnCompletionOperationError::Database(error))
 }
 
 fn is_unique_constraint(error: &sea_orm::DbErr) -> bool {

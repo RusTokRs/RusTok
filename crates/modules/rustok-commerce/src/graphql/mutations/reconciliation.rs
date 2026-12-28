@@ -1,6 +1,6 @@
 use async_graphql::{Context, ErrorExtensions, Object, Result};
 use rustok_api::{Permission, PortError, PortErrorKind, graphql::require_module_enabled};
-use rustok_payment::RetryRefundProviderRequest;
+use rustok_payment_ports::RetryRefundProviderRequest;
 use uuid::Uuid;
 
 use crate::graphql_runtime::CommerceGraphqlRuntimeData;

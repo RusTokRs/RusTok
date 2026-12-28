@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use rustok_core::events::TransactionalEventBus;
 use rustok_inventory_ports::InventoryReservationIdentityPort as CanonicalInventoryReservationIdentityPort;
-use rustok_order::CheckoutOrderCompensationPort as CanonicalCheckoutOrderCompensationPort;
+use rustok_order_ports::CheckoutOrderCompensationPort as CanonicalCheckoutOrderCompensationPort;
 use rustok_payment::CheckoutPaymentCompensationPort as CanonicalCheckoutPaymentCompensationPort;
 use sea_orm::DatabaseConnection;
 use uuid::Uuid;
@@ -20,7 +20,7 @@ mod safe_boundary {
     use rustok_inventory_ports::{
         InventoryIdentityReservationReleaseRequest, InventoryIdentityReservationRetirementRequest,
     };
-    use rustok_order::CheckoutOrderCompensationRequest;
+    use rustok_order_ports::CheckoutOrderCompensationRequest;
     use rustok_payment::CheckoutPaymentCompensationRequest;
     use serde_json::Value;
     use uuid::Uuid;
@@ -378,7 +378,7 @@ mod rustok_payment_shim {
 
     use super::safe_boundary::{BoundaryFacts, sanitize};
 
-    pub use ::rustok_payment::{CheckoutPaymentCompensationRequest, PaymentCollectionStatusKind};
+    pub use ::rustok_payment::CheckoutPaymentCompensationRequest;
 
     #[async_trait]
     pub trait CheckoutPaymentCompensationPort: Send + Sync {
@@ -386,7 +386,7 @@ mod rustok_payment_shim {
             &self,
             context: PortContext,
             request: CheckoutPaymentCompensationRequest,
-        ) -> Result<Option<::rustok_payment::PaymentCollectionStatusSnapshot>, PortError>;
+        ) -> Result<Option<::rustok_payment_ports::PaymentCollectionStatusSnapshot>, PortError>;
     }
 
     struct SanitizingPort {
@@ -399,7 +399,8 @@ mod rustok_payment_shim {
             &self,
             context: PortContext,
             request: CheckoutPaymentCompensationRequest,
-        ) -> Result<Option<::rustok_payment::PaymentCollectionStatusSnapshot>, PortError> {
+        ) -> Result<Option<::rustok_payment_ports::PaymentCollectionStatusSnapshot>, PortError>
+        {
             let error_context = context.clone();
             let facts = BoundaryFacts::payment(&request);
             self.inner
@@ -424,7 +425,7 @@ mod rustok_order_shim {
 
     use super::safe_boundary::{BoundaryFacts, sanitize};
 
-    pub use ::rustok_order::{
+    pub use ::rustok_order_ports::{
         CheckoutOrderCompensationRequest, CheckoutOrderCompensationSnapshot, OrderStatusKind,
     };
 
@@ -438,7 +439,7 @@ mod rustok_order_shim {
     }
 
     struct SanitizingPort {
-        inner: Arc<dyn ::rustok_order::CheckoutOrderCompensationPort>,
+        inner: Arc<dyn ::rustok_order_ports::CheckoutOrderCompensationPort>,
     }
 
     #[async_trait]
@@ -458,7 +459,7 @@ mod rustok_order_shim {
     }
 
     pub(crate) fn wrap_checkout_order_compensation_port(
-        inner: Arc<dyn ::rustok_order::CheckoutOrderCompensationPort>,
+        inner: Arc<dyn ::rustok_order_ports::CheckoutOrderCompensationPort>,
     ) -> Arc<dyn CheckoutOrderCompensationPort> {
         Arc::new(SanitizingPort { inner })
     }
@@ -568,7 +569,7 @@ mod tracing_shim {
     pub(crate) use warn_event;
 }
 
-mod legacy {
+mod owner_flow {
     use super::rustok_inventory_shim as rustok_inventory;
     use super::rustok_order_shim as rustok_order;
     use super::rustok_payment_shim as rustok_payment;
@@ -577,10 +578,10 @@ mod legacy {
     include!("checkout_compensation_owner_ports.rs");
 }
 
-pub use legacy::{CheckoutCompensationError, CheckoutCompensationResult};
+pub use owner_flow::{CheckoutCompensationError, CheckoutCompensationResult};
 
 pub struct CheckoutCompensationService {
-    inner: legacy::CheckoutCompensationService,
+    inner: owner_flow::CheckoutCompensationService,
 }
 
 impl CheckoutCompensationService {
@@ -592,7 +593,7 @@ impl CheckoutCompensationService {
         payment_compensation_port: Option<Arc<dyn CanonicalCheckoutPaymentCompensationPort>>,
     ) -> Self {
         Self {
-            inner: legacy::CheckoutCompensationService::new(
+            inner: owner_flow::CheckoutCompensationService::new(
                 db,
                 event_bus,
                 rustok_inventory_shim::wrap_inventory_reservation_identity_port(reservation_port),

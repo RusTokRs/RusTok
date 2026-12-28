@@ -31,25 +31,6 @@ pub fn in_process_payment_order_read_port(db: DatabaseConnection) -> Arc<dyn Pay
     Arc::new(InProcessPaymentOrderReadPort::new(db))
 }
 
-#[derive(Clone)]
-pub struct PaymentOrderReadRuntime {
-    read_port: Arc<dyn PaymentOrderReadPort>,
-}
-
-impl PaymentOrderReadRuntime {
-    pub fn new(read_port: Arc<dyn PaymentOrderReadPort>) -> Self {
-        Self { read_port }
-    }
-
-    pub fn in_process(db: DatabaseConnection) -> Self {
-        Self::new(in_process_payment_order_read_port(db))
-    }
-
-    pub fn read_port(&self) -> Arc<dyn PaymentOrderReadPort> {
-        self.read_port.clone()
-    }
-}
-
 #[async_trait]
 impl PaymentOrderReadPort for InProcessPaymentOrderReadPort {
     async fn find_latest_collection_by_order(
@@ -74,10 +55,15 @@ impl PaymentOrderReadPort for InProcessPaymentOrderReadPort {
             ));
         }
 
-        self.inner
+        let response = self
+            .inner
             .find_latest_collection_by_order(tenant_id, request.order_id)
             .await
-            .map_err(|error| map_payment_error(&context, operation, request.order_id, error))
+            .map_err(|error| map_payment_error(&context, operation, request.order_id, error))?;
+        rustok_payment_ports::validate_latest_payment_collection_response(
+            tenant_id, &request, &response,
+        )?;
+        Ok(response)
     }
 
     async fn list_refunds_by_order(
@@ -119,12 +105,19 @@ impl PaymentOrderReadPort for InProcessPaymentOrderReadPort {
                     per_page: request.per_page,
                     payment_collection_id: None,
                     order_id: Some(request.order_id),
-                    status: request.status,
+                    status: request.status.clone(),
                 },
             )
             .await
             .map_err(|error| map_refund_read_error(&context, request.order_id, error))?;
-        Ok(PaymentOrderRefundPage { items, total })
+        let response = PaymentOrderRefundPage {
+            tenant_id,
+            order_id: request.order_id,
+            items,
+            total,
+        };
+        rustok_payment_ports::validate_payment_order_refund_page(tenant_id, &request, &response)?;
+        Ok(response)
     }
 }
 

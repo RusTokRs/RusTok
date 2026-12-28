@@ -78,9 +78,9 @@ for (const [value, label] of [
   ['runtime.payment_read_runtime().admin_read_port()', 'host-selected Payment admin-read port'],
   ['ReturnDecisionOwnerOrchestrationService::new(', 'owner orchestration construction'],
   ['runtime.payment_command_runtime().refund_command_port()', 'host-selected Payment refund command port'],
-  ['payment_command_runtime_from_context(ctx, db.clone()).refund_command_port()', 'embedded-schema Payment command fallback'],
-  ['OrderPostOrderCommandRuntime::in_process(', 'embedded-schema Order compatibility fallback'],
-  ['CommercePaymentReadRuntime::in_process(', 'embedded-schema Payment compatibility fallback'],
+  ['payment_command_runtime_from_context(ctx).refund_command_port()', 'selected Payment command authority'],
+  ['order_post_order_command_runtime_from_context(ctx)', 'explicit selected detached Order composition'],
+  ['payment_read_runtime_from_context(ctx)', 'selected Payment read authority'],
 ]) requireText(runtimeHelper, value, label);
 
 for (const [value, label] of [

@@ -686,9 +686,12 @@ impl ForumAudienceFactsPort for RacingFactsPort {
                     .expect("revoke during admission");
             }
             Some(ReadRace::MergeInto(target)) => {
-                ForumTopicMergeService::new(self.db.clone(), self.event_bus.clone())
+                ForumTopicMergeService::new(
+                    self.db.clone(),
+                    self.event_bus.clone(),
+                    rustok_api::StorageScope::try_from(request.tenant_id).expect("fixture storage"),
+                )
                     .merge_topic(
-                        request.tenant_id,
                         target,
                         self.admin.clone(),
                         MergeForumTopicInput {

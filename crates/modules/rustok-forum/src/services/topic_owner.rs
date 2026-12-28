@@ -1,13 +1,12 @@
 use chrono::Utc;
 use sea_orm::{
-    ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait, DatabaseBackend,
-    DatabaseConnection, DatabaseTransaction, EntityTrait, PaginatorTrait, QueryFilter, Statement,
-    TransactionTrait,
+    ActiveValue::Set, ColumnTrait, ConnectionTrait, DatabaseBackend, DatabaseConnection,
+    DatabaseTransaction, EntityTrait, PaginatorTrait, QueryFilter, Statement, TransactionTrait,
 };
 use tracing::instrument;
 use uuid::Uuid;
 
-use rustok_api::{Action, PortContext, Resource};
+use rustok_api::{Action, PortContext, Resource, StorageScope, bound_table::begin_storage_write};
 use rustok_core::SecurityContext;
 use rustok_core::events::TransactionalEventBus;
 use rustok_events::DomainEvent;
@@ -191,21 +190,18 @@ impl TopicService {
     #[instrument(skip(self, security, input))]
     pub async fn rename_slug(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         topic_id: Uuid,
         security: SecurityContext,
         input: RenameForumTopicSlugInput,
     ) -> ForumResult<ForumTopicSlugRenameResult> {
-        if tenant_id.is_nil() {
-            return Err(ForumError::Validation("tenant_id must not be nil".into()));
-        }
         if topic_id.is_nil() {
             return Err(ForumError::Validation("topic_id must not be nil".into()));
         }
-        let txn = super::engagement_mode::begin_settings_write(&self.db).await?;
-        lock_category_tree_in_tx(&txn, tenant_id).await?;
+        let txn = begin_storage_write(&self.db).await?;
+        lock_category_tree_in_tx(&txn, storage.for_adapter()).await?;
         let existing =
-            topic::TopicService::find_topic_for_update_in_tx(&txn, tenant_id, topic_id).await?;
+            topic::TopicService::find_topic_for_update_in_tx(&txn, storage, topic_id).await?;
         enforce_owned_scope(
             &security,
             Resource::ForumTopics,
@@ -215,7 +211,10 @@ impl TopicService {
         if existing.status == TopicStatus::Archived {
             return Err(ForumError::TopicArchived);
         }
-        let settings = self.settings.module_settings_in_tx(&txn, tenant_id).await?;
+        let settings = self
+            .settings
+            .module_settings_in_tx(&txn, storage.for_adapter())
+            .await?;
         super::edit_window::enforce_author_edit_window(
             &security,
             Resource::ForumTopics,
@@ -225,17 +224,20 @@ impl TopicService {
             Utc::now(),
         )?;
         let result =
-            ForumTopicRouteService::rename_topic_slug_in_tx(&txn, tenant_id, topic_id, &input)
+            ForumTopicRouteService::rename_topic_slug_in_tx(&txn, storage, topic_id, &input)
                 .await?;
         if result.changed {
-            let topic = topic::TopicService::find_topic_in_tx(&txn, tenant_id, topic_id).await?;
-            let mut active: forum_topic::ActiveModel = topic.into();
+            let mut active: forum_topic::ActiveModel = existing.into();
             active.updated_at = Set(Utc::now().into());
-            active.update(&txn).await?;
+            forum_topic::Entity::update(active)
+                .validate()?
+                .filter(storage.predicate::<forum_topic::Entity>())
+                .exec_without_returning(&txn)
+                .await?;
             publish_forum_topic_projection_in_tx(
                 &self.event_bus,
                 &txn,
-                crate::services::storage_scope(tenant_id)?,
+                storage,
                 security.user_id,
                 topic_id,
             )
@@ -338,7 +340,7 @@ impl TopicService {
         .await?;
         ForumTopicRouteService::record_delete_tombstones_in_tx(
             &txn,
-            tenant_id,
+            super::storage_scope(tenant_id)?,
             topic_id,
             FORUM_TOPIC_DELETED_ROUTE_REASON,
         )
@@ -642,10 +644,10 @@ impl TopicService {
 
     pub(crate) async fn find_topic_for_update_in_tx(
         txn: &DatabaseTransaction,
-        tenant_id: Uuid,
+        storage: StorageScope,
         topic_id: Uuid,
     ) -> ForumResult<crate::entities::forum_topic::Model> {
-        topic::TopicService::find_topic_for_update_in_tx(txn, tenant_id, topic_id).await
+        topic::TopicService::find_topic_for_update_in_tx(txn, storage, topic_id).await
     }
 
     pub(crate) async fn adjust_reply_count_in_tx(

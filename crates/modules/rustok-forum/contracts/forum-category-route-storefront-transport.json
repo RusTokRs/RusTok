@@ -30,8 +30,7 @@
   },
   "graphql": {
     "field": "forumStorefrontCategoryRoute",
-    "tenant_argument_optional": true,
-    "tenant_argument_must_match_routed_tenant": true,
+    "arguments": ["locale", "slug"],
     "module_registry_gate": true,
     "channel_module_gate": true,
     "missing_hidden_archived_or_disabled_returns_null": true,
@@ -47,6 +46,7 @@
     "resolution_conflict_returns_transport_error": true
   },
   "authorization": {
+    "storage_scope_source": "active_request",
     "owner": "ForumCategoryAudienceReadService",
     "authenticated_method": "get_authenticated_storefront_list_visible_with_audience_context",
     "authenticated_permission_boundary": "forum_categories:list",

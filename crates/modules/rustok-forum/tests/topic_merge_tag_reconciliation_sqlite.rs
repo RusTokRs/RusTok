@@ -171,9 +171,12 @@ async fn merge_tag_reconciliation_is_atomic_idempotent_and_preserves_relation_id
         .ok_or("source-only relation missing before merge")?;
 
     let merge_operation_id = Uuid::new_v4();
-    ForumTopicMergeService::new(db.clone(), event_bus.clone())
+    ForumTopicMergeService::new(
+        db.clone(),
+        event_bus.clone(),
+        rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+    )
         .merge_topic(
-            tenant_id,
             target_topic_id,
             admin.clone(),
             MergeForumTopicInput {

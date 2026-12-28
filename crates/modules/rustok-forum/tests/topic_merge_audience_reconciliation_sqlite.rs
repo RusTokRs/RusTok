@@ -215,9 +215,12 @@ async fn historical_merge_audience_reconciliation_moves_source_only_layer_and_is
         .ok_or("source audience policy timestamp missing")?;
 
     let merge_operation_id = Uuid::new_v4();
-    ForumTopicMergeService::new(db.clone(), event_bus.clone())
+    ForumTopicMergeService::new(
+        db.clone(),
+        event_bus.clone(),
+        rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+    )
         .merge_topic(
-            tenant_id,
             target_topic_id,
             admin.clone(),
             MergeForumTopicInput {
@@ -422,9 +425,12 @@ async fn historical_merge_audience_reconciliation_rejects_different_dual_layers_
         .await?;
 
     let merge_operation_id = Uuid::new_v4();
-    ForumTopicMergeService::new(db.clone(), event_bus.clone())
+    ForumTopicMergeService::new(
+        db.clone(),
+        event_bus.clone(),
+        rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+    )
         .merge_topic(
-            tenant_id,
             target_topic_id,
             admin.clone(),
             MergeForumTopicInput {
@@ -528,9 +534,12 @@ async fn topic_merge_rejects_incompatible_source_audience_before_commit() -> Tes
     let baseline_projection_ids = projection_root_ids(&db, tenant_id).await?;
     let merge_event_count_before = merge_event_count(&db, tenant_id).await?;
     let merge_operation_id = Uuid::new_v4();
-    let result = ForumTopicMergeService::new(db.clone(), event_bus)
+    let result = ForumTopicMergeService::new(
+        db.clone(),
+        event_bus,
+        rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+    )
         .merge_topic(
-            tenant_id,
             target_topic_id,
             admin.clone(),
             MergeForumTopicInput {

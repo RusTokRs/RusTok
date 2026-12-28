@@ -1,7 +1,7 @@
 import { notFound, permanentRedirect } from 'next/navigation';
 import { forumCategoryHref, forumFeedTabHref, forumSearchHref, forumTagHref, normalizeForumFeedTab, normalizeForumSearch, normalizeForumTagId, resolveStorefrontCategoryRoute } from '@rustok/forum-frontend';
 import { renderForumIndex } from '@/features/section-home/forum-index';
-import { getStorefrontTenantId, getStorefrontTenantSlug } from '@/shared/api/modules';
+import { getStorefrontTenantSlug } from '@/shared/api/modules';
 import { readStorefrontAccessToken } from '@/shared/lib/auth.server';
 import { storefrontGraphql } from '@/shared/lib/graphql.server';
 import { cleanStorefrontHref } from '@/shared/locale/public-path';
@@ -20,7 +20,6 @@ export default async function ForumCategoryPage({ params, searchParams }: {
   const tenantSlug = getStorefrontTenantSlug();
   const token = await readStorefrontAccessToken(tenantSlug);
   const decision = await resolveStorefrontCategoryRoute({
-    tenantId: getStorefrontTenantId() ?? undefined,
     tenantSlug: tenantSlug ?? undefined,
     token, locale, slug,
   }, storefrontGraphql);

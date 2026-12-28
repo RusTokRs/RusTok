@@ -81,7 +81,7 @@ includesAll(
     "pub(crate) async fn redirect_merged_topic(",
     "has_any_effective_permission(&auth.permissions, &[Permission::FORUM_TOPICS_READ])",
     "let service = runtime.topic_service();",
-    ".resolve_canonical_topic(tenant.id, security.clone(), topic_id)",
+    ".resolve_canonical_topic(storage, security.clone(), topic_id)",
     "if !resolution.redirected",
     // The redirect target is hydrated through the same audience-aware owner read the REST route uses,
     // so a 308 never discloses a topic the caller may not read.

@@ -1,7 +1,5 @@
 use async_trait::async_trait;
-use rustok_core::events::TransactionalEventBus;
 use rustok_core::events::{DomainEvent, EventEnvelope, EventHandler, HandlerResult};
-use rustok_marketplace_balance_ports::MarketplaceLedgerCommandPort;
 use rustok_payment::PaymentService;
 use sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter};
 use std::sync::Arc;
@@ -21,19 +19,11 @@ pub(crate) struct MarketplacePaidOrderFinancialHandler {
 }
 
 impl MarketplacePaidOrderFinancialHandler {
-    pub(crate) fn new(
-        db: DatabaseConnection,
-        event_bus: TransactionalEventBus,
-        ledger_port: Arc<dyn MarketplaceLedgerCommandPort>,
-        runtime: Option<rustok_order::OrderServiceRuntime>,
-    ) -> Self {
+    pub(crate) fn new(db: DatabaseConnection, inbox: MarketplacePaidEventInboxService) -> Self {
         Self {
             payment_service: PaymentService::new(db.clone()),
             plan_journal: CheckoutOrderPlanJournal::new(db.clone()),
-            inbox: Arc::new(
-                MarketplacePaidEventInboxService::new(db.clone(), event_bus, ledger_port)
-                    .with_order_native_runtime(runtime),
-            ),
+            inbox: Arc::new(inbox),
             db,
         }
     }

@@ -298,10 +298,13 @@ async fn merge_rolls_back_target_when_selected_post_write_policy_fails() {
     // Cross-category merge is valid; it must consult the target policy, not demand equality.
     port.fail_at = Some("parents");
     port.fail_on_call = 3;
-    let result = super::topic_merge::ForumTopicMergeService::new(db.clone(), bus(&db))
+    let result = super::topic_merge::ForumTopicMergeService::new(
+        db.clone(),
+        bus(&db),
+        rustok_api::StorageScope::try_from(port.tenant).expect("fixture storage"),
+    )
         .with_taxonomy_port(Arc::new(port.clone()))
         .merge_topic(
-            port.tenant,
             target.id,
             manager(),
             super::topic_merge::MergeForumTopicInput {
@@ -399,7 +402,11 @@ async fn tombstone_snapshot_reads_selected_base_and_richer_ancestor_in_writer_tr
         txn.rollback().await.unwrap();
         assert!(
             !Tombstones::new(db.clone())
-                .can_disclose_public_gone(port.tenant, topic.id, None)
+                .can_disclose_public_gone(
+                    crate::services::storage_scope(port.tenant).unwrap(),
+                    topic.id,
+                    None,
+                )
                 .await
                 .unwrap()
         );
@@ -422,7 +429,11 @@ async fn tombstone_snapshot_reads_selected_base_and_richer_ancestor_in_writer_tr
         txn.commit().await.unwrap();
         assert!(
             Tombstones::new(db)
-                .can_disclose_public_gone(port.tenant, topic.id, None)
+                .can_disclose_public_gone(
+                    crate::services::storage_scope(port.tenant).unwrap(),
+                    topic.id,
+                    None,
+                )
                 .await
                 .unwrap()
         );
@@ -448,7 +459,11 @@ async fn tombstone_provider_failure_never_publishes_a_disclosable_snapshot() {
         txn.rollback().await.unwrap();
         assert!(
             !Tombstones::new(db)
-                .can_disclose_public_gone(port.tenant, topic.id, None)
+                .can_disclose_public_gone(
+                    crate::services::storage_scope(port.tenant).unwrap(),
+                    topic.id,
+                    None,
+                )
                 .await
                 .unwrap()
         );

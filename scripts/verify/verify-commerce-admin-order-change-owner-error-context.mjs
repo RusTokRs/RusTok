@@ -144,9 +144,6 @@ const applyRoute = from(controller, "pub async fn apply_order_change(", "apply o
 
 for (const [value, label] of [
   ["AdminErrorPolicy,", "shared policy type import"],
-  ["order_error_policy,", "shared order policy import"],
-  ["payment_error_policy,", "shared payment policy import"],
-  ["reserved_refund_error_policy,", "shared reserved refund policy import"],
 ]) requireText(imports, value, label);
 
 requireText(

@@ -1,20 +1,15 @@
 use std::sync::Arc;
 
 use rustok_api::{PortContext, PortError};
-use rustok_core::events::TransactionalEventBus;
-use rustok_order::{
+use rustok_order_ports::{
     ApplyOrderChangeInput, ApplyOrderChangeRequest, OrderPostOrderCommandPort, OrderReadPort,
-    OrderService, ReadOrderChangeProjectionRequest, in_process_order_post_order_command_port,
-    in_process_order_read_port,
+    ReadOrderChangeProjectionRequest,
 };
-use rustok_payment::providers::PaymentProviderRegistry;
-use rustok_payment::{
+use rustok_payment_ports::{
     CreateAdminRefundRequest, CreateRefundInput, ListPaymentCollectionProjectionsRequest,
-    PaymentAdminReadPort, PaymentAdminReadRuntime, PaymentAdminRefundCommandPort,
-    PaymentAdminRefundCommandRuntime,
-    dto::{PaymentCollectionStatusKind, RefundStatusKind},
+    PaymentAdminReadPort, PaymentAdminRefundCommandPort, PaymentCollectionStatusKind,
+    RefundStatusKind,
 };
-use sea_orm::DatabaseConnection;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use thiserror::Error;
@@ -22,7 +17,7 @@ use uuid::Uuid;
 
 use super::post_order::{
     ApplyOrderChangeResult, ExchangeDifferenceRefundInput, PostOrderOrchestrationError,
-    PostOrderOrchestrationResult, PostOrderOrchestrationService,
+    PostOrderOrchestrationResult,
 };
 
 #[derive(Debug, Error)]
@@ -38,6 +33,101 @@ pub enum OrderChangeOrchestrationError {
 }
 
 pub type OrderChangeOrchestrationResult<T> = Result<T, OrderChangeOrchestrationError>;
+
+/// Bind a transport-independent retry to this actor and the full order/refund input. The Order
+/// owner still checks the change transition and stored command receipt.
+pub fn order_change_apply_key(
+    tenant_id: Uuid,
+    actor_id: Uuid,
+    change_id: Uuid,
+    metadata: &serde_json::Value,
+    difference: Option<&ExchangeDifferenceRefundInput>,
+) -> String {
+    let mut payload = serde_json::json!({
+        "tenant_id": tenant_id,
+        "actor_id": actor_id,
+        "change_id": change_id,
+        "metadata": metadata,
+        "difference_refund": difference.map(|input| serde_json::json!({
+            "amount": input.amount.normalize().to_string(),
+            "reason": input.reason,
+            "metadata": input.metadata,
+        })),
+    });
+    payload.sort_all_objects();
+    let digest = Sha256::digest(payload.to_string().as_bytes());
+    // Established receipt namespace also used by native SSR; do not fork retry identity.
+    format!(
+        "commerce-graphql:apply-order-change:{}",
+        hex::encode(digest)
+    )
+}
+
+/// Same canonical cancel receipt identity for native and GraphQL callers.
+pub fn order_change_cancel_key(
+    tenant_id: Uuid,
+    actor_id: Uuid,
+    change_id: Uuid,
+    input: &rustok_order_ports::CancelOrderChangeInput,
+) -> String {
+    let mut payload = serde_json::json!({
+        "tenant_id": tenant_id,
+        "actor_id": actor_id,
+        "change_id": change_id,
+        "reason": input.reason,
+        "metadata": input.metadata,
+    });
+    payload.sort_all_objects();
+    format!(
+        "commerce:cancel-order-change:{}",
+        hex::encode(Sha256::digest(payload.to_string().as_bytes()))
+    )
+}
+
+/// Shared mounted-consumer proof for the cancellation reply. The receipt may
+/// be replayed, but the selected owner must confirm this exact cancelled change.
+pub fn validate_order_change_cancel_result(
+    tenant_id: Uuid,
+    change_id: Uuid,
+    change: &rustok_order_ports::OrderChangeResponse,
+) -> Result<(), PortError> {
+    rustok_order_ports::validate_order_change_projection_response(
+        tenant_id,
+        &ReadOrderChangeProjectionRequest { change_id },
+        change,
+    )?;
+    if change.status != "cancelled" {
+        return Err(PortError::invariant_violation(
+            "order.cancel_result_unverified",
+            "Order cancel result is inconsistent",
+        ));
+    }
+    Ok(())
+}
+
+fn validate_order_change_apply_result(
+    tenant_id: Uuid,
+    change_id: Uuid,
+    order_id: Uuid,
+    change_type: &str,
+    change: &rustok_order_ports::OrderChangeResponse,
+) -> Result<(), PortError> {
+    rustok_order_ports::validate_order_change_projection_response(
+        tenant_id,
+        &ReadOrderChangeProjectionRequest { change_id },
+        change,
+    )?;
+    if change.order_id != order_id
+        || change.change_type != change_type
+        || change.status != "applied"
+    {
+        return Err(PortError::invariant_violation(
+            "order.apply_result_unverified",
+            "Order apply result is inconsistent",
+        ));
+    }
+    Ok(())
+}
 
 fn with_order_change_apply_action(
     metadata: Value,
@@ -80,7 +170,7 @@ fn decimal_from_exchange_value(
 }
 
 fn difference_refund_from_applied_order_change(
-    order_change: &rustok_order::OrderChangeResponse,
+    order_change: &rustok_order_ports::OrderChangeResponse,
 ) -> PostOrderOrchestrationResult<Option<ExchangeDifferenceRefundInput>> {
     let amount_value = order_change
         .preview
@@ -160,149 +250,27 @@ fn exchange_payment_permission_required() -> OrderChangeOrchestrationError {
 /// Routes order-change application through the correct post-order workflow.
 ///
 /// Transport layers must not inspect `change_type` and duplicate exchange/claim
-/// branching. Mounted REST and GraphQL inject host-selected owner ports through
-/// `from_order_ports`; directly embedded compatibility callers retain the legacy
-/// entrypoint until their separate compatibility cleanup is complete.
+/// branching. Mounted REST, GraphQL and detached fixtures all inject selected
+/// owner ports through `from_order_ports`.
 pub struct OrderChangeOrchestrationService {
-    db: DatabaseConnection,
-    event_bus: TransactionalEventBus,
     order_reads: Arc<dyn OrderReadPort>,
     order_commands: Arc<dyn OrderPostOrderCommandPort>,
-    payment_provider_registry: PaymentProviderRegistry,
     payment_reads: Arc<dyn PaymentAdminReadPort>,
     refund_commands: Arc<dyn PaymentAdminRefundCommandPort>,
-    bind_refund_to_order_receipt: bool,
 }
 
 impl OrderChangeOrchestrationService {
-    pub fn new(db: DatabaseConnection, event_bus: TransactionalEventBus) -> Self {
-        let order_reads = in_process_order_read_port(db.clone(), event_bus.clone());
-        let order_commands =
-            in_process_order_post_order_command_port(db.clone(), event_bus.clone());
-        let payment_reads = PaymentAdminReadRuntime::in_process(db.clone()).read_port();
-        let refund_commands = PaymentAdminRefundCommandRuntime::in_process(
-            db.clone(),
-            PaymentProviderRegistry::with_manual_provider(),
-        )
-        .command_port();
-        Self::from_order_ports(
-            db,
-            event_bus,
-            order_reads,
-            order_commands,
-            payment_reads,
-            refund_commands,
-        )
-    }
-
     pub fn from_order_ports(
-        db: DatabaseConnection,
-        event_bus: TransactionalEventBus,
         order_reads: Arc<dyn OrderReadPort>,
         order_commands: Arc<dyn OrderPostOrderCommandPort>,
         payment_reads: Arc<dyn PaymentAdminReadPort>,
         refund_commands: Arc<dyn PaymentAdminRefundCommandPort>,
     ) -> Self {
         Self {
-            db,
-            event_bus,
             order_reads,
             order_commands,
             payment_reads,
             refund_commands,
-            bind_refund_to_order_receipt: false,
-            payment_provider_registry: PaymentProviderRegistry::with_manual_provider(),
-        }
-    }
-
-    /// Keep the caller's REST key while making changed refund terms conflict
-    /// with the Order receipt, even when Payment never reserved the first refund.
-    pub(crate) fn bind_refund_to_order_receipt(mut self) -> Self {
-        self.bind_refund_to_order_receipt = true;
-        self
-    }
-
-    pub fn with_payment_provider_registry(
-        mut self,
-        payment_provider_registry: PaymentProviderRegistry,
-    ) -> Self {
-        self.payment_provider_registry = payment_provider_registry;
-        self
-    }
-
-    /// Legacy compatibility entry point retained for directly embedded callers.
-    pub async fn apply_order_change(
-        &self,
-        tenant_id: Uuid,
-        actor_id: Uuid,
-        change_id: Uuid,
-        idempotency_key: impl Into<String>,
-        difference_refund: Option<ExchangeDifferenceRefundInput>,
-        metadata: Value,
-    ) -> PostOrderOrchestrationResult<ApplyOrderChangeResult> {
-        if tenant_id.is_nil() {
-            return Err(PostOrderOrchestrationError::Validation(
-                "tenant_id must not be nil".to_string(),
-            ));
-        }
-        if actor_id.is_nil() {
-            return Err(PostOrderOrchestrationError::Validation(
-                "actor_id must not be nil".to_string(),
-            ));
-        }
-        if change_id.is_nil() {
-            return Err(PostOrderOrchestrationError::Validation(
-                "change_id must not be nil".to_string(),
-            ));
-        }
-        let order_service = OrderService::new(self.db.clone(), self.event_bus.clone());
-        let order_change = order_service.get_order_change(tenant_id, change_id).await?;
-        let idempotency_key = idempotency_key.into();
-
-        let post_order =
-            PostOrderOrchestrationService::new(self.db.clone(), self.event_bus.clone())
-                .with_payment_provider_registry(self.payment_provider_registry.clone());
-
-        match order_change.change_type.as_str() {
-            "exchange" => {
-                post_order
-                    .apply_exchange_order_change(
-                        tenant_id,
-                        actor_id,
-                        order_change.order_id,
-                        change_id,
-                        idempotency_key.clone(),
-                        difference_refund,
-                        metadata,
-                    )
-                    .await
-            }
-            "claim" => {
-                post_order
-                    .apply_claim_order_change(
-                        tenant_id,
-                        actor_id,
-                        change_id,
-                        idempotency_key,
-                        metadata,
-                    )
-                    .await
-            }
-            _ => {
-                let order_change = order_service
-                    .apply_order_change(
-                        tenant_id,
-                        actor_id,
-                        change_id,
-                        idempotency_key,
-                        ApplyOrderChangeInput { metadata },
-                    )
-                    .await?;
-                Ok(ApplyOrderChangeResult {
-                    order_change,
-                    refund: None,
-                })
-            }
         }
     }
 
@@ -353,17 +321,14 @@ impl OrderChangeOrchestrationService {
             .await
             .map_err(OrderChangeOrchestrationError::OrderRead)?;
 
-        if order_change.id != change_id
-            || order_change.tenant_id != tenant_id
-            || order_change.order_id.is_nil()
-        {
-            return Err(OrderChangeOrchestrationError::OrderRead(
-                PortError::invariant_violation(
-                    "order.order_change_projection_unverified",
-                    "Order did not confirm the requested change",
-                ),
-            ));
-        }
+        rustok_order_ports::validate_order_change_projection_response(
+            tenant_id,
+            &ReadOrderChangeProjectionRequest { change_id },
+            &order_change,
+        )
+        .map_err(OrderChangeOrchestrationError::OrderRead)?;
+        let order_id = order_change.order_id;
+        let change_type = order_change.change_type.clone();
         match order_change.change_type.as_str() {
             "exchange" => {
                 let metadata = with_order_change_apply_action(metadata, "exchange")?;
@@ -389,10 +354,9 @@ impl OrderChangeOrchestrationService {
                         return Err(exchange_payment_permission_required());
                     }
                 }
-                let order_id = order_change.order_id;
-                let effect_fingerprint = self
-                    .bind_refund_to_order_receipt
-                    .then(|| exchange_refund_fingerprint(difference_refund.as_ref()));
+                // Bind effect terms to the Order receipt for every transport and fixture.
+                let effect_fingerprint =
+                    Some(exchange_refund_fingerprint(difference_refund.as_ref()));
                 let order_change = self
                     .order_commands
                     .apply_change(
@@ -405,19 +369,14 @@ impl OrderChangeOrchestrationService {
                     )
                     .await
                     .map_err(OrderChangeOrchestrationError::OrderCommand)?;
-                if order_change.id != change_id
-                    || order_change.tenant_id != tenant_id
-                    || order_change.order_id != order_id
-                    || order_change.change_type != "exchange"
-                    || order_change.status != "applied"
-                {
-                    return Err(OrderChangeOrchestrationError::OrderCommand(
-                        PortError::invariant_violation(
-                            "order.exchange_apply_result_unverified",
-                            "Order did not confirm the applied exchange",
-                        ),
-                    ));
-                }
+                validate_order_change_apply_result(
+                    tenant_id,
+                    change_id,
+                    order_id,
+                    &change_type,
+                    &order_change,
+                )
+                .map_err(OrderChangeOrchestrationError::OrderCommand)?;
                 let refund = self
                     .create_exchange_difference_refund(
                         order_command_context,
@@ -446,6 +405,14 @@ impl OrderChangeOrchestrationService {
                     )
                     .await
                     .map_err(OrderChangeOrchestrationError::OrderCommand)?;
+                validate_order_change_apply_result(
+                    tenant_id,
+                    change_id,
+                    order_id,
+                    &change_type,
+                    &order_change,
+                )
+                .map_err(OrderChangeOrchestrationError::OrderCommand)?;
                 Ok(ApplyOrderChangeResult {
                     order_change,
                     refund: None,
@@ -464,6 +431,14 @@ impl OrderChangeOrchestrationService {
                     )
                     .await
                     .map_err(OrderChangeOrchestrationError::OrderCommand)?;
+                validate_order_change_apply_result(
+                    tenant_id,
+                    change_id,
+                    order_id,
+                    &change_type,
+                    &order_change,
+                )
+                .map_err(OrderChangeOrchestrationError::OrderCommand)?;
                 Ok(ApplyOrderChangeResult {
                     order_change,
                     refund: None,
@@ -476,10 +451,10 @@ impl OrderChangeOrchestrationService {
         &self,
         context: PortContext,
         tenant_id: Uuid,
-        change: &rustok_order::OrderChangeResponse,
+        change: &rustok_order_ports::OrderChangeResponse,
         difference_refund: Option<ExchangeDifferenceRefundInput>,
         can_refund: bool,
-    ) -> OrderChangeOrchestrationResult<Option<rustok_payment::RefundResponse>> {
+    ) -> OrderChangeOrchestrationResult<Option<rustok_payment_ports::RefundResponse>> {
         let refund_input = match difference_refund {
             Some(input) => Some(input),
             None => difference_refund_from_applied_order_change(change)?,
@@ -573,5 +548,164 @@ impl OrderChangeOrchestrationService {
             return Err(exchange_refund_scope_unverified());
         }
         Ok(Some(refund))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn selected_order_change_command_reply_requires_exact_scope_and_lifecycle() {
+        let tenant = Uuid::new_v4();
+        let change_id = Uuid::new_v4();
+        let order = Uuid::new_v4();
+        let now = chrono::Utc::now();
+        let mut response = rustok_order_ports::OrderChangeResponse {
+            id: change_id,
+            tenant_id: tenant,
+            order_id: order,
+            created_by: Uuid::new_v4(),
+            change_type: "claim".into(),
+            status: "applied".into(),
+            description: None,
+            preview: serde_json::json!({}),
+            metadata: serde_json::json!({}),
+            created_at: now,
+            updated_at: now,
+            applied_at: Some(now),
+            cancelled_at: None,
+        };
+        assert!(
+            validate_order_change_apply_result(tenant, change_id, order, "claim", &response)
+                .is_ok()
+        );
+        assert!(
+            validate_order_change_apply_result(
+                tenant,
+                change_id,
+                Uuid::new_v4(),
+                "claim",
+                &response
+            )
+            .is_err()
+        );
+        assert!(
+            validate_order_change_apply_result(tenant, change_id, order, "exchange", &response)
+                .is_err()
+        );
+        assert!(validate_order_change_cancel_result(tenant, change_id, &response).is_err());
+        response.status = "cancelled".into();
+        assert!(validate_order_change_cancel_result(tenant, change_id, &response).is_ok());
+        assert!(validate_order_change_cancel_result(tenant, Uuid::new_v4(), &response).is_err());
+        assert!(validate_order_change_cancel_result(Uuid::new_v4(), change_id, &response).is_err());
+        assert!(
+            validate_order_change_apply_result(tenant, change_id, order, "claim", &response)
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn order_change_receipt_identity_is_canonical_and_bound_to_full_intent() {
+        let tenant = Uuid::new_v4();
+        let actor = Uuid::new_v4();
+        let change = Uuid::new_v4();
+        let first = serde_json::json!({"z":2, "a":{"y":1,"x":0}});
+        let equivalent = serde_json::json!({"a":{"x":0,"y":1},"z":2});
+        let key = order_change_apply_key(tenant, actor, change, &first, None);
+        assert_eq!(
+            key,
+            order_change_apply_key(tenant, actor, change, &equivalent, None)
+        );
+        assert_ne!(
+            key,
+            order_change_apply_key(tenant, Uuid::new_v4(), change, &equivalent, None)
+        );
+        assert_ne!(
+            key,
+            order_change_apply_key(tenant, actor, change, &serde_json::json!({"z":3}), None)
+        );
+        let cancel = rustok_order_ports::CancelOrderChangeInput {
+            reason: Some("reason".into()),
+            metadata: first,
+        };
+        let equivalent_cancel = rustok_order_ports::CancelOrderChangeInput {
+            reason: cancel.reason.clone(),
+            metadata: equivalent,
+        };
+        let cancel_key = order_change_cancel_key(tenant, actor, change, &cancel);
+        assert_eq!(
+            cancel_key,
+            order_change_cancel_key(tenant, actor, change, &equivalent_cancel)
+        );
+        assert_ne!(
+            cancel_key,
+            order_change_cancel_key(
+                tenant,
+                actor,
+                change,
+                &rustok_order_ports::CancelOrderChangeInput {
+                    reason: Some("other".into()),
+                    metadata: cancel.metadata
+                }
+            )
+        );
+        assert_ne!(cancel_key, key);
+    }
+
+    use super::*;
+    use rust_decimal::Decimal;
+
+    // Moved from the retired executor to the actual selected refund parser.
+    #[test]
+    fn malformed_difference_refund_is_rejected() {
+        let order_change = rustok_order_ports::OrderChangeResponse {
+            id: Uuid::new_v4(),
+            tenant_id: Uuid::new_v4(),
+            order_id: Uuid::new_v4(),
+            created_by: Uuid::new_v4(),
+            change_type: "exchange".to_string(),
+            status: "applied".to_string(),
+            description: None,
+            preview: serde_json::json!({ "difference_refund_amount": "not-a-decimal" }),
+            metadata: serde_json::json!({}),
+            created_at: chrono::Utc::now(),
+            updated_at: chrono::Utc::now(),
+            applied_at: Some(chrono::Utc::now()),
+            cancelled_at: None,
+        };
+        assert!(difference_refund_from_applied_order_change(&order_change).is_err());
+    }
+
+    // The duplicate explicit collection binding test already lives in
+    // return_decision_owner_orchestration. Cover the new mandatory effect
+    // identity instead of retaining duplicate native test code.
+    #[test]
+    fn exchange_receipt_fingerprint_binds_terms_and_canonicalizes_amount() {
+        let original = ExchangeDifferenceRefundInput {
+            amount: Decimal::new(1000, 2),
+            reason: Some("exchange".into()),
+            metadata: serde_json::json!({"a": 1, "b": 2}),
+        };
+        let expected = exchange_refund_fingerprint(Some(&original));
+        let mut equivalent = original.clone();
+        equivalent.amount = Decimal::new(10, 0);
+        equivalent.metadata = serde_json::json!({"b": 2, "a": 1});
+        assert_eq!(expected, exchange_refund_fingerprint(Some(&equivalent)));
+        for changed in [
+            ExchangeDifferenceRefundInput {
+                amount: Decimal::new(11, 0),
+                ..original.clone()
+            },
+            ExchangeDifferenceRefundInput {
+                reason: None,
+                ..original.clone()
+            },
+            ExchangeDifferenceRefundInput {
+                metadata: serde_json::json!({"a": 9}),
+                ..original
+            },
+        ] {
+            assert_ne!(expected, exchange_refund_fingerprint(Some(&changed)));
+        }
+        assert_ne!(expected, exchange_refund_fingerprint(None));
     }
 }

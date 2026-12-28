@@ -7,16 +7,14 @@ import type {
 
 export async function moveForumTopicReplyRange(
   command: ForumReplyRangeMoveCommand,
-  opts: GqlOpts = {}
+  opts: Pick<GqlOpts, 'expectedSessionId'> = {}
 ): Promise<ForumReplyRangeMoveReceipt> {
   const mutation = `
     mutation MoveForumTopicReplyRange(
-      $tenantId: UUID
       $sourceTopicId: UUID!
       $input: MoveForumTopicReplyRangeGraphqlInput!
     ) {
       moveForumTopicReplyRange(
-        tenantId: $tenantId
         sourceTopicId: $sourceTopicId
         input: $input
       ) {
@@ -46,7 +44,6 @@ export async function moveForumTopicReplyRange(
 
   const data = await graphqlRequest<
     {
-      tenantId?: string | null;
       sourceTopicId: string;
       input: {
         operationId: string;
@@ -60,7 +57,6 @@ export async function moveForumTopicReplyRange(
   >(
     mutation,
     {
-      tenantId: opts.tenantId,
       sourceTopicId: command.sourceTopicId,
       input: {
         operationId: command.operationId,
@@ -71,8 +67,8 @@ export async function moveForumTopicReplyRange(
       }
     },
     undefined,
-    opts.tenantSlug,
-    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId }
+    undefined,
+    { expectedSessionId: opts.expectedSessionId }
   );
 
   return data.moveForumTopicReplyRange;

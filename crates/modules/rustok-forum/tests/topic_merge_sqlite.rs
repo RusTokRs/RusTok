@@ -222,9 +222,13 @@ async fn topic_merge_is_atomic_idempotent_and_append_only() -> TestResult<()> {
         source_topic_id,
         reason: "Consolidate duplicate same-category discussions".to_string(),
     };
-    let service = ForumTopicMergeService::new(db.clone(), event_bus.clone());
+    let service = ForumTopicMergeService::new(
+        db.clone(),
+        event_bus.clone(),
+        rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+    );
     let merged = service
-        .merge_topic(tenant_id, target_topic_id, admin.clone(), input.clone())
+        .merge_topic(target_topic_id, admin.clone(), input.clone())
         .await?;
 
     assert_eq!(merged.operation_id, operation_id);
@@ -282,9 +286,25 @@ async fn topic_merge_is_atomic_idempotent_and_append_only() -> TestResult<()> {
     );
 
     let replay = service
-        .merge_topic(tenant_id, target_topic_id, admin.clone(), input.clone())
+        .merge_topic(target_topic_id, admin.clone(), input.clone())
         .await?;
     assert_eq!(replay, merged);
+    let other_project = Uuid::new_v4();
+    let other_actor = Uuid::new_v4();
+    insert_user(&db, other_project, other_actor).await?;
+    let foreign_replay = ForumTopicMergeService::new(
+        db.clone(),
+        event_bus.clone(),
+        rustok_api::StorageScope::try_from(other_project)?,
+    )
+    .merge_topic(
+        target_topic_id,
+        SecurityContext::new(UserRole::Admin, Some(other_actor)),
+        input.clone(),
+    )
+    .await;
+    assert!(matches!(foreign_replay, Err(ForumError::TopicNotFound(id)) if id == source_topic_id));
+    assert_eq!(merge_operation_count(&db, other_project).await?, 0);
     assert_eq!(merge_operation_count(&db, tenant_id).await?, 1);
     assert_eq!(
         projection_root_ids(&db, tenant_id).await?,
@@ -294,7 +314,6 @@ async fn topic_merge_is_atomic_idempotent_and_append_only() -> TestResult<()> {
 
     let conflict = service
         .merge_topic(
-            tenant_id,
             target_topic_id,
             admin,
             MergeForumTopicInput {
@@ -389,9 +408,13 @@ async fn topic_merge_transfers_source_only_solution_and_preserves_target_only_so
         source_topic_id,
         reason: "Retain the source accepted answer".to_string(),
     };
-    let service = ForumTopicMergeService::new(db.clone(), event_bus.clone());
+    let service = ForumTopicMergeService::new(
+        db.clone(),
+        event_bus.clone(),
+        rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+    );
     let merged = service
-        .merge_topic(tenant_id, target_topic_id, admin.clone(), input.clone())
+        .merge_topic(target_topic_id, admin.clone(), input.clone())
         .await?;
     assert_eq!(merged.operation_id, operation_id);
     assert_eq!(
@@ -419,7 +442,7 @@ async fn topic_merge_transfers_source_only_solution_and_preserves_target_only_so
     assert!(moved_reply_read.is_solution);
 
     let replay = service
-        .merge_topic(tenant_id, target_topic_id, admin.clone(), input)
+        .merge_topic(target_topic_id, admin.clone(), input)
         .await?;
     assert_eq!(replay, merged);
     assert_eq!(
@@ -469,7 +492,6 @@ async fn topic_merge_transfers_source_only_solution_and_preserves_target_only_so
 
     service
         .merge_topic(
-            tenant_id,
             retained_target_topic_id,
             admin,
             MergeForumTopicInput {
@@ -557,12 +579,15 @@ async fn topic_merge_rejects_competing_solutions_without_partial_state() -> Test
         user_solution_count(&db, tenant_id, target_author_id).await?;
     let baseline_projection_ids = projection_root_ids(&db, tenant_id).await?;
     let baseline_merge_events = merge_event_count(&db, tenant_id).await?;
-    let service = ForumTopicMergeService::new(db.clone(), event_bus);
+    let service = ForumTopicMergeService::new(
+        db.clone(),
+        event_bus,
+        rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+    );
 
     let operation_id = Uuid::new_v4();
     let competing = service
         .merge_topic(
-            tenant_id,
             target_topic_id,
             admin,
             MergeForumTopicInput {

@@ -30,6 +30,7 @@ const paths = {
   nextUi: "apps/next-admin/packages/forum/src/components/forum-topic-merge.tsx",
   nextNav: "apps/next-admin/packages/forum/src/nav.ts",
   nextPage: "apps/next-admin/src/app/dashboard/forum/merge/page.tsx",
+  nextWorkspace: "apps/next-admin/packages/forum/src/pages/topic-operation.tsx",
   nextProxy: "apps/next-admin/src/app/api/rustok/graphql/route.ts",
   nextAr: "apps/next-admin/packages/forum/src/locales/ar.json",
   nextEn: "apps/next-admin/packages/forum/src/locales/en.json",
@@ -79,6 +80,7 @@ const nextApi = read(paths.nextApi);
 const nextUi = read(paths.nextUi);
 const nextNav = read(paths.nextNav);
 const nextPage = read(paths.nextPage);
+const nextWorkspace = read(paths.nextWorkspace);
 const nextProxy = read(paths.nextProxy);
 const nextAr = JSON.parse(read(paths.nextAr));
 const nextEn = JSON.parse(read(paths.nextEn));
@@ -94,12 +96,11 @@ assert.deepEqual(contract.backend_graphql_fields, [
   "mergeForumTopicResolvingSolution",
 ]);
 assert.equal(contract.authorization.required_permission, "forum_topics:manage");
-assert.equal(contract.leptos_admin.candidate_limit, 100);
-assert.equal(contract.leptos_admin.transport_state, "single_adapter_graphql");
-assert.equal(contract.leptos_admin.native_server_path_claimed, false);
+assert.equal(contract.leptos_admin.candidate_page_size, 100);
+assert.equal(contract.leptos_admin.transport_state, "native_ssr_and_graphql_csr");
 assert.equal(contract.leptos_admin.access_token_in_server_function_dto, false);
 assert.equal(contract.leptos_admin.rest_fallback, false);
-assert.equal(contract.next_admin.candidate_limit, 100);
+assert.equal(contract.next_admin.candidate_page_size, 100);
 assert.equal(contract.next_admin.browser_transport, "same_origin_graphql_proxy");
 assert.equal(contract.next_admin.proxy_session_authentication, true);
 assert.equal(contract.next_admin.client_access_token_serialized, false);
@@ -109,8 +110,7 @@ assert.equal(
   true,
 );
 assert.equal(contract.command_policy.both_solved_require_explicit_source_or_target_winner, true);
-assert.equal(contract.compatibility.backend_owner_changed, false);
-assert.equal(contract.compatibility.graphql_schema_changed, false);
+assert.equal(contract.authorization.storage_scope_source, "authenticated_request");
 assert.equal(contract.compatibility.migration_added, false);
 
 assert.equal(nativeContract.contract, "forum_topic_merge_native_admin_v1");
@@ -162,7 +162,7 @@ includesAll(
     "mergeForumTopicResolvingSolution(",
     "MergeForumTopicGraphqlInput",
     "ResolveForumTopicMergeSolutionGraphqlInput",
-    "per_page: 100",
+    "per_page: FORUM_ADMIN_CURSOR_PAGE_SIZE",
     "execute_graphql",
   ],
   "Leptos GraphQL parity adapter",
@@ -256,11 +256,11 @@ includesAll(
 includesAll(
   nextUi,
   [
-    "type ClientGqlOpts = Pick<GqlOpts, 'tenantId' | 'tenantSlug'>",
+    "type ClientGqlOpts = Pick<GqlOpts, 'expectedSessionId'>",
     "buildForumTopicMergeCommand",
     "commandShapeChanged",
     "mergeForumTopics",
-    "router.refresh()",
+    "onChanged()",
     "forumTopicMergeNeedsSolutionChoice",
     "import ar from '../locales/ar.json';",
     "if (normalizedLocale.startsWith('ar')) return ar;",
@@ -285,18 +285,21 @@ includesAll(
 );
 includesAll(
   nextPage,
-  ["auth", "listForumTopics", "ForumTopicMerge", "tenantId"],
+  ["<ForumTopicOperation operation='merge'"],
   "Next host composition",
 );
+includesAll(nextWorkspace, ["merge: ForumTopicMerge", "listForumTopics(graphqlScope)", "useDashboardSessionScope"], "Next Forum workspace");
+const nextCommand = nextApi.match(/export async function mergeForumTopics\([\s\S]*?\n\}/)?.[0];
+assert.ok(nextCommand?.includes("expectedSessionId: opts.expectedSessionId"));
+assert.doesNotMatch(nextCommand, /tenantId|tenantSlug/);
 assert.ok(!nextPage.includes("mergeForumTopic"));
 assert.ok(!nextPage.includes("gqlOpts={{ token"));
 includesAll(
   nextProxy,
   [
-    "import { auth } from '@/auth'",
-    "if (!headers.has('authorization'))",
-    "session?.user?.rustokToken",
-    "headers.set('authorization'",
+    "gatewaySessionHeaders(request",
+    "isSameOriginRequest(",
+    "fetch(GRAPHQL_URL",
   ],
   "Next authenticated GraphQL proxy",
 );

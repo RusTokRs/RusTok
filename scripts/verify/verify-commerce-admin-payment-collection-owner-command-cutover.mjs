@@ -19,7 +19,9 @@ const forbidText = (source, text, label) => {
 };
 
 const mounted = read("crates/modules/rustok-commerce/src/controllers/admin/payments_owner_reads.rs");
-const legacy = read("crates/modules/rustok-commerce/src/controllers/admin/payments.rs");
+const adminModule = read("crates/modules/rustok-commerce/src/controllers/admin/mod.rs");
+const portable = readDirect("crates/modules/rustok-payment/ports/src/admin_collection_command.rs");
+const host = read("apps/server/src/services/commerce_provider_runtime.rs");
 const httpRuntime = read("crates/modules/rustok-commerce/src/controllers/mod.rs");
 const paymentLib = read("crates/modules/rustok-payment/src/lib.rs");
 const ownerCommand = read("crates/modules/rustok-payment/src/admin_collection_command.rs");
@@ -27,15 +29,15 @@ const plan = read("crates/modules/rustok-commerce/docs/implementation-plan.md");
 
 
 requireText(paymentLib, "mod admin_collection_command;", "Payment admin collection command module");
-requireText(paymentLib, "PaymentAdminCollectionCommandPort, PaymentAdminCollectionCommandRuntime", "Payment command exports");
+requireText(paymentLib, "in_process_payment_admin_collection_command_port", "owner factory export");
 requireText(ownerCommand, "pub trait PaymentAdminCollectionCommandPort", "Payment owner command port");
-requireText(ownerCommand, "pub struct PaymentAdminCollectionCommandRuntime", "Payment owner command runtime");
+requireText(portable, "pub struct PaymentAdminCollectionCommandRuntime", "Payment owner command runtime");
 requireText(ownerCommand, "context.require_policy(PortCallPolicy::write())", "write-port admission");
 requireText(ownerCommand, "PaymentService::new(db.clone())", "owner-local Payment service construction");
 requireText(ownerCommand, "PaymentProviderOperationJournal::new(db)", "owner-local provider journal construction");
-requireText(ownerCommand, "self.provider_registry.execute_authorize", "owner authorize provider execution");
-requireText(ownerCommand, "self.provider_registry.execute_capture", "owner capture provider execution");
-requireText(ownerCommand, "self.provider_registry.execute_cancel", "owner cancel provider execution");
+requireText(ownerCommand, ".execute_authorize(provider_id, request)", "owner authorize provider execution");
+requireText(ownerCommand, ".execute_capture(provider_id, request)", "owner capture provider execution");
+requireText(ownerCommand, ".execute_cancel(provider_id, request)", "owner cancel provider execution");
 
 for (const key of [
   'format!("payment_collection:{}:authorize", collection.id)',
@@ -67,20 +69,18 @@ for (const call of [
   requireText(mounted, call, `mounted Payment owner command ${call}`);
 }
 requireText(mounted, "Permission::PAYMENTS_UPDATE", "payment update permission preservation");
-requireText(mounted, 'format!("admin-payment-collection:{collection_id}:{operation}")', "stable transport write identity");
+requireText(mounted, '.with_idempotency_key(idempotency_key)', "caller transport write identity");
 requireText(mounted, ".with_deadline(std::time::Duration::from_secs(2))", "bounded command deadline");
 requireText(mounted, "request_context.channel_slug.as_deref()", "channel propagation");
 forbidText(mounted, "PaymentOrchestrationService::new", "Commerce orchestration construction in mounted adapter");
 forbidText(mounted, "PaymentService::new", "concrete Payment service construction in mounted adapter");
 
-requireText(httpRuntime, "payment_admin_collection_command_runtime: rustok_payment::PaymentAdminCollectionCommandRuntime", "Commerce command runtime field");
-requireText(httpRuntime, ".shared_get::<rustok_payment::PaymentAdminCollectionCommandRuntime>()", "host-selected command runtime preference");
-requireText(httpRuntime, "rustok_payment::PaymentAdminCollectionCommandRuntime::in_process(", "built-in owner command fallback");
-requireText(httpRuntime, "payment_provider_registry.clone()", "host provider registry reuse");
-
-for (const refundMutation of ["create_refund", "complete_refund", "cancel_refund"]) {
-  requireText(legacy, `pub async fn ${refundMutation}`, `legacy refund mutation ${refundMutation}`);
-}
+requireText(httpRuntime, "rustok_payment_ports::PaymentAdminCollectionCommandRuntime", "portable command runtime field");
+requireText(httpRuntime, "selected_payment_admin_collection_command_from_host(runtime)", "host-selected command runtime preference");
+requireText(host, "rustok_payment::in_process_payment_admin_collection_command_port(", "owner adapter only in host");
+requireText(portable, "pub fn selected_command_port", "withdrawable public capability");
+forbidText(adminModule, "payments_legacy", "duplicate native HTTP handler");
+forbidText(mounted, "payments_legacy", "duplicate native HTTP handler export");
 requireText(
   plan,
   "- [ ] Move remaining mounted Commerce REST/GraphQL construction of Product, Order,\n  Payment, and Fulfillment concrete services behind host-composed owner ports.",

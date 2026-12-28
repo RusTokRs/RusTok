@@ -3,6 +3,11 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use rustok_api::{PortCallPolicy, PortContext, PortError, PortErrorKind};
 use rustok_core::events::TransactionalEventBus;
+use rustok_order_ports::{
+    validate_order_change_projection_page, validate_order_change_projection_response,
+    validate_order_projection_page, validate_order_projection_response,
+    validate_order_return_projection_page, validate_order_return_projection_response,
+};
 use uuid::Uuid;
 
 use crate::{
@@ -113,7 +118,8 @@ impl OrderReadPort for InProcessOrderReadPort {
         );
         let fallback_locale_length = request.tenant_default_locale.as_deref().map(str::len);
 
-        self.inner
+        let response = self
+            .inner
             .get_order_with_locale_fallback(
                 tenant_id,
                 request.order_id,
@@ -134,7 +140,9 @@ impl OrderReadPort for InProcessOrderReadPort {
                     fallback_locale_length,
                     error,
                 )
-            })
+            })?;
+        validate_order_projection_response(tenant_id, &request, &response)?;
+        Ok(response)
     }
 
     async fn list_order_projections(
@@ -172,7 +180,7 @@ impl OrderReadPort for InProcessOrderReadPort {
                 ListOrdersInput {
                     page: request.page,
                     per_page: request.per_page,
-                    status: request.status,
+                    status: request.status.clone(),
                     customer_id,
                 },
                 context.locale.as_str(),
@@ -194,7 +202,9 @@ impl OrderReadPort for InProcessOrderReadPort {
                 )
             })?;
 
-        Ok(OrderProjectionPage { items, total })
+        let response = OrderProjectionPage { items, total };
+        validate_order_projection_page(tenant_id, &request, &response)?;
+        Ok(response)
     }
 
     async fn read_order_return_projection(
@@ -214,7 +224,8 @@ impl OrderReadPort for InProcessOrderReadPort {
             "read order return projection entered"
         );
 
-        self.inner
+        let response = self
+            .inner
             .get_return(tenant_id, request.return_id)
             .await
             .map_err(|error| {
@@ -230,7 +241,9 @@ impl OrderReadPort for InProcessOrderReadPort {
                     None,
                     error,
                 )
-            })
+            })?;
+        validate_order_return_projection_response(tenant_id, &request, &response)?;
+        Ok(response)
     }
 
     async fn list_order_return_projections(
@@ -267,7 +280,7 @@ impl OrderReadPort for InProcessOrderReadPort {
                     page: request.page,
                     per_page: request.per_page,
                     order_id,
-                    status: request.status,
+                    status: request.status.clone(),
                 },
             )
             .await
@@ -286,7 +299,9 @@ impl OrderReadPort for InProcessOrderReadPort {
                 )
             })?;
 
-        Ok(OrderReturnProjectionPage { items, total })
+        let response = OrderReturnProjectionPage { items, total };
+        validate_order_return_projection_page(tenant_id, &request, &response)?;
+        Ok(response)
     }
 
     async fn read_order_change_projection(
@@ -306,7 +321,8 @@ impl OrderReadPort for InProcessOrderReadPort {
             "read order change projection entered"
         );
 
-        self.inner
+        let response = self
+            .inner
             .get_order_change(tenant_id, request.change_id)
             .await
             .map_err(|error| {
@@ -322,7 +338,9 @@ impl OrderReadPort for InProcessOrderReadPort {
                     None,
                     error,
                 )
-            })
+            })?;
+        validate_order_change_projection_response(tenant_id, &request, &response)?;
+        Ok(response)
     }
 
     async fn list_order_change_projections(
@@ -360,8 +378,8 @@ impl OrderReadPort for InProcessOrderReadPort {
                     page: request.page,
                     per_page: request.per_page,
                     order_id,
-                    status: request.status,
-                    change_type: request.change_type,
+                    status: request.status.clone(),
+                    change_type: request.change_type.clone(),
                 },
             )
             .await
@@ -380,7 +398,9 @@ impl OrderReadPort for InProcessOrderReadPort {
                 )
             })?;
 
-        Ok(OrderChangeProjectionPage { items, total })
+        let response = OrderChangeProjectionPage { items, total };
+        validate_order_change_projection_page(tenant_id, &request, &response)?;
+        Ok(response)
     }
 }
 

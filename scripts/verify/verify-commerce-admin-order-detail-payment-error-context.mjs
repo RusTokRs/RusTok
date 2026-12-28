@@ -232,11 +232,12 @@ for (const [value, label] of [
   ["fulfillment", "fulfillment in the response"],
 ]) requireText(showRoute, value, `detail response: ${label}`);
 
+requireText(showRoute, "validate_latest_payment_collection_response", "selected Order payment reply scope");
 requireCount(
   controller,
   /map_payment_detail_port_error\(/g,
-  2,
-  "one payment detail mapper and one callsite",
+  3,
+  "one payment detail mapper and both owner/projection proof callsites",
 );
 
 // --- Retired in-process payment path -----------------------------------------------------------

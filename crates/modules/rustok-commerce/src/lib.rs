@@ -105,6 +105,8 @@ pub use collection_translation_progress_target::CommerceCollectionTranslationTar
 #[cfg(feature = "server")]
 pub use error::{CommerceError, CommerceResult};
 #[cfg(feature = "server")]
+pub use services::FulfillmentOrchestrationError;
+#[cfg(feature = "server")]
 pub use services::checkout_execution_admission_port;
 #[cfg(feature = "server")]
 pub use services::{
@@ -130,20 +132,19 @@ pub use services::{
     CheckoutPaymentStageExecutor, CheckoutPaymentStageResult, CheckoutPlanBuilder,
     CheckoutReconciliationAction, CheckoutReconciliationActionRequest,
     CheckoutReconciliationDecision, CheckoutReconciliationError, CheckoutReconciliationOutcome,
-    CheckoutReconciliationResult, CheckoutReconciliationService, CheckoutResult, CheckoutService,
+    CheckoutReconciliationResult, CheckoutReconciliationService, CheckoutResult,
     CheckoutStagePipeline, CheckoutStagePipelineError, CheckoutStagePipelineResult,
     CompleteReturnClaimInput, CompleteReturnExchangeInput, CompleteReturnRefundInput,
     CompleteReturnResolutionInput, CreateReturnDecisionInput, DEFAULT_CHECKOUT_LEASE_SECONDS,
     DEFAULT_RETURN_COMPLETION_LEASE_SECONDS, ExchangeDifferenceRefundInput,
     FulfillmentCreateLabelRecoveryService, FulfillmentReconciliationService,
-    JournaledCheckoutError, JournaledCheckoutResult, JournaledCheckoutService,
     MAX_CHECKOUT_LEASE_SECONDS, MAX_RETURN_COMPLETION_LEASE_SECONDS, OrderChangeOrchestrationError,
     OrderChangeOrchestrationResult, OrderChangeOrchestrationService,
     PaidOrderCreateLabelSweepReport, PaidOrderCreateLabelSweepService, PaymentOrchestrationError,
     PaymentOrchestrationResult, PaymentOrchestrationService, PlanCheckoutInventoryReservation,
-    PostOrderOrchestrationError, PostOrderOrchestrationService, ReconciliationResolution,
-    RecoveringStagedCheckoutError, RecoveringStagedCheckoutResult, RecoveringStagedCheckoutService,
-    ReturnClaimDecisionInput, ReturnCompletionOperationCheckpoint, ReturnCompletionOperationError,
+    PostOrderOrchestrationError, ReconciliationResolution, RecoveringStagedCheckoutError,
+    RecoveringStagedCheckoutResult, RecoveringStagedCheckoutService, ReturnClaimDecisionInput,
+    ReturnCompletionOperationCheckpoint, ReturnCompletionOperationError,
     ReturnCompletionOperationJournal, ReturnCompletionOperationResult,
     ReturnCompletionOperationStage, ReturnCompletionOperationStatus,
     ReturnCompletionOrchestrationService, ReturnDecisionInput,
@@ -151,6 +152,7 @@ pub use services::{
     ReturnDecisionOwnerOrchestrationService, ReturnDecisionResponse, ReturnExchangeDecisionInput,
     ReturnRefundDecisionInput, ShippingProfileService, StagedCheckoutError, StagedCheckoutResult,
     StagedCheckoutService, StoreContextError, StoreContextResult, StoreContextService,
+    order_change_apply_key, order_change_cancel_key, validate_order_change_cancel_result,
 };
 #[cfg(feature = "marketplace-financial")]
 pub use services::{
@@ -179,21 +181,12 @@ pub use services::{
     MarketplaceReversalOperatorService,
 };
 #[cfg(feature = "server")]
-pub use services::{
-    FulfillmentOrchestrationError, FulfillmentOrchestrationService,
-    JournaledFulfillmentOrchestrationService,
-};
+pub use services::{InventoryShipmentStockPort, inventory_shipment_stock_port};
 #[cfg(feature = "server")]
 pub use services::{
-    InventoryShipmentStockPort, fulfillment_admin_command_runtime, fulfillment_service,
-    inventory_shipment_stock_port,
-};
-#[cfg(feature = "server")]
-pub use services::{
-    ManualShipmentCommand, OrchestratedOrderAdminCommandPort, OrderCancellationOrchestrator,
-    OrderShipmentProjector, ProjectingFulfillmentAdminCommandPort, ShipmentTruth,
-    orchestrated_order_admin_command_runtime, projecting_fulfillment_admin_command_runtime,
-    shipment_truth,
+    ManualShipmentCommand, OrderCancellationOrchestrator, OrderShipmentProjector,
+    ProjectingFulfillmentAdminCommandPort, ShipmentTruth, orchestrated_order_admin_command_runtime,
+    projecting_fulfillment_admin_command_runtime, shipment_truth,
 };
 #[cfg(feature = "server")]
 pub(crate) use storefront_checkout_pricing::StorefrontCheckoutPricingResolver;

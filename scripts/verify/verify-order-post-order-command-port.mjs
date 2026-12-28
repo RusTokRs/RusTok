@@ -32,7 +32,7 @@ for (const marker of [
   'context.require_policy(PortCallPolicy::write())',
   '"order.post_order_complete_return_unavailable"',
   '.create_order_change(',
-  '.apply_order_change(',
+  '.apply_order_change_with_effect(',
   '.cancel_order_change(',
   '.create_return(',
   '.complete_return(',
@@ -58,7 +58,7 @@ for (const marker of [
   'mod post_order_command;',
   'CompleteOrderReturnRequest',
   'OrderPostOrderCommandPort',
-  'OrderPostOrderCommandRuntime',
+  'in_process_order_post_order_command_port_with_runtime',
   'in_process_order_post_order_command_port',
 ]) {
   requireText(lib, marker, `${libPath}: missing ${marker}`);

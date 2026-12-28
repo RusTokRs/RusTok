@@ -24,9 +24,10 @@ const plan = read('crates/modules/rustok-forum/docs/implementation-plan.md');
 assert.equal(contract.contract, 'forum_topic_route_identity_owner_v1');
 assert.equal(contract.task, 'FORUM-24A');
 assert.equal(contract.route.canonical_shape, '/{locale}/forum/t/{short_id}/{slug}');
-assert.equal(contract.route.short_id_length, 12);
+assert.equal(contract.route.short_id_length, 16);
 assert.equal(contract.route.slug_is_identity, false);
 assert.equal(contract.resolution.canonical_merge_resolution_reused, true);
+assert.equal(contract.resolution.storage_binding, 'StorageScope');
 assert.equal(contract.resolution.short_id_collision_fails_closed, true);
 assert.equal(contract.aliases.append_only, true);
 assert.equal(contract.aliases.target_slug_is_recomputed, true);
@@ -35,7 +36,7 @@ assert.equal(contract.compatibility.rest_route_changed, false);
 assert.equal(contract.compatibility.storefront_route_mounted, false);
 
 for (const marker of [
-  'pub const FORUM_TOPIC_ROUTE_SHORT_ID_LEN: usize = 12',
+  `pub const FORUM_TOPIC_ROUTE_SHORT_ID_LEN: usize = ${contract.route.short_id_length}`,
   'pub enum ForumTopicRouteDisposition',
   'pub struct ForumTopicRouteDescriptor',
   'pub struct ForumTopicRouteResolution',
@@ -45,7 +46,7 @@ for (const marker of [
   'TopicRouteResolutionConflict',
   'record_redirect_alias_in_tx',
   'record_gone_alias_in_tx',
-  'ON CONFLICT (tenant_id, locale, short_id, slug) DO NOTHING',
+  'ON CONFLICT ({PARTITION}, locale, short_id, slug) DO NOTHING',
   'short_identity_is_stable_and_lowercase'
 ]) {
   assert.ok(service.includes(marker), `missing service marker: ${marker}`);
@@ -53,6 +54,8 @@ for (const marker of [
 
 for (const marker of [
   'CREATE TABLE IF NOT EXISTS forum_topic_route_aliases',
+  `short_id VARCHAR(${contract.route.short_id_length}) NOT NULL`,
+  `length(short_id) = ${contract.route.short_id_length}`,
   'UNIQUE (tenant_id, locale, short_id, slug)',
   "disposition = 'redirect'",
   "disposition = 'gone'",

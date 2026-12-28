@@ -177,7 +177,7 @@ includesAll(
   ],
   "merge solution policy",
 );
-assert.equal((merge.match(/self\.db\.begin\(\)\.await\?/g) ?? []).length, 1);
+assert.equal((merge.match(/begin_storage_write\(&self\.db\)\.await\?/g) ?? []).length, 1);
 assert.ok(!merge.includes("FORUM_TOPIC_MERGED_SOLUTION_RESOLUTION_SCHEMA_VERSION"));
 assert.ok(!merge.includes('"solution_resolution"'));
 const solutionLocks = merge.indexOf("lock_solution_keys_in_tx(");

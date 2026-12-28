@@ -19,7 +19,6 @@ use rustok_commerce::graphql::{CommerceMutation, CommerceQuery};
 use rustok_commerce::graphql_runtime::{
     CommerceFulfillmentLifecycleReadRuntime, CommerceOrderReadRuntime,
     CommercePaymentCommandRuntime, CommercePaymentReadRuntime, CommerceShippingOptionReadRuntime,
-    CommerceShippingOptionReadScope,
 };
 use rustok_fulfillment::{
     FindLatestFulfillmentByOrderProjectionRequest, FulfillmentProjectionPage, FulfillmentReadPort,
@@ -300,7 +299,7 @@ fn host_runtime_without_product_commands(
                 event_bus.clone(),
             ),
         ))
-        .with_shared_value(rustok_commerce::fulfillment_admin_command_runtime(
+        .with_shared_value(support::fulfillment_admin_command_runtime(
             db.clone(),
             rustok_fulfillment::providers::FulfillmentProviderRegistry::with_manual_provider(),
             rustok_order::in_process_order_read_port(db.clone(), event_bus.clone()),
@@ -374,27 +373,18 @@ fn host_runtime_without_product_runtime(
         .with_shared_value(Some(inventory.availability_port()))
         .with_shared_value(cart.storefront_port(db.clone()))
         .with_shared_value(cart)
-        .with_shared_value(CommercePaymentReadRuntime::in_process(db.clone()))
-        .with_shared_value(CommercePaymentCommandRuntime::in_process(
+        .with_shared_value(CommercePaymentReadRuntime::new(rustok_payment_ports::PaymentAdminReadRuntime::new(rustok_payment::in_process_payment_admin_read_port(db.clone())), rustok_payment_ports::PaymentOrderReadRuntime::new(rustok_payment::in_process_payment_order_read_port(db.clone())), rustok_payment_ports::PaymentCartReadRuntime::new(rustok_payment::in_process_payment_cart_read_port(db.clone()))))
+        .with_shared_value((|db: sea_orm::DatabaseConnection, registry: rustok_payment::providers::PaymentProviderRegistry| {
+            rustok_commerce::graphql_runtime::CommercePaymentCommandRuntime::new(
+                rustok_payment_ports::PaymentCollectionRuntime::new(rustok_payment::in_process_payment_collection_port(db.clone())),
+                rustok_payment_ports::PaymentAdminCollectionCommandRuntime::new(rustok_payment::in_process_payment_admin_collection_command_port(db.clone(), registry.clone(), rustok_commerce::checkout_execution_admission_port(db.clone()))),
+                rustok_payment_ports::PaymentAdminRefundCommandRuntime::new(rustok_payment::in_process_payment_admin_refund_command_port(db, registry)),
+            )
+        })(
             db.clone(),
             payment_provider_registry.clone(),
         ))
-        .with_shared_value(rustok_payment::PaymentAdminReadRuntime::in_process(
-            db.clone(),
-        ))
-        .with_shared_value(
-            rustok_payment::PaymentAdminCollectionCommandRuntime::in_process(
-                db.clone(),
-                payment_provider_registry.clone(),
-                rustok_commerce::checkout_execution_admission_port(db.clone()),
-            ),
-        )
-        .with_shared_value(
-            rustok_payment::PaymentAdminRefundCommandRuntime::in_process(
-                db.clone(),
-                payment_provider_registry,
-            ),
-        )
+        .with_shared_value(rustok_payment_ports::PaymentAdminReadRuntime::new(rustok_payment::in_process_payment_admin_read_port(db.clone())))
         .with_shared_value(CommerceShippingOptionReadRuntime::new(
             rustok_fulfillment::in_process_shipping_option_read_port(db.clone()),
             rustok_fulfillment::in_process_shipping_option_admin_read_port(db.clone()),
@@ -407,37 +397,27 @@ fn host_runtime_without_product_runtime(
         .with_shared_value(CommerceFulfillmentLifecycleReadRuntime::new(
             fulfillment_port,
         ))
-        .with_shared_value(rustok_commerce::fulfillment_admin_command_runtime(
+        .with_shared_value(support::fulfillment_admin_command_runtime(
             db.clone(), rustok_fulfillment::providers::FulfillmentProviderRegistry::with_manual_provider(),
             rustok_order::in_process_order_read_port(db.clone(), event_bus.clone()), None,
         ))
         .with_shared_value(rustok_fulfillment::in_process_checkout_fulfillment_execution_port(db.clone()))
+        .with_shared_value(rustok_order::in_process_checkout_order_payment_settlement_port(db.clone(), event_bus.clone()))
+        .with_shared_value(rustok_order::in_process_checkout_order_projection_read_port(db.clone(), event_bus.clone(), None))
+        .with_shared_value(rustok_order::in_process_checkout_order_lifecycle_binding(db.clone(), event_bus.clone(), None))
         .with_shared_value(rustok_fulfillment_ports::FulfillmentAdminCreateCommandRuntime::new(
             rustok_fulfillment::in_process_fulfillment_admin_create_command_port(
                 db.clone(), rustok_fulfillment::providers::FulfillmentProviderRegistry::with_manual_provider(),
             ),
         ))
-        .with_shared_value(CommerceOrderReadRuntime::in_process(
+        .with_shared_value(CommerceOrderReadRuntime::new(rustok_order::in_process_order_read_port(
             db.clone(),
             event_bus.clone(),
-        ))
-        .with_shared_value(rustok_order::OrderAdminCommandRuntime::in_process(
-            db.clone(),
-            event_bus.clone(),
-        ))
-        .with_shared_value(rustok_order::OrderPostOrderCommandRuntime::in_process(
-            db.clone(),
-            event_bus.clone(),
-        ))
-        .with_shared_value(rustok_payment::PaymentOrderReadRuntime::in_process(
-            db.clone(),
-        ))
-        .with_shared_value(rustok_payment::PaymentCartReadRuntime::in_process(
-            db.clone(),
-        ))
-        .with_shared_value(rustok_payment::PaymentCollectionRuntime::in_process(
-            db.clone(),
-        ))
+        )))
+        .with_shared_value(rustok_order_ports::OrderAdminCommandRuntime::new(rustok_order::in_process_order_admin_command_port(db.clone(), event_bus.clone())))
+        .with_shared_value(rustok_order_ports::OrderPostOrderCommandRuntime::new(rustok_order::in_process_order_post_order_command_port(db.clone(), event_bus.clone())))
+        .with_shared_value(rustok_payment_ports::PaymentOrderReadRuntime::new(rustok_payment::in_process_payment_order_read_port(db.clone())))
+        .with_shared_value(rustok_payment_ports::PaymentCartReadRuntime::new(rustok_payment::in_process_payment_cart_read_port(db.clone())))
 }
 
 fn graphql_schema(
@@ -474,7 +454,6 @@ fn graphql_schema_with_host(
         CommerceMutation::default(),
         EmptySubscription,
     )
-    .extension(CommerceShippingOptionReadScope)
     .data(db.clone())
     .data(mock_non_durable_event_bus())
     .data(tenant)
@@ -501,9 +480,18 @@ async fn commerce_graphql_requires_host_selected_payment_reads_and_commands() {
         ))
     ));
 
-    let inputs = GraphqlRuntimeInputs::new(
-        host.with_shared_value(CommercePaymentReadRuntime::in_process(db)),
-    );
+    let inputs =
+        GraphqlRuntimeInputs::new(host.with_shared_value(CommercePaymentReadRuntime::new(
+            rustok_payment_ports::PaymentAdminReadRuntime::new(
+                rustok_payment::in_process_payment_admin_read_port(db.clone()),
+            ),
+            rustok_payment_ports::PaymentOrderReadRuntime::new(
+                rustok_payment::in_process_payment_order_read_port(db.clone()),
+            ),
+            rustok_payment_ports::PaymentCartReadRuntime::new(
+                rustok_payment::in_process_payment_cart_read_port(db),
+            ),
+        )));
     assert!(matches!(
         attach_schema_data(&inputs),
         Err(CommerceGraphqlRuntimeError::MissingHostDependency(
@@ -521,8 +509,37 @@ async fn commerce_graphql_requires_host_selected_cart_port() {
     let host = HostRuntimeContext::new(db.clone())
         .with_shared_value(Some(rustok_test_host::storefront_languages(db.clone())))
         .with_shared_value(registry.clone())
-        .with_shared_value(CommercePaymentReadRuntime::in_process(db.clone()))
-        .with_shared_value(CommercePaymentCommandRuntime::in_process(db, registry));
+        .with_shared_value(CommercePaymentReadRuntime::new(
+            rustok_payment_ports::PaymentAdminReadRuntime::new(
+                rustok_payment::in_process_payment_admin_read_port(db.clone()),
+            ),
+            rustok_payment_ports::PaymentOrderReadRuntime::new(
+                rustok_payment::in_process_payment_order_read_port(db.clone()),
+            ),
+            rustok_payment_ports::PaymentCartReadRuntime::new(
+                rustok_payment::in_process_payment_cart_read_port(db.clone()),
+            ),
+        ))
+        .with_shared_value(
+            (|db: sea_orm::DatabaseConnection,
+              registry: rustok_payment::providers::PaymentProviderRegistry| {
+                rustok_commerce::graphql_runtime::CommercePaymentCommandRuntime::new(
+                    rustok_payment_ports::PaymentCollectionRuntime::new(
+                        rustok_payment::in_process_payment_collection_port(db.clone()),
+                    ),
+                    rustok_payment_ports::PaymentAdminCollectionCommandRuntime::new(
+                        rustok_payment::in_process_payment_admin_collection_command_port(
+                            db.clone(),
+                            registry.clone(),
+                            rustok_commerce::checkout_execution_admission_port(db.clone()),
+                        ),
+                    ),
+                    rustok_payment_ports::PaymentAdminRefundCommandRuntime::new(
+                        rustok_payment::in_process_payment_admin_refund_command_port(db, registry),
+                    ),
+                )
+            })(db, registry),
+        );
     assert!(matches!(
         attach_schema_data(&GraphqlRuntimeInputs::new(host)),
         Err(CommerceGraphqlRuntimeError::MissingHostDependency(
@@ -1265,11 +1282,11 @@ async fn native_checkout_preparation_uses_the_host_cart_for_payment_and_delivery
         .with_shared_value(buyer_fixture_policy(&db))
         .with_shared_value::<Arc<dyn rustok_cart::CartStorefrontPort>>(probe.clone())
         .with_shared_value(rustok_region::in_process_region_read_port(db.clone()))
-        .with_shared_value(rustok_payment::PaymentCartReadRuntime::in_process(
-            db.clone(),
+        .with_shared_value(rustok_payment_ports::PaymentCartReadRuntime::new(
+            rustok_payment::in_process_payment_cart_read_port(db.clone()),
         ))
-        .with_shared_value(rustok_payment::PaymentCollectionRuntime::in_process(
-            db.clone(),
+        .with_shared_value(rustok_payment_ports::PaymentCollectionRuntime::new(
+            rustok_payment::in_process_payment_collection_port(db.clone()),
         ));
     let unbound = StorefrontCheckoutRuntime::new(db.clone(), mock_non_durable_event_bus());
     let missing = rustok_cart::with_guest_cart_request_scope(
@@ -1474,10 +1491,8 @@ async fn native_payment_preparation_requires_selected_region_only_for_fresh_scop
         StorefrontCheckoutRuntime, StorefrontPaymentCollectionCommand,
         create_storefront_payment_collection,
     };
-    use rustok_payment::{
-        CreatePaymentCollectionInput, PaymentCartReadRuntime, PaymentCollectionRuntime,
-        PaymentService,
-    };
+    use rustok_payment::{CreatePaymentCollectionInput, PaymentService};
+    use rustok_payment_ports::PaymentCollectionRuntime;
     use rustok_region::{RegionReadPort, RegionReadProjection, RegionReadSelector};
 
     let db = setup_test_db().await;
@@ -1511,7 +1526,9 @@ async fn native_payment_preparation_requires_selected_region_only_for_fresh_scop
         .with_shared_value(
             crate::support::native_cart_shipping_runtime(db.clone()).storefront_port(db.clone()),
         )
-        .with_shared_value(PaymentCartReadRuntime::in_process(db.clone()))
+        .with_shared_value(rustok_payment_ports::PaymentCartReadRuntime::new(
+            rustok_payment::in_process_payment_cart_read_port(db.clone()),
+        ))
         .with_shared_value(PaymentCollectionRuntime::new(payment.clone()))
         .with_shared_value(native_checkout_test_pricing(&db));
     let run = |host: HostRuntimeContext| {
@@ -1659,10 +1676,9 @@ async fn native_payment_preparation_reads_selected_storage_and_never_falls_back_
         StorefrontCheckoutRuntime, StorefrontPaymentCollectionCommand,
         create_storefront_payment_collection, read_storefront_payment_collection,
     };
-    use rustok_payment::{
-        CreatePaymentCollectionInput, PaymentCartReadRuntime, PaymentCollectionRuntime,
-        PaymentService,
-    };
+    use rustok_payment::{CreatePaymentCollectionInput, PaymentService};
+    use rustok_payment_ports::PaymentCartReadRuntime;
+    use rustok_payment_ports::PaymentCollectionRuntime;
 
     let db = setup_test_db().await;
     let payment_db = setup_test_db().await;
@@ -1680,7 +1696,9 @@ async fn native_payment_preparation_reads_selected_storage_and_never_falls_back_
         .with_shared_value(
             crate::support::native_cart_shipping_runtime(db.clone()).storefront_port(db.clone()),
         )
-        .with_shared_value(PaymentCartReadRuntime::in_process(payment_db.clone()))
+        .with_shared_value(rustok_payment_ports::PaymentCartReadRuntime::new(
+            rustok_payment::in_process_payment_cart_read_port(payment_db.clone()),
+        ))
         .with_shared_value(native_checkout_test_pricing(&db));
     let runtime = StorefrontCheckoutRuntime::new(db.clone(), mock_non_durable_event_bus())
         .with_host_cart_storefront_port(&host)
@@ -1844,9 +1862,12 @@ impl rustok_payment::PaymentOrderReadPort for NativeRefundRead {
         context: PortContext,
         request: rustok_payment::ListRefundsByOrderRequest,
     ) -> Result<rustok_payment::PaymentOrderRefundPage, PortError> {
+        let order_id = request.order_id;
         self.calls.lock().unwrap().push((context, request));
         let now = chrono::Utc::now();
         Ok(rustok_payment::PaymentOrderRefundPage {
+            tenant_id: self.tenant_id,
+            order_id,
             items: vec![rustok_payment::RefundResponse {
                 id: Uuid::new_v4(),
                 tenant_id: self.tenant_id,
@@ -1873,7 +1894,7 @@ async fn native_refund_summary_uses_selected_owners_only_after_order_admission()
         StorefrontCheckoutRuntime, read_storefront_order_refunds,
     };
     use rustok_customer::{CustomerService, dto::CreateCustomerInput};
-    use rustok_payment::PaymentOrderReadRuntime;
+    use rustok_payment_ports::PaymentOrderReadRuntime;
 
     let db = setup_test_db().await;
     let order_db = setup_test_db().await;
@@ -1940,9 +1961,8 @@ async fn native_refund_summary_uses_selected_owners_only_after_order_admission()
     });
     let host = HostRuntimeContext::new(db.clone())
         .with_shared_value(Some(rustok_test_host::storefront_languages(db.clone())))
-        .with_shared_value(CommerceOrderReadRuntime::in_process(
-            order_db,
-            event_bus.clone(),
+        .with_shared_value(CommerceOrderReadRuntime::new(
+            rustok_order::in_process_order_read_port(order_db, event_bus.clone()),
         ));
     let customer_db = db.clone();
     let runtime = StorefrontCheckoutRuntime::new(db, event_bus).with_host_order_read_port(&host);
@@ -2047,49 +2067,49 @@ async fn native_refund_summary_uses_selected_owners_only_after_order_admission()
 }
 
 #[tokio::test]
-async fn legacy_manual_fulfillment_uses_order_owner_storage() {
-    use rustok_commerce::services::{
-        FulfillmentOrchestrationError, FulfillmentOrchestrationService,
-    };
-    use rustok_fulfillment::{dto::CreateFulfillmentInput, providers::FulfillmentProviderRegistry};
-
-    let commerce_db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
+async fn manual_fulfillment_uses_selected_order_owner_storage() {
+    let commerce_db = setup_test_db().await;
+    support::ensure_commerce_schema(&commerce_db).await;
     let order_db = setup_test_db().await;
     support::ensure_commerce_schema(&order_db).await;
-    let order_reads =
-        rustok_order::in_process_order_read_port(order_db, mock_non_durable_event_bus());
-    let events = support::outbox_event_bus(&commerce_db);
-    let service = FulfillmentOrchestrationService::new(commerce_db.clone())
-        .with_order_read_port(
-            order_reads,
-            Some(
-                rustok_inventory::shipment_stock::in_process_inventory_shipment_port(
-                    crate::product_reference::transaction(),
-                    commerce_db.clone(),
-                    events,
-                ),
-            ),
-        )
-        .with_provider_registry(FulfillmentProviderRegistry::with_manual_provider());
-
-    let order_id = Uuid::new_v4();
-    let result = service
-        .create_manual_fulfillment(
-            Uuid::new_v4(),
-            CreateFulfillmentInput {
-                order_id,
-                shipping_option_id: None,
-                customer_id: None,
-                carrier: None,
-                tracking_number: None,
-                items: None,
-                metadata: json!({}),
-            },
-        )
-        .await;
+    let tenant_id = Uuid::new_v4();
+    let operator = Uuid::new_v4();
+    seed_tenant(&commerce_db, tenant_id).await;
+    let mut auth = auth_context(tenant_id, operator);
+    auth.permissions.push(Permission::FULFILLMENTS_CREATE);
+    let local_service = OrderService::new(commerce_db.clone(), mock_non_durable_event_bus());
+    let (local_order, _) = create_exchange_test_order(&local_service, tenant_id, operator).await;
+    // Selected Order storage is separate and does not contain this real local Order.
+    let host = host_runtime(
+        &commerce_db,
+        Arc::new(ScriptedFulfillmentReadPort::recording()),
+    )
+    .with_shared_value(CommerceOrderReadRuntime::new(
+        rustok_order::in_process_order_read_port(order_db, mock_non_durable_event_bus()),
+    ));
+    let response = rest_router_with_host(&host, tenant_context(tenant_id), auth)
+        .oneshot(Request::builder().method("POST").uri("/admin/fulfillments")
+            .header("content-type", "application/json")
+            .header("X-Tenant-ID", tenant_id.to_string())
+            .header("Idempotency-Key", "selected-order-owner-fulfillment")
+            .body(Body::from(json!({
+                "order_id": local_order.id, "items": [{"order_line_item_id": local_order.line_items[0].id, "quantity": 1, "metadata": {}}],
+                "metadata": {}
+            }).to_string())).unwrap()).await.unwrap();
+    let status = response.status();
+    let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    assert_eq!(
+        status,
+        StatusCode::NOT_FOUND,
+        "{}",
+        String::from_utf8_lossy(&body)
+    );
     assert!(
-        matches!(result, Err(FulfillmentOrchestrationError::OrderNotFound(id)) if id == order_id),
-        "expected missing order from the selected owner: {result:?}"
+        rustok_fulfillment::FulfillmentService::new(commerce_db.clone())
+            .list_by_order(tenant_id, local_order.id)
+            .await
+            .unwrap()
+            .is_empty()
     );
 }
 
@@ -2962,7 +2982,7 @@ async fn assert_return_completion_rejects_mismatched_refund(
         cancelled_at: None,
     };
     let host = host_runtime(db, Arc::new(ScriptedFulfillmentReadPort::recording()))
-        .with_shared_value(rustok_payment::PaymentAdminRefundCommandRuntime::new(
+        .with_shared_value(rustok_payment_ports::PaymentAdminRefundCommandRuntime::new(
             Arc::new(MismatchedCompletionRefund(refund)),
         ));
     let response = rest_router_with_host(&host, tenant, auth)
@@ -3016,7 +3036,8 @@ async fn assert_return_completion_rejects_mismatched_refund(
 }
 
 #[tokio::test]
-async fn return_refund_uses_selected_shipping_and_payment_owners_and_replays_legacy_refund() {
+async fn return_refund_uses_selected_shipping_and_payment_owners_and_replays_selected_refund_receipt()
+ {
     use rustok_payment::{
         PaymentService,
         dto::{AuthorizePaymentInput, CapturePaymentInput, CreatePaymentCollectionInput},
@@ -3194,25 +3215,49 @@ async fn return_refund_uses_selected_shipping_and_payment_owners_and_replays_leg
             )
             .await
             .unwrap();
-        assert_eq!(total, 1);
-        assert_eq!(returns[0].status, "pending");
+        // Withheld or contradictory selected shipment evidence now refuses
+        // before the first Order effect on both transports.
+        assert_eq!(total, 0);
+        assert!(returns.is_empty());
 
         if use_graphql {
+            // Seed a separate real pending return for the mismatched completion
+            // regression; failed admission must not manufacture that intent.
+            let pending = orders
+                .create_return(
+                    tenant_id,
+                    actor,
+                    order_id,
+                    "fixture-mismatched-completion",
+                    rustok_order_ports::CreateOrderReturnInput {
+                        reason: None,
+                        note: None,
+                        items: vec![rustok_order_ports::CreateOrderReturnItemInput {
+                            line_item_id: line,
+                            quantity: 1,
+                            reason: None,
+                            note: None,
+                            metadata: json!({}),
+                        }],
+                        metadata: json!({}),
+                    },
+                )
+                .await
+                .unwrap();
             assert_return_completion_rejects_mismatched_refund(
                 &db,
                 tenant.clone(),
                 auth.clone(),
-                returns[0].id,
+                pending.id,
                 &collection,
             )
             .await;
         }
 
         if !use_graphql {
-            let return_id = returns[0].id;
             let selected = Arc::new(RejectReturnRefund::default());
             let host = host_runtime(&db, Arc::new(ScriptedFulfillmentReadPort::recording()))
-                .with_shared_value(rustok_payment::PaymentAdminRefundCommandRuntime::new(
+                .with_shared_value(rustok_payment_ports::PaymentAdminRefundCommandRuntime::new(
                     selected.clone(),
                 ));
             let response = rest_router_with_host(&host, tenant.clone(), auth.clone())
@@ -3233,6 +3278,21 @@ async fn return_refund_uses_selected_shipping_and_payment_owners_and_replays_leg
                 "commerce_admin_refund_reconciliation_required"
             );
             assert!(!String::from_utf8_lossy(&body).contains(OWNER_SENTINEL));
+            let (returns, total) = orders
+                .list_returns(
+                    tenant_id,
+                    rustok_order_ports::ListOrderReturnsInput {
+                        page: 1,
+                        per_page: 10,
+                        order_id: Some(order_id),
+                        status: None,
+                    },
+                )
+                .await
+                .unwrap();
+            assert_eq!(total, 1);
+            let return_id = returns[0].id;
+            assert_eq!(returns[0].status, "pending");
             {
                 let calls = selected.0.lock().unwrap();
                 assert_eq!(calls.len(), 1);
@@ -3267,18 +3327,20 @@ async fn return_refund_uses_selected_shipping_and_payment_owners_and_replays_leg
                 "pending"
             );
 
-            let legacy = rustok_commerce::PaymentOrchestrationService::new(db.clone())
-                .create_refund(
-                    tenant_id,
-                    collection_id,
-                    rustok_payment::dto::CreateRefundInput {
-                        amount: order.total_amount,
-                        reason: None,
-                        metadata: json!({"order_return_id": return_id}),
-                    },
-                )
-                .await
-                .unwrap();
+            // Simulate a committed Payment receipt before the caller can
+            // checkpoint the return. Use the exact selected request, not a
+            // second legacy refund executor.
+            let (saved_context, saved_request) = selected.0.lock().unwrap()[0].clone();
+            let committed = rustok_payment_ports::PaymentAdminRefundCommandRuntime::new(
+                rustok_payment::in_process_payment_admin_refund_command_port(
+                    db.clone(),
+                    rustok_payment::providers::PaymentProviderRegistry::with_manual_provider(),
+                ),
+            )
+            .command_port()
+            .create_refund(saved_context, saved_request)
+            .await
+            .unwrap();
             let response = rest_router(
                 &db,
                 tenant.clone(),
@@ -3299,13 +3361,13 @@ async fn return_refund_uses_selected_shipping_and_payment_owners_and_replays_leg
             let payload: Value = serde_json::from_slice(&body).unwrap();
             assert_eq!(payload["order_return"]["id"], json!(return_id));
             assert_eq!(payload["order_return"]["status"], "completed");
-            assert_eq!(payload["refund"]["id"], json!(legacy.id));
+            assert_eq!(payload["refund"]["id"], json!(committed.id));
             let after = payments
                 .get_collection(tenant_id, collection_id)
                 .await
                 .unwrap();
             assert_eq!(after.refunds.len(), 1);
-            assert_eq!(after.refunds[0].id, legacy.id);
+            assert_eq!(after.refunds[0].id, committed.id);
         }
     }
 }
@@ -3480,21 +3542,27 @@ async fn graphql_exchange_retry_recovers_lost_refund_reply_without_switching_pay
     let registry = PaymentProviderRegistry::with_manual_provider();
     let port = Arc::new(InterruptFirstExchangeRefund {
         before_commit: false,
-        inner: rustok_payment::PaymentAdminRefundCommandRuntime::in_process(
-            db.clone(),
-            registry.clone(),
+        inner: rustok_payment_ports::PaymentAdminRefundCommandRuntime::new(
+            rustok_payment::in_process_payment_admin_refund_command_port(
+                db.clone(),
+                registry.clone(),
+            ),
         )
         .command_port(),
         calls: Mutex::new(vec![]),
     });
     let commands = CommercePaymentCommandRuntime::new(
-        rustok_payment::PaymentCollectionRuntime::in_process(db.clone()),
-        rustok_payment::PaymentAdminCollectionCommandRuntime::in_process(
-            db.clone(),
-            registry,
-            rustok_commerce::checkout_execution_admission_port(db.clone()),
+        rustok_payment_ports::PaymentCollectionRuntime::new(
+            rustok_payment::in_process_payment_collection_port(db.clone()),
         ),
-        rustok_payment::PaymentAdminRefundCommandRuntime::new(port.clone()),
+        rustok_payment_ports::PaymentAdminCollectionCommandRuntime::new(
+            rustok_payment::in_process_payment_admin_collection_command_port(
+                db.clone(),
+                registry,
+                rustok_commerce::checkout_execution_admission_port(db.clone()),
+            ),
+        ),
+        rustok_payment_ports::PaymentAdminRefundCommandRuntime::new(port.clone()),
     );
     let host = host_runtime(&db, Arc::new(ScriptedFulfillmentReadPort::recording()))
         .with_shared_value(commands);
@@ -3590,15 +3658,17 @@ async fn rest_exchange_retry_cannot_change_refund_before_payment_reserves_it() {
         capture_exchange_test_payment(&payments, tenant_id, order.id, order.total_amount).await;
     let port = Arc::new(InterruptFirstExchangeRefund {
         before_commit: true,
-        inner: rustok_payment::PaymentAdminRefundCommandRuntime::in_process(
-            db.clone(),
-            PaymentProviderRegistry::with_manual_provider(),
+        inner: rustok_payment_ports::PaymentAdminRefundCommandRuntime::new(
+            rustok_payment::in_process_payment_admin_refund_command_port(
+                db.clone(),
+                PaymentProviderRegistry::with_manual_provider(),
+            ),
         )
         .command_port(),
         calls: Mutex::new(vec![]),
     });
     let host = host_runtime(&db, Arc::new(ScriptedFulfillmentReadPort::recording()))
-        .with_shared_value(rustok_payment::PaymentAdminRefundCommandRuntime::new(
+        .with_shared_value(rustok_payment_ports::PaymentAdminRefundCommandRuntime::new(
             port.clone(),
         ));
     let router = rest_router_with_host(&host, tenant_context(tenant_id), auth);
@@ -4295,15 +4365,15 @@ impl rustok_payment::PaymentAdminRefundCommandPort for RefundRetryOwnerProbe {
 async fn retry_refund_provider_uses_selected_payment_and_only_resumes_safe_journal_states() {
     use rustok_payment::{
         BeginProviderOperation, PROVIDER_OPERATION_COMMITTED, PROVIDER_OPERATION_ERROR,
-        PROVIDER_OPERATION_RECONCILIATION_REQUIRED, PaymentAdminCollectionCommandRuntime,
-        PaymentAdminRefundCommandRuntime, PaymentCollectionRuntime,
-        PaymentProviderOperationJournal, PaymentRefundCreationService, PaymentService,
+        PROVIDER_OPERATION_RECONCILIATION_REQUIRED, PaymentProviderOperationJournal,
+        PaymentRefundCreationService, PaymentService,
         dto::{
             AuthorizePaymentInput, CapturePaymentInput, CreatePaymentCollectionInput,
             CreateRefundInput,
         },
         providers::PaymentProviderOperationRequest,
     };
+    use rustok_payment_ports::PaymentAdminRefundCommandRuntime;
 
     let db = setup_test_db().await;
     support::ensure_commerce_schema(&db).await;
@@ -4416,11 +4486,15 @@ async fn retry_refund_provider_uses_selected_payment_and_only_resumes_safe_journ
     let alternative = host
         .clone()
         .with_shared_value(CommercePaymentCommandRuntime::new(
-            PaymentCollectionRuntime::in_process(db.clone()),
-            PaymentAdminCollectionCommandRuntime::in_process(
-                db.clone(),
-                PaymentProviderRegistry::with_manual_provider(),
-                rustok_commerce::checkout_execution_admission_port(db.clone()),
+            rustok_payment_ports::PaymentCollectionRuntime::new(
+                rustok_payment::in_process_payment_collection_port(db.clone()),
+            ),
+            rustok_payment_ports::PaymentAdminCollectionCommandRuntime::new(
+                rustok_payment::in_process_payment_admin_collection_command_port(
+                    db.clone(),
+                    PaymentProviderRegistry::with_manual_provider(),
+                    rustok_commerce::checkout_execution_admission_port(db.clone()),
+                ),
             ),
             PaymentAdminRefundCommandRuntime::new(probe.clone()),
         ));
@@ -5490,3 +5564,674 @@ async fn native_cart_customer_lookup_only_allows_guest_or_confirmed_missing_iden
 
 #[path = "support/product_reference.rs"]
 pub mod product_reference;
+
+// Selected Order reads are exercised through the actual GraphQL resolver
+// both with mounted runtime data and with explicitly composed host inputs.
+mod selected_order_query_projection {
+    use super::*;
+    use rustok_order_ports::*;
+
+    struct Probe {
+        row: Result<OrderResponse, PortError>,
+        calls: Arc<Mutex<Vec<(PortContext, &'static str)>>>,
+        repeat: bool,
+    }
+
+    #[async_trait]
+    impl OrderReadPort for Probe {
+        async fn read_order_line_inventory_bindings(
+            &self,
+            _: PortContext,
+            _: ReadOrderLineInventoryBindingsRequest,
+        ) -> Result<OrderLineInventoryBindingsSnapshot, PortError> {
+            panic!("unrelated inventory read");
+        }
+        async fn read_order_projection(
+            &self,
+            context: PortContext,
+            _: ReadOrderProjectionRequest,
+        ) -> Result<OrderResponse, PortError> {
+            self.calls.lock().unwrap().push((context, "detail"));
+            self.row.clone()
+        }
+        async fn list_order_projections(
+            &self,
+            context: PortContext,
+            _: ListOrderProjectionsRequest,
+        ) -> Result<OrderProjectionPage, PortError> {
+            self.calls.lock().unwrap().push((context, "list"));
+            let row = self.row.clone()?;
+            let items = if self.repeat {
+                vec![row.clone(), row]
+            } else {
+                vec![row]
+            };
+            Ok(OrderProjectionPage {
+                total: items.len() as u64,
+                items,
+            })
+        }
+        async fn read_order_return_projection(
+            &self,
+            _: PortContext,
+            _: ReadOrderReturnProjectionRequest,
+        ) -> Result<OrderReturnResponse, PortError> {
+            panic!("unrelated return detail");
+        }
+        async fn list_order_return_projections(
+            &self,
+            _: PortContext,
+            _: ListOrderReturnProjectionsRequest,
+        ) -> Result<OrderReturnProjectionPage, PortError> {
+            panic!("unrelated return list");
+        }
+        async fn read_order_change_projection(
+            &self,
+            _: PortContext,
+            _: ReadOrderChangeProjectionRequest,
+        ) -> Result<OrderChangeResponse, PortError> {
+            panic!("unrelated change detail");
+        }
+        async fn list_order_change_projections(
+            &self,
+            _: PortContext,
+            _: ListOrderChangeProjectionsRequest,
+        ) -> Result<OrderChangeProjectionPage, PortError> {
+            panic!("unrelated change list");
+        }
+    }
+
+    #[tokio::test]
+    async fn selected_order_query_proves_scope_and_never_rebuilds_withdrawn_owner() {
+        let db = setup_test_db().await;
+        support::ensure_commerce_schema(&db).await;
+        let tenant_id = Uuid::new_v4();
+        let user_id = Uuid::new_v4();
+        seed_tenant(&db, tenant_id).await;
+        let events = mock_non_durable_event_bus();
+        let order = OrderService::new(db.clone(), events.clone())
+            .create_order(
+                tenant_id,
+                user_id,
+                CreateOrderInput {
+                    customer_id: None,
+                    currency_code: "usd".into(),
+                    shipping_total: Decimal::ZERO,
+                    line_items: vec![CreateOrderLineItemInput {
+                        product_id: None,
+                        variant_id: None,
+                        fulfillment_requirement: OrderLineFulfillmentRequirement::Physical,
+                        shipping_profile_slug: Some("default".into()),
+                        seller_id: None,
+                        sku: None,
+                        title: "selected owner probe".into(),
+                        quantity: 1,
+                        unit_price: Decimal::ONE,
+                        metadata: json!({}),
+                    }],
+                    adjustments: vec![],
+                    tax_lines: vec![],
+                    metadata: json!({}),
+                },
+            )
+            .await
+            .unwrap();
+        let host = host_runtime(&db, Arc::new(ScriptedFulfillmentReadPort::recording()))
+            .with_shared_value(buyer_fixture_policy(&db));
+        let mut request = request_context(tenant_id);
+        request.user_id = Some(user_id);
+        request.channel_slug = Some("web".into());
+        let query = format!(r#"{{ orders(tenantId:"{tenant_id}") {{ items {{ id }} total }} }}"#);
+        let detail = format!(
+            r#"{{ order(tenantId:"{tenant_id}", id:"{}") {{ order {{ id }} }} }}"#,
+            order.id
+        );
+        let schema = |host: HostRuntimeContext, mounted: bool| {
+            let inputs = GraphqlRuntimeInputs::new(host);
+            let builder = Schema::build(
+                CommerceQuery,
+                CommerceMutation::default(),
+                EmptySubscription,
+            )
+            .data(db.clone())
+            .data(events.clone())
+            .data(tenant_context(tenant_id))
+            .data(request.clone())
+            .data(auth_context(tenant_id, user_id));
+            if mounted {
+                builder
+                    .data(rustok_commerce::graphql_runtime::attach_schema_data(&inputs).unwrap())
+                    .data(inputs)
+                    .finish()
+            } else {
+                builder.data(inputs).finish()
+            }
+        };
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let selected: Arc<dyn OrderReadPort> = Arc::new(Probe {
+            row: Ok(order.clone()),
+            calls: calls.clone(),
+            repeat: false,
+        });
+        for mounted in [false, true] {
+            let result = schema(
+                host.clone().with_shared_value(Some(selected.clone())),
+                mounted,
+            )
+            .execute(GraphqlRequest::new(query.clone()))
+            .await;
+            assert!(result.errors.is_empty(), "{:?}", result.errors);
+            assert_eq!(
+                response_json(&result)["data"]["orders"]["items"][0]["id"],
+                json!(order.id)
+            );
+
+            let count = calls.lock().unwrap().len();
+            let withheld = host
+                .clone()
+                .with_shared_value(selected.clone())
+                .with_shared_value(None::<Arc<dyn OrderReadPort>>);
+            let result = schema(withheld, mounted)
+                .execute(GraphqlRequest::new(query.clone()))
+                .await;
+            assert_eq!(
+                response_json(&result)["errors"][0]["extensions"]["code"],
+                "ORDER_TEMPORARILY_UNAVAILABLE"
+            );
+            assert_eq!(calls.lock().unwrap().len(), count);
+        }
+        {
+            let calls = calls.lock().unwrap();
+            assert_eq!(calls.len(), 2);
+            for (context, op) in calls.iter() {
+                assert_eq!(*op, "list");
+                assert_eq!(context.tenant_id, tenant_id.to_string());
+                assert_eq!(context.actor.id, user_id.to_string());
+                assert_eq!(context.channel.as_deref(), Some("web"));
+                assert_eq!(context.locale, "ru-RU");
+                assert_eq!(context.deadline_ms, Some(2000));
+            }
+        }
+        for (row, repeat, query_to_run) in [
+            (
+                Ok(OrderResponse {
+                    tenant_id: Uuid::new_v4(),
+                    ..order.clone()
+                }),
+                false,
+                detail.clone(),
+            ),
+            (
+                Ok(OrderResponse {
+                    id: Uuid::new_v4(),
+                    ..order.clone()
+                }),
+                false,
+                detail.clone(),
+            ),
+            (Ok(order.clone()), true, query.clone()),
+        ] {
+            let forged: Arc<dyn OrderReadPort> = Arc::new(Probe {
+                row,
+                calls: Arc::new(Mutex::new(vec![])),
+                repeat,
+            });
+            let result = schema(host.clone().with_shared_value(Some(forged)), false)
+                .execute(GraphqlRequest::new(query_to_run))
+                .await;
+            assert_eq!(
+                response_json(&result)["errors"][0]["extensions"]["code"],
+                "ORDER_OPERATION_FAILED"
+            );
+        }
+        let missing: Arc<dyn OrderReadPort> = Arc::new(Probe {
+            row: Err(PortError::not_found("owner.not_found", OWNER_SENTINEL)),
+            calls: Arc::new(Mutex::new(vec![])),
+            repeat: false,
+        });
+        let result = schema(host.clone().with_shared_value(Some(missing)), false)
+            .execute(GraphqlRequest::new(detail.clone()))
+            .await;
+        assert!(result.errors.is_empty());
+        assert!(response_json(&result)["data"]["order"].is_null());
+        let unavailable: Arc<dyn OrderReadPort> = Arc::new(Probe {
+            row: Err(PortError::unavailable("owner.internal", OWNER_SENTINEL)),
+            calls: Arc::new(Mutex::new(vec![])),
+            repeat: false,
+        });
+        let result = schema(host.with_shared_value(Some(unavailable)), false)
+            .execute(GraphqlRequest::new(detail))
+            .await;
+        let payload = response_json(&result);
+        assert_eq!(
+            payload["errors"][0]["extensions"]["code"],
+            "ORDER_TEMPORARILY_UNAVAILABLE"
+        );
+        assert_eq!(payload["errors"][0]["extensions"]["retryable"], true);
+        assert!(!payload.to_string().contains(OWNER_SENTINEL));
+    }
+}
+
+#[tokio::test]
+async fn selected_order_commands_do_not_reconstruct_withdrawn_owner() {
+    use rustok_order_ports::{OrderAdminCommandPort, OrderPostOrderCommandPort};
+    let db = setup_test_db().await;
+    support::ensure_commerce_schema(&db).await;
+    let tenant_id = Uuid::new_v4();
+    let user_id = Uuid::new_v4();
+    let missing_id = Uuid::new_v4();
+    seed_tenant(&db, tenant_id).await;
+    let events = mock_non_durable_event_bus();
+    let host = host_runtime(&db, Arc::new(ScriptedFulfillmentReadPort::recording()))
+        .with_shared_value(buyer_fixture_policy(&db));
+    let mut request = request_context(tenant_id);
+    request.user_id = Some(user_id);
+    let mut auth = auth_context(tenant_id, user_id);
+    auth.permissions.push(Permission::ORDERS_UPDATE);
+    let admin = rustok_order::in_process_order_admin_command_port(db.clone(), events.clone());
+    let post = rustok_order::in_process_order_post_order_command_port(db.clone(), events.clone());
+    let host = host
+        .with_shared_value(admin.clone())
+        .with_shared_value(post.clone());
+    let mark = format!(
+        r#"mutation {{ markOrderPaid(tenantId:"{tenant_id}", userId:"{user_id}", id:"{missing_id}", input:{{paymentId:"probe",paymentMethod:"manual"}}) {{ id }} }}"#
+    );
+    let cancel = format!(
+        r#"mutation {{ cancelOrderChange(tenantId:"{tenant_id}", id:"{missing_id}", input:{{reason:"probe"}}) {{ id }} }}"#
+    );
+    for mounted in [false, true] {
+        for withheld in [false, true] {
+            let host = if withheld {
+                host.clone()
+                    .with_shared_value(None::<Arc<dyn OrderAdminCommandPort>>)
+                    .with_shared_value(None::<Arc<dyn OrderPostOrderCommandPort>>)
+            } else {
+                host.clone()
+            };
+            let inputs = GraphqlRuntimeInputs::new(host);
+            let builder = Schema::build(
+                CommerceQuery,
+                CommerceMutation::default(),
+                EmptySubscription,
+            )
+            .data(db.clone())
+            .data(tenant_context(tenant_id))
+            .data(request.clone())
+            .data(auth.clone());
+            let schema = if mounted {
+                builder
+                    .data(rustok_commerce::graphql_runtime::attach_schema_data(&inputs).unwrap())
+                    .data(inputs)
+                    .finish()
+            } else {
+                builder.data(inputs).finish()
+            };
+            let expected = if withheld {
+                "ORDER_TEMPORARILY_UNAVAILABLE"
+            } else {
+                "ORDER_RESOURCE_NOT_FOUND"
+            };
+            for query in [&mark, &cancel] {
+                let response = schema.execute(GraphqlRequest::new(query.clone())).await;
+                assert_eq!(
+                    response_json(&response)["errors"][0]["extensions"]["code"],
+                    expected,
+                    "{:?}",
+                    response.errors
+                );
+            }
+        }
+    }
+}
+
+mod selected_payment_query_projection {
+    use super::*;
+    use rustok_payment_ports::*;
+
+    struct Probe {
+        row: Result<PaymentCollectionResponse, PortError>,
+        calls: Arc<Mutex<Vec<PortContext>>>,
+        duplicate: bool,
+    }
+
+    #[async_trait]
+    impl PaymentAdminReadPort for Probe {
+        async fn list_payment_collection_projections(
+            &self,
+            context: PortContext,
+            _: ListPaymentCollectionProjectionsRequest,
+        ) -> Result<PaymentCollectionProjectionPage, PortError> {
+            self.calls.lock().unwrap().push(context);
+            let row = self.row.clone()?;
+            let items = if self.duplicate {
+                vec![row.clone(), row]
+            } else {
+                vec![row]
+            };
+            Ok(PaymentCollectionProjectionPage {
+                total: items.len() as u64,
+                items,
+            })
+        }
+        async fn read_payment_collection_projection(
+            &self,
+            context: PortContext,
+            _: ReadPaymentCollectionProjectionRequest,
+        ) -> Result<PaymentCollectionResponse, PortError> {
+            self.calls.lock().unwrap().push(context);
+            self.row.clone()
+        }
+        async fn list_refund_projections(
+            &self,
+            _: PortContext,
+            _: ListRefundProjectionsRequest,
+        ) -> Result<RefundProjectionPage, PortError> {
+            panic!("collection read must not call a refund projection")
+        }
+        async fn read_refund_projection(
+            &self,
+            _: PortContext,
+            _: ReadRefundProjectionRequest,
+        ) -> Result<RefundResponse, PortError> {
+            panic!("collection read must not call refund detail")
+        }
+    }
+
+    #[tokio::test]
+    async fn selected_payment_projection_is_direct_and_withdrawal_beats_stale_runtime() {
+        let db = setup_test_db().await;
+        support::ensure_commerce_schema(&db).await;
+        let tenant_id = Uuid::new_v4();
+        let user_id = Uuid::new_v4();
+        seed_tenant(&db, tenant_id).await;
+        let row = rustok_payment::PaymentService::new(db.clone())
+            .create_collection(
+                tenant_id,
+                CreatePaymentCollectionInput {
+                    cart_id: None,
+                    order_id: None,
+                    customer_id: None,
+                    currency_code: "EUR".into(),
+                    amount: Decimal::ONE,
+                    metadata: json!({}),
+                },
+            )
+            .await
+            .unwrap();
+        let base = host_runtime(&db, Arc::new(ScriptedFulfillmentReadPort::recording()))
+            .with_shared_value(buyer_fixture_policy(&db));
+        let mut request = request_context(tenant_id);
+        request.user_id = Some(user_id);
+        request.channel_slug = Some("web".into());
+        let mut auth = auth_context(tenant_id, user_id);
+        auth.permissions.push(Permission::PAYMENTS_READ);
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let selected: Arc<dyn PaymentAdminReadPort> = Arc::new(Probe {
+            row: Ok(row.clone()),
+            calls: calls.clone(),
+            duplicate: false,
+        });
+        let list = format!(
+            r#"{{ paymentCollections(tenantId:"{tenant_id}") {{ items {{ id }} total }} }}"#
+        );
+        let detail = format!(
+            r#"{{ paymentCollection(tenantId:"{tenant_id}", id:"{}") {{ id }} }}"#,
+            row.id
+        );
+        let schema = |host: HostRuntimeContext, mounted: bool| {
+            let inputs = GraphqlRuntimeInputs::new(host);
+            let builder = Schema::build(
+                CommerceQuery,
+                CommerceMutation::default(),
+                EmptySubscription,
+            )
+            .data(tenant_context(tenant_id))
+            .data(request.clone())
+            .data(auth.clone());
+            if mounted {
+                builder
+                    .data(rustok_commerce::graphql_runtime::attach_schema_data(&inputs).unwrap())
+                    .data(inputs)
+                    .finish()
+            } else {
+                builder.data(inputs).finish()
+            }
+        };
+        for mounted in [false, true] {
+            let result = schema(
+                base.clone().with_shared_value(Some(selected.clone())),
+                mounted,
+            )
+            .execute(GraphqlRequest::new(list.clone()))
+            .await;
+            assert!(result.errors.is_empty(), "{:?}", result.errors);
+            assert_eq!(
+                response_json(&result)["data"]["paymentCollections"]["items"][0]["id"],
+                json!(row.id)
+            );
+            let count = calls.lock().unwrap().len();
+            let withdrawn = base
+                .clone()
+                .with_shared_value(selected.clone())
+                .with_shared_value(None::<Arc<dyn PaymentAdminReadPort>>);
+            let result = schema(withdrawn, mounted)
+                .execute(GraphqlRequest::new(list.clone()))
+                .await;
+            assert_eq!(
+                response_json(&result)["errors"][0]["extensions"]["code"],
+                "PAYMENT_TEMPORARILY_UNAVAILABLE"
+            );
+            assert_eq!(calls.lock().unwrap().len(), count);
+        }
+        for context in calls.lock().unwrap().iter() {
+            assert_eq!(context.tenant_id, tenant_id.to_string());
+            assert_eq!(context.actor.id, user_id.to_string());
+            assert_eq!(context.channel.as_deref(), Some("web"));
+            assert_eq!(context.locale, "ru-RU");
+            assert_eq!(context.deadline_ms, Some(2000));
+            assert!(
+                context
+                    .claims
+                    .contains(&Permission::PAYMENTS_READ.to_string())
+            );
+        }
+        for (row, duplicate, query) in [
+            (
+                Ok(PaymentCollectionResponse {
+                    tenant_id: Uuid::new_v4(),
+                    ..row.clone()
+                }),
+                false,
+                detail.clone(),
+            ),
+            (
+                Ok(PaymentCollectionResponse {
+                    id: Uuid::new_v4(),
+                    ..row.clone()
+                }),
+                false,
+                detail.clone(),
+            ),
+            (Ok(row.clone()), true, list.clone()),
+        ] {
+            let port: Arc<dyn PaymentAdminReadPort> = Arc::new(Probe {
+                row,
+                duplicate,
+                calls: Arc::new(Mutex::new(vec![])),
+            });
+            let result = schema(base.clone().with_shared_value(Some(port)), false)
+                .execute(GraphqlRequest::new(query))
+                .await;
+            assert_eq!(
+                response_json(&result)["errors"][0]["extensions"]["code"],
+                "PAYMENT_RECONCILIATION_REQUIRED"
+            );
+        }
+        let missing: Arc<dyn PaymentAdminReadPort> = Arc::new(Probe {
+            row: Err(PortError::not_found("payment.not_found", OWNER_SENTINEL)),
+            duplicate: false,
+            calls: Arc::new(Mutex::new(vec![])),
+        });
+        let result = schema(base.clone().with_shared_value(Some(missing)), false)
+            .execute(GraphqlRequest::new(detail.clone()))
+            .await;
+        assert!(result.errors.is_empty());
+        assert!(response_json(&result)["data"]["paymentCollection"].is_null());
+        let unavailable: Arc<dyn PaymentAdminReadPort> = Arc::new(Probe {
+            row: Err(PortError::unavailable(
+                "payment.owner_secret",
+                OWNER_SENTINEL,
+            )),
+            duplicate: false,
+            calls: Arc::new(Mutex::new(vec![])),
+        });
+        let result = schema(base.with_shared_value(Some(unavailable)), false)
+            .execute(GraphqlRequest::new(detail))
+            .await;
+        let payload = response_json(&result);
+        assert_eq!(
+            payload["errors"][0]["extensions"]["code"],
+            "PAYMENT_TEMPORARILY_UNAVAILABLE"
+        );
+        assert_eq!(payload["errors"][0]["extensions"]["retryable"], true);
+        assert!(!payload.to_string().contains(OWNER_SENTINEL));
+    }
+
+    #[async_trait]
+    impl PaymentAdminCollectionCommandPort for Probe {
+        async fn authorize_payment_collection(
+            &self,
+            context: PortContext,
+            _: AuthorizeAdminPaymentCollectionRequest,
+        ) -> Result<PaymentCollectionResponse, PortError> {
+            self.calls.lock().unwrap().push(context);
+            self.row.clone()
+        }
+        async fn capture_payment_collection(
+            &self,
+            _: PortContext,
+            _: CaptureAdminPaymentCollectionRequest,
+        ) -> Result<PaymentCollectionResponse, PortError> {
+            panic!("authorize must not capture")
+        }
+        async fn cancel_payment_collection(
+            &self,
+            _: PortContext,
+            _: CancelAdminPaymentCollectionRequest,
+        ) -> Result<PaymentCollectionResponse, PortError> {
+            panic!("authorize must not cancel")
+        }
+    }
+
+    #[tokio::test]
+    async fn selected_payment_command_is_direct_and_rejects_withdrawal_or_substituted_identity() {
+        let db = setup_test_db().await;
+        support::ensure_commerce_schema(&db).await;
+        let tenant_id = Uuid::new_v4();
+        let user_id = Uuid::new_v4();
+        seed_tenant(&db, tenant_id).await;
+        let row = rustok_payment::PaymentService::new(db.clone())
+            .create_collection(
+                tenant_id,
+                CreatePaymentCollectionInput {
+                    cart_id: None,
+                    order_id: None,
+                    customer_id: None,
+                    currency_code: "EUR".into(),
+                    amount: Decimal::ONE,
+                    metadata: json!({}),
+                },
+            )
+            .await
+            .unwrap();
+        let base = host_runtime(&db, Arc::new(ScriptedFulfillmentReadPort::recording()))
+            .with_shared_value(buyer_fixture_policy(&db));
+        let mut request = request_context(tenant_id);
+        request.user_id = Some(user_id);
+        request.channel_slug = Some("web".into());
+        let mut auth = auth_context(tenant_id, user_id);
+        auth.permissions.push(Permission::PAYMENTS_UPDATE);
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let chosen: Arc<dyn PaymentAdminCollectionCommandPort> = Arc::new(Probe {
+            row: Ok(row.clone()),
+            calls: calls.clone(),
+            duplicate: false,
+        });
+        let mutation = format!(
+            r#"mutation {{ authorizePaymentCollection(tenantId:"{tenant_id}",id:"{}",input:{{providerId:"manual",amount:"1.00"}}) {{ id }} }}"#,
+            row.id
+        );
+        let schema = |host: HostRuntimeContext, mounted: bool| {
+            let inputs = GraphqlRuntimeInputs::new(host);
+            let builder = Schema::build(
+                CommerceQuery,
+                CommerceMutation::default(),
+                EmptySubscription,
+            )
+            .data(tenant_context(tenant_id))
+            .data(request.clone())
+            .data(auth.clone());
+            if mounted {
+                builder
+                    .data(rustok_commerce::graphql_runtime::attach_schema_data(&inputs).unwrap())
+                    .data(inputs)
+                    .finish()
+            } else {
+                builder.data(inputs).finish()
+            }
+        };
+        for mounted in [false, true] {
+            let result = schema(
+                base.clone().with_shared_value(Some(chosen.clone())),
+                mounted,
+            )
+            .execute(GraphqlRequest::new(mutation.clone()))
+            .await;
+            assert!(result.errors.is_empty(), "{:?}", result.errors);
+            assert_eq!(
+                response_json(&result)["data"]["authorizePaymentCollection"]["id"],
+                json!(row.id)
+            );
+            let count = calls.lock().unwrap().len();
+            let result = schema(
+                base.clone()
+                    .with_shared_value(chosen.clone())
+                    .with_shared_value(None::<Arc<dyn PaymentAdminCollectionCommandPort>>),
+                mounted,
+            )
+            .execute(GraphqlRequest::new(mutation.clone()))
+            .await;
+            assert_eq!(
+                response_json(&result)["errors"][0]["extensions"]["code"],
+                "PAYMENT_TEMPORARILY_UNAVAILABLE"
+            );
+            assert_eq!(calls.lock().unwrap().len(), count);
+            let foreign: Arc<dyn PaymentAdminCollectionCommandPort> = Arc::new(Probe {
+                row: Ok(PaymentCollectionResponse {
+                    id: Uuid::new_v4(),
+                    ..row.clone()
+                }),
+                calls: Arc::new(Mutex::new(vec![])),
+                duplicate: false,
+            });
+            let result = schema(base.clone().with_shared_value(Some(foreign)), mounted)
+                .execute(GraphqlRequest::new(mutation.clone()))
+                .await;
+            assert_eq!(
+                response_json(&result)["errors"][0]["extensions"]["code"],
+                "PAYMENT_RECONCILIATION_REQUIRED"
+            );
+        }
+        for context in calls.lock().unwrap().iter() {
+            assert_eq!(context.tenant_id, tenant_id.to_string());
+            assert_eq!(context.actor.id, user_id.to_string());
+            assert_eq!(context.channel.as_deref(), Some("web"));
+            assert_eq!(context.deadline_ms, Some(2000));
+            assert!(
+                context
+                    .claims
+                    .contains(&Permission::PAYMENTS_UPDATE.to_string())
+            );
+        }
+    }
+}

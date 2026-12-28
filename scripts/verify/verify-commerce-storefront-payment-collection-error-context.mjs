@@ -60,17 +60,17 @@ for (const [value, label] of [
   ['PaymentCollectionRuntime', 'HTTP Payment collection runtime field'],
   ['fn payment_cart_read_port(', 'HTTP Payment cart read accessor'],
   ['fn payment_collection_port(', 'HTTP Payment collection accessor'],
-  ['shared_get::<rustok_payment::PaymentCartReadRuntime>()', 'HTTP host-selected cart read runtime'],
-  ['shared_get::<rustok_payment::PaymentCollectionRuntime>()', 'HTTP host-selected collection runtime'],
+  ['selected_payment_cart_read_from_host(runtime)', 'HTTP host-selected cart read runtime'],
+  ['selected_payment_collection_from_host(runtime)', 'HTTP host-selected collection runtime'],
 ]) requireText(httpRuntime, value, label);
 
 for (const [value, label] of [
-  ['shared_get::<rustok_payment::PaymentCartReadRuntime>()', 'server cart read host selection'],
-  ['server.shared_get::<rustok_payment::PaymentCartReadRuntime>()', 'server cart read reuse'],
-  ['rustok_payment::PaymentCartReadRuntime::in_process(server.db_clone())', 'server cart read owner fallback'],
-  ['shared_get::<rustok_payment::PaymentCollectionRuntime>()', 'server collection host selection'],
-  ['server.shared_get::<rustok_payment::PaymentCollectionRuntime>()', 'server collection reuse'],
-  ['rustok_payment::PaymentCollectionRuntime::in_process(server.db_clone())', 'server collection owner fallback'],
+  ['shared_get::<PaymentCartReadRuntime>()', 'server cart read host selection'],
+  ['shared_get::<PaymentCartReadRuntime>()', 'server cart read reuse'],
+  ['rustok_payment::in_process_payment_cart_read_port(', 'server cart read owner fallback'],
+  ['shared_get::<PaymentCollectionRuntime>()', 'server collection host selection'],
+  ['shared_get::<Option<Command>>()', 'server collection reuse'],
+  ['rustok_payment::in_process_payment_collection_port(', 'server collection owner fallback'],
 ]) requireText(serverRuntime, value, label);
 
 for (const [value, label] of [

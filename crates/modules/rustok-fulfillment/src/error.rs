@@ -76,19 +76,11 @@ pub fn shipment_stock_error_to_port_error(error: &crate::ShipmentStockError) -> 
             "fulfillment.shipment_stock_refused",
             "shipment stock requires owner reconciliation",
         ),
-        crate::ShipmentStockError::Database(_) => PortError::unavailable(
+        crate::ShipmentStockError::Database => PortError::unavailable(
             "fulfillment.shipment_stock_unavailable",
             "shipment stock storage is temporarily unavailable",
         ),
     }
 }
 
-/// Preserve a typed dependency/kernel cause and conservative invariant disposition. Logging
-/// sites use a fixed diagnostic class rather than peer-controlled code/message text.
-pub fn owner_port_error(error: &PortError) -> PortError {
-    let mut cause = error.clone();
-    if cause.kind == rustok_api::PortErrorKind::InvariantViolation {
-        cause.retryable = false;
-    }
-    cause
-}
+pub use rustok_fulfillment_ports::owner_port_error;

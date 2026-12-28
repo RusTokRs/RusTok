@@ -185,8 +185,7 @@ includesAll(
     "let target_category_id = target.category_id;",
     "ensure_categories_active_in_tx(",
     "transfer_cross_category_reply_counters_in_tx(",
-    "categories.sort();",
-    "categories.dedup();",
+    "lock_counter_scopes_in_tx(",
     "source.topic_count <= 0 || target.topic_count <= 0",
     "source_active.topic_count = Set(source_topic_count)",
     "source.reply_count < moved_published_reply_count",
@@ -205,13 +204,13 @@ assert.ok(
   !owner.includes("Forum topic merge requires source and target topics in the same category"),
   "same-category rejection must be removed",
 );
-assert.equal((owner.match(/self\.db\.begin\(\)\.await\?/g) ?? []).length, 1);
+assert.equal((owner.match(/begin_storage_write\(&self\.db\)\.await\?/g) ?? []).length, 1);
 assert.equal((owner.match(/publish_forum_topic_projection_in_tx\(/g) ?? []).length, 2);
 assert.equal((owner.match(/publish_forum_category_projection_in_tx\(/g) ?? []).length, 2);
 
-const receiptLookup = owner.indexOf("forum_topic_merge_operation::Entity::find_by_id");
+const receiptLookup = owner.indexOf(".rows::<forum_topic_merge_operation::Entity>()");
 const preliminaryRead = owner.indexOf("let preliminary_source =");
-const categoryLocks = owner.indexOf("lock_merge_counter_scopes_in_tx(", preliminaryRead);
+const categoryLocks = owner.indexOf("lock_counter_scopes_in_tx(", preliminaryRead);
 const topicLocks = owner.indexOf("lock_topics_in_tx(&txn", categoryLocks);
 const categoryValidation = owner.indexOf("ensure_categories_active_in_tx(", topicLocks);
 const solutionPlan = owner.indexOf("let solution_plan = plan_solution_merge", categoryValidation);

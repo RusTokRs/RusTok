@@ -124,7 +124,7 @@ async fn repeated_complete_checkout_recovers_existing_result() {
 }
 
 #[tokio::test]
-async fn complete_checkout_recovers_stuck_checking_out_cart_when_paid_artifacts_exist() {
+async fn completed_checkout_refuses_inconsistent_cart_without_repeating_paid_effects() {
     let (db, cart_service, checkout, fulfillment) = setup().await;
     let tenant_id = Uuid::new_v4();
     let actor_id = Uuid::new_v4();
@@ -243,17 +243,26 @@ async fn complete_checkout_recovers_stuck_checking_out_cart_when_paid_artifacts_
             },
         )
         .await
-        .unwrap();
+        .expect_err("a completed checkout receipt must not fabricate Cart completion");
 
-    assert_eq!(recovered.cart.status, "completed");
-    assert!(recovered.cart.completed_at.is_some());
-    assert_eq!(first.cart.id, recovered.cart.id);
-    assert_eq!(first.order.id, recovered.order.id);
-    assert_eq!(first.payment_collection.id, recovered.payment_collection.id);
-    assert_eq!(
-        first.fulfillment.as_ref().map(|value| value.id),
-        recovered.fulfillment.as_ref().map(|value| value.id)
-    );
+    assert!(matches!(
+        recovered,
+        rustok_commerce::RecoveringStagedCheckoutError::Staged(
+            rustok_commerce::StagedCheckoutError::Pipeline(
+                rustok_commerce::CheckoutStagePipelineError::Finalization(_)
+            )
+        )
+    ));
+    let cart_after = cart_service.get_cart(tenant_id, cart.id).await.unwrap();
+    assert_eq!(cart_after.status, "checking_out");
+    assert_eq!(order_count(&db, tenant_id).await, 1);
+    let existing = PaymentService::new(db.clone())
+        .find_latest_collection_by_cart(tenant_id, cart.id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(existing.id, first.payment_collection.id);
+    assert_eq!(existing.status, "captured");
 }
 
 #[tokio::test]
@@ -358,9 +367,15 @@ async fn complete_checkout_rejects_reentry_for_checking_out_cart_without_artifac
         .await
         .expect_err("re-entry from checking_out without artifacts must fail");
 
-    match error {
-        CheckoutError::CheckoutInProgress(cart_id) => {
-            assert_eq!(cart_id, cart.id);
+    match checkout_error(error) {
+        CheckoutError::BoundaryFailure {
+            stage: "prepare_atomic_cart_checkout",
+            kind: rustok_api::PortErrorKind::Conflict,
+            code,
+            retryable: false,
+            ..
+        } => {
+            assert_eq!(code, "cart.invalid_transition");
         }
         other => panic!("expected checkout-in-progress guard, got {other:?}"),
     }
@@ -370,8 +385,8 @@ async fn complete_checkout_rejects_reentry_for_checking_out_cart_without_artifac
     assert!(cart_after.completed_at.is_none());
 }
 
-fn assert_shipping_option_rejected(error: CheckoutError) {
-    match error {
+fn assert_shipping_option_rejected(error: rustok_commerce::RecoveringStagedCheckoutError) {
+    match checkout_error(error) {
         CheckoutError::BoundaryFailure {
             stage,
             kind,
@@ -379,7 +394,7 @@ fn assert_shipping_option_rejected(error: CheckoutError) {
             retryable,
             ..
         } => {
-            assert_eq!(stage, "update_cart_checkout_context");
+            assert_eq!(stage, "prepare_atomic_cart_checkout");
             assert_eq!(kind, rustok_api::PortErrorKind::NotFound);
             assert_eq!(code, "fulfillment.shipping_option_not_found");
             assert!(!retryable);
@@ -1008,7 +1023,17 @@ async fn expired_lease_executor_is_fenced_from_order_creation_without_ghost_orde
         rustok_inventory::in_process_inventory_reservation_identity_port(
             crate::product_reference::transaction(),
             db.clone(),
-            event_bus,
+            event_bus.clone(),
+        ),
+        rustok_order::in_process_checkout_order_lifecycle_binding(
+            db.clone(),
+            event_bus.clone(),
+            None,
+        ),
+        rustok_order::in_process_checkout_order_projection_read_port(
+            db.clone(),
+            event_bus.clone(),
+            None,
         ),
     )
     .with_stored_channel_admission(Some(
@@ -1186,4 +1211,158 @@ async fn unverified_handoff_parking_is_lease_and_tenant_fenced() {
     assert_eq!(unchanged.status, "executing");
     assert_eq!(unchanged.lease_owner.as_deref(), Some("current-executor"));
     assert!(unchanged.last_error_code.is_none());
+}
+
+#[tokio::test]
+async fn checkout_order_checkpoint_requires_selected_identity_and_is_write_once() {
+    use rustok_api::{PortContext, PortError};
+    use rustok_commerce::services::{
+        BeginCheckoutOperation, CheckoutOperationCheckpoint, CheckoutOperationError,
+        CheckoutOperationJournal, CheckoutOperationStage,
+    };
+    use rustok_order_ports::{
+        BindCheckoutOrderIdentityRequest, CheckoutOrderIdentityPort, CheckoutOrderIdentitySnapshot,
+        ReadCheckoutOrderIdentityByCartRequest, ReadCheckoutOrderIdentityByOperationRequest,
+    };
+    let (db, carts, _, _) = setup().await;
+    let tenant = Uuid::new_v4();
+    let cart = carts
+        .create_cart(
+            tenant,
+            CreateCartInput {
+                customer_id: None,
+                email: None,
+                region_id: None,
+                country_code: None,
+                locale_code: None,
+                selected_shipping_option_id: None,
+                currency_code: "usd".into(),
+                metadata: serde_json::json!({}),
+            },
+        )
+        .await
+        .unwrap();
+    let journal = CheckoutOperationJournal::new(db, mock_non_durable_event_bus());
+    let hash = "a".repeat(64);
+    let op = journal
+        .begin(BeginCheckoutOperation {
+            tenant_id: tenant,
+            cart_id: cart.id,
+            idempotency_key: "order-bind-once".into(),
+            request_hash: "b".repeat(64),
+            snapshot_hash: Some(hash.clone()),
+        })
+        .await
+        .unwrap();
+    journal
+        .claim_execution(tenant, op.id, "proof-worker", 30)
+        .await
+        .unwrap()
+        .unwrap();
+    journal
+        .checkpoint(CheckoutOperationCheckpoint {
+            tenant_id: tenant,
+            operation_id: op.id,
+            lease_owner: "proof-worker".into(),
+            expected_stage: CheckoutOperationStage::Created,
+            next_stage: CheckoutOperationStage::InventoryReserved,
+            snapshot_hash: None,
+            order_id: None,
+            payment_collection_id: None,
+            lease_seconds: 30,
+        })
+        .await
+        .unwrap();
+    let order = Uuid::new_v4();
+    let first = CheckoutOperationCheckpoint {
+        tenant_id: tenant,
+        operation_id: op.id,
+        lease_owner: "proof-worker".into(),
+        expected_stage: CheckoutOperationStage::InventoryReserved,
+        next_stage: CheckoutOperationStage::OrderCreated,
+        snapshot_hash: None,
+        order_id: Some(order),
+        payment_collection_id: None,
+        lease_seconds: 30,
+    };
+    assert!(matches!(
+        journal.checkpoint(first.clone()).await,
+        Err(CheckoutOperationError::OrderOwnerRead { retryable: true })
+    ));
+    assert!(journal.get(tenant, op.id).await.unwrap().order_id.is_none());
+    struct Identity(CheckoutOrderIdentitySnapshot);
+    #[async_trait::async_trait]
+    impl CheckoutOrderIdentityPort for Identity {
+        async fn read_by_operation(
+            &self,
+            _: PortContext,
+            _: ReadCheckoutOrderIdentityByOperationRequest,
+        ) -> Result<Option<CheckoutOrderIdentitySnapshot>, PortError> {
+            Ok(Some(self.0.clone()))
+        }
+        async fn read_by_cart(
+            &self,
+            _: PortContext,
+            _: ReadCheckoutOrderIdentityByCartRequest,
+        ) -> Result<Option<CheckoutOrderIdentitySnapshot>, PortError> {
+            unreachable!()
+        }
+        async fn bind(
+            &self,
+            _: PortContext,
+            _: BindCheckoutOrderIdentityRequest,
+        ) -> Result<CheckoutOrderIdentitySnapshot, PortError> {
+            unreachable!()
+        }
+    }
+    let correct = CheckoutOrderIdentitySnapshot {
+        checkout_operation_id: op.id,
+        tenant_id: tenant,
+        order_id: order,
+        source_cart_id: Some(cart.id),
+        payment_collection_id: None,
+        shipping_option_id: None,
+        snapshot_hash: Some(hash),
+        request_hash: Some("c".repeat(64)),
+    };
+    let wrong = CheckoutOrderIdentitySnapshot {
+        source_cart_id: Some(Uuid::new_v4()),
+        ..correct.clone()
+    };
+    let wrong = journal
+        .clone()
+        .with_order_identity_read_port(Arc::new(Identity(wrong)));
+    assert!(matches!(
+        wrong.checkpoint(first.clone()).await,
+        Err(CheckoutOperationError::OrderOwnerRead { retryable: false })
+    ));
+    let selected = journal
+        .clone()
+        .with_order_identity_read_port(Arc::new(Identity(correct)));
+    assert_eq!(
+        selected.checkpoint(first).await.unwrap().order_id,
+        Some(order)
+    );
+    let next = CheckoutOperationCheckpoint {
+        tenant_id: tenant,
+        operation_id: op.id,
+        lease_owner: "proof-worker".into(),
+        expected_stage: CheckoutOperationStage::OrderCreated,
+        next_stage: CheckoutOperationStage::PaymentReady,
+        snapshot_hash: None,
+        order_id: Some(order),
+        payment_collection_id: None,
+        lease_seconds: 30,
+    };
+    let mut changed = next.clone();
+    changed.order_id = Some(Uuid::new_v4());
+    assert!(matches!(
+        journal.checkpoint(changed).await,
+        Err(CheckoutOperationError::Conflict(_))
+    ));
+    // The saved association is immutable; reasserting it requires no live Order reader.
+    assert_eq!(
+        journal.checkpoint(next).await.unwrap().order_id,
+        Some(order)
+    );
 }

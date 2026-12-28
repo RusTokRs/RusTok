@@ -69,5 +69,26 @@
     "This slice does not replace direct OrderService composition with a host-selected owner port.",
     "This slice does not change order-change orchestration policy or persisted state.",
     "Remaining ecommerce mapper cleanup and non-PortError envelopes stay open."
-  ]
+  ],
+  "selected_contract_continuation": {
+    "date": "2026-12-27",
+    "local_base": "c94551431eab0b389cb5fae47559b7bd836601e9",
+    "order_runtime_dev_only": true,
+    "authoritative_optional_read_and_command_selection": true,
+    "shared_apply_refund_orchestration": true,
+    "shared_apply_cancel_receipt_identity": true,
+    "trusted_context_and_effective_module_policy": true,
+    "bounded_port_error_and_reply_proof": true,
+    "locked_scoped_rust_passed": 594,
+    "ignored": 2,
+    "failed": 0,
+    "leptos_admin_ssr_contract_passed": 42,
+    "source_mutation_tests_passed": 106,
+    "hydrate_wasm_check": true,
+    "server_marketplace_financial_library_check": true,
+    "architecture_table_check": true,
+    "mounted_full_embedded_host_test_executed": false,
+    "postgresql_deployed_acceptance_executed": false,
+    "codegraph_post_edit_index_stale": true
+  }
 }

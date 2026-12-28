@@ -15,13 +15,15 @@ const paths = {
   servicesMod: "crates/modules/rustok-forum/src/services/mod.rs",
   error: "crates/modules/rustok-forum/src/error.rs",
   migration:
-    "crates/modules/rustok-forum/src/migrations/m20260328_000001_create_forum_tables.rs",
+    "crates/modules/rustok-taxonomy/src/migrations/m20260812_000008_add_route_key_registry.rs",
+  provider: "crates/modules/rustok-distribution/src/forum_taxonomy_port.rs",
+  lookup: "crates/modules/rustok-taxonomy/src/module_term_lookup.rs",
   decision: "DECISIONS/2026-03-29-forum-slug-locale-contract.md",
   contract:
     "crates/modules/rustok-forum/contracts/forum-category-route-identity-owner.json",
   contractTest: "crates/modules/rustok-forum/tests/category_route_identity_contract.rs",
-  sqliteTest: "crates/modules/rustok-forum/tests/category_route_identity_sqlite.rs",
-  docs: "crates/modules/rustok-forum/docs/forum-24l-category-route-identity-owner.md",
+  sqliteTest: "crates/modules/rustok-forum/tests/taxonomy_read_wiring.rs",
+  docs: "crates/modules/rustok-forum/docs/README.md",
 };
 
 function read(relativePath) {
@@ -57,17 +59,31 @@ for (const marker of [
   "pub async fn canonical_descriptor(",
   "pub async fn resolve(",
   "format!(\"/{locale}/forum/c/{slug}\")",
-  "resolve_by_locale_with_fallback(",
-  "Some(PLATFORM_FALLBACK_LOCALE)",
-  "MAX_FORUM_CATEGORY_ROUTE_CANDIDATES: u64 = 64",
-  ".limit(MAX_FORUM_CATEGORY_ROUTE_CANDIDATES + 1)",
-  "forum_category_lifecycle::Entity::find()",
-  ".filter(forum_category_translation::Column::TenantId.eq(tenant_id))",
-  "if category_ids.len() != 1",
+  "storage: StorageScope",
+  ".resolve_category_route(",
+  ".load_scoped_categories(",
+  ".rows::<forum_category::Entity>()",
+  "storage.predicate::<forum_category_lifecycle::Entity>()",
+  ".filter(forum_category::Column::Id.not_in_subquery(archived))",
   "ForumCategoryRouteDisposition::Canonical",
   "ForumCategoryRouteDisposition::Redirect",
 ]) {
   requireText(source.owner, marker, paths.owner);
+}
+
+for (const marker of [
+  "TaxonomyService::resolve_term_route_for_module_in(",
+  "m.scope_type == TaxonomyScopeType::Module",
+  "m.scope_value.as_deref() == Some(FORUM_MODULE_SLUG)",
+]) {
+  requireText(source.provider, marker, paths.provider);
+}
+for (const marker of [
+  "for candidate_locale in &locales",
+  "route_source_alias_id(conn, tenant_id, &route)",
+  "Taxonomy route registry key has multiple alias sources",
+]) {
+  requireText(source.lookup, marker, paths.lookup);
 }
 
 for (const marker of [
@@ -90,29 +106,28 @@ for (const marker of [
 }
 
 for (const marker of [
-  "idx_forum_category_translations_tenant_locale_slug",
-  ".col(ForumCategoryTranslations::TenantId)",
-  ".col(ForumCategoryTranslations::Locale)",
-  ".col(ForumCategoryTranslations::Slug)",
-  ".unique()",
+  "pk_taxonomy_term_route_keys",
+  ".col(TaxonomyTermRouteKeys::TenantId)",
+  ".col(TaxonomyTermRouteKeys::Kind)",
+  ".col(TaxonomyTermRouteKeys::ScopeType)",
+  ".col(TaxonomyTermRouteKeys::ScopeValue)",
+  ".col(TaxonomyTermRouteKeys::Locale)",
+  ".col(TaxonomyTermRouteKeys::RouteKey)",
 ]) {
   requireText(source.migration, marker, paths.migration);
 }
 
 for (const marker of [
   "Category slug is a locale-aware translation field",
-  "same locale fallback contract",
+  "requested -> explicit fallback -> en",
   "hierarchy moves do not change this route",
 ]) {
   requireText(source.decision, marker, paths.decision);
 }
 
 for (const marker of [
-  "localized_routes_follow_exact_and_shared_fallback_precedence",
-  "explicit_fallback",
-  "exact_archived_route_does_not_fall_through_to_another_locale",
-  "first_available_reverse_lookup_fails_closed_across_category_identities",
-  "identical_locale_slug_routes_are_isolated_by_tenant",
+  "graphql_injected_category_route_resolves_alias_and_canonical_metadata",
+  "category_redirect_rejects_a_provider_target_outside_the_storage_scope",
 ]) {
   requireText(source.sqliteTest, marker, paths.sqliteTest);
 }
@@ -126,12 +141,9 @@ for (const marker of [
 }
 
 for (const marker of [
-  "source-ready / maintainer execution pending",
   "`/{locale}/forum/c/{slug}`",
-  "Category hierarchy is deliberately not encoded in the URL",
-  "exact requested locale and slug belongs to an archived category",
-  "Route identity is not storefront authorization",
-  "No tests, verifiers, formatting, Cargo commands",
+  "Category route reads use the admitted `StorageScope`",
+  "locale fallback and hides archived Forum categories",
 ]) {
   requireText(source.docs, marker, paths.docs);
 }
@@ -148,6 +160,7 @@ for (const marker of [
   "UPDATE ",
   "DELETE FROM",
   "StatusCode::",
+  "tenant_id",
 ]) {
   forbidText(source.owner, marker, paths.owner);
 }
@@ -174,20 +187,15 @@ if (contract) {
   if (contract.persistence?.new_migration !== false) {
     failures.push(`${paths.contract}: new migration must remain false`);
   }
-  if (contract.resolution?.maximum_slug_candidates !== 64) {
-    failures.push(`${paths.contract}: candidate bound must remain 64`);
+  if (contract.resolution?.storage_binding !== "StorageScope" ||
+      contract.persistence?.route_registry_owner !== "rustok-taxonomy") {
+    failures.push(`${paths.contract}: route registry owner or storage binding drift`);
   }
   if (contract.resolution?.exact_archived_route_falls_through !== false) {
     failures.push(`${paths.contract}: archived exact route must not fall through`);
   }
-  if (contract.resolution?.first_available_requires_single_category_identity !== true) {
-    failures.push(`${paths.contract}: residual lookup must require one identity`);
-  }
   if (contract.authorization?.owner_authorizes_storefront_disclosure !== false) {
     failures.push(`${paths.contract}: route owner must not authorize disclosure`);
-  }
-  if (contract.compatibility?.storefront_route_mounted !== false) {
-    failures.push(`${paths.contract}: host mount must remain out of scope`);
   }
   if (contract.compatibility?.seo_or_hreflang_changed !== false) {
     failures.push(`${paths.contract}: SEO and hreflang must remain out of scope`);

@@ -172,7 +172,7 @@ requireText(
 requireText(orchestration, ".read_order_projection(", "Order projection read");
 requireText(
   orchestration,
-  ".list_fulfillment_projections(",
+  "read_complete_order_shipment_history(",
   "existing Fulfillment projection reads",
 );
 requireText(

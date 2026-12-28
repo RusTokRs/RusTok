@@ -16,6 +16,7 @@ fn graphql_schema_exposes_idempotent_topic_merge_command() {
     .extension(ForumGraphqlErrorExtension)
     .finish();
     let sdl = schema.sdl();
+    assert!(sdl.contains("mergeForumTopic(targetTopicId: UUID!, input: MergeForumTopicGraphqlInput!)"));
 
     for marker in [
         "mergeForumTopic",
@@ -41,13 +42,13 @@ fn graphql_schema_exposes_idempotent_topic_merge_command() {
 }
 
 #[test]
-fn graphql_merge_adapter_uses_routed_tenant_manage_scope_and_owner_service() {
+fn graphql_merge_adapter_uses_admitted_storage_and_owner_service() {
     for marker in [
         "require_module_enabled(ctx, MODULE_SLUG).await?",
         "Permission::FORUM_TOPICS_MANAGE",
         "Permission denied: forum_topics:manage required",
-        "resolve_tenant_scope",
-        "ForumTopicMergeService::new(db.clone(), event_bus.clone())",
+        "StorageScope::graphql(ctx, None)?",
+        "ForumTopicMergeService::new(db.clone(), event_bus.clone(), storage)",
         ".merge_topic(",
         "SecurityContext::from_permission_snapshot",
         "operation_id: input.operation_id",
@@ -63,4 +64,5 @@ fn graphql_merge_adapter_uses_routed_tenant_manage_scope_and_owner_service() {
     assert!(!TOPIC_MERGE_GRAPHQL.contains("ForumTopicMoveService"));
     assert!(!TOPIC_MERGE_GRAPHQL.contains("resolve_canonical_topic"));
     assert!(!TOPIC_MERGE_GRAPHQL.contains("forum_topic_merge_operations"));
+    assert!(!TOPIC_MERGE_GRAPHQL.split("#[cfg(test)]").next().unwrap().contains("tenant_id"));
 }

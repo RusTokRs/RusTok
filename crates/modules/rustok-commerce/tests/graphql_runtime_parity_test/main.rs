@@ -6,9 +6,9 @@ use rustok_cart::CartService;
 use rustok_cart::dto::{
     AddCartLineItemInput, CartLineFulfillmentRequirement, CreateCartInput, SetCartAdjustmentInput,
 };
+use rustok_commerce::ShippingProfileService;
 use rustok_commerce::dto::{CompleteCheckoutInput, ShippingProfileTranslationInput};
 use rustok_commerce::graphql::{CommerceMutation, CommerceQuery};
-use rustok_commerce::{CheckoutService, ShippingProfileService};
 use rustok_customer::CustomerService;
 use rustok_customer::dto::CreateCustomerInput;
 use rustok_fulfillment::FulfillmentService;
@@ -41,8 +41,11 @@ use std::str::FromStr;
 use std::sync::Arc;
 use uuid::Uuid;
 
+#[path = "../support/staged_checkout.rs"]
+mod staged_checkout_fixture;
 #[path = "../support/mod.rs"]
 mod support;
+use staged_checkout_fixture::StagedCheckoutFixture;
 
 type CommerceSchema = Schema<CommerceQuery, CommerceMutation, EmptySubscription>;
 
@@ -116,7 +119,7 @@ async fn setup_checkout() -> (
     DatabaseConnection,
     CatalogService,
     CartService,
-    CheckoutService,
+    StagedCheckoutFixture,
     FulfillmentService,
 ) {
     let db = setup_test_db().await;
@@ -127,24 +130,16 @@ async fn setup_checkout() -> (
         db.clone(),
         catalog_fixture(&db, event_bus.clone()),
         crate::support::native_cart_shipping_runtime(db.clone()).cart_service(db.clone()),
-        CheckoutService::new(
+        StagedCheckoutFixture::new(
             db.clone(),
             event_bus.clone(),
-            rustok_test_host::storefront_languages(db.clone()),
-            std::sync::Arc::new(rustok_region::RegionService::new(db.clone())),
-            std::sync::Arc::new(
-                crate::support::native_cart_shipping_runtime(db.clone()).cart_service(db.clone()),
-            ),
-            std::sync::Arc::new(rustok_inventory::InventoryService::new(
-                crate::product_reference::availability(&db.clone()),
+            Arc::new(catalog_fixture(&db, event_bus.clone())),
+            rustok_inventory::in_process_inventory_checkout_ports(
+                crate::product_reference::availability(&db),
                 db.clone(),
                 event_bus.clone(),
-            )),
-            Arc::new(catalog_fixture(&db, event_bus)),
-        )
-        .with_stored_channel_admission(Some(
-            rustok_channel::ports::in_process_active_selection_port(db.clone()),
-        )),
+            ),
+        ),
         FulfillmentService::new(db),
     )
 }
@@ -572,6 +567,93 @@ fn build_schema_with_checkout_execution(
     pricing_region: Option<Arc<dyn rustok_region::RegionReadPort>>,
     execution: Option<Arc<dyn rustok_fulfillment_ports::CheckoutFulfillmentExecutionPort>>,
 ) -> CommerceSchema {
+    build_schema_with_checkout_owners(
+        db,
+        tenant,
+        request_context,
+        auth,
+        region,
+        pricing_region,
+        execution,
+        Some(
+            rustok_order::in_process_checkout_order_payment_settlement_port(
+                db.clone(),
+                mock_non_durable_event_bus(),
+            ),
+        ),
+    )
+}
+
+fn build_schema_with_checkout_owners(
+    db: &DatabaseConnection,
+    tenant: TenantContext,
+    request_context: RequestContext,
+    auth: Option<AuthContext>,
+    region: Option<Arc<dyn rustok_region::RegionReadPort>>,
+    pricing_region: Option<Arc<dyn rustok_region::RegionReadPort>>,
+    execution: Option<Arc<dyn rustok_fulfillment_ports::CheckoutFulfillmentExecutionPort>>,
+    settlement: Option<Arc<dyn rustok_order_ports::CheckoutOrderPaymentSettlementPort>>,
+) -> CommerceSchema {
+    build_schema_with_checkout_projection(
+        db,
+        tenant,
+        request_context,
+        auth,
+        region,
+        pricing_region,
+        execution,
+        settlement,
+        Some(
+            rustok_order::in_process_checkout_order_projection_read_port(
+                db.clone(),
+                mock_non_durable_event_bus(),
+                None,
+            ),
+        ),
+    )
+}
+
+fn build_schema_with_checkout_projection(
+    db: &DatabaseConnection,
+    tenant: TenantContext,
+    request_context: RequestContext,
+    auth: Option<AuthContext>,
+    region: Option<Arc<dyn rustok_region::RegionReadPort>>,
+    pricing_region: Option<Arc<dyn rustok_region::RegionReadPort>>,
+    execution: Option<Arc<dyn rustok_fulfillment_ports::CheckoutFulfillmentExecutionPort>>,
+    settlement: Option<Arc<dyn rustok_order_ports::CheckoutOrderPaymentSettlementPort>>,
+    projection: Option<Arc<dyn rustok_order_ports::CheckoutOrderProjectionReadPort>>,
+) -> CommerceSchema {
+    build_schema_with_checkout_lifecycle(
+        db,
+        tenant,
+        request_context,
+        auth,
+        region,
+        pricing_region,
+        execution,
+        settlement,
+        projection,
+        Some(rustok_order::in_process_checkout_order_lifecycle_binding(
+            db.clone(),
+            mock_non_durable_event_bus(),
+            None,
+        )),
+    )
+}
+
+fn build_schema_with_checkout_lifecycle(
+    db: &DatabaseConnection,
+    tenant: TenantContext,
+    request_context: RequestContext,
+    auth: Option<AuthContext>,
+    region: Option<Arc<dyn rustok_region::RegionReadPort>>,
+    pricing_region: Option<Arc<dyn rustok_region::RegionReadPort>>,
+    execution: Option<Arc<dyn rustok_fulfillment_ports::CheckoutFulfillmentExecutionPort>>,
+    settlement: Option<Arc<dyn rustok_order_ports::CheckoutOrderPaymentSettlementPort>>,
+    projection: Option<Arc<dyn rustok_order_ports::CheckoutOrderProjectionReadPort>>,
+    lifecycle: Option<rustok_order_ports::CheckoutOrderLifecycleBinding>,
+) -> CommerceSchema {
     let event_bus = mock_non_durable_event_bus();
     let cart_shipping = crate::support::native_cart_shipping_runtime(db.clone());
     // Explicit detached fixture composition. Product capabilities are no longer
@@ -610,10 +692,49 @@ fn build_schema_with_checkout_execution(
         .unwrap();
 
     let host = rustok_api::HostRuntimeContext::new(db.clone())
+        .with_shared_value(rustok_payment::in_process_payment_collection_port(
+            db.clone(),
+        ))
         .with_shared_value(
-            rustok_commerce::graphql_runtime::CommerceOrderReadRuntime::in_process(
+            rustok_payment::in_process_payment_admin_collection_command_port(
+                db.clone(),
+                rustok_payment::providers::PaymentProviderRegistry::with_manual_provider(),
+                rustok_commerce::checkout_execution_admission_port(db.clone()),
+            ),
+        )
+        .with_shared_value(
+            rustok_payment::in_process_payment_admin_refund_command_port(
+                db.clone(),
+                rustok_payment::providers::PaymentProviderRegistry::with_manual_provider(),
+            ),
+        )
+        .with_shared_value(rustok_payment::in_process_payment_admin_read_port(
+            db.clone(),
+        ))
+        .with_shared_value(rustok_payment::in_process_payment_order_read_port(
+            db.clone(),
+        ))
+        .with_shared_value(rustok_payment::in_process_payment_cart_read_port(
+            db.clone(),
+        ))
+        .with_shared_value(
+            rustok_commerce::graphql_runtime::CommerceOrderReadRuntime::new(
+                rustok_order::in_process_order_read_port(db.clone(), event_bus.clone()),
+            ),
+        )
+        .with_shared_value(rustok_order::in_process_order_admin_command_port(
+            db.clone(),
+            event_bus.clone(),
+        ))
+        .with_shared_value(rustok_order::in_process_order_post_order_command_port(
+            db.clone(),
+            event_bus.clone(),
+        ))
+        .with_shared_value(
+            rustok_order::in_process_order_cancellation_transaction_port(
                 db.clone(),
                 event_bus.clone(),
+                None,
             ),
         )
         // Detached fixtures explicitly opt out of physical stock movement.
@@ -631,6 +752,9 @@ fn build_schema_with_checkout_execution(
             ),
         ))
         .with_shared_value(execution)
+        .with_shared_value(settlement)
+        .with_shared_value(projection)
+        .with_shared_value(lifecycle)
         .with_shared_value(Some(rustok_fulfillment_ports::ShippingOptionReadBinding {
             storefront: rustok_fulfillment::in_process_shipping_option_read_port(db.clone()),
             admin: rustok_fulfillment::in_process_shipping_option_admin_read_port(db.clone()),
@@ -815,30 +939,6 @@ fn admin_order_mutation(
           ) {{
             status
             deliveredNote
-          }}
-          shipOrder(
-            tenantId: "{tenant_id}",
-            userId: "{actor_id}",
-            id: "{order_id}",
-            input: {{
-              trackingNumber: "TRACK-789"
-              carrier: "manual"
-            }}
-          ) {{
-            status
-            trackingNumber
-            carrier
-          }}
-          deliverOrder(
-            tenantId: "{tenant_id}",
-            userId: "{actor_id}",
-            id: "{order_id}",
-            input: {{
-              deliveredSignature: "signed-by-customer"
-            }}
-          ) {{
-            status
-            deliveredSignature
           }}
         }}
         "#

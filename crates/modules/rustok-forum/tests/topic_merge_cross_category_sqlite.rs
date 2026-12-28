@@ -216,9 +216,13 @@ async fn cross_category_topic_merge_transfers_published_reply_counters_once() ->
         source_topic_id,
         reason: "Consolidate discussions under the retained target category".to_string(),
     };
-    let service = ForumTopicMergeService::new(db.clone(), event_bus);
+    let service = ForumTopicMergeService::new(
+        db.clone(),
+        event_bus,
+        rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+    );
     let merged = service
-        .merge_topic(tenant_id, target_topic_id, admin.clone(), input.clone())
+        .merge_topic(target_topic_id, admin.clone(), input.clone())
         .await?;
 
     assert_eq!(merged.operation_id, operation_id);
@@ -294,7 +298,7 @@ async fn cross_category_topic_merge_transfers_published_reply_counters_once() ->
     );
 
     let replay = service
-        .merge_topic(tenant_id, target_topic_id, admin, input)
+        .merge_topic(target_topic_id, admin, input)
         .await?;
     assert_eq!(replay, merged);
     assert_category_counters(&db, tenant_id, source_category_id, 0, 0).await?;
@@ -356,10 +360,13 @@ async fn cross_category_topic_merge_rolls_back_on_source_counter_drift() -> Test
 
     let baseline_projection_ids = projection_root_ids(&db, tenant_id).await?;
     let baseline_events = merge_event_count(&db, tenant_id).await?;
-    let service = ForumTopicMergeService::new(db.clone(), event_bus);
+    let service = ForumTopicMergeService::new(
+        db.clone(),
+        event_bus,
+        rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+    );
     let result = service
         .merge_topic(
-            tenant_id,
             target_topic_id,
             admin,
             MergeForumTopicInput {

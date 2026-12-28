@@ -2,11 +2,10 @@ use super::forum_channel_enabled;
 use crate::topic_read_transport::validate_forum_read_context;
 use async_graphql::{Context, Enum, ErrorExtensions, Object, Result, SimpleObject};
 use rustok_api::graphql::require_module_enabled;
-use rustok_api::{AuthContext, RequestContext, TenantContext};
+use rustok_api::{AuthContext, RequestContext, StorageScope};
 use rustok_core::SecurityContext;
 use rustok_core::events::TransactionalEventBus;
 use sea_orm::DatabaseConnection;
-use uuid::Uuid;
 
 use crate::services::ForumTopicRouteTombstoneVisibilityService;
 use crate::{
@@ -27,13 +26,12 @@ impl ForumTopicRouteQuery {
     async fn forum_storefront_topic_route(
         &self,
         ctx: &Context<'_>,
-        tenant_id: Option<Uuid>,
         locale: String,
         short_id: String,
         slug: String,
     ) -> Result<Option<GqlForumStorefrontTopicRouteResolution>> {
         let Some(resolution) =
-            resolve_authorized_public_route(ctx, tenant_id, locale, short_id, slug, false).await?
+            resolve_authorized_public_route(ctx, locale, short_id, slug, false).await?
         else {
             return Ok(None);
         };
@@ -45,13 +43,12 @@ impl ForumTopicRouteQuery {
     async fn forum_storefront_topic_route_decision(
         &self,
         ctx: &Context<'_>,
-        tenant_id: Option<Uuid>,
         locale: String,
         short_id: String,
         slug: String,
     ) -> Result<Option<GqlForumStorefrontTopicRouteDecision>> {
         let Some(resolution) =
-            resolve_authorized_public_route(ctx, tenant_id, locale, short_id, slug, true).await?
+            resolve_authorized_public_route(ctx, locale, short_id, slug, true).await?
         else {
             return Ok(None);
         };
@@ -92,7 +89,6 @@ pub struct GqlForumStorefrontTopicRouteDecision {
 
 async fn resolve_authorized_public_route(
     ctx: &Context<'_>,
-    requested_tenant_id: Option<Uuid>,
     locale: String,
     short_id: String,
     slug: String,
@@ -101,16 +97,15 @@ async fn resolve_authorized_public_route(
     require_module_enabled(ctx, MODULE_SLUG).await?;
 
     let db = ctx.data::<DatabaseConnection>()?;
-    let tenant = ctx.data::<TenantContext>()?;
-    let tenant_id = super::resolve_tenant_scope(tenant, requested_tenant_id)?;
+    let (storage, default_locale) = StorageScope::graphql(ctx, None)?;
     validate_forum_read_context(
-        tenant_id,
+        storage.for_adapter(),
         ctx.data_opt::<AuthContext>(),
         ctx.data_opt::<RequestContext>(),
     )?;
     if ctx.data_opt::<AuthContext>().is_none()
         && !super::forum_graphql_runtime(ctx)
-            .anonymous_reading_allowed(tenant_id)
+            .anonymous_reading_allowed(storage.for_adapter())
             .await?
     {
         return Ok(None);
@@ -120,7 +115,7 @@ async fn resolve_authorized_public_route(
     }
 
     let resolution = match ForumTopicRouteService::new(db.clone())
-        .resolve(tenant_id, &locale, &short_id, &slug)
+        .resolve(storage, &locale, &short_id, &slug)
         .await
     {
         Ok(resolution) => resolution,
@@ -140,7 +135,7 @@ async fn resolve_authorized_public_route(
             )
         })?;
         let disclose = ForumTopicRouteTombstoneVisibilityService::new(db.clone())
-            .can_disclose_public_gone(tenant_id, topic_id, public_channel_slug(ctx).as_deref())
+            .can_disclose_public_gone(storage, topic_id, public_channel_slug(ctx).as_deref())
             .await?;
         return Ok(disclose.then_some(resolution));
     }
@@ -160,27 +155,27 @@ async fn resolve_authorized_public_route(
         let audience_context = topic_read_audience_port_context(
             ForumTopicReadTransport::Graphql,
             ForumTopicReadOperation::SelectedTopic,
-            tenant_id,
+            storage.for_adapter(),
             auth,
             ctx.data_opt::<RequestContext>(),
             canonical.locale.as_str(),
         )?;
         service
             .get_authenticated_storefront_visible_with_audience_context(
-                tenant_id,
+                storage.for_adapter(),
                 security,
                 audience_context,
                 canonical.topic_id,
-                Some(tenant.default_locale.as_str()),
+                Some(default_locale),
             )
             .await
     } else {
         service
             .get_public_storefront_visible_with_locale_fallback(
-                tenant_id,
+                storage.for_adapter(),
                 canonical.topic_id,
                 canonical.locale.as_str(),
-                Some(tenant.default_locale.as_str()),
+                Some(default_locale),
                 public_channel_slug(ctx).as_deref(),
             )
             .await

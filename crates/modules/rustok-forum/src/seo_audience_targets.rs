@@ -101,9 +101,11 @@ impl SeoTargetProvider for ForumCategorySeoTargetProvider {
 
         let candidate = match parse_canonical_forum_route(request.route)? {
             Some(CanonicalForumRoute::Category { locale, slug }) => {
+                let storage =
+                    crate::services::storage_scope(tenant_id).map_err(SeoTargetError::provider)?;
                 let resolution = match crate::seo_targets::seo_category_route_service(runtime)
                     .resolve(
-                        tenant_id,
+                        storage,
                         locale.as_str(),
                         slug.as_str(),
                         Some(default_locale),
@@ -180,6 +182,8 @@ impl SeoTargetProvider for ForumCategorySeoTargetProvider {
         // category that the public owner would hide; never forward that cursor or
         // return a sparse page when hidden candidates separate visible ones.
         let limit = request.limit.clamp(1, MAX_FORUM_READ_LIMIT) as usize;
+        let storage =
+            crate::services::storage_scope(tenant_id).map_err(SeoTargetError::provider)?;
         let route_service = crate::seo_targets::seo_category_route_service(runtime);
         let mut scan_after = request.after.map(str::to_owned);
         let mut visible = Vec::with_capacity(limit);
@@ -215,7 +219,7 @@ impl SeoTargetProvider for ForumCategorySeoTargetProvider {
                 }
                 let descriptor = route_service
                     .canonical_descriptor(
-                        tenant_id,
+                        storage,
                         candidate.target_id,
                         candidate.effective_locale.as_str(),
                         Some(default_locale),
@@ -281,6 +285,8 @@ impl SeoTargetProvider for ForumCategorySeoTargetProvider {
         let candidates = category_provider()
             .sitemap_candidates(runtime, request)
             .await?;
+        let storage =
+            crate::services::storage_scope(tenant_id).map_err(SeoTargetError::provider)?;
         let route_service = crate::seo_targets::seo_category_route_service(runtime);
         let mut visible = Vec::with_capacity(candidates.len());
         for mut candidate in candidates {
@@ -299,7 +305,7 @@ impl SeoTargetProvider for ForumCategorySeoTargetProvider {
             }
             let descriptor = route_service
                 .canonical_descriptor(
-                    tenant_id,
+                    storage,
                     candidate.target_id,
                     candidate.locale.as_str(),
                     Some(default_locale),
@@ -383,8 +389,10 @@ impl SeoTargetProvider for ForumTopicSeoTargetProvider {
                 short_id,
                 slug,
             }) => {
+                let storage =
+                    crate::services::storage_scope(tenant_id).map_err(SeoTargetError::provider)?;
                 let resolution = match ForumTopicRouteService::new(runtime.db.clone())
-                    .resolve(tenant_id, locale.as_str(), short_id.as_str(), slug.as_str())
+                    .resolve(storage, locale.as_str(), short_id.as_str(), slug.as_str())
                     .await
                 {
                     Ok(resolution) => resolution,
@@ -555,6 +563,8 @@ impl SeoTargetProvider for ForumTopicSeoTargetProvider {
         let candidates = topic_provider()
             .sitemap_candidates(runtime, request)
             .await?;
+        let storage =
+            crate::services::storage_scope(tenant_id).map_err(SeoTargetError::provider)?;
         let route_service = ForumTopicRouteService::new(runtime.db.clone());
         let mut visible = Vec::with_capacity(candidates.len());
         for mut candidate in candidates {
@@ -573,7 +583,7 @@ impl SeoTargetProvider for ForumTopicSeoTargetProvider {
                 continue;
             }
             let descriptor = route_service
-                .canonical_descriptor(tenant_id, candidate.target_id, candidate.locale.as_str())
+                .canonical_descriptor(storage, candidate.target_id, candidate.locale.as_str())
                 .await
                 .map_err(SeoTargetError::provider)?;
             candidate.locale = descriptor.locale;
@@ -590,10 +600,11 @@ async fn rewrite_category_target(
     default_locale: &str,
     mut record: SeoLoadedTargetRecord,
 ) -> AnyResult<SeoLoadedTargetRecord> {
+    let storage = crate::services::storage_scope(tenant_id).map_err(SeoTargetError::provider)?;
     let service = crate::seo_targets::seo_category_route_service(runtime);
     let canonical = service
         .canonical_descriptor(
-            tenant_id,
+            storage,
             record.target_id,
             record.effective_locale.as_str(),
             Some(default_locale),
@@ -604,7 +615,7 @@ async fn rewrite_category_target(
     let mut alternates = BTreeMap::new();
     for locale in locales {
         let descriptor = service
-            .canonical_descriptor(tenant_id, record.target_id, locale.as_str(), None)
+            .canonical_descriptor(storage, record.target_id, locale.as_str(), None)
             .await
             .map_err(SeoTargetError::provider)?;
         if descriptor.locale != locale {
@@ -627,20 +638,17 @@ async fn rewrite_topic_target(
     _default_locale: &str,
     mut record: SeoLoadedTargetRecord,
 ) -> AnyResult<SeoLoadedTargetRecord> {
+    let storage = crate::services::storage_scope(tenant_id).map_err(SeoTargetError::provider)?;
     let service = ForumTopicRouteService::new(runtime.db.clone());
     let canonical = service
-        .canonical_descriptor(
-            tenant_id,
-            record.target_id,
-            record.effective_locale.as_str(),
-        )
+        .canonical_descriptor(storage, record.target_id, record.effective_locale.as_str())
         .await
         .map_err(SeoTargetError::provider)?;
     let locales = alternate_locales(&record)?;
     let mut alternates = BTreeMap::new();
     for locale in locales {
         let descriptor = service
-            .canonical_descriptor(tenant_id, record.target_id, locale.as_str())
+            .canonical_descriptor(storage, record.target_id, locale.as_str())
             .await
             .map_err(SeoTargetError::provider)?;
         if descriptor.locale != locale {

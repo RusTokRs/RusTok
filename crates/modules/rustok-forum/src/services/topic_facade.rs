@@ -241,28 +241,28 @@ impl TopicService {
 
     pub async fn resolve_canonical_topic(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         security: SecurityContext,
         topic_id: Uuid,
     ) -> ForumResult<ForumTopicCanonicalResolution> {
-        self.resolve_canonical_topic_for_security(tenant_id, &security, topic_id)
+        self.resolve_canonical_topic_for_security(storage, &security, topic_id)
             .await
     }
 
     async fn resolve_canonical_topic_for_security(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         security: &SecurityContext,
         topic_id: Uuid,
     ) -> ForumResult<ForumTopicCanonicalResolution> {
         enforce_scope(security, Resource::ForumTopics, Action::Read)?;
         let resolution = ForumTopicCanonicalResolutionService::new(self.db.clone())
-            .resolve_unchecked(tenant_id, topic_id)
+            .resolve_unchecked(storage, topic_id)
             .await?;
         let visible = ForumTopicVisibilityService::new(self.db.clone())
             .with_taxonomy_port(self.taxonomy_port.clone())
             .is_topic_category_visible_to_viewer(
-                tenant_id,
+                storage.for_adapter(),
                 resolution.canonical_topic_id,
                 !security.is_public_read(),
             )
@@ -311,8 +311,9 @@ impl TopicService {
         locale: &str,
         fallback_locale: Option<&str>,
     ) -> ForumResult<(ForumTopicCanonicalResolution, TopicResponse)> {
+        let storage = super::storage_scope(tenant_id)?;
         let resolution = self
-            .resolve_canonical_topic_for_security(tenant_id, &security, topic_id)
+            .resolve_canonical_topic_for_security(storage, &security, topic_id)
             .await?;
         let response = self
             .inner
@@ -369,8 +370,9 @@ impl TopicService {
             channel_slug,
             !security.is_public_read(),
         )?;
+        let storage = super::storage_scope(tenant_id)?;
         let resolution = match self
-            .resolve_canonical_topic_for_security(tenant_id, &security, topic_id)
+            .resolve_canonical_topic_for_security(storage, &security, topic_id)
             .await
         {
             Ok(resolution) => resolution,
@@ -431,13 +433,13 @@ impl TopicService {
 
     pub async fn rename_slug(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         topic_id: Uuid,
         security: SecurityContext,
         input: RenameForumTopicSlugInput,
     ) -> ForumResult<ForumTopicSlugRenameResult> {
         self.inner
-            .rename_slug(tenant_id, topic_id, security, input)
+            .rename_slug(storage, topic_id, security, input)
             .await
     }
 
@@ -596,10 +598,10 @@ impl TopicService {
 
     pub(crate) async fn find_topic_for_update_in_tx(
         txn: &DatabaseTransaction,
-        tenant_id: Uuid,
+        storage: StorageScope,
         topic_id: Uuid,
     ) -> ForumResult<forum_topic::Model> {
-        topic_owner::TopicService::find_topic_for_update_in_tx(txn, tenant_id, topic_id).await
+        topic_owner::TopicService::find_topic_for_update_in_tx(txn, storage, topic_id).await
     }
 
     pub(crate) async fn adjust_reply_count_in_tx(

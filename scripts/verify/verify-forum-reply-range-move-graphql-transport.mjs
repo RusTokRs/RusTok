@@ -13,6 +13,8 @@ const paths = {
   graphql: "crates/modules/rustok-forum/src/graphql/topic_reply_range_move_mutation.rs",
   graphqlMod: "crates/modules/rustok-forum/src/graphql/mod.rs",
   owner: "crates/modules/rustok-forum/src/services/topic_reply_range_move.rs",
+  leptos: "crates/modules/rustok-forum/admin/src/transport/topic_reply_range_graphql_adapter.rs",
+  next: "apps/next-admin/packages/forum/src/api/topic-reply-range.ts",
   schemaTest: "crates/modules/rustok-forum/tests/reply_range_move_graphql_contract.rs",
   ownerRuntimeTest: "crates/modules/rustok-forum/tests/reply_range_move_sqlite.rs",
   docsIndex: "crates/modules/rustok-forum/docs/README.md",
@@ -48,8 +50,8 @@ assert.equal(contract.transport, "graphql");
 assert.equal(contract.owner_service, "ForumReplyRangeMoveService");
 assert.equal(contract.authorization.module_must_be_enabled, "forum");
 assert.equal(contract.authorization.required_permission, "forum_topics:manage");
-assert.equal(contract.authorization.tenant_is_derived_from_routed_TenantContext, true);
-assert.equal(contract.authorization.optional_tenant_argument_must_equal_routed_tenant, true);
+assert.equal(contract.authorization.storage_scope_source, "authenticated_request");
+assert.deepEqual(contract.command.arguments, ["sourceTopicId", "input"]);
 assert.equal(contract.command.field, "moveForumTopicReplyRange");
 assert.equal(contract.command.input_type, "MoveForumTopicReplyRangeGraphqlInput");
 assert.equal(contract.command.result_type, "GqlForumReplyRangeMove");
@@ -58,10 +60,6 @@ assert.equal(contract.receipt_result.returns_immutable_owner_receipt, true);
 assert.equal(contract.receipt_result.exact_replay_returns_same_result, true);
 assert.equal(contract.composition.resolver_contains_no_range_move_business_logic, true);
 assert.equal(contract.composition.raw_range_move_receipt_or_item_table_access_in_resolver, false);
-assert.equal(contract.compatibility.owner_command_changed, false);
-assert.equal(contract.compatibility.receipt_schema_changed, false);
-assert.equal(contract.compatibility.semantic_event_schema_changed, false);
-assert.equal(contract.compatibility.graphql_field_is_additive, true);
 assert.equal(ownerContract.contract, "forum_reply_range_move_owner_v1");
 assert.equal(ownerContract.task, "FORUM-21S");
 assert.equal(ownerContract.command, "move_reply_range");
@@ -72,10 +70,10 @@ includesAll(graphql, [
   "async fn move_forum_topic_reply_range(",
   "require_module_enabled(ctx, MODULE_SLUG).await?;",
   "Permission::FORUM_TOPICS_MANAGE",
-  // The mismatch wording is produced by the shared scope resolver the resolver must call.
-    "resolve_tenant_scope(tenant, tenant_id)?",
+  "StorageScope::graphql(ctx, None)?",
+  ".with_taxonomy_port(runtime.taxonomy_port())",
   "SecurityContext::from_permission_snapshot",
-  "ForumReplyRangeMoveService::new(db.clone(), event_bus.clone())",
+  "ForumReplyRangeMoveService::new(db.clone(), event_bus.clone(), storage)",
   ".move_reply_range(",
   "pub struct MoveForumTopicReplyRangeGraphqlInput",
   "pub struct GqlForumReplyRangeMove",
@@ -83,6 +81,8 @@ includesAll(graphql, [
 ], "reply-range GraphQL adapter");
 
 for (const forbidden of [
+  "tenant_id",
+  "TenantContext",
   "resolve_canonical_topic",
   "forum_reply_range_move_operations",
   "forum_reply_range_move_items",
@@ -93,6 +93,12 @@ for (const forbidden of [
 ]) {
   assert.ok(!graphql.includes(forbidden), `GraphQL adapter contains forbidden marker: ${forbidden}`);
 }
+
+const leptos = read(paths.leptos);
+const next = read(paths.next);
+assert.ok(leptos.includes("moveForumTopicReplyRange(sourceTopicId: $sourceTopicId, input: $input)"));
+assert.doesNotMatch(next, /tenantId|tenantSlug/);
+includesAll(next, ["moveForumTopicReplyRange(", "sourceTopicId: $sourceTopicId", "expectedSessionId: opts.expectedSessionId"], "Next admin command");
 
 includesAll(graphqlMod, [
   "mod topic_reply_range_move_mutation;",
@@ -107,7 +113,7 @@ includesAll(owner, [
   "Resource::ForumTopics, Action::Manage",
   "validate_parent_boundary_in_tx",
   "validate_equal_access_in_tx",
-  "insert_operation_in_tx",
+  ".insert_on::<forum_reply_range_move_operation::Entity>",
   'const FORUM_REPLY_RANGE_MOVE_EVENT_TYPE: &str = "forum.topic.reply_range_moved"',
 ], "reply-range owner");
 
@@ -117,7 +123,7 @@ includesAll(schemaTest, [
   '"MoveForumTopicReplyRangeGraphqlInput"',
   '"GqlForumReplyRangeMove"',
   '"startPosition"',
-  "graphql_reply_range_adapter_uses_routed_tenant_manage_scope_and_owner_service",
+  "graphql_reply_range_adapter_uses_admitted_storage_and_owner_service",
 ], "GraphQL schema contract");
 
 includesAll(ownerRuntimeTest, [
@@ -133,8 +139,7 @@ includesAll(docs, [
   "forum_topics:manage",
   "ForumReplyRangeMoveService::move_reply_range",
   "immutable owner receipt",
-  "FORUM-21` entry remains `planned`",
-  "No command above was run by the implementation agent",
+  "`StorageScope`",
 ], "FORUM-21T handoff");
 
 includesAll(ownerDocs, [
@@ -148,5 +153,5 @@ includesAll(docsIndex, [
 ], "Forum docs index");
 
 console.log(
-  "FORUM-21T reply-range GraphQL transport source is ready; maintainer execution and admin composition remain pending.",
+  "FORUM-21T reply-range GraphQL transport source is ready; runtime verification remains pending.",
 );

@@ -32,14 +32,12 @@ interface TopicPageProps {
 async function resolveTopicId(
   locale: string,
   slugParts: string[],
-  tenantId?: string | null,
   tenantSlug?: string | null,
   token?: string
 ): Promise<{ topicId: string | null; shouldRedirectTo?: string }> {
   if (slugParts.length === 2) {
     const [shortId, slug] = slugParts;
     const decision = await resolveStorefrontTopicRoute({
-      tenantId: tenantId ?? undefined,
       tenantSlug: tenantSlug ?? undefined,
       token,
       locale,
@@ -79,7 +77,7 @@ export async function generateMetadata({ params }: TopicPageProps): Promise<Meta
   const tenantSlug = getStorefrontTenantSlug();
   const tenantId = getStorefrontTenantId();
 
-  const { topicId } = await resolveTopicId(locale, slug, tenantId, tenantSlug);
+  const { topicId } = await resolveTopicId(locale, slug, tenantSlug);
 
   if (!topicId) {
     return {
@@ -136,7 +134,6 @@ export default async function ForumTopicPage({ params, searchParams }: TopicPage
   const { topicId, shouldRedirectTo } = await resolveTopicId(
     locale,
     slug,
-    tenantId,
     tenantSlug,
     token
   );

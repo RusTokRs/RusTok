@@ -51,12 +51,12 @@ for (const [source, value, label] of [
   [mountedOrders, '.with_deadline(', 'mounted deadline context'],
   [mountedOrders, '.with_idempotency_key(', 'mounted write attempt identity'],
 
-  [commerceRuntime, 'order_admin_command_runtime: rustok_order::OrderAdminCommandRuntime', 'Commerce Order command runtime field'],
-  [commerceRuntime, 'payment_order_read_runtime: rustok_payment::PaymentOrderReadRuntime', 'Commerce Payment Order read runtime field'],
+  [commerceRuntime, 'order_admin_command_runtime: rustok_order_ports::OrderAdminCommandRuntime', 'Commerce Order command runtime field'],
+  [commerceRuntime, 'payment_order_read_runtime: rustok_payment_ports::PaymentOrderReadRuntime', 'Commerce Payment Order read runtime field'],
   [commerceRuntime, 'fn order_admin_command_port(', 'Commerce Order command runtime accessor'],
   [commerceRuntime, 'fn payment_order_read_port(', 'Commerce Payment Order read runtime accessor'],
-  [commerceRuntime, '.shared_get::<rustok_order::OrderAdminCommandRuntime>()', 'Commerce host Order command requirement'],
-  [commerceRuntime, '.shared_get::<rustok_payment::PaymentOrderReadRuntime>()', 'Commerce host Payment Order read requirement'],
+  [commerceRuntime, 'selected_order_admin_command_from_host(runtime)', 'Commerce selected host Order command'],
+  [commerceRuntime, 'selected_payment_order_read_from_host(runtime)', 'Commerce host Payment Order read requirement'],
 
   [orderRoot, 'pub use admin_command::{', 'Order owner command exports'],
   [orderCommand, 'pub trait OrderAdminCommandPort', 'Order admin command capability'],
@@ -72,12 +72,12 @@ for (const [source, value, label] of [
 
   [fulfillmentRead, 'find_latest_fulfillment_by_order_projection', 'existing Fulfillment Order read capability'],
 
-  [serverComposition, 'host\n            .shared_get::<rustok_order::OrderAdminCommandRuntime>()', 'host-selected Order command preference'],
-  [serverComposition, '.or_else(|| server.shared_get::<rustok_order::OrderAdminCommandRuntime>())', 'server-shared Order command fallback'],
-  [serverComposition, 'rustok_order::OrderAdminCommandRuntime::in_process(', 'built-in Order command fallback'],
-  [serverComposition, '.or_else(|| host.shared_get::<rustok_payment::PaymentOrderReadRuntime>())', 'host-selected Payment read preference'],
-  [serverComposition, '.or_else(|| server.shared_get::<rustok_payment::PaymentOrderReadRuntime>())', 'server-shared Payment read fallback'],
-  [serverComposition, 'rustok_payment::PaymentOrderReadRuntime::in_process(server.db_clone())', 'built-in Payment read fallback'],
+  [serverComposition, 'host.shared_get::<OrderAdminCommandRuntime>()', 'host-selected Order command preference'],
+  [serverComposition, 'shared_get::<OrderAdminCommandRuntime>()', 'server-shared Order command fallback'],
+  [serverComposition, 'rustok_order::in_process_order_admin_command_port_with_runtime(', 'built-in Order command fallback'],
+  [serverComposition, 'shared_get::<PaymentOrderReadRuntime>()', 'host-selected Payment read preference'],
+  [serverComposition, 'shared_get::<PaymentOrderReadRuntime>()', 'server-shared Payment read fallback'],
+  [serverComposition, 'rustok_payment::in_process_payment_order_read_port(', 'built-in Payment read fallback'],
 ]) requireText(source, value, label);
 
 for (const [source, value, label] of [
@@ -90,6 +90,16 @@ for (const [source, value, label] of [
   [mountedOrders, 'runtime.db_clone()', 'mounted raw DB capability escape'],
   [mountedOrders, 'runtime.event_bus()', 'mounted raw event bus capability escape'],
 ]) forbidText(source, value, label);
+
+const portableRuntime = read('crates/modules/rustok-order/ports/src/admin_command.rs');
+requireText(portableRuntime, 'command_port: Option<Arc<dyn OrderAdminCommandPort>>', 'portable selected command authority');
+requireText(serverComposition, 'if !native_order_admin', 'only native host selection may construct a transaction participant');
+forbidText(commerceRuntime, 'rustok_order::OrderAdminCommandRuntime', 'native Order command carrier');
+const commerceManifest = read('crates/modules/rustok-commerce/Cargo.toml');
+const productionManifest = commerceManifest.split('[dev-dependencies]')[0];
+forbidText(productionManifest, 'dep:rustok-order"', 'native Order production feature');
+if (/^rustok-order\s*=/m.test(productionManifest)) failures.push('Commerce native Order must remain dev-only');
+requireText(productionManifest, 'rustok-order-ports =', 'Commerce public Order package');
 
 if (failures.length > 0) {
   console.error('Commerce admin Order owner-port cutover verification failed:');

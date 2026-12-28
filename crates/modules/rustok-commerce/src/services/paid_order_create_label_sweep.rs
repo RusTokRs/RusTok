@@ -1,12 +1,14 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
-use rustok_api::PortError;
+use rustok_api::{PLATFORM_FALLBACK_LOCALE, PortActor, PortContext, PortError};
 use rustok_fulfillment_ports::{
     PAID_LABEL_SWEEP_PAGE_LIMIT, PaidOrderLabelRecoveryPort, PaidOrderLabelSweepRequest,
     PendingCreateLabelSweepEntry, validate_paid_label_sweep_page,
 };
-use rustok_order::OrderService;
-use sea_orm::DatabaseConnection;
+use rustok_order_ports::{
+    PAID_ORDER_ADMISSION_ACTOR, PaidOrderAdmissionReadPort, ReadPaidOrderAdmissionRequest,
+    validate_paid_order_admission_snapshot,
+};
 use std::sync::Arc;
 use uuid::Uuid;
 
@@ -25,13 +27,16 @@ pub struct PaidOrderCreateLabelSweepReport {
 /// listener was unavailable.
 #[derive(Clone)]
 pub struct PaidOrderCreateLabelSweepService {
-    db: DatabaseConnection,
+    admission: Arc<dyn PaidOrderAdmissionReadPort>,
     port: Arc<dyn PaidOrderLabelRecoveryPort>,
 }
 
 impl PaidOrderCreateLabelSweepService {
-    pub fn new(db: DatabaseConnection, port: Arc<dyn PaidOrderLabelRecoveryPort>) -> Self {
-        Self { db, port }
+    pub fn new(
+        admission: Arc<dyn PaidOrderAdmissionReadPort>,
+        port: Arc<dyn PaidOrderLabelRecoveryPort>,
+    ) -> Self {
+        Self { admission, port }
     }
 
     pub async fn process_pending_once(
@@ -60,28 +65,37 @@ impl PaidOrderCreateLabelSweepService {
                 break;
             }
 
-            let mut order_ids_by_tenant: HashMap<Uuid, Vec<Uuid>> = HashMap::new();
+            let mut order_ids_by_tenant: HashMap<Uuid, HashSet<Uuid>> = HashMap::new();
             for entry in &page.entries {
                 if let PendingCreateLabelSweepEntry::Ready(operation) = entry {
                     order_ids_by_tenant
                         .entry(operation.tenant_id)
                         .or_default()
-                        .push(operation.order_id);
+                        .insert(operation.order_id);
                 }
             }
 
             let mut paid_orders_by_tenant = HashMap::with_capacity(order_ids_by_tenant.len());
             for (tenant_id, order_ids) in order_ids_by_tenant {
-                let paid_ids =
-                    OrderService::filter_paid_order_ids_with_db(&self.db, tenant_id, &order_ids)
-                        .await
-                        .map_err(|_| {
-                            PortError::unavailable(
-                                "order.paid_label_admission_unavailable",
-                                "order payment admission is temporarily unavailable",
-                            )
-                        })?;
-                paid_orders_by_tenant.insert(tenant_id, paid_ids);
+                let mut order_ids: Vec<_> = order_ids.into_iter().collect();
+                order_ids.sort_unstable();
+                let request = ReadPaidOrderAdmissionRequest { order_ids };
+                let context = PortContext::new(
+                    tenant_id.to_string(),
+                    PortActor::service(PAID_ORDER_ADMISSION_ACTOR),
+                    PLATFORM_FALLBACK_LOCALE,
+                    format!("paid-order-admission:{tenant_id}"),
+                )
+                .with_deadline(std::time::Duration::from_secs(5));
+                let snapshot = self
+                    .admission
+                    .read_paid_order_admission(context, request.clone())
+                    .await?;
+                validate_paid_order_admission_snapshot(tenant_id, &request, &snapshot)?;
+                paid_orders_by_tenant.insert(
+                    tenant_id,
+                    snapshot.paid_order_ids.into_iter().collect::<HashSet<_>>(),
+                );
             }
 
             for entry in page.entries {

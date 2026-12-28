@@ -10,7 +10,6 @@ use rustok_api::{AuthContext, TenantContext};
 pub use rustok_api::{AuthContextExtension, TenantContextExtension};
 use rustok_test_utils::db::setup_test_db;
 use rustok_test_utils::mock_non_durable_event_bus;
-pub use sea_orm::ConnectionTrait;
 use serde_json::json;
 use std::ops::Deref;
 pub use std::str::FromStr;

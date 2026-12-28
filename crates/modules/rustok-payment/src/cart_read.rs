@@ -28,25 +28,6 @@ pub fn in_process_payment_cart_read_port(db: DatabaseConnection) -> Arc<dyn Paym
     Arc::new(InProcessPaymentCartReadPort::new(db))
 }
 
-#[derive(Clone)]
-pub struct PaymentCartReadRuntime {
-    read_port: Arc<dyn PaymentCartReadPort>,
-}
-
-impl PaymentCartReadRuntime {
-    pub fn new(read_port: Arc<dyn PaymentCartReadPort>) -> Self {
-        Self { read_port }
-    }
-
-    pub fn in_process(db: DatabaseConnection) -> Self {
-        Self::new(in_process_payment_cart_read_port(db))
-    }
-
-    pub fn read_port(&self) -> Arc<dyn PaymentCartReadPort> {
-        self.read_port.clone()
-    }
-}
-
 #[async_trait]
 impl PaymentCartReadPort for InProcessPaymentCartReadPort {
     async fn find_reusable_collection_by_cart(
@@ -90,10 +71,15 @@ impl PaymentCartReadPort for InProcessPaymentCartReadPort {
             ));
         }
 
-        self.inner
+        let response = self
+            .inner
             .find_reusable_collection_by_cart(tenant_id, request.cart_id)
             .await
-            .map_err(|error| map_payment_error(&context, OPERATION, request.cart_id, error))
+            .map_err(|error| map_payment_error(&context, OPERATION, request.cart_id, error))?;
+        rustok_payment_ports::validate_reusable_payment_collection_response(
+            tenant_id, &request, &response,
+        )?;
+        Ok(response)
     }
 }
 

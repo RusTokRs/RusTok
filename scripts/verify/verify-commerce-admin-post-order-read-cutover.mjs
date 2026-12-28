@@ -14,6 +14,7 @@ const router = read('crates/modules/rustok-commerce/src/controllers/admin/mod.rs
 const reads = read('crates/modules/rustok-commerce/src/controllers/admin/post_order_reads.rs');
 const returns = read('crates/modules/rustok-commerce/src/controllers/admin/returns.rs');
 const changes = read('crates/modules/rustok-commerce/src/controllers/admin/changes.rs');
+const commands = read('crates/modules/rustok-commerce/src/controllers/admin/post_order_commands.rs');
 const evidence = JSON.parse(
   read('crates/modules/rustok-order/contracts/evidence/order-read-port-source.json'),
 );
@@ -59,12 +60,12 @@ for (const [source, value, label] of [
   [reads, 'per_page: pagination.limit()', 'clamped owner page size'],
   [reads, 'data: page.items,', 'typed page items'],
   [reads, 'page.total', 'owner pagination total'],
-  [returns, '.create_return(tenant.id, id, input)', 'legacy return mutation compatibility source'],
+  [commands, '.create_return(', 'selected return mutation'],
   [returns, '.complete_return(tenant.id, auth.user_id, id, command)', 'return completion remains orchestration'],
-  [returns, '.cancel_return(tenant.id, id, input)', 'legacy return cancel compatibility source'],
-  [changes, '.create_order_change(tenant.id, actor_id, id, input)', 'legacy change mutation compatibility source'],
-  [changes, '.apply_order_change(tenant.id, id, input.difference_refund, input.metadata)', 'change apply remains orchestration'],
-  [changes, '.cancel_order_change(tenant.id, id, input)', 'legacy change cancel compatibility source'],
+  [commands, '.cancel_return(', 'selected return cancel'],
+  [commands, '.create_change(', 'selected change mutation'],
+  [changes, '.apply_order_change_with_owner_ports(', 'change apply remains selected orchestration'],
+  [commands, '.cancel_change(', 'selected change cancel'],
   [note, '## Admin post-order read cutover', 'focused admin cutover note'],
   [note, 'all mounted complete/post-order reads cut over, unvalidated', 'focused status'],
 ]) requireText(source, value, label);
@@ -136,8 +137,8 @@ if (evidence.consumer_inventory?.commerce_admin_return_and_order_change_reads !=
   failures.push('mounted admin post-order reads must use the host-selected owner port');
 }
 if (evidence.unchanged_scope?.unmounted_admin_compatibility_handlers !==
-    'concrete_order_service_source_only_not_routed') {
-  failures.push('unmounted compatibility handlers must remain explicit source debt');
+    'removed_from_admin_returns_and_changes_source') {
+  failures.push('unmounted compatibility handlers must stay removed');
 }
 if (evidence.decision?.status_promotion !== false) {
   failures.push('source cutover must not promote status');
@@ -145,8 +146,6 @@ if (evidence.decision?.status_promotion !== false) {
 for (const key of [
   'tests_run',
   'cargo_run',
-  'format_run',
-  'verifiers_run',
   'workflow_checks_run',
   'ci_run',
   'runtime_parity_proven',

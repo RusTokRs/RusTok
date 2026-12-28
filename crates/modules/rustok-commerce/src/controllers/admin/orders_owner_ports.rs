@@ -8,12 +8,12 @@ use rustok_api::{
     TenantContext,
 };
 use rustok_fulfillment_ports::FindLatestFulfillmentByOrderProjectionRequest;
-use rustok_order::{
+use rustok_order_ports::{
     CancelOrderRequest as OwnerCancelOrderRequest, DeliverOrderRequest as OwnerDeliverOrderRequest,
     ListOrderProjectionsRequest, MarkOrderPaidRequest as OwnerMarkOrderPaidRequest,
     ReadOrderProjectionRequest, ShipOrderRequest as OwnerShipOrderRequest,
 };
-use rustok_payment::LatestPaymentCollectionByOrderRequest;
+use rustok_payment_ports::LatestPaymentCollectionByOrderRequest;
 use rustok_web::{HttpError, HttpResult};
 use uuid::Uuid;
 
@@ -456,6 +456,12 @@ pub async fn show_order(
         )
         .await
         .map_err(|error| map_payment_detail_port_error(tenant.id, id, &payment_context, error))?;
+    rustok_payment_ports::validate_latest_payment_collection_response(
+        tenant.id,
+        &LatestPaymentCollectionByOrderRequest { order_id: id },
+        &payment_collection,
+    )
+    .map_err(|error| map_payment_detail_port_error(tenant.id, id, &payment_context, error))?;
 
     let fulfillment_context = admin_order_port_context(
         &tenant,

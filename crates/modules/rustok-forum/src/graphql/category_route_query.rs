@@ -2,7 +2,7 @@ use super::forum_channel_enabled;
 use crate::topic_read_transport::validate_forum_read_context;
 use async_graphql::{Context, Enum, Object, Result, SimpleObject};
 use rustok_api::graphql::require_module_enabled;
-use rustok_api::{AuthContext, RequestContext, TenantContext};
+use rustok_api::{AuthContext, RequestContext, StorageScope};
 use rustok_core::SecurityContext;
 use sea_orm::DatabaseConnection;
 use uuid::Uuid;
@@ -27,12 +27,10 @@ impl ForumCategoryRouteQuery {
     async fn forum_storefront_category_route(
         &self,
         ctx: &Context<'_>,
-        tenant_id: Option<Uuid>,
         locale: String,
         slug: String,
     ) -> Result<Option<GqlForumStorefrontCategoryRouteResolution>> {
-        let Some(resolution) =
-            resolve_authorized_public_category_route(ctx, tenant_id, locale, slug).await?
+        let Some(resolution) = resolve_authorized_public_category_route(ctx, locale, slug).await?
         else {
             return Ok(None);
         };
@@ -75,23 +73,21 @@ pub struct GqlForumStorefrontCategoryRouteResolution {
 
 async fn resolve_authorized_public_category_route(
     ctx: &Context<'_>,
-    requested_tenant_id: Option<Uuid>,
     locale: String,
     slug: String,
 ) -> Result<Option<ForumCategoryRouteResolution>> {
     require_module_enabled(ctx, MODULE_SLUG).await?;
 
     let db = ctx.data::<DatabaseConnection>()?;
-    let tenant = ctx.data::<TenantContext>()?;
-    let tenant_id = super::resolve_tenant_scope(tenant, requested_tenant_id)?;
+    let (storage, default_locale) = StorageScope::graphql(ctx, None)?;
     validate_forum_read_context(
-        tenant_id,
+        storage.for_adapter(),
         ctx.data_opt::<AuthContext>(),
         ctx.data_opt::<RequestContext>(),
     )?;
     if ctx.data_opt::<AuthContext>().is_none()
         && !super::forum_graphql_runtime(ctx)
-            .anonymous_reading_allowed(tenant_id)
+            .anonymous_reading_allowed(storage.for_adapter())
             .await?
     {
         return Ok(None);
@@ -106,12 +102,7 @@ async fn resolve_authorized_public_category_route(
         .unwrap_or_default();
     let resolution = match runtime
         .category_route_service(db.clone())
-        .resolve(
-            tenant_id,
-            &locale,
-            &slug,
-            Some(tenant.default_locale.as_str()),
-        )
+        .resolve(storage, &locale, &slug, Some(default_locale))
         .await
     {
         Ok(resolution) => resolution,
@@ -128,27 +119,27 @@ async fn resolve_authorized_public_category_route(
         let audience_context = category_read_audience_port_context(
             ForumCategoryReadTransport::Graphql,
             ForumCategoryReadOperation::SelectedCategory,
-            tenant_id,
+            storage.for_adapter(),
             auth,
             ctx.data_opt::<RequestContext>(),
             resolution.canonical.locale.as_str(),
         )?;
         service
             .get_authenticated_storefront_list_visible_with_audience_context(
-                tenant_id,
+                storage.for_adapter(),
                 security,
                 audience_context,
                 resolution.canonical.category_id,
-                Some(tenant.default_locale.as_str()),
+                Some(default_locale),
             )
             .await
     } else {
         service
             .get_public_storefront_visible_with_locale_fallback(
-                tenant_id,
+                storage.for_adapter(),
                 resolution.canonical.category_id,
                 resolution.canonical.locale.as_str(),
-                Some(tenant.default_locale.as_str()),
+                Some(default_locale),
             )
             .await
     };

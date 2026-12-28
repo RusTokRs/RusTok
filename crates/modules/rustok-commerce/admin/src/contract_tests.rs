@@ -177,7 +177,15 @@ fn order_change_action_command_validation() {
     assert_eq!(cmd.change_id, "chg-1");
     assert_eq!(cmd.draft.metadata_json, "{\"source\":\"test\"}");
     assert_eq!(cmd.draft.reason, "Approved");
-    assert!(!cmd.draft.idempotency_key.is_empty());
+    // The serving Commerce executor derives the canonical receipt key from
+    // trusted tenant/actor and normalized intent. The UI draft carries only input.
+    assert_eq!(
+        serde_json::to_value(&cmd.draft).unwrap(),
+        serde_json::json!({
+            "metadata_json": "{\"source\":\"test\"}",
+            "reason": "Approved",
+        })
+    );
 }
 
 #[test]

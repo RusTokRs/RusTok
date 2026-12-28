@@ -2,11 +2,16 @@ use std::sync::Arc;
 
 use chrono::{DateTime, Duration, FixedOffset, Utc};
 use rust_decimal::Decimal;
+use rustok_api::{PortActor, PortContext, PortError, PortErrorKind};
 use rustok_core::events::TransactionalEventBus;
 use rustok_core::generate_id;
 use rustok_marketplace_balance_ports::MarketplaceLedgerCommandPort;
-use rustok_order::{OrderError, OrderResponse, OrderService};
-use rustok_payment::{PaymentCollectionResponse, PaymentError, PaymentService};
+use rustok_order_ports::{
+    CheckoutOrderProjectionReadPort, OrderResponse, ReadCheckoutOrderProjectionRequest,
+    validate_checkout_order_projection_response,
+};
+use rustok_payment::{PaymentError, PaymentService};
+use rustok_payment_ports::PaymentCollectionResponse;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, DatabaseConnection, EntityTrait, QueryFilter,
     QueryOrder, QuerySelect, Set,
@@ -94,8 +99,8 @@ pub enum MarketplacePaidEventInboxError {
     Operation(#[from] CheckoutOperationError),
     #[error(transparent)]
     Plan(#[from] CheckoutOrderPlanError),
-    #[error(transparent)]
-    Order(#[from] OrderError),
+    #[error("marketplace paid-event selected Order read failed (retryable={retryable})")]
+    OrderOwnerRead { retryable: bool },
     #[error(transparent)]
     Payment(#[from] PaymentError),
     #[error(transparent)]
@@ -108,12 +113,11 @@ impl MarketplacePaidEventInboxError {
             Self::NotReady(_) | Self::Busy(_) | Self::Database(_) => true,
             Self::Operation(CheckoutOperationError::Database(_))
             | Self::Plan(CheckoutOrderPlanError::Database(_))
-            | Self::Order(OrderError::Database(_))
             | Self::Payment(PaymentError::Database(_)) => true,
             Self::Operation(CheckoutOperationError::NotFound(_))
             | Self::Plan(CheckoutOrderPlanError::NotFound(_))
-            | Self::Order(OrderError::OrderNotFound(_))
             | Self::Payment(PaymentError::PaymentCollectionNotFound(_)) => true,
+            Self::OrderOwnerRead { retryable } => *retryable,
             Self::Financial(error) => error.retryable(),
             _ => false,
         }
@@ -128,9 +132,14 @@ impl MarketplacePaidEventInboxError {
             Self::Database(_)
             | Self::Operation(CheckoutOperationError::Database(_))
             | Self::Plan(CheckoutOrderPlanError::Database(_))
-            | Self::Order(OrderError::Database(_))
             | Self::Payment(PaymentError::Database(_)) => {
                 "marketplace_paid_event.storage_unavailable".to_string()
+            }
+            Self::OrderOwnerRead { retryable: true } => {
+                "marketplace_paid_event.order_owner_unavailable".to_string()
+            }
+            Self::OrderOwnerRead { retryable: false } => {
+                "marketplace_paid_event.order_owner_conflict".to_string()
             }
             Self::Financial(error) => error.code(),
             _ => "marketplace_paid_event.authoritative_state_conflict".to_string(),
@@ -487,7 +496,7 @@ pub struct MarketplacePaidEventInboxService {
     journal: MarketplacePaidEventInboxJournal,
     operation_journal: CheckoutOperationJournal,
     plan_journal: CheckoutOrderPlanJournal,
-    order_service: OrderService,
+    order_projection: Option<Arc<dyn CheckoutOrderProjectionReadPort>>,
     payment_service: PaymentService,
     financial_stage: CheckoutMarketplaceFinancialStage,
 }
@@ -497,23 +506,16 @@ impl MarketplacePaidEventInboxService {
         db: DatabaseConnection,
         event_bus: TransactionalEventBus,
         ledger_port: Arc<dyn MarketplaceLedgerCommandPort>,
+        order_projection: Option<Arc<dyn CheckoutOrderProjectionReadPort>>,
     ) -> Self {
         Self {
             journal: MarketplacePaidEventInboxJournal::new(db.clone()),
             operation_journal: CheckoutOperationJournal::new(db.clone(), event_bus.clone()),
             plan_journal: CheckoutOrderPlanJournal::new(db.clone()),
-            order_service: OrderService::new(db.clone(), event_bus),
+            order_projection,
             payment_service: PaymentService::new(db.clone()),
             financial_stage: CheckoutMarketplaceFinancialStage::new(db, ledger_port),
         }
-    }
-
-    pub fn with_order_native_runtime(
-        mut self,
-        runtime: Option<rustok_order::OrderServiceRuntime>,
-    ) -> Self {
-        self.order_service = self.order_service.with_native_runtime(runtime);
-        self
     }
 
     pub async fn ingest_and_process(
@@ -656,17 +658,29 @@ impl MarketplacePaidEventInboxService {
 
         let plan = self
             .plan_journal
-            .get(tenant_id, event.checkout_operation_id)
-            .await?;
-        let order = self
-            .order_service
-            .get_order_with_locale_fallback(
+            .find_bound(
                 tenant_id,
-                event.order_id,
-                plan.payload.context.locale.as_str(),
-                Some(plan.payload.context.default_locale.as_str()),
+                event.checkout_operation_id,
+                operation.snapshot_hash.as_deref(),
             )
-            .await?;
+            .await?
+            .ok_or(CheckoutOrderPlanError::NotFound(
+                event.checkout_operation_id,
+            ))?;
+        let order = read_paid_order_projection(
+            self.order_projection.as_deref(),
+            tenant_id,
+            event.id,
+            ReadCheckoutOrderProjectionRequest {
+                checkout_operation_id: event.checkout_operation_id,
+                expected_order_id: event.order_id,
+                expected_cart_id: operation.cart_id,
+                locale: Some(plan.payload.context.locale.clone()),
+                fallback_locale: Some(plan.payload.context.default_locale.clone()),
+            },
+            plan.payload.channel_slug.as_deref(),
+        )
+        .await?;
         let payment = self
             .payment_service
             .get_collection(tenant_id, event.payment_collection_id)
@@ -775,6 +789,43 @@ fn ensure_same_event(
     Ok(())
 }
 
+fn order_read_failure(error: PortError) -> MarketplacePaidEventInboxError {
+    MarketplacePaidEventInboxError::OrderOwnerRead {
+        retryable: error.retryable || error.kind == PortErrorKind::NotFound,
+    }
+}
+
+async fn read_paid_order_projection(
+    owner: Option<&dyn CheckoutOrderProjectionReadPort>,
+    tenant_id: Uuid,
+    inbox_id: Uuid,
+    request: ReadCheckoutOrderProjectionRequest,
+    channel: Option<&str>,
+) -> MarketplacePaidEventInboxResult<OrderResponse> {
+    let owner = owner.ok_or(MarketplacePaidEventInboxError::OrderOwnerRead { retryable: true })?;
+    let mut context = PortContext::new(
+        tenant_id.to_string(),
+        PortActor::service("commerce-marketplace-paid-event"),
+        request
+            .locale
+            .as_deref()
+            .unwrap_or(rustok_api::PLATFORM_FALLBACK_LOCALE),
+        format!("marketplace-paid-event:{inbox_id}"),
+    )
+    .with_causation_id(request.checkout_operation_id.to_string())
+    .with_deadline(std::time::Duration::from_secs(5));
+    if let Some(channel) = channel {
+        context = context.with_channel(channel);
+    }
+    let order = owner
+        .read_checkout_order(context, request.clone())
+        .await
+        .map_err(order_read_failure)?;
+    validate_checkout_order_projection_response(tenant_id, &request, &order)
+        .map_err(order_read_failure)?;
+    Ok(order)
+}
+
 fn validate_authoritative_state(
     event: &marketplace_paid_event_inbox::Model,
     operation: &crate::entities::checkout_operation::Model,
@@ -789,12 +840,18 @@ fn validate_authoritative_state(
         .and_then(|value| value.get("operation_id"))
         .and_then(Value::as_str);
     let payment_checkout = payment.metadata.get("checkout");
+    let order_snapshot_hash = order
+        .metadata
+        .pointer("/checkout/snapshot_hash")
+        .and_then(Value::as_str);
     if operation.tenant_id != event.tenant_id
         || plan.tenant_id != event.tenant_id
         || plan.checkout_operation_id != event.checkout_operation_id
         || order.tenant_id != event.tenant_id
         || order.id != event.order_id
         || order_operation_id != Some(operation_id.as_str())
+        || operation.snapshot_hash.as_deref() != Some(plan.snapshot_hash.as_str())
+        || order_snapshot_hash != Some(plan.snapshot_hash.as_str())
         || payment.tenant_id != event.tenant_id
         || payment.id != event.payment_collection_id
         || payment.order_id != Some(event.order_id)
@@ -868,6 +925,175 @@ fn paid_event_hash(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    struct SelectedProjection {
+        seen: std::sync::Mutex<Vec<(PortContext, ReadCheckoutOrderProjectionRequest)>>,
+        response: Result<OrderResponse, PortError>,
+    }
+
+    #[async_trait::async_trait]
+    impl CheckoutOrderProjectionReadPort for SelectedProjection {
+        async fn read_checkout_order(
+            &self,
+            context: PortContext,
+            request: ReadCheckoutOrderProjectionRequest,
+        ) -> Result<OrderResponse, PortError> {
+            self.seen.lock().unwrap().push((context, request));
+            self.response.clone()
+        }
+    }
+
+    #[tokio::test]
+    async fn paid_event_requires_the_selected_exact_checkout_projection() {
+        let tenant_id = Uuid::new_v4();
+        let inbox_id = Uuid::new_v4();
+        let request = ReadCheckoutOrderProjectionRequest {
+            checkout_operation_id: Uuid::new_v4(),
+            expected_order_id: Uuid::new_v4(),
+            expected_cart_id: Uuid::new_v4(),
+            locale: Some("ru".into()),
+            fallback_locale: Some("en".into()),
+        };
+        let now = Utc::now();
+        let response = OrderResponse {
+            id: request.expected_order_id,
+            tenant_id,
+            status: "paid".into(),
+            payment_id: None,
+            payment_method: None,
+            channel_id: None,
+            channel_slug: None,
+            customer_id: None,
+            currency_code: "EUR".into(),
+            subtotal_amount: Decimal::ONE,
+            adjustment_total: Decimal::ZERO,
+            shipping_total: Decimal::ZERO,
+            total_amount: Decimal::ONE,
+            tax_total: Decimal::ZERO,
+            tax_included: false,
+            metadata: serde_json::json!({}),
+            tracking_number: None,
+            carrier: None,
+            cancellation_reason: None,
+            delivered_signature: None,
+            created_at: now,
+            updated_at: now,
+            confirmed_at: Some(now),
+            paid_at: Some(now),
+            shipped_at: None,
+            delivered_at: None,
+            cancelled_at: None,
+            line_items: vec![],
+            adjustments: vec![],
+            tax_lines: vec![],
+        };
+        let unavailable =
+            read_paid_order_projection(None, tenant_id, inbox_id, request.clone(), Some("web"))
+                .await
+                .unwrap_err();
+        assert!(unavailable.retryable());
+        assert_eq!(
+            unavailable.code(),
+            "marketplace_paid_event.order_owner_unavailable"
+        );
+
+        let selected = SelectedProjection {
+            seen: Default::default(),
+            response: Ok(response.clone()),
+        };
+        assert_eq!(
+            read_paid_order_projection(
+                Some(&selected),
+                tenant_id,
+                inbox_id,
+                request.clone(),
+                Some("web")
+            )
+            .await
+            .unwrap()
+            .id,
+            request.expected_order_id
+        );
+        {
+            let seen = selected.seen.lock().unwrap();
+            let [(context, actual)] = seen.as_slice() else {
+                panic!("exactly one selected read")
+            };
+            assert_eq!(actual, &request);
+            assert_eq!(context.tenant_id, tenant_id.to_string());
+            assert_eq!(
+                context.actor,
+                PortActor::service("commerce-marketplace-paid-event")
+            );
+            assert_eq!(context.locale, "ru");
+            assert_eq!(context.channel.as_deref(), Some("web"));
+            assert_eq!(
+                context.causation_id.as_deref(),
+                Some(request.checkout_operation_id.to_string().as_str())
+            );
+            assert_eq!(context.deadline_ms, Some(5000));
+        }
+        for forged in [
+            OrderResponse {
+                tenant_id: Uuid::new_v4(),
+                ..response.clone()
+            },
+            OrderResponse {
+                id: Uuid::new_v4(),
+                ..response.clone()
+            },
+            OrderResponse {
+                status: "unknown".into(),
+                ..response.clone()
+            },
+        ] {
+            let selected = SelectedProjection {
+                seen: Default::default(),
+                response: Ok(forged),
+            };
+            let error = read_paid_order_projection(
+                Some(&selected),
+                tenant_id,
+                inbox_id,
+                request.clone(),
+                None,
+            )
+            .await
+            .unwrap_err();
+            assert!(!error.retryable());
+            assert_eq!(error.code(), "marketplace_paid_event.order_owner_conflict");
+        }
+        for (error, retryable) in [
+            (
+                PortError::not_found("fixture.missing", "private storage detail"),
+                true,
+            ),
+            (
+                PortError::unavailable("fixture.offline", "private storage detail"),
+                true,
+            ),
+            (
+                PortError::conflict("fixture.identity", "private storage detail"),
+                false,
+            ),
+        ] {
+            let selected = SelectedProjection {
+                seen: Default::default(),
+                response: Err(error),
+            };
+            let error = read_paid_order_projection(
+                Some(&selected),
+                tenant_id,
+                inbox_id,
+                request.clone(),
+                None,
+            )
+            .await
+            .unwrap_err();
+            assert_eq!(error.retryable(), retryable);
+            assert!(!error.to_string().contains("private storage detail"));
+        }
+    }
 
     #[test]
     fn paid_event_hash_deterministic() {

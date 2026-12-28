@@ -292,13 +292,15 @@ struct RecordingCompensationEffect {
 }
 
 #[async_trait::async_trait]
-impl rustok_order::LocalCheckoutOrderCompensationEffect for RecordingCompensationEffect {
+impl rustok_order_ports::LocalCheckoutOrderCompensationEffect<sea_orm::DatabaseTransaction>
+    for RecordingCompensationEffect
+{
     async fn apply(
         &self,
         txn: &sea_orm::DatabaseTransaction,
         context: &PortContext,
         request: &CheckoutOrderCompensationRequest,
-        scope: &rustok_order::services::cancellation::OrderCancellationScope,
+        scope: &rustok_order_ports::OrderCancellationScope,
     ) -> Result<(), rustok_api::PortError> {
         self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         assert_eq!(scope.tenant_id.to_string(), context.tenant_id);

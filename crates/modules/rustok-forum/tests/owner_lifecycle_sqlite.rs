@@ -3,6 +3,7 @@ mod posting_cooldown;
 
 use std::sync::Arc;
 
+use rustok_api::StorageScope;
 use rustok_core::{MigrationSource, SecurityContext, UserRole};
 use rustok_forum::{
     CreateReplyInput, ForumError, ForumModule, ForumReplyRangeMoveService, ForumTopicMergeService,
@@ -275,9 +276,12 @@ async fn owner_topic_restore_rejects_merged_source_topic() {
     .await;
 
     let admin = SecurityContext::new(UserRole::Admin, Some(actor_id));
-    ForumTopicMergeService::new(db.clone(), event_bus(db.clone()))
+    ForumTopicMergeService::new(
+        db.clone(),
+        event_bus(db.clone()),
+        rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+    )
         .merge_topic(
-            tenant_id,
             target_topic_id,
             admin.clone(),
             MergeForumTopicInput {
@@ -790,9 +794,12 @@ async fn reply_relocation_rejects_tombstones_before_mutation() {
     )
     .await;
     assert!(matches!(
-        ForumReplyRangeMoveService::new(db.clone(), event_bus(db.clone()))
+        ForumReplyRangeMoveService::new(
+            db.clone(),
+            event_bus(db.clone()),
+            StorageScope::try_from(tenant_id).expect("fixture storage"),
+        )
             .move_reply_range(
-                tenant_id,
                 source,
                 admin.clone(),
                 MoveForumReplyRangeInput {
@@ -807,9 +814,12 @@ async fn reply_relocation_rejects_tombstones_before_mutation() {
         Err(ForumError::ReplyDeleted)
     ));
     assert!(matches!(
-        ForumTopicMergeService::new(db.clone(), event_bus(db.clone()))
+        ForumTopicMergeService::new(
+            db.clone(),
+            event_bus(db.clone()),
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+        )
             .merge_topic(
-                tenant_id,
                 target,
                 admin.clone(),
                 MergeForumTopicInput {

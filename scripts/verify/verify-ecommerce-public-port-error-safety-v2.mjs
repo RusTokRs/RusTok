@@ -751,7 +751,8 @@ forbidAll(storefrontStore, [
 ], 'storefront dynamic channel denial envelope');
 
 requireAll(storefrontStore, [
-  'The commerce module is not available for the current channel',
+  'The current storefront channel is unavailable',
+  'commerce_store_denied',
   'fn map_storefront_channel_error(',
   '"storefront channel resolution failed with bounded diagnostics"',
 ], 'storefront channel denial envelope');
@@ -1057,12 +1058,8 @@ const required = [
   [orderRecovery, [
     'correlation_id = %context.correlation_id',
     'operation,',
-    'code = "order.checkout_request_encoding_failed"',
-    'code = "order.checkout_hash_invalid"',
-    '"checkout hash evidence is invalid"',
     '"order request context is invalid"',
-    '"confirm_recovered_checkout_order"',
-    'hash_json(context, "encode_checkout_snapshot_hash"',
+    '"load_checkout_order"',
   ], 'order recovery'],
 ];
 

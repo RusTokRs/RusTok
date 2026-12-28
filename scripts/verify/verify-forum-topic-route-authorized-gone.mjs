@@ -18,6 +18,7 @@ const paths = {
   model: "crates/modules/rustok-forum/storefront/src/model.rs",
   graphqlAdapter:
     "crates/modules/rustok-forum/storefront/src/transport/graphql_adapter.rs",
+  nextApi: "apps/next-frontend/packages/rustok-forum/src/api/forum.ts",
   nativeAdapter:
     "crates/modules/rustok-forum/storefront/src/transport/native_server_adapter.rs",
   host: "apps/storefront/src/forum_topic_route.rs",
@@ -58,14 +59,15 @@ try {
 
 for (const marker of [
   "async fn forum_storefront_topic_route(",
-  "resolve_authorized_public_route(ctx, tenant_id, locale, short_id, slug, false)",
+  "resolve_authorized_public_route(ctx, locale, short_id, slug, false)",
   "ForumTopicRouteDisposition::Gone => return Ok(None)",
   "async fn forum_storefront_topic_route_decision(",
-  "resolve_authorized_public_route(ctx, tenant_id, locale, short_id, slug, true)",
+  "resolve_authorized_public_route(ctx, locale, short_id, slug, true)",
+  "StorageScope::graphql(ctx, None)?",
   "GqlForumStorefrontTopicRouteDecisionDisposition::Gone",
   "pub canonical: Option<GqlForumTopicRouteDescriptor>",
   "ForumTopicRouteTombstoneVisibilityService::new(db.clone())",
-  ".can_disclose_public_gone(",
+  ".can_disclose_public_gone(storage,",
   "public_channel_slug(ctx).as_deref()",
   "validate_forum_read_context(",
   "if !forum_channel_enabled(ctx).await?",
@@ -96,20 +98,19 @@ for (const marker of [
 ]) {
   requireText(source.model, marker, paths.model);
 }
-for (const marker of [
-  "forumStorefrontTopicRouteDecision",
-  "StorefrontForumTopicRouteDecision",
-]) {
-  requireText(source.graphqlAdapter, marker, paths.graphqlAdapter);
+for (const adapter of ["graphqlAdapter", "nextApi"]) {
+  const query = source[adapter].match(/query StorefrontForumTopicRouteDecision[\s\S]*?requestedLocale/)?.[0] ?? "";
+  requireText(query, "forumStorefrontTopicRouteDecision(locale: $locale, shortId: $shortId, slug: $slug)", paths[adapter]);
+  forbidText(query, "tenantId", paths[adapter]);
 }
 for (const marker of [
+  "StorageScope::admitted(&tenant, auth.as_ref(), None)",
   "ForumTopicRouteTombstoneVisibilityService",
-  ".can_disclose_public_gone(",
+  ".can_disclose_public_gone(storage,",
   "request.channel_slug.as_deref()",
   "StorefrontForumTopicRouteDisposition::Gone",
   "(StorefrontForumTopicRouteDisposition::Gone, None)",
   "validate_forum_read_context(",
-  "super::native_server_adapter::forum_channel_enabled(&runtime_ctx, tenant.id, &request)",
 ]) {
   requireText(source.nativeAdapter, marker, paths.nativeAdapter);
 }
@@ -136,6 +137,7 @@ if (nativeRouteStart < 0 || nativeRouteEnd < nativeRouteStart) {
   failures.push("native topic route owner region missing");
 }
 const nativeRoute = source.nativeAdapter.slice(nativeRouteStart, nativeRouteEnd);
+requireText(nativeRoute, "forum_channel_enabled(", paths.nativeAdapter);
 for (const [label, content] of [
   [paths.graphql, source.graphql],
   [paths.nativeAdapter, nativeRoute],
@@ -173,8 +175,8 @@ for (const marker of [
   requireText(source.docs, marker, paths.docs);
 }
 for (const marker of [
-  "legacy_field_changed",
-  "decision_field_additive",
+  "route_arguments",
+  "storage_scope_source",
   "gone_requires_deletion_time_public_snapshot",
   "gone_requires_latest_generation_of_currently_deleted_topic",
   "authenticated_requests_do_not_broaden_public_snapshot",
@@ -195,11 +197,9 @@ if (contract) {
   if (contract.task !== "FORUM-24K") {
     failures.push(`${paths.contract}: task must be FORUM-24K`);
   }
-  if (contract.graphql?.legacy_field_changed !== false) {
-    failures.push(`${paths.contract}: legacy GraphQL field must remain unchanged`);
-  }
-  if (contract.graphql?.decision_field_additive !== true) {
-    failures.push(`${paths.contract}: decision field must be additive`);
+  if (contract.graphql?.route_arguments?.join(",") !== "locale,shortId,slug" ||
+      contract.authorization?.storage_scope_source !== "active_request") {
+    failures.push(`${paths.contract}: both route queries must use request storage and the same path arguments`);
   }
   if (contract.authorization?.gone_requires_latest_generation_of_currently_deleted_topic !== true) {
     failures.push(`${paths.contract}: gone disclosure requires the latest active deletion generation`);

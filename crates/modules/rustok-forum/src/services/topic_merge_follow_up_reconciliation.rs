@@ -8,6 +8,7 @@
 //! transaction — guarantees those relations follow the replies atomically
 //! instead of depending on a later manual recovery write.
 
+use rustok_api::StorageScope;
 use rustok_core::events::TransactionalEventBus;
 use sea_orm::{DatabaseConnection, DatabaseTransaction};
 use tracing::instrument;
@@ -70,11 +71,10 @@ pub(crate) async fn reconcile_topic_merge_follow_up_relations_in_tx(
     db: &DatabaseConnection,
     event_bus: &TransactionalEventBus,
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: StorageScope,
     merge_operation_id: Uuid,
     actor_id: Uuid,
 ) -> ForumResult<()> {
-    let storage = super::storage_scope(tenant_id)?;
     ForumTopicMergeSubscriptionReconciliationService::new(db.clone())
         .reconcile_in_tx(
             txn,
@@ -118,7 +118,7 @@ pub(crate) async fn reconcile_topic_merge_follow_up_relations_in_tx(
     ForumTopicMergeAudienceReconciliationService::new(db.clone(), event_bus.clone())
         .reconcile_in_tx(
             txn,
-            tenant_id,
+            storage.for_adapter(),
             merge_operation_id,
             actor_id,
             derive_follow_up_operation_id(merge_operation_id, FOLLOW_UP_DOMAIN_AUDIENCE),

@@ -100,7 +100,7 @@ impl ForumTopicMergeRouteBackfillService {
             let operation_alias_count =
                 ForumTopicRouteService::record_merge_redirect_aliases_in_tx(
                     &txn,
-                    tenant_id,
+                    super::storage_scope(tenant_id)?,
                     operation.source_topic_id,
                     operation.target_topic_id,
                     &operation.reason,

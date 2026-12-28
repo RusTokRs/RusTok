@@ -7,7 +7,7 @@ use rustok_api::{
     AuthContext, Permission, PortActor, PortContext, PortError, PortErrorKind, RequestContext,
     TenantContext,
 };
-use rustok_order::{
+use rustok_order_ports::{
     ListOrderChangeProjectionsRequest, ListOrderReturnProjectionsRequest, OrderChangeResponse,
     OrderReturnResponse, ReadOrderChangeProjectionRequest, ReadOrderReturnProjectionRequest,
 };

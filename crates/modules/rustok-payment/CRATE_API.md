@@ -1,8 +1,21 @@
 # rustok-payment / CRATE_API
 
 Native Commerce owner adapters register through [`rustok-payment-ports`](ports/README.md).
-The existing engine imports remain compatibility re-exports; runtime composition and
+The defining package exposes the selected portable read and command carriers,
+request/response DTOs and proof helpers. Native engine factories and
 embedded persistence remain outside the contract crate.
+
+### Selected Commerce command capabilities
+
+- `PaymentCollectionRuntime`: create/reuse and status via `PaymentCollectionPort`.
+- `PaymentAdminCollectionCommandRuntime`: authorize/capture/cancel via the owner command port.
+- `PaymentAdminRefundCommandRuntime`: create/complete/cancel/retry via the owner refund command port.
+- Each carrier exposes an optional selected trait object; explicit absence yields typed
+  unavailability and cannot construct a native adapter.
+- Host-only native factories are `in_process_payment_collection_port`,
+  `in_process_payment_admin_collection_command_port` and
+  `in_process_payment_admin_refund_command_port`. The collection command factory
+  requires the checkout execution admission reader and selected provider registry.
 
 ## Public Modules
 - `checkout_compensation`: Payment compensation ports and requests for checkout rollbacks.

@@ -39,11 +39,7 @@ pub mod collection_translation;
 pub mod context;
 mod fulfillment_create_label_recovery;
 mod fulfillment_orchestration;
-mod fulfillment_orchestration_facade;
 mod fulfillment_reconciliation;
-mod journaled_checkout;
-mod journaled_create_label_provider;
-mod journaled_fulfillment_orchestration;
 mod journaled_payment_provider;
 #[cfg(feature = "marketplace-financial")]
 mod marketplace_financial_operator;
@@ -86,7 +82,7 @@ mod staged_checkout;
 pub mod storefront_staged_checkout_runtime;
 
 pub(crate) use admin_manual_fulfillment_orchestration::AdminManualFulfillmentOrchestrationService;
-pub use checkout::{CheckoutError, CheckoutResult, CheckoutService};
+pub use checkout::{CheckoutError, CheckoutResult};
 pub use checkout_execution_admission::checkout_execution_admission_port;
 
 pub use checkout_compensation::{
@@ -188,12 +184,7 @@ pub use checkout_stage_pipeline::{
 pub use context::{StoreContextError, StoreContextResult, StoreContextService};
 pub use fulfillment_create_label_recovery::FulfillmentCreateLabelRecoveryService;
 pub use fulfillment_orchestration::FulfillmentOrchestrationError;
-pub use fulfillment_orchestration_facade::FulfillmentOrchestrationService;
 pub use fulfillment_reconciliation::FulfillmentReconciliationService;
-pub use journaled_checkout::{
-    JournaledCheckoutError, JournaledCheckoutResult, JournaledCheckoutService,
-};
-pub use journaled_fulfillment_orchestration::JournaledFulfillmentOrchestrationService;
 #[cfg(feature = "marketplace-financial")]
 pub use marketplace_financial_operator::{
     MarketplaceFinancialOperationOperatorView, MarketplaceFinancialOperatorError,
@@ -245,11 +236,11 @@ pub use marketplace_reversal_operator::{
     MarketplaceReversalOperatorService,
 };
 pub use order_cancellation::{
-    OrchestratedOrderAdminCommandPort, OrderCancellationOrchestrator,
-    orchestrated_order_admin_command_runtime,
+    OrderCancellationOrchestrator, orchestrated_order_admin_command_runtime,
 };
 pub use order_change_orchestration::{
     OrderChangeOrchestrationError, OrderChangeOrchestrationResult, OrderChangeOrchestrationService,
+    order_change_apply_key, order_change_cancel_key, validate_order_change_cancel_result,
 };
 pub use order_shipment_projection::{
     ManualShipmentCommand, OrderShipmentProjector, ProjectingFulfillmentAdminCommandPort,
@@ -265,9 +256,9 @@ pub use payment_orchestration::{
 };
 pub use post_order::{
     ApplyOrderChangeResult, CreateReturnDecisionInput, ExchangeDifferenceRefundInput,
-    PostOrderOrchestrationError, PostOrderOrchestrationResult, PostOrderOrchestrationService,
-    ReturnClaimDecisionInput, ReturnDecisionInput, ReturnDecisionResponse,
-    ReturnExchangeDecisionInput, ReturnRefundDecisionInput,
+    PostOrderOrchestrationError, PostOrderOrchestrationResult, ReturnClaimDecisionInput,
+    ReturnDecisionInput, ReturnDecisionResponse, ReturnExchangeDecisionInput,
+    ReturnRefundDecisionInput,
 };
 pub use recovering_staged_checkout::{
     RecoveringStagedCheckoutError, RecoveringStagedCheckoutResult, RecoveringStagedCheckoutService,
@@ -291,9 +282,6 @@ pub use return_decision_owner_orchestration::{
     ReturnDecisionOwnerOrchestrationError, ReturnDecisionOwnerOrchestrationResult,
     ReturnDecisionOwnerOrchestrationService,
 };
-pub use shipment_stock::{
-    InventoryShipmentStockPort, fulfillment_admin_command_runtime, fulfillment_service,
-    inventory_shipment_stock_port,
-};
+pub use shipment_stock::{InventoryShipmentStockPort, inventory_shipment_stock_port};
 pub use shipping_profile::ShippingProfileService;
 pub use staged_checkout::{StagedCheckoutError, StagedCheckoutResult, StagedCheckoutService};

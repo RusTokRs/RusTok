@@ -1,5 +1,6 @@
 use std::collections::HashSet;
 
+use rustok_api::{StorageScope, bound_table::PARTITION};
 use sea_orm::{ConnectionTrait, DatabaseBackend, DatabaseConnection, Statement};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -39,17 +40,17 @@ impl ForumTopicCanonicalResolutionService {
 
     pub(crate) async fn resolve_unchecked(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         requested_topic_id: Uuid,
     ) -> ForumResult<ForumTopicCanonicalResolution> {
-        Self::resolve_unchecked_in(&self.db, tenant_id, requested_topic_id).await
+        Self::resolve_unchecked_in(&self.db, storage, requested_topic_id).await
     }
 
     /// Resolves redirects on a caller-owned connection so visibility decisions
     /// can share the same transaction and locks as a dependent write.
     pub(crate) async fn resolve_unchecked_in<C: ConnectionTrait>(
         db: &C,
-        tenant_id: Uuid,
+        storage: StorageScope,
         requested_topic_id: Uuid,
     ) -> ForumResult<ForumTopicCanonicalResolution> {
         let mut canonical_topic_id = requested_topic_id;
@@ -58,7 +59,7 @@ impl ForumTopicCanonicalResolutionService {
 
         loop {
             let step =
-                load_resolution_step(db, tenant_id, canonical_topic_id, requested_topic_id).await?;
+                load_resolution_step(db, storage, canonical_topic_id, requested_topic_id).await?;
 
             match step.edges.as_slice() {
                 [] => {
@@ -97,28 +98,28 @@ impl ForumTopicCanonicalResolutionService {
     }
 }
 
-/// The caller holds the tenant merge lock. Every existing predecessor of the
+/// The caller holds the merge lock for this storage scope. Every existing predecessor of the
 /// source gains exactly one hop when the new edge is appended. Reject the
 /// write if that would exceed the same limit used by the reader. UNION (rather
 /// than UNION ALL) and the depth fence also bound traversal of corrupt cycles.
 /// The target and source must still be terminal nodes.
 pub(super) async fn ensure_merge_redirect_capacity_in<C: ConnectionTrait>(
     db: &C,
-    tenant_id: Uuid,
+    storage: StorageScope,
     source_topic_id: Uuid,
     target_topic_id: Uuid,
 ) -> ForumResult<()> {
     for topic_id in [source_topic_id, target_topic_id] {
-        let step = load_resolution_step(db, tenant_id, topic_id, topic_id).await?;
+        let step = load_resolution_step(db, storage, topic_id, topic_id).await?;
         if !step.topic_exists || !step.edges.is_empty() {
             return Err(ForumError::TopicCanonicalResolutionConflict(topic_id));
         }
     }
 
-    // The target-history index starts with (tenant_id, target_topic_id).
-    // Traverse only incoming edges of the source, not the entire tenant graph.
+    // The target-history index starts with (partition, target_topic_id).
+    // Traverse only incoming edges of the source, not the entire graph.
     let sql = match db.get_database_backend() {
-        DatabaseBackend::Postgres => {
+        DatabaseBackend::Postgres => format!(
             r#"
             WITH RECURSIVE predecessors(topic_id, depth) AS (
                 SELECT CAST($2 AS UUID), 0
@@ -126,15 +127,15 @@ pub(super) async fn ensure_merge_redirect_capacity_in<C: ConnectionTrait>(
                 SELECT edge.source_topic_id, predecessor.depth + 1
                 FROM predecessors predecessor
                 JOIN forum_topic_merge_operations edge
-                  ON edge.tenant_id = $1 AND edge.target_topic_id = predecessor.topic_id
+                  ON edge.{PARTITION} = $1 AND edge.target_topic_id = predecessor.topic_id
                 WHERE predecessor.depth < $3
             )
             SELECT EXISTS (
                 SELECT 1 FROM predecessors WHERE depth >= $3
             ) AS exceeds_limit
         "#
-        }
-        DatabaseBackend::Sqlite => {
+        ),
+        DatabaseBackend::Sqlite => format!(
             r#"
             WITH RECURSIVE predecessors(topic_id, depth) AS (
                 SELECT ?2, 0
@@ -142,14 +143,14 @@ pub(super) async fn ensure_merge_redirect_capacity_in<C: ConnectionTrait>(
                 SELECT edge.source_topic_id, predecessor.depth + 1
                 FROM predecessors predecessor
                 JOIN forum_topic_merge_operations edge
-                  ON edge.tenant_id = ?1 AND edge.target_topic_id = predecessor.topic_id
+                  ON edge.{PARTITION} = ?1 AND edge.target_topic_id = predecessor.topic_id
                 WHERE predecessor.depth < ?3
             )
             SELECT EXISTS (
                 SELECT 1 FROM predecessors WHERE depth >= ?3
             ) AS exceeds_limit
         "#
-        }
+        ),
         backend => {
             return Err(ForumError::Validation(format!(
                 "Forum topic merge redirect capacity does not support {backend:?}"
@@ -161,7 +162,11 @@ pub(super) async fn ensure_merge_redirect_capacity_in<C: ConnectionTrait>(
         .query_one_raw(Statement::from_sql_and_values(
             db.get_database_backend(),
             sql,
-            vec![tenant_id.into(), source_topic_id.into(), limit.into()],
+            vec![
+                storage.for_adapter().into(),
+                source_topic_id.into(),
+                limit.into(),
+            ],
         ))
         .await?
         .ok_or(ForumError::TopicCanonicalResolutionConflict(
@@ -177,19 +182,20 @@ pub(super) async fn ensure_merge_redirect_capacity_in<C: ConnectionTrait>(
 
 async fn load_resolution_step<C: ConnectionTrait>(
     db: &C,
-    tenant_id: Uuid,
+    storage: StorageScope,
     topic_id: Uuid,
     requested_topic_id: Uuid,
 ) -> ForumResult<ForumTopicCanonicalStep> {
     let statement = match db.get_database_backend() {
         DatabaseBackend::Postgres => Statement::from_sql_and_values(
             DatabaseBackend::Postgres,
-            r#"
+            format!(
+                r#"
             SELECT
                 EXISTS (
                     SELECT 1
                     FROM forum_topics topic
-                    WHERE topic.tenant_id = $1
+                    WHERE topic.{PARTITION} = $1
                       AND topic.id = $2
                       AND topic.deleted_at IS NULL
                 ) AS topic_exists,
@@ -199,22 +205,24 @@ async fn load_resolution_step<C: ConnectionTrait>(
             LEFT JOIN (
                 SELECT operation_id, target_topic_id
                 FROM forum_topic_merge_operations
-                WHERE tenant_id = $1
+                WHERE {PARTITION} = $1
                   AND source_topic_id = $2
                 ORDER BY operation_id
                 LIMIT 2
             ) AS edge ON TRUE
-            "#,
-            vec![tenant_id.into(), topic_id.into()],
+            "#
+            ),
+            vec![storage.for_adapter().into(), topic_id.into()],
         ),
         DatabaseBackend::Sqlite => Statement::from_sql_and_values(
             DatabaseBackend::Sqlite,
-            r#"
+            format!(
+                r#"
             SELECT
                 EXISTS (
                     SELECT 1
                     FROM forum_topics topic
-                    WHERE topic.tenant_id = ?
+                    WHERE topic.{PARTITION} = ?
                       AND topic.id = ?
                       AND topic.deleted_at IS NULL
                 ) AS topic_exists,
@@ -224,16 +232,17 @@ async fn load_resolution_step<C: ConnectionTrait>(
             LEFT JOIN (
                 SELECT operation_id, target_topic_id
                 FROM forum_topic_merge_operations
-                WHERE tenant_id = ?
+                WHERE {PARTITION} = ?
                   AND source_topic_id = ?
                 ORDER BY operation_id
                 LIMIT 2
             ) AS edge ON 1 = 1
-            "#,
+            "#
+            ),
             vec![
-                tenant_id.into(),
+                storage.for_adapter().into(),
                 topic_id.into(),
-                tenant_id.into(),
+                storage.for_adapter().into(),
                 topic_id.into(),
             ],
         ),

@@ -1,24 +1,19 @@
-# forum 24d topic slug rename owner
+# FORUM-24D topic slug rename owner
 
-Status: source-ready / unvalidated.
+`TopicService::rename_slug` takes the admitted `StorageScope`, topic ID,
+security context and localized slug input. The command locks the topic before
+checking ownership, archived state and the author edit window.
 
-This owner note records the source boundary checked by `verify-forum-topic-slug-rename-graphql-transport.mjs`. It is a maintainer handoff, not evidence of execution: tests, Cargo, formatting, and CI were not run by the implementation agent, and runtime execution or evidence admission remains maintainer-owned.
+The route service uses the same binding to lock the translation and check
+current and historical route claims. It records the previous path as an
+immutable redirect with reason `Topic slug changed`, updates the canonical
+slug and commits with the topic projection invalidation. Route resolution
+continues to follow merges and resolves deleted topics as gone.
 
-## Source contract
+An exact normalized replay returns the current canonical descriptor with
+`changed = false` and `aliasId = null`. It creates no alias or projection
+invalidation.
 
-- Owner note for `forum 24d topic slug rename owner`.
-- Verifier: `scripts/verify/verify-forum-topic-slug-rename-graphql-transport.mjs`.
-
-## Maintainer boundary
-
-- Source markers and contract paths below are retained for maintainer review only.
-- No runtime result, migration application, or admission decision is claimed here.
-- # FORUM-24F topic slug rename GraphQL transport
-- `source_ready_maintainer_execution_pending`
-- renameForumTopicSlug
-- forum_topics:update
-- TopicService::rename_slug
-- owner-defined
-- No command above was run by the implementation agent
-- # FORUM-24D topic slug rename owner
-- Topic slug changed
+See the [owner contract](../contracts/forum-topic-slug-rename-owner.json)
+and the [SQLite regression](../tests/topic_slug_rename_sqlite.rs).
+Runtime verification of the storage-bound command is pending.

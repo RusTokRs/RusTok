@@ -19,6 +19,7 @@ const paths = {
   leptosTransport: "crates/modules/rustok-forum/admin/src/transport.rs",
   leptosGraphql:
     "crates/modules/rustok-forum/admin/src/transport/topic_slug_rename_graphql_adapter.rs",
+  leptosCandidates: "crates/modules/rustok-forum/admin/src/transport/topic_candidates.rs",
   leptosRoot: "crates/modules/rustok-forum/admin/src/ui/root.rs",
   leptosUi: "crates/modules/rustok-forum/admin/src/ui/topic_slug_rename.rs",
   leptosEn: "crates/modules/rustok-forum/admin/locales/en.ftl",
@@ -31,6 +32,7 @@ const paths = {
   nextIndex: "apps/next-admin/packages/forum/src/index.ts",
   nextNav: "apps/next-admin/packages/forum/src/nav.ts",
   nextPage: "apps/next-admin/src/app/dashboard/forum/rename-slug/page.tsx",
+  nextWorkspace: "apps/next-admin/packages/forum/src/pages/topic-operation.tsx",
   nextAr: "apps/next-admin/packages/forum/src/locales/ar.json",
   nextEn: "apps/next-admin/packages/forum/src/locales/en.json",
   nextRu: "apps/next-admin/packages/forum/src/locales/ru.json",
@@ -73,6 +75,7 @@ const manifest = read(paths.manifest);
 const leptosModel = read(paths.leptosModel);
 const leptosTransport = read(paths.leptosTransport);
 const leptosGraphql = read(paths.leptosGraphql);
+const leptosCandidates = read(paths.leptosCandidates);
 const leptosRoot = read(paths.leptosRoot);
 const leptosUi = read(paths.leptosUi);
 const leptosEn = parseFtl(read(paths.leptosEn));
@@ -83,6 +86,7 @@ const nextUi = read(paths.nextUi);
 const nextIndex = read(paths.nextIndex);
 const nextNav = read(paths.nextNav);
 const nextPage = read(paths.nextPage);
+const nextWorkspace = read(paths.nextWorkspace);
 const nextAr = JSON.parse(read(paths.nextAr));
 const nextEn = JSON.parse(read(paths.nextEn));
 const nextRu = JSON.parse(read(paths.nextRu));
@@ -93,13 +97,12 @@ assert.deepEqual(contract.extends, ["FORUM-24D", "FORUM-24F"]);
 assert.equal(contract.backend_owner, "TopicService::rename_slug");
 assert.equal(contract.backend_graphql_field, "renameForumTopicSlug");
 assert.equal(contract.authorization.required_permission, "forum_topics:update");
+assert.equal(contract.authorization.storage_scope_source, "authenticated_request");
 assert.equal(contract.leptos_admin.route, "/modules/forum/rename-slug");
 assert.equal(contract.next_admin.route, "/dashboard/forum/rename-slug");
 assert.equal(contract.command_policy.short_identity_is_not_computed_by_ui, true);
 assert.equal(contract.command_policy.route_normalization_is_not_implemented_by_ui, true);
 assert.equal(contract.result_policy.does_not_read_route_alias_table, true);
-assert.equal(contract.compatibility.backend_owner_changed, false);
-assert.equal(contract.compatibility.graphql_schema_changed, false);
 assert.equal(ownerContract.task, "FORUM-24D");
 assert.equal(ownerContract.command, "TopicService::rename_slug");
 assert.equal(transportContract.task, "FORUM-24F");
@@ -138,13 +141,19 @@ includesAll(
   [
     "RENAME_CANDIDATES_QUERY",
     "RENAME_TOPIC_SLUG_MUTATION",
-    "renameForumTopicSlug",
+    "renameForumTopicSlug(topicId: $topicId, input: $input)",
     "RenameForumTopicSlugGraphqlInput",
-    "per_page: 100",
+    "per_page: FORUM_ADMIN_CURSOR_PAGE_SIZE",
+    "ForumCursorPageCollector::new",
     "pub async fn rename_topic_slug(",
     "GraphqlRequest::new",
   ],
   "Leptos GraphQL adapter",
+);
+includesAll(
+  leptosCandidates,
+  [`FORUM_ADMIN_CURSOR_PAGE_SIZE: i64 = ${contract.leptos_admin.candidate_page_size}`],
+  "Leptos candidate page size",
 );
 excludesAll(
   leptosGraphql,
@@ -155,6 +164,7 @@ excludesAll(
     "resolve_canonical_topic",
     "fetch(",
     "reqwest",
+    "tenantId",
   ],
   "Leptos GraphQL adapter",
 );
@@ -239,8 +249,10 @@ excludesAll(
   ["react", "next/", "ForumTopicRouteService", "forum_topic_route_aliases"],
   "Next framework-neutral model",
 );
+const nextCommand = nextApi.match(/export async function renameForumTopicSlug\([\s\S]*?\n\}/)?.[0];
+assert.ok(nextCommand, "missing Next slug rename command");
 includesAll(
-  nextApi,
+  nextCommand,
   [
     "export async function renameForumTopicSlug(",
     "RenameForumTopicSlugGraphqlInput",
@@ -249,9 +261,11 @@ includesAll(
     "canonical {",
     "aliasId",
     "changed",
+    "expectedSessionId: opts.expectedSessionId",
   ],
   "Next package GraphQL API",
 );
+excludesAll(nextCommand, ["tenantId", "tenantSlug"], "Next slug rename command");
 includesAll(
   nextUi,
   [
@@ -300,14 +314,18 @@ includesAll(
 );
 includesAll(
   nextPage,
-  [
-    "ForumTopicSlugRename",
-    "listForumTopics",
-    "const session = await auth();",
-    "tenantId",
-    "gqlOpts={{ tenantId, tenantSlug }}",
-  ],
+  ["<ForumTopicOperation operation='rename-slug'"],
   "Next host composition page",
+);
+includesAll(
+  nextWorkspace,
+  ["'rename-slug': ForumTopicSlugRename", "listForumTopics(graphqlScope)", "useDashboardSessionScope"],
+  "Next Forum workspace",
+);
+includesAll(
+  nextApi,
+  [`ADMIN_TOPIC_PAGE_SIZE = ${contract.next_admin.candidate_page_size}`, "perPage: ADMIN_TOPIC_PAGE_SIZE"],
+  "Next candidate page size",
 );
 excludesAll(
   nextPage,
@@ -345,7 +363,7 @@ includesAll(
     "`forum_topics:update`",
     "`/modules/forum/rename-slug`",
     "`/dashboard/forum/rename-slug`",
-    "No command above was run by the implementation agent",
+    "derives the storage binding from the authenticated request",
   ],
   "FORUM-24G documentation",
 );

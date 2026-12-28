@@ -4,8 +4,8 @@ use rustok_cart::{
     CartStatus,
 };
 use rustok_core::events::TransactionalEventBus;
-use rustok_order::OrderStatusKind;
-use rustok_payment::PaymentCollectionStatusKind;
+use rustok_order_ports::OrderStatusKind;
+use rustok_payment_ports::PaymentCollectionStatusKind;
 use std::{sync::Arc, time::Duration};
 use thiserror::Error;
 use uuid::Uuid;

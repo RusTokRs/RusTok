@@ -35,25 +35,6 @@ pub fn in_process_payment_admin_read_port(db: DatabaseConnection) -> Arc<dyn Pay
     Arc::new(InProcessPaymentAdminReadPort::new(db))
 }
 
-#[derive(Clone)]
-pub struct PaymentAdminReadRuntime {
-    read_port: Arc<dyn PaymentAdminReadPort>,
-}
-
-impl PaymentAdminReadRuntime {
-    pub fn new(read_port: Arc<dyn PaymentAdminReadPort>) -> Self {
-        Self { read_port }
-    }
-
-    pub fn in_process(db: DatabaseConnection) -> Self {
-        Self::new(in_process_payment_admin_read_port(db))
-    }
-
-    pub fn read_port(&self) -> Arc<dyn PaymentAdminReadPort> {
-        self.read_port.clone()
-    }
-}
-
 #[async_trait]
 impl PaymentAdminReadPort for InProcessPaymentAdminReadPort {
     async fn list_payment_collection_projections(
@@ -105,7 +86,7 @@ impl PaymentAdminReadPort for InProcessPaymentAdminReadPort {
                 ListPaymentCollectionsInput {
                     page: request.page,
                     per_page: request.per_page,
-                    status: request.status.filter(|s| !s.trim().is_empty()),
+                    status: request.status.clone().filter(|s| !s.trim().is_empty()),
                     order_id: request.order_id,
                     cart_id: request.cart_id,
                     customer_id: request.customer_id,
@@ -113,7 +94,11 @@ impl PaymentAdminReadPort for InProcessPaymentAdminReadPort {
             )
             .await
             .map_err(|error| map_payment_error(&context, operation, error))?;
-        Ok(PaymentCollectionProjectionPage { items, total })
+        let response = PaymentCollectionProjectionPage { items, total };
+        rustok_payment_ports::validate_payment_collection_projection_page(
+            tenant_id, &request, &response,
+        )?;
+        Ok(response)
     }
 
     async fn read_payment_collection_projection(
@@ -136,10 +121,15 @@ impl PaymentAdminReadPort for InProcessPaymentAdminReadPort {
                 "collection_id must not be a nil UUID",
             ));
         }
-        self.inner
+        let response = self
+            .inner
             .get_collection(tenant_id, request.collection_id)
             .await
-            .map_err(|error| map_payment_error(&context, operation, error))
+            .map_err(|error| map_payment_error(&context, operation, error))?;
+        rustok_payment_ports::validate_payment_collection_projection_response(
+            tenant_id, &request, &response,
+        )?;
+        Ok(response)
     }
 
     async fn list_refund_projections(
@@ -186,12 +176,19 @@ impl PaymentAdminReadPort for InProcessPaymentAdminReadPort {
                     per_page: request.per_page,
                     payment_collection_id: request.payment_collection_id,
                     order_id: request.order_id,
-                    status: request.status.filter(|s| !s.trim().is_empty()),
+                    status: request.status.clone().filter(|s| !s.trim().is_empty()),
                 },
             )
             .await
             .map_err(|error| map_payment_error(&context, operation, error))?;
-        Ok(RefundProjectionPage { items, total })
+        let response = RefundProjectionPage {
+            tenant_id,
+            order_id: request.order_id,
+            items,
+            total,
+        };
+        rustok_payment_ports::validate_refund_projection_page(tenant_id, &request, &response)?;
+        Ok(response)
     }
 
     async fn read_refund_projection(
@@ -214,10 +211,13 @@ impl PaymentAdminReadPort for InProcessPaymentAdminReadPort {
                 "refund_id must not be a nil UUID",
             ));
         }
-        self.inner
+        let response = self
+            .inner
             .get_refund(tenant_id, request.refund_id)
             .await
-            .map_err(|error| map_payment_error(&context, operation, error))
+            .map_err(|error| map_payment_error(&context, operation, error))?;
+        rustok_payment_ports::validate_refund_projection_response(tenant_id, &request, &response)?;
+        Ok(response)
     }
 }
 

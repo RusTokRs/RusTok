@@ -210,7 +210,7 @@ for (const [value, label] of [
 
 requireCount(
   commands,
-  /log_admin_post_order_command_entry\(\n        "/g,
+  /log_admin_post_order_command_entry\(\s*"/g,
   4,
   "post_order_commands.rs: four bounded entry lines",
 );
@@ -436,9 +436,6 @@ for (const [value, label] of [
 ]) requireText(showReturnRoute, value, `show order return route: ${label}`);
 
 for (const [value, label] of [
-  ["pub(crate) fn order_error_policy(", "shared order policy"],
-  ["pub(crate) fn payment_error_policy(", "shared payment policy"],
-  ["pub(crate) fn reserved_refund_error_policy(", "shared reserved refund policy"],
   ["pub(crate) type AdminErrorPolicy", "shared admin policy type"],
 ]) requireText(adminMod, value, label);
 

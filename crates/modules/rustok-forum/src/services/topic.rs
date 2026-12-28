@@ -302,6 +302,7 @@ struct TopicResponseParts {
 }
 
 use chrono::Utc;
+use rustok_api::bound_table::PARTITION;
 use rustok_api::impl_field_definition_source;
 use rustok_core::field_schema::field_definition_from_source;
 use sea_orm::{
@@ -755,7 +756,9 @@ impl TopicService {
     ) -> Result<(), rustok_core::field_schema::FlexError> {
         use rustok_core::field_schema::FlexError;
 
-        let topic = Self::find_topic_for_update_in_tx(txn, tenant_id, topic_id)
+        let storage = super::storage_scope(tenant_id)
+            .map_err(|error| FlexError::Database(error.to_string()))?;
+        let topic = Self::find_topic_for_update_in_tx(txn, storage, topic_id)
             .await
             .map_err(|error| match error {
                 ForumError::TopicNotFound(_) | ForumError::TopicDeleted => {
@@ -824,7 +827,9 @@ impl TopicService {
     ) -> Result<(), rustok_core::field_schema::FlexError> {
         use rustok_core::field_schema::FlexError;
 
-        let topic = Self::find_topic_for_update_in_tx(txn, tenant_id, topic_id)
+        let storage = super::storage_scope(tenant_id)
+            .map_err(|error| FlexError::Database(error.to_string()))?;
+        let topic = Self::find_topic_for_update_in_tx(txn, storage, topic_id)
             .await
             .map_err(|error| match error {
                 ForumError::TopicNotFound(_) | ForumError::TopicDeleted => {
@@ -863,21 +868,26 @@ impl TopicService {
 
     pub(crate) async fn find_topic_for_update_in_tx(
         txn: &DatabaseTransaction,
-        tenant_id: Uuid,
+        storage: StorageScope,
         topic_id: Uuid,
     ) -> ForumResult<forum_topic::Model> {
-        let query = forum_topic::Entity::find_by_id(topic_id)
-            .filter(forum_topic::Column::TenantId.eq(tenant_id));
+        let query = storage
+            .rows::<forum_topic::Entity>()
+            .filter(forum_topic::Column::Id.eq(topic_id));
         let statement = match txn.get_database_backend() {
             DatabaseBackend::Postgres => Statement::from_sql_and_values(
                 DatabaseBackend::Postgres,
-                "UPDATE forum_topics SET updated_at = updated_at WHERE tenant_id = $1 AND id = $2 AND deleted_at IS NULL",
-                vec![tenant_id.into(), topic_id.into()],
+                format!(
+                    "UPDATE forum_topics SET updated_at = updated_at WHERE {PARTITION} = $1 AND id = $2 AND deleted_at IS NULL"
+                ),
+                vec![storage.for_adapter().into(), topic_id.into()],
             ),
             DatabaseBackend::Sqlite => Statement::from_sql_and_values(
                 DatabaseBackend::Sqlite,
-                "UPDATE forum_topics SET updated_at = updated_at WHERE tenant_id = ?1 AND id = ?2 AND deleted_at IS NULL",
-                vec![tenant_id.into(), topic_id.into()],
+                format!(
+                    "UPDATE forum_topics SET updated_at = updated_at WHERE {PARTITION} = ?1 AND id = ?2 AND deleted_at IS NULL"
+                ),
+                vec![storage.for_adapter().into(), topic_id.into()],
             ),
             backend => {
                 return Err(ForumError::Validation(format!(
@@ -887,7 +897,7 @@ impl TopicService {
         };
 
         if txn.execute_raw(statement).await?.rows_affected() != 1 {
-            if Self::is_topic_deleted(txn, tenant_id, topic_id).await? == Some(true) {
+            if Self::is_topic_deleted(txn, storage.for_adapter(), topic_id).await? == Some(true) {
                 return Err(ForumError::TopicDeleted);
             }
             return Err(ForumError::TopicNotFound(topic_id));
@@ -1023,7 +1033,9 @@ impl TopicService {
         topic_id: Uuid,
         is_pinned: bool,
     ) -> ForumResult<()> {
-        let topic = Self::find_topic_for_update_in_tx(txn, tenant_id, topic_id).await?;
+        let topic =
+            Self::find_topic_for_update_in_tx(txn, super::storage_scope(tenant_id)?, topic_id)
+                .await?;
         let mut active: forum_topic::ActiveModel = topic.into();
         active.is_pinned = Set(is_pinned);
         active.updated_at = Set(Utc::now().into());
@@ -1038,7 +1050,9 @@ impl TopicService {
         topic_id: Uuid,
         is_locked: bool,
     ) -> ForumResult<()> {
-        let topic = Self::find_topic_for_update_in_tx(txn, tenant_id, topic_id).await?;
+        let topic =
+            Self::find_topic_for_update_in_tx(txn, super::storage_scope(tenant_id)?, topic_id)
+                .await?;
         let mut active: forum_topic::ActiveModel = topic.into();
         active.is_locked = Set(is_locked);
         active.updated_at = Set(Utc::now().into());
@@ -1053,7 +1067,9 @@ impl TopicService {
         topic_id: Uuid,
         status: TopicStatus,
     ) -> ForumResult<()> {
-        let topic = Self::find_topic_for_update_in_tx(txn, tenant_id, topic_id).await?;
+        let topic =
+            Self::find_topic_for_update_in_tx(txn, super::storage_scope(tenant_id)?, topic_id)
+                .await?;
         let mut active: forum_topic::ActiveModel = topic.into();
         active.status = Set(status);
         if status == TopicStatus::Archived {
@@ -2369,7 +2385,9 @@ impl TopicService {
 
         let txn = super::engagement_mode::begin_settings_write(&self.db).await?;
         lock_category_tree_in_tx(&txn, tenant_id).await?;
-        let locked_topic = Self::find_topic_for_update_in_tx(&txn, tenant_id, topic_id).await?;
+        let locked_topic =
+            Self::find_topic_for_update_in_tx(&txn, super::storage_scope(tenant_id)?, topic_id)
+                .await?;
         enforce_topic_engagement(
             &locked_topic,
             TopicEngagementKind::UpdateTopic,

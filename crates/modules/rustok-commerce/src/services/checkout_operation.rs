@@ -27,7 +27,7 @@ use rustok_events::{
     CHECKOUT_OPERATION_PARK_REASON_MANUAL_RECONCILIATION as PARK_REASON_MANUAL_RECONCILIATION,
     CheckoutOperationEvent,
 };
-use rustok_order::{OrderError, OrderService};
+use rustok_order_ports::{CheckoutOrderIdentityPort, ReadCheckoutOrderIdentityByOperationRequest};
 use rustok_payment::{PaymentError, PaymentProviderOperationJournal, PaymentService};
 
 use crate::entities::{checkout_operation, checkout_reconciliation_action};
@@ -365,6 +365,8 @@ pub enum CheckoutOperationError {
     Conflict(String),
     #[error("the Cart owner did not confirm the checkout cart")]
     CartOwnerRead { retryable: bool },
+    #[error("the Order owner did not confirm the checkout identity")]
+    OrderOwnerRead { retryable: bool },
     #[error(transparent)]
     Database(#[from] sea_orm::DbErr),
     /// The transition and the event that describes it are one unit of work: when
@@ -419,6 +421,7 @@ pub struct CheckoutOperationJournal {
     db: DatabaseConnection,
     event_bus: TransactionalEventBus,
     cart_identity_reads: Arc<dyn CartCheckoutIdentityReadPort>,
+    order_identity_reads: Option<Arc<dyn CheckoutOrderIdentityPort>>,
     payment_operations: PaymentProviderOperationJournal,
 }
 
@@ -570,6 +573,7 @@ impl CheckoutOperationJournal {
     pub fn new(db: DatabaseConnection, event_bus: TransactionalEventBus) -> Self {
         Self {
             cart_identity_reads: in_process_cart_checkout_identity_read_port(db.clone()),
+            order_identity_reads: None,
             payment_operations: PaymentProviderOperationJournal::new(db.clone()),
             db,
             event_bus,
@@ -582,6 +586,86 @@ impl CheckoutOperationJournal {
     ) -> Self {
         self.cart_identity_reads = port;
         self
+    }
+
+    pub fn with_order_identity_read_port(
+        mut self,
+        port: Arc<dyn CheckoutOrderIdentityPort>,
+    ) -> Self {
+        self.order_identity_reads = Some(port);
+        self
+    }
+
+    /// Confirm the exact first Order binding with the selected owner.
+    /// Reasserting a saved binding does not need a new owner lookup; the
+    /// eventual journal update still fences the immutable column via CAS.
+    pub(crate) async fn verify_order_binding(
+        &self,
+        operation: &checkout_operation::Model,
+        order_id: Uuid,
+    ) -> CheckoutOperationResult<()> {
+        if let Some(bound) = operation.order_id {
+            return if bound == order_id {
+                Ok(())
+            } else {
+                Err(CheckoutOperationError::Conflict(
+                    "checkout operation is already bound to another Order".into(),
+                ))
+            };
+        }
+        let port = self
+            .order_identity_reads
+            .as_deref()
+            .ok_or(CheckoutOperationError::OrderOwnerRead { retryable: true })?;
+        let snapshot_hash = operation
+            .snapshot_hash
+            .as_deref()
+            .filter(|value| !value.trim().is_empty())
+            .ok_or_else(|| {
+                CheckoutOperationError::Conflict(
+                    "checkout operation has no immutable snapshot".into(),
+                )
+            })?;
+        let context = PortContext::new(
+            operation.tenant_id.to_string(),
+            PortActor::service("rustok-commerce.checkout-journal"),
+            PLATFORM_FALLBACK_LOCALE,
+            format!("checkout-journal:{}:order-binding", operation.id),
+        )
+        .with_causation_id(operation.id.to_string())
+        .with_deadline(std::time::Duration::from_secs(3));
+        match port
+            .read_by_operation(
+                context,
+                ReadCheckoutOrderIdentityByOperationRequest {
+                    checkout_operation_id: operation.id,
+                },
+            )
+            .await
+        {
+            Ok(Some(identity))
+                if identity.tenant_id == operation.tenant_id
+                    && identity.checkout_operation_id == operation.id
+                    && identity.source_cart_id == Some(operation.cart_id)
+                    && identity.order_id == order_id
+                    && identity.snapshot_hash.as_deref() == Some(snapshot_hash)
+                    && identity
+                        .request_hash
+                        .as_deref()
+                        .is_some_and(|value| !value.trim().is_empty()) =>
+            {
+                Ok(())
+            }
+            Ok(_) => Err(CheckoutOperationError::OrderOwnerRead { retryable: false }),
+            Err(error) => {
+                tracing::warn!(owner = "rustok_order", operation = "read_checkout_order_identity",
+                    boundary = "commerce_checkout_journal", error_kind = ?error.kind,
+                    retryable = error.retryable, "Order owner did not confirm the checkout identity");
+                Err(CheckoutOperationError::OrderOwnerRead {
+                    retryable: error.retryable,
+                })
+            }
+        }
     }
 
     async fn ensure_cart_tenant(
@@ -1155,11 +1239,25 @@ impl CheckoutOperationJournal {
             );
         }
         if let Some(order_id) = input.order_id {
-            ensure_order_tenant(&self.db, input.tenant_id, order_id).await?;
-            update = update.col_expr(
-                checkout_operation::Column::OrderId,
-                Expr::value(Some(order_id)),
-            );
+            let current = self.get(input.tenant_id, input.operation_id).await?;
+            if current.order_id.is_none()
+                && (input.expected_stage != CheckoutOperationStage::InventoryReserved
+                    || input.next_stage != CheckoutOperationStage::OrderCreated)
+            {
+                return Err(CheckoutOperationError::Conflict(
+                    "checkout Order can only be first bound at Inventory adoption".into(),
+                ));
+            }
+            self.verify_order_binding(&current, order_id).await?;
+            let binding = checkout_operation::Column::OrderId;
+            // A proven first bind may only fill an empty cell. A later
+            // checkpoint may only reassert the already saved identity.
+            update = if current.order_id.is_none() {
+                update.filter(binding.is_null())
+            } else {
+                update.filter(binding.eq(order_id))
+            };
+            update = update.col_expr(binding, Expr::value(Some(order_id)));
         }
         if let Some(payment_collection_id) = input.payment_collection_id {
             ensure_payment_collection_tenant(&self.db, input.tenant_id, payment_collection_id)
@@ -1186,6 +1284,13 @@ impl CheckoutOperationJournal {
         let result = update.exec(&self.db).await?;
         if result.rows_affected == 0 {
             let current = self.get(input.tenant_id, input.operation_id).await?;
+            if let (Some(bound), Some(requested)) = (current.order_id, input.order_id)
+                && bound != requested
+            {
+                return Err(CheckoutOperationError::Conflict(
+                    "checkout operation is already bound to another Order".into(),
+                ));
+            }
             match (current.payment_collection_id, input.payment_collection_id) {
                 (Some(bound), Some(requested)) if bound != requested => {
                     return Err(CheckoutOperationError::Conflict(format!(
@@ -2106,32 +2211,7 @@ where
     .map_err(Into::into)
 }
 
-/// Tenant checks for Order and Payment bindings in the shared-storage profile.
-async fn ensure_order_tenant(
-    db: &DatabaseConnection,
-    tenant_id: Uuid,
-    order_id: Uuid,
-) -> CheckoutOperationResult<()> {
-    if tenant_id.is_nil() || order_id.is_nil() {
-        return Err(CheckoutOperationError::Validation(
-            "tenant_id and order_id must not be nil UUID".to_string(),
-        ));
-    }
-    let found = OrderService::order_exists_for_tenant_with_db(db, tenant_id, order_id)
-        .await
-        .map_err(|error| match error {
-            OrderError::Database(db_error) => CheckoutOperationError::Database(db_error),
-            OrderError::Validation(message) => CheckoutOperationError::Validation(message),
-            other => CheckoutOperationError::Conflict(other.to_string()),
-        })?;
-    if !found {
-        return Err(CheckoutOperationError::Validation(format!(
-            "checkout operation cannot bind order {order_id}: it does not belong to tenant {tenant_id}"
-        )));
-    }
-    Ok(())
-}
-
+/// Tenant check for the still-native Payment binding.
 async fn ensure_payment_collection_tenant(
     db: &DatabaseConnection,
     tenant_id: Uuid,

@@ -39,9 +39,6 @@ const postOrder = read("crates/modules/rustok-commerce/src/services/post_order.r
 const returnDecision = read(
   "crates/modules/rustok-commerce/src/services/return_decision_owner_orchestration.rs",
 );
-const paymentOrchestration = read(
-  "crates/modules/rustok-commerce/src/services/payment_orchestration.rs",
-);
 const portErrors = read("crates/libs/rustok-api/src/ports.rs");
 const failures = [];
 
@@ -209,9 +206,6 @@ const completionRoute = from(controller, "pub async fn complete_order_return(", 
 
 for (const [value, label] of [
   ["AdminErrorPolicy,", "shared policy type import"],
-  ["order_error_policy,", "shared order policy import"],
-  ["payment_error_policy,", "shared payment policy import"],
-  ["reserved_refund_error_policy,", "shared reserved refund policy import"],
   ["common::ensure_permissions", "permission helper import"],
 ]) requireText(imports, value, label);
 
@@ -387,9 +381,9 @@ const postOrderVariants = enumVariants(
   "PostOrderOrchestrationError",
   "post-order orchestration error enum",
 );
-if (postOrderVariants.length !== 5) {
+if (postOrderVariants.length !== 2) {
   failures.push(
-    `post-order orchestration error enum: expected 5 variants, found ${postOrderVariants.length}`,
+    `post-order orchestration error enum: expected 2 variants, found ${postOrderVariants.length}`,
   );
 }
 requireEveryVariant(
@@ -399,40 +393,18 @@ requireEveryVariant(
   "order-return orchestration mapper",
 );
 
-const paymentOrchestrationVariants = enumVariants(
-  paymentOrchestration,
-  "PaymentOrchestrationError",
-  "payment orchestration error enum",
-);
-requireEveryVariant(
-  paymentOrchestrationVariants,
-  orchestrationMapper,
-  "PaymentOrchestrationError",
-  "order-return orchestration mapper",
-);
-
 for (const [value, label] of [
-  ["order_error_policy(source)", "order policy handoff"],
-  ["payment_error_policy(source)", "payment policy handoff"],
-  ["reserved_refund_error_policy(source)", "reserved refund policy handoff"],
   ["admin_owner_port_policy(owner, error)", "owner port policy handoff"],
-  ['"rustok_order"', "order source owner"],
-  ['"rustok_payment"', "payment source owner"],
+  ["PostOrderOrchestrationError::OwnerPort { owner, error }", "actual selected owner error"],
+  ["(status, code, message, error_kind, *owner)", "selected source owner"],
   ['"rustok_commerce"', "commerce source owner"],
-  ["OrderError::OrderNotFound(id) => context.order_id = Some(*id),", "order identity adoption"],
-  [
-    "OrderError::OrderReturnNotFound(id) => context.return_id = Some(*id),",
-    "return identity adoption",
-  ],
-  [
-    "if let PaymentError::RefundNotFound(id) = source { context.refund_id = Some(*id);",
-    "refund identity adoption",
-  ],
-  ["context.refund_id = Some(*refund_id);", "reserved refund identity adoption"],
   ['"commerce_admin_post_order_invalid"', "post-order validation code"],
   ['"Post-order request is invalid"', "post-order validation message"],
   ['"commerce admin order return orchestration failed with bounded diagnostics"', "mapper message"],
 ]) requireTextNormalized(orchestrationMapper, value, label);
+for (const retired of ["OrderError::", "PaymentError::", "PaymentOrchestrationError::"]) {
+  forbidText(controller, retired, "retired native error identity path");
+}
 
 for (const [value, label] of [
   ["let tenant_id_non_nil = !context.tenant_id.is_nil();", "tenant shape"],
@@ -466,9 +438,9 @@ const returnDecisionVariants = enumVariants(
   "ReturnDecisionOwnerOrchestrationError",
   "return decision orchestration error enum",
 );
-if (returnDecisionVariants.length !== 3) {
+if (returnDecisionVariants.length !== 4) {
   failures.push(
-    `return decision orchestration error enum: expected 3 variants, found ${returnDecisionVariants.length}`,
+    `return decision orchestration error enum: expected 4 variants, found ${returnDecisionVariants.length}`,
   );
 }
 
@@ -493,8 +465,7 @@ for (const [value, label] of [
   ["runtime.order_post_order_command_port(),", "host-selected Order command port"],
   ["runtime.payment_admin_read_port(),", "host-selected Payment read port"],
   [".with_order_read_port(runtime.order_read_port())", "Order read port forwarding"],
-  [".with_payment_provider_registry(runtime.payment_provider_registry())",
-   "payment provider registry forwarding"],
+  ["runtime.payment_admin_refund_command_port(),", "host-selected Payment refund command"],
   [".create_return_decision(context.clone(), tenant.id, id, input)", "decision owner call"],
   [".map_err(|error| match error {", "typed error dispatch"],
   ["ReturnDecisionOwnerOrchestrationError::OrderCommand(error)", "order command branch"],
@@ -581,9 +552,6 @@ requireOrdered(
 // --- Shared policies and retired conversions ---------------------------------------------------
 
 for (const [value, label] of [
-  ["pub(crate) fn order_error_policy(", "shared order policy"],
-  ["pub(crate) fn payment_error_policy(", "shared payment policy"],
-  ["pub(crate) fn reserved_refund_error_policy(", "shared reserved refund policy"],
   ["pub(crate) type AdminErrorPolicy", "shared admin policy type"],
 ]) requireText(adminMod, value, label);
 

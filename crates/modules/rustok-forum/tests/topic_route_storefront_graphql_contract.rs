@@ -17,6 +17,14 @@ fn graphql_schema_retains_legacy_route_and_adds_authorized_decision() {
     .extension(ForumGraphqlErrorExtension)
     .finish();
     let sdl = schema.sdl();
+    for field in [
+        "forumStorefrontTopicRoute",
+        "forumStorefrontTopicRouteDecision",
+    ] {
+        assert!(sdl.contains(&format!(
+            "{field}(locale: String!, shortId: String!, slug: String!)"
+        )));
+    }
 
     for marker in [
         "forumStorefrontTopicRoute",
@@ -48,9 +56,9 @@ fn route_query_reuses_exact_audience_and_tombstone_decision_owners() {
     for marker in [
         "require_module_enabled(ctx, MODULE_SLUG).await?",
         "forum_channel_enabled(ctx).await?",
-        "resolve_tenant_scope",
+        "StorageScope::graphql(ctx, None)?",
         "ForumTopicRouteService::new(db.clone())",
-        ".resolve(tenant_id, &locale, &short_id, &slug)",
+        ".resolve(storage, &locale, &short_id, &slug)",
         ".topic_audience_read_service(db.clone(), event_bus.clone())",
         "topic_read_audience_port_context(",
         "ForumTopicReadTransport::Graphql",
@@ -59,7 +67,7 @@ fn route_query_reuses_exact_audience_and_tombstone_decision_owners() {
         ".get_public_storefront_visible_with_locale_fallback(",
         "SecurityContext::from_permission_snapshot",
         "ForumTopicRouteTombstoneVisibilityService::new(db.clone())",
-        ".can_disclose_public_gone(",
+        ".can_disclose_public_gone(storage,",
         "GqlForumStorefrontTopicRouteDecisionDisposition::Gone",
         "use super::forum_channel_enabled;",
     ] {
@@ -84,6 +92,7 @@ fn route_query_reuses_exact_audience_and_tombstone_decision_owners() {
         "SELECT ",
         "record_redirect_alias",
         "record_gone_alias",
+        "tenant_id",
     ] {
         assert!(
             !TOPIC_ROUTE_QUERY.contains(forbidden),

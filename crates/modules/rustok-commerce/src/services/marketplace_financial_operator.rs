@@ -87,19 +87,17 @@ impl MarketplaceFinancialOperatorService {
         db: DatabaseConnection,
         event_bus: TransactionalEventBus,
         ledger_port: Arc<dyn MarketplaceLedgerCommandPort>,
+        order_projection: Option<Arc<dyn rustok_order_ports::CheckoutOrderProjectionReadPort>>,
     ) -> Self {
         Self {
-            inbox: MarketplacePaidEventInboxService::new(db.clone(), event_bus, ledger_port),
+            inbox: MarketplacePaidEventInboxService::new(
+                db.clone(),
+                event_bus,
+                ledger_port,
+                order_projection,
+            ),
             db,
         }
-    }
-
-    pub fn with_order_native_runtime(
-        mut self,
-        runtime: Option<rustok_order::OrderServiceRuntime>,
-    ) -> Self {
-        self.inbox = self.inbox.with_order_native_runtime(runtime);
-        self
     }
 
     pub async fn get_financial_operation(

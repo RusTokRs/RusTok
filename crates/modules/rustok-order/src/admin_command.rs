@@ -40,49 +40,13 @@ pub fn in_process_order_admin_command_port(
     Arc::new(InProcessOrderAdminCommandPort::new(db, event_bus))
 }
 
-#[derive(Clone)]
-pub struct OrderAdminCommandRuntime {
-    command_port: Arc<dyn OrderAdminCommandPort>,
-    in_process: bool,
-}
-
-impl OrderAdminCommandRuntime {
-    pub fn in_process_with_runtime(
-        db: DatabaseConnection,
-        events: TransactionalEventBus,
-        runtime: Option<crate::OrderServiceRuntime>,
-    ) -> Self {
-        Self {
-            command_port: Arc::new(
-                InProcessOrderAdminCommandPort::new(db, events).with_native_runtime(runtime),
-            ),
-            in_process: true,
-        }
-    }
-
-    pub fn new(command_port: Arc<dyn OrderAdminCommandPort>) -> Self {
-        Self {
-            command_port,
-            in_process: false,
-        }
-    }
-
-    pub fn in_process(db: DatabaseConnection, event_bus: TransactionalEventBus) -> Self {
-        Self {
-            command_port: in_process_order_admin_command_port(db, event_bus),
-            in_process: true,
-        }
-    }
-
-    /// Only the Order-owned embedded factory establishes local command provenance.
-    /// An arbitrary port is not proof that the host can transact with the Order owner.
-    pub fn is_in_process(&self) -> bool {
-        self.in_process
-    }
-
-    pub fn command_port(&self) -> Arc<dyn OrderAdminCommandPort> {
-        self.command_port.clone()
-    }
+/// Host-only native owner factory with the selected Order service collaborators.
+pub fn in_process_order_admin_command_port_with_runtime(
+    db: DatabaseConnection,
+    events: TransactionalEventBus,
+    runtime: Option<crate::OrderServiceRuntime>,
+) -> Arc<dyn OrderAdminCommandPort> {
+    Arc::new(InProcessOrderAdminCommandPort::new(db, events).with_native_runtime(runtime))
 }
 
 fn validate_non_nil_uuid(id: Uuid, field: &'static str) -> Result<(), PortError> {
@@ -210,7 +174,7 @@ impl OrderAdminCommandPort for InProcessOrderAdminCommandPort {
     }
 }
 
-fn require_admin_command_context(
+pub(crate) fn require_admin_command_context(
     context: &PortContext,
     operation: &'static str,
 ) -> Result<(Uuid, Uuid), PortError> {

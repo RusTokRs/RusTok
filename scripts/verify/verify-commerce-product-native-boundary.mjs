@@ -88,7 +88,7 @@ export function verifyCommerceProductNativeBoundary(s) {
   if(preflight<0 || preflight>s.returnCore.indexOf("let CompleteReturnResolutionInput {",s.returnCore.indexOf("async fn execute_claimed(")))failures.push("return: tracked native admission must precede refund/order change");
   forbid("shipment",s.shipment,"InventoryShipmentRuntime::in_process");
   need("shipment",s.shipment,"inventory: InventoryShipmentNativePort<DatabaseTransaction>");
-  need("shipment",s.shipment,"None => Arc::new(rustok_fulfillment::UnconfiguredShipmentStockPort)");
+  need("shipment",s.shipment,"None => Arc::new(rustok_fulfillment_ports::UnconfiguredShipmentStockPort)");
   need("shipment",s.host,"rustok_inventory::shipment_stock::in_process_inventory_shipment_port(");
   need("shipment",s.host,"if preparation_only { return None; }");
   need("shipment",s.shipment,"inventory: self.inventory.clone()");

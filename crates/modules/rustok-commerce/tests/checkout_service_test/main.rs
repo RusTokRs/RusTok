@@ -5,7 +5,7 @@ use rustok_cart::dto::{
     CreateCartInput, SetCartAdjustmentInput, UpdateCartContextInput,
 };
 use rustok_commerce::dto::CompleteCheckoutInput;
-use rustok_commerce::services::{CheckoutError, CheckoutService, ShippingProfileService};
+use rustok_commerce::services::{CheckoutError, ShippingProfileService};
 use rustok_fulfillment::FulfillmentService;
 use rustok_fulfillment::dto::{CreateShippingOptionInput, ShippingOptionTranslationInput};
 use rustok_inventory::InventoryService;
@@ -21,39 +21,34 @@ use sea_orm::{ConnectionTrait, DatabaseBackend, DatabaseConnection, Statement};
 use std::{str::FromStr, sync::Arc};
 use uuid::Uuid;
 
+#[path = "../support/staged_checkout.rs"]
+mod staged_checkout_fixture;
 #[path = "../support/mod.rs"]
 mod support;
+use staged_checkout_fixture::{StagedCheckoutFixture, checkout_error};
 
 pub(crate) async fn setup() -> (
     DatabaseConnection,
     CartService,
-    CheckoutService,
+    StagedCheckoutFixture,
     FulfillmentService,
 ) {
     let db = setup_test_db().await;
     support::ensure_commerce_schema_with_outbox(&db).await;
-    let event_bus = mock_non_durable_event_bus();
+    let event_bus = support::outbox_event_bus(&db);
     (
         db.clone(),
         crate::support::native_cart_shipping_runtime(db.clone()).cart_service(db.clone()),
-        CheckoutService::new(
+        StagedCheckoutFixture::new(
             db.clone(),
             event_bus.clone(),
-            rustok_test_host::storefront_languages(db.clone()),
-            std::sync::Arc::new(rustok_region::RegionService::new(db.clone())),
-            std::sync::Arc::new(
-                crate::support::native_cart_shipping_runtime(db.clone()).cart_service(db.clone()),
-            ),
-            std::sync::Arc::new(rustok_inventory::InventoryService::new(
-                crate::product_reference::availability(&db.clone()),
+            Arc::new(checkout_catalog_fixture(&db)),
+            rustok_inventory::in_process_inventory_checkout_ports(
+                crate::product_reference::availability(&db),
                 db.clone(),
                 event_bus.clone(),
-            )),
-            Arc::new(checkout_catalog_fixture(&db)),
-        )
-        .with_stored_channel_admission(Some(
-            rustok_channel::ports::in_process_active_selection_port(db.clone()),
-        )),
+            ),
+        ),
         FulfillmentService::new(db),
     )
 }

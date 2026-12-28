@@ -22,10 +22,6 @@ const catalog = readFileSync(
   ),
   'utf8',
 );
-const direct = readFileSync(
-  new URL('crates/modules/rustok-commerce/src/services/checkout.rs', root),
-  'utf8',
-);
 const cart = readFileSync(
   new URL(
     'crates/modules/rustok-commerce/src/storefront_cart_runtime.rs',
@@ -224,22 +220,6 @@ for (const [value, label] of [
   ],
 ])
   requireText(compactCatalog, value, label);
-for (const [value, label] of [
-  [
-    'super::checkout_catalog::variant_demands(cart)?',
-    'direct demand admission',
-  ],
-  [
-    'super::checkout_catalog::validate_variant_line(',
-    'direct exact SKU and fulfillment guard',
-  ],
-  ['requested_quantity: demand.quantity', 'direct combined demand'],
-  [
-    'super::checkout_catalog::validate_inventory_observation(',
-    'direct observation correlation',
-  ],
-])
-  requireText(direct, value, label);
 for (const value of ['variants.first()', 'variants[0]', 'variant.sku ==']) {
   forbidText(catalog, value, 'no SKU fallback or text identity');
 }

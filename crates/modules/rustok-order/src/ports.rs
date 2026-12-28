@@ -3,7 +3,6 @@ use rust_decimal::Decimal;
 use rustok_api::{PortCallPolicy, PortContext, PortError};
 use rustok_core::events::TransactionalEventBus;
 use sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, QuerySelect};
-use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::{collections::BTreeMap, sync::Arc};
@@ -13,7 +12,12 @@ use crate::services::{
     OrderCheckoutIdentityError, OrderCheckoutIdentityJournal, RecordOrderCheckoutIdentity,
 };
 use crate::{OrderError, OrderResponse, OrderService, OrderStatusKind};
-pub use rustok_order_ports::{OrderStatusRequest, OrderStatusSnapshot};
+pub use rustok_order_ports::{
+    BindCheckoutOrderIdentityRequest, CheckoutCompletionPort, CheckoutCompletionSnapshot,
+    CheckoutOrderIdentityPort, CheckoutOrderIdentitySnapshot, CheckoutResultByOperationRequest,
+    CheckoutResultRequest, CompleteCheckoutPortRequest, OrderStatusRequest, OrderStatusSnapshot,
+    ReadCheckoutOrderIdentityByCartRequest, ReadCheckoutOrderIdentityByOperationRequest,
+};
 
 const ORDER_PORT_BOUNDARY: &str = "order_port";
 
@@ -302,28 +306,6 @@ fn log_order_context_rejection(
     );
 }
 
-/// Transport-neutral order-owner boundary for durable checkout identity.
-#[async_trait]
-pub trait CheckoutOrderIdentityPort: Send + Sync {
-    async fn read_by_operation(
-        &self,
-        context: PortContext,
-        request: ReadCheckoutOrderIdentityByOperationRequest,
-    ) -> Result<Option<CheckoutOrderIdentitySnapshot>, PortError>;
-
-    async fn read_by_cart(
-        &self,
-        context: PortContext,
-        request: ReadCheckoutOrderIdentityByCartRequest,
-    ) -> Result<Option<CheckoutOrderIdentitySnapshot>, PortError>;
-
-    async fn bind(
-        &self,
-        context: PortContext,
-        request: BindCheckoutOrderIdentityRequest,
-    ) -> Result<CheckoutOrderIdentitySnapshot, PortError>;
-}
-
 #[derive(Clone)]
 pub struct InProcessCheckoutOrderIdentityPort {
     journal: OrderCheckoutIdentityJournal,
@@ -364,7 +346,7 @@ impl CheckoutOrderIdentityPort for InProcessCheckoutOrderIdentityPort {
         self.journal
             .get_by_operation(tenant_id, request.checkout_operation_id)
             .await
-            .map(|value| value.map(Into::into))
+            .map(|value| value.map(checkout_identity_snapshot))
             .map_err(|error| {
                 order_checkout_identity_error_to_port_error(&context, owner_operation, error)
             })
@@ -389,7 +371,7 @@ impl CheckoutOrderIdentityPort for InProcessCheckoutOrderIdentityPort {
         self.journal
             .get_by_cart(tenant_id, request.cart_id)
             .await
-            .map(|value| value.map(Into::into))
+            .map(|value| value.map(checkout_identity_snapshot))
             .map_err(|error| {
                 order_checkout_identity_error_to_port_error(&context, owner_operation, error)
             })
@@ -440,58 +422,25 @@ impl CheckoutOrderIdentityPort for InProcessCheckoutOrderIdentityPort {
                 request_hash: request.request_hash,
             })
             .await
-            .map(Into::into)
+            .map(checkout_identity_snapshot)
             .map_err(|error| {
                 order_checkout_identity_error_to_port_error(&context, owner_operation, error)
             })
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct ReadCheckoutOrderIdentityByOperationRequest {
-    pub checkout_operation_id: Uuid,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct ReadCheckoutOrderIdentityByCartRequest {
-    pub cart_id: Uuid,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct BindCheckoutOrderIdentityRequest {
-    pub checkout_operation_id: Uuid,
-    pub order_id: Uuid,
-    pub cart_id: Uuid,
-    pub payment_collection_id: Option<Uuid>,
-    pub shipping_option_id: Option<Uuid>,
-    pub snapshot_hash: String,
-    pub request_hash: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct CheckoutOrderIdentitySnapshot {
-    pub checkout_operation_id: Uuid,
-    pub tenant_id: Uuid,
-    pub order_id: Uuid,
-    pub source_cart_id: Option<Uuid>,
-    pub payment_collection_id: Option<Uuid>,
-    pub shipping_option_id: Option<Uuid>,
-    pub snapshot_hash: Option<String>,
-    pub request_hash: Option<String>,
-}
-
-impl From<crate::entities::order_checkout_identity::Model> for CheckoutOrderIdentitySnapshot {
-    fn from(value: crate::entities::order_checkout_identity::Model) -> Self {
-        Self {
-            checkout_operation_id: value.checkout_operation_id,
-            tenant_id: value.tenant_id,
-            order_id: value.order_id,
-            source_cart_id: value.source_cart_id,
-            payment_collection_id: value.payment_collection_id,
-            shipping_option_id: value.shipping_option_id,
-            snapshot_hash: value.snapshot_hash,
-            request_hash: value.request_hash,
-        }
+fn checkout_identity_snapshot(
+    value: crate::entities::order_checkout_identity::Model,
+) -> CheckoutOrderIdentitySnapshot {
+    CheckoutOrderIdentitySnapshot {
+        checkout_operation_id: value.checkout_operation_id,
+        tenant_id: value.tenant_id,
+        order_id: value.order_id,
+        source_cart_id: value.source_cart_id,
+        payment_collection_id: value.payment_collection_id,
+        shipping_option_id: value.shipping_option_id,
+        snapshot_hash: value.snapshot_hash,
+        request_hash: value.request_hash,
     }
 }
 
@@ -532,34 +481,6 @@ fn order_checkout_identity_error_to_port_error(
             "order checkout identity storage is temporarily unavailable",
         ),
     }
-}
-
-/// Transport-neutral owner boundary for checkout completion and recovery reads.
-#[async_trait]
-pub trait CheckoutCompletionPort: Send + Sync {
-    async fn complete_checkout(
-        &self,
-        context: PortContext,
-        request: CompleteCheckoutPortRequest,
-    ) -> Result<CheckoutCompletionSnapshot, PortError>;
-
-    async fn read_checkout_result(
-        &self,
-        context: PortContext,
-        request: CheckoutResultRequest,
-    ) -> Result<CheckoutCompletionSnapshot, PortError>;
-
-    async fn read_checkout_result_by_operation(
-        &self,
-        context: PortContext,
-        request: CheckoutResultByOperationRequest,
-    ) -> Result<CheckoutCompletionSnapshot, PortError>;
-
-    async fn read_order_status(
-        &self,
-        context: PortContext,
-        request: OrderStatusRequest,
-    ) -> Result<OrderStatusSnapshot, PortError>;
 }
 
 pub struct InProcessCheckoutCompletionPort {
@@ -1077,55 +998,6 @@ impl CheckoutCompletionPort for crate::InProcessCheckoutCompletionPort {
         request: OrderStatusRequest,
     ) -> Result<OrderStatusSnapshot, PortError> {
         self.status_reader.read_order_status(context, request).await
-    }
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct CompleteCheckoutPortRequest {
-    pub cart_id: Uuid,
-    pub customer_id: Option<Uuid>,
-    pub payment_collection_id: Option<Uuid>,
-    pub shipping_option_id: Option<Uuid>,
-    pub channel_id: Option<Uuid>,
-    pub channel_slug: Option<String>,
-    pub locale: Option<String>,
-    pub fallback_locale: Option<String>,
-    pub currency_code: String,
-    pub shipping_total: Decimal,
-    pub line_items: Vec<crate::CreateOrderLineItemInput>,
-    pub adjustments: Vec<crate::CreateOrderAdjustmentInput>,
-    pub tax_lines: Vec<crate::CreateOrderTaxLineInput>,
-    pub metadata: Value,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct CheckoutResultRequest {
-    pub cart_id: Uuid,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct CheckoutResultByOperationRequest {
-    pub checkout_operation_id: Uuid,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-pub struct CheckoutCompletionSnapshot {
-    pub order_id: Uuid,
-    pub status: String,
-    pub currency_code: String,
-    pub total: Decimal,
-    pub payment_collection_id: Option<Uuid>,
-}
-
-impl CheckoutCompletionSnapshot {
-    pub fn from_response(response: &OrderResponse, payment_collection_id: Option<Uuid>) -> Self {
-        Self {
-            order_id: response.id,
-            status: response.status.clone(),
-            currency_code: response.currency_code.clone(),
-            total: response.total_amount,
-            payment_collection_id,
-        }
     }
 }
 

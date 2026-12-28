@@ -170,7 +170,7 @@ impl ForumTopicReadStateService {
         let resolution =
             super::topic_canonical_resolution::ForumTopicCanonicalResolutionService::resolve_unchecked_in(
                 &txn,
-                storage.for_adapter(),
+                storage,
                 topic_id,
             )
             .await?;
@@ -917,7 +917,7 @@ impl ForumVisibilityScopedReadStateService {
             let resolution =
                 super::topic_canonical_resolution::ForumTopicCanonicalResolutionService::resolve_unchecked_in(
                     &txn,
-                    storage.for_adapter(),
+                    storage,
                     topic_id,
                 )
                 .await?;

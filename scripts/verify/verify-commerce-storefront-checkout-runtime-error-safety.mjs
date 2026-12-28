@@ -247,9 +247,9 @@ for (const [operation, end, required] of [
   forbidText(source, "OrderService::new(", `${operation}: no embedded Order fallback`);
 }
 for (const marker of [
-  "shared_get::<PaymentCartReadRuntime>()",
-  "shared_get::<PaymentCollectionRuntime>()",
-  "shared_get::<PaymentOrderReadRuntime>()",
+  "selected_payment_cart_read_from_host(host)",
+  "selected_payment_collection_from_host(host)",
+  "selected_payment_order_read_from_host(host)",
   "shared_get::<crate::graphql_runtime::CommerceOrderReadRuntime>()",
   "collection.cart_id != Some(cart.id)",
   "collection.tenant_id != cart.tenant_id",

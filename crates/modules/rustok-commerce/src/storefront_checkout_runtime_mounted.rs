@@ -7,6 +7,30 @@ pub use legacy::{
     StorefrontShippingSelectionUpdateInput,
 };
 
+/// The public Payment proof plus the Commerce-admitted Cart customer.
+pub(crate) fn validate_storefront_reusable_payment_collection(
+    tenant_id: uuid::Uuid,
+    cart_id: uuid::Uuid,
+    customer_id: Option<uuid::Uuid>,
+    collection: &Option<rustok_payment_ports::PaymentCollectionResponse>,
+) -> Result<(), rustok_api::PortError> {
+    rustok_payment_ports::validate_reusable_payment_collection_response(
+        tenant_id,
+        &rustok_payment_ports::ReusablePaymentCollectionByCartRequest { cart_id },
+        collection,
+    )?;
+    if collection
+        .as_ref()
+        .is_some_and(|row| row.customer_id != customer_id)
+    {
+        return Err(rustok_api::PortError::invariant_violation(
+            "commerce.storefront_payment_collection_identity_mismatch",
+            "Payment provider returned a collection outside the admitted Cart customer scope",
+        ));
+    }
+    Ok(())
+}
+
 const STOREFRONT_RUNTIME_BOUNDARY: &str = "commerce_storefront_checkout_runtime";
 
 #[derive(Clone, Copy)]
@@ -165,7 +189,7 @@ pub async fn read_storefront_payment_collection(
     request_context: &rustok_api::RequestContext,
     auth: rustok_api::OptionalAuthContext,
     cart_id: uuid::Uuid,
-) -> Result<Option<rustok_payment::dto::PaymentCollectionResponse>, StorefrontCheckoutRuntimeError>
+) -> Result<Option<rustok_payment_ports::PaymentCollectionResponse>, StorefrontCheckoutRuntimeError>
 {
     let error_context = MountedRuntimeErrorContext::new(
         tenant.id,
@@ -188,7 +212,7 @@ pub async fn read_storefront_order_refunds(
     request_context: &rustok_api::RequestContext,
     auth: rustok_api::OptionalAuthContext,
     order_id: uuid::Uuid,
-) -> Result<(Vec<rustok_payment::dto::RefundResponse>, u64), StorefrontCheckoutRuntimeError> {
+) -> Result<(Vec<rustok_payment_ports::RefundResponse>, u64), StorefrontCheckoutRuntimeError> {
     let error_context = MountedRuntimeErrorContext::new(
         tenant.id,
         auth.0.is_some(),
@@ -208,7 +232,7 @@ pub async fn create_storefront_payment_collection(
     request_context: &rustok_api::RequestContext,
     auth: rustok_api::OptionalAuthContext,
     command: StorefrontPaymentCollectionCommand,
-) -> Result<rustok_payment::dto::PaymentCollectionResponse, StorefrontCheckoutRuntimeError> {
+) -> Result<rustok_payment_ports::PaymentCollectionResponse, StorefrontCheckoutRuntimeError> {
     let error_context = MountedRuntimeErrorContext::new(
         tenant.id,
         auth.0.is_some(),

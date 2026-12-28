@@ -8,8 +8,8 @@
   ],
   "route": {
     "canonical_shape": "/{locale}/forum/t/{short_id}/{slug}",
-    "short_id_source": "first_48_bits_of_topic_uuid",
-    "short_id_length": 12,
+    "short_id_source": "first_64_bits_of_topic_uuid",
+    "short_id_length": 16,
     "short_id_encoding": "lowercase_hex",
     "slug_is_identity": false,
     "wrong_or_old_slug_redirects": true,
@@ -17,6 +17,7 @@
   },
   "resolution": {
     "owner": "ForumTopicRouteService",
+    "storage_binding": "StorageScope",
     "canonical_merge_resolution_reused": true,
     "maximum_short_id_candidates": 2,
     "short_id_collision_fails_closed": true,

@@ -149,7 +149,7 @@ for (const marker of [
   "previous.deletion_generation.checked_add(1)",
   "topic.deleted_at IS NOT NULL",
   "snapshot.deletion_generation",
-  "load_snapshot(&self.db, tenant_id, topic_id, true).await? == Some(snapshot)",
+  "load_snapshot(&self.db, storage, topic_id, true).await? == Some(snapshot)",
   "validate_sealed_channel_scope",
   "pub async fn can_disclose_public_gone(",
 ]) {
@@ -242,6 +242,7 @@ if (contract) {
   }
   if (contract.disclosure_reader?.currently_deleted_topic_required !== true ||
       contract.disclosure_reader?.latest_generation_only !== true ||
+      contract.disclosure_reader?.storage_binding !== "StorageScope" ||
       contract.replay?.each_successful_delete_appends_generation !== true) {
     failures.push(`${paths.contract}: disclosure must follow the current deletion generation`);
   }

@@ -13,8 +13,7 @@ export const files = {
   http: "crates/modules/rustok-commerce/src/controllers/mod.rs",
   channel: "crates/modules/rustok-commerce/src/storefront_channel.rs",
   shop: "crates/modules/rustok-commerce/src/storefront_shop_routes.rs",
-  checkout: "crates/modules/rustok-commerce/src/services/checkout.rs",
-  journal: "crates/modules/rustok-commerce/src/services/journaled_checkout.rs",
+  journal: "crates/modules/rustok-commerce/src/storefront_staged_checkout_runtime.rs",
   inventory: "crates/modules/rustok-commerce/src/services/checkout_inventory_reservation_executor.rs",
   order: "crates/modules/rustok-commerce/src/services/checkout_order_creation.rs",
   plan: "crates/modules/rustok-commerce/src/services/checkout_plan_builder.rs",
@@ -44,14 +43,12 @@ export function verifyCommerceChannelBoundary(s) {
   need("shop","tokio::time::timeout(");
   need("shop","rows.len() != expected.len()");
   need("shop","normalize_shop_segment(&row.segment, locales)");
-  for (const key of ["checkout","journal","inventory","order","plan","native"]) {
+  for (const key of ["journal","inventory","order","plan","native"]) {
     forbid(key,"rustok_channel::",s[key].split("\n#[cfg(test)]\n")[0]);
   }
-  for (const key of ["inventory","order","plan","native","checkout"]) need(key,"stored_channel_admission: None");
-  need("checkout","self.stored_channel_admission.as_deref()");
-  need("checkout","if !context_is_current || self.stored_channel_admission.is_none()");
-  need("journal","legacy_checkout.selected_stored_channel_admission()");
-  need("journal","with_stored_channel_admission(self.stored_channel_admission.clone())");
+  for (const key of ["inventory","order","plan","native"]) need(key,"stored_channel_admission: None");
+  need("journal","runtime.stored_channel_admission()");
+  need("journal","with_stored_channel_admission(runtime.stored_channel_admission())");
   need("channel","host.shared_get::<Option<ActiveChannelRead>>()");
   need("runtime","return data.stored_channel_admission.clone()");
   need("runtime","ctx.data_opt::<Option<Arc<dyn rustok_product_ports::ProductCatalogCommandPort>>>()");

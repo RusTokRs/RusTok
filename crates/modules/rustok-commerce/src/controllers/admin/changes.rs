@@ -7,8 +7,6 @@ use rustok_api::{
     AuthContext, Permission, PortActor, PortContext, PortError, PortErrorKind, RequestContext,
     TenantContext,
 };
-use rustok_order::error::OrderError;
-use rustok_payment::error::PaymentError;
 use rustok_web::{HttpError, HttpResult};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
@@ -16,12 +14,12 @@ use uuid::Uuid;
 
 use super::{
     super::{CommerceHttpRuntime, common::ensure_permissions},
-    AdminErrorPolicy, order_error_policy, payment_error_policy, reserved_refund_error_policy,
+    AdminErrorPolicy,
 };
 use crate::services::OrderChangeOrchestrationService;
 use crate::{
     ApplyOrderChangeResult, ExchangeDifferenceRefundInput, OrderChangeOrchestrationError,
-    PaymentOrchestrationError, PostOrderOrchestrationError,
+    PostOrderOrchestrationError,
 };
 
 const ADMIN_ORDER_CHANGE_ORCHESTRATION_OWNER: &str =
@@ -204,29 +202,6 @@ fn optional_uuid_shape(value: Option<Uuid>) -> &'static str {
     }
 }
 
-fn adopt_order_change_order_error_identity(
-    context: &mut AdminOrderChangeOrchestrationErrorContext,
-    error: &OrderError,
-) {
-    match error {
-        OrderError::OrderNotFound(id) => context.order_id = Some(*id),
-        OrderError::OrderChangeNotFound(id) => context.order_change_id = Some(*id),
-        _ => {}
-    }
-}
-
-fn adopt_order_change_payment_error_identity(
-    context: &mut AdminOrderChangeOrchestrationErrorContext,
-    error: &PaymentError,
-) {
-    match error {
-        PaymentError::PaymentCollectionNotFound(id) => context.payment_collection_id = Some(*id),
-        PaymentError::PaymentNotFound(id) => context.payment_id = Some(*id),
-        PaymentError::RefundNotFound(id) => context.refund_id = Some(*id),
-        _ => {}
-    }
-}
-
 fn map_admin_order_change_port_error(
     context: &PortContext,
     actor_id: Uuid,
@@ -256,33 +231,10 @@ fn map_admin_order_change_port_error(
 }
 
 fn map_admin_order_change_orchestration_error(
-    mut context: AdminOrderChangeOrchestrationErrorContext,
+    context: AdminOrderChangeOrchestrationErrorContext,
     error: PostOrderOrchestrationError,
 ) -> HttpError {
     let (status, code, message, error_kind, source_owner) = match &error {
-        PostOrderOrchestrationError::Order(source) => {
-            adopt_order_change_order_error_identity(&mut context, source);
-            let (status, code, message, error_kind) = order_error_policy(source);
-            (status, code, message, error_kind, "rustok_order")
-        }
-        PostOrderOrchestrationError::Payment(source) => {
-            adopt_order_change_payment_error_identity(&mut context, source);
-            let (status, code, message, error_kind) = payment_error_policy(source);
-            (status, code, message, error_kind, "rustok_payment")
-        }
-        PostOrderOrchestrationError::PaymentOrchestration(source) => match source {
-            PaymentOrchestrationError::Provider(source)
-            | PaymentOrchestrationError::Payment(source) => {
-                adopt_order_change_payment_error_identity(&mut context, source);
-                let (status, code, message, error_kind) = payment_error_policy(source);
-                (status, code, message, error_kind, "rustok_payment")
-            }
-            PaymentOrchestrationError::ProviderAfterRefundReservation { refund_id, source } => {
-                context.refund_id = Some(*refund_id);
-                let (status, code, message, error_kind) = reserved_refund_error_policy(source);
-                (status, code, message, error_kind, "rustok_payment")
-            }
-        },
         PostOrderOrchestrationError::Validation(_) => (
             StatusCode::BAD_REQUEST,
             "commerce_admin_post_order_invalid",
@@ -319,7 +271,11 @@ fn map_admin_order_change_orchestration_error(
         boundary = ADMIN_ORDER_CHANGE_BOUNDARY,
         "commerce admin order change orchestration failed with bounded diagnostics"
     );
-    HttpError::new(status, code, message)
+    let retryable = match &error {
+        PostOrderOrchestrationError::OwnerPort { error, .. } => error.retryable,
+        PostOrderOrchestrationError::Validation(_) => false,
+    };
+    HttpError::new(status, code, message).with_retryable(retryable)
 }
 
 fn map_admin_order_change_apply_error(
@@ -416,14 +372,11 @@ pub async fn apply_order_change(
     let command_context =
         admin_order_change_apply_context(&tenant, &auth, &request_context, id, idempotency_key);
     let result = OrderChangeOrchestrationService::from_order_ports(
-        runtime.db_clone(),
-        runtime.event_bus(),
         runtime.order_read_port(),
         runtime.order_post_order_command_port(),
         runtime.payment_admin_read_port(),
         runtime.payment_admin_refund_command_port(),
     )
-    .bind_refund_to_order_receipt()
     .apply_order_change_with_owner_ports(
         tenant.id,
         id,

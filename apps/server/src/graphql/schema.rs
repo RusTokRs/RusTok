@@ -64,8 +64,6 @@ use rustok_auth::graphql::{
 };
 #[cfg(feature = "mod-blog")]
 use rustok_blog::graphql::{BlogGraphqlRateLimitPolicy, BlogGraphqlRateLimiterHandle};
-#[cfg(feature = "mod-commerce")]
-use rustok_commerce::graphql_runtime::CommerceShippingOptionReadScope;
 #[cfg(feature = "mod-forum")]
 use rustok_forum::graphql::ForumGraphqlErrorExtension;
 #[cfg(feature = "mcp-host")]
@@ -316,9 +314,6 @@ pub fn build_schema(dependencies: GraphqlSchemaDependencies) -> crate::error::Re
         TenantNameLoader::new(db.clone()),
         tokio::spawn,
     ));
-
-    #[cfg(feature = "mod-commerce")]
-    let builder = builder.extension(CommerceShippingOptionReadScope);
 
     #[cfg(feature = "mod-forum")]
     let builder = builder.extension(ForumGraphqlErrorExtension);

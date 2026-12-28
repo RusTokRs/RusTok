@@ -6,6 +6,7 @@ mod command_inputs;
 mod lifecycle_read;
 mod lifecycle_status;
 mod paid_label_recovery;
+mod shipment_stock;
 mod shipping_option_commands;
 
 pub use admin_commands::{
@@ -17,6 +18,7 @@ pub use admin_commands::{
     QuarantineStaleFulfillmentOperationsRequest, ReopenAdminFulfillmentRequest,
     ReshipAdminFulfillmentRequest, ResolveFulfillmentProviderOperationRequest,
     RetryCreateLabelRequest, RetryLocalFulfillmentPersistenceRequest, ShipAdminFulfillmentRequest,
+    owner_port_error,
 };
 pub use checkout_execution::{
     CHECKOUT_FULFILLMENT_MANUAL_RECONCILIATION_CODE, CheckoutFulfillmentCommand,
@@ -35,7 +37,7 @@ pub use lifecycle_read::{
     FulfillmentLifecycleReadBinding, FulfillmentProjectionPage, FulfillmentReadPort,
     FulfillmentReconciliationOperation, FulfillmentResponse, ListFulfillmentProjectionsRequest,
     ListFulfillmentReconciliationRequest, MAX_SHIPMENT_STOCK_ITEMS,
-    ReadFulfillmentProjectionRequest,
+    ReadFulfillmentProjectionRequest, read_complete_order_shipment_history,
 };
 
 pub use lifecycle_status::FulfillmentStatusKind;
@@ -44,6 +46,11 @@ pub use paid_label_recovery::{
     PaidOrderLabelRecoveryPort, PaidOrderLabelSweepRequest, PendingCreateLabelOperation,
     PendingCreateLabelOperationsPage, PendingCreateLabelSweepEntry, validate_paid_label_operation,
     validate_paid_label_sweep_page, validate_paid_order_label_queue,
+};
+pub use shipment_stock::{
+    NoopShipmentStockPort, PreparedShipmentStock, ShipmentStockAction, ShipmentStockError,
+    ShipmentStockItemScope, ShipmentStockPort, ShipmentStockRequest, ShipmentStockScope,
+    UnconfiguredShipmentStockPort,
 };
 pub use shipping_option_commands::{
     CreateAdminShippingOptionRequest, CreateShippingOptionInput,

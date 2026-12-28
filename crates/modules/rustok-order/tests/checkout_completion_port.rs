@@ -245,3 +245,208 @@ async fn conflicting_completion_replay_returns_typed_conflict() {
     assert_eq!(error.kind, PortErrorKind::Conflict);
     assert_eq!(error.code, "order.checkout_request_conflict");
 }
+
+#[tokio::test]
+async fn checkout_projection_requires_exact_stored_cart_and_order() {
+    use rustok_order::in_process_checkout_order_projection_read_port;
+    use rustok_order_ports::ReadCheckoutOrderProjectionRequest;
+    let database = TestDatabase::new().await;
+    let seeded = database.seed_completed_identity().await;
+    let projection = in_process_checkout_order_projection_read_port(
+        database.db.clone(),
+        TransactionalEventBus::new(Arc::new(OutboxTransport::new(database.db.clone()))),
+        None,
+    );
+    let request = ReadCheckoutOrderProjectionRequest {
+        checkout_operation_id: seeded.operation_id,
+        expected_order_id: seeded.order_id,
+        expected_cart_id: seeded.cart_id,
+        locale: None,
+        fallback_locale: None,
+    };
+    let context = read_context(seeded.tenant_id, "checkout-projection")
+        .with_causation_id(seeded.operation_id.to_string());
+    let result = projection
+        .read_checkout_order(context.clone(), request.clone())
+        .await
+        .unwrap();
+    assert_eq!(result.id, seeded.order_id);
+    assert_eq!(result.tenant_id, seeded.tenant_id);
+    assert_eq!(result.status, "confirmed");
+    for forged in [
+        ReadCheckoutOrderProjectionRequest {
+            expected_order_id: Uuid::new_v4(),
+            ..request.clone()
+        },
+        ReadCheckoutOrderProjectionRequest {
+            expected_cart_id: Uuid::new_v4(),
+            ..request.clone()
+        },
+    ] {
+        let refused = projection
+            .read_checkout_order(context.clone(), forged)
+            .await
+            .unwrap_err();
+        assert_eq!(refused.kind, PortErrorKind::Conflict);
+        assert_eq!(refused.code, "order.checkout_order_identity_conflict");
+    }
+    let foreign = projection
+        .read_checkout_order(
+            read_context(Uuid::new_v4(), "foreign-projection"),
+            request.clone(),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(foreign.kind, PortErrorKind::NotFound);
+    assert_eq!(
+        projection
+            .read_checkout_order(context, request)
+            .await
+            .unwrap()
+            .status,
+        "confirmed"
+    );
+}
+
+#[tokio::test]
+async fn selected_checkout_lifecycle_creates_once_and_confirms_exact_identity() {
+    use rustok_order_ports::{
+        ConfirmCheckoutOrderRequest, CreateOrderInput, CreateOrderLineItemInput,
+        CreatePendingCheckoutOrderRequest, OrderLineFulfillmentRequirement,
+        ReadCheckoutOrderProjectionRequest, checkout_order_request_hash,
+    };
+    let database = TestDatabase::new().await;
+    let tenant_id = Uuid::new_v4();
+    let operation = Uuid::new_v4();
+    let cart = Uuid::new_v4();
+    let snapshot_hash = "a".repeat(64);
+    let binding = rustok_order::in_process_checkout_order_lifecycle_binding(
+        database.db.clone(),
+        rustok_test_utils::mock_non_durable_event_bus(),
+        None,
+    );
+    let mut input = CreateOrderInput {
+        customer_id: None,
+        currency_code: "USD".into(),
+        shipping_total: Decimal::ZERO,
+        line_items: vec![CreateOrderLineItemInput {
+            product_id: None,
+            variant_id: None,
+            fulfillment_requirement: OrderLineFulfillmentRequirement::Digital,
+            shipping_profile_slug: None,
+            seller_id: None,
+            sku: None,
+            title: "Checkout test".into(),
+            quantity: 1,
+            unit_price: Decimal::ONE,
+            metadata: json!({}),
+        }],
+        adjustments: vec![],
+        tax_lines: vec![],
+        metadata: json!({"checkout": {"operation_id": operation.to_string(), "snapshot_hash": snapshot_hash}}),
+    };
+    let hash = checkout_order_request_hash(&input, None, None).unwrap();
+    input.metadata["checkout"]["order_request_hash"] = json!(hash);
+    let request = CreatePendingCheckoutOrderRequest {
+        checkout_operation_id: operation,
+        cart_id: cart,
+        snapshot_hash,
+        request_hash: hash,
+        channel_id: None,
+        channel_slug: None,
+        input,
+    };
+    let context = write_context(tenant_id, operation);
+    let mut changed = request.clone();
+    changed.input.line_items[0].quantity = 2; // digest no longer proves the supplied content
+    assert_eq!(
+        binding
+            .commands()
+            .create_pending_checkout_order(context.clone(), changed)
+            .await
+            .unwrap_err()
+            .kind,
+        PortErrorKind::Validation
+    );
+    let created = binding
+        .commands()
+        .create_pending_checkout_order(context.clone(), request.clone())
+        .await
+        .unwrap();
+    let mut substituted = created.clone();
+    substituted.order.total_amount += Decimal::ONE;
+    assert_eq!(
+        rustok_order_ports::validate_checkout_order_creation_response(
+            tenant_id,
+            &request,
+            &substituted
+        )
+        .unwrap_err()
+        .code,
+        "order.checkout_creation_economics_invalid"
+    );
+    let mut substituted = created.clone();
+    substituted.identity.source_cart_id = Some(Uuid::new_v4());
+    assert_eq!(
+        rustok_order_ports::validate_checkout_order_creation_response(
+            tenant_id,
+            &request,
+            &substituted
+        )
+        .unwrap_err()
+        .code,
+        "order.checkout_creation_response_invalid"
+    );
+    assert_eq!(created.order.status, "pending");
+    assert_eq!(created.identity.source_cart_id, Some(cart));
+    let replay = binding
+        .commands()
+        .create_pending_checkout_order(context.clone(), request.clone())
+        .await
+        .unwrap();
+    assert_eq!(replay.order.id, created.order.id);
+    let mut other_cart = request;
+    other_cart.cart_id = Uuid::new_v4();
+    assert_eq!(
+        binding
+            .commands()
+            .create_pending_checkout_order(context.clone(), other_cart)
+            .await
+            .unwrap_err()
+            .kind,
+        PortErrorKind::Conflict
+    );
+    let confirmation = ConfirmCheckoutOrderRequest {
+        projection: ReadCheckoutOrderProjectionRequest {
+            checkout_operation_id: operation,
+            expected_cart_id: cart,
+            expected_order_id: created.order.id,
+            locale: None,
+            fallback_locale: None,
+        },
+    };
+    let mut forged = confirmation.clone();
+    forged.projection.expected_cart_id = Uuid::new_v4();
+    assert_eq!(
+        binding
+            .commands()
+            .confirm_checkout_order(context.clone(), forged)
+            .await
+            .unwrap_err()
+            .kind,
+        PortErrorKind::Conflict
+    );
+    let confirmed = binding
+        .commands()
+        .confirm_checkout_order(context.clone(), confirmation.clone())
+        .await
+        .unwrap();
+    assert_eq!(confirmed.status, "confirmed");
+    let replay = binding
+        .commands()
+        .confirm_checkout_order(context, confirmation)
+        .await
+        .unwrap();
+    assert_eq!(replay.id, confirmed.id);
+    assert_eq!(replay.confirmed_at, confirmed.confirmed_at);
+}

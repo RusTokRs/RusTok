@@ -54,7 +54,10 @@ impl InProcessFulfillmentAdminCommandPort {
 
     /// Wires the stock owner used by ship / cancel / reopen. Without it those commands fail.
     #[must_use]
-    pub fn with_shipment_stock_port(self, port: Arc<dyn ShipmentStockPort>) -> Self {
+    pub fn with_shipment_stock_port(
+        self,
+        port: Arc<dyn ShipmentStockPort<sea_orm::DatabaseTransaction>>,
+    ) -> Self {
         let service = self.service.with_shipment_stock_port(port);
         Self { service, ..self }
     }
@@ -75,7 +78,7 @@ pub fn in_process_fulfillment_admin_command_port(
 pub fn in_process_fulfillment_admin_command_port_with_shipment_stock(
     db: DatabaseConnection,
     provider_registry: FulfillmentProviderRegistry,
-    shipment_stock: Arc<dyn ShipmentStockPort>,
+    shipment_stock: Arc<dyn ShipmentStockPort<sea_orm::DatabaseTransaction>>,
 ) -> Arc<dyn FulfillmentAdminCommandPort> {
     Arc::new(
         InProcessFulfillmentAdminCommandPort::new(db, provider_registry)

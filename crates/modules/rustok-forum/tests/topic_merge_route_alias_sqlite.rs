@@ -122,6 +122,7 @@ async fn create_topic(
 async fn merge_persists_one_redirect_alias_and_replay_does_not_duplicate_it() -> TestResult<()> {
     let (db, event_bus) = setup().await?;
     let tenant_id = Uuid::new_v4();
+    let storage = rustok_api::StorageScope::try_from(tenant_id)?;
     let actor_id = Uuid::new_v4();
     insert_user(&db, tenant_id, actor_id).await?;
     let admin = SecurityContext::new(UserRole::Admin, Some(actor_id));
@@ -156,12 +157,16 @@ async fn merge_persists_one_redirect_alias_and_replay_does_not_duplicate_it() ->
         source_topic_id,
         reason: reason.to_string(),
     };
-    let merge_service = ForumTopicMergeService::new(db.clone(), event_bus.clone());
+    let merge_service = ForumTopicMergeService::new(
+        db.clone(),
+        event_bus.clone(),
+        rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+    );
     let first = merge_service
-        .merge_topic(tenant_id, target_topic_id, admin.clone(), input.clone())
+        .merge_topic(target_topic_id, admin.clone(), input.clone())
         .await?;
     let replay = merge_service
-        .merge_topic(tenant_id, target_topic_id, admin.clone(), input)
+        .merge_topic(target_topic_id, admin.clone(), input)
         .await?;
     assert_eq!(replay, first);
 
@@ -208,7 +213,7 @@ async fn merge_persists_one_redirect_alias_and_replay_does_not_duplicate_it() ->
 
     let resolved = ForumTopicRouteService::new(db)
         .resolve(
-            tenant_id,
+            storage,
             "ru",
             &ForumTopicRouteService::short_identity(source_topic_id),
             "source-route",
@@ -228,6 +233,7 @@ async fn merge_persists_one_redirect_alias_and_replay_does_not_duplicate_it() ->
 async fn historical_merge_alias_resolves_terminal_topic_with_different_locale() -> TestResult<()> {
     let (db, event_bus) = setup().await?;
     let tenant_id = Uuid::new_v4();
+    let storage = rustok_api::StorageScope::try_from(tenant_id)?;
     let actor_id = Uuid::new_v4();
     insert_user(&db, tenant_id, actor_id).await?;
     let admin = SecurityContext::new(UserRole::Admin, Some(actor_id));
@@ -265,10 +271,13 @@ async fn historical_merge_alias_resolves_terminal_topic_with_different_locale() 
         "terminal-route",
     )
     .await?;
-    let merges = ForumTopicMergeService::new(db.clone(), event_bus.clone());
+    let merges = ForumTopicMergeService::new(
+        db.clone(),
+        event_bus.clone(),
+        rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+    );
     merges
         .merge_topic(
-            tenant_id,
             intermediate,
             admin.clone(),
             MergeForumTopicInput {
@@ -281,7 +290,7 @@ async fn historical_merge_alias_resolves_terminal_topic_with_different_locale() 
     let routes = ForumTopicRouteService::new(db.clone());
     let short_id = ForumTopicRouteService::short_identity(source);
     let first = routes
-        .resolve(tenant_id, "ru", &short_id, "original-route")
+        .resolve(storage, "ru", &short_id, "original-route")
         .await?;
     assert_eq!(first.disposition, ForumTopicRouteDisposition::Redirect);
     let alias_id = first.alias_id.expect("historical alias");
@@ -291,7 +300,6 @@ async fn historical_merge_alias_resolves_terminal_topic_with_different_locale() 
 
     merges
         .merge_topic(
-            tenant_id,
             terminal,
             admin,
             MergeForumTopicInput {
@@ -302,7 +310,7 @@ async fn historical_merge_alias_resolves_terminal_topic_with_different_locale() 
         )
         .await?;
     let resolved = routes
-        .resolve(tenant_id, "ru", &short_id, "original-route")
+        .resolve(storage, "ru", &short_id, "original-route")
         .await?;
     assert_eq!(resolved.disposition, ForumTopicRouteDisposition::Redirect);
     assert_eq!(resolved.alias_id, Some(alias_id));
@@ -320,7 +328,7 @@ async fn historical_merge_alias_resolves_terminal_topic_with_different_locale() 
     );
 
     let direct = routes
-        .resolve(tenant_id, "de", &canonical.short_id, &canonical.slug)
+        .resolve(storage, "de", &canonical.short_id, &canonical.slug)
         .await?;
     assert_eq!(direct.disposition, ForumTopicRouteDisposition::Canonical);
     assert_eq!(direct.canonical, Some(canonical));
@@ -331,6 +339,7 @@ async fn historical_merge_alias_resolves_terminal_topic_with_different_locale() 
 async fn restored_topic_can_rename_and_merge_without_rewriting_delete_history() -> TestResult<()> {
     let (db, event_bus) = setup().await?;
     let tenant_id = Uuid::new_v4();
+    let storage = rustok_api::StorageScope::try_from(tenant_id)?;
     let actor_id = Uuid::new_v4();
     insert_user(&db, tenant_id, actor_id).await?;
     let admin = SecurityContext::new(UserRole::Admin, Some(actor_id));
@@ -363,20 +372,20 @@ async fn restored_topic_can_rename_and_merge_without_rewriting_delete_history() 
     let short = ForumTopicRouteService::short_identity(source);
     topics.delete(tenant_id, source, admin.clone()).await?;
     let deleted = routes
-        .resolve(tenant_id, "ru", &short, "restored-source")
+        .resolve(storage, "ru", &short, "restored-source")
         .await?;
     assert_eq!(deleted.disposition, ForumTopicRouteDisposition::Gone);
     let alias_id = deleted.alias_id.expect("immutable deletion alias");
 
     topics.restore(tenant_id, source, admin.clone()).await?;
     let restored = routes
-        .resolve(tenant_id, "ru", &short, "restored-source")
+        .resolve(storage, "ru", &short, "restored-source")
         .await?;
     assert_eq!(restored.disposition, ForumTopicRouteDisposition::Canonical);
 
     topics
         .rename_slug(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id)?,
             source,
             admin.clone(),
             RenameForumTopicSlugInput {
@@ -387,7 +396,7 @@ async fn restored_topic_can_rename_and_merge_without_rewriting_delete_history() 
         .await?;
     topics
         .rename_slug(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id)?,
             source,
             admin.clone(),
             RenameForumTopicSlugInput {
@@ -396,24 +405,27 @@ async fn restored_topic_can_rename_and_merge_without_rewriting_delete_history() 
             },
         )
         .await?;
-    ForumTopicMergeService::new(db.clone(), event_bus)
-        .merge_topic(
-            tenant_id,
-            target,
-            admin.clone(),
-            MergeForumTopicInput {
-                operation_id: Uuid::new_v4(),
-                source_topic_id: source,
-                reason: "Merge restored source".to_string(),
-            },
-        )
-        .await?;
+    ForumTopicMergeService::new(
+        db.clone(),
+        event_bus,
+        rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+    )
+    .merge_topic(
+        target,
+        admin.clone(),
+        MergeForumTopicInput {
+            operation_id: Uuid::new_v4(),
+            source_topic_id: source,
+            reason: "Merge restored source".to_string(),
+        },
+    )
+    .await?;
 
     // Cleanup of the archived source removes its live route. Both historical
     // aliases must still follow the canonical merge edge.
     topics.delete(tenant_id, source, admin).await?;
     for slug in ["restored-source", "renamed-source"] {
-        let resolved = routes.resolve(tenant_id, "ru", &short, slug).await?;
+        let resolved = routes.resolve(storage, "ru", &short, slug).await?;
         assert_eq!(resolved.disposition, ForumTopicRouteDisposition::Redirect);
         assert_eq!(
             resolved.canonical.expect("retained target").topic_id,

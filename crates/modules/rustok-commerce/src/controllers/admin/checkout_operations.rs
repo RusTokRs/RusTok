@@ -21,7 +21,6 @@ use crate::{
     CheckoutReconciliationAction, CheckoutReconciliationActionRequest, CheckoutReconciliationError,
     CheckoutReconciliationOutcome, CheckoutReconciliationService,
 };
-use rustok_order::error::OrderError;
 use rustok_payment::error::PaymentError;
 
 const ADMIN_CHECKOUT_OPERATION_OWNER: &str = "rustok_commerce.admin_checkout_operation";
@@ -1004,6 +1003,16 @@ fn checkout_operation_error_policy(
             "The Cart owner could not confirm the checkout cart",
             "cart_owner_read",
         ),
+        CheckoutOperationError::OrderOwnerRead { retryable } => (
+            if *retryable {
+                StatusCode::SERVICE_UNAVAILABLE
+            } else {
+                StatusCode::BAD_GATEWAY
+            },
+            "checkout_operation_order_unverified",
+            "The Order owner could not confirm the checkout identity",
+            "order_owner_read",
+        ),
         CheckoutOperationError::Database(_) => (
             StatusCode::INTERNAL_SERVER_ERROR,
             "internal_error",
@@ -1046,19 +1055,6 @@ fn adopt_payment_error_identity(
         PaymentError::PaymentCollectionNotFound(id) => context.payment_collection_id = Some(*id),
         PaymentError::PaymentNotFound(id) => context.payment_id = Some(*id),
         PaymentError::RefundNotFound(id) => context.refund_id = Some(*id),
-        _ => {}
-    }
-}
-
-#[allow(dead_code)]
-fn adopt_order_error_identity(
-    context: &mut AdminCheckoutOperationErrorContext,
-    error: &OrderError,
-) {
-    match error {
-        OrderError::OrderNotFound(id) => context.order_id = Some(*id),
-        OrderError::OrderReturnNotFound(id) => context.order_return_id = Some(*id),
-        OrderError::OrderChangeNotFound(id) => context.order_change_id = Some(*id),
         _ => {}
     }
 }

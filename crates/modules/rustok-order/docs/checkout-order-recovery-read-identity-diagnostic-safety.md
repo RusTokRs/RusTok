@@ -1,8 +1,13 @@
 # Checkout order recovery read diagnostic safety
 
+The public defining contract is now `CheckoutOrderProjectionReadPort`.
+The native read and bounded not-found diagnostics are retained, plus exact
+tenant/operation/Cart/Order proof. The unused recovery writer is removed.
+
+
 Status: **source-ready / unvalidated**
 
-This source slice closes the diagnostic gap in the missing checkout identity path of `CheckoutOrderRecoveryAdapter::read_checkout_order`.
+This source slice closes the diagnostic gap in the missing checkout identity path of `InProcessCheckoutOrderProjectionReadPort::read_checkout_order`.
 
 ## Recheck
 

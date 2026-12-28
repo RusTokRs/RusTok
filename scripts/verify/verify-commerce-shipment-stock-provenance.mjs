@@ -11,15 +11,14 @@ const repository = path.resolve(
   "../..",
 );
 export const sourceFiles = {
-  port: "crates/modules/rustok-fulfillment/src/shipment_stock.rs",
+  port: "crates/modules/rustok-fulfillment/ports/src/shipment_stock.rs",
+  nativeStockToken: "crates/modules/rustok-fulfillment/src/shipment_stock.rs",
   fulfillmentReadContract: "crates/modules/rustok-fulfillment/ports/src/lifecycle_read.rs",
   fulfillment: "crates/modules/rustok-fulfillment/src/services/fulfillment.rs",
   stock: "crates/modules/rustok-fulfillment/src/services/fulfillment/stock.rs",
   admin: "crates/modules/rustok-fulfillment/src/admin_command.rs",
   recovery: "crates/modules/rustok-fulfillment/src/admin_command/recovery.rs",
   createAdmin: "crates/modules/rustok-fulfillment/src/admin_create_command.rs",
-  createBridge:
-    "crates/modules/rustok-commerce/src/services/journaled_create_label_provider.rs",
   journal:
     "crates/modules/rustok-fulfillment/src/services/provider_operation.rs",
   journalRecovery:
@@ -45,8 +44,6 @@ export const sourceFiles = {
   registry: "crates/modules/rustok-inventory/src/migrations/mod.rs",
   returns: "crates/modules/rustok-inventory/src/return_restock.rs",
   adapter: "crates/modules/rustok-commerce/src/services/shipment_stock.rs",
-  bridge:
-    "crates/modules/rustok-commerce/src/services/journaled_fulfillment_orchestration.rs",
   reconciliation:
     "crates/modules/rustok-commerce/src/services/fulfillment_reconciliation.rs",
   cancellation:
@@ -104,10 +101,14 @@ export function verifyCommerceShipmentStockProvenance({
     "async fn apply(",
     "UnconfiguredShipmentStockPort",
     "NoopShipmentStockPort",
-    "pub use rustok_fulfillment_ports::MAX_SHIPMENT_STOCK_ITEMS",
+    "ShipmentStockPort<T: Sync + 'static>",
+    "txn: &T",
   ])
     require(sources.port, marker, "consumer-owned bounded protocol");
   require(sources.fulfillmentReadContract, "MAX_SHIPMENT_STOCK_ITEMS: usize = 1024", "consumer-owned bounded protocol");
+  require(sources.nativeStockToken, "pub(crate) plan: Option<Arc<dyn PreparedShipmentStock<DatabaseTransaction>>>", "opaque native token retains exact borrowed transaction");
+  forbid(sources.port, "sea_orm", "portable shipment participant has no ORM");
+  forbid(sources.port, "DatabaseTransaction", "portable shipment participant accepts only host generic transaction");
   const prepare = body(sources.stock, "prepare_shipment_stock_with_status");
   before(
     prepare,
@@ -352,7 +353,7 @@ export function verifyCommerceShipmentStockProvenance({
       marker,
       "Commerce delegates private recovery to selected F",
     );
-  require(sources.bridge, "self.selected_commands.clone().unwrap_or_else(", "selected F wins over native factory");
+  forbid(sources.reconciliation, "in_process_fulfillment_admin_command_port", "selected F cannot construct a native fallback");
 
   const native = body(sources.inventory, "apply");
   before(
@@ -412,7 +413,7 @@ export function verifyCommerceShipmentStockProvenance({
   require(sources.inventoryContract, "txn: &Self::Transaction", "borrowed caller transaction handle");
   require(sources.adapter, "inventory: InventoryShipmentNativePort<DatabaseTransaction>", "single selected Inventory binding");
   forbid(sources.adapter, "InventoryShipmentRuntime::in_process", "consumer cannot build native stock owner");
-  require(sources.adapter, "None => Arc::new(rustok_fulfillment::UnconfiguredShipmentStockPort)", "withdrawn movement fails closed");
+  require(sources.adapter, "None => Arc::new(rustok_fulfillment_ports::UnconfiguredShipmentStockPort)", "withdrawn movement fails closed");
   require(sources.host, "host.shared_get::<Option<Shipment>>()", "explicit native host selection");
   require(sources.host, "if preparation_only { return None; }", "preparation alone cannot manufacture movement");
   require(sources.host, "rustok_inventory::shipment_stock::in_process_inventory_shipment_port(", "host composes native owner");
@@ -626,7 +627,6 @@ export function verifyCommerceShipmentStockProvenance({
   for (const source of [
     execute,
     body(sources.createAdmin, "execute_create_label"),
-    body(sources.createBridge, "create_label"),
   ]) {
     const saved = spaced(source).slice(
       spaced(source).indexOf("let checkpoint ="),

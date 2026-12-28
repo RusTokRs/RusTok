@@ -151,6 +151,7 @@ async fn insert_alias(
 async fn current_alias_and_tombstone_routes_resolve_without_slug_identity() -> TestResult<()> {
     let (db, event_bus) = setup().await?;
     let tenant_id = Uuid::new_v4();
+    let storage = rustok_api::StorageScope::try_from(tenant_id)?;
     let actor_id = Uuid::new_v4();
     insert_user(&db, tenant_id, actor_id).await?;
     let admin = SecurityContext::new(UserRole::Admin, Some(actor_id));
@@ -176,14 +177,14 @@ async fn current_alias_and_tombstone_routes_resolve_without_slug_identity() -> T
 
     let service = ForumTopicRouteService::new(db.clone());
     let target = service
-        .canonical_descriptor(tenant_id, target_topic_id, " EN ")
+        .canonical_descriptor(storage, target_topic_id, " EN ")
         .await?;
     assert_eq!(target.topic_id, target_topic_id);
     assert_eq!(target.locale, "en");
     assert!(target.path.ends_with("/target-route"));
 
     let wrong_slug = service
-        .resolve(tenant_id, "en", &target.short_id, "old-target-slug")
+        .resolve(storage, "en", &target.short_id, "old-target-slug")
         .await?;
     assert_eq!(wrong_slug.disposition, ForumTopicRouteDisposition::Redirect);
     assert_eq!(wrong_slug.canonical.as_ref(), Some(&target));
@@ -207,7 +208,7 @@ async fn current_alias_and_tombstone_routes_resolve_without_slug_identity() -> T
     .await?;
     let redirected = service
         .resolve(
-            tenant_id,
+            storage,
             "en",
             &ForumTopicRouteService::short_identity(source_topic_id),
             "legacy-source",
@@ -233,7 +234,7 @@ async fn current_alias_and_tombstone_routes_resolve_without_slug_identity() -> T
     .await?;
     let gone = service
         .resolve(
-            tenant_id,
+            storage,
             "en",
             &ForumTopicRouteService::short_identity(source_topic_id),
             "removed-source",
@@ -243,8 +244,21 @@ async fn current_alias_and_tombstone_routes_resolve_without_slug_identity() -> T
     assert_eq!(gone.alias_id, Some(gone_alias_id));
     assert!(gone.canonical.is_none());
 
+    let other_storage = rustok_api::StorageScope::try_from(Uuid::new_v4())?;
+    let source_short_id = ForumTopicRouteService::short_identity(source_topic_id);
+    for (short_id, slug) in [
+        (target.short_id.as_str(), "target-route"),
+        (source_short_id.as_str(), "legacy-source"),
+        (source_short_id.as_str(), "removed-source"),
+    ] {
+        assert!(matches!(
+            service.resolve(other_storage, "en", short_id, slug).await,
+            Err(ForumError::TopicRouteNotFound)
+        ));
+    }
+
     let missing = service
-        .resolve(tenant_id, "en", "0000000000000000", "missing")
+        .resolve(storage, "en", "0000000000000000", "missing")
         .await
         .expect_err("unknown route must not resolve");
     assert!(matches!(missing, ForumError::TopicRouteNotFound));
@@ -256,6 +270,7 @@ async fn current_alias_and_tombstone_routes_resolve_without_slug_identity() -> T
 async fn live_route_cannot_shadow_foreign_historical_identity() -> TestResult<()> {
     let (db, event_bus) = setup().await?;
     let tenant_id = Uuid::new_v4();
+    let storage = rustok_api::StorageScope::try_from(tenant_id)?;
     let actor_id = Uuid::new_v4();
     insert_user(&db, tenant_id, actor_id).await?;
     let admin = SecurityContext::new(UserRole::Admin, Some(actor_id));
@@ -284,9 +299,7 @@ async fn live_route_cannot_shadow_foreign_historical_identity() -> TestResult<()
         .await?;
 
     let service = ForumTopicRouteService::new(db.clone());
-    let route = service
-        .canonical_descriptor(tenant_id, current, "en")
-        .await?;
+    let route = service.canonical_descriptor(storage, current, "en").await?;
     // The historical table constrains short-id shape, but does not bind it
     // to the UUID. Inject an inconsistent historical claim to exercise the
     // same foreign-owner conflict as a real prefix collision.
@@ -298,20 +311,18 @@ async fn live_route_cannot_shadow_foreign_historical_identity() -> TestResult<()
 
     for slug in ["previous-slug", "current-topic", "unrecognized-slug"] {
         assert!(matches!(
-            service
-                .resolve(tenant_id, "en", &route.short_id, slug)
-                .await,
+            service.resolve(storage, "en", &route.short_id, slug).await,
             Err(ForumError::TopicRouteResolutionConflict)
         ));
     }
     assert!(matches!(
-        service.canonical_descriptor(tenant_id, current, "en").await,
+        service.canonical_descriptor(storage, current, "en").await,
         Err(ForumError::TopicRouteResolutionConflict)
     ));
     // A genuine historical route remains independently resolvable.
     let gone = service
         .resolve(
-            tenant_id,
+            storage,
             "en",
             &ForumTopicRouteService::short_identity(historical),
             "historical-topic",

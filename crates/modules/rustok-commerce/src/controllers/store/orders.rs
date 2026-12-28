@@ -5,11 +5,11 @@ use axum::{
 };
 use rustok_api::{PortActor, PortContext, PortError, PortErrorKind, RequestContext, TenantContext};
 use rustok_customer_ports::CustomerResponse;
-use rustok_order::{
+use rustok_order_ports::{
     CreateOrderReturnRequest, ListOrderChangeProjectionsRequest, ListOrderReturnProjectionsRequest,
     ReadOrderProjectionRequest,
 };
-use rustok_payment::ListRefundsByOrderRequest;
+use rustok_payment_ports::ListRefundsByOrderRequest;
 use rustok_web::{HttpError, HttpResult};
 use uuid::Uuid;
 
@@ -963,18 +963,27 @@ pub async fn list_order_refunds(
         id,
         "list_order_refunds",
     );
+    let payment_request = ListRefundsByOrderRequest {
+        order_id: id,
+        page: params.pagination.page,
+        per_page: params.pagination.per_page,
+        status: params.status,
+    };
     let page = runtime
         .payment_order_read_port()
-        .list_refunds_by_order(
-            payment_context.clone(),
-            ListRefundsByOrderRequest {
-                order_id: id,
-                page: params.pagination.page,
-                per_page: params.pagination.per_page,
-                status: params.status,
-            },
-        )
+        .list_refunds_by_order(payment_context.clone(), payment_request.clone())
         .await
+        .map_err(|error| {
+            map_storefront_payment_port_error(
+                error,
+                &payment_context,
+                auth.user_id,
+                customer_id,
+                id,
+            )
+        })?;
+
+    rustok_payment_ports::validate_payment_order_refund_page(tenant.id, &payment_request, &page)
         .map_err(|error| {
             map_storefront_payment_port_error(
                 error,

@@ -1144,7 +1144,7 @@ async fn relation_edits_obey_parent_lifecycle_and_leave_no_revision_on_rejection
     assert!(matches!(
         topics
             .rename_slug(
-                tenant,
+                rustok_api::StorageScope::try_from(tenant).unwrap(),
                 topic,
                 admin,
                 rustok_forum::RenameForumTopicSlugInput {
@@ -1235,7 +1235,12 @@ async fn slug_and_standalone_quotes_obey_the_configured_author_edit_window() {
             .await
             .map(|_| ()),
         topics
-            .rename_slug(tenant, topic, author, rename())
+            .rename_slug(
+                rustok_api::StorageScope::try_from(tenant).unwrap(),
+                topic,
+                author,
+                rename(),
+            )
             .await
             .map(|_| ()),
     ] {
@@ -1245,7 +1250,12 @@ async fn slug_and_standalone_quotes_obey_the_configured_author_edit_window() {
     }
     // Moderation scope, not update scope or a hard-coded role name, is the exemption.
     topics
-        .rename_slug(tenant, topic, admin.clone(), rename())
+        .rename_slug(
+            rustok_api::StorageScope::try_from(tenant).unwrap(),
+            topic,
+            admin.clone(),
+            rename(),
+        )
         .await
         .unwrap();
     quotes

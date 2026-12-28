@@ -1,6 +1,6 @@
 use async_graphql::{Context, InputObject, Object, Result, SimpleObject};
 use rustok_api::graphql::require_module_enabled;
-use rustok_api::{AuthContext, Permission, TenantContext};
+use rustok_api::{AuthContext, Permission, StorageScope};
 use rustok_core::events::TransactionalEventBus;
 use sea_orm::DatabaseConnection;
 use uuid::Uuid;
@@ -19,7 +19,6 @@ impl ForumTopicSlugRenameMutation {
     async fn rename_forum_topic_slug(
         &self,
         ctx: &Context<'_>,
-        tenant_id: Option<Uuid>,
         topic_id: Uuid,
         input: RenameForumTopicSlugGraphqlInput,
     ) -> Result<GqlForumTopicSlugRename> {
@@ -31,12 +30,11 @@ impl ForumTopicSlugRenameMutation {
             &[Permission::FORUM_TOPICS_UPDATE],
             "Permission denied: forum_topics:update required",
         )?;
-        let tenant = ctx.data::<TenantContext>()?;
-        let tenant_id = super::resolve_tenant_scope(tenant, tenant_id)?;
+        let (storage, _) = StorageScope::graphql(ctx, None)?;
 
         execute_rename_forum_topic_slug(
             super::forum_graphql_runtime(ctx).topic_service(db.clone(), event_bus.clone()),
-            tenant_id,
+            storage,
             auth,
             topic_id,
             input,
@@ -47,14 +45,14 @@ impl ForumTopicSlugRenameMutation {
 
 async fn execute_rename_forum_topic_slug(
     service: TopicService,
-    tenant_id: Uuid,
+    storage: StorageScope,
     auth: &AuthContext,
     topic_id: Uuid,
     input: RenameForumTopicSlugGraphqlInput,
 ) -> Result<GqlForumTopicSlugRename> {
     let result = service
         .rename_slug(
-            tenant_id,
+            storage,
             topic_id,
             rustok_core::SecurityContext::from_permission_snapshot(
                 Some(auth.user_id),
@@ -126,77 +124,17 @@ impl From<ForumTopicSlugRenameResult> for GqlForumTopicSlugRename {
 
 #[cfg(test)]
 mod tests {
-    use rustok_api::{AuthContext, Permission, TenantContext, has_any_effective_permission};
-    use uuid::Uuid;
-
-    use crate::graphql::resolve_tenant_scope;
-
-    fn auth_context(permissions: Vec<Permission>) -> AuthContext {
-        AuthContext {
-            user_id: Uuid::new_v4(),
-            session_id: Uuid::new_v4(),
-            tenant_id: Uuid::new_v4(),
-            permissions,
-            client_id: None,
-            scopes: Vec::new(),
-            grant_type: "direct".to_string(),
-        }
-    }
-
-    fn tenant_context(tenant_id: Uuid) -> TenantContext {
-        TenantContext {
-            id: tenant_id,
-            name: "Topic slug rename GraphQL tenant".to_string(),
-            slug: "topic-slug-rename-graphql".to_string(),
-            domain: None,
-            settings: serde_json::json!({}),
-            default_locale: "en".to_string(),
-            is_active: true,
-        }
-    }
-
-    fn error_code(error: &async_graphql::Error) -> Option<String> {
-        error
-            .extensions
-            .as_ref()
-            .and_then(|extensions| extensions.get("code"))
-            .cloned()
-            .and_then(|value| value.into_json().ok())
-            .and_then(|value| value.as_str().map(ToOwned::to_owned))
-    }
+    use rustok_api::{Permission, has_any_effective_permission};
 
     #[test]
     fn rename_transport_requires_topic_update_permission() {
-        let read_only = auth_context(vec![Permission::FORUM_TOPICS_READ]);
         assert!(!has_any_effective_permission(
-            &read_only.permissions,
+            &[Permission::FORUM_TOPICS_READ],
             &[Permission::FORUM_TOPICS_UPDATE]
         ));
-
-        let manager = auth_context(vec![Permission::FORUM_TOPICS_UPDATE]);
         assert!(has_any_effective_permission(
-            &manager.permissions,
+            &[Permission::FORUM_TOPICS_UPDATE],
             &[Permission::FORUM_TOPICS_UPDATE]
         ));
-    }
-
-    #[test]
-    fn rename_transport_rejects_tenant_override_mismatch() {
-        let tenant_id = Uuid::new_v4();
-        let tenant = tenant_context(tenant_id);
-
-        assert_eq!(
-            resolve_tenant_scope(&tenant, None).expect("routed tenant must resolve"),
-            tenant_id
-        );
-        assert_eq!(
-            resolve_tenant_scope(&tenant, Some(tenant_id))
-                .expect("matching tenant assertion must resolve"),
-            tenant_id
-        );
-
-        let denied = resolve_tenant_scope(&tenant, Some(Uuid::new_v4()))
-            .expect_err("mismatched tenant assertion must fail closed");
-        assert_eq!(error_code(&denied).as_deref(), Some("FORBIDDEN"));
     }
 }

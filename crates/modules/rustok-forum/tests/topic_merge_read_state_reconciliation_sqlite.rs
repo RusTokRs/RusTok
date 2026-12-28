@@ -308,9 +308,12 @@ async fn merge_read_state_reconciliation_is_conservative_atomic_and_idempotent()
     let target_before = read_state_snapshots(&db, tenant_id, target_topic_id).await?;
 
     let merge_operation_id = Uuid::new_v4();
-    ForumTopicMergeService::new(db.clone(), event_bus)
+    ForumTopicMergeService::new(
+        db.clone(),
+        event_bus,
+        rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+    )
         .merge_topic(
-            tenant_id,
             target_topic_id,
             admin.clone(),
             MergeForumTopicInput {

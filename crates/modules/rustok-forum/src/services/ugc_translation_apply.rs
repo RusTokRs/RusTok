@@ -417,7 +417,12 @@ async fn lock_subject_and_revision_in_tx(
 
     let parent_topic_id = if matches!(kind, ForumUgcSubjectKind::Reply) {
         let reply = ReplyService::find_reply_in_tx(txn, tenant_id, subject_id).await?;
-        TopicService::find_topic_for_update_in_tx(txn, tenant_id, reply.topic_id).await?;
+        TopicService::find_topic_for_update_in_tx(
+            txn,
+            super::storage_scope(tenant_id)?,
+            reply.topic_id,
+        )
+        .await?;
         super::topic_solution_lock::lock_topic_solution_scopes_in_tx(
             txn,
             crate::services::storage_scope(tenant_id)?,

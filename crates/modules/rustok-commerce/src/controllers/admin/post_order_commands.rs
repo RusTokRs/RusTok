@@ -7,7 +7,7 @@ use rustok_api::{
     AuthContext, Permission, PortActor, PortContext, PortError, PortErrorKind, RequestContext,
     TenantContext,
 };
-use rustok_order::{
+use rustok_order_ports::{
     CancelOrderChangeRequest as OwnerCancelOrderChangeRequest,
     CancelOrderReturnRequest as OwnerCancelOrderReturnRequest,
     CreateOrderChangeRequest as OwnerCreateOrderChangeRequest,
@@ -317,6 +317,16 @@ pub async fn cancel_order_change(
             )
         })?;
 
+    crate::validate_order_change_cancel_result(tenant.id, id, &item).map_err(|error| {
+        map_admin_post_order_port_error(
+            tenant.id,
+            auth.user_id,
+            id,
+            "cancel_change",
+            &context,
+            error,
+        )
+    })?;
     Ok(Json(item))
 }
 

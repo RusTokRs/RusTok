@@ -33,9 +33,7 @@ use rustok_core::field_schema::{
 use rustok_core::{generate_id, money};
 use rustok_events::DomainEvent;
 
-use super::cancellation::{
-    LocalOrderCancellationEffect, OrderCancellationLine, OrderCancellationScope,
-};
+use super::cancellation::{NativeOrderCancellationEffect, OrderCancellationLineRow};
 use crate::command_receipts::{
     CommandReceiptAdmission, admit_command, command_request_hash, complete_command,
     normalize_idempotency_key, replay_command, rollback_command,
@@ -51,6 +49,7 @@ use crate::dto::{
 use crate::entities;
 use crate::error::{OrderError, OrderResult};
 use crate::order_read::MAX_ORDER_LINE_INVENTORY_BINDINGS;
+use rustok_order_ports::OrderCancellationScope;
 
 const STATUS_PENDING: &str = "pending";
 const STATUS_CONFIRMED: &str = "confirmed";
@@ -1203,7 +1202,7 @@ impl OrderService {
         actor_id: Uuid,
         order_id: Uuid,
         reason: Option<String>,
-        effect: &dyn LocalOrderCancellationEffect<Error = E>,
+        effect: &dyn NativeOrderCancellationEffect<Error = E>,
     ) -> Result<OrderResponse, E>
     where
         E: From<OrderError> + Send,
@@ -1221,13 +1220,13 @@ impl OrderService {
 
     /// Run the embedded effect after Order accepts the transition and before writing status
     /// and events. The host must install only one release writer for this cancellation path.
-    pub async fn cancel_order_with_local_effect<E>(
+    pub(crate) async fn cancel_order_with_local_effect<E>(
         &self,
         tenant_id: Uuid,
         actor_id: Uuid,
         order_id: Uuid,
         reason: Option<String>,
-        effect: &dyn LocalOrderCancellationEffect<Error = E>,
+        effect: &dyn NativeOrderCancellationEffect<Error = E>,
     ) -> Result<OrderResponse, E>
     where
         E: From<OrderError> + Send,
@@ -1250,7 +1249,7 @@ impl OrderService {
         order_id: Uuid,
         reason: Option<String>,
         admission: OrderCancellationAdmission,
-        effect: Option<&dyn LocalOrderCancellationEffect<Error = E>>,
+        effect: Option<&dyn NativeOrderCancellationEffect<Error = E>>,
     ) -> Result<OrderResponse, E>
     where
         E: From<OrderError> + Send,
@@ -1308,7 +1307,7 @@ impl OrderService {
                 .column(line::Column::Metadata)
                 .order_by_asc(line::Column::Id)
                 .limit((MAX_ORDER_LINE_INVENTORY_BINDINGS + 1) as u64)
-                .into_model::<OrderCancellationLine>()
+                .into_model::<OrderCancellationLineRow>()
                 .all(&txn)
                 .await
                 .map_err(OrderError::from)?;
@@ -1323,7 +1322,7 @@ impl OrderService {
                 tenant_id,
                 actor_id,
                 metadata: existing.metadata.clone(),
-                lines,
+                lines: lines.into_iter().map(Into::into).collect(),
             };
             effect.apply(&txn, &scope).await?;
         }
@@ -3099,18 +3098,9 @@ impl OrderService {
         Ok(map_order_return_response(updated, items))
     }
 
-    /// Returns the subset of `order_ids` owned by `tenant_id` whose current status is `paid`.
-    pub async fn filter_paid_order_ids(
-        &self,
-        tenant_id: Uuid,
-        order_ids: &[Uuid],
-    ) -> OrderResult<HashSet<Uuid>> {
-        Self::filter_paid_order_ids_with_db(&self.db, tenant_id, order_ids).await
-    }
-
     /// Returns the subset of `order_ids` owned by `tenant_id` whose current status is `paid`
     /// using an existing database connection.
-    pub async fn filter_paid_order_ids_with_db(
+    pub(crate) async fn filter_paid_order_ids_with_db(
         db: &DatabaseConnection,
         tenant_id: Uuid,
         order_ids: &[Uuid],
@@ -3133,35 +3123,5 @@ impl OrderService {
             .all(db)
             .await?;
         Ok(rows.into_iter().collect())
-    }
-
-    /// Checks whether an order exists within `tenant_id` without exposing Order entities.
-    pub async fn order_exists_for_tenant(
-        &self,
-        tenant_id: Uuid,
-        order_id: Uuid,
-    ) -> OrderResult<bool> {
-        Self::order_exists_for_tenant_with_db(&self.db, tenant_id, order_id).await
-    }
-
-    /// Checks whether an order exists within `tenant_id` using an existing database connection.
-    pub async fn order_exists_for_tenant_with_db(
-        db: &DatabaseConnection,
-        tenant_id: Uuid,
-        order_id: Uuid,
-    ) -> OrderResult<bool> {
-        if tenant_id.is_nil() || order_id.is_nil() {
-            return Err(OrderError::Validation(
-                "tenant_id and order_id must not be nil".to_string(),
-            ));
-        }
-        let found = entities::order::Entity::find_by_id(order_id)
-            .select_only()
-            .column(entities::order::Column::Id)
-            .filter(entities::order::Column::TenantId.eq(tenant_id))
-            .into_tuple::<Uuid>()
-            .one(db)
-            .await?;
-        Ok(found.is_some())
     }
 }

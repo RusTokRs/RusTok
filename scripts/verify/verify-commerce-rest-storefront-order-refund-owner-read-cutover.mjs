@@ -51,7 +51,7 @@ const paymentMapper = between(
 
 requireText(
   controller,
-  'use rustok_payment::ListRefundsByOrderRequest;',
+  'use rustok_payment_ports::ListRefundsByOrderRequest;',
   'typed Payment request import',
 );
 for (const [value, label] of [
@@ -79,7 +79,7 @@ for (const value of [
 
 for (const [value, label] of [
   ['fn payment_order_read_port(', 'Commerce runtime accessor'],
-  ['std::sync::Arc<dyn rustok_payment::PaymentOrderReadPort>', 'Commerce trait object'],
+  ['std::sync::Arc<dyn rustok_payment_ports::PaymentOrderReadPort>', 'Commerce trait object'],
   ['self.payment_order_read_runtime.read_port()', 'host-selected Payment runtime'],
 ]) requireText(httpRuntime, value, label);
 
@@ -95,7 +95,7 @@ for (const [value, label] of [
   ['payment_collection_id: None,', 'collection filter parity'],
   ['order_id: Some(request.order_id),', 'order filter parity'],
   ['request.status', 'status parity'],
-  ['Ok(PaymentOrderRefundPage { items, total })', 'owner page projection'],
+  ['validate_payment_order_refund_page(tenant_id, &request, &response)', 'owner page projection'],
 ]) requireText(paymentOwner, value, label);
 
 for (const [value, label] of [

@@ -8,10 +8,11 @@ use rustok_fulfillment_ports::{
     FulfillmentAdminCreateCommandPort,
 };
 use rustok_fulfillment_ports::{
-    FulfillmentReadPort, FulfillmentResponse, ListFulfillmentProjectionsRequest,
+    FulfillmentReadPort, FulfillmentResponse, FulfillmentStatusKind, MAX_SHIPMENT_STOCK_ITEMS,
     ReadShippingOptionProjectionRequest, ShippingOptionReadPort, ShippingOptionResponse,
+    read_complete_order_shipment_history,
 };
-use rustok_order::{OrderLineItemResponse, OrderReadPort, ReadOrderProjectionRequest};
+use rustok_order_ports::{OrderLineItemResponse, OrderReadPort, ReadOrderProjectionRequest};
 use serde_json::Value;
 use tracing::instrument;
 use uuid::Uuid;
@@ -50,7 +51,14 @@ impl AdminManualFulfillmentOrchestrationService {
         write_context: PortContext,
         input: CreateFulfillmentInput,
     ) -> Result<FulfillmentResponse, PortError> {
-        if input.order_id.is_nil() {
+        let tenant_id = Uuid::parse_str(&read_context.tenant_id)
+            .ok()
+            .filter(|id| !id.is_nil())
+            .ok_or_else(invalid_request)?;
+        if write_context.tenant_id != read_context.tenant_id
+            || write_context.actor != read_context.actor
+            || input.order_id.is_nil()
+        {
             return Err(invalid_request());
         }
         if let Some(shipping_option_id) = input.shipping_option_id {
@@ -77,12 +85,28 @@ impl AdminManualFulfillmentOrchestrationService {
             )
             .await?;
 
+        let mut order_line_ids = BTreeSet::new();
+        if order.id != order_id
+            || order.tenant_id != tenant_id
+            || order.line_items.iter().any(|line| {
+                line.id.is_nil() || line.order_id != order_id || !order_line_ids.insert(line.id)
+            })
+        {
+            return Err(PortError::invariant_violation(
+                "order.fulfillment_projection_scope_mismatch",
+                "The order projection does not match the fulfillment request",
+            ));
+        }
         let requested_items = input.items.clone().ok_or_else(invalid_request)?;
-        if requested_items.is_empty() {
+        if requested_items.is_empty() || requested_items.len() > MAX_SHIPMENT_STOCK_ITEMS {
             return Err(invalid_request());
         }
+        let mut requested_line_ids = BTreeSet::new();
         for item in &requested_items {
-            if item.order_line_item_id.is_nil() {
+            if item.order_line_item_id.is_nil()
+                || item.quantity <= 0
+                || !requested_line_ids.insert(item.order_line_item_id)
+            {
                 return Err(invalid_request());
             }
         }
@@ -97,17 +121,22 @@ impl AdminManualFulfillmentOrchestrationService {
             .map(|item| (item.id, item))
             .collect::<BTreeMap<Uuid, OrderLineItemResponse>>();
         let existing_fulfillments = self
-            .load_all_fulfillments_for_order(read_context.clone(), order_id)
+            .load_all_fulfillments_for_order(read_context.clone(), tenant_id, order_id)
             .await?;
         let mut fulfilled_quantities = BTreeMap::<Uuid, i32>::new();
         for fulfillment in existing_fulfillments {
-            if fulfillment.status == "cancelled" {
-                continue;
+            match fulfillment.status_kind() {
+                FulfillmentStatusKind::Cancelled => continue,
+                FulfillmentStatusKind::Unknown => return Err(invalid_request()),
+                _ => {}
             }
             if fulfillment.items.is_empty() {
                 return Err(invalid_request());
             }
             for item in fulfillment.items {
+                if !order_line_items_by_id.contains_key(&item.order_line_item_id) {
+                    return Err(invalid_request());
+                }
                 let entry = fulfilled_quantities
                     .entry(item.order_line_item_id)
                     .or_insert(0);
@@ -166,6 +195,15 @@ impl AdminManualFulfillmentOrchestrationService {
             None => None,
         };
         if let Some(option) = shipping_option.as_ref() {
+            if option.tenant_id != tenant_id
+                || Some(option.id) != input.shipping_option_id
+                || !option.active
+            {
+                return Err(PortError::invariant_violation(
+                    "commerce.fulfillment_shipping_projection_scope_mismatch",
+                    "Shipping option owner returned a different or unavailable option",
+                ));
+            }
             validate_shipping_option_against_order(
                 option,
                 order.currency_code.as_str(),
@@ -249,31 +287,16 @@ impl AdminManualFulfillmentOrchestrationService {
     async fn load_all_fulfillments_for_order(
         &self,
         context: PortContext,
+        tenant_id: Uuid,
         order_id: Uuid,
     ) -> Result<Vec<FulfillmentResponse>, PortError> {
-        let mut page = 1_u64;
-        let mut all = Vec::new();
-        loop {
-            let result = self
-                .fulfillment_read_port
-                .list_fulfillment_projections(
-                    context.clone(),
-                    ListFulfillmentProjectionsRequest {
-                        page,
-                        per_page: 100,
-                        status: None,
-                        order_id: Some(order_id),
-                        customer_id: None,
-                    },
-                )
-                .await?;
-            let returned = result.items.len();
-            all.extend(result.items);
-            if returned == 0 || all.len() as u64 >= result.total {
-                return Ok(all);
-            }
-            page = page.checked_add(1).ok_or_else(invalid_request)?;
-        }
+        read_complete_order_shipment_history(
+            self.fulfillment_read_port.as_ref(),
+            &context,
+            tenant_id,
+            order_id,
+        )
+        .await
     }
 }
 

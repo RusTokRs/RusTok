@@ -81,17 +81,21 @@ fn order_change_application_uses_commerce_orchestration() {
             && orchestration.contains(".apply_change("),
         "owner-port entrypoint must read and default-apply through Order ports"
     );
-    assert!(
-        orchestration.contains("pub async fn apply_order_change("),
-        "directly embedded compatibility entrypoint remains explicit for later cleanup"
-    );
-    for operation in [
+    for retired in [
+        "pub async fn apply_order_change(",
         ".apply_exchange_order_change(",
         ".apply_claim_order_change(",
+        "OrderService::new(",
+        "PostOrderOrchestrationService",
+        "bind_refund_to_order_receipt",
     ] {
         assert!(
-            orchestration.contains(operation),
-            "order-change orchestration must retain {operation}"
+            !orchestration.contains(retired),
+            "retired alternate order change executor: {retired}"
         );
     }
+    assert!(
+        orchestration.contains("Some(exchange_refund_fingerprint("),
+        "every exchange command binds refund terms to the Order receipt"
+    );
 }

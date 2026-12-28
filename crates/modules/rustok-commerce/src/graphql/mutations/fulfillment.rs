@@ -1,21 +1,19 @@
+use crate::{order_change_apply_key, order_change_cancel_key};
 use async_graphql::{Context, ErrorExtensions, FieldError, Object, Result};
 use rustok_api::Permission;
 use rustok_api::{
     AuthContext, PortActor, PortContext, PortError, PortErrorKind, RequestContext,
     graphql::{GraphQLError, require_module_enabled},
 };
-use rustok_order::{
+use rustok_order_ports::{
     CancelOrderChangeRequest as OwnerCancelOrderChangeRequest,
     CancelOrderRequest as OwnerCancelOrderRequest,
     CancelOrderReturnRequest as OwnerCancelOrderReturnRequest,
     CreateOrderChangeRequest as OwnerCreateOrderChangeRequest,
     CreateOrderReturnRequest as OwnerCreateOrderReturnRequest,
     DeliverOrderRequest as OwnerDeliverOrderRequest,
-    MarkOrderPaidRequest as OwnerMarkOrderPaidRequest, OrderError,
-    ShipOrderRequest as OwnerShipOrderRequest,
+    MarkOrderPaidRequest as OwnerMarkOrderPaidRequest, ShipOrderRequest as OwnerShipOrderRequest,
 };
-use rustok_payment::error::PaymentError;
-use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use crate::graphql_runtime::{
@@ -24,7 +22,7 @@ use crate::graphql_runtime::{
     return_decision_owner_orchestration_from_context,
 };
 use crate::{
-    OrderChangeOrchestrationError, PaymentOrchestrationError, PostOrderOrchestrationError,
+    OrderChangeOrchestrationError, PostOrderOrchestrationError,
     ReturnDecisionOwnerOrchestrationError,
 };
 
@@ -40,34 +38,6 @@ fn public_fulfillment_graphql_error(
         extensions.set("code", code);
         extensions.set("retryable", retryable);
     })
-}
-
-fn order_error_envelope(error: &OrderError) -> (&'static str, &'static str, bool) {
-    match error {
-        OrderError::Validation(_) => ("Order request is invalid", "ORDER_REQUEST_INVALID", false),
-        OrderError::OrderNotFound(_)
-        | OrderError::OrderReturnNotFound(_)
-        | OrderError::OrderChangeNotFound(_) => (
-            "Order resource was not found",
-            "ORDER_RESOURCE_NOT_FOUND",
-            false,
-        ),
-        OrderError::InvalidTransition { .. } | OrderError::IdempotencyConflict => (
-            "Order operation conflicts with the current state",
-            "ORDER_STATE_CONFLICT",
-            false,
-        ),
-        OrderError::Database(_) | OrderError::CommandReceiptCorrupt => (
-            "Order service is temporarily unavailable",
-            "ORDER_TEMPORARILY_UNAVAILABLE",
-            true,
-        ),
-        OrderError::Core(_) => (
-            "Order operation could not be completed safely",
-            "ORDER_OPERATION_FAILED",
-            false,
-        ),
-    }
 }
 
 fn order_port_error_envelope(
@@ -109,58 +79,6 @@ fn order_port_error_envelope(
             "ORDER_REQUEST_INVALID",
             false,
             "forbidden",
-        ),
-    }
-}
-
-fn payment_error_envelope(error: &PaymentError) -> (&'static str, &'static str, bool) {
-    match error {
-        PaymentError::Validation(_) => (
-            "Payment request is invalid",
-            "PAYMENT_REQUEST_INVALID",
-            false,
-        ),
-        PaymentError::PaymentCollectionNotFound(_)
-        | PaymentError::PaymentNotFound(_)
-        | PaymentError::RefundNotFound(_) => (
-            "Payment resource was not found",
-            "PAYMENT_RESOURCE_NOT_FOUND",
-            false,
-        ),
-        PaymentError::InvalidTransition { .. } | PaymentError::ProviderRejected { .. } => (
-            "Payment operation conflicts with the current state",
-            "PAYMENT_STATE_CONFLICT",
-            false,
-        ),
-        PaymentError::ProviderUnavailable { .. } | PaymentError::Database(_) => (
-            "Payment service is temporarily unavailable",
-            "PAYMENT_TEMPORARILY_UNAVAILABLE",
-            true,
-        ),
-        PaymentError::ProviderInvalidResponse { .. }
-        | PaymentError::ProviderOutcomeUnknown { .. } => (
-            "Payment operation requires reconciliation",
-            "PAYMENT_RECONCILIATION_REQUIRED",
-            false,
-        ),
-        PaymentError::ProviderConfiguration { .. } => (
-            "Payment operation is not configured",
-            "PAYMENT_CONFIGURATION_ERROR",
-            false,
-        ),
-    }
-}
-
-fn payment_orchestration_error_envelope(
-    error: &PaymentOrchestrationError,
-) -> (&'static str, &'static str, bool) {
-    match error {
-        PaymentOrchestrationError::Provider(source)
-        | PaymentOrchestrationError::Payment(source) => payment_error_envelope(source),
-        PaymentOrchestrationError::ProviderAfterRefundReservation { .. } => (
-            "Payment operation requires reconciliation",
-            "PAYMENT_RECONCILIATION_REQUIRED",
-            false,
         ),
     }
 }
@@ -308,54 +226,35 @@ fn order_change_owner_graphql_error(
     public_fulfillment_graphql_error(message, code, retryable)
 }
 
-fn order_mutation_graphql_error(
-    tenant_id: Uuid,
-    resource_id: Uuid,
-    operation: &'static str,
-    error: &OrderError,
-) -> (&'static str, &'static str, bool) {
-    tracing::error!(
-        error = ?error,
-        tenant_id = %tenant_id,
-        resource_id = %resource_id,
-        operation,
-        "commerce GraphQL order mutation failed"
-    );
-    order_error_envelope(error)
-}
-
 fn post_order_graphql_error(
     tenant_id: Uuid,
     resource_id: Uuid,
     operation: &'static str,
     error: PostOrderOrchestrationError,
 ) -> async_graphql::Error {
-    tracing::error!(
-        error = ?error,
-        tenant_id = %tenant_id,
-        resource_id = %resource_id,
-        operation,
-        "commerce GraphQL post-order orchestration failed"
-    );
-
     let (message, code, retryable) = match &error {
-        PostOrderOrchestrationError::Order(source) => {
-            order_mutation_graphql_error(tenant_id, resource_id, operation, source)
-        }
-        PostOrderOrchestrationError::Payment(source) => payment_error_envelope(source),
-        PostOrderOrchestrationError::PaymentOrchestration(source) => {
-            payment_orchestration_error_envelope(source)
-        }
         PostOrderOrchestrationError::Validation(_) => (
             "Post-order request is invalid",
             "POST_ORDER_REQUEST_INVALID",
             false,
         ),
-        PostOrderOrchestrationError::OwnerPort { error, .. } => {
-            let (message, code, retryable, _) = order_port_error_envelope(error);
+        PostOrderOrchestrationError::OwnerPort { owner, error } => {
+            let (message, code, retryable, _) = match *owner {
+                "rustok_payment" => payment_port_error_envelope(error),
+                _ => order_port_error_envelope(error),
+            };
             (message, code, retryable)
         }
     };
+    tracing::error!(
+        tenant_id_non_nil = !tenant_id.is_nil(),
+        resource_id_non_nil = !resource_id.is_nil(),
+        operation,
+        public_code = code,
+        retryable,
+        boundary = "commerce_graphql_post_order_orchestration",
+        "commerce GraphQL post-order orchestration failed with bounded diagnostics"
+    );
     public_fulfillment_graphql_error(message, code, retryable)
 }
 
@@ -454,13 +353,17 @@ fn order_change_read_context(
         .map(|request| request.locale.as_str())
         .filter(|locale| !locale.trim().is_empty())
         .unwrap_or("und");
-    let context = PortContext::new(
+    let mut context = PortContext::new(
         tenant_id.to_string(),
         PortActor::user(auth.user_id.to_string()),
         locale,
         format!("commerce-graphql-order-change-read:{change_id}"),
     )
     .with_deadline(std::time::Duration::from_secs(2));
+    context.claims = auth.scopes.clone();
+    context
+        .claims
+        .extend(auth.permissions.iter().map(ToString::to_string));
     Ok(
         match request.and_then(|request| request.channel_slug.as_deref()) {
             Some(channel) => context.with_channel(channel),
@@ -509,7 +412,7 @@ fn order_post_order_command_context(
         .map(|request| request.locale.as_str())
         .filter(|locale| !locale.trim().is_empty())
         .unwrap_or("und");
-    let context = PortContext::new(
+    let mut context = PortContext::new(
         tenant_id.to_string(),
         PortActor::user(auth.user_id.to_string()),
         locale,
@@ -517,39 +420,15 @@ fn order_post_order_command_context(
     )
     .with_idempotency_key(Uuid::new_v4().to_string())
     .with_deadline(std::time::Duration::from_secs(2));
+    context.claims = auth.scopes.clone();
+    context
+        .claims
+        .extend(auth.permissions.iter().map(ToString::to_string));
     Ok(
         match request.and_then(|request| request.channel_slug.as_deref()) {
             Some(channel) => context.with_channel(channel),
             None => context,
         },
-    )
-}
-
-/// Bind a GraphQL retry to this actor and the full order/refund input. The Order
-/// owner still checks the change transition and stored command receipt.
-fn order_change_apply_key(
-    tenant_id: Uuid,
-    actor_id: Uuid,
-    change_id: Uuid,
-    metadata: &serde_json::Value,
-    difference: Option<&crate::ExchangeDifferenceRefundInput>,
-) -> String {
-    let mut payload = serde_json::json!({
-        "tenant_id": tenant_id,
-        "actor_id": actor_id,
-        "change_id": change_id,
-        "metadata": metadata,
-        "difference_refund": difference.map(|input| serde_json::json!({
-            "amount": input.amount.normalize().to_string(),
-            "reason": input.reason,
-            "metadata": input.metadata,
-        })),
-    });
-    payload.sort_all_objects();
-    let digest = Sha256::digest(payload.to_string().as_bytes());
-    format!(
-        "commerce-graphql:apply-order-change:{}",
-        hex::encode(digest)
     )
 }
 
@@ -568,15 +447,12 @@ impl CommerceFulfillmentMutation {
         require_module_enabled(ctx, MODULE_SLUG).await?;
         super::super::require_storefront_channel_enabled(ctx).await?;
 
-        let db = ctx.data::<sea_orm::DatabaseConnection>()?;
-        let event_bus = ctx.data::<rustok_core::events::TransactionalEventBus>()?;
         let tenant_id = current_tenant_scope(ctx, tenant_id, "Storefront return creation")?;
 
-        ensure_storefront_order_access(db, event_bus, tenant_id, ctx, order_id).await?;
+        ensure_storefront_order_access(tenant_id, ctx, order_id).await?;
 
         let owner_input = build_create_order_return_input(input)?;
-        let runtime =
-            order_post_order_command_runtime_from_context(ctx, db.clone(), event_bus.clone());
+        let runtime = order_post_order_command_runtime_from_context(ctx);
         let context = order_post_order_command_context(
             ctx,
             tenant_id,
@@ -624,8 +500,7 @@ impl CommerceFulfillmentMutation {
         require_current_actor(&auth, user_id)?;
 
         let db = ctx.data::<sea_orm::DatabaseConnection>()?;
-        let event_bus = ctx.data::<rustok_core::events::TransactionalEventBus>()?;
-        let runtime = order_admin_command_runtime_from_context(ctx, db.clone(), event_bus.clone());
+        let runtime = order_admin_command_runtime_from_context(ctx, db.clone());
         let context = order_command_context(ctx, tenant_id, id, "mark_paid")?;
         let order = runtime
             .command_port()
@@ -663,8 +538,7 @@ impl CommerceFulfillmentMutation {
         require_current_actor(&auth, user_id)?;
 
         let db = ctx.data::<sea_orm::DatabaseConnection>()?;
-        let event_bus = ctx.data::<rustok_core::events::TransactionalEventBus>()?;
-        let runtime = order_admin_command_runtime_from_context(ctx, db.clone(), event_bus.clone());
+        let runtime = order_admin_command_runtime_from_context(ctx, db.clone());
         let context = order_command_context(ctx, tenant_id, id, "ship")?;
         let order = runtime
             .command_port()
@@ -702,8 +576,7 @@ impl CommerceFulfillmentMutation {
         require_current_actor(&auth, user_id)?;
 
         let db = ctx.data::<sea_orm::DatabaseConnection>()?;
-        let event_bus = ctx.data::<rustok_core::events::TransactionalEventBus>()?;
-        let runtime = order_admin_command_runtime_from_context(ctx, db.clone(), event_bus.clone());
+        let runtime = order_admin_command_runtime_from_context(ctx, db.clone());
         let context = order_command_context(ctx, tenant_id, id, "deliver")?;
         let order = runtime
             .command_port()
@@ -740,8 +613,7 @@ impl CommerceFulfillmentMutation {
         require_current_actor(&auth, user_id)?;
 
         let db = ctx.data::<sea_orm::DatabaseConnection>()?;
-        let event_bus = ctx.data::<rustok_core::events::TransactionalEventBus>()?;
-        let runtime = order_admin_command_runtime_from_context(ctx, db.clone(), event_bus.clone());
+        let runtime = order_admin_command_runtime_from_context(ctx, db.clone());
         let context = order_command_context(ctx, tenant_id, id, "cancel")?;
         let order = runtime
             .command_port()
@@ -775,11 +647,8 @@ impl CommerceFulfillmentMutation {
         )?;
         let tenant_id = current_tenant_scope(ctx, Some(tenant_id), "Create order change")?;
 
-        let db = ctx.data::<sea_orm::DatabaseConnection>()?;
-        let event_bus = ctx.data::<rustok_core::events::TransactionalEventBus>()?;
         let owner_input = build_create_order_change_input(input)?;
-        let runtime =
-            order_post_order_command_runtime_from_context(ctx, db.clone(), event_bus.clone());
+        let runtime = order_post_order_command_runtime_from_context(ctx);
         let context =
             order_post_order_command_context(ctx, tenant_id, order_id, "create_order_change")?;
         let item = runtime
@@ -832,8 +701,6 @@ impl CommerceFulfillmentMutation {
             .transpose()?;
         let metadata = parse_optional_metadata(input.metadata.as_deref())?;
 
-        let db = ctx.data::<sea_orm::DatabaseConnection>()?;
-        let event_bus = ctx.data::<rustok_core::events::TransactionalEventBus>()?;
         let read_context = order_change_read_context(ctx, tenant_id, id)?;
         let command_context =
             order_post_order_command_context(ctx, tenant_id, id, "apply_order_change")?
@@ -844,7 +711,7 @@ impl CommerceFulfillmentMutation {
                     &metadata,
                     difference_refund.as_ref(),
                 ));
-        let result = order_change_orchestration_from_context(ctx, db.clone(), event_bus.clone())
+        let result = order_change_orchestration_from_context(ctx)
             .apply_order_change_with_owner_ports(
                 tenant_id,
                 id,
@@ -873,22 +740,25 @@ impl CommerceFulfillmentMutation {
         input: CancelOrderChangeInputObject,
     ) -> Result<GqlOrderChange> {
         require_module_enabled(ctx, MODULE_SLUG).await?;
-        require_commerce_permission(
+        let auth = require_commerce_permission(
             ctx,
             &[Permission::ORDERS_UPDATE],
             "Permission denied: orders:update required",
         )?;
         let tenant_id = current_tenant_scope(ctx, Some(tenant_id), "Cancel order change")?;
 
-        let db = ctx.data::<sea_orm::DatabaseConnection>()?;
-        let event_bus = ctx.data::<rustok_core::events::TransactionalEventBus>()?;
-        let owner_input = rustok_order::CancelOrderChangeInput {
+        let owner_input = rustok_order_ports::CancelOrderChangeInput {
             reason: input.reason,
             metadata: parse_optional_metadata(input.metadata.as_deref())?,
         };
-        let runtime =
-            order_post_order_command_runtime_from_context(ctx, db.clone(), event_bus.clone());
-        let context = order_post_order_command_context(ctx, tenant_id, id, "cancel_order_change")?;
+        let runtime = order_post_order_command_runtime_from_context(ctx);
+        let context = order_post_order_command_context(ctx, tenant_id, id, "cancel_order_change")?
+            .with_idempotency_key(order_change_cancel_key(
+                tenant_id,
+                auth.user_id,
+                id,
+                &owner_input,
+            ));
         let item = runtime
             .command_port()
             .cancel_change(
@@ -909,6 +779,9 @@ impl CommerceFulfillmentMutation {
                 )
             })?;
 
+        crate::validate_order_change_cancel_result(tenant_id, id, &item).map_err(|error| {
+            post_order_owner_graphql_error(tenant_id, id, "cancel_order_change", &context, error)
+        })?;
         Ok(item.into())
     }
 
@@ -927,11 +800,8 @@ impl CommerceFulfillmentMutation {
         )?;
         let tenant_id = current_tenant_scope(ctx, Some(tenant_id), "Create order return")?;
 
-        let db = ctx.data::<sea_orm::DatabaseConnection>()?;
-        let event_bus = ctx.data::<rustok_core::events::TransactionalEventBus>()?;
         let owner_input = build_create_order_return_input(input)?;
-        let runtime =
-            order_post_order_command_runtime_from_context(ctx, db.clone(), event_bus.clone());
+        let runtime = order_post_order_command_runtime_from_context(ctx);
         let context =
             order_post_order_command_context(ctx, tenant_id, order_id, "create_order_return")?;
         let item = runtime
@@ -983,32 +853,23 @@ impl CommerceFulfillmentMutation {
             )?;
         }
 
-        let db = ctx.data::<sea_orm::DatabaseConnection>()?;
-        let event_bus = ctx.data::<rustok_core::events::TransactionalEventBus>()?;
         let context = order_post_order_command_context(
             ctx,
             tenant_id,
             order_id,
             "create_order_return_decision",
         )?;
-        let decision =
-            return_decision_owner_orchestration_from_context(ctx, db.clone(), event_bus.clone())
-                .create_return_decision(
-                    context.clone(),
-                    tenant_id,
-                    order_id,
-                    build_create_return_decision_input(input)?,
-                )
-                .await
-                .map_err(|error| {
-                    return_decision_graphql_error(
-                        tenant_id,
-                        auth.user_id,
-                        order_id,
-                        &context,
-                        error,
-                    )
-                })?;
+        let decision = return_decision_owner_orchestration_from_context(ctx)
+            .create_return_decision(
+                context.clone(),
+                tenant_id,
+                order_id,
+                build_create_return_decision_input(input)?,
+            )
+            .await
+            .map_err(|error| {
+                return_decision_graphql_error(tenant_id, auth.user_id, order_id, &context, error)
+            })?;
 
         Ok(decision.into())
     }
@@ -1082,8 +943,7 @@ impl CommerceFulfillmentMutation {
         };
 
         let db = ctx.data::<sea_orm::DatabaseConnection>()?;
-        let event_bus = ctx.data::<rustok_core::events::TransactionalEventBus>()?;
-        let item = return_completion_orchestration_from_context(ctx, db.clone(), event_bus.clone())
+        let item = return_completion_orchestration_from_context(ctx, db.clone())
             .complete_return(tenant_id, auth.user_id, id, command)
             .await
             .map_err(|error| {
@@ -1108,14 +968,11 @@ impl CommerceFulfillmentMutation {
         )?;
         let tenant_id = current_tenant_scope(ctx, Some(tenant_id), "Cancel order return")?;
 
-        let db = ctx.data::<sea_orm::DatabaseConnection>()?;
-        let event_bus = ctx.data::<rustok_core::events::TransactionalEventBus>()?;
-        let owner_input = rustok_order::CancelOrderReturnInput {
+        let owner_input = rustok_order_ports::CancelOrderReturnInput {
             reason: input.reason,
             metadata: parse_optional_metadata(input.metadata.as_deref())?,
         };
-        let runtime =
-            order_post_order_command_runtime_from_context(ctx, db.clone(), event_bus.clone());
+        let runtime = order_post_order_command_runtime_from_context(ctx);
         let context = order_post_order_command_context(ctx, tenant_id, id, "cancel_order_return")?;
         let item = runtime
             .command_port()

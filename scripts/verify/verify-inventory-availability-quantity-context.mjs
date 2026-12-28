@@ -14,7 +14,6 @@ const failures = [];
 const paths = {
   wrapper: 'crates/modules/rustok-inventory/src/reservation_port_context.rs',
   lib: 'crates/modules/rustok-inventory/src/lib.rs',
-  journaled: 'crates/modules/rustok-commerce/src/services/journaled_checkout.rs',
   staged: 'crates/modules/rustok-commerce/src/storefront_staged_checkout_runtime.rs',
   legacyStorefront: 'crates/modules/rustok-commerce/src/storefront_checkout_runtime.rs',
   evidence:
@@ -73,7 +72,6 @@ function requireOrder(source, markers, label) {
 
 const wrapper = read(paths.wrapper);
 const lib = read(paths.lib);
-const journaled = read(paths.journaled);
 const staged = read(paths.staged);
 const legacyStorefront = read(paths.legacyStorefront);
 const evidence = JSON.parse(read(paths.evidence));
@@ -214,11 +212,6 @@ for (const forbidden of [
 
 for (const [source, marker, label] of [
   [
-    journaled,
-    'rustok_inventory::in_process_inventory_checkout_ports(',
-    'journaled checkout canonical Inventory checkout binding',
-  ],
-  [
     staged,
     'runtime.selected_checkout_inventory()',
     'staged storefront canonical Inventory checkout binding',
@@ -226,14 +219,13 @@ for (const [source, marker, label] of [
 ]) {
   requireText(source, marker, label);
 }
-for (const source of [journaled, staged]) {
+for (const source of [staged]) {
   requireText(source, 'inventory.availability_port()', 'bound availability port');
   requireText(source, 'inventory.reservation_port()', 'bound reservation port');
   forbidText(source, 'in_process_inventory_reservation_port(', 'no separately composed availability');
   forbidText(source, 'in_process_inventory_reservation_identity_port(', 'no separately composed reservation');
 }
 for (const [source, label] of [
-  [journaled, 'journaled direct inventory composition'],
   [staged, 'staged direct inventory composition'],
   [legacyStorefront, 'legacy storefront direct inventory composition'],
 ]) forbidText(source, 'rustok_inventory::InventoryService::new(', label);

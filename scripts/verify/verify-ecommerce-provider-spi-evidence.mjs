@@ -175,6 +175,7 @@ const verifyProviderSpiEvidence = ({
   fulfillmentAdminCommandSource,
   fulfillmentAdminCreateCommandSource,
   commerceCheckoutSource,
+  paymentCheckoutOwnerSource,
   commercePaymentOrchestrationSource,
   root,
 }) => {
@@ -524,15 +525,18 @@ const verifyProviderSpiEvidence = ({
       commerceCheckoutSource,
       [
         'payment_provider_registry: PaymentProviderRegistry',
-        'pub fn with_provider_registries(',
-        '.execute_authorize(',
-        '.execute_capture(',
-        'execute_authorize_payment_provider',
-        'execute_capture_payment_provider',
-        'PaymentProviderOperationRequest {',
-        'idempotency_key: Some(format!',
+        'pub fn with_provider_registry(',
+        '.authorize_checkout_collection(',
+        '.capture_checkout_collection(',
+        '.with_idempotency_key(idempotency_key)',
       ],
       (marker) => `commerce checkout orchestration lacks payment guarded execution marker ${marker}`,
+    );
+    requireMarkers(
+      paymentCheckoutOwnerSource,
+      ['.execute_authorize(', '.execute_capture(', 'PaymentProviderOperationRequest {',
+       'idempotency_key: Some(idempotency_key)', '.claim_execution('],
+      marker => `Payment checkout authority lacks guarded execution marker ${marker}`,
     );
     requireMarkers(
       commercePaymentOrchestrationSource,
@@ -567,7 +571,6 @@ const verifyProviderSpiEvidence = ({
       readText(root, 'crates/modules/rustok-fulfillment/src/admin_create_command.rs'),
       readText(root, 'crates/modules/rustok-fulfillment/src/paid_label_recovery.rs'),
       readText(root, 'crates/modules/rustok-commerce/src/services/paid_order_create_label_sweep.rs'),
-      readText(root, 'crates/modules/rustok-commerce/src/services/journaled_create_label_provider.rs'),
     ].join('\n');
     requireMarkers(
       durableFulfillmentSource,
@@ -634,7 +637,9 @@ const verifyProviderSpiEvidence = ({
 };
 
 export function verifyEcommerceProviderSpiEvidence({ root = defaultRoot, modules = defaultModules } = {}) {
-  const commerceCheckoutSource = readText(root, 'crates/modules/rustok-commerce/src/services/checkout.rs');
+  const commerceCheckoutSource = ['checkout_payment_stages.rs', 'checkout_fulfillment_stages.rs'].map(file =>
+    readText(root, 'crates/modules/rustok-commerce/src/services/' + file)).join('\n');
+  const paymentCheckoutOwnerSource = modules.includes('payment') ? readText(root, 'crates/modules/rustok-payment/src/checkout_execution/capture_provider.rs') : '';
   const commercePaymentOrchestrationSource = [
     readText(root, 'crates/modules/rustok-commerce/src/services/payment_orchestration.rs'),
     readText(root, 'crates/modules/rustok-commerce/src/services/journaled_payment_provider.rs'),
@@ -672,6 +677,7 @@ export function verifyEcommerceProviderSpiEvidence({ root = defaultRoot, modules
           ? readText(root, 'crates/modules/rustok-fulfillment/src/admin_create_command.rs')
           : '',
       commerceCheckoutSource,
+      paymentCheckoutOwnerSource,
       commercePaymentOrchestrationSource,
       root,
     });

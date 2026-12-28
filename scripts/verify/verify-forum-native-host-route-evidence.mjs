@@ -28,17 +28,23 @@ function rejectMarker(source, marker, label) {
 const paths = {
   cargo: "crates/modules/rustok-forum/storefront/Cargo.toml",
   test: "crates/modules/rustok-forum/storefront/tests/native_host_route_decision_sqlite.rs",
-  categoryAdapter:
-    "crates/modules/rustok-forum/storefront/src/transport/native_server_adapter_category_route.rs",
-  topicAdapter:
-    "crates/modules/rustok-forum/storefront/src/transport/native_server_adapter_topic_route.rs",
+  adapter: "crates/modules/rustok-forum/storefront/src/transport/native_server_adapter.rs",
   contract: "crates/modules/rustok-forum/contracts/forum-native-host-route-evidence.json",
-  docs: "crates/modules/rustok-forum/docs/forum-24s-native-host-route-evidence.md",
+  docs: "crates/modules/rustok-forum/storefront/README.md",
   readme: "crates/modules/rustok-forum/docs/README.md",
 };
 
 const source = Object.fromEntries(
   Object.entries(paths).map(([key, relativePath]) => [key, read(relativePath)]),
+);
+
+const categoryRoute = source.adapter.slice(
+  source.adapter.indexOf('#[server(prefix = "/api/fn", endpoint = "forum/storefront-category-route")]'),
+  source.adapter.indexOf("fn map_native_category_route_resolution("),
+);
+const topicRoute = source.adapter.slice(
+  source.adapter.indexOf('#[server(prefix = "/api/fn", endpoint = "forum/storefront-topic-route")]'),
+  source.adapter.indexOf("fn map_native_topic_route_resolution("),
 );
 
 for (const marker of [
@@ -96,7 +102,7 @@ for (const marker of [
   "ForumCategoryRouteService::new(db.clone())",
   "get_public_storefront_visible_with_locale_fallback",
 ]) {
-  requireMarker(source.categoryAdapter, marker, paths.categoryAdapter);
+  requireMarker(categoryRoute, marker, "native category route");
 }
 
 for (const marker of [
@@ -106,10 +112,12 @@ for (const marker of [
   "extract::<OptionalAuthContext>()",
   "extract::<RequestContext>()",
   "ForumTopicRouteService::new(db.clone())",
+  "StorageScope::admitted(&tenant, auth.as_ref(), None)",
+  ".resolve(storage, &locale, &short_id, &slug)",
   "TransactionalEventBus",
   "get_public_storefront_visible_with_locale_fallback",
 ]) {
-  requireMarker(source.topicAdapter, marker, paths.topicAdapter);
+  requireMarker(topicRoute, marker, "native topic route");
 }
 
 let contract = null;
@@ -135,6 +143,11 @@ if (contract) {
   }
   if (contract.test_target !== paths.test) {
     failures.push(`${paths.contract}: test target drift`);
+  }
+  if (contract.registered_host?.category_adapter !== paths.adapter ||
+      contract.registered_host?.topic_adapter !== paths.adapter ||
+      contract.registered_host?.topic_storage_binding !== "StorageScope") {
+    failures.push(`${paths.contract}: registered route adapter or storage binding drift`);
   }
   if (
     contract.registered_host?.category_endpoint !==
@@ -181,19 +194,18 @@ if (contract) {
 
 for (const marker of [
   "FORUM-24S",
-  "executable SQLite source / maintainer execution pending",
+  "native_host_route_decision_sqlite.rs",
   "/api/fn/forum/storefront-category-route",
   "/api/fn/forum/storefront-topic-route",
   "TenantContextExtension",
-  "No route alias row is inserted directly",
-  "No tests, Node verifiers, Cargo commands",
-  "browser navigation evidence",
+  "aliases through the owner commands",
+  "runtime and browser verification remain pending",
 ]) {
   requireMarker(source.docs, marker, paths.docs);
 }
 for (const marker of [
   "FORUM-24S",
-  "forum-24s-native-host-route-evidence.md",
+  "../storefront/README.md#registered-route-verification",
   "verify-forum-native-host-route-evidence.mjs",
 ]) {
   requireMarker(source.readme, marker, paths.readme);

@@ -2,6 +2,7 @@
 mod posting_cooldown;
 mod support;
 
+use rustok_api::StorageScope;
 use rustok_core::{SecurityContext, UserRole};
 use rustok_forum::{
     CategoryService, CreateCategoryInput, CreateReplyInput, CreateTopicInput,
@@ -62,18 +63,18 @@ async fn postgres_range_move_transfers_solution_without_duplicate_cascade() -> T
              VALUES ($1, $2, $3, $4, '2026-01-01T00:00:00Z')",
             vec![ids[0].into(), tenant_id.into(), reply_ids[1].into(), actor_id.into()],
         )).await?;
-        let service = ForumReplyRangeMoveService::new(db.clone(), bus);
+        let service = ForumReplyRangeMoveService::new(db.clone(), bus, StorageScope::try_from(tenant_id)?);
         let input = MoveForumReplyRangeInput {
             operation_id: Uuid::new_v4(), target_topic_id: ids[1],
             start_position: 2, end_position: 2, reason: "Transfer solution".into(),
         };
-        let result = service.move_reply_range(tenant_id, ids[0], admin.clone(), input.clone()).await?;
+        let result = service.move_reply_range(ids[0], admin.clone(), input.clone()).await?;
         assert_eq!(result.moved_solution_reply_id, Some(reply_ids[1]));
         assert_eq!(result.source_resulting_solution_reply_id, None);
         assert_eq!(result.target_resulting_solution_reply_id, Some(reply_ids[1]));
         assert_eq!(result.source_resulting_published_reply_count, 1);
         assert_eq!(result.target_resulting_published_reply_count, 1);
-        assert_eq!(result, service.move_reply_range(tenant_id, ids[0], admin, input).await?);
+        assert_eq!(result, service.move_reply_range(ids[0], admin, input).await?);
         let rows = db.query_all_raw(Statement::from_sql_and_values(
             DatabaseBackend::Postgres,
             "SELECT topic_id, reply_id, marked_by_user_id,

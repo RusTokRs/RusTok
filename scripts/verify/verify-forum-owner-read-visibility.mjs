@@ -110,7 +110,7 @@ for (const marker of [
   ".is_topic_category_visible_to_viewer(",
   "!security.is_public_read()",
   "return Err(ForumError::TopicNotFound(topic_id))",
-  ".resolve_unchecked(tenant_id, topic_id)",
+  ".resolve_unchecked(storage, topic_id)",
 ]) {
   requireText(topicExactRead, marker, `topic exact owner read is missing ${marker}`);
 }
@@ -136,7 +136,7 @@ const topicReadDelegation = between(
   "topic canonical read delegation",
 );
 for (const marker of [
-  ".resolve_canonical_topic_for_security(tenant_id, &security, topic_id)",
+  ".resolve_canonical_topic_for_security(storage, &security, topic_id)",
   "resolution.canonical_topic_id",
   "return Err(ForumError::TopicNotFound(topic_id))",
   "require_localized_topic_response(response)?",

@@ -151,6 +151,23 @@ let changed = storage.upsert_if_changed_on::<forum_topic_vote::Entity>(
 Review native writes with
 `rg -n '\.update\(&?tx|::update_many\(|::delete_many\(|support_returning\(' crates/modules/rustok-{profiles,navigation,newsletter}/src`.
 
+### P-RECEIPT-TIMESTAMP-PRECISION — Return the stored command receipt
+
+**Category:** Persistence. **Dimensions:** Temporal correctness and idempotency.
+
+The Forum reply-range move returned the in-memory `Utc::now()` on success
+and decoded `moved_at` from PostgreSQL on replay. PostgreSQL timestamps have
+microsecond precision, so these paths could return different receipts for the
+same command. Return the persisted receipt from the original transaction using
+the same bound query as replay when the insert API does not return a row.
+
+```rust
+storage.insert_on::<MoveReceipt>(txn, [operation]).await?;
+let saved = receipt_query.one(txn).await?.ok_or(MissingReceipt)?;
+```
+
+Review first-response construction with `rg -n 'moved_at: now|split_at: now|forked_at: now' crates/modules/rustok-forum/src/services`.
+
 ### P-TEXT-STORAGE-BOUNDS — Match input bounds to the stored representation
 
 **Category:** Storage portability. **Dimensions:** Input bounds and error behavior.

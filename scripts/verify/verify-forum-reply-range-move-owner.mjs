@@ -10,6 +10,8 @@ const paths = {
   docs: "crates/modules/rustok-forum/docs/forum-21s-reply-range-move-owner.md",
   readme: "crates/modules/rustok-forum/docs/README.md",
   owner: "crates/modules/rustok-forum/src/services/topic_reply_range_move.rs",
+  receipt: "crates/modules/rustok-forum/src/entities/forum_reply_range_move_operation.rs",
+  audit: "crates/modules/rustok-forum/src/entities/forum_reply_range_move_item.rs",
   serviceRegistry: "crates/modules/rustok-forum/src/services/mod.rs",
   crateApi: "crates/modules/rustok-forum/src/lib.rs",
   error: "crates/modules/rustok-forum/src/error.rs",
@@ -60,7 +62,7 @@ assert.equal(contract.selection.source_must_retain_reply, true);
 assert.equal(contract.identity_and_positions.reply_ids_preserved, true);
 assert.equal(
   contract.identity_and_positions.target_policy,
-  "append_after_current_target_max",
+  "append_from_target_allocation_watermark",
 );
 assert.equal(
   contract.identity_and_positions.target_next_reply_position,
@@ -81,7 +83,7 @@ assert.equal(
 assert.equal(contract.access_policy.same_category_required, false);
 assert.equal(
   contract.solution_policy.selected_source_solution_when_target_unsolved,
-  "follows_reply_via_fk_cascade",
+  "transferred_with_original_marker",
 );
 assert.equal(
   contract.solution_policy.stable_conflict_code,
@@ -102,9 +104,6 @@ assert.equal(contract.audit.receipt_append_only, true);
 assert.equal(contract.audit.reply_items_append_only, true);
 assert.equal(contract.audit.semantic_event, "forum.topic.reply_range_moved");
 assert.equal(contract.atomicity.partial_move_prevented, true);
-assert.equal(contract.compatibility.graphql_schema_changed, false);
-assert.equal(contract.compatibility.rest_routes_changed, false);
-assert.equal(contract.compatibility.admin_ui_changed, false);
 
 includesAll(
   owner,
@@ -123,7 +122,7 @@ includesAll(
     "parent-before-child source positions",
     "target_parent_reply_id = reply",
     ".filter(|parent_id| selected_ids.contains(parent_id))",
-    "maximum_reply_position_in_tx",
+    "next_moved_reply_position_in_tx(&txn, storage",
     "target_start_position.checked_add(offset)",
     "TopicReplyRangeMoveSolutionConflict",
     "validate_equal_access_in_tx",
@@ -133,14 +132,22 @@ includesAll(
     "approved_reply_count_in_tx",
     "reconcile_category_counters_in_tx",
     "forum.topic.reply_range_moved",
-    "insert_operation_in_tx",
-    "insert_reply_audit_in_tx",
+    ".insert_on::<forum_reply_range_move_operation::Entity>",
+    ".insert_on::<forum_reply_range_move_item::Entity>",
+    "receipt.clone().one(&txn).await?",
+    "receipt.one(&txn).await?",
+    "event.payload != event_payload(existing)",
+    ".filter(storage.predicate::<forum_reply::Entity>())",
     "TopicReplyRangeMoveOperationConflict",
   ],
   "reply range move owner",
 );
 
+assert.doesNotMatch(read(paths.receipt), /tenant_id/);
+assert.doesNotMatch(read(paths.audit), /tenant_id/);
+
 for (const forbidden of [
+  "tenant_id",
   "async_graphql",
   "axum",
   "GraphqlRequest",
@@ -258,13 +265,13 @@ includesAll(
   [
     "# FORUM-21S bounded reply-range move owner",
     "`source_ready_maintainer_execution_pending`",
-    paths.contract,
-    "a selected reply whose parent remains outside the range is detached",
+    "forum-reply-range-move-owner.json",
+    "A selected reply whose parent remains outside the range is detached",
     "an unselected child may not remain in source",
     "next_reply_position",
     "target_end_position + 1",
     "FORUM_TOPIC_REPLY_RANGE_MOVE_SOLUTION_CONFLICT",
-    "No command above was run by the implementation agent",
+    "batch audit",
   ],
   "FORUM-21S handoff",
 );
@@ -278,5 +285,5 @@ includesAll(
 );
 
 console.log(
-  "FORUM-21S reply-range move owner source is ready; maintainer execution evidence and public transport/UI remain pending.",
+  "FORUM-21S reply-range move owner source is ready; runtime verification remains pending.",
 );

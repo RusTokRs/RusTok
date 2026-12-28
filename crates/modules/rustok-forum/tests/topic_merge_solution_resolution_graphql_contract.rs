@@ -21,6 +21,7 @@ fn graphql_schema_exposes_explicit_solution_resolution_command() {
     .extension(ForumGraphqlErrorExtension)
     .finish();
     let sdl = schema.sdl();
+    assert!(sdl.contains("mergeForumTopicResolvingSolution(targetTopicId: UUID!, input: ResolveForumTopicMergeSolutionGraphqlInput!)"));
 
     for marker in [
         "mergeForumTopic",
@@ -47,10 +48,10 @@ fn resolution_adapter_uses_routed_manager_context_and_same_owner() {
         "require_module_enabled(ctx, MODULE_SLUG).await?",
         "Permission::FORUM_TOPICS_MANAGE",
         "Permission denied: forum_topics:manage required",
-        "resolve_tenant_scope",
+        "StorageScope::graphql(ctx, None)?",
         "execute_merge_forum_topic_resolving_solution",
         "selected_solution_reply_id = input.selected_solution_reply_id",
-        "ForumTopicMergeService::new(db.clone(), event_bus.clone())",
+        "ForumTopicMergeService::new(db.clone(), event_bus.clone(), storage)",
         ".merge_topic_resolving_solution(",
         "SecurityContext::from_permission_snapshot",
         "operation_id: input.operation_id",
@@ -89,7 +90,7 @@ fn ordinary_and_resolved_commands_share_one_private_transaction_owner() {
         "pub async fn merge_topic(",
         "pub async fn merge_topic_resolving_solution(",
         "async fn merge_topic_internal(",
-        "self.merge_topic_internal(tenant_id, target_topic_id, security, None, input)",
+        "self.merge_topic_internal(target_topic_id, security, None, input)",
         "Some(selected_solution_reply_id)",
         "plan_solution_merge(",
         "FORUM_TOPIC_MERGED_SCHEMA_VERSION",
@@ -105,7 +106,7 @@ fn ordinary_and_resolved_commands_share_one_private_transaction_owner() {
     }
 
     assert_eq!(
-        TOPIC_MERGE_OWNER.matches("self.db.begin().await?").count(),
+        TOPIC_MERGE_OWNER.matches("begin_storage_write(&self.db).await?").count(),
         1
     );
     assert_eq!(TOPIC_MERGE_OWNER.matches("txn.commit().await?").count(), 2);
@@ -116,7 +117,6 @@ fn ordinary_and_resolved_commands_share_one_private_transaction_owner() {
 fn resolution_audit_is_append_only_and_keeps_merge_event_schema_one() {
     for marker in [
         "forum_topic_merge_solution_resolutions",
-        "pub tenant_id: Uuid",
         "pub operation_id: Uuid",
         "pub selected_solution_reply_id: Uuid",
         "pub rejected_solution_reply_id: Uuid",
@@ -127,6 +127,7 @@ fn resolution_audit_is_append_only_and_keeps_merge_event_schema_one() {
             "missing resolution entity marker {marker}"
         );
     }
+    assert!(!RESOLUTION_ENTITY.contains("tenant_id"));
     for marker in [
         "CREATE TABLE IF NOT EXISTS forum_topic_merge_solution_resolutions",
         "REFERENCES forum_topic_merge_operations (tenant_id, operation_id)",

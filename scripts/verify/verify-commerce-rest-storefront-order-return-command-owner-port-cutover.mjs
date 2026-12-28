@@ -41,7 +41,7 @@ for (const [value, label] of [
   ['PortActor::user(auth.user_id.to_string())', 'authenticated actor'],
   ['format!("commerce-storefront-order:create-return:{order_id}")', 'operation correlation'],
   ['.with_deadline(std::time::Duration::from_secs(2))', 'bounded deadline'],
-  ['.with_idempotency_key(Uuid::new_v4().to_string())', 'write-admission identity'],
+  ['.with_idempotency_key(idempotency_key)', 'write-admission identity'],
   ['let customer_id = ensure_customer_owns_order(', 'ownership admission retained'],
   ['"create_order_return_access"', 'ownership operation label'],
   ['.order_post_order_command_port()', 'host-selected Order command port'],
@@ -98,9 +98,9 @@ for (const value of [
 
 for (const [value, label] of [
   ['fn order_post_order_command_port(', 'HTTP runtime accessor'],
-  ['std::sync::Arc<dyn rustok_order::OrderPostOrderCommandPort>', 'HTTP command trait object'],
+  ['std::sync::Arc<dyn rustok_order_ports::OrderPostOrderCommandPort>', 'HTTP command trait object'],
   ['self.order_post_order_command_runtime.command_port()', 'HTTP selected owner runtime'],
-  ['shared_get::<rustok_order::OrderPostOrderCommandRuntime>()', 'HTTP host runtime requirement'],
+  ['selected_order_post_order_command_from_host(runtime)', 'HTTP selected host command'],
 ]) requireText(httpRuntime, value, label);
 
 for (const [value, label] of [
@@ -109,7 +109,7 @@ for (const [value, label] of [
   ['request: CreateOrderReturnRequest', 'Order owner request type'],
   ['context.require_policy(PortCallPolicy::write())', 'owner write policy'],
   ['inner: OrderService', 'concrete Order service retained inside owner'],
-  ['.create_return(tenant_id, request.order_id, request.input)', 'owner-local execution'],
+  ['.create_return(', 'owner-local execution'],
 ]) requireText(owner, value, label);
 
 for (const value of [

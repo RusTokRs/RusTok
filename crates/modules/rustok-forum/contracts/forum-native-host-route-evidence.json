@@ -22,8 +22,9 @@
     "tenant_authority": "rustok_api::TenantContextExtension",
     "category_endpoint": "/api/fn/forum/storefront-category-route",
     "topic_endpoint": "/api/fn/forum/storefront-topic-route",
-    "category_adapter": "crates/modules/rustok-forum/storefront/src/transport/native_server_adapter_category_route.rs",
-    "topic_adapter": "crates/modules/rustok-forum/storefront/src/transport/native_server_adapter_topic_route.rs",
+    "category_adapter": "crates/modules/rustok-forum/storefront/src/transport/native_server_adapter.rs",
+    "topic_adapter": "crates/modules/rustok-forum/storefront/src/transport/native_server_adapter.rs",
+    "topic_storage_binding": "StorageScope",
     "anonymous_auth_context": true,
     "channel_context_present": false
   },

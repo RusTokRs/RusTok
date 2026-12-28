@@ -196,6 +196,9 @@ pub async fn complete_storefront_checkout_input(
     let fulfillment_port = runtime
         .selected_fulfillment_execution_port()
         .ok_or(StorefrontStagedCheckoutRuntimeError::TemporarilyUnavailable)?;
+    let order_projection = runtime
+        .selected_checkout_order_projection()
+        .ok_or(StorefrontStagedCheckoutRuntimeError::TemporarilyUnavailable)?;
     let event_bus = runtime.event_bus();
     let pricing_resolver = Arc::new(crate::StorefrontCheckoutPricingResolver::new(
         runtime.selected_pricing_read_port(),
@@ -212,14 +215,16 @@ pub async fn complete_storefront_checkout_input(
         },
         pricing_resolver,
     );
-    let (Some(inventory), Some(product_catalog_read_port)) = (
+    let (Some(inventory), Some(product_catalog_read_port), Some(settlement), Some(lifecycle)) = (
         runtime.selected_checkout_inventory(),
         runtime.selected_product_catalog_read_port(),
+        runtime.selected_checkout_order_settlement(),
+        runtime.selected_checkout_order_lifecycle(),
     ) else {
         return super::staged_checkout::read_completed_checkout(
             runtime.db_clone(),
             event_bus,
-            runtime.selected_order_native_runtime(),
+            order_projection,
             fulfillment_port,
             cart_binding.atomic.handle,
             cart_binding.atomic.port,
@@ -248,11 +253,9 @@ pub async fn complete_storefront_checkout_input(
         reservation_port.clone(),
         cart_binding.atomic.port,
         fulfillment_port,
-    )
-    .with_order_native_runtime(
-        runtime.db_clone(),
-        event_bus.clone(),
-        runtime.selected_order_native_runtime(),
+        settlement,
+        order_projection,
+        lifecycle,
     )
     .with_stored_channel_admission(runtime.stored_channel_admission());
     #[cfg(feature = "marketplace-financial")]

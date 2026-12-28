@@ -15,6 +15,16 @@ use crate::{
     ReshipFulfillmentInput, ShipFulfillmentInput,
 };
 
+/// Preserve a typed dependency/kernel cause and conservative invariant disposition. Logging
+/// sites use a fixed diagnostic class rather than peer-controlled code/message text.
+pub fn owner_port_error(error: &PortError) -> PortError {
+    let mut cause = error.clone();
+    if cause.kind == rustok_api::PortErrorKind::InvariantViolation {
+        cause.retryable = false;
+    }
+    cause
+}
+
 /// Stable identifier of the built-in manual fulfillment provider.
 pub const MANUAL_FULFILLMENT_PROVIDER_ID: &str = "manual";
 

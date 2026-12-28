@@ -1,4 +1,4 @@
-//! Bounded projection of `rustok_order` failures at the Commerce checkout boundary.
+//! Bounded projection of Order public port failures at the Commerce checkout boundary.
 //!
 //! Staged checkout reaches the Order owner while it reads, creates, and confirms
 //! the order that backs a checkout operation. The owner payload never crosses the
@@ -6,12 +6,11 @@
 //! retryability decision, and the owner text survives only as shape and length
 //! facts on a redacted tracing event.
 //!
-//! The projection is deliberately total: every `OrderError` and every
-//! order-owned `PortError` maps onto a known kind, so a new owner variant cannot
+//! The projection is deliberately total: every order-owned `PortError` maps
+//! onto a known kind, so a new owner variant cannot
 //! silently start leaking text through a catch-all `Display` conversion.
 
 use rustok_api::{PortActorKind, PortContext, PortError, PortErrorKind};
-use rustok_order::OrderError;
 use uuid::Uuid;
 
 pub(crate) const CHECKOUT_ORDER_OWNER: &str = "rustok_order";
@@ -35,26 +34,9 @@ pub(crate) enum CheckoutOrderFailureKind {
     Unavailable,
     Timeout,
     Invariant,
-    CorruptReceipt,
-    Core,
 }
 
 impl CheckoutOrderFailureKind {
-    fn of_owner_error(error: &OrderError) -> Self {
-        match error {
-            OrderError::Validation(_) => Self::Validation,
-            OrderError::OrderNotFound(_)
-            | OrderError::OrderReturnNotFound(_)
-            | OrderError::OrderChangeNotFound(_) => Self::NotFound,
-            OrderError::InvalidTransition { .. } | OrderError::IdempotencyConflict => {
-                Self::Conflict
-            }
-            OrderError::CommandReceiptCorrupt => Self::CorruptReceipt,
-            OrderError::Database(_) => Self::Unavailable,
-            OrderError::Core(_) => Self::Core,
-        }
-    }
-
     fn of_port_error(kind: &PortErrorKind) -> Self {
         match kind {
             PortErrorKind::Validation => Self::Validation,
@@ -76,8 +58,6 @@ impl CheckoutOrderFailureKind {
             Self::Unavailable => "unavailable",
             Self::Timeout => "timeout",
             Self::Invariant => "invariant_violation",
-            Self::CorruptReceipt => "corrupt_receipt",
-            Self::Core => "core",
         }
     }
 
@@ -90,37 +70,13 @@ impl CheckoutOrderFailureKind {
             Self::Unavailable | Self::Timeout => {
                 "Checkout order service is temporarily unavailable"
             }
-            Self::Invariant | Self::CorruptReceipt | Self::Core => {
-                "Checkout order operation could not be completed safely"
-            }
+            Self::Invariant => "Checkout order operation could not be completed safely",
         }
-    }
-
-    /// Stable Commerce code for an owner failure that carries no code of its own.
-    pub(crate) fn order_code(self) -> &'static str {
-        match self {
-            Self::Validation => "checkout.order_request_invalid",
-            Self::NotFound => "checkout.order_resource_not_found",
-            Self::Conflict => "checkout.order_state_conflict",
-            Self::Forbidden => "checkout.order_not_permitted",
-            Self::Unavailable => "checkout.order_temporarily_unavailable",
-            Self::Timeout => "checkout.order_timeout",
-            Self::Invariant => "checkout.order_invariant_violation",
-            Self::CorruptReceipt => "checkout.order_receipt_corrupt",
-            Self::Core => "checkout.order_operation_failed",
-        }
-    }
-
-    fn default_retryable(self) -> bool {
-        matches!(self, Self::Unavailable | Self::Timeout)
     }
 
     /// Technical failures are logged at error severity, ordinary rejections at warn.
     fn is_technical(self) -> bool {
-        matches!(
-            self,
-            Self::Unavailable | Self::Timeout | Self::Invariant | Self::CorruptReceipt | Self::Core
-        )
+        matches!(self, Self::Unavailable | Self::Timeout | Self::Invariant)
     }
 }
 
@@ -135,20 +91,6 @@ pub(crate) struct CheckoutOrderBoundaryFailure {
 }
 
 impl CheckoutOrderBoundaryFailure {
-    /// Projects a typed owner error. The owner `Display` is measured, never stored.
-    pub(crate) fn from_owner_error(error: &OrderError) -> Self {
-        let kind = CheckoutOrderFailureKind::of_owner_error(error);
-        let rendered = error.to_string();
-        Self {
-            kind,
-            code: kind.order_code().to_string(),
-            message: kind.public_message(),
-            retryable: kind.default_retryable(),
-            owner_message_shape: text_shape(rendered.as_str()),
-            owner_message_len: rendered.chars().count(),
-        }
-    }
-
     /// Projects an order-owned port rejection. The owner code and retryability are
     /// preserved; the owner message is replaced by the static consumer message.
     pub(crate) fn from_port_error(error: PortError) -> Self {
@@ -167,56 +109,6 @@ impl CheckoutOrderBoundaryFailure {
 
     pub(crate) fn is_technical(&self) -> bool {
         self.kind.is_technical()
-    }
-
-    /// Emits bounded facts for an in-process owner call.
-    pub(crate) fn observe_owner_error(
-        &self,
-        owner_operation: &'static str,
-        tenant_id: Uuid,
-        operation_id: Uuid,
-        order_id: Option<Uuid>,
-    ) {
-        let diagnostic = CheckoutOrderDiagnosticError;
-        let tenant_id_shape = uuid_shape(tenant_id);
-        let operation_id_shape = uuid_shape(operation_id);
-        let order_id_shape = match order_id {
-            Some(order_id) => uuid_shape(order_id),
-            None => "absent",
-        };
-        if self.is_technical() {
-            tracing::error!(
-                error = ?diagnostic,
-                owner = CHECKOUT_ORDER_OWNER,
-                owner_operation,
-                tenant_id_shape,
-                operation_id_shape,
-                order_id_shape,
-                owner_kind = self.kind.label(),
-                owner_code = %self.code,
-                owner_message_shape = self.owner_message_shape,
-                owner_message_len = self.owner_message_len,
-                owner_retryable = self.retryable,
-                boundary = CHECKOUT_ORDER_OWNER_BOUNDARY,
-                "commerce checkout order owner call failed"
-            );
-        } else {
-            tracing::warn!(
-                error = ?diagnostic,
-                owner = CHECKOUT_ORDER_OWNER,
-                owner_operation,
-                tenant_id_shape,
-                operation_id_shape,
-                order_id_shape,
-                owner_kind = self.kind.label(),
-                owner_code = %self.code,
-                owner_message_shape = self.owner_message_shape,
-                owner_message_len = self.owner_message_len,
-                owner_retryable = self.retryable,
-                boundary = CHECKOUT_ORDER_OWNER_BOUNDARY,
-                "commerce checkout order owner call was rejected"
-            );
-        }
     }
 
     /// Emits bounded facts for an order-owned port rejection.
@@ -324,14 +216,6 @@ fn actor_kind_name(kind: &PortActorKind) -> &'static str {
         PortActorKind::User => "user",
         PortActorKind::Service => "service",
         PortActorKind::System => "system",
-    }
-}
-
-fn uuid_shape(value: Uuid) -> &'static str {
-    if value.is_nil() {
-        "uuid_nil"
-    } else {
-        "uuid_non_nil"
     }
 }
 

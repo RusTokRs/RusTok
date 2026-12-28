@@ -1,5 +1,7 @@
 use self::{rustok_fulfillment_shim as rustok_fulfillment, rustok_pricing_shim as rustok_pricing};
-use super::query_error_boundary::BoundaryError;
+use super::query_error_boundary::{
+    BoundaryError, order_query_port_error, payment_query_port_error,
+};
 use crate::graphql::product_catalog::storefront_catalog_locale;
 use async_graphql::{Context, FieldError, Json, MaybeUndefined, Object, Result};
 use rustok_api::Permission;
@@ -10,15 +12,29 @@ use rustok_api::{
 };
 use rustok_cart::{CartStorefrontReadRequest, contextual_cart_storefront_port};
 use rustok_channel_ports::{CHANNEL_PUBLIC_OPTIONS_READ_CLAIM, ChannelPublicOptionsReadPort};
-use rustok_core::events::TransactionalEventBus;
 use rustok_customer::read_customer_projection_by_user;
 use rustok_fulfillment::FulfillmentService;
 use rustok_fulfillment_ports::{
     ListAllShippingOptionProjectionsRequest, ListShippingOptionProjectionsRequest,
     ReadShippingOptionProjectionRequest,
 };
-use rustok_order::OrderService;
-use rustok_payment::PaymentService;
+use rustok_order_ports::{
+    ListOrderChangeProjectionsRequest, ListOrderProjectionsRequest,
+    ListOrderReturnProjectionsRequest, OrderReadPort, OrderResponse,
+    ReadOrderChangeProjectionRequest, ReadOrderProjectionRequest, ReadOrderReturnProjectionRequest,
+    validate_order_change_projection_page, validate_order_change_projection_response,
+    validate_order_projection_page, validate_order_projection_response,
+    validate_order_return_projection_page, validate_order_return_projection_response,
+};
+use rustok_payment_ports::{
+    LatestPaymentCollectionByOrderRequest, ListPaymentCollectionProjectionsRequest,
+    ListRefundProjectionsRequest, ListRefundsByOrderRequest,
+    ReadPaymentCollectionProjectionRequest, ReadRefundProjectionRequest,
+    ReusablePaymentCollectionByCartRequest, validate_latest_payment_collection_response,
+    validate_payment_collection_projection_page, validate_payment_collection_projection_response,
+    validate_payment_order_refund_page, validate_refund_projection_page,
+    validate_refund_projection_response,
+};
 use rustok_pricing::{
     ActivePriceListProjectionRequest, AdminProductPricingProjectionRequest, PricingReadPort,
     ResolveProductPricesRequest, StorefrontProductPricingListRequest,
@@ -51,6 +67,76 @@ use super::{
 
 #[derive(Default)]
 pub struct CommerceQuery;
+
+// Resolve the already selected owner and trusted request context directly.
+fn order_query_read_port(ctx: &Context<'_>) -> std::sync::Arc<dyn OrderReadPort> {
+    crate::graphql_runtime::order_read_runtime_from_context(ctx).order_read_port()
+}
+
+fn order_query_context(
+    ctx: &Context<'_>,
+    tenant_id: Uuid,
+    explicit_locale: Option<&str>,
+    operation: &'static str,
+    resource_id: Uuid,
+) -> rustok_api::PortContext {
+    let auth = ctx.data_opt::<AuthContext>();
+    let request = ctx.data_opt::<RequestContext>();
+    let mut context = rustok_api::PortContext::new(
+        tenant_id.to_string(),
+        auth.map(|auth| rustok_api::PortActor::user(auth.user_id.to_string()))
+            .unwrap_or_else(|| {
+                rustok_api::PortActor::service("rustok-commerce.graphql-order-query")
+            }),
+        explicit_locale
+            .or_else(|| request.map(|request| request.locale.as_str()))
+            .unwrap_or("und"),
+        format!("commerce-graphql-order:{operation}:{resource_id}"),
+    )
+    .with_deadline(std::time::Duration::from_secs(2));
+    if let Some(auth) = auth {
+        for permission in &auth.permissions {
+            context = context.with_claim(permission.to_string());
+        }
+    }
+    if let Some(channel) = request.and_then(|request| request.channel_slug.as_deref()) {
+        context = context.with_channel(channel);
+    }
+    context
+}
+
+fn payment_query_context(
+    ctx: &Context<'_>,
+    tenant_id: Uuid,
+    operation: &'static str,
+    resource_id: Uuid,
+) -> rustok_api::PortContext {
+    let auth = ctx.data_opt::<AuthContext>();
+    let request = ctx.data_opt::<RequestContext>();
+    let mut context = rustok_api::PortContext::new(
+        tenant_id.to_string(),
+        auth.map(|auth| rustok_api::PortActor::user(auth.user_id.to_string()))
+            .unwrap_or_else(|| {
+                rustok_api::PortActor::service("rustok-commerce.graphql-payment-query")
+            }),
+        request
+            .map(|request| request.locale.as_str())
+            .filter(|locale| !locale.trim().is_empty())
+            .unwrap_or("und"),
+        format!("commerce-graphql-payment:{operation}:{resource_id}"),
+    )
+    .with_deadline(std::time::Duration::from_secs(2));
+    if let Some(auth) = auth {
+        context.claims = auth.scopes.clone();
+        context
+            .claims
+            .extend(auth.permissions.iter().map(ToString::to_string));
+    }
+    if let Some(channel) = request.and_then(|request| request.channel_slug.as_deref()) {
+        context = context.with_channel(channel);
+    }
+    context
+}
 
 fn shipping_option_graphql_read_port_context(
     tenant_id: Uuid,
@@ -773,9 +859,7 @@ impl CommerceQuery {
         require_module_enabled(ctx, MODULE_SLUG).await?;
         super::require_storefront_channel_enabled(ctx).await?;
 
-        let db = ctx.data::<DatabaseConnection>()?;
         let tenant = ctx.data::<TenantContext>()?;
-        let event_bus = ctx.data::<TransactionalEventBus>()?;
         let tenant_id = current_tenant_scope(ctx, tenant_id, "storefront_returns")?;
         let locale = resolve_commerce_graphql_locale(ctx, None, tenant.default_locale.as_str());
 
@@ -787,16 +871,9 @@ impl CommerceQuery {
         let page = filter.page.unwrap_or(1).max(1);
         let per_page = filter.per_page.unwrap_or(20).clamp(1, 100);
 
-        let Some(_order) = load_storefront_customer_order(
-            db,
-            event_bus,
-            tenant,
-            ctx,
-            tenant_id,
-            order_id,
-            locale.as_str(),
-        )
-        .await?
+        let Some(_order) =
+            load_storefront_customer_order(tenant, ctx, tenant_id, order_id, locale.as_str())
+                .await?
         else {
             return Ok(GqlOrderReturnList {
                 items: Vec::new(),
@@ -807,25 +884,29 @@ impl CommerceQuery {
             });
         };
 
-        let (items, total) = OrderService::new(db.clone(), event_bus.clone())
-            .list_returns(
-                tenant_id,
-                crate::dto::ListOrderReturnsInput {
-                    page,
-                    per_page,
-                    order_id: Some(order_id),
-                    status: filter.status,
-                },
-            )
+        const OPERATION: &str = "list_order_return_projections";
+        let context = order_query_context(ctx, tenant_id, None, OPERATION, tenant_id);
+        let request = ListOrderReturnProjectionsRequest {
+            page,
+            per_page,
+            order_id: Some(order_id),
+            status: filter.status,
+        };
+        let result = order_query_read_port(ctx)
+            .list_order_return_projections(context.clone(), request.clone())
             .await
-            .map_err(|err| async_graphql::Error::new(err.to_string()))?;
+            .map_err(|error| order_query_port_error(&context, OPERATION, error))?;
+        validate_order_return_projection_page(tenant_id, &request, &result)
+            .map_err(|error| order_query_port_error(&context, OPERATION, error))?;
+        let total = result.total;
+        let items = result.items;
 
         Ok(GqlOrderReturnList {
             items: items.into_iter().map(Into::into).collect(),
             total,
             page,
             per_page,
-            has_next: page * per_page < total,
+            has_next: page.saturating_mul(per_page) < total,
         })
     }
 
@@ -839,9 +920,7 @@ impl CommerceQuery {
         require_module_enabled(ctx, MODULE_SLUG).await?;
         super::require_storefront_channel_enabled(ctx).await?;
 
-        let db = ctx.data::<DatabaseConnection>()?;
         let tenant = ctx.data::<TenantContext>()?;
-        let event_bus = ctx.data::<TransactionalEventBus>()?;
         let tenant_id = current_tenant_scope(ctx, tenant_id, "storefront_refunds")?;
         let locale = resolve_commerce_graphql_locale(ctx, None, tenant.default_locale.as_str());
 
@@ -853,16 +932,9 @@ impl CommerceQuery {
         let page = filter.page.unwrap_or(1).max(1);
         let per_page = filter.per_page.unwrap_or(20).clamp(1, 100);
 
-        let Some(_order) = load_storefront_customer_order(
-            db,
-            event_bus,
-            tenant,
-            ctx,
-            tenant_id,
-            order_id,
-            locale.as_str(),
-        )
-        .await?
+        let Some(_order) =
+            load_storefront_customer_order(tenant, ctx, tenant_id, order_id, locale.as_str())
+                .await?
         else {
             return Ok(GqlRefundList {
                 items: Vec::new(),
@@ -873,26 +945,29 @@ impl CommerceQuery {
             });
         };
 
-        let (items, total) = PaymentService::new(db.clone())
-            .list_refunds(
-                tenant_id,
-                crate::dto::ListRefundsInput {
-                    page,
-                    per_page,
-                    payment_collection_id: None,
-                    order_id: Some(order_id),
-                    status: filter.status,
-                },
-            )
+        const OPERATION: &str = "list_refunds_by_order";
+        let context = payment_query_context(ctx, tenant_id, OPERATION, order_id);
+        let request = ListRefundsByOrderRequest {
+            page,
+            per_page,
+            order_id,
+            status: filter.status,
+        };
+        let result = crate::graphql_runtime::payment_read_runtime_from_context(ctx)
+            .order_read_port()
+            .list_refunds_by_order(context.clone(), request.clone())
             .await
-            .map_err(|err| async_graphql::Error::new(err.to_string()))?;
+            .map_err(|error| payment_query_port_error(&context, OPERATION, error))?;
+        validate_payment_order_refund_page(tenant_id, &request, &result)
+            .map_err(|error| payment_query_port_error(&context, OPERATION, error))?;
+        let (items, total) = (result.items, result.total);
 
         Ok(GqlRefundList {
             items: items.into_iter().map(Into::into).collect(),
             total,
             page,
             per_page,
-            has_next: page * per_page < total,
+            has_next: page.saturating_mul(per_page) < total,
         })
     }
 
@@ -906,9 +981,7 @@ impl CommerceQuery {
         require_module_enabled(ctx, MODULE_SLUG).await?;
         super::require_storefront_channel_enabled(ctx).await?;
 
-        let db = ctx.data::<DatabaseConnection>()?;
         let tenant = ctx.data::<TenantContext>()?;
-        let event_bus = ctx.data::<TransactionalEventBus>()?;
         let tenant_id = current_tenant_scope(ctx, tenant_id, "storefront_order_changes")?;
         let locale = resolve_commerce_graphql_locale(ctx, None, tenant.default_locale.as_str());
 
@@ -921,16 +994,9 @@ impl CommerceQuery {
         let page = filter.page.unwrap_or(1).max(1);
         let per_page = filter.per_page.unwrap_or(20).clamp(1, 100);
 
-        let Some(_order) = load_storefront_customer_order(
-            db,
-            event_bus,
-            tenant,
-            ctx,
-            tenant_id,
-            order_id,
-            locale.as_str(),
-        )
-        .await?
+        let Some(_order) =
+            load_storefront_customer_order(tenant, ctx, tenant_id, order_id, locale.as_str())
+                .await?
         else {
             return Ok(GqlOrderChangeList {
                 items: Vec::new(),
@@ -941,26 +1007,30 @@ impl CommerceQuery {
             });
         };
 
-        let (items, total) = OrderService::new(db.clone(), event_bus.clone())
-            .list_order_changes(
-                tenant_id,
-                crate::dto::ListOrderChangesInput {
-                    page,
-                    per_page,
-                    order_id: Some(order_id),
-                    status: filter.status,
-                    change_type: filter.change_type,
-                },
-            )
+        const OPERATION: &str = "list_order_change_projections";
+        let context = order_query_context(ctx, tenant_id, None, OPERATION, tenant_id);
+        let request = ListOrderChangeProjectionsRequest {
+            page,
+            per_page,
+            order_id: Some(order_id),
+            status: filter.status,
+            change_type: filter.change_type,
+        };
+        let result = order_query_read_port(ctx)
+            .list_order_change_projections(context.clone(), request.clone())
             .await
-            .map_err(|err| async_graphql::Error::new(err.to_string()))?;
+            .map_err(|error| order_query_port_error(&context, OPERATION, error))?;
+        validate_order_change_projection_page(tenant_id, &request, &result)
+            .map_err(|error| order_query_port_error(&context, OPERATION, error))?;
+        let total = result.total;
+        let items = result.items;
 
         Ok(GqlOrderChangeList {
             items: items.into_iter().map(Into::into).collect(),
             total,
             page,
             per_page,
-            has_next: page * per_page < total,
+            has_next: page.saturating_mul(per_page) < total,
         })
     }
 
@@ -973,22 +1043,12 @@ impl CommerceQuery {
         require_module_enabled(ctx, MODULE_SLUG).await?;
         super::require_storefront_channel_enabled(ctx).await?;
 
-        let db = ctx.data::<DatabaseConnection>()?;
         let tenant = ctx.data::<TenantContext>()?;
-        let event_bus = ctx.data::<TransactionalEventBus>()?;
         let tenant_id = current_tenant_scope(ctx, tenant_id, "storefront_order")?;
         let locale = resolve_commerce_graphql_locale(ctx, None, tenant.default_locale.as_str());
 
-        let order = load_storefront_customer_order(
-            db,
-            event_bus,
-            tenant,
-            ctx,
-            tenant_id,
-            id,
-            locale.as_str(),
-        )
-        .await?;
+        let order =
+            load_storefront_customer_order(tenant, ctx, tenant_id, id, locale.as_str()).await?;
 
         Ok(order.map(Into::into))
     }
@@ -1004,9 +1064,7 @@ impl CommerceQuery {
         require_module_enabled(ctx, MODULE_SLUG).await?;
         super::require_storefront_channel_enabled(ctx).await?;
 
-        let db = ctx.data::<DatabaseConnection>()?;
         let tenant = ctx.data::<TenantContext>()?;
-        let event_bus = ctx.data::<TransactionalEventBus>()?;
         let tenant_id = current_tenant_scope(ctx, tenant_id, "storefront_orders")?;
         let locale = resolve_commerce_graphql_locale(ctx, None, tenant.default_locale.as_str());
 
@@ -1020,27 +1078,31 @@ impl CommerceQuery {
         let page = page.unwrap_or(1).max(1);
         let per_page = per_page.unwrap_or(20).clamp(1, 100);
 
-        let (orders, total) = OrderService::new(db.clone(), event_bus.clone())
-            .list_orders_with_locale_fallback(
-                tenant_id,
-                crate::dto::ListOrdersInput {
-                    page,
-                    per_page,
-                    status,
-                    customer_id: Some(customer_id),
-                },
-                locale.as_str(),
-                Some(tenant.default_locale.as_str()),
-            )
+        const OPERATION: &str = "list_order_projections";
+        let context =
+            order_query_context(ctx, tenant_id, Some(locale.as_str()), OPERATION, tenant_id);
+        let request = ListOrderProjectionsRequest {
+            page,
+            per_page,
+            status,
+            customer_id: Some(customer_id),
+            tenant_default_locale: Some(tenant.default_locale.clone()),
+        };
+        let result = order_query_read_port(ctx)
+            .list_order_projections(context.clone(), request.clone())
             .await
-            .map_err(|err| async_graphql::Error::new(err.to_string()))?;
+            .map_err(|error| order_query_port_error(&context, OPERATION, error))?;
+        validate_order_projection_page(tenant_id, &request, &result)
+            .map_err(|error| order_query_port_error(&context, OPERATION, error))?;
+        let total = result.total;
+        let orders = result.items;
 
         Ok(GqlOrderList {
             items: orders.into_iter().map(Into::into).collect(),
             total,
             page,
             per_page,
-            has_next: page * per_page < total,
+            has_next: page.saturating_mul(per_page) < total,
         })
     }
 
@@ -1117,7 +1179,6 @@ impl CommerceQuery {
         require_module_enabled(ctx, MODULE_SLUG).await?;
         super::require_storefront_channel_enabled(ctx).await?;
 
-        let db = ctx.data::<DatabaseConnection>()?;
         let tenant = ctx.data::<TenantContext>()?;
         let customer_id =
             resolve_optional_storefront_customer_id(ctx, tenant.id, ctx.data_opt::<AuthContext>())
@@ -1138,11 +1199,22 @@ impl CommerceQuery {
         };
         ensure_storefront_cart_access(&cart, customer_id)?;
 
-        PaymentService::new(db.clone())
-            .find_reusable_collection_by_cart(tenant.id, cart.id)
+        const OPERATION: &str = "find_reusable_collection_by_cart";
+        let context = payment_query_context(ctx, tenant.id, OPERATION, cart.id);
+        let request = ReusablePaymentCollectionByCartRequest { cart_id: cart.id };
+        let collection = crate::graphql_runtime::payment_read_runtime_from_context(ctx)
+            .cart_read_port()
+            .find_reusable_collection_by_cart(context.clone(), request.clone())
             .await
-            .map(|collection| collection.map(Into::into))
-            .map_err(|err| async_graphql::Error::new(err.to_string()))
+            .map_err(|error| payment_query_port_error(&context, OPERATION, error))?;
+        crate::storefront_checkout_runtime::validate_storefront_reusable_payment_collection(
+            tenant.id,
+            cart.id,
+            cart.customer_id,
+            &collection,
+        )
+        .map_err(|error| payment_query_port_error(&context, OPERATION, error))?;
+        Ok(collection.map(Into::into))
     }
 
     async fn order(
@@ -1158,28 +1230,44 @@ impl CommerceQuery {
             "Permission denied: orders:read required",
         )?;
 
-        let db = ctx.data::<DatabaseConnection>()?;
-        let event_bus = ctx.data::<TransactionalEventBus>()?;
+        let tenant_id = current_tenant_scope(ctx, Some(tenant_id), "Order detail reads")?;
         let tenant = ctx.data::<TenantContext>()?;
         let locale = resolve_commerce_graphql_locale(ctx, None, tenant.default_locale.as_str());
 
-        let order = match OrderService::new(db.clone(), event_bus.clone())
-            .get_order_with_locale_fallback(
-                tenant_id,
-                id,
-                locale.as_str(),
-                Some(tenant.default_locale.as_str()),
-            )
+        const OPERATION: &str = "read_order_projection";
+        let context = order_query_context(ctx, tenant_id, Some(locale.as_str()), OPERATION, id);
+        let request = ReadOrderProjectionRequest {
+            order_id: id,
+            tenant_default_locale: Some(tenant.default_locale.clone()),
+        };
+        let order = match order_query_read_port(ctx)
+            .read_order_projection(context.clone(), request.clone())
             .await
         {
-            Ok(order) => order,
-            Err(rustok_order::error::OrderError::OrderNotFound(_)) => return Ok(None),
-            Err(err) => return Err(async_graphql::Error::new(err.to_string())),
+            Ok(order) => {
+                validate_order_projection_response(tenant_id, &request, &order)
+                    .map_err(|error| order_query_port_error(&context, OPERATION, error))?;
+                order
+            }
+            Err(error) if error.kind == rustok_api::PortErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(order_query_port_error(&context, OPERATION, error)),
         };
-        let payment_collection = PaymentService::new(db.clone())
-            .find_latest_collection_by_order(tenant_id, id)
+        const PAYMENT_OPERATION: &str = "find_latest_collection_by_order";
+        let payment_context = payment_query_context(ctx, tenant_id, PAYMENT_OPERATION, id);
+        let payment_request = LatestPaymentCollectionByOrderRequest { order_id: id };
+        let payment_collection = crate::graphql_runtime::payment_read_runtime_from_context(ctx)
+            .order_read_port()
+            .find_latest_collection_by_order(payment_context.clone(), payment_request.clone())
             .await
-            .map_err(|err| async_graphql::Error::new(err.to_string()))?;
+            .map_err(|error| {
+                payment_query_port_error(&payment_context, PAYMENT_OPERATION, error)
+            })?;
+        validate_latest_payment_collection_response(
+            tenant_id,
+            &payment_request,
+            &payment_collection,
+        )
+        .map_err(|error| payment_query_port_error(&payment_context, PAYMENT_OPERATION, error))?;
         let fulfillment_tenant_id =
             current_tenant_scope(ctx, Some(tenant_id), "Order fulfillment reads")?;
         let fulfillment = FulfillmentService::new(ctx)
@@ -1208,8 +1296,6 @@ impl CommerceQuery {
         )?;
         let tenant_id = current_tenant_scope(ctx, Some(tenant_id), "Order list reads")?;
 
-        let db = ctx.data::<DatabaseConnection>()?;
-        let event_bus = ctx.data::<TransactionalEventBus>()?;
         let tenant = ctx.data::<TenantContext>()?;
         let locale = resolve_commerce_graphql_locale(ctx, None, tenant.default_locale.as_str());
         let filter = filter.unwrap_or(OrdersFilter {
@@ -1220,27 +1306,31 @@ impl CommerceQuery {
         });
         let page = filter.page.unwrap_or(1).max(1);
         let per_page = filter.per_page.unwrap_or(20).clamp(1, 100);
-        let (orders, total) = OrderService::new(db.clone(), event_bus.clone())
-            .list_orders_with_locale_fallback(
-                tenant_id,
-                crate::dto::ListOrdersInput {
-                    page,
-                    per_page,
-                    status: filter.status,
-                    customer_id: filter.customer_id,
-                },
-                locale.as_str(),
-                Some(tenant.default_locale.as_str()),
-            )
+        const OPERATION: &str = "list_order_projections";
+        let context =
+            order_query_context(ctx, tenant_id, Some(locale.as_str()), OPERATION, tenant_id);
+        let request = ListOrderProjectionsRequest {
+            page,
+            per_page,
+            status: filter.status,
+            customer_id: filter.customer_id,
+            tenant_default_locale: Some(tenant.default_locale.clone()),
+        };
+        let result = order_query_read_port(ctx)
+            .list_order_projections(context.clone(), request.clone())
             .await
-            .map_err(|err| async_graphql::Error::new(err.to_string()))?;
+            .map_err(|error| order_query_port_error(&context, OPERATION, error))?;
+        validate_order_projection_page(tenant_id, &request, &result)
+            .map_err(|error| order_query_port_error(&context, OPERATION, error))?;
+        let total = result.total;
+        let orders = result.items;
 
         Ok(GqlOrderList {
             items: orders.into_iter().map(Into::into).collect(),
             total,
             page,
             per_page,
-            has_next: page * per_page < total,
+            has_next: page.saturating_mul(per_page) < total,
         })
     }
 
@@ -1257,16 +1347,21 @@ impl CommerceQuery {
             "Permission denied: orders:read required",
         )?;
 
-        let db = ctx.data::<DatabaseConnection>()?;
-        let event_bus = ctx.data::<TransactionalEventBus>()?;
         let tenant_id = current_tenant_scope(ctx, Some(tenant_id), "Order change reads")?;
-        let item = match OrderService::new(db.clone(), event_bus.clone())
-            .get_order_change(tenant_id, id)
+        const OPERATION: &str = "read_order_change_projection";
+        let context = order_query_context(ctx, tenant_id, None, OPERATION, id);
+        let request = ReadOrderChangeProjectionRequest { change_id: id };
+        let item = match order_query_read_port(ctx)
+            .read_order_change_projection(context.clone(), request.clone())
             .await
         {
-            Ok(item) => item,
-            Err(rustok_order::error::OrderError::OrderChangeNotFound(_)) => return Ok(None),
-            Err(err) => return Err(async_graphql::Error::new(err.to_string())),
+            Ok(item) => {
+                validate_order_change_projection_response(tenant_id, &request, &item)
+                    .map_err(|error| order_query_port_error(&context, OPERATION, error))?;
+                item
+            }
+            Err(error) if error.kind == rustok_api::PortErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(order_query_port_error(&context, OPERATION, error)),
         };
 
         Ok(Some(item.into()))
@@ -1285,8 +1380,6 @@ impl CommerceQuery {
             "Permission denied: orders:read required",
         )?;
 
-        let db = ctx.data::<DatabaseConnection>()?;
-        let event_bus = ctx.data::<TransactionalEventBus>()?;
         let tenant_id = current_tenant_scope(ctx, Some(tenant_id), "Order change list reads")?;
         let filter = filter.unwrap_or(OrderChangesFilter {
             order_id: None,
@@ -1297,26 +1390,30 @@ impl CommerceQuery {
         });
         let page = filter.page.unwrap_or(1).max(1);
         let per_page = filter.per_page.unwrap_or(20).clamp(1, 100);
-        let (items, total) = OrderService::new(db.clone(), event_bus.clone())
-            .list_order_changes(
-                tenant_id,
-                crate::dto::ListOrderChangesInput {
-                    page,
-                    per_page,
-                    order_id: filter.order_id,
-                    status: filter.status,
-                    change_type: filter.change_type,
-                },
-            )
+        const OPERATION: &str = "list_order_change_projections";
+        let context = order_query_context(ctx, tenant_id, None, OPERATION, tenant_id);
+        let request = ListOrderChangeProjectionsRequest {
+            page,
+            per_page,
+            order_id: filter.order_id,
+            status: filter.status,
+            change_type: filter.change_type,
+        };
+        let result = order_query_read_port(ctx)
+            .list_order_change_projections(context.clone(), request.clone())
             .await
-            .map_err(|err| async_graphql::Error::new(err.to_string()))?;
+            .map_err(|error| order_query_port_error(&context, OPERATION, error))?;
+        validate_order_change_projection_page(tenant_id, &request, &result)
+            .map_err(|error| order_query_port_error(&context, OPERATION, error))?;
+        let total = result.total;
+        let items = result.items;
 
         Ok(GqlOrderChangeList {
             items: items.into_iter().map(Into::into).collect(),
             total,
             page,
             per_page,
-            has_next: page * per_page < total,
+            has_next: page.saturating_mul(per_page) < total,
         })
     }
 
@@ -1333,16 +1430,21 @@ impl CommerceQuery {
             "Permission denied: orders:read required",
         )?;
 
-        let db = ctx.data::<DatabaseConnection>()?;
-        let event_bus = ctx.data::<TransactionalEventBus>()?;
         let tenant_id = current_tenant_scope(ctx, Some(tenant_id), "Order return reads")?;
-        let item = match OrderService::new(db.clone(), event_bus.clone())
-            .get_return(tenant_id, id)
+        const OPERATION: &str = "read_order_return_projection";
+        let context = order_query_context(ctx, tenant_id, None, OPERATION, id);
+        let request = ReadOrderReturnProjectionRequest { return_id: id };
+        let item = match order_query_read_port(ctx)
+            .read_order_return_projection(context.clone(), request.clone())
             .await
         {
-            Ok(item) => item,
-            Err(rustok_order::error::OrderError::OrderReturnNotFound(_)) => return Ok(None),
-            Err(err) => return Err(async_graphql::Error::new(err.to_string())),
+            Ok(item) => {
+                validate_order_return_projection_response(tenant_id, &request, &item)
+                    .map_err(|error| order_query_port_error(&context, OPERATION, error))?;
+                item
+            }
+            Err(error) if error.kind == rustok_api::PortErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(order_query_port_error(&context, OPERATION, error)),
         };
 
         Ok(Some(item.into()))
@@ -1361,8 +1463,6 @@ impl CommerceQuery {
             "Permission denied: orders:read required",
         )?;
 
-        let db = ctx.data::<DatabaseConnection>()?;
-        let event_bus = ctx.data::<TransactionalEventBus>()?;
         let tenant_id = current_tenant_scope(ctx, Some(tenant_id), "Order return list reads")?;
         let filter = filter.unwrap_or(OrderReturnsFilter {
             order_id: None,
@@ -1372,25 +1472,29 @@ impl CommerceQuery {
         });
         let page = filter.page.unwrap_or(1).max(1);
         let per_page = filter.per_page.unwrap_or(20).clamp(1, 100);
-        let (items, total) = OrderService::new(db.clone(), event_bus.clone())
-            .list_returns(
-                tenant_id,
-                crate::dto::ListOrderReturnsInput {
-                    page,
-                    per_page,
-                    order_id: filter.order_id,
-                    status: filter.status,
-                },
-            )
+        const OPERATION: &str = "list_order_return_projections";
+        let context = order_query_context(ctx, tenant_id, None, OPERATION, tenant_id);
+        let request = ListOrderReturnProjectionsRequest {
+            page,
+            per_page,
+            order_id: filter.order_id,
+            status: filter.status,
+        };
+        let result = order_query_read_port(ctx)
+            .list_order_return_projections(context.clone(), request.clone())
             .await
-            .map_err(|err| async_graphql::Error::new(err.to_string()))?;
+            .map_err(|error| order_query_port_error(&context, OPERATION, error))?;
+        validate_order_return_projection_page(tenant_id, &request, &result)
+            .map_err(|error| order_query_port_error(&context, OPERATION, error))?;
+        let total = result.total;
+        let items = result.items;
 
         Ok(GqlOrderReturnList {
             items: items.into_iter().map(Into::into).collect(),
             total,
             page,
             per_page,
-            has_next: page * per_page < total,
+            has_next: page.saturating_mul(per_page) < total,
         })
     }
 
@@ -1407,17 +1511,22 @@ impl CommerceQuery {
             "Permission denied: payments:read required",
         )?;
 
-        let db = ctx.data::<DatabaseConnection>()?;
         let tenant_id = current_tenant_scope(ctx, Some(tenant_id), "Payment collection reads")?;
-        let collection = match PaymentService::new(db.clone())
-            .get_collection(tenant_id, id)
+        const OPERATION: &str = "read_payment_collection_projection";
+        let context = payment_query_context(ctx, tenant_id, OPERATION, id);
+        let request = ReadPaymentCollectionProjectionRequest { collection_id: id };
+        let collection = match crate::graphql_runtime::payment_read_runtime_from_context(ctx)
+            .admin_read_port()
+            .read_payment_collection_projection(context.clone(), request.clone())
             .await
         {
-            Ok(collection) => collection,
-            Err(rustok_payment::error::PaymentError::PaymentCollectionNotFound(_)) => {
-                return Ok(None);
+            Ok(value) => {
+                validate_payment_collection_projection_response(tenant_id, &request, &value)
+                    .map_err(|error| payment_query_port_error(&context, OPERATION, error))?;
+                value
             }
-            Err(err) => return Err(async_graphql::Error::new(err.to_string())),
+            Err(error) if error.kind == rustok_api::PortErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(payment_query_port_error(&context, OPERATION, error)),
         };
 
         Ok(Some(collection.into()))
@@ -1436,7 +1545,6 @@ impl CommerceQuery {
             "Permission denied: payments:read required",
         )?;
 
-        let db = ctx.data::<DatabaseConnection>()?;
         let tenant_id =
             current_tenant_scope(ctx, Some(tenant_id), "Payment collection list reads")?;
         let filter = filter.unwrap_or(PaymentCollectionsFilter {
@@ -1449,27 +1557,31 @@ impl CommerceQuery {
         });
         let page = filter.page.unwrap_or(1).max(1);
         let per_page = filter.per_page.unwrap_or(20).clamp(1, 100);
-        let (items, total) = PaymentService::new(db.clone())
-            .list_collections(
-                tenant_id,
-                crate::dto::ListPaymentCollectionsInput {
-                    page,
-                    per_page,
-                    status: filter.status,
-                    order_id: filter.order_id,
-                    cart_id: filter.cart_id,
-                    customer_id: filter.customer_id,
-                },
-            )
+        const OPERATION: &str = "list_payment_collection_projections";
+        let context = payment_query_context(ctx, tenant_id, OPERATION, tenant_id);
+        let request = ListPaymentCollectionProjectionsRequest {
+            page,
+            per_page,
+            status: filter.status,
+            order_id: filter.order_id,
+            cart_id: filter.cart_id,
+            customer_id: filter.customer_id,
+        };
+        let result = crate::graphql_runtime::payment_read_runtime_from_context(ctx)
+            .admin_read_port()
+            .list_payment_collection_projections(context.clone(), request.clone())
             .await
-            .map_err(|err| async_graphql::Error::new(err.to_string()))?;
+            .map_err(|error| payment_query_port_error(&context, OPERATION, error))?;
+        validate_payment_collection_projection_page(tenant_id, &request, &result)
+            .map_err(|error| payment_query_port_error(&context, OPERATION, error))?;
+        let (items, total) = (result.items, result.total);
 
         Ok(GqlPaymentCollectionList {
             items: items.into_iter().map(Into::into).collect(),
             total,
             page,
             per_page,
-            has_next: page * per_page < total,
+            has_next: page.saturating_mul(per_page) < total,
         })
     }
 
@@ -1486,15 +1598,22 @@ impl CommerceQuery {
             "Permission denied: payments:read required",
         )?;
 
-        let db = ctx.data::<DatabaseConnection>()?;
         let tenant_id = current_tenant_scope(ctx, Some(tenant_id), "Refund reads")?;
-        let refund = match PaymentService::new(db.clone())
-            .get_refund(tenant_id, id)
+        const OPERATION: &str = "read_refund_projection";
+        let context = payment_query_context(ctx, tenant_id, OPERATION, id);
+        let request = ReadRefundProjectionRequest { refund_id: id };
+        let refund = match crate::graphql_runtime::payment_read_runtime_from_context(ctx)
+            .admin_read_port()
+            .read_refund_projection(context.clone(), request.clone())
             .await
         {
-            Ok(refund) => refund,
-            Err(rustok_payment::error::PaymentError::RefundNotFound(_)) => return Ok(None),
-            Err(err) => return Err(async_graphql::Error::new(err.to_string())),
+            Ok(value) => {
+                validate_refund_projection_response(tenant_id, &request, &value)
+                    .map_err(|error| payment_query_port_error(&context, OPERATION, error))?;
+                value
+            }
+            Err(error) if error.kind == rustok_api::PortErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(payment_query_port_error(&context, OPERATION, error)),
         };
 
         Ok(Some(refund.into()))
@@ -1513,7 +1632,6 @@ impl CommerceQuery {
             "Permission denied: payments:read required",
         )?;
 
-        let db = ctx.data::<DatabaseConnection>()?;
         let tenant_id = current_tenant_scope(ctx, Some(tenant_id), "Refund list reads")?;
         let filter = filter.unwrap_or(RefundsFilter {
             payment_collection_id: None,
@@ -1524,26 +1642,30 @@ impl CommerceQuery {
         });
         let page = filter.page.unwrap_or(1).max(1);
         let per_page = filter.per_page.unwrap_or(20).clamp(1, 100);
-        let (items, total) = PaymentService::new(db.clone())
-            .list_refunds(
-                tenant_id,
-                crate::dto::ListRefundsInput {
-                    page,
-                    per_page,
-                    payment_collection_id: filter.payment_collection_id,
-                    order_id: filter.order_id,
-                    status: filter.status,
-                },
-            )
+        const OPERATION: &str = "list_refund_projections";
+        let context = payment_query_context(ctx, tenant_id, OPERATION, tenant_id);
+        let request = ListRefundProjectionsRequest {
+            page,
+            per_page,
+            payment_collection_id: filter.payment_collection_id,
+            order_id: filter.order_id,
+            status: filter.status,
+        };
+        let result = crate::graphql_runtime::payment_read_runtime_from_context(ctx)
+            .admin_read_port()
+            .list_refund_projections(context.clone(), request.clone())
             .await
-            .map_err(|err| async_graphql::Error::new(err.to_string()))?;
+            .map_err(|error| payment_query_port_error(&context, OPERATION, error))?;
+        validate_refund_projection_page(tenant_id, &request, &result)
+            .map_err(|error| payment_query_port_error(&context, OPERATION, error))?;
+        let (items, total) = (result.items, result.total);
 
         Ok(GqlRefundList {
             items: items.into_iter().map(Into::into).collect(),
             total,
             page,
             per_page,
-            has_next: page * per_page < total,
+            has_next: page.saturating_mul(per_page) < total,
         })
     }
 
@@ -2883,14 +3005,12 @@ impl CommerceQuery {
 }
 
 async fn load_storefront_customer_order(
-    db: &DatabaseConnection,
-    event_bus: &TransactionalEventBus,
     tenant: &TenantContext,
     ctx: &Context<'_>,
     tenant_id: Uuid,
     order_id: Uuid,
     locale: &str,
-) -> Result<Option<rustok_order::dto::OrderResponse>> {
+) -> Result<Option<OrderResponse>> {
     let auth = ctx
         .data::<AuthContext>()
         .map_err(|_| <FieldError as GraphQLError>::unauthenticated())?;
@@ -2903,18 +3023,23 @@ async fn load_storefront_customer_order(
             _ => async_graphql::Error::new(error.message),
         })?;
 
-    let order = match OrderService::new(db.clone(), event_bus.clone())
-        .get_order_with_locale_fallback(
-            tenant_id,
-            order_id,
-            locale,
-            Some(tenant.default_locale.as_str()),
-        )
+    const OPERATION: &str = "read_order_projection";
+    let context = order_query_context(ctx, tenant_id, Some(locale), OPERATION, order_id);
+    let request = ReadOrderProjectionRequest {
+        order_id,
+        tenant_default_locale: Some(tenant.default_locale.clone()),
+    };
+    let order = match order_query_read_port(ctx)
+        .read_order_projection(context.clone(), request.clone())
         .await
     {
-        Ok(order) => order,
-        Err(rustok_order::error::OrderError::OrderNotFound(_)) => return Ok(None),
-        Err(err) => return Err(async_graphql::Error::new(err.to_string())),
+        Ok(order) => {
+            validate_order_projection_response(tenant_id, &request, &order)
+                .map_err(|error| order_query_port_error(&context, OPERATION, error))?;
+            order
+        }
+        Err(error) if error.kind == rustok_api::PortErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(order_query_port_error(&context, OPERATION, error)),
     };
 
     if order.customer_id != Some(customer.id) {

@@ -186,8 +186,7 @@ assert.equal(canonicalContract.task, "FORUM-21I");
 assert.equal(canonicalContract.latest_transport_slice, "FORUM-21J");
 assert.equal(graphqlContract.latest_resolution_slice, "FORUM-21L");
 assert.equal(adminContract.task, "FORUM-21N");
-assert.equal(adminContract.compatibility.backend_owner_changed, false);
-assert.equal(adminContract.compatibility.graphql_schema_changed, false);
+assert.equal(adminContract.authorization.storage_scope_source, "authenticated_request");
 assert.equal(adminContract.compatibility.migration_added, false);
 
 includesAll(
@@ -312,8 +311,8 @@ includesAll(
     "pub async fn merge_topic_resolving_solution(",
     "async fn merge_topic_internal(",
     "enforce_scope(&security, Resource::ForumTopics, Action::Manage)?;",
-    "lock_topic_merge_tenant_in_tx(&txn, tenant_id).await?;",
-    "validate_existing_semantic_event_in_tx(&txn, &existing)",
+    "lock_topic_merge_in_tx(&txn, storage).await?;",
+    "validate_existing_semantic_event_in_tx(&txn, storage, &existing)",
     "load_solution_resolution_audit_in_tx(",
     "lock_counter_scopes_in_tx(",
     "lock_topics_in_tx(&txn",
@@ -336,14 +335,15 @@ includesAll(
   ],
   "merge owner",
 );
-assert.equal((service.match(/self\.db\.begin\(\)\.await\?/g) ?? []).length, 1);
+assert.equal((service.match(/begin_storage_write\(&self\.db\)\.await\?/g) ?? []).length, 1);
 assert.equal((service.match(/publish_forum_topic_projection_in_tx\(/g) ?? []).length, 2);
 assert.equal((service.match(/publish_forum_category_projection_in_tx\(/g) ?? []).length, 2);
 assert.ok(!service.includes("Forum topic merge requires source and target topics in the same category"));
 assert.ok(!service.includes("FORUM_TOPIC_MERGED_CROSS_CATEGORY_SCHEMA_VERSION"));
 assert.ok(!service.includes('"source_category_id"'));
 
-const receiptLookup = service.indexOf("forum_topic_merge_operation::Entity::find_by_id");
+assert.doesNotMatch(service, /\btenant_id\b/);
+const receiptLookup = service.indexOf(".rows::<forum_topic_merge_operation::Entity>()");
 const preliminaryRead = service.indexOf("let preliminary_source =");
 const solutionPlan = service.indexOf("let solution_plan = plan_solution_merge");
 const replyMove = service.indexOf("move_replies_in_tx(", solutionPlan);
@@ -362,7 +362,7 @@ assert.ok(receiptInsert < followUp && followUp < invalidation);
 // event and receipt rows are written. The relative order of the reply move and the category counter
 // transfer is not an invariant — both are transactional writes over disjoint tables — so it is not
 // pinned here.
-assert.ok(receiptLookup < preliminaryRead);
+assert.ok(receiptLookup >= 0 && receiptLookup < preliminaryRead);
 assert.ok(preliminaryRead < solutionPlan && solutionPlan < replyMove);
 assert.ok(replyMove < eventInsert && counterTransfer < eventInsert);
 assert.ok(eventInsert < receiptInsert && receiptInsert < auditInsert && auditInsert < invalidation);

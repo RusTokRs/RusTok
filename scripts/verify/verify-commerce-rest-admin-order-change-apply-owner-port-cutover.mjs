@@ -100,7 +100,6 @@ for (const [value, label] of [
   ['headers: HeaderMap,', 'caller idempotency header'],
   ['require_idempotency_key(&headers)', 'caller idempotency admission'],
   ['OrderChangeOrchestrationService::from_order_ports(', 'host-composed orchestration'],
-  ['.bind_refund_to_order_receipt()', 'bind REST refund terms before calling Payment'],
   ['runtime.order_read_port()', 'host-selected Order read'],
   ['runtime.order_post_order_command_port()', 'host-selected Order command'],
   ['.apply_order_change_with_owner_ports(', 'REST owner-port entrypoint'],
@@ -117,13 +116,14 @@ for (const value of [
 
 for (const [value, label] of [
   ['fn order_read_port(', 'HTTP Order read accessor'],
-  ['std::sync::Arc<dyn rustok_order::OrderReadPort>', 'HTTP Order read trait object'],
+  ['std::sync::Arc<dyn rustok_order_ports::OrderReadPort>', 'HTTP Order read trait object'],
   ['fn order_post_order_command_port(', 'HTTP post-order command accessor'],
-  ['std::sync::Arc<dyn rustok_order::OrderPostOrderCommandPort>', 'HTTP post-order trait object'],
+  ['std::sync::Arc<dyn rustok_order_ports::OrderPostOrderCommandPort>', 'HTTP post-order trait object'],
 ]) requireText(httpRuntime, value, label);
 
 for (const [value, label] of [
   ['fn with_order_change_apply_action(', 'mounted apply-action metadata helper'],
+  ['Some(exchange_refund_fingerprint(difference_refund.as_ref()))', 'all exchange commands bind refund terms to Order receipt'],
   ['pub async fn apply_order_change_with_owner_ports(', 'owner-port orchestration method'],
   ['.read_order_change_projection(', 'typed Order read'],
   ['ReadOrderChangeProjectionRequest { change_id }', 'typed read request'],

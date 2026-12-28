@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
-use rustok_api::PLATFORM_FALLBACK_LOCALE;
 use rustok_api::locale::normalize_locale_code;
+use rustok_api::{PLATFORM_FALLBACK_LOCALE, StorageScope, bound_table::PARTITION};
 use sea_orm::{
     ConnectionTrait, DatabaseBackend, DatabaseConnection, DatabaseTransaction, QueryResult,
     Statement,
@@ -119,31 +119,21 @@ impl ForumTopicRouteService {
 
     pub async fn canonical_descriptor(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         requested_topic_id: Uuid,
         locale: &str,
     ) -> ForumResult<ForumTopicRouteDescriptor> {
         let locale = normalize_route_locale(locale)?;
         let canonical = ForumTopicCanonicalResolutionService::new(self.db.clone())
-            .resolve_unchecked(tenant_id, requested_topic_id)
+            .resolve_unchecked(storage, requested_topic_id)
             .await?;
-        let route = load_current_route_for_topic(
-            &self.db,
-            tenant_id,
-            canonical.canonical_topic_id,
-            &locale,
-        )
-        .await?
-        .ok_or(ForumError::TopicRouteNotFound)?;
+        let route =
+            load_current_route_for_topic(&self.db, storage, canonical.canonical_topic_id, &locale)
+                .await?
+                .ok_or(ForumError::TopicRouteNotFound)?;
         let short_id = Self::short_identity(route.topic_id);
-        ensure_unambiguous_current_short_id(
-            &self.db,
-            tenant_id,
-            &locale,
-            &short_id,
-            route.topic_id,
-        )
-        .await?;
+        ensure_unambiguous_current_short_id(&self.db, storage, &locale, &short_id, route.topic_id)
+            .await?;
 
         let slug = normalize_route_slug(&route.slug)?;
         Ok(ForumTopicRouteDescriptor {
@@ -157,20 +147,17 @@ impl ForumTopicRouteService {
 
     async fn canonical_descriptor_with_locale_fallback(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         requested_topic_id: Uuid,
         preferred_locale: &str,
     ) -> ForumResult<ForumTopicRouteDescriptor> {
         let preferred_locale = normalize_route_locale(preferred_locale)?;
         let canonical = ForumTopicCanonicalResolutionService::new(self.db.clone())
-            .resolve_unchecked(tenant_id, requested_topic_id)
+            .resolve_unchecked(storage, requested_topic_id)
             .await?;
-        let routes = load_current_topic_translation_routes(
-            &self.db,
-            tenant_id,
-            canonical.canonical_topic_id,
-        )
-        .await?;
+        let routes =
+            load_current_topic_translation_routes(&self.db, storage, canonical.canonical_topic_id)
+                .await?;
         let route = routes
             .iter()
             .find(|route| route.locale == preferred_locale)
@@ -184,7 +171,7 @@ impl ForumTopicRouteService {
         let short_id = Self::short_identity(canonical.canonical_topic_id);
         ensure_unambiguous_current_short_id(
             &self.db,
-            tenant_id,
+            storage,
             &route.locale,
             &short_id,
             canonical.canonical_topic_id,
@@ -201,7 +188,7 @@ impl ForumTopicRouteService {
 
     pub async fn resolve(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         locale: &str,
         short_id: &str,
         slug: &str,
@@ -211,11 +198,11 @@ impl ForumTopicRouteService {
         let slug = normalize_route_slug(slug)?;
 
         let current =
-            load_current_routes_by_short_id(&self.db, tenant_id, &locale, &short_id).await?;
+            load_current_routes_by_short_id(&self.db, storage, &locale, &short_id).await?;
         match current.as_slice() {
             [route] => {
                 let canonical = self
-                    .canonical_descriptor_with_locale_fallback(tenant_id, route.topic_id, &locale)
+                    .canonical_descriptor_with_locale_fallback(storage, route.topic_id, &locale)
                     .await?;
                 let disposition = if route.topic_id == canonical.topic_id && slug == canonical.slug
                 {
@@ -237,7 +224,7 @@ impl ForumTopicRouteService {
             _ => return Err(ForumError::TopicRouteResolutionConflict),
         }
 
-        let aliases = load_route_aliases(&self.db, tenant_id, &locale, &short_id, &slug).await?;
+        let aliases = load_route_aliases(&self.db, storage, &locale, &short_id, &slug).await?;
         let alias = match aliases.as_slice() {
             [alias] if Self::short_identity(alias.topic_id) == short_id => alias,
             [] => return Err(ForumError::TopicRouteNotFound),
@@ -250,7 +237,7 @@ impl ForumTopicRouteService {
                 // on the topic's restoration or subsequent merge. Derive the
                 // current destination from the canonical merge owner.
                 match self
-                    .canonical_descriptor_with_locale_fallback(tenant_id, alias.topic_id, &locale)
+                    .canonical_descriptor_with_locale_fallback(storage, alias.topic_id, &locale)
                     .await
                 {
                     Ok(canonical) => Ok(ForumTopicRouteResolution {
@@ -287,7 +274,7 @@ impl ForumTopicRouteService {
                 let canonical = if target_topic_id == alias.topic_id {
                     match self
                         .canonical_descriptor_with_locale_fallback(
-                            tenant_id,
+                            storage,
                             target_topic_id,
                             target_locale,
                         )
@@ -314,7 +301,7 @@ impl ForumTopicRouteService {
                     // immediate merge target, not a translation of every future
                     // retained topic in the merge chain.
                     self.canonical_descriptor_with_locale_fallback(
-                        tenant_id,
+                        storage,
                         target_topic_id,
                         target_locale,
                     )
@@ -336,19 +323,19 @@ impl ForumTopicRouteService {
     /// Renames one existing localized route and records its previous path atomically.
     pub(crate) async fn rename_topic_slug_in_tx(
         txn: &DatabaseTransaction,
-        tenant_id: Uuid,
+        storage: StorageScope,
         topic_id: Uuid,
         input: &RenameForumTopicSlugInput,
     ) -> ForumResult<ForumTopicSlugRenameResult> {
         let locale = normalize_route_locale(&input.locale)?;
         let slug = normalize_route_slug_for_write(&input.slug)?;
-        let current = lock_topic_route_for_rename_in_tx(txn, tenant_id, topic_id, &locale).await?;
+        let current = lock_topic_route_for_rename_in_tx(txn, storage, topic_id, &locale).await?;
         if current.topic_id != topic_id {
             return Err(ForumError::TopicRouteResolutionConflict);
         }
         let previous_slug = normalize_route_slug(&current.slug)?;
         let short_id = Self::short_identity(topic_id);
-        ensure_unambiguous_current_short_id(txn, tenant_id, &locale, &short_id, topic_id).await?;
+        ensure_unambiguous_current_short_id(txn, storage, &locale, &short_id, topic_id).await?;
         let previous_path = forum_topic_route_path(&locale, &short_id, &previous_slug);
         let canonical = ForumTopicRouteDescriptor {
             topic_id,
@@ -372,7 +359,7 @@ impl ForumTopicRouteService {
 
         let alias_id = Self::record_redirect_alias_in_tx(
             txn,
-            tenant_id,
+            storage,
             topic_id,
             &locale,
             &previous_slug,
@@ -381,7 +368,7 @@ impl ForumTopicRouteService {
             FORUM_TOPIC_RENAMED_ROUTE_REASON,
         )
         .await?;
-        update_topic_route_slug_in_tx(txn, tenant_id, topic_id, &locale, &slug).await?;
+        update_topic_route_slug_in_tx(txn, storage, topic_id, &locale, &slug).await?;
 
         Ok(ForumTopicSlugRenameResult {
             topic_id,
@@ -402,7 +389,7 @@ impl ForumTopicRouteService {
     /// stored so resolution always recomputes the current canonical target route.
     pub(crate) async fn record_merge_redirect_aliases_in_tx(
         txn: &DatabaseTransaction,
-        tenant_id: Uuid,
+        storage: StorageScope,
         source_topic_id: Uuid,
         target_topic_id: Uuid,
         reason: &str,
@@ -412,12 +399,12 @@ impl ForumTopicRouteService {
         }
 
         let source_routes =
-            load_topic_translation_routes_in_tx(txn, tenant_id, source_topic_id).await?;
+            load_topic_translation_routes_in_tx(txn, storage, source_topic_id).await?;
         if source_routes.is_empty() {
             return Ok(0);
         }
         let target_routes =
-            load_topic_translation_routes_in_tx(txn, tenant_id, target_topic_id).await?;
+            load_topic_translation_routes_in_tx(txn, storage, target_topic_id).await?;
         let first_target_locale = target_routes
             .first()
             .map(|route| route.locale.as_str())
@@ -446,7 +433,7 @@ impl ForumTopicRouteService {
                 .unwrap_or(first_target_locale);
             Self::record_redirect_alias_in_tx(
                 txn,
-                tenant_id,
+                storage,
                 source_topic_id,
                 &source_route.locale,
                 &source_route.slug,
@@ -467,15 +454,15 @@ impl ForumTopicRouteService {
     /// drift fails closed.
     pub(crate) async fn record_delete_tombstones_in_tx(
         txn: &DatabaseTransaction,
-        tenant_id: Uuid,
+        storage: StorageScope,
         topic_id: Uuid,
         reason: &str,
     ) -> ForumResult<u32> {
         let reason = normalize_alias_reason(reason)?;
-        let routes = load_topic_translation_routes_in_tx(txn, tenant_id, topic_id).await?;
+        let routes = load_topic_translation_routes_in_tx(txn, storage, topic_id).await?;
         let short_id = Self::short_identity(topic_id);
         let mut inserted = 0_u32;
-        let aliases_by_route = load_all_route_aliases_for_topic(txn, tenant_id, &short_id).await?;
+        let aliases_by_route = load_all_route_aliases_for_topic(txn, storage, &short_id).await?;
 
         for route in routes {
             let empty_aliases = Vec::new();
@@ -486,7 +473,7 @@ impl ForumTopicRouteService {
                 [] => {
                     Self::record_gone_alias_in_tx(
                         txn,
-                        tenant_id,
+                        storage,
                         topic_id,
                         &route.locale,
                         &route.slug,
@@ -538,7 +525,7 @@ impl ForumTopicRouteService {
 
     pub(crate) async fn record_redirect_alias_in_tx(
         txn: &DatabaseTransaction,
-        tenant_id: Uuid,
+        storage: StorageScope,
         topic_id: Uuid,
         locale: &str,
         slug: &str,
@@ -549,7 +536,7 @@ impl ForumTopicRouteService {
         record_alias_in_tx(
             txn,
             RecordTopicAliasParams {
-                tenant_id,
+                storage,
                 topic_id,
                 locale,
                 slug,
@@ -564,7 +551,7 @@ impl ForumTopicRouteService {
 
     pub(crate) async fn record_gone_alias_in_tx(
         txn: &DatabaseTransaction,
-        tenant_id: Uuid,
+        storage: StorageScope,
         topic_id: Uuid,
         locale: &str,
         slug: &str,
@@ -573,7 +560,7 @@ impl ForumTopicRouteService {
         record_alias_in_tx(
             txn,
             RecordTopicAliasParams {
-                tenant_id,
+                storage,
                 topic_id,
                 locale,
                 slug,
@@ -655,35 +642,39 @@ fn normalize_alias_reason(reason: &str) -> ForumResult<String> {
 
 async fn load_topic_translation_routes_in_tx(
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: StorageScope,
     topic_id: Uuid,
 ) -> ForumResult<Vec<TopicTranslationRoute>> {
     let statement = match txn.get_database_backend() {
         DatabaseBackend::Postgres => Statement::from_sql_and_values(
             DatabaseBackend::Postgres,
-            r#"
+            format!(
+                r#"
             SELECT locale, slug
             FROM forum_topic_translations
-            WHERE tenant_id = $1
+            WHERE {PARTITION} = $1
               AND topic_id = $2
               AND slug IS NOT NULL
               AND length(slug) > 0
             ORDER BY locale, id
-            "#,
-            vec![tenant_id.into(), topic_id.into()],
+            "#
+            ),
+            vec![storage.for_adapter().into(), topic_id.into()],
         ),
         DatabaseBackend::Sqlite => Statement::from_sql_and_values(
             DatabaseBackend::Sqlite,
-            r#"
+            format!(
+                r#"
             SELECT locale, slug
             FROM forum_topic_translations
-            WHERE tenant_id = ?
+            WHERE {PARTITION} = ?
               AND topic_id = ?
               AND slug IS NOT NULL
               AND length(slug) > 0
             ORDER BY locale, id
-            "#,
-            vec![tenant_id.into(), topic_id.into()],
+            "#
+            ),
+            vec![storage.for_adapter().into(), topic_id.into()],
         ),
         backend => return Err(unsupported_backend(backend)),
     };
@@ -705,7 +696,7 @@ fn topic_translation_route_from_row(row: QueryResult) -> ForumResult<TopicTransl
 
 async fn load_current_topic_translation_routes<C>(
     db: &C,
-    tenant_id: Uuid,
+    storage: StorageScope,
     topic_id: Uuid,
 ) -> ForumResult<Vec<TopicTranslationRoute>>
 where
@@ -714,37 +705,41 @@ where
     let statement = match db.get_database_backend() {
         DatabaseBackend::Postgres => Statement::from_sql_and_values(
             DatabaseBackend::Postgres,
-            r#"
+            format!(
+                r#"
             SELECT translation.locale, translation.slug
             FROM forum_topics topic
             JOIN forum_topic_translations translation
-              ON translation.tenant_id = topic.tenant_id
+              ON translation.{PARTITION} = topic.{PARTITION}
              AND translation.topic_id = topic.id
-            WHERE topic.tenant_id = $1
+            WHERE topic.{PARTITION} = $1
               AND topic.id = $2
               AND topic.deleted_at IS NULL
               AND translation.slug IS NOT NULL
               AND length(translation.slug) > 0
             ORDER BY translation.locale, translation.id
-            "#,
-            vec![tenant_id.into(), topic_id.into()],
+            "#
+            ),
+            vec![storage.for_adapter().into(), topic_id.into()],
         ),
         DatabaseBackend::Sqlite => Statement::from_sql_and_values(
             DatabaseBackend::Sqlite,
-            r#"
+            format!(
+                r#"
             SELECT translation.locale, translation.slug
             FROM forum_topics topic
             JOIN forum_topic_translations translation
-              ON translation.tenant_id = topic.tenant_id
+              ON translation.{PARTITION} = topic.{PARTITION}
              AND translation.topic_id = topic.id
-            WHERE topic.tenant_id = ?
+            WHERE topic.{PARTITION} = ?
               AND topic.id = ?
               AND topic.deleted_at IS NULL
               AND translation.slug IS NOT NULL
               AND length(translation.slug) > 0
             ORDER BY translation.locale, translation.id
-            "#,
-            vec![tenant_id.into(), topic_id.into()],
+            "#
+            ),
+            vec![storage.for_adapter().into(), topic_id.into()],
         ),
         backend => return Err(unsupported_backend(backend)),
     };
@@ -757,32 +752,34 @@ where
 
 async fn lock_topic_route_for_rename_in_tx(
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: StorageScope,
     topic_id: Uuid,
     locale: &str,
 ) -> ForumResult<CurrentTopicRoute> {
-    lock_topic_for_route_rename_in_tx(txn, tenant_id, topic_id).await?;
+    lock_topic_for_route_rename_in_tx(txn, storage, topic_id).await?;
 
     match txn.get_database_backend() {
         DatabaseBackend::Postgres => {
             let row = txn
                 .query_one_raw(Statement::from_sql_and_values(
                     DatabaseBackend::Postgres,
-                    r#"
+                    format!(
+                        r#"
                     SELECT topic.id AS topic_id, translation.slug
                     FROM forum_topics topic
                     JOIN forum_topic_translations translation
-                      ON translation.tenant_id = topic.tenant_id
+                      ON translation.{PARTITION} = topic.{PARTITION}
                      AND translation.topic_id = topic.id
-                    WHERE topic.tenant_id = $1
+                    WHERE topic.{PARTITION} = $1
                       AND topic.id = $2
                       AND topic.deleted_at IS NULL
                       AND translation.locale = $3
                       AND translation.slug IS NOT NULL
                       AND length(translation.slug) > 0
                     FOR UPDATE OF translation
-                    "#,
-                    vec![tenant_id.into(), topic_id.into(), locale.into()],
+                    "#
+                    ),
+                    vec![storage.for_adapter().into(), topic_id.into(), locale.into()],
                 ))
                 .await?;
             row.map(current_route_from_row)
@@ -793,26 +790,28 @@ async fn lock_topic_route_for_rename_in_tx(
             let result = txn
                 .execute_raw(Statement::from_sql_and_values(
                     DatabaseBackend::Sqlite,
-                    r#"
+                    format!(
+                        r#"
                     UPDATE forum_topic_translations
                     SET updated_at = updated_at
-                    WHERE tenant_id = ?
+                    WHERE {PARTITION} = ?
                       AND topic_id = ?
                       AND locale = ?
                       AND slug IS NOT NULL
                       AND length(slug) > 0
                       AND EXISTS (
                           SELECT 1 FROM forum_topics topic
-                          WHERE topic.tenant_id = ?
+                          WHERE topic.{PARTITION} = ?
                             AND topic.id = ?
                             AND topic.deleted_at IS NULL
                       )
-                    "#,
+                    "#
+                    ),
                     vec![
-                        tenant_id.into(),
+                        storage.for_adapter().into(),
                         topic_id.into(),
                         locale.into(),
-                        tenant_id.into(),
+                        storage.for_adapter().into(),
                         topic_id.into(),
                     ],
                 ))
@@ -820,7 +819,7 @@ async fn lock_topic_route_for_rename_in_tx(
             if result.rows_affected() != 1 {
                 return Err(ForumError::TopicRouteNotFound);
             }
-            load_current_route_for_topic(txn, tenant_id, topic_id, locale)
+            load_current_route_for_topic(txn, storage, topic_id, locale)
                 .await?
                 .ok_or(ForumError::TopicRouteNotFound)
         }
@@ -830,20 +829,24 @@ async fn lock_topic_route_for_rename_in_tx(
 
 async fn lock_topic_for_route_rename_in_tx(
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: StorageScope,
     topic_id: Uuid,
 ) -> ForumResult<()> {
     let backend = txn.get_database_backend();
     let statement = match backend {
         DatabaseBackend::Postgres => Statement::from_sql_and_values(
             DatabaseBackend::Postgres,
-            "SELECT id FROM forum_topics WHERE tenant_id = $1 AND id = $2 AND deleted_at IS NULL FOR UPDATE",
-            vec![tenant_id.into(), topic_id.into()],
+            format!(
+                "SELECT id FROM forum_topics WHERE {PARTITION} = $1 AND id = $2 AND deleted_at IS NULL FOR UPDATE"
+            ),
+            vec![storage.for_adapter().into(), topic_id.into()],
         ),
         DatabaseBackend::Sqlite => Statement::from_sql_and_values(
             DatabaseBackend::Sqlite,
-            "UPDATE forum_topics SET updated_at = updated_at WHERE tenant_id = ?1 AND id = ?2 AND deleted_at IS NULL",
-            vec![tenant_id.into(), topic_id.into()],
+            format!(
+                "UPDATE forum_topics SET updated_at = updated_at WHERE {PARTITION} = ?1 AND id = ?2 AND deleted_at IS NULL"
+            ),
+            vec![storage.for_adapter().into(), topic_id.into()],
         ),
         backend => {
             return Err(unsupported_backend(backend));
@@ -863,7 +866,7 @@ async fn lock_topic_for_route_rename_in_tx(
 
 async fn update_topic_route_slug_in_tx(
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: StorageScope,
     topic_id: Uuid,
     locale: &str,
     slug: &str,
@@ -871,28 +874,32 @@ async fn update_topic_route_slug_in_tx(
     let statement = match txn.get_database_backend() {
         DatabaseBackend::Postgres => Statement::from_sql_and_values(
             DatabaseBackend::Postgres,
-            r#"
+            format!(
+                r#"
             UPDATE forum_topic_translations
             SET slug = $1, updated_at = CURRENT_TIMESTAMP
-            WHERE tenant_id = $2 AND topic_id = $3 AND locale = $4
-            "#,
+            WHERE {PARTITION} = $2 AND topic_id = $3 AND locale = $4
+            "#
+            ),
             vec![
                 slug.into(),
-                tenant_id.into(),
+                storage.for_adapter().into(),
                 topic_id.into(),
                 locale.into(),
             ],
         ),
         DatabaseBackend::Sqlite => Statement::from_sql_and_values(
             DatabaseBackend::Sqlite,
-            r#"
+            format!(
+                r#"
             UPDATE forum_topic_translations
             SET slug = ?, updated_at = CURRENT_TIMESTAMP
-            WHERE tenant_id = ? AND topic_id = ? AND locale = ?
-            "#,
+            WHERE {PARTITION} = ? AND topic_id = ? AND locale = ?
+            "#
+            ),
             vec![
                 slug.into(),
-                tenant_id.into(),
+                storage.for_adapter().into(),
                 topic_id.into(),
                 locale.into(),
             ],
@@ -908,7 +915,7 @@ async fn update_topic_route_slug_in_tx(
 
 async fn load_current_route_for_topic<C>(
     db: &C,
-    tenant_id: Uuid,
+    storage: StorageScope,
     topic_id: Uuid,
     locale: &str,
 ) -> ForumResult<Option<CurrentTopicRoute>>
@@ -918,39 +925,43 @@ where
     let statement = match db.get_database_backend() {
         DatabaseBackend::Postgres => Statement::from_sql_and_values(
             DatabaseBackend::Postgres,
-            r#"
+            format!(
+                r#"
             SELECT topic.id AS topic_id, translation.slug
             FROM forum_topics topic
             JOIN forum_topic_translations translation
-              ON translation.tenant_id = topic.tenant_id
+              ON translation.{PARTITION} = topic.{PARTITION}
              AND translation.topic_id = topic.id
-            WHERE topic.tenant_id = $1
+            WHERE topic.{PARTITION} = $1
               AND topic.id = $2
               AND topic.deleted_at IS NULL
               AND translation.locale = $3
               AND translation.slug IS NOT NULL
               AND length(translation.slug) > 0
             LIMIT 1
-            "#,
-            vec![tenant_id.into(), topic_id.into(), locale.into()],
+            "#
+            ),
+            vec![storage.for_adapter().into(), topic_id.into(), locale.into()],
         ),
         DatabaseBackend::Sqlite => Statement::from_sql_and_values(
             DatabaseBackend::Sqlite,
-            r#"
+            format!(
+                r#"
             SELECT topic.id AS topic_id, translation.slug
             FROM forum_topics topic
             JOIN forum_topic_translations translation
-              ON translation.tenant_id = topic.tenant_id
+              ON translation.{PARTITION} = topic.{PARTITION}
              AND translation.topic_id = topic.id
-            WHERE topic.tenant_id = ?
+            WHERE topic.{PARTITION} = ?
               AND topic.id = ?
               AND topic.deleted_at IS NULL
               AND translation.locale = ?
               AND translation.slug IS NOT NULL
               AND length(translation.slug) > 0
             LIMIT 1
-            "#,
-            vec![tenant_id.into(), topic_id.into(), locale.into()],
+            "#
+            ),
+            vec![storage.for_adapter().into(), topic_id.into(), locale.into()],
         ),
         backend => return Err(unsupported_backend(backend)),
     };
@@ -960,7 +971,7 @@ where
 
 async fn load_current_routes_by_short_id<C>(
     db: &C,
-    tenant_id: Uuid,
+    storage: StorageScope,
     locale: &str,
     short_id: &str,
 ) -> ForumResult<Vec<CurrentTopicRoute>>
@@ -970,20 +981,21 @@ where
     let statement = match db.get_database_backend() {
         DatabaseBackend::Postgres => Statement::from_sql_and_values(
             DatabaseBackend::Postgres,
-            r#"
+            format!(
+                r#"
             SELECT topic.id AS topic_id, translation.slug,
                    EXISTS (
                        SELECT 1 FROM forum_topic_route_aliases AS history
-                       WHERE history.tenant_id = topic.tenant_id
+                       WHERE history.{PARTITION} = topic.{PARTITION}
                          AND history.locale = translation.locale
                          AND history.short_id = $3
                          AND history.topic_id <> topic.id
                    ) AS historical_conflict
             FROM forum_topics topic
             JOIN forum_topic_translations translation
-              ON translation.tenant_id = topic.tenant_id
+              ON translation.{PARTITION} = topic.{PARTITION}
              AND translation.topic_id = topic.id
-            WHERE topic.tenant_id = $1
+            WHERE topic.{PARTITION} = $1
               AND topic.deleted_at IS NULL
               AND translation.locale = $2
               AND translation.slug IS NOT NULL
@@ -991,25 +1003,27 @@ where
               AND left(replace(lower(topic.id::text), '-', ''), 16) = $3
             ORDER BY topic.id
             LIMIT 2
-            "#,
-            vec![tenant_id.into(), locale.into(), short_id.into()],
+            "#
+            ),
+            vec![storage.for_adapter().into(), locale.into(), short_id.into()],
         ),
         DatabaseBackend::Sqlite => Statement::from_sql_and_values(
             DatabaseBackend::Sqlite,
-            r#"
+            format!(
+                r#"
             SELECT topic.id AS topic_id, translation.slug,
                    EXISTS (
                        SELECT 1 FROM forum_topic_route_aliases AS history
-                       WHERE history.tenant_id = topic.tenant_id
+                       WHERE history.{PARTITION} = topic.{PARTITION}
                          AND history.locale = translation.locale
                          AND history.short_id = ?3
                          AND history.topic_id <> topic.id
                    ) AS historical_conflict
             FROM forum_topics topic
             JOIN forum_topic_translations translation
-              ON translation.tenant_id = topic.tenant_id
+              ON translation.{PARTITION} = topic.{PARTITION}
              AND translation.topic_id = topic.id
-            WHERE topic.tenant_id = ?1
+            WHERE topic.{PARTITION} = ?1
               AND topic.deleted_at IS NULL
               AND translation.locale = ?2
               AND translation.slug IS NOT NULL
@@ -1017,8 +1031,9 @@ where
               AND substr(lower(hex(topic.id)), 1, 16) = ?3
             ORDER BY topic.id
             LIMIT 2
-            "#,
-            vec![tenant_id.into(), locale.into(), short_id.into()],
+            "#
+            ),
+            vec![storage.for_adapter().into(), locale.into(), short_id.into()],
         ),
         backend => return Err(unsupported_backend(backend)),
     };
@@ -1039,7 +1054,7 @@ where
 
 async fn ensure_unambiguous_current_short_id<C>(
     db: &C,
-    tenant_id: Uuid,
+    storage: StorageScope,
     locale: &str,
     short_id: &str,
     expected_topic_id: Uuid,
@@ -1047,7 +1062,7 @@ async fn ensure_unambiguous_current_short_id<C>(
 where
     C: ConnectionTrait,
 {
-    let routes = load_current_routes_by_short_id(db, tenant_id, locale, short_id).await?;
+    let routes = load_current_routes_by_short_id(db, storage, locale, short_id).await?;
     match routes.as_slice() {
         [route] if route.topic_id == expected_topic_id => Ok(()),
         _ => Err(ForumError::TopicRouteResolutionConflict),
@@ -1063,7 +1078,7 @@ fn current_route_from_row(row: QueryResult) -> ForumResult<CurrentTopicRoute> {
 
 async fn load_all_route_aliases_for_topic<C>(
     db: &C,
-    tenant_id: Uuid,
+    storage: StorageScope,
     short_id: &str,
 ) -> ForumResult<HashMap<(String, String), Vec<StoredTopicRouteAlias>>>
 where
@@ -1072,25 +1087,29 @@ where
     let statement = match db.get_database_backend() {
         DatabaseBackend::Postgres => Statement::from_sql_and_values(
             DatabaseBackend::Postgres,
-            r#"
+            format!(
+                r#"
             SELECT alias_id, topic_id, disposition, target_topic_id, target_locale, reason, locale, slug
             FROM forum_topic_route_aliases
-            WHERE tenant_id = $1
+            WHERE {PARTITION} = $1
               AND short_id = $2
             ORDER BY alias_id
-            "#,
-            vec![tenant_id.into(), short_id.into()],
+            "#
+            ),
+            vec![storage.for_adapter().into(), short_id.into()],
         ),
         DatabaseBackend::Sqlite => Statement::from_sql_and_values(
             DatabaseBackend::Sqlite,
-            r#"
+            format!(
+                r#"
             SELECT alias_id, topic_id, disposition, target_topic_id, target_locale, reason, locale, slug
             FROM forum_topic_route_aliases
-            WHERE tenant_id = ?
+            WHERE {PARTITION} = ?
               AND short_id = ?
             ORDER BY alias_id
-            "#,
-            vec![tenant_id.into(), short_id.into()],
+            "#
+            ),
+            vec![storage.for_adapter().into(), short_id.into()],
         ),
         backend => return Err(unsupported_backend(backend)),
     };
@@ -1107,7 +1126,7 @@ where
 
 async fn load_route_aliases<C>(
     db: &C,
-    tenant_id: Uuid,
+    storage: StorageScope,
     locale: &str,
     short_id: &str,
     slug: &str,
@@ -1118,18 +1137,20 @@ where
     let statement = match db.get_database_backend() {
         DatabaseBackend::Postgres => Statement::from_sql_and_values(
             DatabaseBackend::Postgres,
-            r#"
+            format!(
+                r#"
             SELECT alias_id, topic_id, disposition, target_topic_id, target_locale, reason
             FROM forum_topic_route_aliases
-            WHERE tenant_id = $1
+            WHERE {PARTITION} = $1
               AND locale = $2
               AND short_id = $3
               AND slug = $4
             ORDER BY alias_id
             LIMIT 2
-            "#,
+            "#
+            ),
             vec![
-                tenant_id.into(),
+                storage.for_adapter().into(),
                 locale.into(),
                 short_id.into(),
                 slug.into(),
@@ -1137,18 +1158,20 @@ where
         ),
         DatabaseBackend::Sqlite => Statement::from_sql_and_values(
             DatabaseBackend::Sqlite,
-            r#"
+            format!(
+                r#"
             SELECT alias_id, topic_id, disposition, target_topic_id, target_locale, reason
             FROM forum_topic_route_aliases
-            WHERE tenant_id = ?
+            WHERE {PARTITION} = ?
               AND locale = ?
               AND short_id = ?
               AND slug = ?
             ORDER BY alias_id
             LIMIT 2
-            "#,
+            "#
+            ),
             vec![
-                tenant_id.into(),
+                storage.for_adapter().into(),
                 locale.into(),
                 short_id.into(),
                 slug.into(),
@@ -1181,7 +1204,7 @@ fn stored_alias_from_row(row: QueryResult) -> ForumResult<StoredTopicRouteAlias>
 }
 
 struct RecordTopicAliasParams<'a> {
-    tenant_id: Uuid,
+    storage: StorageScope,
     topic_id: Uuid,
     locale: &'a str,
     slug: &'a str,
@@ -1225,16 +1248,18 @@ async fn record_alias_in_tx(
     let statement = match txn.get_database_backend() {
         DatabaseBackend::Postgres => Statement::from_sql_and_values(
             DatabaseBackend::Postgres,
-            r#"
+            format!(
+                r#"
             INSERT INTO forum_topic_route_aliases (
-                tenant_id, alias_id, topic_id, locale, short_id, slug,
+                {PARTITION}, alias_id, topic_id, locale, short_id, slug,
                 disposition, target_topic_id, target_locale, reason, created_at
             )
             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, CURRENT_TIMESTAMP)
-            ON CONFLICT (tenant_id, locale, short_id, slug) DO NOTHING
-            "#,
+            ON CONFLICT ({PARTITION}, locale, short_id, slug) DO NOTHING
+            "#
+            ),
             vec![
-                params.tenant_id.into(),
+                params.storage.for_adapter().into(),
                 alias_id.into(),
                 params.topic_id.into(),
                 locale.clone().into(),
@@ -1248,16 +1273,18 @@ async fn record_alias_in_tx(
         ),
         DatabaseBackend::Sqlite => Statement::from_sql_and_values(
             DatabaseBackend::Sqlite,
-            r#"
+            format!(
+                r#"
             INSERT INTO forum_topic_route_aliases (
-                tenant_id, alias_id, topic_id, locale, short_id, slug,
+                {PARTITION}, alias_id, topic_id, locale, short_id, slug,
                 disposition, target_topic_id, target_locale, reason, created_at
             )
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
-            ON CONFLICT (tenant_id, locale, short_id, slug) DO NOTHING
-            "#,
+            ON CONFLICT ({PARTITION}, locale, short_id, slug) DO NOTHING
+            "#
+            ),
             vec![
-                params.tenant_id.into(),
+                params.storage.for_adapter().into(),
                 alias_id.into(),
                 params.topic_id.into(),
                 locale.clone().into(),
@@ -1273,7 +1300,7 @@ async fn record_alias_in_tx(
     };
     txn.execute_raw(statement).await?;
 
-    let aliases = load_route_aliases(txn, params.tenant_id, &locale, &short_id, &slug).await?;
+    let aliases = load_route_aliases(txn, params.storage, &locale, &short_id, &slug).await?;
     let existing = match aliases.as_slice() {
         [alias] => alias,
         _ => return Err(ForumError::TopicRouteResolutionConflict),

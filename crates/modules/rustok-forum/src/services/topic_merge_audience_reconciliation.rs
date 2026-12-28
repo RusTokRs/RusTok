@@ -98,7 +98,7 @@ impl ForumTopicMergeAudienceReconciliationService {
         let txn = self.db.begin().await?;
         // Match the outer merge's lock order before taking the domain recovery
         // lock. A legacy receipt may share its target with a concurrent merge.
-        super::topic_merge::lock_topic_merge_tenant_in_tx(&txn, tenant_id).await?;
+        super::topic_merge::lock_topic_merge_in_tx(&txn, super::storage_scope(tenant_id)?).await?;
         super::category_audience::lock_category_tree_in_tx(&txn, tenant_id).await?;
         let (operation, created) = self
             .reconcile_in_tx(

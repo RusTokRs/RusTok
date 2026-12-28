@@ -72,10 +72,6 @@ mod rustok_cart_shim;
 mod rustok_customer_shim;
 #[path = "source/rustok_fulfillment_shim.rs"]
 mod rustok_fulfillment_shim;
-#[path = "source/rustok_order_shim.rs"]
-mod rustok_order_shim;
-#[path = "source/rustok_payment_shim.rs"]
-mod rustok_payment_shim;
 #[path = "source/rustok_pricing_shim.rs"]
 mod rustok_pricing_shim;
 
@@ -86,8 +82,6 @@ use self::async_graphql_shim as async_graphql;
 use self::rustok_api_shim as rustok_api;
 use self::rustok_cart_shim as rustok_cart;
 use self::rustok_customer_shim as rustok_customer;
-use self::rustok_order_shim as rustok_order;
-use self::rustok_payment_shim as rustok_payment;
 
 // The legacy region compatibility format is intercepted inside this boundary so the
 // typed region message owns the public payload; every other format! invocation keeps

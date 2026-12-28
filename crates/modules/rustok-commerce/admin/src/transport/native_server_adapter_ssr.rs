@@ -1,8 +1,15 @@
 use leptos::prelude::*;
-use rustok_api::HostRuntimeContext;
+use rustok_api::{HostRuntimeContext, PortContext, PortError, PortErrorKind};
+use rustok_order_ports::{
+    CancelOrderChangeInput, CancelOrderChangeRequest, ListOrderChangeProjectionsRequest,
+    OrderChangeResponse, OrderPostOrderCommandPort, OrderReadPort,
+    ReadOrderChangeProjectionRequest, validate_order_change_projection_page,
+    validate_order_change_projection_response,
+};
 use rustok_ui_core::normalize_ui_text as optional_text;
 use serde::{Deserialize, Serialize};
 use std::fmt::{Display, Formatter};
+use std::sync::Arc;
 
 use crate::model::{
     CommerceAdminCartSnapshot, CommerceCartPromotionDraft, CommerceCartPromotionPreview,
@@ -659,89 +666,6 @@ fn order_change_request_context_facts(
     }
 }
 
-struct OrderChangeOwnerErrorFacts {
-    validation_detail_present: bool,
-    validation_detail_length: Option<usize>,
-    resource_id_present: bool,
-    resource_id_non_nil: Option<bool>,
-    transition_from_length: Option<usize>,
-    transition_to_length: Option<usize>,
-    database_cause_present: bool,
-    core_cause_present: bool,
-}
-
-fn order_change_owner_error_facts(
-    error: &rustok_order::error::OrderError,
-) -> OrderChangeOwnerErrorFacts {
-    match error {
-        rustok_order::error::OrderError::Validation(detail) => OrderChangeOwnerErrorFacts {
-            validation_detail_present: !detail.trim().is_empty(),
-            validation_detail_length: Some(detail.chars().count()),
-            resource_id_present: false,
-            resource_id_non_nil: None,
-            transition_from_length: None,
-            transition_to_length: None,
-            database_cause_present: false,
-            core_cause_present: false,
-        },
-        rustok_order::error::OrderError::OrderNotFound(id)
-        | rustok_order::error::OrderError::OrderReturnNotFound(id)
-        | rustok_order::error::OrderError::OrderChangeNotFound(id) => OrderChangeOwnerErrorFacts {
-            validation_detail_present: false,
-            validation_detail_length: None,
-            resource_id_present: true,
-            resource_id_non_nil: Some(!id.is_nil()),
-            transition_from_length: None,
-            transition_to_length: None,
-            database_cause_present: false,
-            core_cause_present: false,
-        },
-        rustok_order::error::OrderError::InvalidTransition { from, to } => {
-            OrderChangeOwnerErrorFacts {
-                validation_detail_present: false,
-                validation_detail_length: None,
-                resource_id_present: false,
-                resource_id_non_nil: None,
-                transition_from_length: Some(from.chars().count()),
-                transition_to_length: Some(to.chars().count()),
-                database_cause_present: false,
-                core_cause_present: false,
-            }
-        }
-        rustok_order::error::OrderError::Database(_) => OrderChangeOwnerErrorFacts {
-            validation_detail_present: false,
-            validation_detail_length: None,
-            resource_id_present: false,
-            resource_id_non_nil: None,
-            transition_from_length: None,
-            transition_to_length: None,
-            database_cause_present: true,
-            core_cause_present: false,
-        },
-        rustok_order::error::OrderError::Core(_) => OrderChangeOwnerErrorFacts {
-            validation_detail_present: false,
-            validation_detail_length: None,
-            resource_id_present: false,
-            resource_id_non_nil: None,
-            transition_from_length: None,
-            transition_to_length: None,
-            database_cause_present: false,
-            core_cause_present: true,
-        },
-        rustok_order::error::OrderError::IdempotencyConflict
-        | rustok_order::error::OrderError::CommandReceiptCorrupt => OrderChangeOwnerErrorFacts {
-            validation_detail_present: false,
-            validation_detail_length: None,
-            resource_id_present: false,
-            resource_id_non_nil: None,
-            transition_from_length: None,
-            transition_to_length: None,
-            database_cause_present: false,
-            core_cause_present: false,
-        },
-    }
-}
-
 fn order_change_correlation_id(operation: &'static str) -> String {
     transport_correlation_id("commerce-admin-order-change", operation)
 }
@@ -821,45 +745,94 @@ async fn optional_order_change_request_context(
     }
 }
 
-fn order_service_from_context(
-    runtime_ctx: &HostRuntimeContext,
-    operation: &'static str,
-    correlation_id: &str,
+/// Only the host's authoritative optional slots admit a foreign Order capability.
+fn selected_order_change_read_port(
+    host: &HostRuntimeContext,
+) -> Result<Arc<dyn OrderReadPort>, PortError> {
+    host.shared_get::<Option<Arc<dyn OrderReadPort>>>()
+        .flatten()
+        .ok_or_else(|| {
+            PortError::unavailable(
+                "order.read_unavailable",
+                "Selected Order read capability is unavailable",
+            )
+        })
+}
+
+fn selected_order_change_command_port(
+    host: &HostRuntimeContext,
+) -> Result<Arc<dyn OrderPostOrderCommandPort>, PortError> {
+    host.shared_get::<Option<Arc<dyn OrderPostOrderCommandPort>>>()
+        .flatten()
+        .ok_or_else(|| {
+            PortError::unavailable(
+                "order.post_order_command_unavailable",
+                "Selected Order command capability is unavailable",
+            )
+        })
+}
+
+async fn order_change_port_context(
+    host: &HostRuntimeContext,
     tenant: &rustok_api::TenantContext,
     auth: &rustok_api::AuthContext,
-    request_context: Option<&rustok_api::RequestContext>,
-) -> Result<rustok_order::OrderService, ServerFnError> {
-    let event_bus = runtime_ctx
-        .shared_get::<rustok_core::events::TransactionalEventBus>()
-        .ok_or_else(|| {
-            let request_facts = order_change_request_context_facts(request_context);
-            tracing::error!(
-                owner = "rustok_order",
-                consumer = COMMERCE_ADMIN_ORDER_CHANGE_CONSUMER,
-                operation,
-                correlation_id,
-                tenant_id_non_nil = !tenant.id.is_nil(),
-                actor_id_non_nil = !auth.user_id.is_nil(),
-                request_context_present = request_facts.request_context_present,
-                request_tenant_id_non_nil = ?request_facts.request_tenant_id_non_nil,
-                request_user_id_present = request_facts.request_user_id_present,
-                request_user_id_non_nil = ?request_facts.request_user_id_non_nil,
-                channel_id_present = request_facts.channel_id_present,
-                channel_id_non_nil = ?request_facts.channel_id_non_nil,
-                channel_slug_present = request_facts.channel_slug_present,
-                channel_slug_length = ?request_facts.channel_slug_length,
-                locale_present = request_facts.locale_present,
-                locale_length = ?request_facts.locale_length,
-                code = "commerce.admin_order_change_runtime_unavailable",
-                boundary = COMMERCE_ADMIN_ORDER_CHANGE_BOUNDARY,
-                "commerce admin order-change runtime composition is unavailable"
-            );
-            ServerFnError::new("Commerce order-change runtime is temporarily unavailable")
-        })?;
-    Ok(
-        rustok_order::OrderService::new(runtime_ctx.db_clone(), event_bus)
-            .with_native_runtime(runtime_ctx.shared_get()),
+    request: Option<&rustok_api::RequestContext>,
+    requested_tenant_id: &str,
+    permission: rustok_api::Permission,
+) -> Result<PortContext, ServerFnError> {
+    if !rustok_api::has_effective_permission(&auth.permissions, &permission) {
+        return Err(ServerFnError::new(format!(
+            "Permission denied: {permission} required"
+        )));
+    }
+    let request =
+        request.ok_or_else(|| ServerFnError::new("Commerce request context is unavailable"))?;
+    if !tenant.is_active
+        || tenant.id.is_nil()
+        || auth.user_id.is_nil()
+        || auth.tenant_id != tenant.id
+        || request.tenant_id != tenant.id
+        || request
+            .user_id
+            .is_some_and(|user_id| user_id != auth.user_id)
+        || parse_uuid(requested_tenant_id, "tenant_id")? != tenant.id
+    {
+        return Err(ServerFnError::new(
+            "Commerce order-change tenant/actor context is invalid",
+        ));
+    }
+    let policy = host
+        .shared_get::<rustok_api::module_policy::SharedModuleEffectivePolicyReader>()
+        .ok_or_else(|| ServerFnError::new("Commerce module policy is temporarily unavailable"))?
+        .0
+        .resolve(tenant.id)
+        .await
+        .map_err(|_| ServerFnError::new("Commerce module policy is temporarily unavailable"))?;
+    if !policy
+        .decisions
+        .iter()
+        .any(|decision| decision.module_slug == "commerce" && decision.enabled)
+    {
+        return Err(ServerFnError::new(
+            "Commerce module is not enabled for this tenant",
+        ));
+    }
+    let locale = optional_text(&request.locale)
+        .or_else(|| optional_text(&tenant.default_locale))
+        .unwrap_or_else(|| rustok_api::PLATFORM_FALLBACK_LOCALE.to_string());
+    let mut context = PortContext::new(
+        tenant.id.to_string(),
+        rustok_api::PortActor::user(auth.user_id.to_string()),
+        locale,
+        request.correlation_id.clone(),
     )
+    .with_deadline(std::time::Duration::from_secs(2));
+    context.channel = request.channel_slug.clone();
+    context.claims = auth.scopes.clone();
+    context
+        .claims
+        .extend(auth.permissions.iter().map(ToString::to_string));
+    Ok(context)
 }
 
 struct OrderChangeOwnerErrorContext<'a> {
@@ -873,147 +846,118 @@ struct OrderChangeOwnerErrorContext<'a> {
 }
 
 fn order_change_owner_error(
-    mut context: OrderChangeOwnerErrorContext<'_>,
-    error: rustok_order::error::OrderError,
+    context: OrderChangeOwnerErrorContext<'_>,
+    error: PortError,
 ) -> ServerFnError {
-    match &error {
-        rustok_order::error::OrderError::OrderNotFound(id) => context.order_id = Some(*id),
-        rustok_order::error::OrderError::OrderChangeNotFound(id) => {
-            context.order_change_id = Some(*id)
-        }
-        _ => {}
-    }
+    order_change_port_error(context, "rustok_order", error)
+}
 
-    let (public_code, public_message, error_kind, severe) = match &error {
-        rustok_order::error::OrderError::Validation(_) => (
+fn order_change_port_error(
+    context: OrderChangeOwnerErrorContext<'_>,
+    owner: &'static str,
+    error: PortError,
+) -> ServerFnError {
+    let (public_code, public_message) = match error.kind {
+        PortErrorKind::Validation => (
             "commerce.admin_order_change_invalid",
             "Order change request is invalid",
-            "validation",
-            false,
         ),
-        rustok_order::error::OrderError::OrderNotFound(_)
-        | rustok_order::error::OrderError::OrderReturnNotFound(_)
-        | rustok_order::error::OrderError::OrderChangeNotFound(_) => (
+        PortErrorKind::NotFound => (
             "commerce.admin_order_change_not_found",
             "Order resource was not found",
-            "not_found",
-            false,
         ),
-        rustok_order::error::OrderError::InvalidTransition { .. } => (
+        PortErrorKind::Conflict => (
             "commerce.admin_order_change_state_conflict",
             "Order change conflicts with the current order state",
-            "state_conflict",
-            false,
         ),
-        rustok_order::error::OrderError::Database(_) => (
+        PortErrorKind::Forbidden => (
+            "commerce.admin_order_change_forbidden",
+            "Order change permission is required",
+        ),
+        PortErrorKind::Unavailable | PortErrorKind::Timeout => (
             "commerce.admin_order_change_storage_unavailable",
-            "Order storage is temporarily unavailable",
-            "database",
-            true,
+            "Order change is temporarily unavailable",
         ),
-        rustok_order::error::OrderError::Core(_) => (
+        PortErrorKind::InvariantViolation => (
             "commerce.admin_order_change_failed",
             "Order change could not be completed safely",
-            "core",
-            true,
-        ),
-        rustok_order::error::OrderError::IdempotencyConflict => (
-            "commerce.admin_order_change_idempotency_conflict",
-            "Order change operation has already been processed or is conflicting",
-            "idempotency_conflict",
-            false,
-        ),
-        rustok_order::error::OrderError::CommandReceiptCorrupt => (
-            "commerce.admin_order_change_command_receipt_corrupt",
-            "Order command receipt requires operator review",
-            "command_receipt_corrupt",
-            true,
         ),
     };
-
     let request_facts = order_change_request_context_facts(context.request_context);
-    let error_facts = order_change_owner_error_facts(&error);
-    let order_id_present = context.order_id.is_some();
-    let order_id_non_nil = context.order_id.map(|value| !value.is_nil());
-    let order_change_id_present = context.order_change_id.is_some();
-    let order_change_id_non_nil = context.order_change_id.map(|value| !value.is_nil());
-
-    if severe {
-        tracing::error!(
-            owner = "rustok_order",
-            consumer = COMMERCE_ADMIN_ORDER_CHANGE_CONSUMER,
-            operation = context.operation,
-            correlation_id = context.correlation_id,
-            tenant_id_non_nil = !context.tenant.id.is_nil(),
-            actor_id_non_nil = !context.auth.user_id.is_nil(),
-            order_id_present,
-            order_id_non_nil = ?order_id_non_nil,
-            order_change_id_present,
-            order_change_id_non_nil = ?order_change_id_non_nil,
-            request_context_present = request_facts.request_context_present,
-            request_tenant_id_non_nil = ?request_facts.request_tenant_id_non_nil,
-            request_user_id_present = request_facts.request_user_id_present,
-            request_user_id_non_nil = ?request_facts.request_user_id_non_nil,
-            channel_id_present = request_facts.channel_id_present,
-            channel_id_non_nil = ?request_facts.channel_id_non_nil,
-            channel_slug_present = request_facts.channel_slug_present,
-            channel_slug_length = ?request_facts.channel_slug_length,
-            locale_present = request_facts.locale_present,
-            locale_length = ?request_facts.locale_length,
-            validation_detail_present = error_facts.validation_detail_present,
-            validation_detail_length = ?error_facts.validation_detail_length,
-            resource_id_present = error_facts.resource_id_present,
-            resource_id_non_nil = ?error_facts.resource_id_non_nil,
-            transition_from_length = ?error_facts.transition_from_length,
-            transition_to_length = ?error_facts.transition_to_length,
-            database_cause_present = error_facts.database_cause_present,
-            core_cause_present = error_facts.core_cause_present,
-            error_kind,
-            public_code,
-            boundary = COMMERCE_ADMIN_ORDER_CHANGE_BOUNDARY,
-            "commerce admin order-change owner operation failed"
-        );
-    } else {
-        tracing::warn!(
-            owner = "rustok_order",
-            consumer = COMMERCE_ADMIN_ORDER_CHANGE_CONSUMER,
-            operation = context.operation,
-            correlation_id = context.correlation_id,
-            tenant_id_non_nil = !context.tenant.id.is_nil(),
-            actor_id_non_nil = !context.auth.user_id.is_nil(),
-            order_id_present,
-            order_id_non_nil = ?order_id_non_nil,
-            order_change_id_present,
-            order_change_id_non_nil = ?order_change_id_non_nil,
-            request_context_present = request_facts.request_context_present,
-            request_tenant_id_non_nil = ?request_facts.request_tenant_id_non_nil,
-            request_user_id_present = request_facts.request_user_id_present,
-            request_user_id_non_nil = ?request_facts.request_user_id_non_nil,
-            channel_id_present = request_facts.channel_id_present,
-            channel_id_non_nil = ?request_facts.channel_id_non_nil,
-            channel_slug_present = request_facts.channel_slug_present,
-            channel_slug_length = ?request_facts.channel_slug_length,
-            locale_present = request_facts.locale_present,
-            locale_length = ?request_facts.locale_length,
-            validation_detail_present = error_facts.validation_detail_present,
-            validation_detail_length = ?error_facts.validation_detail_length,
-            resource_id_present = error_facts.resource_id_present,
-            resource_id_non_nil = ?error_facts.resource_id_non_nil,
-            transition_from_length = ?error_facts.transition_from_length,
-            transition_to_length = ?error_facts.transition_to_length,
-            database_cause_present = error_facts.database_cause_present,
-            core_cause_present = error_facts.core_cause_present,
-            error_kind,
-            public_code,
-            boundary = COMMERCE_ADMIN_ORDER_CHANGE_BOUNDARY,
-            "commerce admin order-change owner operation was rejected"
-        );
+    macro_rules! log_port_error {
+        ($level:expr) => {
+            tracing::event!($level,
+        owner,
+        consumer = COMMERCE_ADMIN_ORDER_CHANGE_CONSUMER,
+        operation = context.operation,
+        correlation_id = context.correlation_id,
+        tenant_id_non_nil = !context.tenant.id.is_nil(),
+        actor_id_non_nil = !context.auth.user_id.is_nil(),
+        order_id_present = context.order_id.is_some(),
+        order_id_non_nil = ?context.order_id.map(|value| !value.is_nil()),
+        order_change_id_present = context.order_change_id.is_some(),
+        order_change_id_non_nil = ?context.order_change_id.map(|value| !value.is_nil()),
+        request_context_present = request_facts.request_context_present,
+        request_tenant_id_non_nil = ?request_facts.request_tenant_id_non_nil,
+        request_user_id_present = request_facts.request_user_id_present,
+        request_user_id_non_nil = ?request_facts.request_user_id_non_nil,
+        channel_id_present = request_facts.channel_id_present,
+        channel_id_non_nil = ?request_facts.channel_id_non_nil,
+        channel_slug_present = request_facts.channel_slug_present,
+        channel_slug_length = ?request_facts.channel_slug_length,
+        locale_present = request_facts.locale_present,
+        locale_length = ?request_facts.locale_length,
+        error_kind = ?error.kind,
+        owner_code_length = error.code.chars().count(),
+        retryable = error.retryable,
+        public_code,
+        boundary = COMMERCE_ADMIN_ORDER_CHANGE_BOUNDARY,
+        "commerce admin order-change owner operation was refused"
+    );
+        };
     }
-
+    if matches!(
+        error.kind,
+        PortErrorKind::Unavailable | PortErrorKind::Timeout | PortErrorKind::InvariantViolation
+    ) {
+        log_port_error!(tracing::Level::ERROR);
+    } else {
+        log_port_error!(tracing::Level::WARN);
+    }
     ServerFnError::new(public_message)
 }
 
-fn map_order_change(change: rustok_order::dto::OrderChangeResponse) -> CommerceOrderChange {
+fn order_change_orchestration_error(
+    context: OrderChangeOwnerErrorContext<'_>,
+    error: rustok_commerce::OrderChangeOrchestrationError,
+) -> ServerFnError {
+    use rustok_commerce::{OrderChangeOrchestrationError, PostOrderOrchestrationError};
+    match error {
+        OrderChangeOrchestrationError::OrderRead(error)
+        | OrderChangeOrchestrationError::OrderCommand(error) => {
+            order_change_owner_error(context, error)
+        }
+        OrderChangeOrchestrationError::Payment(error) => {
+            order_change_port_error(context, "rustok_payment", error)
+        }
+        OrderChangeOrchestrationError::PostOrder(PostOrderOrchestrationError::OwnerPort {
+            owner,
+            error,
+        }) => order_change_port_error(context, owner, error),
+        OrderChangeOrchestrationError::PostOrder(PostOrderOrchestrationError::Validation(_)) => {
+            order_change_port_error(
+                context,
+                "rustok_commerce",
+                PortError::validation(
+                    "commerce.order_change_invalid",
+                    "Order change request is invalid",
+                ),
+            )
+        }
+    }
+}
+
+fn map_order_change(change: OrderChangeResponse) -> CommerceOrderChange {
     CommerceOrderChange {
         id: change.id.to_string(),
         tenant_id: change.tenant_id.to_string(),
@@ -1041,61 +985,46 @@ async fn fetch_order_changes_native_with_context(
     order_id: Option<String>,
     status: Option<String>,
 ) -> Result<CommerceOrderChangeList, ServerFnError> {
-    use rustok_api::Permission;
-
-    ensure_permission(
-        &auth.permissions,
-        &[Permission::ORDERS_READ],
-        "orders:read required",
-    )?;
-    let requested_tenant_id = parse_uuid(tenant_id.as_str(), "tenant_id")?;
-    if requested_tenant_id != tenant.id {
-        return Err(ServerFnError::new(
-            "tenant_id must match the effective tenant context",
-        ));
-    }
-    let order_id = parse_optional_uuid(order_id, "order_id")?;
-
-    let (items, total) = order_service_from_context(
+    let context = order_change_port_context(
         app_ctx,
-        LIST_ORDER_CHANGES_OPERATION,
+        tenant,
+        auth,
+        request_context,
+        &tenant_id,
+        rustok_api::Permission::ORDERS_READ,
+    )
+    .await?;
+    let order_id = parse_optional_uuid(order_id, "order_id")?;
+    let request = ListOrderChangeProjectionsRequest {
+        page: 1,
+        per_page: 20,
+        order_id,
+        status: status.and_then(|value| optional_text(&value)),
+        change_type: None,
+    };
+    let error_context = || OrderChangeOwnerErrorContext {
+        operation: LIST_ORDER_CHANGES_OPERATION,
         correlation_id,
         tenant,
         auth,
         request_context,
-    )?
-    .list_order_changes(
-        tenant.id,
-        rustok_order::dto::ListOrderChangesInput {
-            page: 1,
-            per_page: 20,
-            order_id,
-            status: status.and_then(|value| optional_text(value.as_str())),
-            change_type: None,
-        },
-    )
-    .await
-    .map_err(|error| {
-        order_change_owner_error(
-            OrderChangeOwnerErrorContext {
-                operation: LIST_ORDER_CHANGES_OPERATION,
-                correlation_id,
-                tenant,
-                auth,
-                request_context,
-                order_id,
-                order_change_id: None,
-            },
-            error,
-        )
-    })?;
-
+        order_id,
+        order_change_id: None,
+    };
+    let port = selected_order_change_read_port(app_ctx)
+        .map_err(|error| order_change_owner_error(error_context(), error))?;
+    let result = port
+        .list_order_change_projections(context, request.clone())
+        .await
+        .map_err(|error| order_change_owner_error(error_context(), error))?;
+    validate_order_change_projection_page(tenant.id, &request, &result)
+        .map_err(|error| order_change_owner_error(error_context(), error))?;
     Ok(CommerceOrderChangeList {
-        items: items.into_iter().map(map_order_change).collect(),
-        total,
+        items: result.items.into_iter().map(map_order_change).collect(),
+        total: result.total,
         page: 1,
         per_page: 20,
-        has_next: total > 20,
+        has_next: result.total > 20,
     })
 }
 
@@ -1109,56 +1038,85 @@ async fn apply_order_change_native_with_context(
     id: String,
     draft: CommerceOrderChangeActionDraft,
 ) -> Result<CommerceOrderChange, ServerFnError> {
-    use rustok_api::Permission;
-
-    ensure_permission(
-        &auth.permissions,
-        &[Permission::ORDERS_UPDATE],
-        "orders:update required",
-    )?;
-    let requested_tenant_id = parse_uuid(tenant_id.as_str(), "tenant_id")?;
-    if requested_tenant_id != tenant.id {
-        return Err(ServerFnError::new(
-            "tenant_id must match the effective tenant context",
-        ));
-    }
-    let order_change_id = parse_uuid(id.as_str(), "order_change_id")?;
-    let metadata = parse_metadata_json(&draft.metadata_json)?;
-
-    let idempotency_key =
-        format!("commerce-admin:{APPLY_ORDER_CHANGE_OPERATION}:{correlation_id}:{order_change_id}");
-    let change = order_service_from_context(
+    let read = order_change_port_context(
         app_ctx,
-        APPLY_ORDER_CHANGE_OPERATION,
+        tenant,
+        auth,
+        request_context,
+        &tenant_id,
+        rustok_api::Permission::ORDERS_UPDATE,
+    )
+    .await?;
+    let order_change_id = parse_uuid(&id, "order_change_id")?;
+    let metadata = parse_metadata_json(&draft.metadata_json)?;
+    let command = read
+        .clone()
+        .with_idempotency_key(rustok_commerce::order_change_apply_key(
+            tenant.id,
+            auth.user_id,
+            order_change_id,
+            &metadata,
+            None,
+        ));
+    let error_context = || OrderChangeOwnerErrorContext {
+        operation: APPLY_ORDER_CHANGE_OPERATION,
         correlation_id,
         tenant,
         auth,
         request_context,
-    )?
-    .apply_order_change(
-        tenant.id,
-        auth.user_id,
-        order_change_id,
-        idempotency_key,
-        rustok_order::dto::ApplyOrderChangeInput { metadata },
-    )
-    .await
-    .map_err(|error| {
-        order_change_owner_error(
-            OrderChangeOwnerErrorContext {
-                operation: APPLY_ORDER_CHANGE_OPERATION,
-                correlation_id,
-                tenant,
-                auth,
-                request_context,
-                order_id: None,
-                order_change_id: Some(order_change_id),
-            },
-            error,
+        order_id: None,
+        order_change_id: Some(order_change_id),
+    };
+    // Both Order and Payment collaborators are selected by the serving host, never constructed here.
+    selected_order_change_read_port(app_ctx)
+        .map_err(|error| order_change_owner_error(error_context(), error))?;
+    selected_order_change_command_port(app_ctx)
+        .map_err(|error| order_change_owner_error(error_context(), error))?;
+    let service =
+        rustok_commerce::graphql_runtime::selected_order_change_orchestration_from_host(app_ctx)
+            .ok_or_else(|| {
+                order_change_port_error(
+                    error_context(),
+                    "rustok_commerce",
+                    PortError::unavailable(
+                        "commerce.order_change_runtime_unavailable",
+                        "Selected order change orchestration is unavailable",
+                    ),
+                )
+            })?;
+    let result = service
+        .apply_order_change_with_owner_ports(
+            tenant.id,
+            order_change_id,
+            read,
+            command,
+            rustok_api::has_effective_permission(
+                &auth.permissions,
+                &rustok_api::Permission::PAYMENTS_UPDATE,
+            ),
+            None,
+            metadata,
         )
-    })?;
-
-    Ok(map_order_change(change))
+        .await
+        .map_err(|error| order_change_orchestration_error(error_context(), error))?;
+    validate_order_change_projection_response(
+        tenant.id,
+        &ReadOrderChangeProjectionRequest {
+            change_id: order_change_id,
+        },
+        &result.order_change,
+    )
+    .map_err(|error| order_change_owner_error(error_context(), error))?;
+    if result.order_change.status != "applied" {
+        return Err(order_change_owner_error(
+            error_context(),
+            PortError::invariant_violation(
+                "order.apply_result_unverified",
+                "Order apply result is inconsistent",
+            ),
+        ));
+    }
+    Ok(map_order_change(result.order_change))
 }
 
 async fn cancel_order_change_native_with_context(
@@ -1171,59 +1129,49 @@ async fn cancel_order_change_native_with_context(
     id: String,
     draft: CommerceOrderChangeActionDraft,
 ) -> Result<CommerceOrderChange, ServerFnError> {
-    use rustok_api::Permission;
-
-    ensure_permission(
-        &auth.permissions,
-        &[Permission::ORDERS_UPDATE],
-        "orders:update required",
-    )?;
-    let requested_tenant_id = parse_uuid(tenant_id.as_str(), "tenant_id")?;
-    if requested_tenant_id != tenant.id {
-        return Err(ServerFnError::new(
-            "tenant_id must match the effective tenant context",
-        ));
-    }
-    let order_change_id = parse_uuid(id.as_str(), "order_change_id")?;
-    let metadata = parse_metadata_json(&draft.metadata_json)?;
-
-    let idempotency_key = format!(
-        "commerce-admin:{CANCEL_ORDER_CHANGE_OPERATION}:{correlation_id}:{order_change_id}"
-    );
-    let change = order_service_from_context(
+    let context = order_change_port_context(
         app_ctx,
-        CANCEL_ORDER_CHANGE_OPERATION,
+        tenant,
+        auth,
+        request_context,
+        &tenant_id,
+        rustok_api::Permission::ORDERS_UPDATE,
+    )
+    .await?;
+    let order_change_id = parse_uuid(&id, "order_change_id")?;
+    let input = CancelOrderChangeInput {
+        reason: optional_text(&draft.reason),
+        metadata: parse_metadata_json(&draft.metadata_json)?,
+    };
+    let context = context.with_idempotency_key(rustok_commerce::order_change_cancel_key(
+        tenant.id,
+        auth.user_id,
+        order_change_id,
+        &input,
+    ));
+    let error_context = || OrderChangeOwnerErrorContext {
+        operation: CANCEL_ORDER_CHANGE_OPERATION,
         correlation_id,
         tenant,
         auth,
         request_context,
-    )?
-    .cancel_order_change(
-        tenant.id,
-        auth.user_id,
-        order_change_id,
-        idempotency_key,
-        rustok_order::dto::CancelOrderChangeInput {
-            reason: optional_text(draft.reason.as_str()),
-            metadata,
-        },
-    )
-    .await
-    .map_err(|error| {
-        order_change_owner_error(
-            OrderChangeOwnerErrorContext {
-                operation: CANCEL_ORDER_CHANGE_OPERATION,
-                correlation_id,
-                tenant,
-                auth,
-                request_context,
-                order_id: None,
-                order_change_id: Some(order_change_id),
+        order_id: None,
+        order_change_id: Some(order_change_id),
+    };
+    let port = selected_order_change_command_port(app_ctx)
+        .map_err(|error| order_change_owner_error(error_context(), error))?;
+    let change = port
+        .cancel_change(
+            context,
+            CancelOrderChangeRequest {
+                change_id: order_change_id,
+                input,
             },
-            error,
         )
-    })?;
-
+        .await
+        .map_err(|error| order_change_owner_error(error_context(), error))?;
+    rustok_commerce::validate_order_change_cancel_result(tenant.id, order_change_id, &change)
+        .map_err(|error| order_change_owner_error(error_context(), error))?;
     Ok(map_order_change(change))
 }
 
@@ -1304,6 +1252,10 @@ async fn commerce_admin_order_changes_native(
         .await
         .map_err(|error| order_change_tenant_context_error(error, operation, &correlation_id))?;
     let request_context = optional_order_change_request_context(operation, &correlation_id).await;
+    let correlation_id = request_context
+        .as_ref()
+        .map(|request| request.correlation_id.clone())
+        .unwrap_or(correlation_id);
 
     fetch_order_changes_native_with_context(
         &app_ctx,
@@ -1337,6 +1289,10 @@ async fn commerce_admin_apply_order_change_native(
         .await
         .map_err(|error| order_change_tenant_context_error(error, operation, &correlation_id))?;
     let request_context = optional_order_change_request_context(operation, &correlation_id).await;
+    let correlation_id = request_context
+        .as_ref()
+        .map(|request| request.correlation_id.clone())
+        .unwrap_or(correlation_id);
 
     apply_order_change_native_with_context(
         &app_ctx,
@@ -1370,6 +1326,10 @@ async fn commerce_admin_cancel_order_change_native(
         .await
         .map_err(|error| order_change_tenant_context_error(error, operation, &correlation_id))?;
     let request_context = optional_order_change_request_context(operation, &correlation_id).await;
+    let correlation_id = request_context
+        .as_ref()
+        .map(|request| request.correlation_id.clone())
+        .unwrap_or(correlation_id);
 
     cancel_order_change_native_with_context(
         &app_ctx,
@@ -1458,8 +1418,52 @@ mod tests {
         ));
     }
 
-    #[tokio::test]
-    async fn apply_order_change_native_with_context_uses_order_service_lifecycle() {
+    struct FixturePolicy {
+        tenant_id: uuid::Uuid,
+        enabled: bool,
+    }
+    #[async_trait::async_trait]
+    impl rustok_api::module_policy::ModuleEffectivePolicyReader for FixturePolicy {
+        async fn resolve(
+            &self,
+            tenant_id: uuid::Uuid,
+        ) -> Result<
+            rustok_api::ModuleEffectivePolicyView,
+            rustok_api::module_policy::ModuleEffectivePolicyReaderError,
+        > {
+            if tenant_id != self.tenant_id {
+                return Err(
+                    rustok_api::module_policy::ModuleEffectivePolicyReaderError::Unavailable,
+                );
+            }
+            Ok(rustok_api::ModuleEffectivePolicyView {
+                policy_revision: "fixture".into(),
+                decisions: vec![rustok_api::ModuleEffectivePolicyDecisionView {
+                    module_slug: "commerce".into(),
+                    enabled: self.enabled,
+                    selection_source:
+                        rustok_api::ModuleEffectivePolicySelectionSource::TenantOverride,
+                    policy_revision: "fixture".into(),
+                    denial_reasons: vec![],
+                }],
+            })
+        }
+    }
+
+    struct SelectedOrderFixture {
+        app: HostRuntimeContext,
+        auth: rustok_api::AuthContext,
+        tenant: rustok_api::TenantContext,
+        request: rustok_api::RequestContext,
+        order_service: rustok_order::OrderService,
+        order_id: uuid::Uuid,
+        change_id: uuid::Uuid,
+    }
+
+    async fn selected_order_fixture(
+        change_type: &str,
+        preview: serde_json::Value,
+    ) -> SelectedOrderFixture {
         use rustok_order::dto::{
             CreateOrderChangeInput, CreateOrderInput, CreateOrderLineItemInput,
             OrderLineFulfillmentRequirement,
@@ -1467,7 +1471,6 @@ mod tests {
         use rustok_test_utils::{mock_non_durable_event_bus, setup_test_db};
         use serde_json::json;
         use uuid::Uuid;
-
         let db = setup_test_db().await;
         order_fixture::ensure_order_schema(&db).await;
         let events = mock_non_durable_event_bus();
@@ -1490,10 +1493,19 @@ mod tests {
             user_id: Uuid::new_v4(),
             session_id: Uuid::new_v4(),
             tenant_id: tenant.id,
-            permissions: vec![Permission::ORDERS_UPDATE],
+            permissions: vec![Permission::ORDERS_READ, Permission::ORDERS_UPDATE],
             client_id: None,
             scopes: vec![],
             grant_type: "password".into(),
+        };
+        let request = rustok_api::RequestContext {
+            tenant_id: tenant.id,
+            user_id: Some(auth.user_id),
+            correlation_id: "fixture-request".into(),
+            channel_id: None,
+            channel_slug: Some("web".into()),
+            channel_resolution_source: None,
+            locale: "ru-RU".into(),
         };
         let order_service = runtime.service(db.clone(), events.clone());
         let order = order_service
@@ -1518,7 +1530,7 @@ mod tests {
                     }],
                     adjustments: Vec::new(),
                     tax_lines: Vec::new(),
-                    metadata: json!({"source": "commerce-admin-native-order-change-test"}),
+                    metadata: json!({}),
                 },
             )
             .await
@@ -1530,44 +1542,354 @@ mod tests {
                 order.id,
                 "commerce-admin-order-change-seed",
                 CreateOrderChangeInput {
-                    change_type: "claim".into(),
-                    description: Some("Operator claim".into()),
-                    preview: json!({"replacement_sku": "POST-ORDER-2"}),
+                    change_type: change_type.into(),
+                    description: Some("Operator change".into()),
+                    preview,
                     metadata: json!({"order_return_id": Uuid::new_v4().to_string()}),
                 },
             )
             .await
             .expect("create pending order change");
-        let app = HostRuntimeContext::new(db)
-            .with_shared_value(events)
-            .with_shared_value(runtime);
+        let read = rustok_order::in_process_order_read_port_with_runtime(
+            db.clone(),
+            events.clone(),
+            Some(runtime.clone()),
+        );
+        let post = rustok_order::in_process_order_post_order_command_port_with_runtime(
+            db.clone(),
+            events,
+            Some(runtime),
+        );
+        let app = HostRuntimeContext::new(db.clone())
+            .with_shared_value(Some(read.clone()))
+            .with_shared_value(read)
+            .with_shared_value(Some(post.clone()))
+            .with_shared_value(post)
+            .with_shared_value(
+                rustok_api::module_policy::SharedModuleEffectivePolicyReader(Arc::new(
+                    FixturePolicy {
+                        tenant_id: tenant.id,
+                        enabled: true,
+                    },
+                )),
+            )
+            .with_shared_value(
+                rustok_commerce::graphql_runtime::CommercePaymentReadRuntime::new(
+                    rustok_payment_ports::PaymentAdminReadRuntime::new(
+                        rustok_payment::in_process_payment_admin_read_port(db.clone()),
+                    ),
+                    rustok_payment_ports::PaymentOrderReadRuntime::new(
+                        rustok_payment::in_process_payment_order_read_port(db.clone()),
+                    ),
+                    rustok_payment_ports::PaymentCartReadRuntime::new(
+                        rustok_payment::in_process_payment_cart_read_port(db.clone()),
+                    ),
+                ),
+            )
+            .with_shared_value(
+                (|db: sea_orm::DatabaseConnection,
+                  registry: rustok_payment::providers::PaymentProviderRegistry| {
+                    rustok_commerce::graphql_runtime::CommercePaymentCommandRuntime::new(
+                        rustok_payment_ports::PaymentCollectionRuntime::new(
+                            rustok_payment::in_process_payment_collection_port(db.clone()),
+                        ),
+                        rustok_payment_ports::PaymentAdminCollectionCommandRuntime::new(
+                            rustok_payment::in_process_payment_admin_collection_command_port(
+                                db.clone(),
+                                registry.clone(),
+                                rustok_commerce::checkout_execution_admission_port(db.clone()),
+                            ),
+                        ),
+                        rustok_payment_ports::PaymentAdminRefundCommandRuntime::new(
+                            rustok_payment::in_process_payment_admin_refund_command_port(
+                                db, registry,
+                            ),
+                        ),
+                    )
+                })(
+                    db,
+                    rustok_payment::providers::PaymentProviderRegistry::with_manual_provider(),
+                ),
+            );
+        SelectedOrderFixture {
+            app,
+            auth,
+            tenant,
+            request,
+            order_service,
+            order_id: order.id,
+            change_id: pending.id,
+        }
+    }
+
+    fn draft(metadata: &str, reason: &str) -> CommerceOrderChangeActionDraft {
+        CommerceOrderChangeActionDraft {
+            metadata_json: metadata.into(),
+            reason: reason.into(),
+        }
+    }
+
+    #[tokio::test]
+    async fn apply_order_change_native_with_context_uses_order_service_lifecycle() {
+        let fixture = selected_order_fixture(
+            "claim",
+            serde_json::json!({"replacement_sku":"POST-ORDER-2"}),
+        )
+        .await;
         let change = apply_order_change_native_with_context(
-            &app,
-            &auth,
-            &tenant,
-            None,
-            "commerce-admin-order-change-apply",
-            tenant.id.to_string(),
-            pending.id.to_string(),
-            CommerceOrderChangeActionDraft {
-                metadata_json: r#"{"operator":"returns-desk"}"#.into(),
-                reason: String::new(),
-                idempotency_key: Uuid::new_v4().to_string(),
-            },
+            &fixture.app,
+            &fixture.auth,
+            &fixture.tenant,
+            Some(&fixture.request),
+            "apply",
+            fixture.tenant.id.to_string(),
+            fixture.change_id.to_string(),
+            draft(r#"{"operator":"returns-desk"}"#, ""),
         )
         .await
-        .expect("apply order change through active native SSR adapter");
-
-        assert_eq!(change.id, pending.id.to_string());
+        .expect("apply selected Commerce orchestration");
+        assert_eq!(change.id, fixture.change_id.to_string());
         assert_eq!(change.status, "applied");
         assert!(change.applied_at.is_some());
         assert!(change.cancelled_at.is_none());
         assert!(change.metadata.contains("returns-desk"));
-        let persisted = order_service
-            .get_order_change(tenant.id, pending.id)
+        assert!(change.metadata.contains("apply_action"));
+        let replay = apply_order_change_native_with_context(
+            &fixture.app,
+            &fixture.auth,
+            &fixture.tenant,
+            Some(&fixture.request),
+            "another-attempt",
+            fixture.tenant.id.to_string(),
+            fixture.change_id.to_string(),
+            draft(r#"{"operator":"returns-desk"}"#, ""),
+        )
+        .await
+        .expect("exact retry");
+        assert_eq!(replay.id, change.id);
+        assert_eq!(replay.applied_at, change.applied_at);
+        assert_eq!(replay.metadata, change.metadata);
+        let persisted = fixture
+            .order_service
+            .get_order_change(fixture.tenant.id, fixture.change_id)
             .await
-            .expect("read persisted order change");
+            .unwrap();
         assert_eq!(persisted.status, "applied");
+    }
+
+    #[tokio::test]
+    async fn fetch_order_changes_native_with_context_filters_pending_changes() {
+        let f = selected_order_fixture(
+            "exchange",
+            serde_json::json!({"replacement_sku":"POST-ORDER-2"}),
+        )
+        .await;
+        let context = order_change_port_context(
+            &f.app,
+            &f.tenant,
+            &f.auth,
+            Some(&f.request),
+            &f.tenant.id.to_string(),
+            Permission::ORDERS_READ,
+        )
+        .await
+        .unwrap();
+        assert_eq!(context.tenant_id, f.tenant.id.to_string());
+        assert_eq!(context.actor.id, f.auth.user_id.to_string());
+        assert_eq!(context.channel.as_deref(), Some("web"));
+        assert_eq!(context.locale, "ru-RU");
+        assert_eq!(context.correlation_id, f.request.correlation_id);
+        assert_eq!(context.deadline_ms, Some(2000));
+        assert!(
+            context
+                .claims
+                .contains(&Permission::ORDERS_READ.to_string())
+        );
+        let list = fetch_order_changes_native_with_context(
+            &f.app,
+            &f.auth,
+            &f.tenant,
+            Some(&f.request),
+            "list",
+            f.tenant.id.to_string(),
+            Some(f.order_id.to_string()),
+            Some("pending".into()),
+        )
+        .await
+        .expect("selected bounded list");
+        assert_eq!(
+            (list.total, list.page, list.per_page, list.has_next),
+            (1, 1, 20, false)
+        );
+        let change = &list.items[0];
+        assert_eq!(change.id, f.change_id.to_string());
+        assert_eq!(change.order_id, f.order_id.to_string());
+        assert_eq!(change.change_type, "exchange");
+        assert_eq!(change.status, "pending");
+        assert!(change.preview.contains("replacement_sku"));
+        assert!(change.metadata.contains("order_return_id"));
+        let withheld = f
+            .app
+            .clone()
+            .with_shared_value(None::<Arc<dyn OrderReadPort>>);
+        assert!(
+            fetch_order_changes_native_with_context(
+                &withheld,
+                &f.auth,
+                &f.tenant,
+                Some(&f.request),
+                "list",
+                f.tenant.id.to_string(),
+                None,
+                None
+            )
+            .await
+            .unwrap_err()
+            .to_string()
+            .contains("unavailable")
+        );
+    }
+
+    #[tokio::test]
+    async fn cancel_order_change_native_with_context_records_reason_patch() {
+        let f = selected_order_fixture("exchange", serde_json::json!({})).await;
+        let change = cancel_order_change_native_with_context(
+            &f.app,
+            &f.auth,
+            &f.tenant,
+            Some(&f.request),
+            "cancel",
+            f.tenant.id.to_string(),
+            f.change_id.to_string(),
+            draft(
+                r#"{"operator":"returns-desk"}"#,
+                "customer withdrew exchange",
+            ),
+        )
+        .await
+        .expect("cancel selected owner");
+        assert_eq!(change.status, "cancelled");
+        assert!(change.cancelled_at.is_some());
+        assert!(change.metadata.contains("returns-desk"));
+        assert!(change.metadata.contains("customer withdrew exchange"));
+        let replay = cancel_order_change_native_with_context(
+            &f.app,
+            &f.auth,
+            &f.tenant,
+            Some(&f.request),
+            "cancel-retry",
+            f.tenant.id.to_string(),
+            f.change_id.to_string(),
+            draft(
+                r#"{"operator":"returns-desk"}"#,
+                "customer withdrew exchange",
+            ),
+        )
+        .await
+        .expect("exact retry");
+        assert_eq!(replay.id, change.id);
+        assert_eq!(replay.cancelled_at, change.cancelled_at);
+    }
+
+    #[tokio::test]
+    async fn fetch_order_changes_native_with_context_enforces_orders_read_permission() {
+        let mut f = selected_order_fixture("claim", serde_json::json!({})).await;
+        f.auth.permissions.clear();
+        let error = fetch_order_changes_native_with_context(
+            &f.app,
+            &f.auth,
+            &f.tenant,
+            Some(&f.request),
+            "list",
+            f.tenant.id.to_string(),
+            None,
+            None,
+        )
+        .await
+        .unwrap_err();
+        assert!(error.to_string().contains("Permission denied"));
+    }
+
+    #[tokio::test]
+    async fn native_order_change_refuses_withdrawn_mutation_and_untrusted_scope_before_effects() {
+        let f = selected_order_fixture(
+            "exchange",
+            serde_json::json!({"difference_refund_amount":"4.00"}),
+        )
+        .await;
+        let withheld = f
+            .app
+            .clone()
+            .with_shared_value(None::<Arc<dyn OrderPostOrderCommandPort>>);
+        for host in [&withheld, &f.app] {
+            let error = apply_order_change_native_with_context(
+                host,
+                &f.auth,
+                &f.tenant,
+                Some(&f.request),
+                "apply",
+                f.tenant.id.to_string(),
+                f.change_id.to_string(),
+                draft("{}", ""),
+            )
+            .await
+            .unwrap_err();
+            if std::ptr::eq(host, &withheld) {
+                assert!(error.to_string().contains("unavailable"));
+            } else {
+                assert!(error.to_string().contains("permission"));
+            }
+        }
+        let disabled = f.app.clone().with_shared_value(
+            rustok_api::module_policy::SharedModuleEffectivePolicyReader(Arc::new(FixturePolicy {
+                tenant_id: f.tenant.id,
+                enabled: false,
+            })),
+        );
+        for (host, request) in [
+            (&withheld, Some(&f.request)),
+            (&f.app, None),
+            (&disabled, Some(&f.request)),
+        ] {
+            assert!(
+                cancel_order_change_native_with_context(
+                    host,
+                    &f.auth,
+                    &f.tenant,
+                    request,
+                    "cancel",
+                    f.tenant.id.to_string(),
+                    f.change_id.to_string(),
+                    draft("{}", "reason")
+                )
+                .await
+                .is_err()
+            );
+        }
+        let mut foreign = f.request.clone();
+        foreign.tenant_id = uuid::Uuid::new_v4();
+        assert!(
+            cancel_order_change_native_with_context(
+                &f.app,
+                &f.auth,
+                &f.tenant,
+                Some(&foreign),
+                "cancel",
+                f.tenant.id.to_string(),
+                f.change_id.to_string(),
+                draft("{}", "reason")
+            )
+            .await
+            .is_err()
+        );
+        assert_eq!(
+            f.order_service
+                .get_order_change(f.tenant.id, f.change_id)
+                .await
+                .unwrap()
+                .status,
+            "pending"
+        );
     }
 
     #[test]
@@ -1586,6 +1908,7 @@ mod tests {
         assert_eq!(parsed.to_string(), valid_uuid_str);
 
         assert!(parse_uuid("not-a-uuid", "test_id").is_err());
+        assert!(parse_uuid(&uuid::Uuid::nil().to_string(), "test_id").is_err());
 
         assert_eq!(
             parse_optional_uuid(Some(valid_uuid_str.to_string()), "test_id").unwrap(),
@@ -1717,7 +2040,7 @@ mod tests {
 
         let err = order_change_owner_error(
             context,
-            rustok_order::error::OrderError::OrderNotFound(uuid::Uuid::new_v4()),
+            PortError::not_found("order.not_found", "raw owner secret"),
         );
         assert!(err.to_string().contains("not found"));
     }

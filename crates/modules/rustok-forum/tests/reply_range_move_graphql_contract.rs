@@ -17,6 +17,7 @@ fn graphql_schema_exposes_idempotent_reply_range_move_command() {
     .extension(ForumGraphqlErrorExtension)
     .finish();
     let sdl = schema.sdl();
+    assert!(sdl.contains("moveForumTopicReplyRange(sourceTopicId: UUID!, input: MoveForumTopicReplyRangeGraphqlInput!)"));
 
     for marker in [
         "moveForumTopicReplyRange",
@@ -52,13 +53,14 @@ fn graphql_schema_exposes_idempotent_reply_range_move_command() {
 }
 
 #[test]
-fn graphql_reply_range_adapter_uses_routed_tenant_manage_scope_and_owner_service() {
+fn graphql_reply_range_adapter_uses_admitted_storage_and_owner_service() {
     for marker in [
         "require_module_enabled(ctx, MODULE_SLUG).await?",
         "Permission::FORUM_TOPICS_MANAGE",
         "Permission denied: forum_topics:manage required",
-        "resolve_tenant_scope",
-        "ForumReplyRangeMoveService::new(db.clone(), event_bus.clone())",
+        "StorageScope::graphql(ctx, None)?",
+        ".with_taxonomy_port(runtime.taxonomy_port())",
+        "ForumReplyRangeMoveService::new(db.clone(), event_bus.clone(), storage)",
         ".move_reply_range(",
         "SecurityContext::from_permission_snapshot",
         "operation_id: input.operation_id",
@@ -74,6 +76,8 @@ fn graphql_reply_range_adapter_uses_routed_tenant_manage_scope_and_owner_service
     }
 
     for forbidden in [
+        "tenant_id",
+        "TenantContext",
         "ForumTopicMoveService",
         "ForumTopicMergeService",
         "ForumTopicSplitService",

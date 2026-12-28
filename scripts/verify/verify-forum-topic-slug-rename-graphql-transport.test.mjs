@@ -65,12 +65,13 @@ test("slug transport guard rejects bypassing the configured runtime owner", () =
   });
 });
 
-test("slug transport guard still rejects loss of routed tenant admission", () => {
+test("slug transport guard rejects loss of request storage admission", () => {
   withFixture((replace) => replace(graphql,
-    "super::resolve_tenant_scope(tenant, tenant_id)?", "tenant.id"), (run) => {
+    "let (storage, _) = StorageScope::graphql(ctx, None)?;",
+    "let storage = ctx.data::<StorageScope>()?;"), (run) => {
     const result = run(transportGuard);
     assert.notEqual(result.status, 0);
-    assert.match(result.stderr, /resolve_tenant_scope/);
+    assert.match(result.stderr, /StorageScope::graphql/);
   });
 });
 

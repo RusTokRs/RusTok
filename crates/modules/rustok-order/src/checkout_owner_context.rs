@@ -3,14 +3,16 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use rustok_api::{PortCallPolicy, PortContext, PortError, PortErrorKind};
 use rustok_core::events::TransactionalEventBus;
+use rustok_order_ports::LocalCheckoutOrderCompensationEffect;
 use sea_orm::DatabaseConnection;
+use sea_orm::DatabaseTransaction;
 use uuid::Uuid;
 
 use crate::{
     CheckoutOrderCompensationPort, CheckoutOrderCompensationRequest,
     CheckoutOrderCompensationSnapshot, CheckoutOrderIdentityPort,
-    CheckoutOrderPaymentSettlementPort, LocalCheckoutOrderCompensationEffect, OrderResponse,
-    SettleCheckoutOrderPaymentRequest, checkout_compensation, checkout_payment_settlement,
+    CheckoutOrderPaymentSettlementPort, OrderResponse, SettleCheckoutOrderPaymentRequest,
+    checkout_compensation, checkout_payment_settlement,
 };
 
 const ORDER_COMPENSATION_OWNER: &str = "rustok_order.checkout_compensation";
@@ -89,7 +91,7 @@ impl InProcessCheckoutOrderCompensationPort {
     pub(crate) fn with_local_effect_and_runtime(
         db: DatabaseConnection,
         event_bus: TransactionalEventBus,
-        effect: Arc<dyn LocalCheckoutOrderCompensationEffect>,
+        effect: Arc<dyn LocalCheckoutOrderCompensationEffect<DatabaseTransaction>>,
         runtime: Option<crate::OrderServiceRuntime>,
     ) -> Self {
         Self {
@@ -105,7 +107,7 @@ impl InProcessCheckoutOrderCompensationPort {
     pub(crate) fn with_local_effect(
         db: DatabaseConnection,
         event_bus: TransactionalEventBus,
-        effect: Arc<dyn LocalCheckoutOrderCompensationEffect>,
+        effect: Arc<dyn LocalCheckoutOrderCompensationEffect<DatabaseTransaction>>,
     ) -> Self {
         Self {
             inner: Arc::new(

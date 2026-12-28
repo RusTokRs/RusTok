@@ -1,24 +1,14 @@
-# forum 24f topic slug rename graphql transport
+# FORUM-24F topic slug rename GraphQL transport
 
-Status: source-ready / unvalidated.
+`renameForumTopicSlug(topicId, input)` accepts the topic ID and an input
+containing the existing translation locale and new slug. The resolver checks
+that Forum is enabled and the caller has `forum_topics:update`. It derives
+`StorageScope` from the authenticated request and invokes the configured
+`TopicService::rename_slug` with the caller's permissions.
 
-This owner note records the source boundary checked by `verify-forum-topic-slug-rename-graphql-transport.mjs`. It is a maintainer handoff, not evidence of execution: tests, Cargo, formatting, and CI were not run by the implementation agent, and runtime execution or evidence admission remains maintainer-owned.
+The response exposes the previous path, current canonical descriptor and
+alias ID. A normalized replay returns `changed: false` and `aliasId: null`.
+The [owner](./forum-24d-topic-slug-rename-owner.md) governs the write and maps
+route conflicts through the Forum error contract.
 
-## Source contract
-
-- Owner note for `forum 24f topic slug rename graphql transport`.
-- Verifier: `scripts/verify/verify-forum-topic-slug-rename-graphql-transport.mjs`.
-
-## Maintainer boundary
-
-- Source markers and contract paths below are retained for maintainer review only.
-- No runtime result, migration application, or admission decision is claimed here.
-- # FORUM-24F topic slug rename GraphQL transport
-- `source_ready_maintainer_execution_pending`
-- renameForumTopicSlug
-- forum_topics:update
-- TopicService::rename_slug
-- owner-defined
-- No command above was run by the implementation agent
-- # FORUM-24D topic slug rename owner
-- Topic slug changed
+See the [transport contract](../contracts/forum-topic-slug-rename-graphql-transport.json).

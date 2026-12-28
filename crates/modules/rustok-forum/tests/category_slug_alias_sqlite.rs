@@ -109,6 +109,7 @@ async fn alias_count(db: &DatabaseConnection, tenant_id: Uuid) -> TestResult<i64
 async fn explicit_and_name_derived_slug_changes_record_redirects_atomically() -> TestResult<()> {
     let db = setup().await?;
     let tenant_id = Uuid::new_v4();
+    let storage = rustok_api::StorageScope::try_from(tenant_id)?;
     let security = admin();
     let category_id =
         create_category(&db, tenant_id, security.clone(), "en", "General", "general").await?;
@@ -125,13 +126,13 @@ async fn explicit_and_name_derived_slug_changes_record_redirects_atomically() ->
         .await?;
     assert_eq!(explicit.slug, "community");
 
-    let old = routes.resolve(tenant_id, "en", "general", None).await?;
+    let old = routes.resolve(storage, "en", "general", None).await?;
     assert_eq!(old.disposition, ForumCategoryRouteDisposition::Redirect);
     assert_eq!(old.canonical.category_id, category_id);
     assert_eq!(old.canonical.path, "/en/forum/c/community");
     assert!(old.alias_id.is_some());
 
-    let current = routes.resolve(tenant_id, "en", "community", None).await?;
+    let current = routes.resolve(storage, "en", "community", None).await?;
     assert_eq!(
         current.disposition,
         ForumCategoryRouteDisposition::Canonical
@@ -147,7 +148,7 @@ async fn explicit_and_name_derived_slug_changes_record_redirects_atomically() ->
         )
         .await?;
     assert_eq!(derived.slug, "support-center");
-    let second_old = routes.resolve(tenant_id, "en", "community", None).await?;
+    let second_old = routes.resolve(storage, "en", "community", None).await?;
     assert_eq!(
         second_old.disposition,
         ForumCategoryRouteDisposition::Redirect
@@ -211,6 +212,7 @@ async fn historical_route_keys_cannot_be_reclaimed_inside_one_tenant() -> TestRe
     ));
 
     let other_tenant_id = Uuid::new_v4();
+    let other_storage = rustok_api::StorageScope::try_from(other_tenant_id)?;
     let other_category_id = create_category(
         &db,
         other_tenant_id,
@@ -222,7 +224,7 @@ async fn historical_route_keys_cannot_be_reclaimed_inside_one_tenant() -> TestRe
     .await?;
     assert_eq!(
         ForumCategoryRouteService::new(db)
-            .resolve(other_tenant_id, "en", "general", None)
+            .resolve(other_storage, "en", "general", None)
             .await?
             .canonical
             .category_id,
@@ -236,6 +238,7 @@ async fn historical_route_keys_cannot_be_reclaimed_inside_one_tenant() -> TestRe
 async fn archived_category_hides_current_and_historical_routes() -> TestResult<()> {
     let db = setup().await?;
     let tenant_id = Uuid::new_v4();
+    let storage = rustok_api::StorageScope::try_from(tenant_id)?;
     let security = admin();
     let category_id =
         create_category(&db, tenant_id, security.clone(), "en", "General", "general").await?;
@@ -252,11 +255,11 @@ async fn archived_category_hides_current_and_historical_routes() -> TestResult<(
 
     let routes = ForumCategoryRouteService::new(db);
     assert!(matches!(
-        routes.resolve(tenant_id, "en", "general", None).await,
+        routes.resolve(storage, "en", "general", None).await,
         Err(ForumError::CategoryRouteNotFound)
     ));
     assert!(matches!(
-        routes.resolve(tenant_id, "en", "community", None).await,
+        routes.resolve(storage, "en", "community", None).await,
         Err(ForumError::CategoryRouteNotFound)
     ));
 

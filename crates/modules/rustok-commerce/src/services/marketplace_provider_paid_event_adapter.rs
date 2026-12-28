@@ -40,10 +40,16 @@ impl MarketplaceProviderPaidEventAdapter {
         db: DatabaseConnection,
         event_bus: TransactionalEventBus,
         ledger_port: Arc<dyn MarketplaceLedgerCommandPort>,
+        order_projection: Option<Arc<dyn rustok_order_ports::CheckoutOrderProjectionReadPort>>,
     ) -> Self {
         Self {
             payment_service: PaymentService::new(db.clone()),
-            inbox: MarketplacePaidEventInboxService::new(db, event_bus, ledger_port),
+            inbox: MarketplacePaidEventInboxService::new(
+                db,
+                event_bus,
+                ledger_port,
+                order_projection,
+            ),
         }
     }
 

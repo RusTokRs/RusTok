@@ -50,10 +50,6 @@ function fixture(options = {}) {
     }
     pub(crate) fn return_completion_orchestration_from_context() {}
   `);
-  put(root, "crates/modules/rustok-commerce/src/services/fulfillment_orchestration_facade.rs", `
-    pub async fn deliver_fulfillment() {}
-    pub async fn reopen_fulfillment() {}
-  `);
   put(root, "apps/server/tests/commerce_fulfillment_transport_guard.rs", "graphql_fulfillment_mutations_use_commerce_orchestration");
   put(root, "crates/modules/rustok-commerce/src/controllers/admin/changes.rs", `
     OrderChangeOrchestrationService::from_order_ports();
@@ -65,10 +61,9 @@ function fixture(options = {}) {
     pub async fn apply_order_change_with_owner_ports() {}
     owner.read_order_change_projection();
     owner.apply_change();
-    pub async fn apply_order_change() {}
     match order_change.change_type.as_str() {}
-    service.apply_exchange_order_change();
-    service.apply_claim_order_change();
+    Some(exchange_refund_fingerprint());
+    ${options.retiredOrderChange ? "pub async fn apply_order_change() {}" : ""}
   `);
   put(root, "apps/server/tests/commerce_order_change_transport_guard.rs", "order_change_application_uses_commerce_orchestration");
   put(root, "crates/modules/rustok-commerce/src/controllers/admin/returns.rs", `
@@ -142,4 +137,8 @@ test("commerce admin boundary verifier rejects Leptos-specific core", () => {
 
 test("commerce admin boundary verifier rejects raw api calls from UI", () => {
   expectFailure({ rawUi: true }, /UI adapter must not call raw transport/);
+});
+
+test("commerce admin boundary rejects retired alternate order change executor", () => {
+  expectFailure({ retiredOrderChange: true }, /obsolete alternate executor/);
 });

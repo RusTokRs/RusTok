@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use rustok_api::{PLATFORM_FALLBACK_LOCALE, PortActor, PortContext};
 use rustok_core::events::TransactionalEventBus;
-use rustok_order::{OrderResponse, OrderStatusKind};
+use rustok_order_ports::{OrderResponse, OrderStatusKind};
 use rustok_payment::{
     CheckoutPaymentExecutionPort as CanonicalCheckoutPaymentExecutionPort, PaymentProviderRegistry,
 };
@@ -228,9 +228,10 @@ mod payment_execution_port {
 
     pub use ::rustok_payment::{
         AuthorizeCheckoutPaymentCollectionRequest, CaptureCheckoutPaymentCollectionRequest,
-        CheckoutPaymentIdentity, PaymentCollectionResponse, PaymentProviderRegistry,
-        PrepareCheckoutPaymentCollectionRequest, ReadCheckoutPaymentCollectionRequest,
+        CheckoutPaymentIdentity, PaymentProviderRegistry, PrepareCheckoutPaymentCollectionRequest,
+        ReadCheckoutPaymentCollectionRequest,
     };
+    pub use ::rustok_payment_ports::PaymentCollectionResponse;
 
     #[async_trait::async_trait]
     pub trait CheckoutPaymentExecutionPort: Send + Sync {

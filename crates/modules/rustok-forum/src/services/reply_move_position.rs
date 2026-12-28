@@ -1,3 +1,4 @@
+use rustok_api::{StorageScope, bound_table::PARTITION};
 use sea_orm::{ConnectionTrait, DatabaseBackend, DatabaseTransaction, Statement};
 use uuid::Uuid;
 
@@ -8,27 +9,32 @@ use crate::error::{ForumError, ForumResult};
 /// Current MAX(position) alone is not a safe append boundary for read cursors.
 pub(super) async fn next_moved_reply_position_in_tx(
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: StorageScope,
     topic_id: Uuid,
 ) -> ForumResult<i64> {
-    let sql = match txn.get_database_backend() {
-        DatabaseBackend::Postgres => "SELECT topic.next_reply_position, COALESCE(
-            (SELECT MAX(reply.position) FROM forum_replies reply
-             WHERE reply.tenant_id = topic.tenant_id AND reply.topic_id = topic.id), 0
-            ) AS occupied_max FROM forum_topics topic WHERE topic.tenant_id = $1 AND topic.id = $2 AND topic.deleted_at IS NULL",
-        DatabaseBackend::Sqlite => "SELECT topic.next_reply_position, COALESCE(
-            (SELECT MAX(reply.position) FROM forum_replies reply
-             WHERE reply.tenant_id = topic.tenant_id AND reply.topic_id = topic.id), 0
-            ) AS occupied_max FROM forum_topics topic WHERE topic.tenant_id = ? AND topic.id = ? AND topic.deleted_at IS NULL",
-        backend => return Err(ForumError::Validation(format!(
-            "Forum moved reply position allocation does not support {backend:?}"
-        ))),
+    let backend = txn.get_database_backend();
+    let (partition_param, topic_param) = match backend {
+        DatabaseBackend::Postgres => ("$1", "$2"),
+        DatabaseBackend::Sqlite => ("?", "?"),
+        backend => {
+            return Err(ForumError::Validation(format!(
+                "Forum moved reply position allocation does not support {backend:?}"
+            )));
+        }
     };
+    let sql = format!(
+        "SELECT topic.next_reply_position, COALESCE(
+            (SELECT MAX(reply.position) FROM forum_replies reply
+             WHERE reply.{PARTITION} = topic.{PARTITION} AND reply.topic_id = topic.id), 0
+         ) AS occupied_max FROM forum_topics topic
+         WHERE topic.{PARTITION} = {partition_param} AND topic.id = {topic_param}
+           AND topic.deleted_at IS NULL"
+    );
     let row = txn
         .query_one_raw(Statement::from_sql_and_values(
-            txn.get_database_backend(),
+            backend,
             sql,
-            vec![tenant_id.into(), topic_id.into()],
+            vec![storage.for_adapter().into(), topic_id.into()],
         ))
         .await?
         .ok_or(ForumError::TopicNotFound(topic_id))?;
