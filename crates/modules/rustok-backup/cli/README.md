@@ -75,5 +75,4 @@ The existing targeted stock CLI read fixture also exercises the new
 `restore-review` command through the actual owner schema and PostgreSQL
 passport, checking exact native parity, missing/extra owners, wrong
 credentials, missing archive/passport, invalid digest before credentials,
-redirect refusal and malformed successful responses. Targeted evidence is
-pending.
+redirect refusal and malformed successful responses. [Roundtrip 52228747667](https://github.com/RusTokRs/RusTok/actions/runs/52228747667) on `8e506f9` passed all 38 exact targeted invocations and scoped formatting, including stock CLI native parity, distinct missing archive/passport errors, redirect and malformed-response refusal without output. [Core 52228747895](https://github.com/RusTokRs/RusTok/actions/runs/52228747895) passed both jobs. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52228747667/artifacts/18024480135).
