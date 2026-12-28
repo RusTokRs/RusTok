@@ -1117,7 +1117,7 @@ export function flattenCategoryTree(
 
 export async function createAdminCategory(
   input: CreateAdminCategoryInput,
-  opts: GqlOpts = {}
+  opts: Pick<GqlOpts, 'expectedSessionId'> = {}
 ): Promise<ForumCategoryOption> {
   const mutation = `
     mutation CreateForumCategory($input: CreateForumCategoryInput!) {
@@ -1149,8 +1149,8 @@ export async function createAdminCategory(
       }
     },
     undefined,
-    opts.tenantSlug,
-    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId }
+    undefined,
+    { expectedSessionId: opts.expectedSessionId }
   );
 
   return data.createForumCategory;
@@ -1159,7 +1159,7 @@ export async function createAdminCategory(
 export async function updateAdminCategory(
   id: string,
   input: UpdateAdminCategoryInput,
-  opts: GqlOpts = {}
+  opts: Pick<GqlOpts, 'expectedSessionId'> = {}
 ): Promise<ForumCategoryOption> {
   const mutation = `
     mutation UpdateForumCategory($id: UUID!, $input: UpdateForumCategoryInput!) {
@@ -1191,8 +1191,8 @@ export async function updateAdminCategory(
       }
     },
     undefined,
-    opts.tenantSlug,
-    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId }
+    undefined,
+    { expectedSessionId: opts.expectedSessionId }
   );
 
   return data.updateForumCategory;
@@ -1268,12 +1268,12 @@ export async function setAdminCategoryTopicPolicy(
 
 export async function archiveAdminCategorySubtree(
   categoryId: string,
-  opts: GqlOpts = {}
+  opts: Pick<GqlOpts, 'expectedSessionId'> = {}
 ): Promise<void> {
   const mutation = `
     mutation ArchiveForumCategorySubtree($categoryId: UUID!) {
       archiveForumCategorySubtree(categoryId: $categoryId) {
-        root_id
+        rootId
         archived
       }
     }
@@ -1283,19 +1283,19 @@ export async function archiveAdminCategorySubtree(
     mutation,
     { categoryId },
     undefined,
-    opts.tenantSlug,
-    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId }
+    undefined,
+    { expectedSessionId: opts.expectedSessionId }
   );
 }
 
 export async function restoreAdminCategorySubtree(
   categoryId: string,
-  opts: GqlOpts = {}
+  opts: Pick<GqlOpts, 'expectedSessionId'> = {}
 ): Promise<void> {
   const mutation = `
     mutation RestoreForumCategorySubtree($categoryId: UUID!) {
       restoreForumCategorySubtree(categoryId: $categoryId) {
-        root_id
+        rootId
         archived
       }
     }
@@ -1305,14 +1305,14 @@ export async function restoreAdminCategorySubtree(
     mutation,
     { categoryId },
     undefined,
-    opts.tenantSlug,
-    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId }
+    undefined,
+    { expectedSessionId: opts.expectedSessionId }
   );
 }
 
 export async function deleteAdminCategory(
   id: string,
-  opts: GqlOpts = {}
+  opts: Pick<GqlOpts, 'expectedSessionId'> = {}
 ): Promise<void> {
   const mutation = `
     mutation DeleteForumCategory($id: UUID!) {
@@ -1324,8 +1324,8 @@ export async function deleteAdminCategory(
     mutation,
     { id },
     undefined,
-    opts.tenantSlug,
-    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId }
+    undefined,
+    { expectedSessionId: opts.expectedSessionId }
   );
 }
 

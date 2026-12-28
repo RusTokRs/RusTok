@@ -30,7 +30,7 @@ async fn demotion_rejects_posts_with_comments_and_preserves_the_source() {
 
     let forum_category = CategoryService::new(db.clone())
         .create(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             security.clone(),
             CreateCategoryInput {
                 locale: "en".to_string(),
@@ -177,7 +177,7 @@ async fn demotion_purges_blog_aliases_and_redirects_canonical_route_to_forum() {
 
     let forum_category = CategoryService::new(db.clone())
         .create(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             security.clone(),
             CreateCategoryInput {
                 locale: "en".to_string(),

@@ -25,14 +25,14 @@ async fn forum_category_writes_keep_taxonomy_category_mirror_current() -> TestRe
 
     let root = service
         .create(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             admin(),
             create_input("General", "general", None, 0, None, None),
         )
         .await?;
     let support = service
         .create(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             admin(),
             create_input(
                 "Support",
@@ -46,7 +46,7 @@ async fn forum_category_writes_keep_taxonomy_category_mirror_current() -> TestRe
         .await?;
     let lounge = service
         .create(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             admin(),
             create_input("Lounge", "lounge", Some(root.id), 0, None, None),
         )
@@ -72,7 +72,7 @@ async fn forum_category_writes_keep_taxonomy_category_mirror_current() -> TestRe
 
     service
         .update(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             support.id,
             admin(),
             UpdateCategoryInput {

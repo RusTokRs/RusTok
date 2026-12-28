@@ -19,6 +19,7 @@ async fn sqlite_category_writes_are_atomic_with_translations() -> TestResult<()>
     let db = setup_sqlite().await?;
     let service = CategoryService::new(db.clone());
     let tenant_id = Uuid::new_v4();
+    let storage = rustok_api::StorageScope::try_from(tenant_id)?;
 
     execute(
         &db,
@@ -35,7 +36,7 @@ END
 
     let failed_create = service
         .create(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             admin_security(),
             create_input("Atomic create", "atomic-create", 1),
         )
@@ -61,7 +62,7 @@ END
 
     let category = service
         .create(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             admin_security(),
             create_input("Original category", "original-category", 3),
         )
@@ -82,7 +83,7 @@ END
 
     let failed_update = service
         .update(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             category.id,
             admin_security(),
             UpdateCategoryInput {
@@ -140,7 +141,7 @@ END
 
     let failed_locale_insert = service
         .update(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             category.id,
             admin_security(),
             UpdateCategoryInput {
@@ -192,7 +193,7 @@ END
     .await?;
 
     let failed_archive = service
-        .delete(tenant_id, category.id, admin_security())
+        .delete(storage, category.id, admin_security())
         .await;
     assert!(
         failed_archive.is_err(),
@@ -209,8 +210,7 @@ END
         "normal category deletion must preserve translations"
     );
     assert!(
-        forum_category_lifecycle::Entity::find()
-            .filter(forum_category_lifecycle::Column::TenantId.eq(tenant_id))
+        storage.rows::<forum_category_lifecycle::Entity>()
             .filter(forum_category_lifecycle::Column::CategoryId.eq(category.id))
             .one(&db)
             .await?
@@ -221,11 +221,10 @@ END
     execute(&db, "DROP TRIGGER forum_test_reject_category_archive").await?;
 
     service
-        .delete(tenant_id, category.id, admin_security())
+        .delete(storage, category.id, admin_security())
         .await?;
     assert!(
-        forum_category_lifecycle::Entity::find()
-            .filter(forum_category_lifecycle::Column::TenantId.eq(tenant_id))
+        storage.rows::<forum_category_lifecycle::Entity>()
             .filter(forum_category_lifecycle::Column::CategoryId.eq(category.id))
             .one(&db)
             .await?
@@ -259,7 +258,7 @@ END
 
     let failed_create = service
         .create_with_topic_policy(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             admin_security(),
             create_input("Atomic policy", "atomic-policy", 0),
             Some(false),
@@ -282,7 +281,7 @@ END
 
     let category = service
         .create_with_topic_policy(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             admin_security(),
             create_input("Original category", "original-category", 0),
             Some(false),
@@ -320,7 +319,7 @@ END
     };
     let failed_update = service
         .update_with_topic_policy(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             category.id,
             admin_security(),
             update_input(),
@@ -350,7 +349,7 @@ END
 
     service
         .update_with_topic_policy(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             category.id,
             admin_security(),
             update_input(),

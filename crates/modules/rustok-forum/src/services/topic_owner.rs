@@ -461,7 +461,7 @@ impl TopicService {
         ensure_category_restore_target_is_active_in_tx(
             self.taxonomy_port.as_ref(),
             &txn,
-            tenant_id,
+            crate::services::storage_scope(tenant_id)?,
             topic.category_id,
         )
         .await?;

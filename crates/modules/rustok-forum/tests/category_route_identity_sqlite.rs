@@ -58,7 +58,7 @@ async fn create_category(
 ) -> TestResult<Uuid> {
     Ok(CategoryService::new(db.clone())
         .create(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             security,
             CreateCategoryInput {
                 locale: locale.to_string(),
@@ -87,7 +87,7 @@ async fn add_translation(
 ) -> TestResult<()> {
     CategoryService::new(db.clone())
         .update(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             category_id,
             security,
             UpdateCategoryInput {
@@ -196,7 +196,7 @@ async fn exact_archived_route_does_not_fall_through_to_another_locale() -> TestR
     assert_ne!(exact.canonical.category_id, fallback_category_id);
 
     CategoryService::new(db.clone())
-        .delete(tenant_id, exact_category_id, security)
+        .delete(storage, exact_category_id, security)
         .await?;
     assert!(matches!(
         routes.resolve(storage, "fr", "general", None).await,

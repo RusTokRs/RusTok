@@ -292,7 +292,7 @@ mod tests {
         let security = SecurityContext::new(UserRole::Admin, Some(actor_id));
         let category_id = CategoryService::new(db.clone())
             .create(
-                tenant_id,
+                crate::services::storage_scope(tenant_id).expect("fixture storage"),
                 security.clone(),
                 CreateCategoryInput {
                     locale: "en".to_string(),

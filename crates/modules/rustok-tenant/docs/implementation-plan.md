@@ -88,7 +88,8 @@ journal access, notification delivery, search projection revisions and Forum
 topic move, merge, split, fork, reply-range move and slug rename commands.
 Topic route reads use the same binding for aliases, merge edges and deletion
 disclosure generations. Category route reads bind Taxonomy lookup and Forum
-lifecycle admission to the same storage scope.
+lifecycle admission to the same storage scope. Category create and update
+use the binding for Forum writes, Taxonomy aliases and the saved response.
 Remaining Forum aggregates still use explicit scope.
 The inventory below records the earlier snapshot after Newsletter.
 

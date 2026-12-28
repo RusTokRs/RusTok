@@ -7,6 +7,7 @@ use super::{TestResult, test_error};
 
 pub async fn exercise_category_subtree_lifecycle(db: &DatabaseConnection) -> TestResult<()> {
     let tenant_id = Uuid::new_v4();
+    let storage = rustok_api::StorageScope::try_from(tenant_id)?;
     let foreign_tenant_id = Uuid::new_v4();
     let root_id = seed_category(db, tenant_id, None, 0, "Root", "root").await?;
     let child_id = seed_category(db, tenant_id, Some(root_id), 0, "Child", "child").await?;
@@ -21,7 +22,7 @@ pub async fn exercise_category_subtree_lifecycle(db: &DatabaseConnection) -> Tes
     let service = CategoryService::new(db.clone());
     let security = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
     let archived = service
-        .archive_subtree(tenant_id, child_id, security.clone())
+        .archive_subtree(storage, child_id, security.clone())
         .await?;
     assert!(archived.archived);
     assert_eq!(
@@ -52,7 +53,7 @@ pub async fn exercise_category_subtree_lifecycle(db: &DatabaseConnection) -> Tes
 
     let active_child = service
         .create(
-            tenant_id,
+            storage,
             security.clone(),
             rustok_forum::CreateCategoryInput {
                 name: "Active Child".to_string(),
@@ -71,13 +72,13 @@ pub async fn exercise_category_subtree_lifecycle(db: &DatabaseConnection) -> Tes
 
     assert_validation_contains(
         service
-            .restore_subtree(tenant_id, grandchild_id, security.clone())
+            .restore_subtree(storage, grandchild_id, security.clone())
             .await,
         "archived ancestor",
     )?;
 
     match service
-        .archive_subtree(tenant_id, foreign_root_id, security.clone())
+        .archive_subtree(storage, foreign_root_id, security.clone())
         .await
     {
         Err(ForumError::CategoryNotFound(id)) if id == foreign_root_id => {}
@@ -90,7 +91,7 @@ pub async fn exercise_category_subtree_lifecycle(db: &DatabaseConnection) -> Tes
     }
 
     let restored = service
-        .restore_subtree(tenant_id, child_id, security.clone())
+        .restore_subtree(storage, child_id, security.clone())
         .await?;
     assert!(!restored.archived);
     assert_eq!(restored.changed_count, 2);
@@ -110,7 +111,7 @@ pub async fn exercise_category_subtree_lifecycle(db: &DatabaseConnection) -> Tes
     assert_error_contains(direct_parent_archive.map(|_| ()), "forum category")?;
 
     service
-        .archive_subtree(tenant_id, root_id, security.clone())
+        .archive_subtree(storage, root_id, security.clone())
         .await?;
     let partial_restore = db
         .execute_raw(Statement::from_sql_and_values(
@@ -136,7 +137,7 @@ pub async fn exercise_category_subtree_lifecycle(db: &DatabaseConnection) -> Tes
     assert_eq!(existing_count, 1, "archive mutated an existing topic");
 
     service
-        .restore_subtree(tenant_id, root_id, security.clone())
+        .restore_subtree(storage, root_id, security.clone())
         .await?;
 
     db.execute_raw(Statement::from_sql_and_values(
@@ -147,7 +148,7 @@ pub async fn exercise_category_subtree_lifecycle(db: &DatabaseConnection) -> Tes
     .await?;
 
     assert_validation_contains(
-        service.archive_subtree(tenant_id, root_id, security).await,
+        service.archive_subtree(storage, root_id, security).await,
         "Forum Category Taxonomy hierarchy read failed",
     )?;
 
@@ -167,7 +168,7 @@ async fn seed_category(
     let security = SecurityContext::system();
     let category = service
         .create(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             security,
             CreateCategoryInput {
                 locale: "en".to_string(),

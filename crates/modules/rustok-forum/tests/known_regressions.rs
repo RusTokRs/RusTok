@@ -98,7 +98,7 @@ FOR EACH ROW EXECUTE FUNCTION forum_test_reject_category_translation();
         let service = CategoryService::new(context.db.clone());
         let result = service
             .create(
-                tenant_id,
+                rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
                 admin_security(),
                 CreateCategoryInput {
                     locale: "en".to_string(),
@@ -148,7 +148,7 @@ async fn forum_03_category_update_rolls_back_when_translation_update_fails() -> 
         let service = CategoryService::new(context.db.clone());
         let category = service
             .create(
-                tenant_id,
+                rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
                 admin_security(),
                 CreateCategoryInput {
                     locale: "en".to_string(),
@@ -183,7 +183,7 @@ FOR EACH ROW EXECUTE FUNCTION forum_test_reject_category_translation_update();
 
         let result = service
             .update(
-                tenant_id,
+                rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
                 category.id,
                 admin_security(),
                 UpdateCategoryInput {
@@ -255,7 +255,7 @@ async fn forum_03_category_locale_insert_rolls_back_category_update() -> TestRes
         let service = CategoryService::new(context.db.clone());
         let category = service
             .create(
-                tenant_id,
+                rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
                 admin_security(),
                 CreateCategoryInput {
                     locale: "en".to_string(),
@@ -293,7 +293,7 @@ FOR EACH ROW EXECUTE FUNCTION forum_test_reject_new_category_locale();
 
         let result = service
             .update(
-                tenant_id,
+                rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
                 category.id,
                 admin_security(),
                 UpdateCategoryInput {
@@ -355,7 +355,7 @@ async fn forum_03_category_archive_rolls_back_when_lifecycle_insert_fails() -> T
         let service = CategoryService::new(context.db.clone());
         let category = service
             .create(
-                tenant_id,
+                rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
                 admin_security(),
                 CreateCategoryInput {
                     locale: "en".to_string(),
@@ -389,7 +389,7 @@ FOR EACH ROW EXECUTE FUNCTION forum_test_reject_category_archive();
         .await?;
 
         let result = service
-            .delete(tenant_id, category.id, admin_security())
+            .delete(rustok_api::StorageScope::try_from(tenant_id)?, category.id, admin_security())
             .await;
         if result.is_ok() {
             return Err(test_error(

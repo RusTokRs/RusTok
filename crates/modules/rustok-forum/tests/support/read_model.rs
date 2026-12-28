@@ -217,7 +217,7 @@ pub async fn seed_category(
     let service = CategoryService::new(db.clone());
     let category = service
         .create(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4())),
             CreateCategoryInput {
                 locale: "en".to_string(),

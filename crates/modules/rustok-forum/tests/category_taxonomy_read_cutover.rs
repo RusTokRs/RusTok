@@ -20,14 +20,14 @@ async fn forum_category_get_and_list_read_canonical_taxonomy_copy_and_presentati
 
     let root = service
         .create(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             admin(),
             create_input("General", "general", None, 0, None, None),
         )
         .await?;
     let support = service
         .create(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             admin(),
             create_input(
                 "Support",

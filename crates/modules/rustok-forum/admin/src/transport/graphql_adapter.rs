@@ -23,8 +23,8 @@ const MOVE_CATEGORY_MUTATION: &str = "mutation ForumAdminMoveCategory($categoryI
     reason = "reserved for future category topic policy mutation"
 )]
 const SET_CATEGORY_TOPIC_POLICY_MUTATION: &str = "mutation ForumAdminSetCategoryTopicPolicy($categoryId: UUID!, $input: UpdateForumCategoryTopicPolicyInput!) { setForumCategoryTopicPolicy(categoryId: $categoryId, input: $input) { category_id allows_topics } }";
-const ARCHIVE_CATEGORY_SUBTREE_MUTATION: &str = "mutation ForumAdminArchiveCategorySubtree($categoryId: UUID!) { archiveForumCategorySubtree(categoryId: $categoryId) { root_id archived } }";
-const RESTORE_CATEGORY_SUBTREE_MUTATION: &str = "mutation ForumAdminRestoreCategorySubtree($categoryId: UUID!) { restoreForumCategorySubtree(categoryId: $categoryId) { root_id archived } }";
+const ARCHIVE_CATEGORY_SUBTREE_MUTATION: &str = "mutation ForumAdminArchiveCategorySubtree($categoryId: UUID!) { archiveForumCategorySubtree(categoryId: $categoryId) { rootId archived } }";
+const RESTORE_CATEGORY_SUBTREE_MUTATION: &str = "mutation ForumAdminRestoreCategorySubtree($categoryId: UUID!) { restoreForumCategorySubtree(categoryId: $categoryId) { rootId archived } }";
 const DELETE_CATEGORY_MUTATION: &str =
     "mutation ForumAdminDeleteCategory($id: UUID!) { deleteForumCategory(id: $id) }";
 const TOPICS_QUERY: &str = "query ForumAdminTopics($categoryId: UUID, $locale: String, $after: String, $perPage: Int) { forumTopics(categoryId: $categoryId, locale: $locale, after: $after, perPage: $perPage) { nextCursor items { id locale effective_locale: effectiveLocale category_id: categoryId author_id: authorId title slug status is_deleted: isDeleted is_pinned: isPinned is_locked: isLocked reply_count: replyCount created_at: createdAt } } }";

@@ -284,7 +284,7 @@ async fn forum_search_owner_rebind_requires_exact_settled_checkpoint() -> TestRe
                 .ok_or("Forum cursor refused")?;
             let delivered: TestResult<_> = async {
                 let category = owner.create(
-                    tenant, SecurityContext::new(UserRole::Admin, Some(actor)),
+                    rustok_api::StorageScope::try_from(tenant).expect("fixture storage"), SecurityContext::new(UserRole::Admin, Some(actor)),
                     CreateCategoryInput {
                         locale: "en".to_owned(),
                         name: format!("Journal category {revision}"),

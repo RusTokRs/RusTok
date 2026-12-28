@@ -52,7 +52,7 @@ async fn create_category(
 ) -> rustok_forum::CategoryResponse {
     service
         .create(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             security,
             CreateCategoryInput {
                 locale: "en".to_string(),
@@ -728,7 +728,7 @@ async fn vote_and_subscription_writes_require_owner_audience_and_reject_self_vot
     // to already-persisted topics and replies, which is the case the write gate must cover.
     let category = CategoryService::new(db.clone())
         .create(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             admin.clone(),
             CreateCategoryInput {
                 locale: "en".to_string(),

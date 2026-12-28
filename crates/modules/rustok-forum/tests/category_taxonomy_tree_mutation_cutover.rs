@@ -23,7 +23,7 @@ async fn forum_category_tree_and_mutation_responses_use_taxonomy_canonical_data(
 
     let root = service
         .create(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             admin(),
             create_input("General", "general", None, 0, None, None),
         )
@@ -31,7 +31,7 @@ async fn forum_category_tree_and_mutation_responses_use_taxonomy_canonical_data(
 
     let support = service
         .create(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             admin(),
             create_input(
                 "Support",
@@ -51,7 +51,7 @@ async fn forum_category_tree_and_mutation_responses_use_taxonomy_canonical_data(
 
     let lounge = service
         .create(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             admin(),
             create_input("Lounge", "lounge", Some(root.id), 1, None, None),
         )
@@ -59,7 +59,7 @@ async fn forum_category_tree_and_mutation_responses_use_taxonomy_canonical_data(
 
     let updated = service
         .update(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             support.id,
             admin(),
             UpdateCategoryInput {

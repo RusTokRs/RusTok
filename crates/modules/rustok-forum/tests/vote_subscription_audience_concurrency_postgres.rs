@@ -115,7 +115,7 @@ async fn exercise(database: &PostgresForumTestDb) -> TestResult<()> {
             database.db.clone(),
         ))))
         .create(
-            tenant,
+            rustok_api::StorageScope::try_from(tenant).expect("fixture storage"),
             admin.clone(),
             CreateCategoryInput {
                 locale: "en".into(),
@@ -285,7 +285,7 @@ async fn exercise_vote_noop(database: &PostgresForumTestDb) -> TestResult<()> {
     let category = CategoryService::new(db.clone())
         .with_event_bus(bus.clone())
         .create(
-            tenant,
+            rustok_api::StorageScope::try_from(tenant).expect("fixture storage"),
             admin.clone(),
             CreateCategoryInput {
                 locale: "en".into(),
@@ -554,7 +554,7 @@ async fn exercise_subscription_clear_race(database: &PostgresForumTestDb) -> Tes
     let category = CategoryService::new(db.clone())
         .with_event_bus(bus.clone())
         .create(
-            tenant,
+            rustok_api::StorageScope::try_from(tenant).expect("fixture storage"),
             admin.clone(),
             CreateCategoryInput {
                 locale: "en".into(),

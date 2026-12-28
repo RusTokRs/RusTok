@@ -20,7 +20,7 @@ async fn category_slug_history_survives_without_forum_alias_storage() -> TestRes
 
     let category = service
         .create(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             admin(),
             CreateCategoryInput {
                 locale: "en".to_string(),
@@ -41,7 +41,7 @@ async fn category_slug_history_survives_without_forum_alias_storage() -> TestRes
 
     service
         .update(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             category.id,
             admin(),
             UpdateCategoryInput {
@@ -58,7 +58,7 @@ async fn category_slug_history_survives_without_forum_alias_storage() -> TestRes
         .await?;
     service
         .update(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             category.id,
             admin(),
             UpdateCategoryInput {

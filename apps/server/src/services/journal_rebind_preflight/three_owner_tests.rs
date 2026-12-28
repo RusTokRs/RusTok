@@ -326,7 +326,7 @@ async fn three_owners_rebind_release_retire_to_outbox() -> TestResult<()> {
                 let publisher = timeout(Duration::from_secs(20), publisher.forward_transaction()).await??;
 
                 let category = forum_owner.create(
-                    tenant, SecurityContext::new(UserRole::Admin, Some(actor)),
+                    rustok_api::StorageScope::try_from(tenant).expect("fixture storage"), SecurityContext::new(UserRole::Admin, Some(actor)),
                     CreateCategoryInput {
                         locale: "en".to_owned(), name: format!("Shared category {revision}"),
                         slug: format!("shared-category-{revision}"), description: None,

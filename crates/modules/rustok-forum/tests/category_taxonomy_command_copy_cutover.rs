@@ -20,21 +20,21 @@ async fn canonical_category_commands_do_not_write_legacy_translation_mirror() ->
 
     let root = service
         .create(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             admin(),
             create_input("General", "general", None, 0),
         )
         .await?;
     let support = service
         .create(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             admin(),
             create_input("Support", "support", Some(root.id), 0),
         )
         .await?;
     let lounge = service
         .create(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             admin(),
             create_input("Lounge", "lounge", Some(root.id), 0),
         )
@@ -42,7 +42,7 @@ async fn canonical_category_commands_do_not_write_legacy_translation_mirror() ->
 
     service
         .update(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             support.id,
             admin(),
             UpdateCategoryInput {

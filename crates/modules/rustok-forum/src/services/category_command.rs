@@ -57,8 +57,8 @@ impl CategoryCommandProjectionOwnerService {
             .lock_category_hierarchy_writer_in_tx(&txn, tenant_id)
             .await?;
 
-        let categories =
-            super::category::CategoryService::load_categories_in_tx(&txn, tenant_id).await?;
+        let storage = super::storage_scope(tenant_id)?;
+        let categories = super::category::CategoryService::load_categories_in_tx(&txn, storage).await?;
         let models = categories
             .iter()
             .cloned()
@@ -75,8 +75,7 @@ impl CategoryCommandProjectionOwnerService {
             )));
         }
         if let Some(parent_id) = input.parent_id {
-            let category_archived = forum_category_lifecycle::Entity::find()
-                .filter(forum_category_lifecycle::Column::TenantId.eq(tenant_id))
+            let category_archived = storage.rows::<forum_category_lifecycle::Entity>()
                 .filter(forum_category_lifecycle::Column::CategoryId.eq(category_id))
                 .one(&txn)
                 .await?
@@ -85,7 +84,7 @@ impl CategoryCommandProjectionOwnerService {
                 super::category_lifecycle::ensure_category_tree_target_is_active_in_tx(
                     self.port.as_ref(),
                     &txn,
-                    tenant_id,
+                    storage,
                     parent_id,
                 )
                 .await
@@ -121,7 +120,7 @@ impl CategoryCommandProjectionOwnerService {
         super::projection_invalidation::publish_forum_projection_scope_on_postgres_in_tx(
             self.event_bus.as_ref(),
             &txn,
-            crate::services::storage_scope(tenant_id)?,
+            storage,
             security.user_id,
         )
         .await?;
@@ -145,8 +144,8 @@ impl CategoryCommandProjectionOwnerService {
         self.port
             .lock_category_hierarchy_writer_in_tx(&txn, tenant_id)
             .await?;
-        let categories =
-            super::category::CategoryService::load_categories_in_tx(&txn, tenant_id).await?;
+        let storage = super::storage_scope(tenant_id)?;
+        let categories = super::category::CategoryService::load_categories_in_tx(&txn, storage).await?;
         let models = categories
             .iter()
             .cloned()
@@ -211,7 +210,7 @@ impl CategoryCommandProjectionOwnerService {
         super::projection_invalidation::publish_forum_projection_scope_on_postgres_in_tx(
             self.event_bus.as_ref(),
             &txn,
-            crate::services::storage_scope(tenant_id)?,
+            storage,
             security.user_id,
         )
         .await?;

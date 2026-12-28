@@ -21,7 +21,7 @@ use rustok_forum::{
 };
 use sea_orm::{
     ActiveModelTrait, ActiveValue::Set, ConnectionTrait, Database, DatabaseBackend,
-    DatabaseConnection, Schema as DatabaseSchema, Statement,
+    DatabaseConnection, Schema as DatabaseSchema, Statement, TransactionTrait,
 };
 use taxonomy_reads::TestTaxonomy;
 use uuid::Uuid;
@@ -64,7 +64,17 @@ async fn fixture_with_permissions(
         };
     }
     table!(forum_category);
-    table!(forum_category_lifecycle);
+    let mut lifecycle_table = schema.create_table_from_entity(forum_category_lifecycle::Entity);
+    lifecycle_table.col(
+        sea_orm::sea_query::ColumnDef::new(sea_orm::sea_query::Alias::new(
+            rustok_api::bound_table::PARTITION,
+        ))
+        .uuid()
+        .not_null(),
+    );
+    db.execute_raw(DatabaseBackend::Sqlite.build(&lifecycle_table))
+        .await
+        .unwrap();
     table!(forum_category_policy);
     table!(forum_category_subscription);
     table!(forum_category_audience_policy);
@@ -177,15 +187,20 @@ async fn graphql_injected_category_route_resolves_alias_and_canonical_metadata()
     }
 
     let now = chrono::Utc::now();
-    forum_category_lifecycle::ActiveModel {
-        category_id: Set(port.category),
-        tenant_id: Set(port.tenant),
-        archived_at: Set(now.into()),
-        updated_at: Set(now.into()),
-    }
-    .insert(&db)
-    .await
-    .unwrap();
+    let txn = db.begin().await.unwrap();
+    rustok_api::StorageScope::try_from(port.tenant)
+        .unwrap()
+        .insert_on::<forum_category_lifecycle::Entity>(
+            &txn,
+            [forum_category_lifecycle::Model {
+                category_id: port.category,
+                archived_at: now.into(),
+                updated_at: now.into(),
+            }],
+        )
+        .await
+        .unwrap();
+    txn.commit().await.unwrap();
 
     for slug in ["help", "old-help"] {
         let response = schema

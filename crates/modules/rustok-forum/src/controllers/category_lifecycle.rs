@@ -49,7 +49,11 @@ pub async fn archive_category_subtree(
     ensure_manage_permission(&auth)?;
     let response = runtime
         .category_service()
-        .archive_subtree(tenant.id, category_id, forum_security(&auth))
+        .archive_subtree(
+            super::engagement_storage(&tenant, &auth)?,
+            category_id,
+            forum_security(&auth),
+        )
         .await
         .map_err(category_lifecycle_error)?;
     Ok(Json(response))
@@ -95,7 +99,11 @@ pub async fn restore_category_subtree(
     ensure_manage_permission(&auth)?;
     let response = runtime
         .category_service()
-        .restore_subtree(tenant.id, category_id, forum_security(&auth))
+        .restore_subtree(
+            super::engagement_storage(&tenant, &auth)?,
+            category_id,
+            forum_security(&auth),
+        )
         .await
         .map_err(category_lifecycle_error)?;
     Ok(Json(response))

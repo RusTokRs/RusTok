@@ -43,7 +43,7 @@ async fn notification_source_rechecks_category_and_topic_richer_visibility() {
 
     let category = CategoryService::new(db.clone())
         .create(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             admin.clone(),
             CreateCategoryInput {
                 locale: "en".into(),
@@ -253,7 +253,7 @@ async fn notification_public_description_and_stale_audience_obey_private_tenant_
     let recipient_id = Uuid::new_v4();
     let category = CategoryService::new(db.clone())
         .create(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             author.clone(),
             CreateCategoryInput {
                 locale: "en".into(),

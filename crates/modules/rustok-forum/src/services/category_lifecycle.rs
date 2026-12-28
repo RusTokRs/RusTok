@@ -6,20 +6,19 @@
 pub(super) async fn ensure_category_tree_target_is_active_in_tx(
     port: &dyn crate::ForumTaxonomyPort,
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: StorageScope,
     category_id: Uuid,
 ) -> ForumResult<()> {
     let categories =
-        super::category::CategoryService::load_categories_in_tx(txn, tenant_id).await?;
+        super::category::CategoryService::load_categories_in_tx(txn, storage).await?;
     let category_ids = categories
         .iter()
         .map(|category| category.id)
         .collect::<Vec<_>>();
-    let parent_by_id = load_category_parents_in_tx(port, txn, tenant_id, &category_ids).await?;
+    let parent_by_id = load_category_parents_in_tx(port, txn, storage, &category_ids).await?;
     validate_parent_map(&parent_by_id)?;
 
-    let lifecycle_rows = forum_category_lifecycle::Entity::find()
-        .filter(forum_category_lifecycle::Column::TenantId.eq(tenant_id))
+    let lifecycle_rows = storage.rows::<forum_category_lifecycle::Entity>()
         .all(txn)
         .await?;
     let lifecycle_by_category = lifecycle_rows
@@ -41,20 +40,20 @@ pub(super) async fn ensure_category_tree_target_is_active_in_tx(
 pub(super) async fn ensure_category_restore_target_is_active_in_tx(
     port: &dyn crate::ForumTaxonomyPort,
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: StorageScope,
     category_id: Uuid,
 ) -> ForumResult<()> {
-    ensure_category_tree_target_is_active_in_tx(port, txn, tenant_id, category_id).await
+    ensure_category_tree_target_is_active_in_tx(port, txn, storage, category_id).await
 }
 
 async fn load_category_parents_in_tx(
     port: &dyn crate::ports::taxonomy::ForumTaxonomyPort,
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: StorageScope,
     category_ids: &[Uuid],
 ) -> ForumResult<HashMap<Uuid, Option<Uuid>>> {
     let parents = port
-        .load_category_parents(txn.into(), tenant_id, category_ids)
+        .load_category_parents(txn.into(), storage.for_adapter(), category_ids)
         .await?;
     crate::services::category_hierarchy::validate_category_parent_projection(
         category_ids,
@@ -164,12 +163,11 @@ use std::collections::{HashMap, HashSet};
 
 use chrono::Utc;
 use sea_orm::{
-    ActiveModelTrait, ActiveValue::Set, ColumnTrait, DatabaseConnection, DatabaseTransaction,
-    EntityTrait, QueryFilter, TransactionTrait,
+    ColumnTrait, DatabaseConnection, DatabaseTransaction, EntityTrait, QueryFilter,
 };
 use uuid::Uuid;
 
-use rustok_api::{Action, Resource};
+use rustok_api::{Action, Resource, StorageScope, bound_table::begin_storage_write};
 use rustok_core::SecurityContext;
 
 use crate::dto::{
@@ -213,66 +211,61 @@ impl CategoryLifecycleProjectionOwnerService {
 
     pub(super) async fn archive_subtree(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         root_id: Uuid,
         security: SecurityContext,
     ) -> ForumResult<CategorySubtreeLifecycleResponse> {
-        self.set_subtree_archived(tenant_id, root_id, security, true, Action::Manage)
+        self.set_subtree_archived(storage, root_id, security, true, Action::Manage)
             .await
     }
 
     pub(super) async fn archive_subtree_for_delete(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         root_id: Uuid,
         security: SecurityContext,
     ) -> ForumResult<CategorySubtreeLifecycleResponse> {
-        self.set_subtree_archived(tenant_id, root_id, security, true, Action::Delete)
+        self.set_subtree_archived(storage, root_id, security, true, Action::Delete)
             .await
     }
 
     pub(super) async fn restore_subtree(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         root_id: Uuid,
         security: SecurityContext,
     ) -> ForumResult<CategorySubtreeLifecycleResponse> {
-        self.set_subtree_archived(tenant_id, root_id, security, false, Action::Manage)
+        self.set_subtree_archived(storage, root_id, security, false, Action::Manage)
             .await
     }
 
     async fn set_subtree_archived(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         root_id: Uuid,
         security: SecurityContext,
         archived: bool,
         required_action: Action,
     ) -> ForumResult<CategorySubtreeLifecycleResponse> {
         enforce_scope(&security, Resource::ForumCategories, required_action)?;
-        let txn = self.db.begin().await?;
+        let txn = begin_storage_write(&self.db).await?;
+        super::category_audience::lock_category_tree_in_tx(&txn, storage.for_adapter()).await?;
         self.port
-            .lock_category_hierarchy_writer_in_tx(&txn, tenant_id)
+            .lock_category_hierarchy_writer_in_tx(&txn, storage.for_adapter())
             .await?;
 
         let categories =
-            super::category::CategoryService::load_categories_in_tx(&txn, tenant_id).await?;
-        let models = categories
-            .iter()
-            .cloned()
-            .map(|category| (category.id, category))
-            .collect::<HashMap<_, _>>();
-        if !models.contains_key(&root_id) {
+            super::category::CategoryService::load_categories_in_tx(&txn, storage).await?;
+        if !categories.iter().any(|category| category.id == root_id) {
             return Err(ForumError::CategoryNotFound(root_id));
         }
 
         let category_ids = categories.iter().map(|c| c.id).collect::<Vec<_>>();
         let parent_by_id =
-            load_category_parents_in_tx(&*self.port, &txn, tenant_id, &category_ids).await?;
+            load_category_parents_in_tx(&*self.port, &txn, storage, &category_ids).await?;
         validate_parent_map(&parent_by_id)?;
 
-        let lifecycle_rows = forum_category_lifecycle::Entity::find()
-            .filter(forum_category_lifecycle::Column::TenantId.eq(tenant_id))
+        let lifecycle_rows = storage.rows::<forum_category_lifecycle::Entity>()
             .all(&txn)
             .await?;
         let lifecycle_by_category = lifecycle_rows
@@ -286,53 +279,51 @@ impl CategoryLifecycleProjectionOwnerService {
         }
 
         let now = Utc::now();
-        let mut update_ids = affected_category_ids.clone();
+        let changed_category_ids = affected_category_ids
+            .iter()
+            .copied()
+            .filter(|id| lifecycle_by_category.contains_key(id) != archived)
+            .collect::<Vec<_>>();
+        // Database triggers require children to be archived before their parents.
         if archived {
-            update_ids.reverse();
-        }
-
-        let mut changed = HashSet::new();
-        for category_id in update_ids {
-            let is_archived = lifecycle_by_category.contains_key(&category_id);
-            if is_archived == archived {
-                continue;
+            for &category_id in changed_category_ids.iter().rev() {
+                storage
+                    .insert_on::<forum_category_lifecycle::Entity>(
+                        &txn,
+                        [forum_category_lifecycle::Model {
+                            category_id,
+                            archived_at: now.into(),
+                            updated_at: now.into(),
+                        }],
+                    )
+                    .await?;
             }
-
-            if archived {
-                forum_category_lifecycle::ActiveModel {
-                    category_id: Set(category_id),
-                    tenant_id: Set(tenant_id),
-                    archived_at: Set(now.into()),
-                    updated_at: Set(now.into()),
-                }
-                .insert(&txn)
-                .await?;
-            } else {
-                forum_category_lifecycle::Entity::delete_many()
-                    .filter(forum_category_lifecycle::Column::TenantId.eq(tenant_id))
+        } else {
+            for &category_id in &changed_category_ids {
+                let deleted = forum_category_lifecycle::Entity::delete_many()
+                    .filter(storage.predicate::<forum_category_lifecycle::Entity>())
                     .filter(forum_category_lifecycle::Column::CategoryId.eq(category_id))
                     .exec(&txn)
                     .await?;
+                if deleted.rows_affected != 1 {
+                    return Err(ForumError::Validation(format!(
+                        "Forum category {category_id} archive marker changed during restore"
+                    )));
+                }
             }
-            changed.insert(category_id);
         }
 
-        if !changed.is_empty() {
+        if !changed_category_ids.is_empty() {
             super::projection_invalidation::publish_forum_projection_scope_on_postgres_in_tx(
                 self.event_bus.as_ref(),
                 &txn,
-                crate::services::storage_scope(tenant_id)?,
+                storage,
                 security.user_id,
             )
             .await?;
         }
         txn.commit().await?;
 
-        let changed_category_ids = affected_category_ids
-            .iter()
-            .copied()
-            .filter(|category_id| changed.contains(category_id))
-            .collect::<Vec<_>>();
         let archived_at = if archived {
             lifecycle_by_category
                 .get(&root_id)

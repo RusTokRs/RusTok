@@ -103,7 +103,7 @@ async fn unread_projection_is_bounded_visibility_aware_and_cursor_correct() {
 
     let category = CategoryService::new(db.clone())
         .create(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             author.clone(),
             CreateCategoryInput {
                 locale: "en".into(),
@@ -419,7 +419,7 @@ async fn late_approval_below_read_position_becomes_unread() {
 
     let category = CategoryService::new(db.clone())
         .create(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             author.clone(),
             CreateCategoryInput {
                 locale: "en".into(),

@@ -813,14 +813,14 @@ async fn create_forum_fixture(db: &DatabaseConnection) -> TestResult<ForumFixtur
     let categories = CategoryService::new(db.clone()).with_event_bus(event_bus(db.clone()));
     let public_category = categories
         .create(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             admin.clone(),
             category_input("D15 public category", "d15-public-category", 0),
         )
         .await?;
     let trusted_category = categories
         .create(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             admin.clone(),
             category_input("D15 trusted category", "d15-trusted-category", 1),
         )

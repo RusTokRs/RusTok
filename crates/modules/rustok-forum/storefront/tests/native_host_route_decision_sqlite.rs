@@ -43,7 +43,7 @@ async fn registered_native_host_resolves_forum_canonical_alias_and_missing_route
     let category_service = CategoryService::new(db.clone());
     let category_id = category_service
         .create(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             security.clone(),
             CreateCategoryInput {
                 locale: "en".to_string(),
@@ -83,7 +83,7 @@ async fn registered_native_host_resolves_forum_canonical_alias_and_missing_route
 
     category_service
         .update(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             category_id,
             security.clone(),
             UpdateCategoryInput {

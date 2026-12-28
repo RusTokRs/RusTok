@@ -110,7 +110,7 @@ async fn exercise_read_state_audience_race(database: &PostgresForumTestDb) -> Te
     let category = CategoryService::new(database.db.clone())
         .with_event_bus(bus.clone())
         .create(
-            tenant,
+            rustok_api::StorageScope::try_from(tenant).expect("fixture storage"),
             admin.clone(),
             CreateCategoryInput {
                 locale: "en".into(),

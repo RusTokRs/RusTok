@@ -2,20 +2,22 @@ use std::sync::Arc;
 
 use chrono::Utc;
 use sea_orm::{
-    ActiveModelTrait,
     ActiveValue::Set,
     ColumnTrait, ConnectionTrait, DatabaseBackend, DatabaseConnection, DatabaseTransaction,
-    EntityTrait, QueryFilter, QueryOrder, QuerySelect, Statement, TransactionTrait,
+    EntityTrait, QueryFilter, QueryOrder, QuerySelect, Statement,
     sea_query::{Expr, ExprTrait},
 };
 use tracing::instrument;
 use uuid::Uuid;
 
 use rustok_api::locale::normalize_locale_code;
-use rustok_api::{Action, Resource};
+use rustok_api::{
+    Action, Resource, StorageScope,
+    bound_table::{PARTITION, begin_storage_write},
+};
 use rustok_core::SecurityContext;
 
-use crate::dto::{CreateCategoryInput, UpdateCategoryInput};
+use crate::dto::{CategoryResponse, CreateCategoryInput, UpdateCategoryInput};
 use crate::entities::forum_category;
 use crate::error::{ForumError, ForumResult};
 use crate::ports::taxonomy::{ForumTaxonomyPort, NoopForumTaxonomyPort};
@@ -75,22 +77,22 @@ pub(super) struct CategoryService;
 impl CategoryService {
     pub(crate) async fn insert_import_category_in_tx(
         txn: &DatabaseTransaction,
-        tenant_id: Uuid,
+        storage: StorageScope,
         record: &crate::import_write_preparation::ForumPreparedImportCategory,
     ) -> ForumResult<()> {
-        Self::insert_import_category_with_port_in_tx(&NoopForumTaxonomyPort, txn, tenant_id, record)
+        Self::insert_import_category_with_port_in_tx(&NoopForumTaxonomyPort, txn, storage, record)
             .await
     }
 
     pub(crate) async fn insert_import_category_with_port_in_tx(
         port: &dyn ForumTaxonomyPort,
         txn: &DatabaseTransaction,
-        tenant_id: Uuid,
+        storage: StorageScope,
         record: &crate::import_write_preparation::ForumPreparedImportCategory,
     ) -> ForumResult<()> {
-        if tenant_id.is_nil() || record.id.is_nil() {
+        if record.id.is_nil() {
             return Err(ForumError::Validation(
-                "Forum import category insert requires non-nil tenant and category IDs".to_string(),
+                "Forum import category insert requires a non-nil category ID".to_string(),
             ));
         }
         validate_category_name(&record.name)?;
@@ -118,27 +120,30 @@ impl CategoryService {
                 )
             })?;
 
-        port.lock_category_hierarchy_writer_in_tx(txn, tenant_id)
+        port.lock_category_hierarchy_writer_in_tx(txn, storage.for_adapter())
             .await?;
         if let Some(parent_id) = record.parent_id {
-            Self::find_category_in_tx(txn, tenant_id, parent_id).await?;
+            Self::find_category_in_tx(txn, storage, parent_id).await?;
         }
-        forum_category::ActiveModel {
-            id: Set(record.id),
-            tenant_id: Set(tenant_id),
-            moderated: Set(record.moderated),
-            topic_count: Set(0),
-            reply_count: Set(0),
-            created_at: Set(created_at.into()),
-            updated_at: Set(created_at.into()),
-        }
-        .insert(txn)
-        .await?;
+        storage
+            .insert_legacy_on::<forum_category::Entity>(
+                txn,
+                forum_category::ActiveModel {
+                    id: Set(record.id),
+                    moderated: Set(record.moderated),
+                    topic_count: Set(0),
+                    reply_count: Set(0),
+                    created_at: Set(created_at.into()),
+                    updated_at: Set(created_at.into()),
+                    ..Default::default()
+                },
+            )
+            .await?;
 
         taxonomy_sync::sync_category_copy_in_tx(
             port,
             txn,
-            tenant_id,
+            storage,
             record.id,
             record.parent_id,
             record.position,
@@ -154,7 +159,7 @@ impl CategoryService {
         taxonomy_sync::shift_category_siblings_for_insert_in_tx(
             port,
             txn,
-            tenant_id,
+            storage,
             record.id,
             record.parent_id,
             record.position,
@@ -166,10 +171,9 @@ impl CategoryService {
 
     pub(crate) async fn load_categories_in_tx(
         txn: &DatabaseTransaction,
-        tenant_id: Uuid,
+        storage: StorageScope,
     ) -> ForumResult<Vec<forum_category::Model>> {
-        let categories = forum_category::Entity::find()
-            .filter(forum_category::Column::TenantId.eq(tenant_id))
+        let categories = storage.rows::<forum_category::Entity>()
             .order_by_asc(forum_category::Column::Id)
             .limit(MAX_FORUM_CATEGORY_TREE_NODES + 1)
             .all(txn)
@@ -187,27 +191,23 @@ impl CategoryService {
         tenant_id: Uuid,
         category_id: Uuid,
     ) -> ForumResult<()> {
-        Self::find_category_in_tx(txn, tenant_id, category_id).await?;
+        Self::find_category_in_tx(txn, super::storage_scope(tenant_id)?, category_id).await?;
         Ok(())
     }
 
     pub(crate) async fn find_category_in_tx(
         txn: &DatabaseTransaction,
-        tenant_id: Uuid,
+        storage: StorageScope,
         category_id: Uuid,
     ) -> ForumResult<forum_category::Model> {
-        if tenant_id.is_nil() {
-            return Err(ForumError::Validation(
-                "Tenant ID must not be nil".to_string(),
-            ));
-        }
         if category_id.is_nil() {
             return Err(ForumError::Validation(
                 "Category ID must not be nil".to_string(),
             ));
         }
-        let existing = forum_category::Entity::find_by_id(category_id)
-            .filter(forum_category::Column::TenantId.eq(tenant_id))
+        let existing = storage
+            .rows::<forum_category::Entity>()
+            .filter(forum_category::Column::Id.eq(category_id))
             .one(txn)
             .await?;
         existing.ok_or(ForumError::CategoryNotFound(category_id))
@@ -215,21 +215,17 @@ impl CategoryService {
 
     pub(crate) async fn find_category_for_update_in_tx(
         txn: &DatabaseTransaction,
-        tenant_id: Uuid,
+        storage: StorageScope,
         category_id: Uuid,
     ) -> ForumResult<forum_category::Model> {
-        if tenant_id.is_nil() {
-            return Err(ForumError::Validation(
-                "Tenant ID must not be nil".to_string(),
-            ));
-        }
         if category_id.is_nil() {
             return Err(ForumError::Validation(
                 "Category ID must not be nil".to_string(),
             ));
         }
-        let query = forum_category::Entity::find_by_id(category_id)
-            .filter(forum_category::Column::TenantId.eq(tenant_id));
+        let query = storage
+            .rows::<forum_category::Entity>()
+            .filter(forum_category::Column::Id.eq(category_id));
         match txn.get_database_backend() {
             DatabaseBackend::Postgres => query
                 .lock_exclusive()
@@ -239,8 +235,10 @@ impl CategoryService {
             DatabaseBackend::Sqlite => {
                 let statement = Statement::from_sql_and_values(
                     DatabaseBackend::Sqlite,
-                    "UPDATE forum_categories SET updated_at = updated_at WHERE tenant_id = ?1 AND id = ?2",
-                    vec![tenant_id.into(), category_id.into()],
+                    format!(
+                        "UPDATE forum_categories SET updated_at = updated_at WHERE {PARTITION} = ?1 AND id = ?2"
+                    ),
+                    vec![storage.for_adapter().into(), category_id.into()],
                 );
                 if txn.execute_raw(statement).await?.rows_affected() != 1 {
                     return Err(ForumError::CategoryNotFound(category_id));
@@ -343,24 +341,13 @@ impl CategoryProjectionOwnerService {
     }
 
     #[instrument(skip(self, security, input))]
-    pub(super) async fn create(
-        &self,
-        tenant_id: Uuid,
-        security: SecurityContext,
-        input: CreateCategoryInput,
-    ) -> ForumResult<Uuid> {
-        self.create_with_topic_policy(tenant_id, security, input, None)
-            .await
-    }
-
-    #[instrument(skip(self, security, input))]
     pub(super) async fn create_with_topic_policy(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         security: SecurityContext,
         input: CreateCategoryInput,
         allows_topics: Option<bool>,
-    ) -> ForumResult<Uuid> {
+    ) -> ForumResult<CategoryResponse> {
         enforce_scope(&security, Resource::ForumCategories, Action::Create)?;
         if allows_topics.is_some() {
             enforce_scope(&security, Resource::ForumCategories, Action::Manage)?;
@@ -379,17 +366,17 @@ impl CategoryProjectionOwnerService {
 
         let now = Utc::now();
         let id = Uuid::new_v4();
-        let txn = self.db.begin().await?;
+        let txn = begin_storage_write(&self.db).await?;
         self.port
-            .lock_category_hierarchy_writer_in_tx(&txn, tenant_id)
+            .lock_category_hierarchy_writer_in_tx(&txn, storage.for_adapter())
             .await?;
 
         if let Some(parent_id) = input.parent_id {
-            CategoryService::find_category_in_tx(&txn, tenant_id, parent_id).await?;
+            CategoryService::find_category_in_tx(&txn, storage, parent_id).await?;
             super::category_lifecycle::ensure_category_tree_target_is_active_in_tx(
                 self.port.as_ref(),
                 &txn,
-                tenant_id,
+                storage,
                 parent_id,
             )
             .await
@@ -401,26 +388,29 @@ impl CategoryProjectionOwnerService {
             })?;
         }
 
-        forum_category::ActiveModel {
-            id: Set(id),
-            tenant_id: Set(tenant_id),
-            moderated: Set(input.moderated),
-            topic_count: Set(0),
-            reply_count: Set(0),
-            created_at: Set(now.into()),
-            updated_at: Set(now.into()),
-        }
-        .insert(&txn)
-        .await?;
+        let category = storage
+            .insert_legacy_on::<forum_category::Entity>(
+                &txn,
+                forum_category::ActiveModel {
+                    id: Set(id),
+                    moderated: Set(input.moderated),
+                    topic_count: Set(0),
+                    reply_count: Set(0),
+                    created_at: Set(now.into()),
+                    updated_at: Set(now.into()),
+                    ..Default::default()
+                },
+            )
+            .await?;
 
         if let Some(allows_topics) = allows_topics {
-            upsert_category_topic_policy_in_tx(&txn, tenant_id, id, allows_topics).await?;
+            upsert_category_topic_policy_in_tx(&txn, storage, id, allows_topics).await?;
         }
 
         taxonomy_sync::sync_category_copy_in_tx(
             &*self.port,
             &txn,
-            tenant_id,
+            storage,
             id,
             input.parent_id,
             requested_position,
@@ -435,44 +425,35 @@ impl CategoryProjectionOwnerService {
         taxonomy_sync::shift_category_siblings_for_insert_in_tx(
             &*self.port,
             &txn,
-            tenant_id,
+            storage,
             id,
             input.parent_id,
             requested_position,
         )
         .await?;
+        let response = self
+            .project_command_response(&txn, storage, category, &security, &input.locale)
+            .await?;
         super::projection_invalidation::publish_forum_projection_scope_on_postgres_in_tx(
             self.event_bus.as_ref(),
             &txn,
-            crate::services::storage_scope(tenant_id)?,
+            storage,
             security.user_id,
         )
         .await?;
         txn.commit().await?;
-        Ok(id)
-    }
-
-    #[instrument(skip(self, security, input))]
-    pub(super) async fn update(
-        &self,
-        tenant_id: Uuid,
-        category_id: Uuid,
-        security: SecurityContext,
-        input: UpdateCategoryInput,
-    ) -> ForumResult<()> {
-        self.update_with_topic_policy(tenant_id, category_id, security, input, None)
-            .await
+        Ok(response)
     }
 
     #[instrument(skip(self, security, input))]
     pub(super) async fn update_with_topic_policy(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         category_id: Uuid,
         security: SecurityContext,
         input: UpdateCategoryInput,
         allows_topics: Option<bool>,
-    ) -> ForumResult<()> {
+    ) -> ForumResult<CategoryResponse> {
         enforce_scope(&security, Resource::ForumCategories, Action::Update)?;
         if allows_topics.is_some() {
             enforce_scope(&security, Resource::ForumCategories, Action::Manage)?;
@@ -486,26 +467,33 @@ impl CategoryProjectionOwnerService {
         let requested_name = input.name.clone();
         let requested_slug = input.slug.clone();
         let requested_description = input.description.clone();
-        let txn = self.db.begin().await?;
-        super::category_audience::lock_category_tree_in_tx(&txn, tenant_id).await?;
+        let txn = begin_storage_write(&self.db).await?;
+        super::category_audience::lock_category_tree_in_tx(&txn, storage.for_adapter()).await?;
+        self.port
+            .lock_category_hierarchy_writer_in_tx(&txn, storage.for_adapter())
+            .await?;
         let category =
-            CategoryService::find_category_for_update_in_tx(&txn, tenant_id, category_id).await?;
+            CategoryService::find_category_for_update_in_tx(&txn, storage, category_id).await?;
 
         let mut active: forum_category::ActiveModel = category.into();
         active.updated_at = Set(Utc::now().into());
         if let Some(moderated) = input.moderated {
             active.moderated = Set(moderated);
         }
-        active.update(&txn).await?;
+        let category = forum_category::Entity::update(active)
+            .validate()?
+            .filter(storage.predicate::<forum_category::Entity>())
+            .exec(&txn)
+            .await?;
 
         if let Some(allows_topics) = allows_topics {
-            upsert_category_topic_policy_in_tx(&txn, tenant_id, category_id, allows_topics).await?;
+            upsert_category_topic_policy_in_tx(&txn, storage, category_id, allows_topics).await?;
         }
 
         let taxonomy_category = taxonomy_sync::load_category_owner_snapshot_in_tx(
             &*self.port,
             &txn,
-            tenant_id,
+            storage,
             category_id,
             &locale,
         )
@@ -520,7 +508,7 @@ impl CategoryProjectionOwnerService {
         let existing_canonical = taxonomy_sync::load_category_locale_copy_in_tx(
             &*self.port,
             &txn,
-            tenant_id,
+            storage,
             category_id,
             &locale,
         )
@@ -559,7 +547,7 @@ impl CategoryProjectionOwnerService {
         taxonomy_sync::sync_category_copy_in_tx(
             &*self.port,
             &txn,
-            tenant_id,
+            storage,
             category_id,
             parent_id,
             position,
@@ -571,15 +559,50 @@ impl CategoryProjectionOwnerService {
             canonical_description,
         )
         .await?;
+        let response = self
+            .project_command_response(&txn, storage, category, &security, &input.locale)
+            .await?;
         super::projection_invalidation::publish_forum_projection_scope_on_postgres_in_tx(
             self.event_bus.as_ref(),
             &txn,
-            crate::services::storage_scope(tenant_id)?,
+            storage,
             security.user_id,
         )
         .await?;
         txn.commit().await?;
-        Ok(())
+        Ok(response)
+    }
+
+    async fn project_command_response(
+        &self,
+        txn: &DatabaseTransaction,
+        storage: StorageScope,
+        category: forum_category::Model,
+        security: &SecurityContext,
+        locale: &str,
+    ) -> ForumResult<CategoryResponse> {
+        if security.is_public_read()
+            && !super::category_visibility::is_category_public_to_anonymous_with_port(
+                self.port.as_ref(),
+                txn,
+                txn.into(),
+                storage.for_adapter(),
+                category.id,
+            )
+            .await?
+        {
+            return Err(ForumError::CategoryNotFound(category.id));
+        }
+        taxonomy_read::project_selected_category(
+            self.port.as_ref(),
+            txn,
+            storage,
+            category,
+            security.user_id,
+            locale,
+            None,
+        )
+        .await
     }
 }
 

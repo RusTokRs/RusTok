@@ -3,14 +3,13 @@ use tracing::instrument;
 
 use chrono::Utc;
 use sea_orm::{
-    ActiveValue::{NotSet, Set},
-    ColumnTrait, DatabaseConnection, DatabaseTransaction, EntityTrait, QueryFilter,
-    TransactionTrait,
-    sea_query::OnConflict,
+    ColumnTrait, ConnectionTrait, DatabaseConnection, DatabaseTransaction, EntityTrait,
+    QueryFilter, TransactionTrait,
+    sea_query::{Alias, OnConflict, Query},
 };
 use uuid::Uuid;
 
-use rustok_api::{Action, Resource};
+use rustok_api::{Action, Resource, StorageScope, bound_table::PARTITION};
 use rustok_core::SecurityContext;
 
 use crate::dto::{CategoryTopicPolicyResponse, UpdateCategoryTopicPolicyInput};
@@ -58,14 +57,14 @@ impl CategoryTopicPolicyService {
         // Match composite updates: take the tree scope before the parent row
         // and the database policy guard's advisory lock.
         super::category_audience::lock_category_tree_in_tx(&txn, tenant_id).await?;
+        let storage = super::storage_scope(tenant_id)?;
         super::category::CategoryService::find_category_for_update_in_tx(
             &txn,
-            tenant_id,
+            storage,
             category_id,
         )
         .await?;
-        upsert_category_topic_policy_in_tx(&txn, tenant_id, category_id, input.allows_topics)
-            .await?;
+        upsert_category_topic_policy_in_tx(&txn, storage, category_id, input.allows_topics).await?;
         txn.commit().await?;
 
         Ok(CategoryTopicPolicyResponse {
@@ -99,28 +98,33 @@ impl CategoryTopicPolicyService {
 /// (or inserted it in this transaction). Never overwrite visibility here.
 pub(super) async fn upsert_category_topic_policy_in_tx(
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: StorageScope,
     category_id: Uuid,
     allows_topics: bool,
 ) -> ForumResult<()> {
-    forum_category_policy::Entity::insert(forum_category_policy::ActiveModel {
-        category_id: Set(category_id),
-        tenant_id: Set(tenant_id),
-        allows_topics: Set(allows_topics),
-        visibility_override: NotSet,
-        updated_at: Set(Utc::now().into()),
-    })
-    .on_conflict(
-        OnConflict::column(forum_category_policy::Column::CategoryId)
-            .update_columns([
-                forum_category_policy::Column::TenantId,
-                forum_category_policy::Column::AllowsTopics,
-                forum_category_policy::Column::UpdatedAt,
-            ])
-            .to_owned(),
-    )
-    .exec_without_returning(txn)
-    .await?;
+    let mut query = Query::insert();
+    query
+        .into_table(forum_category_policy::Entity)
+        .columns([PARTITION, "category_id", "allows_topics", "updated_at"].map(Alias::new))
+        .values([
+            storage.for_adapter().into(),
+            category_id.into(),
+            allows_topics.into(),
+            Utc::now().fixed_offset().into(),
+        ])
+        .map_err(|error| sea_orm::DbErr::Custom(error.to_string()))?
+        .on_conflict(
+            OnConflict::column(forum_category_policy::Column::CategoryId)
+                .update_columns([
+                    forum_category_policy::Column::AllowsTopics,
+                    forum_category_policy::Column::UpdatedAt,
+                ])
+                .action_and_where(storage.predicate::<forum_category_policy::Entity>())
+                .to_owned(),
+        );
+    if txn.execute(&query).await?.rows_affected() != 1 {
+        return Err(ForumError::CategoryNotFound(category_id));
+    }
     Ok(())
 }
 

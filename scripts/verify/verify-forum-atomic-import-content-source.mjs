@@ -80,7 +80,7 @@ for (const command of importCommands) {
 for (const marker of [
   "insert_import_category_in_tx(",
   "id: Set(record.id)",
-  "port.lock_category_hierarchy_writer_in_tx(txn, tenant_id)",
+  "port.lock_category_hierarchy_writer_in_tx(txn, storage.for_adapter())",
   "shift_category_siblings_for_insert_in_tx(",
   "sync_category_copy_in_tx(",
 ]) need(source.categoryImport, marker, "FORUM-34O category owner primitive");

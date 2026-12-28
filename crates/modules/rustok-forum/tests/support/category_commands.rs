@@ -102,7 +102,7 @@ pub async fn exercise_category_commands(db: &DatabaseConnection) -> TestResult<(
     assert_validation_contains(
         service
             .update(
-                tenant_id,
+                rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
                 root_a,
                 security.clone(),
                 UpdateCategoryInput {
@@ -119,7 +119,7 @@ pub async fn exercise_category_commands(db: &DatabaseConnection) -> TestResult<(
     assert_error_contains(
         service
             .create(
-                tenant_id,
+                rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
                 security.clone(),
                 create_category_input("foreign-parent", Some(foreign_root)),
             )
@@ -134,7 +134,7 @@ pub async fn exercise_category_commands(db: &DatabaseConnection) -> TestResult<(
     assert_error_contains(
         service
             .create(
-                tenant_id,
+                rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
                 security,
                 create_category_input("too-deep", Some(deepest_parent)),
             )
@@ -171,7 +171,7 @@ async fn seed_category(
     let slug = format!("cat-{}", Uuid::new_v4().simple());
     let category = service
         .create(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             security,
             CreateCategoryInput {
                 locale: "en".to_string(),

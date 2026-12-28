@@ -368,7 +368,7 @@ async fn run_translation_moderation_proof(db: &DatabaseConnection) -> TestResult
     let category_service = CategoryService::new(db.clone()).with_event_bus(event_bus(db.clone()));
     category_service
         .update(
-            fixture.tenant_id,
+            rustok_api::StorageScope::try_from(fixture.tenant_id).expect("fixture storage"),
             fixture.category_id,
             admin_security(fixture.admin_id),
             UpdateCategoryInput {
@@ -617,7 +617,7 @@ async fn create_forum_fixture(db: &DatabaseConnection) -> TestResult<ForumFixtur
     let category = CategoryService::new(db.clone())
         .with_event_bus(event_bus(db.clone()))
         .create(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             admin.clone(),
             CreateCategoryInput {
                 locale: "en".to_string(),

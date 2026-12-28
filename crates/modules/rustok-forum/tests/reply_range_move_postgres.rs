@@ -30,7 +30,7 @@ async fn postgres_range_move_transfers_solution_without_duplicate_cascade() -> T
         let admin = SecurityContext::new(UserRole::Admin, Some(actor_id));
         let bus = TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone())));
         let category = CategoryService::new(db.clone()).create(
-            tenant_id, admin.clone(), CreateCategoryInput {
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"), admin.clone(), CreateCategoryInput {
                 locale: "en".into(), name: "Range move".into(), slug: "range-move".into(),
                 description: None, icon: None, color: None, parent_id: None,
                 position: Some(0), moderated: false,

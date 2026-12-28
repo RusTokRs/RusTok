@@ -865,7 +865,7 @@ impl ReplyService {
         ensure_category_restore_target_is_active_in_tx(
             self.taxonomy_port.as_ref(),
             &txn,
-            tenant_id,
+            crate::services::storage_scope(tenant_id)?,
             topic.category_id,
         )
         .await?;
@@ -1491,9 +1491,12 @@ impl ReplyService {
             topic_id,
         )
         .await?;
-        let category =
-            CategoryService::find_category_for_update_in_tx(&txn, tenant_id, topic.category_id)
-                .await?;
+        let category = CategoryService::find_category_for_update_in_tx(
+            &txn,
+            super::storage_scope(tenant_id)?,
+            topic.category_id,
+        )
+        .await?;
 
         create_audience
             .require_in_tx(&txn, tenant_id, &topic, &security, context)

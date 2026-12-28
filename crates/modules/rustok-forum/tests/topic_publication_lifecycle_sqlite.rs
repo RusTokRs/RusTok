@@ -66,7 +66,7 @@ async fn category(
 ) -> TestResult<Uuid> {
     Ok(CategoryService::new(db.clone())
         .create(
-            tenant,
+            rustok_api::StorageScope::try_from(tenant).expect("fixture storage"),
             actor,
             CreateCategoryInput {
                 locale: "en".to_owned(),

@@ -104,7 +104,7 @@ async fn create_fixture(
     let admin = SecurityContext::new(UserRole::Admin, Some(actor_id));
     let category_id = CategoryService::new(db.clone())
         .create(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             admin.clone(),
             CreateCategoryInput {
                 locale: "en".to_string(),

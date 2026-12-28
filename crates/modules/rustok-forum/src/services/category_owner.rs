@@ -102,42 +102,26 @@ impl CategoryService {
     #[instrument(skip_all)]
     pub async fn create(
         &self,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         security: SecurityContext,
         input: CreateCategoryInput,
     ) -> ForumResult<CategoryResponse> {
-        self.create_with_topic_policy(tenant_id, security, input, None)
+        self.create_with_topic_policy(storage, security, input, None)
             .await
     }
 
     #[instrument(skip_all)]
     pub async fn create_with_topic_policy(
         &self,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         security: SecurityContext,
         input: CreateCategoryInput,
         allows_topics: Option<bool>,
     ) -> ForumResult<CategoryResponse> {
         enforce_scope(&security, Resource::ForumCategories, Action::Read)?;
-        let locale = input.locale.clone();
-        let category_id = match allows_topics {
-            Some(allows_topics) => {
-                self.inner
-                    .create_with_topic_policy(
-                        tenant_id,
-                        security.clone(),
-                        input,
-                        Some(allows_topics),
-                    )
-                    .await?
-            }
-            None => {
-                self.inner
-                    .create(tenant_id, security.clone(), input)
-                    .await?
-            }
-        };
-        self.get(tenant_id, security, category_id, &locale).await
+        self.inner
+            .create_with_topic_policy(storage, security, input, allows_topics)
+            .await
     }
 
     pub async fn get(
@@ -204,12 +188,12 @@ impl CategoryService {
     #[instrument(skip_all)]
     pub async fn delete(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         category_id: Uuid,
         security: SecurityContext,
     ) -> ForumResult<()> {
         self.lifecycle
-            .archive_subtree_for_delete(tenant_id, category_id, security)
+            .archive_subtree_for_delete(storage, category_id, security)
             .await?;
         Ok(())
     }
@@ -232,23 +216,23 @@ impl CategoryService {
 
     pub async fn archive_subtree(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         category_id: Uuid,
         security: SecurityContext,
     ) -> ForumResult<CategorySubtreeLifecycleResponse> {
         self.lifecycle
-            .archive_subtree(tenant_id, category_id, security)
+            .archive_subtree(storage, category_id, security)
             .await
     }
 
     pub async fn restore_subtree(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         category_id: Uuid,
         security: SecurityContext,
     ) -> ForumResult<CategorySubtreeLifecycleResponse> {
         self.lifecycle
-            .restore_subtree(tenant_id, category_id, security)
+            .restore_subtree(storage, category_id, security)
             .await
     }
 
@@ -301,19 +285,19 @@ impl CategoryService {
     #[instrument(skip_all)]
     pub async fn update(
         &self,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         category_id: Uuid,
         security: SecurityContext,
         input: UpdateCategoryInput,
     ) -> ForumResult<CategoryResponse> {
-        self.update_with_topic_policy(tenant_id, category_id, security, input, None)
+        self.update_with_topic_policy(storage, category_id, security, input, None)
             .await
     }
 
     #[instrument(skip_all)]
     pub async fn update_with_topic_policy(
         &self,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         category_id: Uuid,
         security: SecurityContext,
         input: UpdateCategoryInput,
@@ -325,26 +309,9 @@ impl CategoryService {
             ));
         }
         enforce_scope(&security, Resource::ForumCategories, Action::Read)?;
-        let locale = input.locale.clone();
-        match allows_topics {
-            Some(allows_topics) => {
-                self.inner
-                    .update_with_topic_policy(
-                        tenant_id,
-                        category_id,
-                        security.clone(),
-                        input,
-                        Some(allows_topics),
-                    )
-                    .await?;
-            }
-            None => {
-                self.inner
-                    .update(tenant_id, category_id, security.clone(), input)
-                    .await?;
-            }
-        }
-        self.get(tenant_id, security, category_id, &locale).await
+        self.inner
+            .update_with_topic_policy(storage, category_id, security, input, allows_topics)
+            .await
     }
 
     pub async fn list(

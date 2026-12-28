@@ -100,7 +100,7 @@ async fn make_category(
 ) -> Uuid {
     service
         .create(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             admin.clone(),
             CreateCategoryInput {
                 locale: "en".into(),

@@ -225,7 +225,7 @@ mod tests {
     ) -> TestResult<Uuid> {
         Ok(CategoryService::new(db.clone())
             .create(
-                tenant_id,
+                crate::services::storage_scope(tenant_id).expect("fixture storage"),
                 security,
                 CreateCategoryInput {
                     locale: "en".to_string(),

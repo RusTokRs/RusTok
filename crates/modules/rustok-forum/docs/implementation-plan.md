@@ -40,7 +40,7 @@ governs the incremental migration. Votes, subscriptions, subscription policy,
 topic read state, unread summaries, tag assignments, accepted solutions, their merge receipts,
 topic move, merge, split, fork, reply-range move and slug rename, the event
 journal, notification delivery, projection revisions and topic and category
-route resolution use the
+route resolution, and category create and update use the
 [platform binding](./README.md#storage-binding).
 The shared reader takes one ordered snapshot of live topic rows. The widget
 score correlates votes with the topic and its partition. The original

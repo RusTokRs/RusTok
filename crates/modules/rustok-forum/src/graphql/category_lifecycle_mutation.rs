@@ -1,6 +1,6 @@
 use async_graphql::{Context, Object, Result, SimpleObject};
 use rustok_api::Permission;
-use rustok_api::{TenantContext, graphql::require_module_enabled};
+use rustok_api::{StorageScope, graphql::require_module_enabled};
 use sea_orm::DatabaseConnection;
 use uuid::Uuid;
 
@@ -16,7 +16,6 @@ impl ForumCategoryLifecycleMutation {
     async fn archive_forum_category_subtree(
         &self,
         ctx: &Context<'_>,
-        tenant_id: Option<Uuid>,
         category_id: Uuid,
     ) -> Result<GqlForumCategorySubtreeLifecycle> {
         require_module_enabled(ctx, MODULE_SLUG).await?;
@@ -26,12 +25,11 @@ impl ForumCategoryLifecycleMutation {
             &[Permission::FORUM_CATEGORIES_MANAGE],
             "Permission denied: forum_categories:manage required",
         )?;
-        let tenant = ctx.data::<TenantContext>()?;
-        let tenant_id = super::resolve_tenant_scope(tenant, tenant_id)?;
+        let (storage, _) = StorageScope::graphql(ctx, None)?;
         let response = super::forum_graphql_runtime(ctx)
             .category_service(db.clone())
             .archive_subtree(
-                tenant_id,
+                storage,
                 category_id,
                 rustok_core::SecurityContext::from_permission_snapshot(
                     Some(auth.user_id),
@@ -45,7 +43,6 @@ impl ForumCategoryLifecycleMutation {
     async fn restore_forum_category_subtree(
         &self,
         ctx: &Context<'_>,
-        tenant_id: Option<Uuid>,
         category_id: Uuid,
     ) -> Result<GqlForumCategorySubtreeLifecycle> {
         require_module_enabled(ctx, MODULE_SLUG).await?;
@@ -55,12 +52,11 @@ impl ForumCategoryLifecycleMutation {
             &[Permission::FORUM_CATEGORIES_MANAGE],
             "Permission denied: forum_categories:manage required",
         )?;
-        let tenant = ctx.data::<TenantContext>()?;
-        let tenant_id = super::resolve_tenant_scope(tenant, tenant_id)?;
+        let (storage, _) = StorageScope::graphql(ctx, None)?;
         let response = super::forum_graphql_runtime(ctx)
             .category_service(db.clone())
             .restore_subtree(
-                tenant_id,
+                storage,
                 category_id,
                 rustok_core::SecurityContext::from_permission_snapshot(
                     Some(auth.user_id),

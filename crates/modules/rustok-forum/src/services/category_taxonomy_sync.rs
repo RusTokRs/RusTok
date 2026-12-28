@@ -1,3 +1,4 @@
+use rustok_api::StorageScope;
 use sea_orm::DatabaseTransaction;
 use uuid::Uuid;
 
@@ -10,18 +11,18 @@ use crate::ports::taxonomy::{
 pub(in crate::services) async fn load_category_locale_copy_in_tx(
     port: &dyn ForumTaxonomyPort,
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: StorageScope,
     category_id: Uuid,
     locale: &str,
 ) -> ForumResult<Option<ForumTaxonomyCategoryLocaleCopy>> {
-    port.load_category_locale_copy_in_tx(txn, tenant_id, category_id, locale)
+    port.load_category_locale_copy_in_tx(txn, storage.for_adapter(), category_id, locale)
         .await
 }
 
 pub(in crate::services) async fn sync_category_copy_in_tx(
     port: &dyn ForumTaxonomyPort,
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: StorageScope,
     category_id: Uuid,
     parent_id: Option<Uuid>,
     position: i32,
@@ -34,7 +35,7 @@ pub(in crate::services) async fn sync_category_copy_in_tx(
 ) -> ForumResult<()> {
     port.sync_category_copy_in_tx(
         txn,
-        tenant_id,
+        storage.for_adapter(),
         ForumTaxonomySyncCategoryInput {
             category_id,
             parent_id,
@@ -53,25 +54,29 @@ pub(in crate::services) async fn sync_category_copy_in_tx(
 pub(in crate::services) async fn load_category_owner_snapshot_in_tx(
     port: &dyn ForumTaxonomyPort,
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: StorageScope,
     category_id: Uuid,
     locale: &str,
 ) -> ForumResult<ForumTaxonomyCategorySnapshot> {
-    port.lock_category_hierarchy_writer_in_tx(txn, tenant_id)
-        .await?;
     let categories = port
         .load_scoped_categories(
             txn.into(),
-            tenant_id,
+            storage.for_adapter(),
             Some(&[category_id]),
             locale,
             Some(rustok_api::PLATFORM_FALLBACK_LOCALE),
         )
         .await?;
-    categories
-        .into_iter()
+    let mut categories = categories.into_iter();
+    let category = categories
         .next()
-        .ok_or(ForumError::CategoryNotFound(category_id))
+        .ok_or(ForumError::CategoryNotFound(category_id))?;
+    if category.id != category_id || categories.next().is_some() {
+        return Err(ForumError::Validation(
+            "Forum category Taxonomy projection returned an inconsistent identity".to_string(),
+        ));
+    }
+    Ok(category)
 }
 
 pub(in crate::services) async fn load_category_siblings_in_tx(
@@ -87,14 +92,14 @@ pub(in crate::services) async fn load_category_siblings_in_tx(
 pub(in crate::services) async fn shift_category_siblings_for_insert_in_tx(
     port: &dyn ForumTaxonomyPort,
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: StorageScope,
     category_id: Uuid,
     parent_id: Option<Uuid>,
     requested_position: i32,
 ) -> ForumResult<()> {
     port.shift_category_siblings_for_insert_in_tx(
         txn,
-        tenant_id,
+        storage.for_adapter(),
         category_id,
         parent_id,
         requested_position,

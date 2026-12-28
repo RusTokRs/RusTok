@@ -147,8 +147,8 @@ impl ForumSearchCategoryScopeService {
                 .iter()
                 .map(|id| (*id, parent_by_id.get(id).copied().flatten())),
         )?;
-        let archived_category_ids = forum_category_lifecycle::Entity::find()
-            .filter(forum_category_lifecycle::Column::TenantId.eq(tenant_id))
+        let archived_category_ids = super::storage_scope(tenant_id)?
+            .rows::<forum_category_lifecycle::Entity>()
             .filter(forum_category_lifecycle::Column::CategoryId.is_in(tenant_category_ids))
             .all(&self.db)
             .await?

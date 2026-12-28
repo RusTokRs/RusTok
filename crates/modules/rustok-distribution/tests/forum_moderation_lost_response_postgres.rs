@@ -176,13 +176,25 @@ async fn exercise_native_category_binding(database: &TestDatabase) -> TestResult
         moderated: false,
     };
     let root = categories
-        .create(tenant_id, admin.clone(), input("root", None, 0))
+        .create(
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+            admin.clone(),
+            input("root", None, 0),
+        )
         .await?;
     let first = categories
-        .create(tenant_id, admin.clone(), input("first", Some(root.id), 0))
+        .create(
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+            admin.clone(),
+            input("first", Some(root.id), 0),
+        )
         .await?;
     let second = categories
-        .create(tenant_id, admin.clone(), input("second", Some(root.id), 0))
+        .create(
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+            admin.clone(),
+            input("second", Some(root.id), 0),
+        )
         .await?;
     // Insertion at zero shifts the first sibling in canonical Taxonomy.
     let initial_first = categories
@@ -400,7 +412,7 @@ async fn seed_approved_reply(db: &DatabaseConnection) -> TestResult<ForumSeed> {
     let category = at_stage(
         "Forum category creation",
         category_service.create(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             admin.clone(),
             CreateCategoryInput {
                 locale: "en".into(),

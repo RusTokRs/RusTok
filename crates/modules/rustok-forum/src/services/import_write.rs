@@ -85,7 +85,7 @@ impl ForumImportWriteService {
         for index in category_order {
             super::category::CategoryService::insert_import_category_in_tx(
                 &txn,
-                relations.writes.tenant_id,
+                super::storage_scope(relations.writes.tenant_id)?,
                 &relations.writes.categories[index],
             )
             .await?;
@@ -411,7 +411,7 @@ impl ForumImportWriteService {
         for index in category_order {
             super::category::CategoryService::insert_import_category_in_tx(
                 &txn,
-                batch.writes.tenant_id,
+                super::storage_scope(batch.writes.tenant_id)?,
                 &batch.writes.categories[index],
             )
             .await?;

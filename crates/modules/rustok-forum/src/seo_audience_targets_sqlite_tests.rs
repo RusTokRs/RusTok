@@ -118,7 +118,7 @@ async fn open_forum_seo_loads_topics_and_pages_only_public_owner_candidates() {
     for number in 0..4 {
         let category = CategoryService::new(db.clone())
             .create(
-                tenant,
+                crate::services::storage_scope(tenant).expect("fixture storage"),
                 admin.clone(),
                 CreateCategoryInput {
                     locale: "en".into(),

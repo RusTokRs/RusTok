@@ -197,7 +197,7 @@ async fn topic_list_exposes_requested_effective_and_available_locales() {
 
     let category = category_service
         .create(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             admin.clone(),
             CreateCategoryInput {
                 locale: "en".to_string(),
@@ -450,7 +450,7 @@ async fn exercise_selected_topic_flex(
 
     let category = category_service
         .create(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             admin.clone(),
             CreateCategoryInput {
                 locale: "en".to_string(),
@@ -840,7 +840,7 @@ async fn topic_create_applies_shared_defaults_and_persists_localized_attached_va
 
     let category = category_service
         .create(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             admin.clone(),
             CreateCategoryInput {
                 locale: "en".to_string(),
@@ -953,7 +953,7 @@ async fn topic_create_rejects_missing_required_localized_custom_field() {
 
     let category = category_service
         .create(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             admin.clone(),
             CreateCategoryInput {
                 locale: "en".to_string(),

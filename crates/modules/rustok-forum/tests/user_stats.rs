@@ -81,7 +81,7 @@ async fn user_stats_track_topic_reply_and_solution_lifecycle() {
 
     let category = category_service
         .create(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             admin.clone(),
             CreateCategoryInput {
                 locale: "en".to_string(),

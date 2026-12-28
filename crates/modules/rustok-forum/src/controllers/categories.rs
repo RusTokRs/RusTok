@@ -229,7 +229,11 @@ pub async fn create_category(
 
     let service = runtime.category_service();
     let category = service
-        .create(tenant.id, forum_security(&auth), input)
+        .create(
+            super::engagement_storage(&tenant, &auth)?,
+            forum_security(&auth),
+            input,
+        )
         .await
         .map_err(crate::controllers::map_forum_error)?;
     Ok((StatusCode::CREATED, Json(category)))
@@ -277,7 +281,12 @@ pub async fn update_category(
 
     let service = runtime.category_service();
     let category = service
-        .update(tenant.id, id, forum_security(&auth), input)
+        .update(
+            super::engagement_storage(&tenant, &auth)?,
+            id,
+            forum_security(&auth),
+            input,
+        )
         .await
         .map_err(crate::controllers::map_forum_error)?;
     Ok(Json(category))
@@ -323,7 +332,11 @@ pub async fn delete_category(
 
     let service = runtime.category_service();
     service
-        .delete(tenant.id, id, forum_security(&auth))
+        .delete(
+            super::engagement_storage(&tenant, &auth)?,
+            id,
+            forum_security(&auth),
+        )
         .await
         .map_err(crate::controllers::map_forum_error)?;
     Ok(StatusCode::NO_CONTENT)

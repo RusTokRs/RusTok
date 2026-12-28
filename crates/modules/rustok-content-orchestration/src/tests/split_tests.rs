@@ -28,7 +28,7 @@ async fn split_topic_moves_replies_and_updates_category_counter() {
 
     let category = CategoryService::new(db.clone())
         .create(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             security.clone(),
             CreateCategoryInput {
                 locale: "en".to_string(),

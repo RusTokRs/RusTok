@@ -25,7 +25,7 @@ async fn taxonomy_route_registry_rejects_writes_when_legacy_route_state_is_stale
     let owner = create_category(&service, tenant_id, None, "Support", "support").await?;
     service
         .update(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             owner,
             admin(),
             UpdateCategoryInput {
@@ -45,7 +45,7 @@ async fn taxonomy_route_registry_rejects_writes_when_legacy_route_state_is_stale
 
     let canonical_collision = service
         .update(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             challenger,
             admin(),
             UpdateCategoryInput {
@@ -68,7 +68,7 @@ async fn taxonomy_route_registry_rejects_writes_when_legacy_route_state_is_stale
 
     let alias_collision = service
         .create(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             admin(),
             CreateCategoryInput {
                 locale: "en".to_string(),
@@ -113,7 +113,7 @@ async fn create_category(
 ) -> TestResult<Uuid> {
     Ok(service
         .create(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             admin(),
             CreateCategoryInput {
                 locale: "en".to_string(),

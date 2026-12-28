@@ -180,7 +180,7 @@ async fn seed_topic_and_reply(
     let admin = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
     let category = CategoryService::new(db.clone())
         .create(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             admin,
             CreateCategoryInput {
                 locale: "en".to_string(),
