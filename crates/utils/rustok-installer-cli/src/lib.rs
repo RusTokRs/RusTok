@@ -2324,7 +2324,7 @@ mod tests {
             InstallationSchema, MigrationOwner,
             execution::{
                 CapturedMigration, RestoredHistoryCandidate, RestoredHistoryRequest,
-                RestoredTargetModule,
+                RestoredTargetModule, assess_restored_installation_binding,
             },
         };
         let inventory = InstallationSchema::Standard.inventory().unwrap();
@@ -2363,6 +2363,11 @@ mod tests {
             target_manifest_sha256: "b".repeat(64),
             import_acknowledgement_sha256: "c".repeat(64),
             target_inventory_sha256: actual.clone(),
+            installation_binding: assess_restored_installation_binding(
+                captured.iter().map(|row| row.version.as_str()),
+                inventory.migrations().iter().map(String::as_str),
+            )
+            .unwrap(),
             target_modules,
             source_schema_only_contributors: schema_only_contributors.clone(),
             target_schema_only_contributors: schema_only_contributors.clone(),
@@ -2422,6 +2427,102 @@ mod tests {
             assert_eq!(verified.data[key], false);
             assert_eq!(verified.data["history"][key], false);
         }
+        // Exercise a changed-binding candidate with the actual signed linked
+        // Core target. Here the predecessor is deliberately synthetic; the
+        // physical historical archive test lives in Backup Roundtrip.
+        use rustok_migrations::execution::{
+            DeclaredInstallationBinding, InstallationBindingTransition, installation_binding,
+        };
+        let mut predecessor = candidate.request.clone();
+        predecessor
+            .captured
+            .retain(|row| !installation_binding(&row.version));
+        let pending = inventory.entries().iter().rev().find(|entry| {
+            !installation_binding(&entry.migration)
+                && entry.use_transaction != Some(false)
+                && !matches!(&entry.owner, MigrationOwner::Module {slug} if schema_only_contributors.contains(slug))
+                && !inventory.entries().iter().any(|dependent| dependent.after.contains(&entry.migration))
+        }).unwrap().migration.clone();
+        predecessor.captured.retain(|row| row.version != pending);
+        let past_marker = format!("m20250101_000000_bind_standard_scope_{}", "d".repeat(64));
+        assert!(!inventory.migrations().contains(&past_marker));
+        predecessor.captured.push(CapturedMigration {
+            version: past_marker.clone(),
+            applied_at: 123,
+            owner: MigrationOwner::Platform,
+        });
+        predecessor
+            .captured
+            .sort_by(|a, b| a.version.cmp(&b.version));
+        predecessor.steps = vec![pending.clone()];
+        predecessor.installation_binding = assess_restored_installation_binding(
+            predecessor.captured.iter().map(|row| row.version.as_str()),
+            inventory.migrations().iter().map(String::as_str),
+        )
+        .unwrap();
+        assert_eq!(
+            predecessor.installation_binding.transition,
+            InstallationBindingTransition::StandardScopeChange
+        );
+        let target_marker = match &predecessor.installation_binding.target {
+            DeclaredInstallationBinding::StandardScoped { marker } => Some(marker.clone()),
+            DeclaredInstallationBinding::Unmarked => None,
+            DeclaredInstallationBinding::Iggy => panic!("Standard inventory cannot be Iggy"),
+        };
+        let predecessor = RestoredHistoryCandidate::new(predecessor).unwrap();
+        let changed = provider
+            .execute(CommandRequest::new(
+                "install",
+                "inspect-backup-target",
+                history_args(&predecessor),
+                false,
+            ))
+            .await
+            .unwrap();
+        assert_eq!(
+            changed.data["history"]["installation_binding"]["transition"],
+            "standard_scope_change"
+        );
+        assert_eq!(
+            changed.data["history"]["migration_plan"]["pending"],
+            serde_json::json!([pending])
+        );
+        assert_eq!(
+            changed.data["history"]["migration_plan"]["retained_source_binding"]["version"],
+            past_marker
+        );
+        assert_eq!(
+            changed.data["history"]["migration_plan"]["retained_source_binding"]["applied_at"],
+            123
+        );
+        assert_eq!(
+            changed.data["history"]["migration_plan"]["deferred_target_binding"],
+            serde_json::json!(target_marker)
+        );
+        for key in [
+            "execution_authorized",
+            "restore_authorized",
+            "serving_authorized",
+        ] {
+            assert_eq!(changed.data[key], false);
+            assert_eq!(changed.data["history"][key], false);
+        }
+        let mut false_binding = predecessor.request.clone();
+        false_binding.installation_binding = candidate.request.installation_binding.clone();
+        let false_binding = RestoredHistoryCandidate::new(false_binding).unwrap();
+        assert!(
+            provider
+                .execute(CommandRequest::new(
+                    "install",
+                    "inspect-backup-target",
+                    history_args(&false_binding),
+                    false
+                ))
+                .await
+                .unwrap_err()
+                .to_string()
+                .contains("installation binding differs")
+        );
         // Rehashing a candidate cannot withdraw the linked shared schema
         // declaration or invent another unregistered contributor.
         if !schema_only_contributors.is_empty() {

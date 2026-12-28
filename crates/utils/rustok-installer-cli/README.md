@@ -683,7 +683,12 @@ receipt. A named exclusion cannot mask a registered module; a migration
 contributor not accounted for in the selected membership is refused with
 its name. All four history options are required together. Output binds the
 existing signed release evidence and the exact candidate review with all
-authority flags false.
+authority flags false. A candidate explicitly prepared for changed Standard
+scope goes through the same signed target check and the migration owner's
+read-only scope planner. Both installation declarations are re-derived,
+the retained original and deferred fresh-only markers are reported, and
+only the exact pending data steps are planned. Ordinary restore execution
+still refuses changed binding; Standard/Iggy conversion is unsupported.
 
 The raw target manifest SHA-256 is a separately selected byte identity, not
 the signed host composition hash. The candidate checksum is not a signature;
@@ -699,3 +704,5 @@ schema exclusion fails.
 
 [Installer CLI 52251676752](https://github.com/RusTokRs/RusTok/actions/runs/52251676752) on `f5edd6a` passed all 16 exact invocations, including the actual linked Core signed history review with Flex schema-only, contradictory roster and named exclusion refusal, stock base inspection/status dispatch against disposable PostgreSQL, and scoped formatting. The combined review was exercised by the linked owner test, not a standalone stock combined-command invocation.
 [Roundtrip 52251676681](https://github.com/RusTokRs/RusTok/actions/runs/52251676681) on `f5edd6a` passed all 38 exact targeted invocations and scoped formatting. The historical schema-only fixture verified fresh isolated import and two forward steps, preserved original rows, journal timestamps and object hash, and refused unexplained or forged contributors before database creation. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52251676681/artifacts/18031924272).
+
+[Installer CLI 52307134350](https://github.com/RusTokRs/RusTok/actions/runs/52307134350) on `34c0707` passed all 16 exact targeted invocations, including the separately signed actual linked Core review against a synthetic predecessor marker and an actual pending migration, exact old/deferred markers, rehashed contradiction refusal, stock base inspection/status and scoped formatting. This does not establish stock-to-stock captured source or standalone combined-command execution.

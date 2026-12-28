@@ -1079,6 +1079,19 @@ request. Unsupported layout change, changed Standard binding (separate
 scope workflow), missing/unaccounted history and unsupported pending
 nontransactional migration refuse this ordinary review.
 
+For a changed Standard composition, use `--standard-scope-full` or
+`--standard-scope-partial` instead. The latter still requires the exact
+named optional exclusions. The independently known archive digest and
+target evidence are required as above. The candidate checksum binds both
+original and target installation declarations, the complete captured
+history, and only pending data steps. Retain the old platform marker if
+present, do not run the new fresh-only marker. The linked reviewer
+independently computes both declarations, deferred marker, exact pending
+data migrations and prerequisites. Unchanged declarations in explicit
+scope mode and Standard/Iggy conversions are refused. This is diagnostic
+only; the existing receipt-bound `prepare-standard-scope-review` and signed
+isolated execution remain separate.
+
 The candidate is not an operational request: no isolated database identity
 exists yet, and execution/restore/serving flags are false. Acknowledgement
 binds its contents but is not a signature. Run the target's linked
@@ -1116,3 +1129,5 @@ this diagnostic. Removing a previously registered optional runtime while
 retaining its schema remains a separate admission policy.
 
 [Roundtrip 52251676681](https://github.com/RusTokRs/RusTok/actions/runs/52251676681) on `f5edd6a` passed all 38 exact targeted invocations and scoped formatting. The historical schema-only fixture verified fresh isolated import and two forward steps, preserved original rows, journal timestamps and object hash, and refused unexplained or forged contributors before database creation. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52251676681/artifacts/18031924272).
+
+[Roundtrip 52307134424](https://github.com/RusTokRs/RusTok/actions/runs/52307134424) on `34c0707` passed all 38 exact targeted invocations and scoped formatting. The disposable PostgreSQL fixture captured the original scope marker through the real fresh StepRunner; archive pre-import review preserved that row and timestamp, deferred the new marker, derived two pending data steps, checked named partial and wrong-mode/forged binding/steps refusal, and matched the later receipt-bound unmarked-to-scoped plan without creating a database during review. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52307134424/artifacts/18055553434).

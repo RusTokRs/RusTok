@@ -3,7 +3,7 @@ use std::{
     error::Error,
     fs::{self, File},
     io::{self, Read, Write},
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::Stdio,
     sync::Arc,
     time::Duration,
@@ -42,6 +42,21 @@ use tokio::{
 use tonic::transport::{Certificate, ClientTlsConfig, Endpoint, Identity, server::TcpIncoming};
 use uuid::Uuid;
 
+/// Hash the actual fixture executable without loading the complete image into memory.
+pub(super) fn executable_digest(executable: &Path) -> io::Result<String> {
+    let mut digest = Sha256::new();
+    let mut binary = File::open(executable)?;
+    let mut buffer = [0; 64 * 1024];
+    loop {
+        let count = binary.read(&mut buffer)?;
+        if count == 0 {
+            break;
+        }
+        digest.update(&buffer[..count]);
+    }
+    Ok(format!("sha256:{}", hex::encode(digest.finalize())))
+}
+
 pub(super) struct Fixture {
     tls_dir: PathBuf,
     executable: PathBuf,
@@ -57,20 +72,11 @@ impl Fixture {
         executable: PathBuf,
     ) -> Result<Self, Box<dyn Error + Send + Sync>> {
         let dir = std::env::var("RUSTOK_NATIVE_AGENT_TEST_TLS_DIR")?;
-        let mut digest = Sha256::new();
-        let mut binary = File::open(&executable)?;
-        let mut buffer = [0; 64 * 1024];
-        loop {
-            let count = binary.read(&mut buffer)?;
-            if count == 0 {
-                break;
-            }
-            digest.update(&buffer[..count]);
-        }
+        let digest = executable_digest(&executable)?;
         Ok(Self {
             tls_dir: dir.into(),
             executable,
-            digest: format!("sha256:{}", hex::encode(digest.finalize())),
+            digest,
         })
     }
 

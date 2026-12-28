@@ -148,11 +148,10 @@ async fn prepared_core_submits_only_for_the_verified_postgres_target()
         Err(std::env::VarError::NotPresent) => None,
         Err(error) => return Err(error.into()),
     };
+    let native_image =
+        std::env::var_os("RUSTOK_NATIVE_STARTUP_PROBE_TEST_BINARY").map(PathBuf::from);
     let stock = if stock_cli.is_some() {
-        let core = PathBuf::from(
-            std::env::var_os("RUSTOK_NATIVE_STARTUP_PROBE_TEST_BINARY")
-                .ok_or("Core server binary missing")?,
-        );
+        let core = native_image.clone().ok_or("Core server binary missing")?;
         let agent = PathBuf::from(
             std::env::var_os("RUSTOK_NATIVE_FIRST_INSTALL_AGENT_BINARY")
                 .ok_or("Core agent binary missing")?,
@@ -160,6 +159,14 @@ async fn prepared_core_submits_only_for_the_verified_postgres_target()
         let fixture = native_handoff::Fixture::from_executable(core.clone())?;
         let identity = probe_composition(&core).await?;
         Some((core, agent, fixture, identity))
+    } else {
+        None
+    };
+    // The same image selector supports a bounded prepared-only acceptance.
+    // Supplying it without a stock CLI never launches the serving/agent path.
+    // Observe the selected executable without modifying the caller's artifact.
+    let prepared_image = if stock.is_none() {
+        native_image.map(|image| image.canonicalize()).transpose()?
     } else {
         None
     };
@@ -219,13 +226,22 @@ async fn prepared_core_submits_only_for_the_verified_postgres_target()
         }
         if stock.is_none() {
             std::fs::write(&agent, "agent identity fixture")?;
-            // A real test process implements only the bounded startup
-            // challenge. It never serves or connects to PostgreSQL.
-            std::fs::write(&monolith, br#"#!/bin/sh
+            if let Some(image) = &prepared_image {
+                std::fs::copy(image, &monolith)?;
+            } else {
+                // A real test process implements only the bounded startup
+                // challenge. It never serves or connects to PostgreSQL.
+                std::fs::write(&monolith, br#"#!/bin/sh
 test "$1" = native-startup-probe || exit 1
 printf '{"nonce":"%s","composition_revision":"rustok-distribution@prepared-core-fixture","composition_hash":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}' "$2"
 "#)?;
+            }
         }
+        let prepared_identity = if prepared_image.is_some() {
+            Some(probe_composition(&monolith).await?)
+        } else {
+            None
+        };
         let operations = OperationsToolReleasePayload {
             contract: OPERATIONS_TOOL_RELEASE_CONTRACT.into(),
             release_id: Uuid::new_v4(),
@@ -294,9 +310,11 @@ printf '{"nonce":"%s","composition_revision":"rustok-distribution@prepared-core-
         .await?;
         let artifact_digest = match &stock {
             Some((_, _, fixture, _)) => fixture.digest.clone(),
-            None => hash(&std::fs::read(&monolith)?),
+            None => native_handoff::executable_digest(&monolith)?,
         };
         let (binding, base_key) = if let Some((_, _, _, identity)) = &stock {
+            signed_base_distribution_for(artifact_digest.clone(), &identity.composition_revision, &identity.composition_hash)?
+        } else if let Some(identity) = &prepared_identity {
             signed_base_distribution_for(artifact_digest.clone(), &identity.composition_revision, &identity.composition_hash)?
         } else {
             signed_base_distribution_for(
@@ -711,7 +729,7 @@ exec /bin/sleep 60
 "#, hanging_pid.display()))?;
         let hanging_digest = hash(&std::fs::read(&hanging_image)?);
         let (hanging_binding, _) = signed_base_distribution_for(
-            hanging_digest.clone(), "rustok-distribution@prepared-core-fixture", &"a".repeat(64),
+            hanging_digest.clone(), &receipt.payload.host_composition_revision, &receipt.payload.host_composition_hash,
         )?;
         let mut hanging_plan = plan.clone();
         hanging_plan.topology = hanging_plan.topology.bind_distribution(hanging_binding.clone());
@@ -776,13 +794,16 @@ exec /bin/sleep 60
                 .contains("already holds the Core target reservation"),
             "{busy}"
         );
-        let saved_monolith = std::fs::read(&files.monolith)?;
+        // Preserve the private staged image by moving it, never truncate the
+        // supplied executable or retain an entire native binary in memory.
+        let saved_monolith = tmp.path().join("core-staged-original");
+        std::fs::rename(&files.monolith, &saved_monolith)?;
         std::fs::write(&files.monolith, b"changed after private startup probe")?;
         let changed = deployment.confirm_distribution_target(&target_db, &request, &proof)
             .await.expect_err("changed staged bytes must not reach the first migration");
         assert!(changed.to_string().contains("does not match the signed Core preparation"), "{changed}");
         assert_postgres_table_missing(&target_db, "users").await?;
-        std::fs::write(&files.monolith, &saved_monolith)?;
+        std::fs::rename(&saved_monolith, &files.monolith)?;
 
         let wrong = deployment
             .confirm_distribution_target(&wrong_db, &request, &proof)
@@ -805,12 +826,13 @@ exec /bin/sleep 60
         let deploy = distribution_deployment_request(&plan, &request, proof, Uuid::new_v4())?;
         let owner = ModuleControlPlane::new(target_db.clone())
             .static_distribution_rollout(FixtureAuthority(actor), MonolithFixtureTopology);
+        std::fs::rename(&files.monolith, &saved_monolith)?;
         std::fs::write(&files.monolith, b"changed before rollout")?;
         let changed = deployment.deploy_distribution(&target_db, deploy.clone()).await
             .expect_err("changed staged bytes must not submit rollout");
         assert!(changed.to_string().contains("does not match the signed Core preparation"), "{changed}");
         assert!(owner.state().await?.desired_id.is_none());
-        std::fs::write(&files.monolith, &saved_monolith)?;
+        std::fs::rename(&saved_monolith, &files.monolith)?;
         let stopped = deployment
             .deploy_distribution(&target_db, deploy.clone())
             .await
@@ -835,6 +857,12 @@ exec /bin/sleep 60
             ModuleStaticDistributionRolloutStatus::Preparing
         );
         assert!(state.observed_id.is_none());
+        let [assignment] = rollout.assignments.as_slice() else {
+            return Err("prepared Core must have exactly one monolith assignment".into());
+        };
+        assert_eq!(assignment.role, ModuleStaticDistributionRole::Monolith);
+        assert_eq!(assignment.candidate_artifact_digest, preparation.payload.artifact_digest);
+        assert!(assignment.health_evidence.is_none());
         let stopped = deployment
             .deploy_distribution(&target_db, deploy)
             .await
@@ -845,6 +873,14 @@ exec /bin/sleep 60
                 .contains("Modules accepted the Core rollout")
         );
         assert_eq!(owner.state().await?.desired_id, Some(id));
+        if let (Some(image), Some(identity)) = (&prepared_image, &prepared_identity) {
+            rustok_runtime::verify_native_artifact_digest(image, &preparation.payload.artifact_digest)?;
+            assert_eq!(receipt.payload.host_composition_revision, identity.composition_revision);
+            assert_eq!(receipt.payload.host_composition_hash, identity.composition_hash);
+            writeln!(std::io::stdout().lock(),
+                "PASS: prepared monolith {} {} {} bound to one Preparing rollout; no serving observation",
+                preparation.payload.artifact_digest, identity.composition_revision, identity.composition_hash)?;
+        }
 
         process.terminate().await?;
         Ok::<(), Box<dyn Error + Send + Sync>>(())

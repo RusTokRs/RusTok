@@ -2587,6 +2587,43 @@ including source replacement after private snapshot, symlink refusal,
 exact challenge and confirmed cancellation. This is not a production Core
 executable or readiness claim.
 
+The bounded Prepared Core case now also accepts the genuine linked monolith
+through the existing `RUSTOK_NATIVE_STARTUP_PROBE_TEST_BINARY` selector,
+without selecting the stock CLI/serving pilot. It copies the image to private
+staging before deliberate tampering; the original artifact remains unchanged.
+The existing PostgreSQL owner must retain one Preparing monolith assignment
+with precisely that artifact digest, no health evidence and no observed
+serving. This is the same provider and owner path, not a second deployment
+writer.
+
+Actual Linux x86_64 Core development build from locked source on base
+`34c0707a2447a2590c549d9efc3a89d9b57a2918`, with
+`modules.browser-smoke.toml` (SHA-256
+`cc3f6ffc86308f9f620410939a8a497ccdbf96417f9e223450f26e45e3e81590`),
+`cargo build --locked -p rustok-server --bin rustok-server
+--no-default-features --features redis-cache,mod-translation`:
+386 MiB ELF SHA-256
+`8ae082b6db1ffc8357cbb66f9425444121be6cc48d8ae7f7f0d8c5b631e5fd87`;
+locked build transcript
+`d9567ab80a3c9985cb45ea2318d068a5c180633eabc0188be725f04b71ac62b8`.
+Actual credential-free nonce probe returned `rustok-distribution@0.1.0`
+and composition SHA-256
+`fe4ea9affe216d375b05ef8464eab2b84a70e8651ed662a88f3671edf9138c7c`.
+The exact Prepared Core PostgreSQL 17.12 case ran against this image and an
+independently built mTLS controller (SHA-256
+`f88d4c600a1a734b4b49920721064c6d8a30ed53cb7a71d26b702fe3dfa15a13`),
+**1/1 PASS** (31.99s, runtime log SHA-256
+`99ce47cf8c36cee73e292cd59d5153ce0f51d8ad14974b6fb63efdb36f37db69`).
+This includes the actual native identity at both preparation and rollout,
+wrong signed composition and target rejection, expiry settlement, recovery
+archive rehearsal, tamper rejection, exclusive reservation, exact assignment
+digest and no second rollout. The original Core file hash was rechecked
+after the run. Only Preparing is proven: this is not an optimized release
+artifact, production admission, actual serving activation or a production
+KMS/OCI deployment. The full stock CLI/native-agent serving pilot remains
+separate. The subsequent main refresh `59332deb79af09937113cffb1c53a9aa70278eea`
+changed only unrelated documentation.
+
 ### Flex donor profile (opt-in, conformity gate)
 
 The generated owner integration guide now points to the

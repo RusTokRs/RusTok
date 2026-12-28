@@ -46,6 +46,7 @@ pub struct RestoredHistoryRequest {
     pub target_manifest_sha256: String,
     pub import_acknowledgement_sha256: String,
     pub target_inventory_sha256: String,
+    pub installation_binding: RestoredInstallationBindingReview,
     pub target_modules: Vec<RestoredTargetModule>,
     pub source_schema_only_contributors: Vec<String>,
     pub target_schema_only_contributors: Vec<String>,
@@ -74,6 +75,9 @@ impl RestoredHistoryCandidate {
         ]
         .iter()
         .all(|value| valid_digest(value))
+            || request.installation_binding.execution_authorized
+            || request.installation_binding.transition
+                == InstallationBindingTransition::UnsupportedLayoutChange
             || request.captured.is_empty()
             || request.captured.len().saturating_add(request.steps.len()) > MAX_HISTORY
             || request.target_modules.is_empty()
@@ -185,6 +189,7 @@ pub struct RestoredHistoryReview {
     pub target_manifest_sha256: String,
     pub import_acknowledgement_sha256: String,
     pub target_inventory_sha256: String,
+    pub installation_binding: RestoredInstallationBindingReview,
     pub target_modules: Vec<RestoredTargetModule>,
     pub source_schema_only_contributors: Vec<String>,
     pub target_schema_only_contributors: Vec<String>,
@@ -244,8 +249,33 @@ pub fn review_restored_history_candidate(
     {
         return Err(invalid("reviewed schema-only contributors differ from linked inventory or captured history"));
     }
-    let migration_plan =
-        plan_restored_migrations(inventory, &request.captured, &request.excluded_modules)?;
+    let binding = assess_restored_installation_binding(
+        request.captured.iter().map(|row| row.version.as_str()),
+        inventory.migrations().iter().map(String::as_str),
+    )?;
+    if binding != request.installation_binding {
+        return Err(invalid(
+            "pre-import installation binding differs from linked inventory or captured history",
+        ));
+    }
+    let migration_plan = match binding.transition {
+        InstallationBindingTransition::SameDeclaration => {
+            plan_restored_migrations(inventory, &request.captured, &request.excluded_modules)?
+        }
+        InstallationBindingTransition::StandardScopeChange => {
+            review_standard_scope_migrations(
+                inventory,
+                &request.captured,
+                &request.excluded_modules,
+            )?
+            .migration_plan
+        }
+        InstallationBindingTransition::UnsupportedLayoutChange => {
+            return Err(invalid(
+                "installation schema layout conversion is unsupported",
+            ));
+        }
+    };
     if migration_plan.pending != request.steps {
         return Err(invalid(
             "pre-import steps differ from exact linked target plan",
@@ -257,6 +287,7 @@ pub fn review_restored_history_candidate(
         target_manifest_sha256: request.target_manifest_sha256.clone(),
         import_acknowledgement_sha256: request.import_acknowledgement_sha256.clone(),
         target_inventory_sha256: request.target_inventory_sha256.clone(),
+        installation_binding: binding,
         target_modules: request.target_modules.clone(),
         source_schema_only_contributors: request.source_schema_only_contributors.clone(),
         target_schema_only_contributors: target_schema_only,
@@ -623,15 +654,15 @@ const IGGY_BINDING: &str = "m20250101_000000_bind_iggy_installation_schema";
 /// A declaration observed in the source journal or target inventory. Absence
 /// of a marker is the historical unmarked Standard *candidate*, not proof
 /// of schema compatibility or of the actual backend.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum DeclaredInstallationBinding {
     Unmarked,
     StandardScoped { marker: String },
     Iggy,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum InstallationBindingTransition {
     SameDeclaration,
@@ -639,7 +670,8 @@ pub enum InstallationBindingTransition {
     UnsupportedLayoutChange,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct RestoredInstallationBindingReview {
     pub source: DeclaredInstallationBinding,
     pub target: DeclaredInstallationBinding,

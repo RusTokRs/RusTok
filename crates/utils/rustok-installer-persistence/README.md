@@ -240,6 +240,30 @@ externally supplied managed Core pilot remains borrowed, not destroyed.
 The scoped Test utilities workflow compiles the fixture without running
 the heavy native/TLS/backup/restore scenarios.
 
+For the bounded prepared-only Core acceptance, provide an actual independently
+built Core `rustok-server` as `RUSTOK_NATIVE_STARTUP_PROBE_TEST_BINARY` without
+`RUSTOK_STOCK_INSTALL_CLI_BINARY`. Select `modules.browser-smoke.toml` and
+the exact pilot Core features (`redis-cache,mod-translation`), without default
+features. Supply the existing disposable PostgreSQL fixture administrator URL
+(`RUSTOK_PREPARED_CORE_TEST_ADMIN_URL`), PostgreSQL tools directory
+(`RUSTOK_PREPARED_CORE_TEST_PG_BIN`), built artifact controller
+(`RUSTOK_PREPARED_CORE_TEST_CONTROLLER`) and isolated mTLS identities
+(`RUSTOK_INSTALLER_CONTROLLER_TEST_TLS_DIR`).
+
+```sh
+cargo test --locked -p rustok-installer-persistence --no-default-features \
+  --test postgres_base_distribution_import \
+  prepared_core_submits_only_for_the_verified_postgres_target -- --ignored --exact --nocapture
+```
+
+The test copies the supplied monolith into private staging before its
+intentional tampering tests, signs its actual startup identity, verifies the
+same existing provider and checks exactly one owner Preparing assignment for
+the signed image, with no health or serving observation. A supplied binary is
+never overwritten. The process-only shell fixture remains the lightweight test
+when no image is supplied. The separate stock CLI branch is still the managed
+serving pilot, not part of the bounded preparation proof.
+
 ## Fixed installation identity
 
 `installed_tenant_id` returns the unique non-nil UUID across completed

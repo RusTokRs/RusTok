@@ -191,6 +191,7 @@ pub fn preview_restored_history(
     target_plan: &Path,
     target_evidence_dir: &Path,
     excluded_modules: Option<&[String]>,
+    review_scope_change: bool,
 ) -> Result<RestoredHistoryCandidate> {
     ensure!(
         expected_archive_sha256.len() == 64
@@ -224,7 +225,7 @@ pub fn preview_restored_history(
         target,
         target_plan,
         target_evidence_dir,
-        false,
+        review_scope_change,
     )?)
     .context("construct pre-import migration history candidate")
 }
@@ -421,8 +422,10 @@ fn derive_history_request(
             && installation_binding(&row.version)
         {
             ensure!(
-                owner == MigrationOwner::Platform,
-                "historical Standard binding requires platform contributor evidence"
+                owner == MigrationOwner::Platform
+                    && evidence.local_links_checked
+                    && evidence.local_source_sha256.is_some(),
+                "historical Standard binding requires local platform contributor evidence"
             );
         } else if absent.contains(row.version.as_str()) {
             ensure!(
@@ -454,6 +457,7 @@ fn derive_history_request(
         target_manifest_sha256: target.declared_manifest_sha256.clone(),
         import_acknowledgement_sha256: reviewed.acknowledgement_sha256.clone(),
         target_inventory_sha256: names.target_inventory_sha256,
+        installation_binding: names.installation_binding_review,
         target_modules,
         source_schema_only_contributors: identity.source_schema_only_contributors,
         target_schema_only_contributors,
