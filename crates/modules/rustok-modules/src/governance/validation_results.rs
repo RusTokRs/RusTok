@@ -113,8 +113,8 @@ pub(crate) async fn require_claimed_result_revision(
     };
     let max_advance = match origin {
         ModulePublicationArtifactOrigin::PlatformBuilt => 2,
-        ModulePublicationArtifactOrigin::AlloyAuthored => 1,
-        ModulePublicationArtifactOrigin::ExternalPrebuilt => 0,
+        ModulePublicationArtifactOrigin::AlloyAuthored
+        | ModulePublicationArtifactOrigin::ExternalPrebuilt => 1,
     };
     if expected < claimed || expected - claimed > max_advance {
         return Err(conflict());
@@ -275,6 +275,18 @@ impl SeaOrmModuleGovernanceService {
             },
         )
         .await?;
+        if artifact_origin == ModulePublicationArtifactOrigin::ExternalPrebuilt
+            && command.outcome == ModuleValidationJobResultOutcome::Passed
+        {
+            let proof = current_platform_admission_sql(artifact_origin, "e", "r");
+            if tx.query_one_raw(Statement::from_sql_and_values(
+                backend.db_backend(),
+                format!("SELECT 1 FROM registry_publication_evidence e JOIN registry_publish_requests r ON r.id=e.request_id WHERE r.id={} AND e.validation_job_id={} AND ({proof}) LIMIT 1", mark(1), mark(2)),
+                vec![request_id.clone().into(), command.validation_job_id.clone().into()],
+            )).await.map_err(store_error)?.is_none() {
+                return Err(ModuleGovernanceError::PublishRequestMissingExternalPlatformAdmission);
+            }
+        }
         let live_lease = validation_job_lease_live_sql(backend, "");
         let last_error = errors.first().cloned();
         let actor = validation_stage_actor_label(&command.actor_principal)?;

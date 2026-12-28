@@ -13,8 +13,13 @@ The default offline tool remains independent of the Backup control store.
 With `--features catalog-control`, the explicit command
 `catalog-register --archive-sha256 <expected-sha256> <archive.tar>`
 verifies the complete stream, compares its expected digest, and registers
-manifest-derived facts through the typed [Backup owner API](../../modules/rustok-backup/README.md).
+manifest-derived facts and bounded diagnostic module/journal passport atomically
+through the typed [Backup owner API](../../modules/rustok-backup/README.md).
 The caller supplies trusted independent control database configuration.
+Existing independent catalogs require `init-catalog-passports --confirm`
+and exact verified re-registration of historical archives to populate their
+passport; no original archive or registration is modified. The offline
+control CLI reads the diagnostic passport by exact archive SHA-256.
 Catalog registration is an inventory observation, not a coordinated capture,
 provenance or availability receipt, and never grants restoration or serving.
 [Run 52013775613](https://github.com/RusTokRs/RusTok/actions/runs/52013775613) on `c6999da2` passed 21 targeted invocations and formatting, including real archive registration, wrong-digest and truncated-stream refusal, exact replay and the distinct valid padded stream. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52013775613/artifacts/17937003583).
@@ -204,7 +209,7 @@ keeps this library and standalone CLI runnable independently of the server.
 The target native Backup module is mandatory Core; it will manage schedules,
 recovery inventory, retention, authorization and operation receipts via the same
 typed archive implementation, with connected CLI and both Admin clients.
-The independent schedule, catalog, holds and retention review backend exists. Runtime module registration, automatic fence/staging and mounted UI remain pending.
+The independent schedule, catalog, holds and retention review backend exists. Mandatory Core registration and the bounded health diagnostic are verified; the standalone executor supports pinned Local Storage staging, scoped PostgreSQL table fencing and explicit managed Docker drain/reconciliation. Production deployment, complete external writer coverage, connected Admin surfaces and privileged action admission remain open.
 
 The intended operator experience is install the required RusTok composition,
 select a recovery point, preview the replacement, and restore its data. The
@@ -1041,3 +1046,11 @@ logic is available:
 No timer in an application web request, production service installation,
 automatic external fleet authority, RBAC or serving admission is implied.
 [Run 52081093376](https://github.com/RusTokRs/RusTok/actions/runs/52081093376) on `73f3e978` passed all 26 exact targeted invocations and scoped formatting. The real standalone worker waited on the database clock, acquired the due claim, received SIGTERM while the claim was outstanding and completed archive publication and writer resumption before exiting successfully. Idle and blocked ticks accepted deliberately invalid source configuration without invoking capture. [Redacted roundtrip evidence](https://github.com/RusTokRs/RusTok/actions/runs/52081093376/artifacts/17965096807).
+
+The same exact scheduled capture CI fixture now also requires a cold restore
+of its byte-identical published archive into a newer synthetic composition,
+with the original vault copy absent and both disposable source and control
+databases refusing connections. The new target must preserve historical
+journal rows and object hashes, apply only the two reviewed new migrations,
+and exclude later source data and objects. The original source and control
+publication must survive unchanged. [Roundtrip 52116387575](https://github.com/RusTokRs/RusTok/actions/runs/52116387575) on `88e5dbb` passed all 29 exact invocations and scoped formatting, including the cold-restore receipt (2 captured journal rows, 4 restored rows, 2 verified objects, unchanged original publication and source, no serving authority). [Roundtrip 52117187064](https://github.com/RusTokRs/RusTok/actions/runs/52117187064) on `e9efc3c` repeated the same successful proof among all 30 exact invocations. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52117187064/artifacts/17978893873). This does not authorize serving, cutover or production recovery.

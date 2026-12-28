@@ -520,9 +520,11 @@ impl CommentsService {
                 .upsert_body_in_tx(txn, storage, comment_id, &locale, body)
                 .await?
             {
-                let mut active: comment::ActiveModel = Default::default();
-                active.revision = Set(next_comment_revision(existing.revision)?);
-                active.updated_at = Set(Utc::now().into());
+                let active = comment::ActiveModel {
+                    revision: Set(next_comment_revision(existing.revision)?),
+                    updated_at: Set(Utc::now().into()),
+                    ..Default::default()
+                };
                 write_locked_comment(txn, storage, &existing, active).await?;
 
                 self.publish_comment_updated_in_tx(
@@ -620,10 +622,12 @@ impl CommentsService {
 
         let revision = next_comment_revision(existing.revision)?;
         let author_id = existing.author_id;
-        let mut active: comment::ActiveModel = Default::default();
-        active.revision = Set(revision);
-        active.deleted_at = Set(Some(Utc::now().into()));
-        active.updated_at = Set(Utc::now().into());
+        let active = comment::ActiveModel {
+            revision: Set(revision),
+            deleted_at: Set(Some(Utc::now().into())),
+            updated_at: Set(Utc::now().into()),
+            ..Default::default()
+        };
         write_locked_comment(txn, storage, &existing, active).await?;
         comment_thread::refresh_counters_on_locked_thread(txn, storage, thread.id).await?;
         self.publish_comment_deleted_in_tx(
@@ -1206,10 +1210,12 @@ impl CommentsService {
             let old_status = comment_status_wire(existing.status.into());
             let new_status = comment_status_wire(status);
 
-            let mut active: comment::ActiveModel = Default::default();
-            active.revision = Set(next_comment_revision(existing.revision)?);
-            active.status = Set(status.into());
-            active.updated_at = Set(Utc::now().into());
+            let active = comment::ActiveModel {
+                revision: Set(next_comment_revision(existing.revision)?),
+                status: Set(status.into()),
+                updated_at: Set(Utc::now().into()),
+                ..Default::default()
+            };
             write_locked_comment(txn, storage, &existing, active).await?;
 
             self.publish_comment_status_changed_in_tx(

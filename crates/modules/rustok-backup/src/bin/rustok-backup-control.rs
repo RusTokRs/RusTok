@@ -25,6 +25,12 @@ async fn run() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             ledger.close().await?;
             println!("independent Backup catalog initialized");
         }
+        [command, confirm] if command == "init-catalog-passports" && confirm == "--confirm" => {
+            let ledger = RecoveryLedger::connect(ControlDatabaseConfig::from_env()?).await?;
+            ledger.initialize_catalog_passports().await?;
+            ledger.close().await?;
+            println!("independent Backup catalog passport schema initialized");
+        }
         [command, confirm] if command == "init-vaults" && confirm == "--confirm" => {
             let ledger = RecoveryLedger::connect(ControlDatabaseConfig::from_env()?).await?;
             ledger.initialize_vaults().await?;
@@ -36,6 +42,24 @@ async fn run() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             ledger.initialize_schedule().await?;
             ledger.close().await?;
             println!("independent Backup schedule schema initialized");
+        }
+        [command, confirm] if command == "init-manual-requests" && confirm == "--confirm" => {
+            let ledger = RecoveryLedger::connect(ControlDatabaseConfig::from_env()?).await?;
+            ledger.initialize_manual_requests().await?;
+            ledger.close().await?;
+            println!("independent Backup manual request schema initialized");
+        }
+        [command, confirm] if command == "init-manual-claims" && confirm == "--confirm" => {
+            let ledger = RecoveryLedger::connect(ControlDatabaseConfig::from_env()?).await?;
+            ledger.initialize_manual_claims().await?;
+            ledger.close().await?;
+            println!("independent Backup manual claim origin initialized");
+        }
+        [command, flag, id] if command == "manual-request-status" && flag == "--request-id" => {
+            let ledger = RecoveryLedger::connect(ControlDatabaseConfig::from_env()?).await?;
+            let status = ledger.manual_capture_status(Uuid::parse_str(id)?).await;
+            ledger.close().await?;
+            println!("{}", serde_json::to_string_pretty(&status?)?);
         }
         [command, confirm] if command == "init-capture-publication" && confirm == "--confirm" => {
             let ledger = RecoveryLedger::connect(ControlDatabaseConfig::from_env()?).await?;
@@ -61,9 +85,9 @@ async fn run() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             ledger.close().await?;
             println!("{}", serde_json::to_string_pretty(&result?)?);
         }
-        [command, flag, id] if command == "schedule-publication" && flag == "--claim-id" => {
+        [command, flag, id] if command == "capture-publication" && flag == "--claim-id" => {
             let ledger = RecoveryLedger::connect(ControlDatabaseConfig::from_env()?).await?;
-            let result = ledger.scheduled_publication(Uuid::parse_str(id)?).await;
+            let result = ledger.capture_publication(Uuid::parse_str(id)?).await;
             ledger.close().await?;
             println!("{}", serde_json::to_string_pretty(&result?)?);
         }
@@ -113,7 +137,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             println!("{}", serde_json::to_string_pretty(&result?)?);
         }
         [command, claim_flag, claim, actor_flag, actor, confirm]
-            if command == "schedule-abandon"
+            if command == "capture-abandon"
                 && claim_flag == "--claim-id"
                 && actor_flag == "--actor-id"
                 && confirm == "--confirm-no-capture-running" =>
@@ -219,6 +243,13 @@ async fn run() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             let record = record?.ok_or_else(|| io::Error::other("archive not found"))?;
             println!("{}", serde_json::to_string_pretty(&record)?);
         }
+        [command, flag, digest] if command == "archive-passport" && flag == "--sha256" => {
+            let ledger = RecoveryLedger::connect(ControlDatabaseConfig::from_env()?).await?;
+            let passport = ledger.archive_passport(digest).await;
+            ledger.close().await?;
+            let passport = passport?.ok_or_else(|| io::Error::other("archive not found"))?;
+            println!("{}", serde_json::to_string_pretty(&passport)?);
+        }
         [command] if command == "archives" => {
             list_archives(None).await?;
         }
@@ -236,7 +267,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         }
         _ => {
             return Err(io::Error::other(
-                "usage: rustok-backup-control init --confirm | init-catalog --confirm | init-vaults --confirm | status --operation-id <uuid> | archive --sha256 <sha256> | archives [--after <sha256>] | init-retention --confirm | hold --archive-sha256 <sha256> --hold-id <uuid> --actor-id <uuid> --reason <manual|investigation|recovery_drill> | release-hold --archive-sha256 <sha256> --hold-id <uuid> --actor-id <uuid> --confirm | hold-status --hold-id <uuid> | archive-holds --archive-sha256 <sha256> [--after <uuid>] | retention-preview --keep-latest <count> --minimum-age-days <days> [--after <sha256>] | init-schedule --confirm | init-capture-publication --confirm | init-writer-drain --confirm | init-writer-reconciliation --confirm | writer-drain-status --claim-id <uuid> | schedule-publication --claim-id <uuid> | schedule-status | schedule-set --request-id <uuid> --actor-id <uuid> --expected-revision <n> --enabled <true|false> --first-due-epoch <utc-seconds> --interval-hours <hours> --vault-id <uuid> | schedule-abandon --claim-id <uuid> --actor-id <uuid> --confirm-no-capture-running",
+                "usage: rustok-backup-control init --confirm | init-catalog --confirm | init-catalog-passports --confirm | archive-passport --sha256 <sha256> | init-vaults --confirm | status --operation-id <uuid> | archive --sha256 <sha256> | archives [--after <sha256>] | init-retention --confirm | hold --archive-sha256 <sha256> --hold-id <uuid> --actor-id <uuid> --reason <manual|investigation|recovery_drill> | release-hold --archive-sha256 <sha256> --hold-id <uuid> --actor-id <uuid> --confirm | hold-status --hold-id <uuid> | archive-holds --archive-sha256 <sha256> [--after <uuid>] | retention-preview --keep-latest <count> --minimum-age-days <days> [--after <sha256>] | init-schedule --confirm | init-manual-requests --confirm | init-manual-claims --confirm | manual-request-status --request-id <uuid> | init-capture-publication --confirm | init-writer-drain --confirm | init-writer-reconciliation --confirm | writer-drain-status --claim-id <uuid> | capture-publication --claim-id <uuid> | schedule-status | schedule-set --request-id <uuid> --actor-id <uuid> --expected-revision <n> --enabled <true|false> --first-due-epoch <utc-seconds> --interval-hours <hours> --vault-id <uuid> | capture-abandon --claim-id <uuid> --actor-id <uuid> --confirm-no-capture-running",
             )
             .into());
         }

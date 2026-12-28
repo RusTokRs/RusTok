@@ -1,0 +1,120 @@
+name: Platform Backup Admin
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/platform-backup-admin.yml'
+      - 'crates/modules/rustok-backup/admin/**'
+      - 'crates/modules/rustok-backup/ports/**'
+      - 'crates/modules/rustok-backup/rustok-module.toml'
+      - 'apps/admin/src/app/modules/mod.rs'
+      - 'apps/next-admin/packages/backup/**'
+      - 'apps/next-admin/src/app/dashboard/backup/**'
+      - 'apps/next-admin/tests/grid/backup.test.tsx'
+      - 'apps/next-admin/tests/backup-admin/**'
+      - 'apps/next-admin/playwright.backup-admin.config.ts'
+      - 'scripts/verify/prepare-backup-browser-fixture.sh'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: platform-backup-admin-${{ github.sha }}
+  cancel-in-progress: false
+
+env:
+  RUSTUP_TOOLCHAIN: '1.100.1'
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_TERM_COLOR: never
+  CARGO_BUILD_JOBS: '2'
+
+jobs:
+  leptos-catalog:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      RUSTOK_MODULES_MANIFEST: ${{ github.workspace }}/modules.browser-smoke.toml
+      SQLX_OFFLINE: 'true'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
+        with:
+          toolchain: '1.100.1'
+          targets: wasm32-unknown-unknown
+          components: rustfmt
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          shared-key: platform-backup-admin
+      - name: Exact owner cursor, localized table and native authority checks
+        shell: bash
+        run: |
+          set -euo pipefail
+          for test in model::tests::cursor_history_uses_exact_previous_pages core::tests::catalog_columns_and_error_states_are_localized transport::native_server_adapter::tests::native_overview_requires_real_host_scope ui::leptos::tests::shared_grid_renders_exact_catalog_page_and_russian_labels model::schedule_tests::schedule_draft_uses_utc_review_and_exact_request_identity transport::native_server_adapter::schedule_native_refuses_missing_manage_scope transport::native_server_adapter::manual_native_refuses_missing_manage_scope manual::tests::lost_response_retains_exact_id_until_observed_terminal; do
+            cargo test --locked -p rustok-backup-admin --features ssr --lib "$test" -- --exact | tee "$RUNNER_TEMP/backup-admin.log"
+            grep -Fq 'test result: ok. 1 passed; 0 failed;' "$RUNNER_TEMP/backup-admin.log"
+          done
+      - name: Match schedule settings and exact mutation receipt
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --locked -p rustok-backup-ports --lib graphql::schedule_tests::settings_and_receipt_refuse_partial_or_redirected_evidence -- --exact | tee "$RUNNER_TEMP/backup-schedule-wire.log"
+          grep -Fq 'test result: ok. 1 passed; 0 failed;' "$RUNNER_TEMP/backup-schedule-wire.log"
+      - name: Match exact manual admission and publication status
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --locked -p rustok-backup-ports --lib graphql::manual_tests::manual_status_rejects_redirected_or_incomplete_publication -- --exact | tee "$RUNNER_TEMP/backup-manual-wire.log"
+          grep -Fq 'test result: ok. 1 passed; 0 failed;' "$RUNNER_TEMP/backup-manual-wire.log"
+      - name: Verify CSR and hydration compile without owner database runtime
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo check --locked -p rustok-backup-admin --no-default-features --features csr --target wasm32-unknown-unknown
+          cargo check --locked -p rustok-backup-admin --no-default-features --features hydrate --target wasm32-unknown-unknown
+          cargo tree --locked -p rustok-backup-admin --no-default-features --features csr --target wasm32-unknown-unknown --edges normal > "$RUNNER_TEMP/csr-graph.log"
+          if grep -E 'rustok-backup v|sea-orm|sqlx|async-graphql' "$RUNNER_TEMP/csr-graph.log"; then exit 1; fi
+      - name: Actual compiled Core Admin registration and owner locale
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --locked -p rustok-admin --no-default-features --features ssr --lib app::modules::backup_registry_tests::backup_is_mounted_in_core_and_uses_owner_localization -- --exact | tee "$RUNNER_TEMP/backup-mount.log"
+          grep -Fq 'test result: ok. 1 passed; 0 failed;' "$RUNNER_TEMP/backup-mount.log"
+      - name: Scoped formatting
+        run: rustfmt --check --edition 2024 --config skip_children=true $(find crates/modules/rustok-backup/admin/src -name '*.rs') crates/modules/rustok-backup/ports/src/graphql.rs crates/modules/rustok-backup/ports/src/lib.rs crates/modules/rustok-backup/cli/src/transport.rs apps/admin/src/app/modules/mod.rs
+
+  next-catalog:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/next-admin/package-lock.json
+      - name: Install locked Next Admin dependencies
+        run: npm ci --prefix apps/next-admin --no-audit --no-fund
+      - name: Exact Backup owner operation and permission outcomes
+        working-directory: apps/next-admin
+        run: node --experimental-strip-types --test packages/backup/src/backup.test.mjs
+      - name: Actual shared grid with Russian locale and lossless catalog facts
+        working-directory: apps/next-admin
+        run: TSX_TSCONFIG_PATH=tests/grid/tsconfig.json npx --no-install tsx --test tests/grid/backup.test.tsx
+      - name: Typecheck host and Backup package
+        working-directory: apps/next-admin
+        run: npm run typecheck
+      - name: Lint Backup package and route
+        working-directory: apps/next-admin
+        run: npx --no-install eslint packages/backup/src src/app/dashboard/backup/page.tsx
+
+  backup-browser:
+    uses: ./.github/workflows/rust-host-browser-smoke.yml
+    with:
+      core_backup_catalog: true

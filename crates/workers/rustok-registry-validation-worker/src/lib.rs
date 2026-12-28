@@ -15,6 +15,7 @@ use rustok_build_publication::{
 use rustok_modules::{
     ArtifactAdmissionLimits, MODULE_PUBLISH_ALLOY_WORKSPACE_MAX_BYTES,
     ModuleAlloyPublicationEvidenceCommand, ModuleAlloyPublicationEvidenceProducer,
+    ModuleExternalPublicationEvidenceCommand, ModuleExternalPublicationEvidenceProducer,
     ModuleGovernanceAutomatedCheck, ModulePlatformPublicationEvidenceCommand,
     ModulePlatformPublicationEvidenceProducer, ModulePublicationArtifactOrigin,
     ModulePublicationArtifactRegistryProvider, ModulePublicationRegistryError,
@@ -22,7 +23,8 @@ use rustok_modules::{
     ModuleValidationJobResultCommand, ModuleValidationJobResultOutcome,
     ModuleValidationJobRetryCommand, OciArtifactPublicationBundle, OciArtifactPublicationTarget,
     OciArtifactReference, OciDistributionArtifactRegistry, OciRhaiWorkspacePublicationProvenance,
-    SeaOrmModuleGovernanceService, validate_module_publish_artifact,
+    SeaOrmModuleGovernanceService, external_artifact_identity_from_bundle,
+    validate_module_publish_artifact,
 };
 use rustok_storage::StorageRuntime;
 
@@ -65,7 +67,11 @@ pub(crate) fn successful_validation_checks(
                 "Independent platform admission of the signed Alloy OCI package passed.",
             ));
         }
-        ModulePublicationArtifactOrigin::ExternalPrebuilt => {}
+        ModulePublicationArtifactOrigin::ExternalPrebuilt => checks.push(automated_check(
+            "external_platform_admission",
+            "passed",
+            "Independent platform admission of the reviewed external OCI package passed.",
+        )),
     }
     checks
 }
@@ -126,7 +132,15 @@ fn push_origin_failed_checks(
                 "Not recorded because the signed Alloy OCI package was not fully admitted.",
             ));
         }
-        ModulePublicationArtifactOrigin::ExternalPrebuilt => {}
+        ModulePublicationArtifactOrigin::ExternalPrebuilt => checks.push(automated_check(
+            "external_platform_admission",
+            status,
+            if artifact_contract_passed {
+                "External OCI artifact did not satisfy the isolated verification policy."
+            } else {
+                "Not run because artifact contract validation failed."
+            },
+        )),
     }
 }
 
@@ -309,6 +323,38 @@ enum ArtifactLoadOutcome {
     Terminalized,
 }
 
+/// External publication is explicitly deployment-configured and pull-only.
+#[derive(Clone)]
+pub struct RegistryValidationExternalPublication {
+    evidence: Arc<ModuleExternalPublicationEvidenceProducer>,
+    registry_id: String,
+    trust_policy_revision: u64,
+    capability_policy_revision: u64,
+}
+
+impl RegistryValidationExternalPublication {
+    pub fn new(
+        evidence: Arc<ModuleExternalPublicationEvidenceProducer>,
+        registry_id: String,
+        trust_policy_revision: u64,
+        capability_policy_revision: u64,
+    ) -> Result<Self, String> {
+        if rustok_modules::normalize_module_registry_id(&registry_id).as_deref()
+            != Some(registry_id.as_str())
+            || trust_policy_revision == 0
+            || capability_policy_revision == 0
+        {
+            return Err("invalid external publication policy".into());
+        }
+        Ok(Self {
+            evidence,
+            registry_id,
+            trust_policy_revision,
+            capability_policy_revision,
+        })
+    }
+}
+
 /// Executes claimed validation jobs without an HTTP server dependency.
 #[derive(Clone)]
 pub struct RegistryValidationWorker {
@@ -317,6 +363,7 @@ pub struct RegistryValidationWorker {
     actor_principal: serde_json::Value,
     publication_evidence: Arc<ModulePlatformPublicationEvidenceProducer>,
     alloy_publication: RegistryValidationAlloyPublication,
+    external_publication: Option<RegistryValidationExternalPublication>,
     publication_policy: RegistryValidationPublicationPolicy,
 }
 
@@ -336,6 +383,7 @@ impl RegistryValidationWorker {
         actor_id: impl Into<String>,
         publication_evidence: Arc<ModulePlatformPublicationEvidenceProducer>,
         alloy_publication: RegistryValidationAlloyPublication,
+        external_publication: Option<RegistryValidationExternalPublication>,
         publication_policy: RegistryValidationPublicationPolicy,
     ) -> Result<Self, String> {
         let actor_id = actor_id.into();
@@ -355,6 +403,7 @@ impl RegistryValidationWorker {
             actor_principal,
             publication_evidence,
             alloy_publication,
+            external_publication,
             publication_policy,
         })
     }
@@ -457,6 +506,43 @@ impl RegistryValidationWorker {
             })
     }
 
+    async fn verify_external_evidence(
+        &self,
+        work_item: &rustok_modules::ModuleValidationJobWorkItem,
+        bundle: &[u8],
+    ) -> Result<i64, (i64, String)> {
+        let reviewed = work_item.expected_request_revision;
+        let Some(external) = self.external_publication.as_ref() else {
+            return Err((
+                reviewed,
+                "External publication is not enabled by deployment policy.".into(),
+            ));
+        };
+        let artifact = external_artifact_identity_from_bundle(bundle).ok_or_else(|| {
+            (
+                reviewed,
+                "External publication bundle identity is invalid.".to_string(),
+            )
+        })?;
+        let command = ModuleExternalPublicationEvidenceCommand {
+            request_id: work_item.request_id.clone(),
+            validation_claim: ModuleValidationJobClaimIdentity {
+                validation_job_id: work_item.validation_job_id.clone(),
+                claim_token: work_item.claim_token.clone(),
+            },
+            expected_request_revision: reviewed,
+            artifact,
+            registry_id: external.registry_id.clone(),
+            trust_policy_revision: external.trust_policy_revision,
+            capability_policy_revision: external.capability_policy_revision,
+            actor_principal: self.actor_principal.clone(),
+        };
+        external.evidence.produce(command).await.map(|result| result.request_revision).map_err(|error| {
+            tracing::warn!(request_id = %work_item.request_id, error = %error, "External publication verification failed");
+            (reviewed, "External OCI artifact did not satisfy the isolated supply-chain verification policy.".to_string())
+        })
+    }
+
     async fn verify_supply_chain_evidence(
         &self,
         work_item: &rustok_modules::ModuleValidationJobWorkItem,
@@ -480,7 +566,7 @@ impl RegistryValidationWorker {
                     );
                     (reviewed, "Alloy OCI publication did not satisfy the isolated supply-chain verification policy.".to_string())
                 }),
-            ModulePublicationArtifactOrigin::ExternalPrebuilt => Ok(reviewed),
+            ModulePublicationArtifactOrigin::ExternalPrebuilt => self.verify_external_evidence(work_item, &artifact).await,
         }
     }
 

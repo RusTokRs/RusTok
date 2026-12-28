@@ -3,6 +3,9 @@ import { readFileSync } from 'node:fs';
 import { createRequire, stripTypeScriptTypes } from 'node:module';
 import test from 'node:test';
 import { compileFunction } from 'node:vm';
+import { Auth } from '@auth/core';
+import { encode } from '@auth/core/jwt';
+import { withoutAuthJsSessionCookieWrites } from './auth-session.ts';
 
 // The real locked NextRequest / NextResponse implementations are intentional:
 // a mock that keeps the empty value and zero Max-Age would hide the regression.
@@ -95,4 +98,73 @@ test('refuses an incomplete or ambiguous expiration instead of emitting a partia
   ]) {
     await assert.rejects(prepare(requestWithChunks(), handlers(directives)));
   }
+});
+
+test('locked Auth.js JWT reads cannot re-publish an identity after confirmed logout', async () => {
+  const secret = 'disposable-auth-read-fixture-secret-not-a-production-key';
+  for (const [host, name] of [
+    ['http://localhost:3517', 'authjs.session-token'],
+    ['https://localhost:3517', '__Secure-authjs.session-token']
+  ]) {
+    const token = await encode({
+      token: { sub: 'fixture-identity', name: 'Fixture' },
+      salt: name,
+      secret,
+      maxAge: 3600
+    });
+    const response = await Auth(
+      new Request(host + '/api/auth/session', {
+        headers: { cookie: name + '=' + token }
+      }),
+      {
+        secret,
+        trustHost: true,
+        basePath: '/api/auth',
+        providers: [],
+        session: { strategy: 'jwt' }
+      }
+    );
+    assert.equal(response.status, 200);
+    // The real pinned Auth.js dependency renews the previously read JWT.
+    // Keep the cookie values out of assertion diagnostics.
+    const names = response.headers
+      .getSetCookie()
+      .map((field) => field.split('=', 1)[0]);
+    assert.ok(names.includes(name));
+    const snapshot = await response.clone().json();
+    assert.equal(snapshot.user.name, 'Fixture');
+    const delayed = withoutAuthJsSessionCookieWrites(response);
+    const delayedNames = delayed.headers
+      .getSetCookie()
+      .map((field) => field.split('=', 1)[0]);
+    assert.deepEqual(
+      delayedNames,
+      names.filter((cookieName) => cookieName !== name)
+    );
+    assert.deepEqual(await delayed.json(), snapshot);
+  }
+});
+
+test('identity observation preserves non-session cookies and proxy redirect metadata', () => {
+  const unrelated = 'locale=ru; Path=/; SameSite=Lax';
+  const csrfDirective = 'authjs.csrf-token=fixture; Path=/; HttpOnly';
+  const headers = new Headers({
+    location: origin + '/auth/sign-in',
+    'x-middleware-next': '1'
+  });
+  for (const field of [
+    first + '=renewed; Path=/; HttpOnly',
+    deletion(second),
+    '__Secure-authjs.session-token=renewed; Path=/; Secure; HttpOnly',
+    unrelated,
+    csrfDirective
+  ])
+    headers.append('set-cookie', field);
+  const response = new Response(null, { status: 307, headers });
+  const filtered = withoutAuthJsSessionCookieWrites(response);
+  assert.equal(filtered.status, 307);
+  assert.equal(filtered.headers.get('location'), origin + '/auth/sign-in');
+  assert.equal(filtered.headers.get('x-middleware-next'), '1');
+  assert.deepEqual(filtered.headers.getSetCookie(), [unrelated, csrfDirective]);
+  assert.equal(response.headers.getSetCookie().length, 5);
 });

@@ -69,17 +69,51 @@ requireMarkers("crates/modules/rustok-blog/src/dto/category_command.rs", [
 ]);
 
 const categoryService = requireMarkers("crates/modules/rustok-blog/src/services/category/commands/copy.rs", [
-  ".lock_category_hierarchy_writer_in_tx(&txn, tenant_id)",
-  "ensure_category_tree_capacity_in_tx(&txn, tenant_id).await?",
-  "ensure_hierarchy_coverage_in_tx(&*self.taxonomy_port, &txn, tenant_id).await?",
+  ".lock_category_hierarchy_writer_in_tx(&txn, storage)",
+  "ensure_category_tree_capacity_in_tx(&txn, storage).await?",
+  "ensure_hierarchy_coverage_in_tx(&*self.taxonomy_port, &txn, storage).await?",
   "category_taxonomy_sync::sync_category_copy_in_tx(",
   "canonicalize_siblings_for_insert_in_tx(",
-  "publish_blog_reindex_in_tx(&txn, tenant_id, security.user_id)",
+  "publish_blog_reindex_in_tx(&txn, storage, security.user_id)",
   "Blog category tree cannot exceed",
   "Category position cannot be negative",
   "normalize_term_route_key",
+  "storage: rustok_api::StorageScope",
+  ".insert_on::<blog_category::Entity>(",
+  ".filter(storage.predicate::<blog_category::Entity>())",
+  "publish_bound_in_tx(",
 ]);
+// Each write path must retain the same authenticated StorageScope. A
+// marker in the update path must not accidentally satisfy the create gate.
+function requireOrdered(source, markers, label) {
+  let previous = -1;
+  for (const marker of markers) {
+    const index = source.indexOf(marker, previous + 1);
+    if (index < 0) {
+      failures.push(`${label}: missing or unordered ${marker}`);
+      return;
+    }
+    previous = index;
+  }
+}
+const createBody = segment(categoryService, "pub async fn create(", "async fn count_siblings(");
+requireOrdered(createBody, [
+  "lock_category_hierarchy_writer_in_tx(&txn, storage)",
+  "ensure_category_tree_capacity_in_tx(&txn, storage).await?",
+  "ensure_hierarchy_coverage_in_tx(&*self.taxonomy_port, &txn, storage).await?",
+  ".insert_on::<blog_category::Entity>(",
+  "category_taxonomy_sync::sync_category_copy_in_tx(",
+  "canonicalize_siblings_for_insert_in_tx(",
+  "publish_blog_reindex_in_tx(&txn, storage, security.user_id)",
+  "txn.commit().await",
+], "Blog Category create transaction");
 const updateBody = segment(categoryService, "pub async fn update(", "pub(crate) async fn ensure_exists_in_tx");
+requireOrdered(updateBody, [
+  "lock_category_hierarchy_writer_in_tx(&txn, storage)",
+  ".filter(storage.predicate::<blog_category::Entity>())",
+  "publish_blog_reindex_in_tx(&txn, storage, security.user_id)",
+  "txn.commit().await",
+], "Blog Category localized update transaction");
 if (updateBody.includes("input.position") || updateBody.includes("Category position is structural")) {
   failures.push("crates/modules/rustok-blog/src/services/category/commands/copy.rs: localized update must not accept or reject structural position");
 }
@@ -93,8 +127,10 @@ const commandService = requireMarkers("crates/modules/rustok-blog/src/services/c
   "pub struct CategoryCommandService",
   "pub fn new(db: DatabaseConnection, event_bus: TransactionalEventBus) -> Self",
   "Resource::BlogCategories, Action::Manage",
-  ".lock_category_hierarchy_writer_in_tx(&txn, tenant_id)",
+  ".lock_category_hierarchy_writer_in_tx(&txn, storage)",
   ".load_scoped_categories(",
+  "storage: rustok_api::StorageScope",
+  "load_categories_in_tx(&txn, storage)",
   ".reorder_category_siblings_in_tx(",
   ".move_category_in_tx(",
   "validate_and_compute_depths(&parent_by_id)",
@@ -103,7 +139,7 @@ const commandService = requireMarkers("crates/modules/rustok-blog/src/services/c
   "persist_descendant_depth_changes(",
   "DomainEvent::ReindexRequested",
   "self.event_bus",
-  "publish_in_tx(",
+  "publish_bound_in_tx(",
   "txn.commit().await?",
 ]);
 // Reparenting must call the Taxonomy move command; the sibling reorder API
@@ -124,16 +160,39 @@ rejectMarkers("crates/modules/rustok-blog/src/services/category/commands/placeme
   "pg_advisory_xact_lock",
 ]);
 
+requireOrdered(commandService, [
+  ".lock_category_hierarchy_writer_in_tx(&txn, storage)",
+  "load_categories_in_tx(&txn, storage)",
+  ".publish_bound_in_tx(",
+  "&txn,",
+  "storage,",
+  "security.user_id,",
+  "DomainEvent::ReindexRequested",
+  "txn.commit().await?",
+], "Blog Category structural transaction");
+
 const deleteCleanup = requireMarkers("crates/modules/rustok-blog/src/services/category/commands/delete.rs", [
   "impl BlogCategoryDeleteCleanupPort for BlogCategoryDeleteCleanup",
-  ".lock_category_hierarchy_writer_in_tx(txn, tenant_id)",
+  ".lock_category_hierarchy_writer_in_tx(txn, storage)",
   ".delete_category_placement_and_compact_in_tx(",
   "detach_category_from_posts_in_tx(",
   "blog_category::Entity::delete_many()",
+  ".filter(storage.predicate::<blog_category::Entity>())",
   "blog_category::Column::Revision.eq(category.revision)",
-  "publish_in_tx(",
+  "publish_bound_in_tx(",
   "self.capability_cleanup",
 ]);
+requireOrdered(deleteCleanup, [
+  ".lock_category_hierarchy_writer_in_tx(txn, storage)",
+  ".delete_category_placement_and_compact_in_tx(",
+  "blog_category::Entity::delete_many()",
+  ".filter(storage.predicate::<blog_category::Entity>())",
+  ".publish_bound_in_tx(",
+  "txn,",
+  "storage,",
+  "self.actor_id,",
+  "DomainEvent::ReindexRequested",
+], "Blog Category deletion transaction");
 rejectMarkers("crates/modules/rustok-blog/src/services/category/commands/delete.rs", [
   "ensure_category_is_leaf_in_tx",
   "canonicalize_siblings_in_tx",
@@ -164,7 +223,7 @@ requireMarkers("crates/modules/rustok-content-orchestration/src/blog_taxonomy.rs
 
 const entity = requireMarkers("crates/modules/rustok-blog/src/entities/blog_category.rs", [
   "pub struct Model",
-  "pub tenant_id: Uuid",
+  "pub id: Uuid",
   "pub settings: Json",
   "pub revision: i64",
 ]);
@@ -172,6 +231,7 @@ rejectMarkers("crates/modules/rustok-blog/src/entities/blog_category.rs", [
   "parent_id",
   "position",
   "depth",
+  "pub tenant_id:",
 ]);
 
 // The registered migration delegates the schema to table and backend owners.
@@ -181,6 +241,8 @@ const migrationSchema = "crates/modules/rustok-blog/src/migrations/m20261029_000
 const categoryTable = requireMarkers(`${migrationSchema}/tables/categories.rs`, [
   "Table::create()",
   ".table(BlogCategories::Table)",
+  "ColumnDef::new(BlogCategories::TenantId)",
+  'name("uq_blog_categories_tenant_id")',
 ]);
 const postgresSettings = requireMarkers(`${migrationSchema}/postgres.rs`, [
   "jsonb_typeof(settings) = 'object'",
@@ -209,13 +271,23 @@ if (settingsContract.includes("pg_column_size(settings)")) {
   failures.push("Blog Category settings contract must guard logical JSON size, not compressed PostgreSQL storage size");
 }
 
-requireMarkers("crates/modules/rustok-blog/src/controllers/categories.rs", [
+const controller = requireMarkers("crates/modules/rustok-blog/src/controllers/categories.rs", [
   "runtime.category_command_service()",
   'path = "/api/blog/categories/{id}/move"',
   "request_body = MoveCategoryInput",
-  "ensure_category_permission(&tenant, &auth, Action::Manage)?;",
-  ".move_category(tenant.id, id, security_context(&auth), input)",
+  "binding: rustok_api::bound_table::RequestStorage",
+  "binding.scope.matches_actor(auth)",
+  "ensure_blog_module_enabled(&runtime, binding.scope).await?",
+  "ensure_category_permission(&binding, &auth, Action::Manage)?;",
+  ".move_category(binding.scope, id, security_context(&auth), input)",
 ]);
+
+const moveEndpoint = segment(controller, "pub async fn move_category(", "pub async fn delete_category(");
+requireOrdered(moveEndpoint, [
+  "ensure_blog_module_enabled(&runtime, binding.scope).await?",
+  "ensure_category_permission(&binding, &auth, Action::Manage)?;",
+  ".move_category(binding.scope, id, security_context(&auth), input)",
+], "Blog Category HTTP move bound authority");
 
 requireMarkers("crates/modules/rustok-blog/src/controllers/mod.rs", [
   '"/api/blog/categories/{id}/move"',
@@ -267,7 +339,7 @@ requireMarkers("crates/modules/rustok-blog/docs/category-hierarchy-contract.md",
   "leaf-only",
   "ON DELETE RESTRICT",
   "projection-neutral",
-  "compacts remaining sibling positions",
+  "compacts the remaining canonical Taxonomy sibling positions",
   "one owner-side write path",
   "recompute response `depth` from the canonical Taxonomy parent map",
   "Structural moves do not rewrite localized category rows",

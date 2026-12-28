@@ -17,6 +17,8 @@ belongs to `rustok-sandbox-worker`; host capabilities remain owner-composed.
 - [x] Single-execution worker admission and no local executor fallback.
 - [x] Loopback evidence for callback, typed error preservation, cancellation,
   hang/deadline, disconnect, readiness loss, and protocol mismatch.
+- [x] Bind the governed pool's exact identity to the request and successful
+  terminal result; reject a replaced or changed worker without local fallback.
 - [ ] Add retained deployment evidence for process kill/OOM and replica
   restart/backoff once the hardened worker deployment is composed.
 

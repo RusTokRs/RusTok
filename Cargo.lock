@@ -12676,6 +12676,7 @@ dependencies = [
  "rustok-auth-admin",
  "rustok-auth-ui",
  "rustok-automation-admin",
+ "rustok-backup-admin",
  "rustok-billing-admin",
  "rustok-blog-admin",
  "rustok-brand-admin",
@@ -13189,6 +13190,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "rustok-backup-admin"
+version = "0.1.0"
+dependencies = [
+ "any_spawner",
+ "chrono",
+ "leptos",
+ "rustok-auth-ui",
+ "rustok-backup",
+ "rustok-backup-ports",
+ "rustok-graphql",
+ "rustok-grid",
+ "rustok-grid-leptos",
+ "rustok-ui-core",
+ "rustok-ui-i18n",
+ "rustok-ui-leptos",
+ "rustok-ui-transport",
+ "serde",
+ "serde_json",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
 name = "rustok-backup-archive"
 version = "0.1.0"
 dependencies = [
@@ -13212,6 +13236,27 @@ dependencies = [
  "tar",
  "tempfile",
  "tokio",
+ "uuid",
+]
+
+[[package]]
+name = "rustok-backup-cli"
+version = "0.1.0"
+dependencies = [
+ "async-graphql",
+ "async-trait",
+ "axum",
+ "reqwest 0.13.5",
+ "rustok-api",
+ "rustok-backup",
+ "rustok-backup-ports",
+ "rustok-cli-core",
+ "rustok-core",
+ "rustok-runtime",
+ "serde",
+ "serde_json",
+ "tokio",
+ "uuid",
 ]
 
 [[package]]
@@ -13220,6 +13265,7 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "serde",
+ "serde_json",
  "thiserror 2.0.21",
  "uuid",
 ]
@@ -14007,6 +14053,7 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "rustok-auth-cli",
+ "rustok-backup-cli",
  "rustok-blog-cli",
  "rustok-cli-core",
  "rustok-cli-platform",
@@ -16266,7 +16313,9 @@ name = "rustok-module-build-transport"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "bytes",
  "ed25519-dalek",
+ "futures-util",
  "hex",
  "oci-distribution",
  "prost",
@@ -16275,6 +16324,7 @@ dependencies = [
  "rustok-build",
  "rustok-build-source",
  "rustok-modules",
+ "rustok-runtime",
  "rustok-verification-worker",
  "rustok-worker-transport",
  "sea-orm",
@@ -17788,6 +17838,7 @@ dependencies = [
  "rustok-module-sdk",
  "rustok-module-template",
  "rustok-modules",
+ "rustok-rbac",
  "rustok-runtime",
  "rustok-sandbox",
  "rustok-storage",

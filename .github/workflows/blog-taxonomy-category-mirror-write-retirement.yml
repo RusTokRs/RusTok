@@ -14,6 +14,7 @@ on:
       - "scripts/verify/verify-blog-taxonomy-category-dual-write.mjs"
       - "scripts/verify/verify-blog-taxonomy-category-structure-sync.mjs"
       - "scripts/verify/verify-blog-category-hierarchy-command.mjs"
+      - "scripts/verify/verify-blog-category-hierarchy-command.test.mjs"
       - ".github/workflows/blog-taxonomy-category-mirror-write-retirement.yml"
   push:
     branches:
@@ -30,6 +31,7 @@ on:
       - "scripts/verify/verify-blog-taxonomy-category-dual-write.mjs"
       - "scripts/verify/verify-blog-taxonomy-category-structure-sync.mjs"
       - "scripts/verify/verify-blog-category-hierarchy-command.mjs"
+      - "scripts/verify/verify-blog-category-hierarchy-command.test.mjs"
       - ".github/workflows/blog-taxonomy-category-mirror-write-retirement.yml"
   workflow_dispatch:
 
@@ -81,7 +83,9 @@ jobs:
       - name: Verify Category structure sync boundary
         run: node scripts/verify/verify-blog-taxonomy-category-structure-sync.mjs
       - name: Verify hierarchy source ownership boundary
-        run: node scripts/verify/verify-blog-category-hierarchy-command.mjs
+        run: |
+          node scripts/verify/verify-blog-category-hierarchy-command.mjs
+          node --test scripts/verify/verify-blog-category-hierarchy-command.test.mjs
       - name: Run Category mirror writer retirement contract
         run: cargo +1.100.1 test --locked -p rustok-blog --test category_taxonomy_dual_write -- --nocapture
       - name: Re-run canonical Category mutation response contract

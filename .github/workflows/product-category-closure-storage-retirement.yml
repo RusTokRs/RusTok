@@ -5,10 +5,16 @@ on:
     paths:
       - "crates/modules/rustok-product/src/migrations/m20260829_000020_retire_product_category_closure_storage.rs"
       - "crates/modules/rustok-product/src/migrations/mod.rs"
+      - "crates/modules/rustok-product/src/migrations/m20260701_000001_create_product_catalog_attributes.rs"
+      - "crates/modules/rustok-product/src/migrations/m20260701_000002_add_product_catalog_tenant_consistency_constraints.rs"
+      - "crates/modules/rustok-product/src/services/catalog_schema_service/categories.rs"
+      - "crates/modules/rustok-product/src/services/catalog_schema_service/effective_forms.rs"
       - "crates/modules/rustok-product/docs/category-taxonomy-binding.md"
       - "crates/modules/rustok-product/tests/product_category_closure_storage_retirement.rs"
       - "docs/migrations/backfill-contracts.json"
       - "scripts/verify/verify-product-category-closure-storage-retirement.mjs"
+      - "scripts/verify/select-product-category-closure-storage-scope.mjs"
+      - "scripts/verify/select-product-category-closure-storage-scope.test.mjs"
       - ".github/workflows/product-category-closure-storage-retirement.yml"
       - ".github/workflows/product-category-closure-invariant-retirement.yml"
 
@@ -28,8 +34,40 @@ env:
   RUSTOK_MIGRATION_SMOKE_DB_NAME: rustok_cat34_${{ github.run_id }}
 
 jobs:
-  closure-storage-retirement-contract:
-    name: Product Category closure storage retirement
+  scope:
+    name: CAT-34 source and PostgreSQL scope
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      rehearse: ${{ steps.select.outputs.rehearse }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: 22
+      - name: Verify Product Category closure storage retirement contract
+        run: node scripts/verify/verify-product-category-closure-storage-retirement.mjs
+      - name: Verify CAT-34 scope contract
+        run: node --test scripts/verify/select-product-category-closure-storage-scope.test.mjs
+      - name: Select exact Product rehearsal from PR changes
+        id: select
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          git fetch --no-tags --depth=1 origin "$BASE_SHA"
+          git diff --check "$BASE_SHA" "$HEAD_SHA"
+          node scripts/verify/select-product-category-closure-storage-scope.mjs "$BASE_SHA" "$HEAD_SHA" "$GITHUB_OUTPUT"
+
+  closure-storage-retirement-postgres:
+    needs: scope
+    if: needs.scope.outputs.rehearse == 'true'
+    name: Product CAT-34 PostgreSQL rehearsal
     runs-on: ubuntu-latest
     timeout-minutes: 40
     services:
@@ -57,29 +95,9 @@ jobs:
           expected="${{ github.event.pull_request.head.sha }}"
           actual="$(git rev-parse HEAD)"
           test "$actual" = "$expected"
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
-        with:
-          node-version: 22
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
         with:
           toolchain: "1.100.1"
-      - name: Verify Product Category closure storage retirement contract
-        run: node scripts/verify/verify-product-category-closure-storage-retirement.mjs
-      - name: Fetch exact PR base
-        shell: bash
-        run: |
-          base="${{ github.event.pull_request.base.sha }}"
-          git fetch --no-tags --depth=1 origin "$base"
-      - name: Assert bounded CAT-34 file set
-        shell: bash
-        run: |
-          base="${{ github.event.pull_request.base.sha }}"
-          head="${{ github.event.pull_request.head.sha }}"
-          changed="$(git diff --name-only "$base" "$head")"
-          printf '%s\n' "$changed"
-          allowed='^(crates/modules/rustok-product/src/migrations/m20260829_000020_retire_product_category_closure_storage\.rs|crates/modules/rustok-product/src/migrations/mod\.rs|crates/modules/rustok-product/docs/category-taxonomy-binding\.md|crates/modules/rustok-product/tests/product_category_closure_storage_retirement\.rs|docs/migrations/backfill-contracts\.json|scripts/verify/verify-product-category-closure-storage-retirement\.mjs|\.github/workflows/product-category-closure-storage-retirement\.yml|\.github/workflows/product-category-closure-invariant-retirement\.yml)$'
-          unexpected="$(printf '%s\n' "$changed" | grep -Ev "$allowed" || true)"
-          test -z "$unexpected"
       - name: Check Product formatting
         run: cargo fmt --check --manifest-path crates/modules/rustok-product/Cargo.toml
       - name: Create bounded migration test role
@@ -167,12 +185,6 @@ jobs:
           SQL
       - name: Compile Product migrations and runtime
         run: cargo check -p rustok-product --lib
-      - name: Check full PR whitespace
-        shell: bash
-        run: |
-          base="${{ github.event.pull_request.base.sha }}"
-          head="${{ github.event.pull_request.head.sha }}"
-          git diff --check "$base" "$head"
       - name: Drop focused migration database
         if: always()
         env:
@@ -186,3 +198,27 @@ jobs:
           --if-exists
           --force
           "$RUSTOK_MIGRATION_SMOKE_DB_NAME"
+
+  closure-storage-retirement-contract:
+    # Preserve the existing check name. A source/selector failure must not be
+    # converted into a successful skipped runtime check.
+    name: Product Category closure storage retirement
+    needs: [scope, closure-storage-retirement-postgres]
+    if: ${{ always() && !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require source and applicable PostgreSQL result
+        env:
+          SOURCE_RESULT: ${{ needs.scope.result }}
+          REHEARSE: ${{ needs.scope.outputs.rehearse }}
+          POSTGRES_RESULT: ${{ needs.closure-storage-retirement-postgres.result }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$SOURCE_RESULT" = success
+          case "$REHEARSE" in
+            true) test "$POSTGRES_RESULT" = success ;;
+            false) test "$POSTGRES_RESULT" = skipped ;;
+            *) echo "Invalid CAT-34 rehearsal selection" >&2; exit 1 ;;
+          esac

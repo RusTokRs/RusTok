@@ -149,12 +149,22 @@ for (const marker of [
 
 for (const marker of [
   "pub async fn with_postgres_database",
-  "create_postgres_database_with_template(&admin, &name, template0).await",
+  "create_postgres_database_with_template(&admin, &name, template0)",
+  "tokio::time::timeout(",
+  "CREATE_TIMEOUT",
+  "Ok(Ok(())) => confirmed_names.push(name.clone())",
+  "Err(FixtureFailure::CreateTimedOut)",
   "worker.abort()",
   "worker.await",
   "close_connection(pool).await",
   "drop_postgres_database_if_exists(&admin, &name)",
 ]) requireText(sources.fixture, marker, `${files.fixture}: supervised isolated fixture ownership`);
+
+requireNormalizedText(
+  sources.fixture,
+  "match tokio::time::timeout( CREATE_TIMEOUT, create_postgres_database_with_template(&admin, &name, template0), ).await { Ok(Ok(())) => confirmed_names.push(name.clone()),",
+  files.fixture + ": database CREATE must be bounded and only confirmed success may enter cleanup ownership",
+);
 
 const evidence = JSON.parse(sources.evidence);
 const evidenceChecks = [

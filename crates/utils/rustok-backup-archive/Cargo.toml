@@ -8,7 +8,7 @@ repository.workspace = true
 description = "Offline packing and verification of RusTok platform backup archives"
 
 [features]
-catalog-control = ["dep:rustok-backup"]
+catalog-control = ["dep:rustok-backup", "dep:uuid"]
 
 [dependencies]
 anyhow.workspace = true
@@ -21,12 +21,13 @@ rustok-backup = { workspace = true, optional = true }
 rustok-manifest.workspace = true
 rustok-migrations = { workspace = true, default-features = false }
 tokio.workspace = true
+uuid = { workspace = true, optional = true }
 sha2.workspace = true
 tar = { version = "0.4.46", default-features = false }
 tempfile = "3.27"
 
 [dev-dependencies]
-rustok-backup.workspace = true
+rustok-backup = { workspace = true, features = ["operator-control"] }
 base64.workspace = true
 chrono.workspace = true
 ed25519-dalek.workspace = true

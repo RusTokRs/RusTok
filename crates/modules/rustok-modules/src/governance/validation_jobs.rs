@@ -106,6 +106,24 @@ impl SeaOrmModuleGovernanceService {
                 status,
             ));
         }
+        let external_source = if artifact_origin
+            == ModulePublicationArtifactOrigin::ExternalPrebuilt
+        {
+            match super::staging_external::load_current_external_publication_source(
+                &tx,
+                &request_id,
+            )
+            .await
+            {
+                Ok(source) => Some(source),
+                Err(ModuleGovernanceError::ExternalPublicationEvidenceSourceUnavailable) => {
+                    return Err(ModuleGovernanceError::PublishRequestMissingExternalPrebuiltStage);
+                }
+                Err(error) => return Err(error),
+            }
+        } else {
+            None
+        };
         let actor = validation_stage_actor_label(&command.actor_principal)?;
         let actor_json = command.actor_principal.clone();
         if status != "validating" {
@@ -207,6 +225,22 @@ impl SeaOrmModuleGovernanceService {
                 .await
                 .map_err(|e| ModuleGovernanceError::Store(e.to_string()))?;
             return Ok(result);
+        }
+        // An expired job may already have committed an immutable admission.
+        // Observing a live job above is safe; manufacturing another claim for
+        // its consumed stage is not. The operator must re-review the same
+        // pinned external artifact before enqueueing (no new OCI publication).
+        // Returning here rolls back any tentative stale-job retirement.
+        if let Some(source) = &external_source
+            && super::admissions::platform_admission_exists_for_stage(
+                &tx,
+                backend,
+                &source.request_id,
+                source.stage_revision,
+            )
+            .await?
+        {
+            return Err(ModuleGovernanceError::PublishRequestMissingExternalPrebuiltStage);
         }
         let requeued = status == "rejected";
         let queue_reason = if recovered_stale_job {

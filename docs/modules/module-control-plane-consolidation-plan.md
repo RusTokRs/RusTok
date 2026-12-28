@@ -269,15 +269,16 @@ below wherever they differ.
   owner binds both the operator and quarantine approver user UUIDs to the
   context actor, persists expected revision plus full context and privilege in
   the immutable staging receipt, and rejects conflicting replay evidence.
-- Current external-prebuilt verification: the focused owner receipt/replay test
-  and SQLite migration-schema test passed, as did `cargo check --locked -p
-  rustok-server` after its GraphQL composition-error mapper was aligned to the
-  canonical platform-scope error. `rustfmt --edition 2024`, `git diff --check`,
-  `verify-module-control-plane-write-path.mjs`, and
-  `verify-module-build-worker-isolation.mjs` passed. The scoped Cargo commands
-  reported only a pre-existing unused import in an untouched `rustok-forum`
-  migration and Windows linker informational warnings; no workspace-wide
-  compile or test suite was run.
+- Current external-prebuilt verification: the owner now distinguishes the
+  metadata attachment from the OCI manifest, executable and finalized
+  descriptor. It requires the current operator-reviewed exact identity and
+  claimed independent mTLS pull/verifier admission before automated validation
+  can pass, never a build-service attestation. The mounted external-publication
+  rehearsal below demonstrated denial/retry and one released contract on
+  PostgreSQL 17.12 with real HTTPS OCI and Vault Transit. A new Core server
+  `cargo check --locked -p rustok-server --no-default-features`, Rust format,
+  architecture and documentation verification passed; production provider
+  IAM, public transparency and actual fleet acceptance remain separate.
 - Latest artifact-node materialization evidence: the separately deployable
   `rustok-artifact-node-agent` authenticates only to the narrow mTLS controller
   port, reads the owner-issued admitted digest directly from durable CAS, and
@@ -1003,6 +1004,31 @@ It does not create a second sandbox API.
   the workspace `tonic`/`prost` generated contract over a custom codec. The
   exact revision and execution UUID are checked on every streaming protobuf
   frame; metadata uses the current JSON model and artifact bytes stay native.
+  The governed Rhai readiness adapter binds the exact worker identity used
+  to register its pool to each Execute stream. Transport revision 2 uses one
+  typed identity in readiness and request admission; the worker rejects
+  missing/mismatched current identity before guest code and rechecks it before
+  returning successful smoke evidence. A worker replacement under the same
+  endpoint or changed attestation cannot mint a readiness receipt for a stale
+  fingerprint. Hosts must recompose after a deliberate fingerprint change;
+  deploy the revision 2 host, worker, probe and node agent together. The
+  deployment attestation remains schema revision 1. On combined base
+  `9419ed9c`, the transport and worker passed 28 targeted tests, including
+  real capability-free Rhai workspace execution for both fixture module
+  versions over local gRPC, denial of replacement/missing identity before
+  guest execution, denial of success after mid-execution identity change,
+  and actual attestation-envelope identity drift. Strict all-target Clippy
+  passed for both worker packages. The actual new worker executable also
+  failed closed at startup with valid fixture mTLS inputs and no cgroup v2
+  memory observer; no runtime or memory observation was substituted. On
+  combined base `db022b35`, both test binaries passed again and focused Core
+  server library Clippy (`--no-default-features --no-deps --lib -D warnings`)
+  and the artifact-node-agent package compilation passed. Dependency-wide strict Clippy was blocked at the independent native
+  staging cleanup lint in `rustok-runtime` from the concurrent native merge;
+  that implementation was not duplicated or modified here. This is local
+  transport and worker-policy evidence, not a production cgroup, gVisor/Kata,
+  mounted authenticated Alloy server lifecycle, or fleet acceptance. The open cluster-isolation and
+  fleet checks below remain open.
 - [x] Route worker capability requests back through the same host broker without
   giving the worker network, database, filesystem, secret, or MCP clients. The
   neutral worker depends on none of those clients and the host re-applies the
@@ -1923,6 +1949,341 @@ rollback without relying on workspace source composition.
   supervisor and unpublished SDK candidate. It is not gVisor/Kata runtime
   attestation, live crates.io SDK/yanking, Iggy delivery, server authentication,
   production author PKI, provider IAM/public transparency or fleet acceptance.
+- [x] Exercise the independent external-prebuilt publication origin against
+  the actual migrated owner, external publisher, and separate pull/verifier
+  workers. On base `8c8610b6b9`, the JSON attachment checksum was found to be
+  incorrectly treated as the executable digest, and the external registry
+  validation branch omitted independent admission. The current author metadata
+  pins the exact registry/repository, OCI manifest, executable and finalized
+  descriptor; migration 000362 protects those identities while preserving old
+  unbound stages as audit history. Its SQL body was exercised under the
+  unpublished ordinal 000356; parallel native migrations 356–361 were
+  preserved and the new external migration appended as 362 before publication.
+  The new path requires an authenticated
+  reproducible-source/quarantine review, exact independently verified
+  provenance at the selected revisions, and the live validation-job claim.
+  The [external-publication fixture](../../scripts/verify/run-kms-publication-fixture.py)
+  compiles the actual Rust 1.100.1 template directly outside the platform build
+  owner with verified unpublished SDK candidate
+  `3d1ed00d4d225060bc6cdca0097320c5461b1c5381c6761f822cd54cfab4d04e`,
+  pinned WIT inspection, actual Wasmtime scenario with one brokered event,
+  and a RustSec audit against `3efcfee55d810116c8a14adfd04077b56cf006b0`.
+  PostgreSQL 17.12, HTTPS Distribution 2.8.3, Cosign 3.1.7, TLS Vault Transit
+  1.20.4, the real registry-validation-worker and two independent mTLS
+  verifier policies participate. The distinct mTLS pull worker receives exactly
+  two repository-scoped pull leases, using a separate client certificate and
+  disposable registry identity from the verifier and external publisher; only
+  the external publisher receives a publication lease. Wrong policy denies admission and release; the permitted
+  owner retry records exactly one release after independent review, no platform
+  build request or build-service evidence, and all five required evidence
+  kinds. The fixture independently reads two exact OCI manifests and observes
+  three KMS signer responses, no registry-worker signing and anonymous read
+  denial. The expanded targeted owner regressions passed 57 governance tests,
+  four live PostgreSQL tests, seven metadata-contract tests, five
+  producer/evidence tests and one SQLite migration guard test (74 distinct).
+  The mounted platform-built and Alloy writer regressions also passed on the
+  final registry/verifier/migration binaries, giving all three publication
+  origins locally executed. The five registry-worker contract tests passed:
+  82 distinct targeted owner, worker and mounted checks, excluding
+  fixture-setup subprocesses. The opt-in fixture passed strict Clippy.
+  The standalone Forum gate subsequently exposed an optional-feature import:
+  the external evidence producer now accepts a neutral canonical repository
+  selector through the existing OCI reference validator, not the gated
+  Distribution publisher type. After that change, 70 owner, metadata,
+  evidence and SQLite guard tests passed with `--no-default-features`,
+  including rejection of a noncanonical registry alias before credential
+  acquisition. The mounted scenarios above precede this feature-neutral
+  constructor refactor; they exercised the same approved canonical route.
+  On the combined native-release/Backup base `97c86f9431`, the
+  lexically ordered migration-registration test and all 70 targeted
+  no-default owner/metadata/evidence/SQLite cases passed again (71 checks).
+  The independent native server publication/qualification and external
+  module publication retain one control-plane owner and canonical OCI
+  reference contract, with distinct artifact and evidence types.
+  Strict default-server and standalone all-target checks also exposed
+  existing mechanical lint/test-compilation problems in Forum, Comments
+  and a Commerce-provider test; only equivalent initializers, redundant
+  borrows/conversions/imports, the enum-variant test syntax and a test call
+  using the existing same-tenant StorageScope adapter were corrected,
+  without changing the business decisions or assertion conditions. The
+  combined native implementation needed only removal of redundant
+  operand references, a borrowed single-element slice in an existing test
+  and moving the unchanged layer-test module after production items. The
+  same native binding/digest comparisons and tests remain; the parallel
+  Backup GraphQL and CLI registrations were retained unchanged.
+  The full six-package remediation Gatekeeper passed before incorporating
+  the parallel native-release/Backup revisions. On the later `dceef4acaa`
+  base the targeted strict owner/standalone package checks and static
+  architecture/documentation verification passed, with the external owner,
+  worker and migration paths unchanged by that upstream revision. No new
+  complete server-default Gatekeeper is claimed for every subsequent
+  concurrent main revision.
+  Source lineage and quarantine remain trusted operator facts bound
+  to the reviewed provenance; this is local mounted writer parity, not
+  production author PKI, repository IAM, publicly logged signatures,
+  reproducible-build service, live SDK release or fleet acceptance. Denial
+  before admission and authorized retry were exercised at that checkpoint;
+  post-admission crash reconciliation is separately evidenced below. A new
+  claim must never inherit the prior claim's admission as its own result
+  witness.
+  The owner now rejects requeueing a consumed external stage and projects
+  fresh operator review after lease expiry. After authorized staging of the
+  same attachment and OCI identity, a new job retires the expired attempt and
+  obtains independent admission without external publication or signing.
+  The old claim and admission are retained; neither can settle its successor.
+  The mounted process-loss path is exercised below; follow-on installation
+  acceptance remains required.
+- [x] Prove owner-level and mounted external-prebuilt recovery after admission commits and
+  the validation worker loses its result. On base `1f5919fc` the new
+  [recovery integration tests](../../crates/modules/rustok-modules/tests/external_publication_recovery_tests.rs)
+  ran the registry migration chain and real owner upload, review, queue,
+  admission and result commands on SQLite and PostgreSQL 17.12. The test
+  advances only the fixture claim's age, restoring the original immutable
+  claim guard before owner calls; it does not wait a physical 15 minutes.
+  The live job is pollable; expiry denies the old claim and fresh enqueue on
+  the consumed stage. Only platform-authorized restage of the same attachment
+  and exact OCI identity permits another claim. The replacement cannot pass
+  without its own admission, cannot write against the old stage, and can
+  settle and replay only its own exact terminal result. Both lifecycle
+  projections recover validation guidance, one author signature remains,
+  both admissions remain immutable, exactly one expired and one successful
+  job remain, and no release is automatically published. On the same owner
+  source 61 governance and five producer/evidence local tests plus five
+  existing live PostgreSQL regressions passed: 73 distinct targeted checks
+  including the two new migration-backed cases. Both new tests passed again
+  on combined base `31ee68c4`; the concurrent Backup Admin changes do not
+  modify the external owner or validation-worker contracts. The strict
+  remediation Gatekeeper passed both affected packages on that combined base;
+  the optional mounted test binary compiled and strict Clippy passed with
+  `platform-publication-fixture`.
+  The mounted external scenario was subsequently executed on committed
+  `5b68f389` with the independently compiled unpublished SDK candidate
+  `bd87593e060a9695ea8d91f048605e2b15a005765a23c76e26772880f4c8f414`,
+  Rust 1.100.1, wasm-tools 1.263.0, cargo-audit 0.23.0 against the RustSec
+  snapshot `3efcfee55d810116c8a14adfd04077b56cf006b0`, the real Wasmtime
+  scenario, linked Core migrations including Backup, PostgreSQL 17.12,
+  HTTPS Distribution 2.8.3, Cosign 3.1.7, TLS Vault Transit 1.20.4, and
+  independent mTLS pull and verification workers. The denied verifier leaves
+  no admission. A deterministic failed terminal transaction then permits
+  the authorized admission to commit but prevents approval; the validation
+  worker process is killed. The disposable database claim's age is advanced
+  under a test-only fault injection; the original claim guard rejects a raw
+  update before injection and is restored before any owner command. The
+  expired attempt cannot be reused, the authorized operator stages the same
+  attachment again, and a replacement process independently pulls and
+  verifies the same OCI artifact. The runner observed exactly one external
+  publication lease, three pull-only leases (denied, interrupted, recovered)
+  and exactly three remote KMS signature/attestation responses from the
+  independent author. Two immutable platform-admission facts remain, only
+  the recovered admission digest is selected by the one exact published
+  catalog release after independent approval, and both OCI manifests are
+  independently read by digest. The mounted test passed in 28.66 seconds,
+  bringing this slice to 74 distinct targeted checks (excluding source
+  preparation/scenario subprocesses); the full workspace suite was not run.
+  This is local mounted recovery with fault-injected claim age, not a real
+  physical 15-minute wait, production IAM/author PKI, public transparency,
+  other-origin post-admission process-loss parity or full installation and
+  governed activation acceptance.
+- [x] Connect the actual Alloy publication owner to the tenant installation and
+  governed lifecycle owner without a seeded release catalog. On base
+  `3faa18da` the extended [owner-publication fixture](../../scripts/verify/run-kms-publication-fixture.py)
+  published two different versions (1.0.0 and 2.0.0) of the same namespace
+  under its existing owner, including immutable parent lineage and a separate
+  authorized marketplace approval. The denied remote signing attempt left
+  the first release unchanged; the authorized retry published the successor.
+  The real linked Core migrations, PostgreSQL 17.12, HTTPS Distribution
+  2.8.3, Cosign 3.1.7, TLS Vault Transit 1.20.4, independent mTLS verification
+  and a separate mTLS pull-only worker participated. The
+  [fixture consumer](../../crates/workers/rustok-registry-validation-worker/tests/support/published_lifecycle.rs)
+  reviewed exact published catalog contracts, admitted both versions to the
+  same tenant's durable fsync CAS and real RBAC artifact-permission catalog,
+  verified admitted-but-not-active state and exact admission replay, and
+  rejected a receipt replay from another actor. The owner registered a real
+  local in-process Rhai readiness pool. Actual capability-free CAS smoke
+  calls yielded the exact version-specific output digests; the first governed
+  activation converged through explicit finalization and the second recorded
+  candidate and retained-predecessor readiness. Policy-denied rollback
+  preserved the active successor; authorized rollback and exact retry
+  restored the original installation ID and terminal recovery checkpoint.
+  Exactly two admission receipts, two RBAC installation projections,
+  two activation events and one rollback event remained in the migrated
+  owner/outbox. The runner observed two pull-only leases, five existing
+  publication-broker leases (including the denied signing attempt), and
+  six remote Transit responses for the two signatures and their attestations.
+  Admission replay, readiness, activation and rollback neither republished
+  nor fetched the OCI artifacts again. The mounted scenario passed in
+  39 seconds, all five worker contract tests passed, and the separate mounted
+  private-pull regression passed (authorization, exact repository, payload
+  limits, credential expiry and worker-loss cleanup): seven distinct targeted
+  tests. The worker's all-target strict remediation Gatekeeper passed; the
+  full workspace suite was not run.
+  This is a real owner-level tenant path with fixture host credential/policy
+  facts and one actual local Rhai pool. The stage's Alloy source review and
+  author signature are trusted fixture facts, not production author PKI;
+  no server-session/GraphQL transport or isolated production worker placement
+  is claimed, and the platform-built and external-prebuilt installed lifecycle
+  parity, full fleet and production IAM/transparency remain open.
+- [x] Connect actual platform-built and external-prebuilt publication to
+  the same tenant admission and governed initial activation fixture as Alloy.
+  On base `461dccd2`, extending the generated WASI guest with an exact
+  capability-free activation-smoke binding exposed an actual compiler-linker
+  failure: Rust 1.100.1 lowered ordinary string equality to the missing
+  `memcmp` symbol. The capability-only SDK now implements the exact local
+  C ABI with no libc or ambient WASI import (`425ecaf9`); strict target
+  Clippy passed. The mounted reruns used the verified unpublished SDK
+  archive from that committed revision
+  (`611a7181d5d8d3353dddb9b2b8e6a5624ec0212abe69ec4a87c726110f833d5c`),
+  wasm-tools 1.263.0, cargo-audit 0.23.0 and RustSec advisory snapshot
+  `a2b2d223778c83426a56eee2f20ae3eb3127c50e`.
+  Both existing publication scenarios retained their original brokered
+  authoring execution, independent verification, failure/retry and
+  marketplace approval checks. Each actually published one Wasm release
+  into migrated PostgreSQL 17.12 and HTTPS Distribution 2.8.3 with Cosign
+  3.1.7 and TLS Vault Transit 1.20.4. The shared
+  [lifecycle fixture](../../crates/workers/rustok-registry-validation-worker/tests/support/published_lifecycle.rs)
+  reviewed the real catalog, received one additional independent mTLS
+  pull-only lease, verified exact CAS bytes, registered RBAC permissions,
+  rejected foreign admission replay and policy-denied activation, then
+  executed the admitted component in the real local Wasmtime pool.
+  The activation recorded the exact version-specific smoke output digest,
+  selected the candidate, replayed the exact receipt and explicitly
+  finalized to Converged. Each origin retained one admission, one
+  activation and zero rollback events. No new signing, publication or
+  fetch occurred on admission replay or activation. External-prebuilt
+  retained its three prior validation pull leases and three author
+  Transit signatures; platform-built retained two build launches, four
+  publication/read leases and three successful Transit signatures.
+  Both mounted runs passed (30 and 32 seconds), and the shared Alloy
+  two-release activation/rollback regression passed (41 seconds).
+  The five registry-worker tests and five SDK host/author/doctests also
+  passed: 13 distinct focused tests, excluding fixture preparation and
+  scenario subprocesses. This confirms initial governed activation for
+  all three publication origins, not upgrade/rollback between two
+  actual published WASM releases. Server direct-session/GraphQL authority,
+  production isolated placement, full fleet and live IAM/transparency
+  remain open; the full workspace suite was not run.
+- [x] Prove governed upgrade and rollback for two actually published WASM
+  versions of the same namespace from each origin. On base `870108b1`,
+  both mounted fixtures generated and independently compiled versions
+  1.0.0 and 2.0.0, with exact separately checked dependency locks, source,
+  descriptor and payload identities. Each used the verified unpublished
+  SDK candidate from that revision
+  (`46bdf3e19d6e0662960603dd0899833e683ea8c04910adf4231bd14a1c1c8d9c`),
+  Rust 1.100.1, wasm-tools 1.263.0, cargo-audit 0.23.0 and RustSec
+  `a2b2d223778c83426a56eee2f20ae3eb3127c50e`.
+  The same fixture author and namespace published both versions; only
+  first-slug bootstrap required host management, foreign create requests
+  were denied and independent marketplace approval remained mandatory.
+  The platform-built path repeated denial and lost-response recovery for
+  each exact build: four distinct launches, four queue/completion event
+  pairs, eight publication/read leases and six successful remote Transit
+  signing responses. The external-prebuilt path repeated policy denial,
+  post-admission crash and fresh owner-authorized restage for both
+  versions: two external author publication leases, six validation pull
+  leases, six remote signatures and zero platform build requests.
+  Each failed or interrupted operation left the prior published catalog
+  unchanged. The independent HTTPS OCI readback matched four immutable
+  manifests per origin. The shared lifecycle fixture exercised installation
+  of both exact published versions with two additional independent mTLS
+  pulls, durable CAS, RBAC registration and actual in-process Wasmtime
+  smoke execution. It finalized the first activation, checked successor
+  and predecessor version-specific receipts, and proved denial under a
+  withdrawn predecessor policy leaves version 2 serving. Authorized
+  rollback and exact replay restored the original version 1 installation
+  ID and RecoveredToPredecessor checkpoint; exactly two admissions, two
+  activations and one rollback remained. Installation replay, activation
+  and rollback neither fetched nor republished nor signed the artifacts
+  again. Both mounted scenarios passed (59 and 64 seconds). The five
+  registry-worker unit tests, Alloy regression and independent private
+  pull-worker regression passed: nine distinct targeted tests, excluding
+  subprocesses for guest preparation and build validation. Strict optional
+  WASM Clippy and the remediation Gatekeeper passed. The same canonical
+  owner and fixture consumer are used for every origin; no production
+  lifecycle path was forked. Server authentication/GraphQL entry,
+  production isolated placement, actual author PKI, public transparency
+  and fleet acceptance remain separate boundaries; full workspace tests
+  were not run.
+- [x] Exercise both actual published WASM origins through server tenant and
+  direct-session authorization, REST admission and GraphQL governed lifecycle.
+  On base `facc1adb`, the existing
+  [KMS fixture runner](../../scripts/verify/run-kms-publication-fixture.py)
+  accepted the exact compiled no-default-feature server test binary instead
+  of the standalone test-host lifecycle consumer. Each publication origin
+  produced versions 1.0.0 and 2.0.0 in the real migrated PostgreSQL 17.12
+  catalog with independent mTLS workers, HTTPS Distribution 2.8.3, Cosign
+  3.1.7 and TLS Vault Transit 1.20.4. Guest compilation used the verified
+  unpublished SDK candidate from that base
+  (`57ca603e49098c33d3a73a51eca01212dfb76f1d89d26b4c7ebd0cd119592409`).
+  No installation, synthetic composition snapshot or temporary catalog
+  projection was seeded. The server initialized the actual reviewed
+  14-module Core manifest and compiled registry, persisted distinct
+  fixture users/sessions and assigned real RBAC roles inside a PostgreSQL
+  transaction. The [server fixture](../../apps/server/src/services/artifact_initial_admission_mounted_tests.rs)
+  executed the production tenant/bearer middleware, REST handlers, GraphQL
+  HTTP handler and merged root with the relevant production security
+  extensions. It verified anonymous, insufficient-role and foreign
+  tenant denial before OCI access, stale confirmation denial, exact CAS
+  and RBAC registration for both inactive installations, current operator
+  receipt replay with initial admission configuration absent, and refusal
+  of another actor's attempt to recover that receipt. A separately
+  authorized manager may start its own command; receipt identity remains
+  bound to actor and scope. It ran actual server-composed Wasmtime
+  readiness, GraphQL inventory, first activation/finalization, upgrade
+  with candidate and retained-predecessor receipts, denied rollback when
+  predecessor approval was withdrawn, denied the revoked session before
+  rollback, and restored the exact predecessor via authorized rollback
+  and replay. Each tenant had two admissions, two activation events,
+  one rollback, two RBAC installation projections and two CAS objects;
+  exactly two additional private pulls, with no retry/rollback fetch
+  or new signature. The server test used the production-default 8 MiB
+  thread stack (the ordinary debug test thread is smaller). Both mounted
+  HTTP/GraphQL runs passed. The two standalone owner lifecycle regressions
+  also passed. The 45 distinct adjacent server unit checks under the
+  Core profile and five registry-worker unit tests passed, excluding
+  ignored fixture tests.
+  The host fixture composes actual request/session authorization, owner
+  authority and in-process Wasmtime, not a deployed server startup,
+  production credential issuer, Alloy's isolated Rhai pool, tenant fleet,
+  or public transparency. The Core library strict Clippy and worker
+  remediation checks passed (full-diff static invariants, scoped worker
+  all-target strict Clippy and opt-in WASM test Clippy). A broader
+  no-default-feature `--tests` Clippy invocation encountered existing
+  Forum integration targets importing their disabled optional crate;
+  those unrelated tests were not modified. The full workspace/default
+  optional-module suite was not run.
+  The same owner-publication/server fixture now has an explicit external
+  Alloy worker mode: the operator supplies a directly reachable hardened
+  protocol-revision-2 worker, disposable mTLS files and exact runtime,
+  image/binary/attestation digests. It preflights the actual identity before
+  publication, consumes the real Alloy catalog instead of the standalone
+  test host, and exercises the same authentication/admission/lifecycle
+  assertions. It additionally requires exact version-specific readiness
+  receipts from the expected pool and a transport-loss attempt that cannot
+  change the serving selection or mint smoke receipts; restoration resumes
+  the same staged operation. The transparent TLS relay affects only the
+  fixture's own connection, not the worker or other clients. On base
+  `ec90f264`, nine Python option/relay/runner tests passed, including real
+  loopback mTLS against an echo endpoint with connection interruption,
+  restoration and an independent unaffected client; this endpoint is not
+  a simulated sandbox worker. The actual Core Rust test binary compiled
+  with Rust 1.100.1, 45 distinct adjacent server tests passed, and its explicit
+  worker preflight rejected an unreachable worker before any provider
+  process was started. The standalone Alloy owner regression passed in
+  37.50 seconds; the external-prebuilt WASM owner publication passed in
+  47.50 seconds and the shared mounted server test in 10.22 seconds, on
+  disposable PostgreSQL 17.12, Distribution 2.8.3, Cosign 3.1.7 and Vault
+  Transit 1.20.4 with independent mTLS workers. The external author used
+  the exact clean SDK candidate from `ec90f264`
+  (`cd853a77cb044032ef4aa42aec26c163908e16d2b0b0b1bf55ef0c5b29276f2f`),
+  wasm-tools 1.263.0, cargo-audit 0.23.0 and RustSec snapshot
+  `a2b2d223778c83426a56eee2f20ae3eb3127c50e`. Both versions'
+  real smoke receipts matched the exact digests, pool/generation, tenant
+  and policy; rollback/replay preserved the two installation pulls and six
+  KMS responses. The five registry-worker unit tests also passed: 62
+  distinct targeted Python, Rust and mounted checks, not counting guest
+  preparation subprocesses or the expected preflight rejection. The
+  platform-built owner mode and actual external Alloy mounted run were
+  not rerun; production placement evidence remains open.
 - [ ] Deliver private authenticated registry initial admission and mounted
   platform-specific verification. The 2026-12-25 expanded verification on `ccb5204c17` exercised
   71 PostgreSQL owner/integration cases (including real migration and lock
@@ -2579,8 +2940,21 @@ or cross-owner authorization semantics.
   These are owner-port contracts, not verified server protection. The
   plaintext-tag cipher and permissive settings policy were removed; mutations
   require a host-composed owner service, and missing composition returns
-  unavailable with apply readiness disabled. Real encryption/KMS, policy,
-  secret-handle, hold, and production-fence adapters remain required.
+  unavailable with apply readiness disabled. The explicit
+  `VaultSettingsRecoveryCipher` now implements the existing port via a
+  deployment-pinned HTTPS Vault Transit derived AES-256-GCM key; exact
+  context and authority/version binding, current credential resolution,
+  bounded response, and no plaintext fallback. Creation verifies the
+  exact decrypted value before persisting recovery evidence. The
+  [local fixture](../../crates/modules/rustok-modules/docs/README.md#vault-transit-settings-recovery)
+  passed on 2026-12-28 with TLS Vault 1.20.4 and real SQLite owner
+  migration/transaction/outbox paths: exact context substitution denials,
+  wrong value before recovery-point persistence, changed mounted credential,
+  two key versions, authenticated rewrap, separate tombstoned purge,
+  fresh-instance restore/bind and terminal collection. The 26 focused Rust
+  regressions plus two real Vault fixture tests and two runner smoke tests
+  passed on the 404d7e82-based change. Production host composition, KMS/IAM provisioning, policy, secret-handle, hold, and
+  terminal traffic/job/write-fence adapters remain required.
   Recovery retention has its own revision-CAS receipt and may only extend
   expiry or add holds; the host KMS port rewraps authenticated ciphertext under the current
   approved key; collection records durable `ready`/`collecting`/`collected`

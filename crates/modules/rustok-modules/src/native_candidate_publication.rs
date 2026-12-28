@@ -197,6 +197,8 @@ pub enum NativeServerPublicationError {
     Unauthorized,
     #[error("native server signature or signed inventory did not match the reviewed candidate")]
     VerificationRejected,
+    #[error("native release executable materialization failed")]
+    Materialization,
     #[error("native server signature verification unavailable")]
     VerificationUnavailable,
     #[error("native server signing intent is missing, different or already settled")]
@@ -455,7 +457,7 @@ pub(crate) fn check_inventory(
         .cargo_features
         .iter()
         .any(|f| f == "embed-admin");
-    if &identity.binding != &source.admission().binding
+    if identity.binding != source.admission().binding
         || identity.overlay_digest != source.admission().overlay_digest
         || identity.lease_id != lease.lease_id
         || identity.worker_id != lease.worker_id

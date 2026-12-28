@@ -263,13 +263,20 @@ impl SeaOrmModuleGovernanceService {
                     mark(3),
                     mark(4)
                 ),
-                _ => format!("stage.artifact_digest = {}", mark(3)),
+                ModulePublicationArtifactOrigin::ExternalPrebuilt => format!(
+                    "stage.artifact_manifest_digest = {} AND stage.payload_digest = {}",
+                    mark(3),
+                    mark(4)
+                ),
+                ModulePublicationArtifactOrigin::AlloyAuthored => {
+                    format!("stage.artifact_digest = {}", mark(3))
+                }
             };
             let mut values = vec![
                 command.request_id.clone().into(),
                 (admission.stage_revision - 1).into(),
             ];
-            if origin == ModulePublicationArtifactOrigin::PlatformBuilt {
+            if origin != ModulePublicationArtifactOrigin::AlloyAuthored {
                 values.push(admission.reference.digest.clone().into());
             }
             values.push(admission.evidence.payload_digest.clone().into());
@@ -319,14 +326,32 @@ impl SeaOrmModuleGovernanceService {
                     }
                 }
                 origin if origin == ModulePublicationArtifactOrigin::ExternalPrebuilt.as_str() => {
-                    let checksum = request
-                        .try_get::<Option<String>>("", "artifact_checksum_sha256")
-                        .map_err(store_error)?
-                        .filter(|checksum| is_sha256_hex(checksum))
-                        .ok_or(ModuleGovernanceError::PublishRequestMissingArtifactChecksum)?;
-                    let artifact_digest = format!("sha256:{checksum}");
-                    if platform_admission.evidence.payload_digest != artifact_digest
-                        || platform_admission.descriptor.artifact_digest != artifact_digest
+                    let source = super::staging_external::load_current_external_publication_source(
+                        &tx,
+                        &command.request_id,
+                    )
+                    .await?;
+                    let provenance_matches =
+                        platform_admission.evidence.evidence.iter().any(|evidence| {
+                            evidence.kind == crate::TrustEvidenceKind::Provenance
+                                && evidence.reference == source.provenance_reference
+                                && evidence.digest == source.provenance_digest
+                        });
+                    if platform_admission.validation_claim.is_none()
+                        || source.stage_revision != platform_admission.stage_revision
+                        || source.request_revision != request_revision
+                        || source.artifact.reference != platform_admission.reference
+                        || source.artifact.payload_digest
+                            != platform_admission.evidence.payload_digest
+                        || source.artifact.descriptor_digest
+                            != crate::canonical_artifact_descriptor_digest(
+                                &platform_admission.descriptor,
+                            )
+                        || source.provenance_policy_revision
+                            != super::helpers::platform_admission_policy_revision(
+                                &platform_admission.evidence,
+                            )
+                        || !provenance_matches
                     {
                         return Err(ModuleGovernanceError::InvalidPlatformAdmissionCommand);
                     }
@@ -446,7 +471,7 @@ impl SeaOrmModuleGovernanceService {
                 .query_one_raw(Statement::from_sql_and_values(
                     backend.db_backend(),
                     format!(
-                        "SELECT id, recorded_request_revision, attachment_revision, stage_revision FROM registry_publication_evidence \
+                        "SELECT id, recorded_request_revision, attachment_revision, stage_revision, validation_job_id FROM registry_publication_evidence \
                          WHERE request_id = {} AND evidence_digest_sha256 = {}",
                         mark(1),
                         mark(2),
@@ -464,6 +489,16 @@ impl SeaOrmModuleGovernanceService {
                             .to_string(),
                     )
                 })?;
+            // An external admission is not a job-independent success receipt.
+            // Even an identical verifier fingerprint cannot be replayed by a
+            // successor claim; the stage must be explicitly re-reviewed.
+            if artifact_origin == ModulePublicationArtifactOrigin::ExternalPrebuilt.as_str()
+                && platform_admission.is_some()
+                && optional_column::<String>(&existing, "validation_job_id")?.as_ref()
+                    != validation_claim.map(|claim| &claim.validation_job_id)
+            {
+                return Err(ModuleGovernanceError::PublishRequestMissingExternalPrebuiltStage);
+            }
             let evidence_id: String = existing.try_get("", "id").map_err(store_error)?;
             // A staged duplicate may return only the reviewed current
             // revision or the original settled revision. It must never

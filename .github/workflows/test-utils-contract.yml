@@ -141,6 +141,7 @@ jobs:
       disposable_postgres: ${{ steps.select.outputs.disposable_postgres }}
       distribution_postgres: ${{ steps.select.outputs.distribution_postgres }}
       forum_moderation_postgres: ${{ steps.select.outputs.forum_moderation_postgres }}
+      forum_tenant_child_postgres: ${{ steps.select.outputs.forum_tenant_child_postgres }}
       installer_persistence: ${{ steps.select.outputs.installer_persistence }}
       blog_postgres: ${{ steps.select.outputs.blog_postgres }}
       moderation_postgres: ${{ steps.select.outputs.moderation_postgres }}
@@ -748,7 +749,7 @@ jobs:
 
   forum-tenant-child-postgres:
     needs: scope
-    if: ${{ always() && !cancelled() && (github.event_name == 'push' || needs.scope.outputs.forum_moderation_postgres == 'true') }}
+    if: needs.scope.outputs.forum_tenant_child_postgres == 'true'
     name: Forum and Taxonomy integrity
     runs-on: ubuntu-latest
     timeout-minutes: 30

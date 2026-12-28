@@ -2164,9 +2164,8 @@ with `approve_install` / `revoke_install`, and a separately pinned
 `prepare-install` configuration referencing the existing strict public-key
 OCI/Cosign trust configuration and exact request. No worker RPC builds
 this selection or writes grants. This is a read-only installation
-preflight/descriptor for the existing installer adapter, not the actual
-native executable materializer, migration/seed, role rollout, health
-observation or serving activation. Native executable digests must not be
+preflight/descriptor for the existing installer adapter, not a migration/seed,
+role rollout, health observation or serving activation. Native executable digests must not be
 misrepresented as container-image digests in the existing distribution
 installer. No additional installer state machine or historical contract
 is introduced.
@@ -2260,6 +2259,144 @@ as the writer for native settings.
   separately under the [existing verification gates](#verification-and-evidence).
 
 ## Current implementation and review findings
+
+
+### Target-bound native executable cache staging
+
+The trusted `stage-install` operator action reuses the exact pinned installation
+request, strict OCI/Cosign verifier and sealed selection. It requires an existing
+committed instance marker matching the target UUID. For each signed inventory
+file it checks the independent grant and serving base, reuses only a rehashed
+exact cache entry or streams the pinned OCI blob into a private non-executable
+pending file. Length, size limit and SHA-256 must match; no new cache entry is
+published until all downloads verify. The owner rechecks authority before each
+publication and before returning. Atomic no-replace publication converges on
+an exact existing cache entry, rejects unexpected bytes/links, and never
+replaces them. On interruption, unfinished private bytes are not cache hits.
+The existing node-local role materializer remains the only role staging path.
+No worker RPC, serving state, new lifecycle, migration/seed or process launch
+is introduced. An immutable cache entry is never an installation grant.
+
+Focused verification on 2026-12-27: runtime staging **2/2 PASS**
+(`6d9d402879e4c227663d7cd721cac748734ce93d71c74d530d4fa9b78de8959d`),
+including short, oversized and substituted input, exact atomic replay, managed
+links and marker mismatch, invalid cache refusal and the existing role
+materializer consuming the digest cache entry. Actual owner/mTLS SQLite and
+real disposable PostgreSQL 16.16 **2/2 PASS**
+(`6688745082b7122a4f8174e380b273c55c2feedd228eb63f9951d95f4a5afc01`,
+`0cbb3d94186dfa926584c19f0b3dc041f6887996751a8249d9563bc36ecd95fe`):
+local Ed25519 signed fixture server and Iggy companion bytes, exact cache
+replay, wrong target, second-layer substitution with neither new file
+published, grant revocation during transfer and refusal to regrant. Existing
+mTLS claim/publication/admission contract **1/1 PASS**. Concrete host executable
+and real pinned public-key Cosign 3.0.2 process test **1/1 PASS**
+(`b94a286235552890d0726b6d992610fea83d5ef484adf0a1f1195aaed159603b`),
+including `stage-install` refused without a grant. Positive materialization
+uses the signed local fixture reader, not a production OCI registry or KMS;
+no serving activation has been proved. Native checks ran from main
+`461dccd2` plus the current PR; fresh-main Backup changes do not overlap the
+native owners. No general suite was run.
+
+
+
+### Exact local native role preparation
+
+After staging, the trusted `materialize-install` action reuses the pinned
+installation request, current sealed selection and target UUID. It rejects
+missing/corrupt signed server or companion cache entries before creating a
+role. The owner derives every role request only from the signed selected
+role set: canonical signed payload digest for the existing local bundle
+namespace, installation idempotency UUID for the operation journal, and the
+exact reviewed executable digest. It invokes the existing `materialize_role`
+primitive with the exact role; there is no alternate role layout or new
+journal. Owner authority is checked around each blocking copy and every exact
+role artifact and operation journal is independently reread (64 KiB receipt bound) before returning
+the aggregate local receipts. A rejected or interrupted operation may leave
+inert immutable bytes, never a serving or installation credential. A valid
+replay converges without rewriting existing evidence; tampered role/journal
+or unselected role cannot be reported as prepared.
+
+This establishes actual local role preparation from the native owner grant;
+it does not register a `ModuleStaticDistributionRelease`, launch a rollout,
+observe health, seed/migrate the target, or activate serving. Existing rollout
+admission still owns those transitions. The OCI manifest digest is never
+used as the executable or local bundle payload identity.
+
+Focused verification, 2026-12-27: runtime cache and journal **2/2 PASS**
+(`6d9d402879e4c227663d7cd721cac748734ce93d71c74d530d4fa9b78de8959d`),
+including exact read-only journal verification, missing/foreign/oversized
+journal refusal without creation, role byte tamper refusal and cache replay.
+Actual owner/mTLS SQLite and disposable PostgreSQL 16.16 **2/2 PASS**
+(`59b4b555e1713765c255526012650c9d65f5ad79b51d57ce044d24369ea9bfea`,
+`102c51777811028e70f0c7132cc58ff6c2ceb456b4bde12b8843267efc97aff1`):
+three reviewed roles Api/Worker/Registry prepared from the exact signed
+fixture server bytes; unselected Monolith/Admin are absent, optional Iggy
+cache integrity required, exact restart replay, journal substitution refusal,
+wrong target, missing cache and revoked grant denied. Existing one-layer
+mTLS owner **1/1 PASS**. Real built owner binary and checksum-verified Cosign
+3.0.2 process fixture **1/1 PASS**
+(`220506b28a4f8d3d763f9125cfa6d44d1b9e7248de553b4c6dcf5a7d891179a6`):
+`materialize-install` without independent grant refuses before registry I/O
+and creates no role path. Binary SHA-256
+`6c6e8d2ca0d7ebd155bb5885bcca5789b9cebf2f546267c4ad698342de72f452`.
+Native checks use the reviewed local signed fixture, not production OCI,
+KMS, actual process activation or a distribution rollout. Targeted tests only.
+
+
+### Target-bound offline native startup observation
+
+The explicit trusted `probe-install` operation consumes the same pinned
+installation configuration, sealed independent target grant and already
+materialized role set. It does not derive authority from serialized receipts.
+Every selected role and companion is rehashed and each exact operation
+journal is checked before any executable starts. Because the reviewed
+current roles share one identical server binary, one private verified
+snapshot is sufficient for the process-only observation, not for per-role
+service readiness. The runtime and node-agent now share one bounded,
+nonce-bound offline startup verifier and owned-child cleanup implementation.
+The owner compares the observed composition revision/hash with the
+independently reverified signed release-test document, rather than merely
+validating their syntax. It bounds the child with a conservative monotonic
+deadline derived from the owner database clock, polls the live grant
+during observation, and checks the exact target, files, journals and grant
+again after confirmed child settlement. A grant withdrawal, tampered
+journal, changed composition or failed/uncertain cleanup cannot yield a
+successful response.
+
+This step only observes a trusted candidate's offline execution, using an
+operations-account-owned private directory and a cleared environment. It
+does not prove application startup/readiness or role binding, perform
+migration/seed, register a distribution release, mutate rollout or serving
+state, or authorize workers or ingress. The existing distribution owner
+still owns those transitions.
+
+Focused verification, 2026-12-27: shared runtime actual child test **1/1
+PASS**, including matching/mismatched nonce, cancellation and confirmed
+private snapshot cleanup (`08c0dfc16d25fefca5e9e0841c5c7ebe0ea5cbe1c36fe239b66171e026886ba9`).
+The actual mTLS owner using locally signed executable fixture on SQLite and
+disposable PostgreSQL 16.16 **2/2 PASS**
+(`0cb4b1beef2007a10cc5398462e4d87a1030825527ddeab99b4d17f01ebb86e5`,
+`adac5128ee8a51e8ac761adf56f29593e2767f3044140f5fa9ba5c26a826ea48`):
+matching signed composition, all selected role journals, wrong target
+and tampered journal refusal, actual child witnessed before independent
+grant withdrawal, forced settlement and no leftover private snapshot.
+A separately signed inconsistent composition fixture **1/1 PASS**
+(`7878d8a242cd94f97b6b4573eab2a559db62c460c9dc2963b867ad8525ce92ab`):
+valid signature and challenge response alone cannot admit the different
+composition. Prior one-layer mTLS **1/1 PASS**
+(`d88caed577cdfe7450a9d044ecf90776ecbb9ddcb3ffe67d8ce219acb0037bab`).
+Actual compiled owner CLI and pinned real Cosign 3.0.2 **1/1 PASS**
+(`e7853ac7432c840b8adc6a6d6eee13e08a65d70001880cd6f016d79798332c22`);
+`probe-install` without independent grant refuses before registry I/O or
+role creation. Executable SHA-256
+`316dd7c4769a133d4ce51f704be94fc16b74ece9fd291b82d167ad63ef8eabe5`.
+The successful process was a small reviewed synthetic executable fixture,
+not a production Core server or KMS/OCI deployment. Targeted checks only.
+
+Shared node-agent adapter targeted startup-probe cases **3/3 PASS**,
+with the separately built actual Core binary case explicitly ignored (not
+a pass), log SHA-256 `cccdacaaaea56df9ffc5fbad9e5ad12d1ad8c57a3da404d68b15ab482811d365`. Both consumers use the same
+owned-child runner. Total nine executed targeted cases, zero failures.
 
 ### Flex donor profile (opt-in, conformity gate)
 

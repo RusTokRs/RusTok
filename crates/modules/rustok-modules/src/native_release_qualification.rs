@@ -19,8 +19,9 @@ pub use admission::{
     NativeReleaseBundlePayload, NativeReleaseBundleReference, NativeReleaseBundleVerifier,
 };
 pub use installation::{
-    NativeReleaseInstallBinding, NativeReleaseInstallGrant, NativeReleaseInstallRegistry,
-    NativeReleaseInstallRequest, NativeReleaseInstallSelection, NativeReleaseInstallService,
+    NativeReleaseExecutableReader, NativeReleaseInstallBinding, NativeReleaseInstallGrant,
+    NativeReleaseInstallRegistry, NativeReleaseInstallRequest, NativeReleaseInstallSelection,
+    NativeReleaseInstallService,
 };
 pub use publication::{NativeReleaseBundlePublication, NativeReleaseBundlePublicationAuthorizer};
 

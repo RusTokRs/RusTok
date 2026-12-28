@@ -83,7 +83,9 @@ bindings from this exact WIT file.
 `guest_runtime!()` is opt-in at the `no_std` guest crate root: it installs
 the target-local, single-threaded `talc 5.1.1` dynamic Wasm allocator using
 linear-memory growth, a trap-only panic handler, and the canonical ABI realloc
-export. Native host tests expand it to nothing. Do not install another
+export. The target-local SDK also supplies the C ABI byte comparison that
+LLVM emits for ordinary Rust string and slice equality; it does not link libc
+or add a WASI import. Native host tests expand the macro to nothing. Do not install another
 allocator or panic handler, enable guest threads, or introduce ambient WASI.
 The worker checks every locked archive, including inactive targets; no policy
 exception is made for the SDK.

@@ -127,7 +127,7 @@ mod tests {
         let commands = registry.commands();
 
         assert!(!registry.is_empty());
-        assert_eq!(registry.providers().len(), 9);
+        assert_eq!(registry.providers().len(), 10);
         assert!(
             commands
                 .iter()

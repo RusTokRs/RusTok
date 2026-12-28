@@ -816,8 +816,8 @@ impl ModerationService {
             .insert_on::<forum_solution::Entity>(
                 &txn,
                 [forum_solution::Model {
-                    topic_id: topic_id,
-                    reply_id: reply_id,
+                    topic_id,
+                    reply_id,
                     marked_by_user_id: security.user_id,
                     marked_at: Utc::now().into(),
                 }],

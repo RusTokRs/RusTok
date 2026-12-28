@@ -299,47 +299,44 @@ where
     Ok(())
 }
 
-#[cfg(test)]
-mod layer_tests {
-    use super::*;
-
-    #[tokio::test]
-    async fn native_server_layer_stream_checks_complete_exact_signed_bytes() {
-        let payload = b"native-server-exact";
-        let file = NativeServerFile {
-            name: "rustok-server".into(),
-            media_type: crate::NATIVE_SERVER_LAYER_MEDIA_TYPE.into(),
-            digest: crate::trust::sha256_digest(payload),
-            bytes: payload.len() as u64,
-            mode: 0o755,
-        };
-        let file = &file;
-        let check = |chunks: Vec<Result<&'static [u8], ()>>| async move {
-            verify_layer_stream(file, futures_util::stream::iter(chunks)).await
-        };
-        check(vec![Ok(&payload[..5]), Ok(&payload[5..])])
+#[async_trait]
+impl<S: NativeServerSignatureVerifier> crate::NativeReleaseExecutableReader
+    for OciNativeServerPublicationVerifier<S>
+{
+    async fn read_executable(
+        &self,
+        artifact: &OciArtifactReference,
+        file: &NativeServerFile,
+    ) -> Result<
+        futures_util::stream::BoxStream<
+            'static,
+            Result<bytes::Bytes, NativeServerPublicationError>,
+        >,
+        NativeServerPublicationError,
+    > {
+        artifact
+            .validate()
+            .map_err(|_| NativeServerPublicationError::VerificationRejected)?;
+        let reference = RegistryReference::new(
+            artifact.registry.clone(),
+            artifact.repository.clone(),
+            artifact.digest.clone(),
+        )
+        .map_err(|_| NativeServerPublicationError::VerificationRejected)?;
+        if !is_sha256_digest(&file.digest)
+            || file.bytes == 0
+            || file.bytes > rustok_runtime::MAX_DEPLOYMENT_ARTIFACT_BYTES
+        {
+            return Err(NativeServerPublicationError::VerificationRejected);
+        }
+        let stream = self
+            .layers
+            .pull_blob_stream(&reference, &file.digest, &self.auth)
             .await
-            .unwrap();
-        assert!(matches!(
-            check(vec![Ok(b"native-server-wrong")]).await,
-            Err(NativeServerPublicationError::VerificationRejected)
-        ));
-        assert!(matches!(
-            check(vec![Ok(&payload[..5])]).await,
-            Err(NativeServerPublicationError::VerificationRejected)
-        ));
-        assert!(matches!(
-            check(vec![Ok(payload), Ok(b"x")]).await,
-            Err(NativeServerPublicationError::VerificationRejected)
-        ));
-        assert!(matches!(
-            check(vec![Ok(&payload[..5]), Err(())]).await,
-            Err(NativeServerPublicationError::VerificationUnavailable)
-        ));
-        assert!(matches!(
-            check(vec![]).await,
-            Err(NativeServerPublicationError::VerificationRejected)
-        ));
+            .map_err(|_| NativeServerPublicationError::VerificationUnavailable)?;
+        Ok(stream
+            .map(|chunk| chunk.map_err(|_| NativeServerPublicationError::VerificationUnavailable))
+            .boxed())
     }
 }
 
@@ -574,5 +571,49 @@ impl NativeServerSignatureBundleReader for OciNativeServerSignatureBundleReader 
         tokio::time::timeout(VERIFICATION_TIMEOUT, operation)
             .await
             .map_err(|_| NativeServerPublicationError::VerificationUnavailable)?
+    }
+}
+
+#[cfg(test)]
+mod layer_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn native_server_layer_stream_checks_complete_exact_signed_bytes() {
+        let payload = b"native-server-exact";
+        let file = NativeServerFile {
+            name: "rustok-server".into(),
+            media_type: crate::NATIVE_SERVER_LAYER_MEDIA_TYPE.into(),
+            digest: crate::trust::sha256_digest(payload),
+            bytes: payload.len() as u64,
+            mode: 0o755,
+        };
+        let file = &file;
+        let check = |chunks: Vec<Result<&'static [u8], ()>>| async move {
+            verify_layer_stream(file, futures_util::stream::iter(chunks)).await
+        };
+        check(vec![Ok(&payload[..5]), Ok(&payload[5..])])
+            .await
+            .unwrap();
+        assert!(matches!(
+            check(vec![Ok(b"native-server-wrong")]).await,
+            Err(NativeServerPublicationError::VerificationRejected)
+        ));
+        assert!(matches!(
+            check(vec![Ok(&payload[..5])]).await,
+            Err(NativeServerPublicationError::VerificationRejected)
+        ));
+        assert!(matches!(
+            check(vec![Ok(payload), Ok(b"x")]).await,
+            Err(NativeServerPublicationError::VerificationRejected)
+        ));
+        assert!(matches!(
+            check(vec![Ok(&payload[..5]), Err(())]).await,
+            Err(NativeServerPublicationError::VerificationUnavailable)
+        ));
+        assert!(matches!(
+            check(vec![]).await,
+            Err(NativeServerPublicationError::VerificationRejected)
+        ));
     }
 }

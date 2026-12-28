@@ -15,7 +15,11 @@ executor.
 
 The independently deployed wire revision is an external boundary only. Both
 peers immediately map it to the single current unversioned Rust sandbox model;
-there is no parallel internal protocol family.
+there is no parallel internal protocol family. Revision 2 replaces the separate
+readiness identity fields with a single typed identity used by both readiness
+and governed execution. Revision 1 hosts and workers are not compatible with
+revision 2; upgrade the server, worker, probe, and artifact node agent together.
+The separate deployment isolation-attestation schema remains revision 1.
 
 ## Payload Encoding
 
@@ -47,6 +51,15 @@ the adapter as `isolated_worker`. Worker execution also rechecks readiness and
 the request limits against its deployment isolation envelope. Connection loss,
 worker exit, deadline, cancellation, or protocol failure is terminal for the
 request and cannot activate a local fallback.
+
+Governed readiness must additionally use `worker_identity` and bind that exact
+identity with `with_expected_worker_identity` when registering an executor pool.
+The initial Execute frame carries the identity. The receiving worker checks it
+against its own current validated deployment facts before guest code, then
+checks readiness and identity again before returning successful evidence.
+A reconnect to a different worker fingerprint, even under the same mTLS
+endpoint, cannot issue smoke success for the old pool. Ordinary draft execution
+still uses the same neutral transport without a governed pool fingerprint.
 
 Plaintext channels are available only to crate-local loopback tests.
 

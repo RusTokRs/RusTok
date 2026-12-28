@@ -32,3 +32,6 @@ uuid.workspace = true
 [build-dependencies]
 tonic-prost-build.workspace = true
 protoc-bin-vendored.workspace = true
+
+[dev-dependencies]
+rustok-sandbox = { workspace = true, features = ["rhai"] }

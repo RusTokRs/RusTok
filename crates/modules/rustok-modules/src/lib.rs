@@ -112,9 +112,9 @@ pub use native_release_qualification::{
     NativeReleaseBundlePayload, NativeReleaseBundlePublication,
     NativeReleaseBundlePublicationAuthorizer, NativeReleaseBundleReference,
     NativeReleaseBundleVerifier, NativeReleaseEvidenceDocuments, NativeReleaseEvidenceVerifier,
-    NativeReleaseInstallBinding, NativeReleaseInstallGrant, NativeReleaseInstallRegistry,
-    NativeReleaseInstallRequest, NativeReleaseInstallSelection, NativeReleaseInstallService,
-    NativeReleaseQualification, NativeReleaseQualificationAuthority,
+    NativeReleaseExecutableReader, NativeReleaseInstallBinding, NativeReleaseInstallGrant,
+    NativeReleaseInstallRegistry, NativeReleaseInstallRequest, NativeReleaseInstallSelection,
+    NativeReleaseInstallService, NativeReleaseQualification, NativeReleaseQualificationAuthority,
     NativeReleaseQualificationAuthorizer, NativeReleaseQualificationCommand,
     NativeReleaseQualificationService,
 };
@@ -420,6 +420,7 @@ pub use artifact_settings_recovery::{
     ArtifactSettingsRecoveryRetentionUpdateResult, ArtifactSettingsRecoveryRewrapRequest,
     ArtifactSettingsRecoveryRewrapResult, ArtifactSettingsRestoreRequest,
     ArtifactSettingsRestoreResult, SeaOrmArtifactSettingsRecoveryService,
+    VaultSettingsRecoveryCipher,
 };
 pub use authoring::{
     MODULE_AUTHORING_BUILD_MAX_ARCHIVE_BYTES, MODULE_AUTHORING_BUILD_MAX_SOURCE_BYTES,
@@ -650,7 +651,8 @@ pub use governance::{
     ALLOY_PUBLICATION_SMOKE_TEST_PATH, ModuleAlloyAuthoredStageCommand,
     ModuleAlloyAuthoredStageResult, ModuleAlloyPublicationSource,
     ModuleAuthorSignatureEvidenceCommand, ModuleBuildServiceAttestationCommand,
-    ModuleExternalPrebuiltStageCommand, ModuleExternalPrebuiltStageResult,
+    ModuleExternalArtifactIdentity, ModuleExternalPrebuiltStageCommand,
+    ModuleExternalPrebuiltStageResult, ModuleExternalPublicationSource,
     ModuleExternalSourceEvidence, ModuleGovernanceAction, ModuleGovernanceActorContext,
     ModuleGovernanceAutomatedCheck, ModuleGovernanceError, ModuleGovernanceErrorCategory,
     ModuleGovernanceEventPayload, ModuleGovernanceEventSnapshot, ModuleGovernanceGateSnapshot,
@@ -805,6 +807,8 @@ pub use promotion::{
 pub use publication_evidence::{
     ModuleAlloyPublicationEvidenceCommand, ModuleAlloyPublicationEvidenceError,
     ModuleAlloyPublicationEvidenceOwner, ModuleAlloyPublicationEvidenceProducer,
+    ModuleExternalPublicationEvidenceCommand, ModuleExternalPublicationEvidenceError,
+    ModuleExternalPublicationEvidenceOwner, ModuleExternalPublicationEvidenceProducer,
     ModulePlatformPublicationEvidenceCommand, ModulePlatformPublicationEvidenceError,
     ModulePlatformPublicationEvidenceOwner, ModulePlatformPublicationEvidenceProducer,
     ModulePlatformPublicationEvidenceResult, ModulePublicationArtifactRegistryProvider,
@@ -814,7 +818,9 @@ pub use publish_validation::{
     MODULE_PUBLISH_ALLOY_WORKSPACE_MAX_BYTES, MODULE_PUBLISH_ARTIFACT_MANIFEST_MAX_BYTES,
     MODULE_PUBLISH_ARTIFACT_MAX_BYTES, MODULE_PUBLISH_BUNDLE_CONTENT_TYPE,
     MODULE_PUBLISH_BUNDLE_TYPE, ModulePublishBundleFiles, ModulePublishBundleValidation,
-    build_module_publish_bundle, validate_module_publish_artifact, validate_module_publish_bundle,
+    build_external_module_publish_bundle, build_module_publish_bundle,
+    external_artifact_identity_from_bundle, validate_module_publish_artifact,
+    validate_module_publish_bundle,
 };
 pub use reconciliation::{
     ModuleDesiredObservedState, ModuleReconciliationEvidence, ModuleReconciliationFailure,

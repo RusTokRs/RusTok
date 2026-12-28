@@ -158,7 +158,9 @@ pub async fn enable_module(
 /// Include the generation table used by both enablement and grant triggers.
 #[cfg(feature = "module-settings")]
 pub async fn apply_module_access_schema(db: &DatabaseConnection) -> Result<(), DbErr> {
-    let manager = sea_orm_migration::SchemaManager::new(db);
+    use sea_orm::TransactionTrait;
+    use sea_orm_migration::SchemaManager;
+
     let migrations = rustok_modules::migrations::migrations();
     for name in [
         "m20250101_000060_create_tenant_modules",
@@ -169,7 +171,18 @@ pub async fn apply_module_access_schema(db: &DatabaseConnection) -> Result<(), D
             .iter()
             .find(|migration| migration.name() == name)
             .ok_or_else(|| DbErr::Migration(format!("Missing Modules migration {name}")))?;
-        migration.up(&manager).await?;
+        // Match the migration runner's transaction boundary. In particular,
+        // static intent generation locks tenant_modules before backfilling it.
+        if migration.use_transaction() == Some(true)
+            || (migration.use_transaction() != Some(false)
+                && db.get_database_backend() == DbBackend::Postgres)
+        {
+            let txn = db.begin().await?;
+            migration.up(&SchemaManager::new(&txn)).await?;
+            txn.commit().await?;
+        } else {
+            migration.up(&SchemaManager::new(db)).await?;
+        }
     }
     Ok(())
 }

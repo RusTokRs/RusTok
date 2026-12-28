@@ -1,15 +1,15 @@
 {
   "note": "Ratchet baseline: `raw` and `svg` may only go down, `ds` may only go up. Regenerate with --update-baseline after a migration.",
   "totals": {
-    "raw": 1352,
+    "raw": 1258,
     "svg": 21,
-    "ds": 53
+    "ds": 109
   },
   "crates": {
     "apps/admin": {
-      "raw": 117,
+      "raw": 116,
       "svg": 7,
-      "ds": 12
+      "ds": 14
     },
     "crates/modules/rustok-ai/admin": {
       "raw": 61,
@@ -17,11 +17,16 @@
       "ds": 0
     },
     "crates/modules/rustok-auth/admin": {
-      "raw": 18,
+      "raw": 9,
       "svg": 5,
-      "ds": 5
+      "ds": 6
     },
     "crates/modules/rustok-automation/admin": {
+      "raw": 0,
+      "svg": 0,
+      "ds": 1
+    },
+    "crates/modules/rustok-backup/admin": {
       "raw": 0,
       "svg": 0,
       "ds": 1
@@ -34,15 +39,15 @@
     "crates/modules/rustok-blog/admin": {
       "raw": 2,
       "svg": 0,
-      "ds": 5
+      "ds": 6
     },
     "crates/modules/rustok-brand/admin": {
-      "raw": 20,
+      "raw": 19,
       "svg": 0,
       "ds": 0
     },
     "crates/modules/rustok-cache/admin": {
-      "raw": 3,
+      "raw": 0,
       "svg": 0,
       "ds": 1
     },
@@ -59,17 +64,17 @@
     "crates/modules/rustok-channel/admin": {
       "raw": 0,
       "svg": 0,
-      "ds": 4
+      "ds": 7
     },
     "crates/modules/rustok-comments/admin": {
       "raw": 10,
       "svg": 0,
-      "ds": 1
+      "ds": 2
     },
     "crates/modules/rustok-commerce/admin": {
       "raw": 28,
       "svg": 0,
-      "ds": 0
+      "ds": 1
     },
     "crates/modules/rustok-customer/admin": {
       "raw": 11,
@@ -82,9 +87,9 @@
       "ds": 0
     },
     "crates/modules/rustok-digital-key/admin": {
-      "raw": 33,
+      "raw": 1,
       "svg": 0,
-      "ds": 0
+      "ds": 5
     },
     "crates/modules/rustok-email/admin": {
       "raw": 0,
@@ -92,7 +97,7 @@
       "ds": 1
     },
     "crates/modules/rustok-events-module/admin": {
-      "raw": 3,
+      "raw": 2,
       "svg": 0,
       "ds": 0
     },
@@ -122,9 +127,9 @@
       "ds": 0
     },
     "crates/modules/rustok-iggy-connector/admin": {
-      "raw": 8,
+      "raw": 7,
       "svg": 0,
-      "ds": 0
+      "ds": 1
     },
     "crates/modules/rustok-index/admin": {
       "raw": 19,
@@ -154,7 +159,7 @@
     "crates/modules/rustok-media/admin": {
       "raw": 12,
       "svg": 0,
-      "ds": 0
+      "ds": 2
     },
     "crates/modules/rustok-messenger/admin": {
       "raw": 4,
@@ -177,14 +182,14 @@
       "ds": 0
     },
     "crates/modules/rustok-page-builder/admin": {
-      "raw": 237,
+      "raw": 199,
       "svg": 8,
       "ds": 0
     },
     "crates/modules/rustok-pages/admin": {
       "raw": 59,
       "svg": 0,
-      "ds": 0
+      "ds": 17
     },
     "crates/modules/rustok-party/admin": {
       "raw": 4,
@@ -207,14 +212,14 @@
       "ds": 0
     },
     "crates/modules/rustok-product/admin": {
-      "raw": 205,
+      "raw": 202,
       "svg": 0,
-      "ds": 17
+      "ds": 34
     },
     "crates/modules/rustok-rbac/admin": {
-      "raw": 3,
+      "raw": 1,
       "svg": 0,
-      "ds": 0
+      "ds": 1
     },
     "crates/modules/rustok-region/admin": {
       "raw": 12,
@@ -244,7 +249,7 @@
     "crates/modules/rustok-tenant/admin": {
       "raw": 0,
       "svg": 0,
-      "ds": 0
+      "ds": 2
     },
     "crates/modules/rustok-translation/admin": {
       "raw": 7,
@@ -252,9 +257,9 @@
       "ds": 1
     },
     "crates/modules/rustok-workflow/admin": {
-      "raw": 4,
+      "raw": 1,
       "svg": 0,
-      "ds": 0
+      "ds": 1
     }
   }
 }

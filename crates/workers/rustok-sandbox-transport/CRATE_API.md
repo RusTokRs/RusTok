@@ -21,11 +21,11 @@ Defined in `proto/rustok/sandbox/sandbox.proto`:
 
 ### 2.1 Frames
 - `HostFrame`:
-  - `protocol_revision`: Exact match required (`SANDBOX_WORKER_PROTOCOL_REVISION == 1`).
+  - `protocol_revision`: Exact match required (`SANDBOX_WORKER_PROTOCOL_REVISION == 2`).
   - `execution_id`: Must match the active session UUID.
   - Variants: `request_payload`, `capability_result`, `cancel_execution`.
 - `WorkerFrame`:
-  - `protocol_revision`: Exact match required (`SANDBOX_WORKER_PROTOCOL_REVISION == 1`).
+  - `protocol_revision`: Exact match required (`SANDBOX_WORKER_PROTOCOL_REVISION == 2`).
   - `execution_id`: Must match the active session UUID.
   - Variants: `capability_request`, `outcome_payload`, `error_payload`.
 
@@ -39,17 +39,26 @@ Defined in `proto/rustok/sandbox/sandbox.proto`:
 `SandboxWorkerIdentity`:
 - `executor_binary_digest`: Canonical `sha256:...` digest of the worker binary.
 - `engine_build_digest`: Pinned Rhai/WASM engine build digest.
-- `worker_image_digest`: Container image digest.
+- `worker_image_digest`: Digest-pinned container image.
 - `engine_config_digest`: Engine limits & configuration digest.
 - `target_cpu_contract`: Instruction set architecture contract (e.g., `x86_64-v3`).
 - `runtime_abi`: ABI identifier (e.g., `rustok:module/runtime@1`).
-- `isolation_runtime`: Execution environment descriptor (e.g., `containerd`, `bwrap`, `nsjail`).
+- `isolation_runtime`: Execution environment descriptor (`gvisor` or `kata`).
 
 Hosts query `GetReadiness` and verify:
 1. `response.ready == true`
 2. `response.executor == "rhai"`
-3. `response.protocol_revision == 1`
-4. Complete non-empty identity evidence for governed pool registration.
+3. `response.protocol_revision == 2`
+4. Canonical SHA-256 digests, exact Rhai runtime ABI, non-empty CPU contract
+   without control characters, and hardened isolation runtime for governed pool
+   registration.
+
+The same protobuf identity is carried in the initial governed Execute frame.
+The receiving worker validates equality before starting guest code and before
+returning successful smoke evidence. A changed or missing worker identity cannot
+produce readiness for the previously registered pool. Plain draft execution
+does not claim a governed fingerprint. Revision 1 peers fail the exact revision
+check; the deployment attestation schema revision is independent.
 
 ---
 

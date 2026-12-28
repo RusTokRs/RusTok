@@ -166,9 +166,9 @@ pub use entities::{
     ForumTopicMergeAudienceReconciliationEntity, ForumTopicMergeOperationEntity,
     ForumTopicMergeReadStateReconciliationEntity, ForumTopicMergeSolutionResolutionEntity,
     ForumTopicMergeSubscriptionReconciliationEntity, ForumTopicMergeTagReconciliationEntity,
-    ForumTopicMergeVoteReconciliationEntity,
-    ForumTopicReadStateEntity, ForumTopicReplyCreateAudiencePolicyEntity, ForumTopicRevision,
-    ForumUserTrustChangeKind, ForumUserTrustRevisionEntity, ForumUserTrustStateEntity,
+    ForumTopicMergeVoteReconciliationEntity, ForumTopicReadStateEntity,
+    ForumTopicReplyCreateAudiencePolicyEntity, ForumTopicRevision, ForumUserTrustChangeKind,
+    ForumUserTrustRevisionEntity, ForumUserTrustStateEntity,
 };
 #[cfg(feature = "server")]
 pub use entities::{

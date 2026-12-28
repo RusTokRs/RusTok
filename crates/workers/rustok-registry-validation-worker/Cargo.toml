@@ -51,6 +51,7 @@ path = "tests/platform_publication_live.rs"
 required-features = ["platform-publication-fixture"]
 
 [dev-dependencies]
+rustok-rbac.workspace = true
 rustok-module-build-transport = { path = "../rustok-module-build-transport" }
 rustok-module-sdk.workspace = true
 rustok-module-template.workspace = true

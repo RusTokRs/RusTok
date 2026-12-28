@@ -1281,7 +1281,9 @@ traffic/job/write or atomic revocation fences. The server settings recovery
 plaintext-tag cipher and permissive policy were deleted. Settings mutations
 require a host-composed owner service from `GraphqlRuntimeInputs` and return
 unavailable without it; previews disable apply readiness. The owner supports
-shared policy/encryption ports, but actual encryption/KMS, secret-handle,
+shared policy/encryption ports. The Modules owner provides an explicit
+[Vault Transit cipher](../../../crates/modules/rustok-modules/docs/README.md#vault-transit-settings-recovery),
+not a default host service; production KMS/IAM provisioning, secret-handle,
 retention, hold, and terminal-fence composition remain missing. Persisted RBAC
 relation reading and current tenant-policy evaluation are owned by `rustok-rbac`;
 the server retains cache integration, authenticated adapters, and telemetry.
@@ -2882,6 +2884,7 @@ idempotencyKey)` is the corresponding headless action path. It resolves the
   `ModuleGovernancePublishArtifactDownloadSnapshot` directly. It has no
   server shadow DTOs or owner-to-server field-copy adapters; the controller is
   the sole mapping point to browser-safe `rustok_api` response contracts.
+- External-prebuilt staging requires `artifactDigest` (the metadata attachment SHA-256), `artifactRegistry`, `artifactRepository`, `artifactManifestDigest`, `payloadDigest` (the executable), and `descriptorDigest` (the finalized descriptor). These must match the `external_artifact` identity in the author metadata bundle built by the owner contract. The authenticated operator records reproducible source and exact independently verified provenance plus quarantine review; no caller-supplied actor identity is accepted. Stage before triggering validation. The worker uses its configured external repository, independent mTLS pull and trust verifier; only the claimed job may record exact platform admission. Legacy metadata-only stages remain audit history and cannot satisfy new validation; legacy approved requests need the reviewer to request changes and the author to upload corrected metadata before revalidation. An automatically rejected request may be restaged by an authorized operator before explicit retry; manual rejection remains terminal.
 - Registry artifacts are never read or written through server-local filesystem paths: persisted state stores only `artifact_storage_key`, owner services call the shared `ObjectStore` directly, and `GET /v2/catalog/publish/{request_id}/artifact/download` returns a bounded, checksum-verified private attachment only to a live direct user with current owner authority. The host repeats its credential and exact attachment checks after storage IO; no generic runner token or transferable signed URL authorizes access to unpublished source material. Validation is selected by immutable artifact origin: platform-built and external-prebuilt uploads retain the bounded metadata-bundle contract, while `alloy_authored` accepts only the bounded canonical Rhai workspace media type. Final Alloy staging still requires that upload checksum to equal the reviewed source-revision digest.
 - `POST /v2/catalog/publish/{request_id}/author-signature` accepts an authenticated platform-scoped command context plus immutable signature reference, SHA-256, signer, policy revision, body idempotency key, and live caller-reviewed `expectedRequestRevision`. It never accepts the signed artifact digest: `rustok-modules` locks the publish request, derives its current attached-artifact checksum, persists the signature digest and exact attachment generation in the immutable evidence fact verified at final publication, and records an exact-replay receipt over the context and signature facts (invalidated for current delivery by even a same-byte reattachment) before returning the exact evidence ID, attachment revision, settled request revision and recorded flag. Dry-run returns the reviewed revisions without an evidence ID; clients read status separately.
 - Alloy release staging is host-composed on both transports: `POST /api/alloy/scripts/{id}/releases/stage` and the manifest-owned GraphQL `stageRelease` mutation require the authenticated tenant's current script revision, `scripts:manage` plus `modules:manage`, reviewed source digest, publish request ID, and idempotency key. They delegate all marketplace writes to `rustok-modules`; final promotion remains the registry governance approval operation, and publish-status `nextStep` now points Alloy-authored requests to this staging boundary instead of implying direct approval.
@@ -3771,6 +3774,57 @@ adjacent admission, security, host-authority and cache regressions. The
 mounted application router denies tenant/host-read/missing authority,
 scope injection, and non-application host routes. The global cache test
 verifies both synchronous local and durable generation invalidation.
+
+The [KMS publication runner](../../../scripts/verify/run-kms-publication-fixture.py)
+supports `--server-test-binary` for both WASM publication origins and,
+with explicit external hardened-worker configuration, Alloy. The Alloy
+entry uses the same mounted router, catalog lifecycle and owner receipts;
+see the [runner options](../../../crates/workers/rustok-registry-validation-worker/README.md)
+for the separate worker's exact TLS and deployment-identity pins.
+It publishes both versions through the actual owner and starts the server
+fixture with that same migrated PostgreSQL catalog, before any tenant
+installation or synthetic native-composition snapshot. The fixture
+initializes the reviewed 14-owner Core manifest and compiled registry; it
+mounts the actual tenant resolution and bearer admission middleware, REST
+preview/confirm router, merged GraphQL root with production authorization
+policies, and the real authentication mutation provider. Fixture-issued
+signed JWTs are backed by actual persisted user sessions and canonical RBAC
+role assignments. The exact deployment policy, local locale and test
+credentials are supplied by the fixture, not a production credential issuer.
+It exercises both admitted WASM releases through HTTP preview/confirm,
+inactive inventory, governed GraphQL activation/finalization, successor and
+retained-predecessor readiness, policy-denied rollback and exact authorized
+rollback/replay. A foreign actor cannot recover another actor's command
+receipt without configuration; the current direct actor can replay without
+registry access. Cross-tenant, insufficient-role and revoked-session
+requests fail. Exactly two independent pulls, two admissions, two active
+selection events and one rollback are recorded in each tenant scope.
+The test uses the production Core thread-stack default (8 MiB), actual local
+Wasmtime/CAS and durable Outbox, not a TCP server startup, production IAM,
+isolated Rhai pool, fleet or public transparency acceptance.
+
+For the Alloy mode the harness preflights an explicitly supplied real mTLS
+worker identity (binary, image and attestation digests plus isolation runtime)
+and requires `isolated_worker` with fallback disabled. The authenticated
+GraphQL transition checks durable exact per-version smoke-output receipts
+against the actual composed pool. A transparent TCP relay cuts only this
+fixture's worker connection after the first activation is finalized and the
+second release admitted. The expected failure leaves the incumbent serving
+and no readiness evidence for the pending candidate; restoration must resume
+the same operation. This is a runnable acceptance fixture, not completed
+physical Alloy worker or production deployment evidence.
+
+The governed isolated Rhai pool binds the actual readiness identity to its
+execution adapter. Transport revision 2 enforces that identity on the
+receiving worker before guest execution and before successful smoke evidence
+is returned. Reaching a replacement worker under the same mTLS endpoint
+cannot stamp the old runtime fingerprint on new smoke results. Governed
+composition remains process-lifetime; after changing the worker fingerprint,
+restart/recompose the host with the new reviewed worker identity to register
+the new pool generation. No local executor fallback is introduced. This
+requires a coordinated revision 2 worker, probe, server, and node-agent
+deployment; the isolation-attestation schema remains revision 1.
+
 Authenticated
 GraphQL plain/governed activation and direct/transition rollback now bind
 the same direct-session operator and exact current deployment approval

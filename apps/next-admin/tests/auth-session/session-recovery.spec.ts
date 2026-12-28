@@ -304,7 +304,27 @@ test('two tabs recover one session after a lost refresh response, then sign out'
   expect(await currentIdentity(peer)).toEqual(identity);
   expect(await cookieNames()).toEqual(AUTH_COOKIE_NAMES);
 
-  await page.goto('/dashboard?locale=en');
+  const dashboard = await page.goto('/dashboard?locale=en');
+  if (!dashboard)
+    throw new Error('Dashboard navigation did not return a response');
+  const dashboardCookies = (await dashboard.headerValues('set-cookie')).map(
+    (field) => field.split('=', 1)[0]
+  );
+  // Both authenticated proxy navigation and session observation are read-only:
+  // an earlier response must never reissue a JWT after confirmed logout.
+  expect(
+    dashboardCookies.some((name) => AUTH_JS_SESSION_COOKIE.test(name))
+  ).toBe(false);
+  const sessionResponse = page.waitForResponse(
+    (response) => new URL(response.url()).pathname === '/api/auth/session'
+  );
+  expect(await currentIdentity(page)).toEqual(identity);
+  const sessionCookies = (
+    await (await sessionResponse).headerValues('set-cookie')
+  ).map((field) => field.split('=', 1)[0]);
+  expect(sessionCookies.some((name) => AUTH_JS_SESSION_COOKIE.test(name))).toBe(
+    false
+  );
   const logout = await signOut(page, email);
   expectCleanupResponse(logout);
   expect(faultProxy.snapshot().logoutStatuses).toEqual([200]);

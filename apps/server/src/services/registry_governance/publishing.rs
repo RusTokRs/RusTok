@@ -179,6 +179,7 @@ impl RegistryGovernanceService {
                 expected_revision: input.expected_revision,
                 context: input.context,
                 artifact_digest: input.artifact_digest,
+                external_artifact: input.external_artifact,
                 source_evidence: input.source_evidence,
                 provenance_reference: input.provenance_reference,
                 provenance_digest: input.provenance_digest,

@@ -99,6 +99,7 @@ rustok-cli-platform.workspace = true
 rustok-customer = { workspace = true, optional = true }
 rustok-customer-ports = { workspace = true, optional = true }
 rustok-auth-cli.workspace = true
+rustok-backup-cli.workspace = true
 rustok-blog-cli = { workspace = true, optional = true }
 rustok-media-cli = { workspace = true, optional = true }
 rustok-modules-cli.workspace = true

@@ -26,6 +26,18 @@ use crate::{
     TrustEvidenceReference,
 };
 
+fn external_artifact_fixture() -> crate::ModuleExternalArtifactIdentity {
+    crate::ModuleExternalArtifactIdentity {
+        reference: OciArtifactReference {
+            registry: "registry.example.com".into(),
+            repository: "modules/external".into(),
+            digest: format!("sha256:{}", "d".repeat(64)),
+        },
+        payload_digest: format!("sha256:{}", "e".repeat(64)),
+        descriptor_digest: format!("sha256:{}", "f".repeat(64)),
+    }
+}
+
 #[tokio::test]
 async fn external_prebuilt_stage_receipt_rejects_changed_context_or_privilege() {
     let database = Database::connect("sqlite::memory:")
@@ -39,7 +51,7 @@ async fn external_prebuilt_stage_receipt_rejects_changed_context_or_privilege() 
              )",
         "CREATE TABLE registry_publish_external_staging (\
                 id TEXT PRIMARY KEY, request_id TEXT NOT NULL, expected_revision INTEGER NOT NULL, \
-                artifact_digest TEXT NOT NULL, source_evidence_kind TEXT NOT NULL, source_reference TEXT NULL, \
+                artifact_digest TEXT NOT NULL, artifact_registry TEXT, artifact_repository TEXT, artifact_manifest_digest TEXT, payload_digest TEXT, descriptor_digest TEXT, source_evidence_kind TEXT NOT NULL, source_reference TEXT NULL, \
                 source_digest TEXT NULL, source_absence_reason TEXT NULL, provenance_reference TEXT NOT NULL, \
                 provenance_digest TEXT NOT NULL, provenance_policy_revision TEXT NOT NULL, \
                 quarantine_review_reference TEXT NOT NULL, quarantine_policy_revision TEXT NOT NULL, \
@@ -48,12 +60,12 @@ async fn external_prebuilt_stage_receipt_rejects_changed_context_or_privilege() 
                 actor_can_manage_modules BOOLEAN NOT NULL, idempotency_key TEXT NOT NULL, \
                 staged_at TEXT NOT NULL, UNIQUE (request_id, idempotency_key)\
              )",
-        "CREATE TABLE registry_publish_platform_admissions (request_id TEXT, attachment_revision INTEGER, stage_revision INTEGER, admission_digest TEXT, admission_reference TEXT, payload_digest TEXT)",
+        "CREATE TABLE registry_publish_platform_admissions (request_id TEXT, attachment_revision INTEGER, stage_revision INTEGER, admission_digest TEXT, admission_reference TEXT, payload_digest TEXT, registry TEXT, repository TEXT, manifest_digest TEXT, descriptor_digest TEXT, provenance_reference TEXT, provenance_digest TEXT)",
         "CREATE TABLE registry_publication_evidence (\
                 validation_job_id TEXT,\
                 attachment_revision INTEGER NULL, stage_revision INTEGER NULL, recorded_request_revision INTEGER NULL,\
                 request_id TEXT NOT NULL, authority TEXT NOT NULL, \
-                subject_digest_sha256 TEXT NOT NULL, signature_digest_sha256 TEXT NULL, created_at TEXT NOT NULL, evidence_digest_sha256 TEXT NULL, evidence_reference TEXT NULL\
+                subject_digest_sha256 TEXT NOT NULL, signature_digest_sha256 TEXT NULL, created_at TEXT NOT NULL, evidence_digest_sha256 TEXT NULL, evidence_reference TEXT NULL, policy_revision TEXT\
              )",
         "CREATE TABLE registry_governance_events (\
                 id TEXT PRIMARY KEY, slug TEXT NOT NULL, request_id TEXT NULL, release_id TEXT NULL, \
@@ -98,13 +110,14 @@ async fn external_prebuilt_stage_receipt_rejects_changed_context_or_privilege() 
             idempotency_key: Uuid::new_v4(),
         },
         artifact_digest: format!("sha256:{}", "a".repeat(64)),
+        external_artifact: external_artifact_fixture(),
         source_evidence: ModuleExternalSourceEvidence::Reproducible {
             reference: "https://source.example/modules/sample_module.tar.gz".to_string(),
             digest: format!("sha256:{}", "b".repeat(64)),
         },
         provenance_reference: "https://evidence.example/provenance.json".to_string(),
         provenance_digest: format!("sha256:{}", "c".repeat(64)),
-        provenance_policy_revision: "external-provenance-policy".to_string(),
+        provenance_policy_revision: "trust:1;capability:1".to_string(),
         quarantine_review_reference: "https://reviews.example/quarantine/1".to_string(),
         quarantine_policy_revision: "external-quarantine-policy".to_string(),
         quarantine_approved_by_principal: actor_principal.clone(),
@@ -645,12 +658,13 @@ fn external_prebuilt_stage_requires_explicit_source_evidence() {
             idempotency_key: Uuid::new_v4(),
         },
         artifact_digest: format!("sha256:{}", "a".repeat(64)),
+        external_artifact: external_artifact_fixture(),
         source_evidence: ModuleExternalSourceEvidence::Unavailable {
             reason_code: "source_unavailable".to_string(),
         },
         provenance_reference: "https://evidence.example/provenance.json".to_string(),
         provenance_digest: format!("sha256:{}", "b".repeat(64)),
-        provenance_policy_revision: "external-provenance-v1".to_string(),
+        provenance_policy_revision: "trust:1;capability:1".to_string(),
         quarantine_review_reference: "https://reviews.example/quarantine/1".to_string(),
         quarantine_policy_revision: "external-quarantine-v1".to_string(),
         quarantine_approved_by_principal: serde_json::json!({
@@ -697,12 +711,13 @@ async fn owner_rejects_external_prebuilt_staging_without_operator_quarantine_aut
             idempotency_key: Uuid::new_v4(),
         },
         artifact_digest: format!("sha256:{}", "a".repeat(64)),
+        external_artifact: external_artifact_fixture(),
         source_evidence: ModuleExternalSourceEvidence::Unavailable {
             reason_code: "source_unavailable".to_string(),
         },
         provenance_reference: "https://evidence.example/provenance.json".to_string(),
         provenance_digest: format!("sha256:{}", "b".repeat(64)),
-        provenance_policy_revision: "external-provenance-policy".to_string(),
+        provenance_policy_revision: "trust:1;capability:1".to_string(),
         quarantine_review_reference: "https://reviews.example/quarantine/1".to_string(),
         quarantine_policy_revision: "external-quarantine-policy".to_string(),
         quarantine_approved_by_principal: serde_json::json!({

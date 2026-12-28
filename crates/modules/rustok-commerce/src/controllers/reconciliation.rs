@@ -4,6 +4,7 @@ use axum::{
     routing::{get, post},
 };
 use rustok_api::{AuthContext, Permission, PortContext, RequestContext, TenantContext};
+use rustok_fulfillment::FulfillmentError;
 use rustok_fulfillment_ports::FulfillmentProviderOperationResult;
 use rustok_fulfillment_ports::{
     FulfillmentProviderResolution, QuarantineStaleFulfillmentOperationsRequest,

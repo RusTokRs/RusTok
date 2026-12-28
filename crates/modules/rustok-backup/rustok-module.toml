@@ -5,10 +5,30 @@ version = "0.1.0"
 description = "Installation-wide independent backup and recovery control plane"
 ownership = "first_party"
 trust_level = "core"
-ui_classification = "future_ui"
+ui_classification = "admin_only"
+recommended_admin_surfaces = ["leptos-admin", "next-admin"]
 
 [crate]
 entry_type = "BackupModule"
 
 [provides.graphql]
 query = "graphql::BackupQuery"
+mutation = "graphql::BackupMutation"
+
+[provides.cli]
+namespace = "backup"
+factory = "rustok_backup_cli::command_provider"
+
+
+[provides.admin_ui]
+leptos_crate = "rustok-backup-admin"
+route_segment = "backup"
+nav_label = "Backup"
+nav_label_key = "backup-title"
+nav_group = "Runtime"
+next_package = "@rustok/backup-admin"
+
+[provides.admin_ui.i18n]
+default_locale = "en"
+supported_locales = ["en", "ru"]
+leptos_locales_path = "admin/locales"

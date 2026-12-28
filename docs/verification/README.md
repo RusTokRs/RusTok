@@ -23,6 +23,153 @@ Execution plans and remediation backlogs should not live in this section as an e
 
 ## Platform backup and restore verification
 
+[Platform Backup Core 52091637961](https://github.com/RusTokRs/RusTok/actions/runs/52091637961)
+passed both jobs, five targeted invocations and the portable read-port graph.
+[Roundtrip 52091637954](https://github.com/RusTokRs/RusTok/actions/runs/52091637954)
+at `dceef4ac` passed 29 exact targeted invocations and scoped formatting,
+including real independent PostgreSQL catalog GraphQL pagination and stock CLI
+with denied credentials/redirects. See the [Backup owner plan](../../crates/modules/rustok-backup/docs/implementation-plan.md).
+The [Platform Backup Admin workflow](../../.github/workflows/platform-backup-admin.yml)
+targets owner UI cursor/locale/authority behavior, actual compiled Core Admin
+registry, portable Leptos compilation and Next catalog contract/shared grid
+rendering. On `31ee68c`, [Admin 52101222136](https://github.com/RusTokRs/RusTok/actions/runs/52101222136)
+passed the Next job, all five exact Leptos invocations and the two portable
+WASM profiles; the final format gate could not run because rustfmt was
+missing. [Core 52101222017](https://github.com/RusTokRs/RusTok/actions/runs/52101222017)
+and [Roundtrip 52101222035](https://github.com/RusTokRs/RusTok/actions/runs/52101222035)
+passed both jobs and 29 exact invocations. The Admin run now installs rustfmt
+and calls the reviewed Core browser fixture for two real UI scenarios with
+an independently pinned control cluster and 26 verified archive objects
+in its catalog. It also exercises the real mounted native function. The
+browser test uses CI-only request-scoped host Read ingress; no production
+operator credential provisioning or hydrated/standalone document acceptance
+is inferred. On `078904d`, [Admin 52106522531](https://github.com/RusTokRs/RusTok/actions/runs/52106522531)
+passed both owner jobs including scoped formatting and the actual external
+Next browser case. The embedded Leptos case stopped at login before catalog
+access. The reviewed Core auth profile passed; the Backup fixture omitted
+its explicit tenant ingress header. The corrected fixture runs again in
+[Admin 52115344557](https://github.com/RusTokRs/RusTok/actions/runs/52115344557)
+on `dd44dfc` passed all jobs, both actual Chromium cases and the final catalog byte-identity check. The embedded CSR and external Next each traversed 25 + 1 real archive rows, returned to the preceding page and refused/removed rows without host Read scope; the separately mounted native overview deny/allow passed. [Redacted outcome](https://github.com/RusTokRs/RusTok/actions/runs/52115344557/artifacts/17980083974). No hydrated or scriptless browser verification is implied. [Roundtrip 52106522489](https://github.com/RusTokRs/RusTok/actions/runs/52106522489)
+passed all 29 exact invocations.
+
+The connected schedule management increment adds targeted Manage-only
+configuration and revision-CAS verification through the owner GraphQL and
+native port, including competing writes, historical replay and actor
+substitution refusal. The actual Core schema must deny the mounted
+management query and mutation without host scope. Neither API grants
+capture/restore authority. [Roundtrip 52117187064](https://github.com/RusTokRs/RusTok/actions/runs/52117187064) on `e9efc3c` passed all 30 exact invocations, including the real PostgreSQL schedule change case, and scoped formatting. [Workflow Quality 52117187083](https://github.com/RusTokRs/RusTok/actions/runs/52117187083) passed. [Core 52117187104](https://github.com/RusTokRs/RusTok/actions/runs/52117187104) passed both jobs (six exact invocations, including the mounted Core denial and owner Manage guard). The connected Leptos and Next schedule forms now consume the owner API, with targeted wire-contract, draft validation, native denial and portable profile checks recorded below. Actual authenticated browser mutation verification extends the catalog profile with two independent enrolled fixture vaults and a distinct Manage credential/actor. Both real clients deny tenant/Read settings and Read mutation, then use the actual owner to persist one revision and lose its response; only the exact UUID/payload retry is allowed. The Leptos mounted native settings/change functions separately deny/allow and replay the already-admitted revision. The final real ledger must contain exactly two revisions, no claim/publication/copy, and an unchanged catalog; the CI evidence is recorded below.
+
+The manual create-now request foundation adds an exact independent PostgreSQL
+check of concurrent pending-intent admission, immutable replay,
+cancellation, durable expiry and unchanged schedule/catalog, before the
+worker claim or connected Create action is admitted. The exact case passed in both [Roundtrip 52122986120](https://github.com/RusTokRs/RusTok/actions/runs/52122986120) and [Roundtrip 52124718130](https://github.com/RusTokRs/RusTok/actions/runs/52124718130).
+
+[Admin 52120431685](https://github.com/RusTokRs/RusTok/actions/runs/52120431685)
+on `aa887ae` passed both owner jobs, eight exact Leptos/portable invocations,
+CSR/hydrate WASM, four Next owner API/model checks and shared grid rendering,
+host typecheck and lint. Roundtrip 52120431544 passed 30 exact checks and
+Core 52120431644 passed both jobs. Actual browser schedule mutation acceptance follows. [Admin 52121744273](https://github.com/RusTokRs/RusTok/actions/runs/52121744273)
+passed both catalog browser cases but not the schedule cases: the Leptos
+harness matched the real denied automatic settings re-observation as its
+next explicit Manage read, so the dependent Next case saw revision zero.
+The corrected harness requires the denied re-observation and awaits the
+editor lease release before subscribing to a fresh Manage request.
+[Admin 52130190518](https://github.com/RusTokRs/RusTok/actions/runs/52130190518)
+passed both owner jobs and three of four real Chromium cases including
+the full Leptos schedule/native replay scenario. Next committed revision 2
+but the fixture's raw wire equality omitted Apollo's exact schema
+`__typename` metadata. The expected Next receipt and final configuration
+now include those type names; both complete receipt equality and the final
+independent ledger assertions remain required. [Admin 52137531707](https://github.com/RusTokRs/RusTok/actions/runs/52137531707) on `bf425bd` passed all three jobs and all four real Chromium cases (44.7 seconds). Both clients traversed 26 catalog rows, denied tenant/Read schedule management, committed one exact revision after Manage admission, observed the lost response and repeated only its original request UUID/payload. The mounted native Leptos settings/change routes independently denied unauthorized requests and replayed the exact admitted revision. The separate PostgreSQL ledger contained exactly two Manage-attributed revisions with distinct request IDs, the reviewed UTC times, intervals and vaults, final disabled state, zero claims/publications/copies and an unchanged catalog. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52137531707/artifacts/17989042937). Hydrated/scriptless standalone browser acceptance and production credential provisioning are not inferred.
+
+[Roundtrip 52137531714](https://github.com/RusTokRs/RusTok/actions/runs/52137531714) repeated all 32 exact invocations and scoped formatting, including the actual manual capture/restore with three objects, disabled schedule unchanged and no second claim. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52137531714/artifacts/17987728605).
+
+The shared capture-claim increment requires an explicit independent schema
+upgrade and distinct manual versus scheduled origin under one exclusive
+lock. A direct contention fixture checks manual/scheduled conflict,
+cancellation/expiry after claim refusal, same-attempt replay and preservation
+of the scheduled slot. The standalone worker then consumes an actual manual
+request with the schedule disabled, using the same fenced archive pipeline.
+CI requires the restored later PostgreSQL row and three verified Local Storage
+objects, exact publication digest, resumed writers, unchanged disabled schedule,
+no repeated capture and a redacted manual-capture receipt.
+[Roundtrip 52124718130](https://github.com/RusTokRs/RusTok/actions/runs/52124718130)
+on `f290ef9` passed all 32 exact invocations and scoped formatting, including
+the physical manual capture/restore and shared claim contention. The published
+archive restored three exact objects and the later row; the writer roster
+resumed, the disabled schedule stayed unchanged and replay created no second
+claim. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52124718130/artifacts/17984040305).
+[Core 52124718080](https://github.com/RusTokRs/RusTok/actions/runs/52124718080)
+passed both jobs.
+No production deployment or connected Create admission is inferred.
+
+Connected manual capture admission adds the exact Manage guard to Core and
+three targeted real independent PostgreSQL GraphQL cases to Roundtrip:
+pre-upgrade schema refusal before request insertion, exact request/status/
+cancel with unchanged schedule/catalog and refusal after claim, and observation
+of the actual published manual archive by digest after the physical worker
+capture/restore case. The physical fixture now submits the request through the same authenticated owner port and reads its terminal status before checking restored bytes. The fixture opts into its exact enrolled vault only;
+no production worker deployment or connected UI action is inferred. Evidence pending.
+
+The manual capture Admin increment adds exact typed status decoder and
+presentation-state checks, native absent-scope refusal, and matching Next
+wire/model cases. The same browser profile now executes six real Chromium
+cases (two catalog, two schedule, two manual). The new cases opt into a
+disposable enrolled destination, refuse tenant/Read and revoked Manage,
+discard only the admitted request response, replay exactly, explicitly
+observe pending status and cancel. The independent ledger must contain two
+immutable Manage-attributed intents and cancellations with original
+five-minute deadlines; no worker executes, and the schedule/catalog remain
+unchanged. Native endpoints independently deny and replay.
+[Admin 52153762356](https://github.com/RusTokRs/RusTok/actions/runs/52153762356)
+passed all six actual Chromium cases and both owner jobs.
+[Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52153762356/artifacts/17995354341).
+Actual worker restoration is verified in Roundtrip, not inferred from an
+accepted intent.
+
+[Roundtrip 52151303571](https://github.com/RusTokRs/RusTok/actions/runs/52151303571)
+on `db022b3` passed 35 targeted invocations with scoped formatting. The
+actual connected Manage manual request was consumed by the independent worker,
+and isolated restore recovered the later PostgreSQL row and three exact
+objects. Status carried the same published digest, writer state resumed,
+the disabled schedule remained unchanged and replay did not claim again.
+[Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52151303571/artifacts/17993541370).
+
+Stock connected CLI management adds three exact targeted invocations to
+Roundtrip: explicit request payload guard, actual authenticated subprocess
+manual/schedule management with committed lost-response replay and redacted
+errors, and exact published manual status after the physical worker while
+new admission is disabled. The owner fixture uses real independent PostgreSQL
+and intentionally unusable client DB/runtime configuration. The existing
+redirect fixture now also rejects a mutation redirect; no retry or forwarded
+credential is allowed. [Roundtrip 52155270763](https://github.com/RusTokRs/RusTok/actions/runs/52155270763)
+passed all 38 exact targeted invocations and scoped formatting.
+[Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52155270763/artifacts/17993814995).
+The existing historical-registration fixture also covers the new immutable
+diagnostic archive passport: absent-schema refusal without a catalog row,
+explicit upgrade of a populated historical catalog, exact byte-derived
+backfill and conflict/immutability refusal. The scheduled and manual actual
+archive fixtures compare their registered passport to the verified stream.
+[Roundtrip 52159511373](https://github.com/RusTokRs/RusTok/actions/runs/52159511373)
+passed all 38 exact invocations and scoped formatting, including extended
+historical registration and physical worker checks.
+[Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52159511373/artifacts/17995769840).
+The connected native registry review extends the same exact real
+operator-read fixture for host admission, missing optional/always-on,
+additional owners, changed/equal versions, absent passport, missing target
+registry, strict decoder and unchanged catalog/schedule. The mounted Core
+schema guard covers the new query. [Roundtrip 52162413945](https://github.com/RusTokRs/RusTok/actions/runs/52162413945) on `93c366a` passed all 38 exact targeted invocations and scoped formatting, including the real operator registry review. The first run's fixture expected the wrong internal error code; the canonical error code assertion was corrected without weakening the refusal. [Core 52161648185](https://github.com/RusTokRs/RusTok/actions/runs/52161648185) passed both jobs, including the actual mounted guard. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52162413945/artifacts/17997865363).
+[Admin regression 52161648212](https://github.com/RusTokRs/RusTok/actions/runs/52161648212) on `e97d3f7` passed both owner jobs and all six existing Chromium catalog, schedule and manual scenarios (1.3 minutes); the new review field has not yet been connected to the clients. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52161648212/artifacts/18000325644).
+This is not actual
+migration or restore admission.
+
+The stock connected `backup restore-review` command extends the exact CLI
+argument-guard and real owner/independent PostgreSQL subprocess checks. It
+must return the same review as the native port for the selected archive,
+reject missing archive/passport, invalid digest, credentials, redirects
+and forged/omitted response fields, never access local DB or execute
+restoration. [Roundtrip 52228747667](https://github.com/RusTokRs/RusTok/actions/runs/52228747667) on `8e506f9` passed all 38 exact targeted invocations and scoped formatting, including stock CLI native parity, distinct missing archive/passport errors, redirect and malformed-response refusal without output. [Core 52228747895](https://github.com/RusTokRs/RusTok/actions/runs/52228747895) passed both jobs. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52228747667/artifacts/18024480135).
+
 The [Platform Backup Roundtrip workflow](../../.github/workflows/platform-backup-roundtrip.yml)
 runs exact archive/refusal and module composition preview controls and the real isolated PostgreSQL +
 Local Storage roundtrip (two disposable PostgreSQL 16 clusters, synthetic
@@ -247,6 +394,14 @@ abandonment without successful publication. [Run 52078878572](https://github.com
 Standalone managed schedule worker now consumes the database due-slot
 contract and preserves the in-flight capture on cooperative shutdown.
 [Run 52081093376](https://github.com/RusTokRs/RusTok/actions/runs/52081093376) on `73f3e978` passed all 26 exact targeted invocations and scoped formatting. The real standalone worker waited on the database clock, acquired the due claim, received SIGTERM while the claim was outstanding and completed archive publication and writer resumption before exiting successfully. Idle and blocked ticks accepted deliberately invalid source configuration without invoking capture. [Redacted roundtrip evidence](https://github.com/RusTokRs/RusTok/actions/runs/52081093376/artifacts/17965096807).
+
+The same exact scheduled capture CI fixture now also requires a cold restore
+of its byte-identical published archive into a newer synthetic composition,
+with the original vault copy absent and both disposable source and control
+databases refusing connections. The new target must preserve historical
+journal rows and object hashes, apply only the two reviewed new migrations,
+and exclude later source data and objects. The original source and control
+publication must survive unchanged. [Roundtrip 52116387575](https://github.com/RusTokRs/RusTok/actions/runs/52116387575) on `88e5dbb` passed all 29 exact invocations and scoped formatting, including the cold-restore receipt (2 captured journal rows, 4 restored rows, 2 verified objects, unchanged original publication and source, no serving authority). [Roundtrip 52117187064](https://github.com/RusTokRs/RusTok/actions/runs/52117187064) on `e9efc3c` repeated the same successful proof among all 30 exact invocations. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52117187064/artifacts/17978893873). This does not authorize serving, cutover or production recovery.
 
 Required Backup registration and independent health evidence:
 [Platform Backup Core run 52084753845](https://github.com/RusTokRs/RusTok/actions/runs/52084753845)

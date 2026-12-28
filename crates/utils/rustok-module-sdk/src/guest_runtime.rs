@@ -55,3 +55,35 @@ pub unsafe fn reallocate(
     }
     result
 }
+
+/// Local C ABI byte comparison required by LLVM's lowering of ordinary Rust
+/// string and slice equality on the capability-only component target.
+///
+/// No libc or WASI import is needed. Volatile byte reads prevent the optimizer
+/// from turning the implementation back into a call to its own symbol.
+///
+/// # Safety
+/// Both pointers must identify at least `len` readable bytes for the duration
+/// of the call. For zero length neither pointer is read.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn memcmp(
+    left: *const core::ffi::c_void,
+    right: *const core::ffi::c_void,
+    len: usize,
+) -> core::ffi::c_int {
+    let left = left.cast::<u8>();
+    let right = right.cast::<u8>();
+    for offset in 0..len {
+        // SAFETY: the caller guarantees both byte ranges are readable.
+        let (a, b) = unsafe {
+            (
+                ptr::read_volatile(left.add(offset)),
+                ptr::read_volatile(right.add(offset)),
+            )
+        };
+        if a != b {
+            return core::ffi::c_int::from(a) - core::ffi::c_int::from(b);
+        }
+    }
+    0
+}

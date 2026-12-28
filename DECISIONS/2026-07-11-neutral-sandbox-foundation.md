@@ -43,7 +43,12 @@ immediately to the single unversioned internal sandbox model. Worker capability
 requests return to the original scoped `SandboxHost`; the worker has no
 database, storage, secret, MCP, network-client, Alloy, AI, or module-control-plane
 dependency. Public host construction requires mTLS and has no in-process
-fallback.
+fallback. Governed readiness binds the exact deployment identity recorded in
+the executor pool to each Execute stream, and the worker must reject a
+different identity before guest execution or before successful terminal
+evidence. A successful RPC to a replacement worker cannot prove readiness for
+the old pool; transport revision 2 carries the shared typed identity without
+creating another internal execution model.
 
 The worker admits one untrusted execution per process. Startup, readiness, and
 each execution require a matching digest-pinned gVisor/Kata isolation

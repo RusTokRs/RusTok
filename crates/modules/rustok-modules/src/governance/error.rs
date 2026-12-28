@@ -124,6 +124,10 @@ pub enum ModuleGovernanceError {
     )]
     AlloyPublicationEvidenceSourceUnavailable,
     #[error(
+        "current external prebuilt publication source is unavailable or does not match the reviewed OCI identity"
+    )]
+    ExternalPublicationEvidenceSourceUnavailable,
+    #[error(
         "external prebuilt staging requires an approved provenance policy, quarantine review, and explicit source evidence"
     )]
     InvalidExternalPrebuiltStageCommand,
@@ -277,7 +281,7 @@ pub enum ModuleGovernanceError {
     PublishRequestMissingArtifactSize,
     #[error("registry publish request is missing a current platform build stage")]
     PublishRequestMissingPlatformBuildStage,
-    #[error("registry publish request is missing a current external prebuilt stage")]
+    #[error("registry publish request requires a fresh reviewed external prebuilt stage")]
     PublishRequestMissingExternalPrebuiltStage,
     #[error("registry publish request is missing a current reviewed Alloy-authored stage")]
     PublishRequestMissingAlloyAuthoredStage,
@@ -429,6 +433,7 @@ impl ModuleGovernanceError {
             | Self::PublishRequestCreationConflict
             | Self::PlatformPublicationEvidenceSourceUnavailable
             | Self::AlloyPublicationEvidenceSourceUnavailable
+            | Self::ExternalPublicationEvidenceSourceUnavailable
             | Self::PublishRequestReleaseAlreadyActive { .. }
             | Self::PublishRequestReleaseAlreadyExists { .. }
             | Self::PublishRequestRevisionConflict { .. }

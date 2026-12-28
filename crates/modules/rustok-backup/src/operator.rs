@@ -8,7 +8,7 @@ use rustok_backup_ports::{
 };
 use sea_orm::{AccessMode, ConnectionTrait, IsolationLevel, TransactionTrait};
 
-use crate::{ControlDatabaseConfig, RecoveryLedger, catalog, schedule, valid_sha256, verify_pin};
+use crate::{ControlDatabaseConfig, RecoveryLedger, catalog, schedule, verify_pin};
 
 /// Embedded installation-wide read provider. Resolves no secrets before
 /// canonical host admission. Does not mint authority or run a worker.
@@ -32,14 +32,7 @@ async fn read_overview(
     if !current_host_authority().is_some_and(|authority| authority.allows(HostAuthority::Read)) {
         return Err(BackupReadError::Forbidden);
     }
-    if !(1..=100).contains(&request.limit)
-        || request
-            .after
-            .as_deref()
-            .is_some_and(|value| !valid_sha256(value))
-    {
-        return Err(BackupReadError::InvalidPage);
-    }
+    request.validate()?;
     let config = config().map_err(|_| BackupReadError::Unavailable)?;
     let limit = u16::try_from(request.limit).map_err(|_| BackupReadError::InvalidPage)?;
     match tokio::time::timeout(Duration::from_secs(5), async {
@@ -104,9 +97,12 @@ impl RecoveryLedger {
                 }),
                 observed_epoch: status.observed_epoch.to_string(),
                 due_epoch: status.due_epoch.map(|value| value.to_string()),
-                outstanding: status.outstanding.map(|claim| BackupClaimSummary {
-                    claim_id: claim.claim_id,
-                    due_epoch: claim.due_epoch.to_string(),
+                outstanding: status.outstanding.and_then(|claim| match claim.origin {
+                    crate::CaptureOrigin::Scheduled { due_epoch, .. } => Some(BackupClaimSummary {
+                        claim_id: claim.claim_id,
+                        due_epoch: due_epoch.to_string(),
+                    }),
+                    crate::CaptureOrigin::Manual { .. } => None,
                 }),
                 capture_authorized: false,
                 restore_authorized: false,

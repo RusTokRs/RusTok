@@ -23,14 +23,16 @@ STANDALONE = {
     "disposable-postgres": "disposable_postgres",
     "distribution-postgres": "distribution_postgres",
     "forum-moderation-postgres": "forum_moderation_postgres",
+    "forum-tenant-child-postgres": "forum_tenant_child_postgres",
     "installer-persistence-typecheck": "installer_persistence",
     "blog-postgres": "blog_postgres",
     "moderation-postgres": "moderation_postgres",
 }
 ALL = set(PROFILES) | set(STANDALONE)
+FORUM_INTEGRITY = {"forum-tenant-child-postgres"}
 OWNER_SCOPES = {
     "rustok-moderation": {"moderation-postgres"},
-    "rustok-forum": {"forum-moderation-postgres"},
+    "rustok-forum": {"forum-moderation-postgres", "forum-tenant-child-postgres"},
     "rustok-blog": {"blog", "blog-postgres"},
     "rustok-digital-key": {"digital-key"},
     "rustok-outbox": {"outbox"},
@@ -84,6 +86,12 @@ def validate_routing(source):
     _, jobs = split_workflow(source)
     if set(jobs) != {"scope", *ROUTES}:
         raise ValueError("unexpected workflow job inventory")
+    outputs = {"run_contracts", "profiles", *STANDALONE.values()}
+    scope_outputs = jobs["scope"].splitlines()
+    for output in outputs:
+        gate = f"      {output}: ${{{{ steps.select.outputs.{output} }}}}"
+        if scope_outputs.count(gate) != 1:
+            raise ValueError(f"missing exact scope output for {output}")
     for job in ROUTES:
         lines = jobs[job].splitlines()
         if lines.count("    needs: scope") != 1 or lines.count(route_line(job)) != 1:
@@ -229,6 +237,52 @@ def path_scope(path, read_before, read_after):
         # paths. They do not alter Rust, runtime manifests or migration history.
         return set()
     if path in (
+        "crates/modules/rustok-forum/tests/tenant_child_integrity_postgres.rs",
+        "crates/modules/rustok-forum/tests/tenant_relation_integrity_postgres.rs",
+        "crates/modules/rustok-forum/tests/tenant_integrity.rs",
+        "crates/modules/rustok-forum/tests/counter_integrity_postgres.rs",
+        "crates/modules/rustok-forum/tests/reply_position_integrity_postgres.rs",
+        "crates/modules/rustok-forum/tests/posting_rate_concurrency_postgres.rs",
+        "crates/modules/rustok-forum/tests/topic_read_state_postgres.rs",
+        "crates/modules/rustok-forum/contracts/forum-read-state-runtime-proof.json",
+        "crates/modules/rustok-forum/docs/forum-16-postgres-runtime-proof.md",
+        "scripts/verify/verify-forum-read-state-runtime-proof.mjs",
+        "crates/modules/rustok-taxonomy/tests/localized_tenant_integrity.rs",
+        "crates/modules/rustok-taxonomy/src/migrations/m20261225_000020_enforce_taxonomy_localized_tenant_identity.rs",
+    ):
+        return set(FORUM_INTEGRITY)
+    if path == "crates/modules/rustok-forum/tests/support/postgres.rs":
+        return set(OWNER_SCOPES["rustok-forum"])
+    if path in (
+        "scripts/verify/verify-rbac-postgres-concurrency-source.mjs",
+        "scripts/verify/verify-rbac-postgres-concurrency-source.test.mjs",
+        ".github/workflows/rbac-runtime-evidence.yml",
+        "scripts/verify/verify-blog-category-hierarchy-command.mjs",
+        "scripts/verify/verify-blog-category-hierarchy-command.test.mjs",
+        ".github/workflows/blog-taxonomy-category-mirror-write-retirement.yml",
+        ".github/workflows/blog-category-hierarchy-contract.yml",
+        "scripts/verify/verify-product-category-closure-storage-retirement.mjs",
+        "scripts/verify/select-product-category-closure-storage-scope.mjs",
+        "scripts/verify/select-product-category-closure-storage-scope.test.mjs",
+        ".github/workflows/product-category-closure-storage-retirement.yml",
+        "apps/admin/src/features/modules/components/transition_control_card.rs",
+        "scripts/verify/ui-ds-adoption-baseline.json",
+    ):
+        # These exact verification and host-only UI files have independent
+        # contract jobs; they do not alter fixture owners or shared Rust code.
+        return set()
+    if path == "crates/modules/rustok-channel/admin/Cargo.toml":
+        # The workspace adapter already disables defaults. Making that same
+        # setting explicit is checked by UI I18n; any other manifest edit
+        # stays conservative.
+        before = tomllib.loads(read_before(path))
+        after = tomllib.loads(read_after(path))
+        old_dep = before.get("dependencies", {}).pop("rustok-grid-leptos", None)
+        new_dep = after.get("dependencies", {}).pop("rustok-grid-leptos", None)
+        if before == after and old_dep == {"workspace": True} and new_dep == {"workspace": True, "default-features": False}:
+            return set()
+        return set(ALL)
+    if path in (
         "crates/modules/rustok-distribution/tests/forum_moderation_lost_response_postgres.rs",
         "crates/modules/rustok-moderation/docs/forum-lost-response-postgres-contract.md",
         "scripts/verify/verify-forum-moderation-lost-response-postgres.mjs",
@@ -238,13 +292,6 @@ def path_scope(path, read_before, read_after):
         "crates/modules/rustok-forum/tests/moderation_terminal_concurrency_postgres.rs",
         "crates/modules/rustok-forum/tests/moderation_effect_contract_postgres.rs",
         "crates/modules/rustok-forum/tests/moderation_semantics_postgres.rs",
-        "crates/modules/rustok-forum/tests/counter_integrity_postgres.rs",
-        "crates/modules/rustok-forum/tests/reply_position_integrity_postgres.rs",
-        "crates/modules/rustok-forum/tests/posting_rate_concurrency_postgres.rs",
-        "crates/modules/rustok-forum/tests/topic_read_state_postgres.rs",
-        "crates/modules/rustok-forum/contracts/forum-read-state-runtime-proof.json",
-        "crates/modules/rustok-forum/docs/forum-16-postgres-runtime-proof.md",
-        "scripts/verify/verify-forum-read-state-runtime-proof.mjs",
         "crates/modules/rustok-forum/tests/approved_posts_index_postgres.rs",
         "crates/modules/rustok-forum/tests/create_window_facts_index_postgres.rs",
         "crates/modules/rustok-forum/contracts/forum-approved-posts-index-hardening.json",
@@ -254,7 +301,6 @@ def path_scope(path, read_before, read_after):
         "scripts/verify/verify-forum-runtime-baseline.mjs",
         "scripts/verify/verify-forum-moderation-effect-postgres-contract.mjs",
         "scripts/verify/verify-forum-moderation-effect-postgres-contract.test.mjs",
-        "crates/modules/rustok-forum/tests/support/postgres.rs",
         "crates/modules/rustok-forum/docs/forum-moderation-revision-concurrency-contract.md",
         "crates/modules/rustok-forum/docs/forum-moderation-terminal-concurrency-contract.md",
         "crates/modules/rustok-forum/docs/forum-moderation-effect-postgres-contract.md",
@@ -351,6 +397,10 @@ def main():
     validate_routing(Path(WORKFLOW).read_text())
     if args.event == "pull_request" and args.base:
         selected = select_pr(args.base, args.head)
+    elif args.event == "push":
+        # The push trigger contains only Forum/Taxonomy integrity paths.
+        # Do not expand those focused main checks to unrelated fixture owners.
+        selected = set(FORUM_INTEGRITY)
     else:
         # Explicit workflow_dispatch remains the complete contract.
         selected = set(ALL)

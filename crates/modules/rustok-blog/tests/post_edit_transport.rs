@@ -40,9 +40,12 @@ async fn rest_edit_requires_identity_and_replays_exact_patch() {
         original.check().json_at::<String>("/title").unwrap(),
         "Original"
     );
+    // Tenant identity is bound by the host, not exposed in the owner DTO.
+    original.check().json_missing("/tenant_id").unwrap();
+    assert_eq!(original.check().json_at::<Uuid>("/id").unwrap(), created);
     assert_eq!(
-        original.check().json_at::<Uuid>("/tenant_id").unwrap(),
-        tenant.id
+        original.check().json_at::<Uuid>("/author_id").unwrap(),
+        auth.user_id
     );
     assert_eq!(original.check().json_at::<i32>("/version").unwrap(), 1);
     let mut patch = json!({
@@ -114,11 +117,15 @@ async fn rest_edit_requires_identity_and_replays_exact_patch() {
     let row = db
         .query_one_raw(Statement::from_string(
             db.get_database_backend(),
-            "SELECT version, (SELECT COUNT(*) FROM sys_events) AS events FROM blog_posts",
+            "SELECT tenant_id, version, (SELECT COUNT(*) FROM sys_events) AS events FROM blog_posts",
         ))
         .await
         .unwrap()
         .unwrap();
+    assert_eq!(
+        row.try_get::<Uuid>("", "tenant_id").unwrap(),
+        auth.tenant_id
+    );
     assert_eq!(row.try_get::<i32>("", "version").unwrap(), 2);
     assert_eq!(row.try_get::<i64>("", "events").unwrap(), 2);
 }
@@ -210,11 +217,12 @@ async fn graphql_edit_replays_and_distinguishes_durable_rejection_from_unconfirm
     let row = db
         .query_one_raw(Statement::from_string(
             db.get_database_backend(),
-            "SELECT version, (SELECT COUNT(*) FROM sys_events) AS events FROM blog_posts",
+            "SELECT tenant_id, version, (SELECT COUNT(*) FROM sys_events) AS events FROM blog_posts",
         ))
         .await
         .unwrap()
         .unwrap();
+    assert_eq!(row.try_get::<Uuid>("", "tenant_id").unwrap(), tenant.id);
     assert_eq!(row.try_get::<i32>("", "version").unwrap(), 2);
     assert_eq!(row.try_get::<i64>("", "events").unwrap(), 2);
 }

@@ -863,7 +863,7 @@ owner transaction/composition with exact replay identity and observed recovery;
 the central release-safety checklist records this as incomplete.
 
 On 2026-09-03, settings recovery ports and separate preview/apply transports were added. Production protection and terminal fencing remain incomplete under Section 4 of the Rollback Plan:
-- Audit found plaintext with an unkeyed SHA-256 context tag and a permissive host policy with fabricated secret-handle evidence. Both adapters were deleted. Settings recovery mutations now require an owner service supplied through host `GraphqlRuntimeInputs`; missing policy/encryption composition returns unavailable, and previews cannot authorize apply without it. The owner service accepts shared policy/cipher ports without copying or defaulting their implementations. Real encryption/KMS, retention, secret-handle, hold, and terminal-fence adapters remain required before this surface is operational.
+- Audit found plaintext with an unkeyed SHA-256 context tag and a permissive host policy with fabricated secret-handle evidence. Both adapters were deleted. Settings recovery mutations now require an owner service supplied through host `GraphqlRuntimeInputs`; missing policy/encryption composition returns unavailable, and previews cannot authorize apply without it. The owner service accepts shared policy/cipher ports without copying or defaulting their implementations. The explicit [Vault Transit adapter](README.md#vault-transit-settings-recovery) supplies real authenticated crypto and key rotation through this port. Host composition, production KMS credential/key provisioning, retention, secret-handle, hold, and terminal-fence authorization remain required before this surface is operational.
 - `apps/server/src/graphql/types.rs` added `ArtifactSettingsPurgePreview`, `ArtifactSettingsPurgeReceipt`, `ArtifactDataPurgePreview`, `ArtifactDataPurgeReceipt`, `ArtifactSettingsRecoveryPointReceipt`, and `ArtifactSettingsRestoreReceipt`.
 - `apps/server/src/graphql/queries.rs` added `preview_tenant_artifact_settings_purge` and `preview_tenant_artifact_data_purge` with retired-state gating and recovery point presence checks.
 - `apps/server/src/graphql/mutations.rs` added `create_tenant_artifact_settings_recovery_point`, `purge_tenant_artifact_settings`, `restore_tenant_artifact_settings`, and `purge_tenant_artifact_data` strictly separated into distinct mutations that reject combined application and deny purge while active/serving ("reset-while-installed" protection).
@@ -1368,7 +1368,12 @@ Still outside the owner boundary:
   use owner transactions. A later authorized enqueue marks a validation job
   still running after 15 minutes as failed with the stable
   `validation_worker_lease_expired` reason and creates the next durable attempt
-  atomically. A successful claim now also returns an immutable delivery work
+  atomically. An external-prebuilt stage with a committed admission cannot be
+  used for such a replacement claim. After expiry the owner requires fresh
+  operator staging (same pinned artifact, no upload/signing), then a fresh
+  enqueue and independent verification. The request and lifecycle projections
+  distinguish live polling, required restage and fresh enqueue. A successful
+  claim now also returns an immutable delivery work
   item containing the exact storage key, SHA-256, size, and content type; if
   those immutable delivery facts cannot be assembled, the owner atomically
   rejects the request and fails the job with content-free audit evidence rather
@@ -3443,9 +3448,9 @@ it only to an explicit compatible inactive installation under the same owner;
 after uninstall/retirement it stays unbound and never clears retirement.
 Settings deletion is denied when matching restore-tested evidence is missing;
 role/actor grants and external secret bytes are never implicit snapshot or
-purge targets. These are owner-service port contracts; production authenticated
-encryption, KMS, retention, holds, and fencing adapters are not composed, so
-server protected recovery mutations remain unavailable. Recovery retention is revision-guarded and monotonic (it can
+purge targets. The Vault Transit cipher implements the authenticated crypto
+port, but production KMS/IAM, retention, holds, and fencing adapters are not
+composed, so server protected recovery mutations remain unavailable. Recovery retention is revision-guarded and monotonic (it can
 only extend expiry or add holds), KMS rewrap is host-owned, and collection
 records a durable `collecting` intent before it terminally clears ciphertext
 while preserving recovery evidence and the original typed command context. A

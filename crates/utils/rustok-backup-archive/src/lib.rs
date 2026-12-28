@@ -3,7 +3,7 @@
 #[cfg(feature = "catalog-control")]
 mod catalog;
 #[cfg(feature = "catalog-control")]
-pub use catalog::verified_catalog_facts;
+pub use catalog::{verified_catalog_entry, verified_catalog_facts};
 #[cfg(all(feature = "catalog-control", unix))]
 mod database_fence;
 #[cfg(all(feature = "catalog-control", unix))]

@@ -24,6 +24,7 @@ members = [
     "crates/modules/flex/ports",
     "crates/modules/rustok-accounting/ports",
     "crates/modules/rustok-backup/ports",
+    "crates/modules/rustok-backup/admin",
     "crates/modules/rustok-newsletter/ports",
     "crates/modules/rustok-newsletter/embedded",
     "crates/modules/rustok-forms/admin",
@@ -77,6 +78,7 @@ members = [
     "crates/modules/rustok-media/ports",
     "crates/modules/rustok-media/admin",
     "crates/modules/rustok-media/cli",
+    "crates/modules/rustok-backup/cli",
     "crates/modules/rustok-modules/cli",
     "crates/modules/rustok-profiles/cli",
     "crates/modules/rustok-profiles/ports",
@@ -414,6 +416,7 @@ rig-vertexai = "=0.46.0"
 rustok-core = { path = "crates/libs/rustok-core" }
 rustok-backup = { path = "crates/modules/rustok-backup" }
 rustok-backup-ports = { path = "crates/modules/rustok-backup/ports" }
+rustok-backup-admin = { path = "crates/modules/rustok-backup/admin", default-features = false }
 rustok-modules = { path = "crates/modules/rustok-modules", default-features = false }
 rustok-events = { path = "crates/libs/rustok-events" }
 rustok-forms = { path = "crates/modules/rustok-forms" }
@@ -597,6 +600,7 @@ rustok-media = { path = "crates/modules/rustok-media" }
 rustok-media-ports = { path = "crates/modules/rustok-media/ports" }
 rustok-blog-cli = { path = "crates/modules/rustok-blog/cli" }
 rustok-media-cli = { path = "crates/modules/rustok-media/cli" }
+rustok-backup-cli = { path = "crates/modules/rustok-backup/cli" }
 rustok-profiles-ports = { path = "crates/modules/rustok-profiles/ports" }
 rustok-profiles-cli = { path = "crates/modules/rustok-profiles/cli" }
 rustok-social-graph-cli = { path = "crates/modules/rustok-social-graph/cli" }

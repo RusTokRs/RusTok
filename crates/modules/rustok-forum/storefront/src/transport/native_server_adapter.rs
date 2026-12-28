@@ -402,7 +402,7 @@ async fn storefront_forum_native(
                 .map_err(server_error)?;
                 let page = read_state_service
                     .list_topics_with_unread_audience_visible(
-                        rustok_api::StorageScope::admitted(&tenant, Some(&auth), None)
+                        rustok_api::StorageScope::admitted(&tenant, Some(auth), None)
                             .map_err(|_| ServerFnError::new("Forum storage admission refused"))?,
                         security,
                         audience_context,

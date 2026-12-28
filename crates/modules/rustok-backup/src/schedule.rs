@@ -63,22 +63,29 @@ pub struct BackupSchedule {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ScheduleClaim {
+pub struct CaptureClaim {
     pub claim_id: Uuid,
     pub worker_id: Uuid,
-    pub revision: i64,
     pub vault_id: Uuid,
-    pub due_epoch: i64,
+    #[serde(flatten)]
+    pub origin: CaptureOrigin,
     pub abandoned_by: Option<Uuid>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "origin", rename_all = "snake_case")]
+pub enum CaptureOrigin {
+    Scheduled { revision: i64, due_epoch: i64 },
+    Manual { request_id: Uuid },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum ClaimOutcome {
     NotDue,
-    Blocked { claim: ScheduleClaim },
-    Existing { claim: ScheduleClaim },
-    Acquired { claim: ScheduleClaim },
+    Blocked { claim: CaptureClaim },
+    Existing { claim: CaptureClaim },
+    Acquired { claim: CaptureClaim },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -87,7 +94,7 @@ pub struct ScheduleStatus {
     pub observed_epoch: i64,
     /// Latest eligible unclaimed firing, diagnostic until atomically claimed.
     pub due_epoch: Option<i64>,
-    pub outstanding: Option<ScheduleClaim>,
+    pub outstanding: Option<CaptureClaim>,
     /// No capture executor or automatic replay is admitted by this ledger.
     pub capture_authorized: bool,
 }
@@ -108,15 +115,32 @@ fn schedule_from_row(row: QueryResult) -> Result<BackupSchedule> {
     })
 }
 
-const CLAIM_SELECT: &str = "SELECT c.claim_id,c.worker_id,c.revision,c.vault_id,c.due_epoch,a.actor_id AS abandoned_by FROM backup_control.schedule_claims c LEFT JOIN backup_control.schedule_abandonments a ON c.claim_id=a.claim_id";
+// The optional explicit manual-claim schema upgrade is not required for a
+// schedule-only control store. The missing JSON field projects as NULL.
+const CLAIM_SELECT: &str = "SELECT c.claim_id,c.worker_id,c.revision,c.vault_id,c.due_epoch,(to_jsonb(c)->>'manual_request_id')::uuid AS manual_request_id,a.actor_id AS abandoned_by FROM backup_control.schedule_claims c LEFT JOIN backup_control.schedule_abandonments a ON c.claim_id=a.claim_id";
 
-fn claim_from_row(row: QueryResult) -> Result<ScheduleClaim> {
-    Ok(ScheduleClaim {
+fn claim_from_row(row: QueryResult) -> Result<CaptureClaim> {
+    let origin = match (
+        row.try_get::<Option<i64>>("", "revision")?,
+        row.try_get::<Option<i64>>("", "due_epoch")?,
+        row.try_get::<Option<Uuid>>("", "manual_request_id")?,
+    ) {
+        (Some(revision), Some(due_epoch), None) if revision > 0 && due_epoch > 0 => {
+            CaptureOrigin::Scheduled {
+                revision,
+                due_epoch,
+            }
+        }
+        (None, None, Some(request_id)) if !request_id.is_nil() => {
+            CaptureOrigin::Manual { request_id }
+        }
+        _ => return Err(LedgerError::Placement),
+    };
+    Ok(CaptureClaim {
         claim_id: row.try_get("", "claim_id")?,
         worker_id: row.try_get("", "worker_id")?,
-        revision: row.try_get("", "revision")?,
         vault_id: row.try_get("", "vault_id")?,
-        due_epoch: row.try_get("", "due_epoch")?,
+        origin,
         abandoned_by: row.try_get("", "abandoned_by")?,
     })
 }
@@ -131,17 +155,18 @@ async fn current(tx: &impl ConnectionTrait) -> Result<Option<BackupSchedule>> {
     .transpose()
 }
 
-async fn outstanding(tx: &impl ConnectionTrait) -> Result<Option<ScheduleClaim>> {
-    tx.query_one_raw(stmt(
-        &format!("{CLAIM_SELECT} WHERE a.claim_id IS NULL AND NOT EXISTS (SELECT 1 FROM backup_control.schedule_publications p WHERE p.claim_id=c.claim_id) ORDER BY c.due_epoch DESC LIMIT 1"),
+pub(super) async fn outstanding(tx: &impl ConnectionTrait) -> Result<Option<CaptureClaim>> {
+    let rows = tx.query_all_raw(stmt(
+        &format!("{CLAIM_SELECT} WHERE a.claim_id IS NULL AND NOT EXISTS (SELECT 1 FROM backup_control.schedule_publications p WHERE p.claim_id=c.claim_id) ORDER BY c.claim_id LIMIT 2"),
         [],
-    ))
-    .await?
-    .map(claim_from_row)
-    .transpose()
+    )).await?;
+    if rows.len() > 1 {
+        return Err(LedgerError::Placement);
+    }
+    rows.into_iter().next().map(claim_from_row).transpose()
 }
 
-pub(super) async fn claim(tx: &impl ConnectionTrait, id: Uuid) -> Result<Option<ScheduleClaim>> {
+pub(super) async fn claim(tx: &impl ConnectionTrait, id: Uuid) -> Result<Option<CaptureClaim>> {
     tx.query_one_raw(stmt(
         &format!("{CLAIM_SELECT} WHERE c.claim_id=$1"),
         [id.into()],
@@ -151,7 +176,7 @@ pub(super) async fn claim(tx: &impl ConnectionTrait, id: Uuid) -> Result<Option<
     .transpose()
 }
 
-async fn now(tx: &impl ConnectionTrait) -> Result<i64> {
+pub(super) async fn now(tx: &impl ConnectionTrait) -> Result<i64> {
     Ok(tx
         .query_one_raw(stmt(
             "SELECT floor(extract(epoch FROM pg_catalog.clock_timestamp()))::bigint AS seconds",
@@ -273,6 +298,12 @@ impl RecoveryLedger {
         if change.enabled && change.first_due_epoch <= now(&tx).await? {
             return Err(LedgerError::Invalid);
         }
+        if tx.query_one_raw(stmt(
+            "SELECT 1 FROM backup_control.vaults WHERE vault_id=$1",
+            [change.vault_id.into()],
+        )).await?.is_none() {
+            return Err(LedgerError::Invalid);
+        }
         let revision = change
             .expected_revision
             .checked_add(1)
@@ -317,7 +348,7 @@ impl RecoveryLedger {
         tx.execute_unprepared("SET LOCAL lock_timeout = '10s'; SET LOCAL statement_timeout = '15s'").await?;
         tx.execute_unprepared(LOCK).await?;
         let result = if let Some(old) = claim(&tx, id).await? {
-            if old.worker_id != worker || old.revision != revision {
+            if old.worker_id != worker || !matches!(old.origin,CaptureOrigin::Scheduled {revision: actual,..} if actual == revision) {
                 return Err(LedgerError::Conflict);
             }
             ClaimOutcome::Existing { claim: old }
@@ -343,12 +374,12 @@ impl RecoveryLedger {
 
     /// Only after independently confirming no capture is running. Abandoning
     /// never rewinds the slot, deletes files, or retries an ambiguous attempt.
-    pub async fn abandon_claim(&self, id: Uuid, actor: Uuid) -> Result<ScheduleClaim> {
+    pub async fn abandon_claim(&self, id: Uuid, actor: Uuid) -> Result<CaptureClaim> {
         if id.is_nil() || actor.is_nil() {
             return Err(LedgerError::Invalid);
         }
         let tx = self.db.begin().await?;
-        let outcome: Result<ScheduleClaim> = async {
+        let outcome: Result<CaptureClaim> = async {
         verify_pin(&tx, &self.pin).await?;
         tx.execute_unprepared("SET LOCAL lock_timeout = '10s'; SET LOCAL statement_timeout = '15s'").await?;
         tx.execute_unprepared(LOCK).await?;

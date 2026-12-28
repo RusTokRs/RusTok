@@ -15,7 +15,7 @@ use rustok_outbox::{OutboxModule, OutboxTransport, TransactionalEventBus};
 use rustok_taxonomy::TaxonomyModule;
 use sea_orm::{
     ColumnTrait, ConnectOptions, ConnectionTrait, Database, DatabaseConnection, DbBackend,
-    EntityTrait, QueryFilter, QueryOrder, Statement,
+    QueryFilter, QueryOrder, Statement,
 };
 use sea_orm_migration::SchemaManager;
 use uuid::Uuid;

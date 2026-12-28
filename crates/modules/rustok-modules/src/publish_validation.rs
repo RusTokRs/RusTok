@@ -4,7 +4,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     MODULE_ARTIFACT_SOURCE_MANIFEST_FILE, ModuleArtifactDescriptor, ModuleArtifactSourceManifest,
-    ModulePublicationArtifactOrigin, ModulePublishValidationContract,
+    ModuleExternalArtifactIdentity, ModulePublicationArtifactOrigin,
+    ModulePublishValidationContract,
 };
 
 /// Maximum accepted serialized publish bundle size. The bundle carries only
@@ -46,8 +47,28 @@ pub fn build_module_publish_bundle(
     contract: &ModulePublishValidationContract,
     files: ModulePublishBundleFiles,
 ) -> Result<Vec<u8>, ModulePublishBundleValidation> {
+    build_publish_bundle(contract, files, None)
+}
+
+/// The author-signed metadata bundle pins the independently distributed OCI
+/// manifest, executable digest and finalized descriptor identity.
+pub fn build_external_module_publish_bundle(
+    contract: &ModulePublishValidationContract,
+    files: ModulePublishBundleFiles,
+    artifact: ModuleExternalArtifactIdentity,
+) -> Result<Vec<u8>, ModulePublishBundleValidation> {
+    build_publish_bundle(contract, files, Some(artifact))
+}
+
+fn build_publish_bundle(
+    contract: &ModulePublishValidationContract,
+    files: ModulePublishBundleFiles,
+    external_artifact: Option<ModuleExternalArtifactIdentity>,
+) -> Result<Vec<u8>, ModulePublishBundleValidation> {
+    let external = external_artifact.is_some();
     let bundle = Bundle {
         schema_version: 1,
+        external_artifact,
         artifact_type: MODULE_PUBLISH_BUNDLE_TYPE.to_string(),
         module: BundleModule {
             slug: contract.slug.clone(),
@@ -105,8 +126,12 @@ pub fn build_module_publish_bundle(
             });
         }
     };
-    let validation =
-        validate_module_publish_bundle(contract, MODULE_PUBLISH_BUNDLE_CONTENT_TYPE, &bytes);
+    let validation = validate_metadata_bundle(
+        contract,
+        MODULE_PUBLISH_BUNDLE_CONTENT_TYPE,
+        &bytes,
+        external,
+    );
     if validation.errors.is_empty() {
         Ok(bytes)
     } else {
@@ -129,9 +154,11 @@ pub fn validate_module_publish_artifact(
         ModulePublicationArtifactOrigin::AlloyAuthored => {
             validate_alloy_workspace_delivery(contract, alloy_descriptor, content_type, bytes)
         }
-        ModulePublicationArtifactOrigin::PlatformBuilt
-        | ModulePublicationArtifactOrigin::ExternalPrebuilt => {
+        ModulePublicationArtifactOrigin::PlatformBuilt => {
             validate_module_publish_bundle(contract, content_type, bytes)
+        }
+        ModulePublicationArtifactOrigin::ExternalPrebuilt => {
+            validate_metadata_bundle(contract, content_type, bytes, true)
         }
     }
 }
@@ -231,6 +258,8 @@ fn validate_alloy_workspace_delivery(
 struct Bundle {
     schema_version: u32,
     artifact_type: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    external_artifact: Option<ModuleExternalArtifactIdentity>,
     module: BundleModule,
     files: BundleFiles,
 }
@@ -291,6 +320,15 @@ pub fn validate_module_publish_bundle(
     content_type: &str,
     bytes: &[u8],
 ) -> ModulePublishBundleValidation {
+    validate_metadata_bundle(contract, content_type, bytes, false)
+}
+
+fn validate_metadata_bundle(
+    contract: &ModulePublishValidationContract,
+    content_type: &str,
+    bytes: &[u8],
+    external: bool,
+) -> ModulePublishBundleValidation {
     let mut validation = ModulePublishBundleValidation::default();
     if bytes.len() > MODULE_PUBLISH_ARTIFACT_MAX_BYTES {
         validation.errors.push(format!(
@@ -326,9 +364,55 @@ pub fn validate_module_publish_bundle(
     }
     validate_module_contract(contract, &bundle, &mut validation);
     validate_file_contract(contract, &bundle, &mut validation);
+    if external {
+        if checked_external_identity(&bundle).is_none() {
+            validation.errors.push("External prebuilt bundle must pin the exact OCI manifest, executable and finalized descriptor.".into());
+        }
+        if !content_type.eq_ignore_ascii_case(MODULE_PUBLISH_BUNDLE_CONTENT_TYPE) {
+            validation
+                .errors
+                .push("External prebuilt metadata must use application/json.".into());
+        }
+    } else if bundle.external_artifact.is_some() {
+        validation
+            .errors
+            .push("Only external prebuilt publication may declare external OCI identity.".into());
+    }
     dedupe(&mut validation.warnings);
     dedupe(&mut validation.errors);
     validation
+}
+
+/// Reads the same validated author-signed identity for the external worker.
+/// It cannot be inferred from the JSON attachment checksum.
+pub fn external_artifact_identity_from_bundle(
+    bytes: &[u8],
+) -> Option<ModuleExternalArtifactIdentity> {
+    if bytes.len() > MODULE_PUBLISH_ARTIFACT_MAX_BYTES {
+        return None;
+    }
+    let bundle: Bundle = serde_json::from_slice(bytes).ok()?;
+    if bundle.schema_version != 1 || bundle.artifact_type != MODULE_PUBLISH_BUNDLE_TYPE {
+        return None;
+    }
+    checked_external_identity(&bundle)
+}
+
+fn checked_external_identity(bundle: &Bundle) -> Option<ModuleExternalArtifactIdentity> {
+    let identity = bundle.external_artifact.as_ref()?;
+    identity.validate().ok()?;
+    let manifest =
+        ModuleArtifactSourceManifest::parse(bundle.files.source_manifest.as_deref()?.as_bytes())
+            .ok()?;
+    let descriptor = manifest.finalize(identity.payload_digest.clone()).ok()?;
+    if descriptor.slug != bundle.module.slug
+        || descriptor.version != bundle.module.version
+        || descriptor.payload_kind == crate::ArtifactPayloadKind::StaticPromoted
+        || crate::canonical_artifact_descriptor_digest(&descriptor) != identity.descriptor_digest
+    {
+        return None;
+    }
+    Some(identity.clone())
 }
 
 fn validate_module_contract(
@@ -872,6 +956,71 @@ mod tests {
             ui_contributions: Vec::new(),
             persistence_contract: None,
         }
+    }
+
+    #[test]
+    fn external_metadata_binds_distinct_oci_payload_and_final_descriptor() {
+        let fixture = bundle();
+        let files = ModulePublishBundleFiles {
+            source_manifest: fixture["files"]["module-artifact.json"]
+                .as_str()
+                .unwrap()
+                .into(),
+            crate_manifest: fixture["files"]["Cargo.toml"].as_str().unwrap().into(),
+            admin_manifest: None,
+            storefront_manifest: None,
+        };
+        let payload_digest = format!("sha256:{}", "a".repeat(64));
+        let descriptor = ModuleArtifactSourceManifest::parse(files.source_manifest.as_bytes())
+            .unwrap()
+            .finalize(payload_digest.clone())
+            .unwrap();
+        let artifact = ModuleExternalArtifactIdentity {
+            reference: crate::OciArtifactReference {
+                registry: "registry.example.com".into(),
+                repository: "modules/sample".into(),
+                digest: format!("sha256:{}", "b".repeat(64)),
+            },
+            payload_digest,
+            descriptor_digest: crate::canonical_artifact_descriptor_digest(&descriptor),
+        };
+        let bytes =
+            build_external_module_publish_bundle(&contract(), files.clone(), artifact.clone())
+                .unwrap();
+        let validate = |bytes: &[u8]| {
+            validate_module_publish_artifact(
+                ModulePublicationArtifactOrigin::ExternalPrebuilt,
+                &contract(),
+                None,
+                MODULE_PUBLISH_BUNDLE_CONTENT_TYPE,
+                bytes,
+            )
+        };
+        assert!(validate(&bytes).errors.is_empty());
+        assert_eq!(
+            external_artifact_identity_from_bundle(&bytes),
+            Some(artifact.clone())
+        );
+        assert!(
+            !validate_module_publish_bundle(
+                &contract(),
+                MODULE_PUBLISH_BUNDLE_CONTENT_TYPE,
+                &bytes
+            )
+            .errors
+            .is_empty()
+        );
+        assert!(
+            !validate(&build_module_publish_bundle(&contract(), files.clone()).unwrap())
+                .errors
+                .is_empty()
+        );
+        let mut changed = artifact.clone();
+        changed.payload_digest = format!("sha256:{}", "c".repeat(64));
+        assert!(build_external_module_publish_bundle(&contract(), files.clone(), changed).is_err());
+        let mut changed = artifact;
+        changed.descriptor_digest = format!("sha256:{}", "d".repeat(64));
+        assert!(build_external_module_publish_bundle(&contract(), files, changed).is_err());
     }
 
     #[test]

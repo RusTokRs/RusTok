@@ -15,12 +15,12 @@ use tokio::sync::{Mutex, mpsc, oneshot};
 use tokio_stream::wrappers::ReceiverStream;
 use tonic::{Request, Response, Status};
 
-use crate::SANDBOX_WORKER_PROTOCOL_REVISION;
 use crate::proto::sandbox_worker_service_server::SandboxWorkerService;
 use crate::proto::{
     CapabilityRequest, HostFrame, ReadinessRequest, ReadinessResponse, SandboxRequestPayload,
     WorkerFrame, capability_result, host_frame, worker_frame,
 };
+use crate::{SANDBOX_WORKER_PROTOCOL_REVISION, SandboxWorkerIdentity};
 
 #[async_trait]
 pub trait SandboxWorkerReadiness: Send + Sync {
@@ -78,7 +78,7 @@ impl SandboxWorkerGrpcService {
     }
 
     fn spawn_executor_task(
-        executor: Arc<dyn SandboxExecutor>,
+        &self,
         permit: tokio::sync::OwnedSemaphorePermit,
         execution_id: String,
         outbound: mpsc::Sender<Result<WorkerFrame, Status>>,
@@ -86,7 +86,10 @@ impl SandboxWorkerGrpcService {
         sandbox_request: SandboxRequest,
         cancellation: SandboxCancellation,
         reader: tokio::task::JoinHandle<()>,
+        expected_worker_identity: Option<SandboxWorkerIdentity>,
     ) -> tokio::task::JoinHandle<()> {
+        let executor = Arc::clone(&self.executor);
+        let readiness = Arc::clone(&self.readiness);
         tokio::spawn(async move {
             let _permit = permit;
             let callback = CallbackBroker::new(
@@ -95,7 +98,26 @@ impl SandboxWorkerGrpcService {
                 pending,
                 Duration::from_millis(sandbox_request.policy.limits.wall_clock_ms),
             );
-            let result = execute_request(executor, sandbox_request, callback, cancellation).await;
+            let result = if let Err(error) =
+                verify_worker_identity(readiness.as_ref(), expected_worker_identity.as_ref())
+            {
+                Err(SandboxError::Aborted(error))
+            } else {
+                execute_request(executor, sandbox_request, callback, cancellation).await
+            };
+            // Do not issue successful governed smoke evidence if the worker
+            // lost or changed its deployment identity during execution.
+            let result = if result.is_ok()
+                && let Some(expected) = expected_worker_identity.as_ref()
+                && (readiness.check_readiness().await.is_err()
+                    || verify_worker_identity(readiness.as_ref(), Some(expected)).is_err())
+            {
+                Err(SandboxError::Aborted(
+                    "sandbox worker deployment identity changed during execution".into(),
+                ))
+            } else {
+                result
+            };
             let terminal = terminal_frame(&execution_id, result);
             if let Err(error) = outbound.send(Ok(terminal)).await {
                 tracing::warn!(%error, "failed to send terminal frame to outbound stream");
@@ -107,7 +129,7 @@ impl SandboxWorkerGrpcService {
     async fn parse_initial_request(
         &self,
         inbound: &mut tonic::Streaming<HostFrame>,
-    ) -> Result<(String, SandboxRequest), Status> {
+    ) -> Result<(String, SandboxRequest, Option<SandboxWorkerIdentity>), Status> {
         let first = inbound
             .message()
             .await?
@@ -122,10 +144,13 @@ impl SandboxWorkerGrpcService {
                 ));
             }
         };
+        let expected = payload.expected_worker_identity.clone();
         let sandbox_request = self
             .validate_sandbox_request(payload, &execution_id)
             .await?;
-        Ok((execution_id, sandbox_request))
+        verify_worker_identity(self.readiness.as_ref(), expected.as_ref())
+            .map_err(Status::failed_precondition)?;
+        Ok((execution_id, sandbox_request, expected))
     }
 
     async fn validate_sandbox_request(
@@ -174,18 +199,15 @@ impl SandboxWorkerService for SandboxWorkerGrpcService {
         &self,
         _request: Request<ReadinessRequest>,
     ) -> Result<Response<ReadinessResponse>, Status> {
-        let identity = self.readiness.worker_identity().unwrap_or_default();
+        let identity = self
+            .readiness
+            .worker_identity()
+            .filter(|identity| identity.validate().is_ok());
         Ok(Response::new(ReadinessResponse {
             ready: self.readiness.check_readiness().await.is_ok(),
             executor: SandboxExecutorKind::Rhai.to_string(),
             protocol_revision: SANDBOX_WORKER_PROTOCOL_REVISION,
-            executor_binary_digest: identity.executor_binary_digest,
-            engine_build_digest: identity.engine_build_digest,
-            worker_image_digest: identity.worker_image_digest,
-            engine_config_digest: identity.engine_config_digest,
-            target_cpu_contract: identity.target_cpu_contract,
-            runtime_abi: identity.runtime_abi,
-            isolation_runtime: identity.isolation_runtime,
+            worker_identity: identity,
         }))
     }
 
@@ -202,7 +224,8 @@ impl SandboxWorkerService for SandboxWorkerGrpcService {
                 Status::resource_exhausted("sandbox worker is executing another request")
             })?;
         let mut inbound = request.into_inner();
-        let (execution_id, sandbox_request) = self.parse_initial_request(&mut inbound).await?;
+        let (execution_id, sandbox_request, expected_worker_identity) =
+            self.parse_initial_request(&mut inbound).await?;
 
         let (outbound, output) = mpsc::channel(8);
         let pending = Arc::new(Mutex::new(HashMap::new()));
@@ -214,8 +237,7 @@ impl SandboxWorkerService for SandboxWorkerGrpcService {
             cancellation.clone(),
         ));
 
-        let _executor_handle = Self::spawn_executor_task(
-            Arc::clone(&self.executor),
+        let _executor_handle = self.spawn_executor_task(
             permit,
             execution_id,
             outbound,
@@ -223,10 +245,26 @@ impl SandboxWorkerService for SandboxWorkerGrpcService {
             sandbox_request,
             cancellation,
             reader,
+            expected_worker_identity,
         );
 
         Ok(Response::new(Box::pin(ReceiverStream::new(output))))
     }
+}
+
+fn verify_worker_identity(
+    readiness: &dyn SandboxWorkerReadiness,
+    expected: Option<&SandboxWorkerIdentity>,
+) -> Result<(), String> {
+    if let Some(expected) = expected {
+        expected.validate()?;
+        if readiness.worker_identity().as_ref() != Some(expected) {
+            return Err(
+                "sandbox worker deployment identity does not match the governed pool".into(),
+            );
+        }
+    }
+    Ok(())
 }
 
 type PendingCalls = Arc<Mutex<HashMap<u64, oneshot::Sender<SandboxResult<CapabilityResponse>>>>>;

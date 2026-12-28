@@ -34,7 +34,7 @@ ssr = [
 [dependencies]
 rustok-ui-core.workspace = true
 rustok-ui-leptos.workspace = true
-rustok-grid-leptos.workspace = true
+rustok-grid-leptos = { workspace = true, default-features = false }
 leptos.workspace = true
 leptos_axum = { workspace = true, optional = true }
 rustok-auth-ui.workspace = true

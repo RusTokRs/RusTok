@@ -7746,6 +7746,20 @@ adapter: [scaffold registration](../../xtask/src/scaffold/registration_toml.rs).
   remains retained, even if the object exists and no local reference is visible.
 - **Owner:** [data-object GC](../../crates/modules/rustok-modules/src/data/gc.rs).
 
+### P-RECOVERY-CIPHERTEXT-EXACT-READBACK
+
+- **Category / dimensions:** recovery integrity, side-effect ordering.
+  A structurally valid ciphertext/KMS key-version response alone does not
+  establish a usable recovery point. The settings owner previously validated
+  only the ciphertext envelope before persisting creation. Authenticate the
+  returned ciphertext under the full reviewed context and compare the exact
+  canonical bytes before writing a point, receipt or outbox event:
+  `if cipher.decrypt(&context, &ciphertext).await? != canonical_bytes { return Err(integrity_error); }`.
+  A wrong authenticated value or unavailable decrypt must leave no durable
+  recovery claim. Recheck integrity independently before purge/restore.
+- **Detection:** `rg -n 'cipher\.encrypt|cipher\.decrypt|validate_ciphertext' crates/modules/rustok-modules/src/artifact_settings_recovery.rs`; review create-before-insert control flow and the wrong-plaintext regression.
+- **Owner:** [settings recovery](../../crates/modules/rustok-modules/src/artifact_settings_recovery.rs).
+
 ### P-MODULE-SETTINGS-COLLECTION-HELD-PREFIX
 
 - **Category / dimensions:** liveness, bounded scanning.
@@ -8008,3 +8022,21 @@ let saved = submissions.insert(row, Some(limit)).await?.ok_or_else(rate_limited)
 
 Find separate checks with `rg -n 'enforce_rate_limit|\.count\(' crates/modules/rustok-forms/src`.
 See [bound storage](../../crates/libs/rustok-api/src/bound_table.rs).
+
+### P-EXTERNAL-PUBLICATION-IDENTITY — metadata occurrence is not the executable
+
+- **Observed defect:** External-prebuilt staging compared the JSON attachment
+  checksum to the executable digest, while its worker branch could report
+  delivery validation success without calling the independent verifier. A real
+  separately built OCI artifact could not satisfy the publication contract.
+- **Remediation:** Preserve each immutable identity (attachment generation,
+  metadata checksum, canonical OCI manifest, payload and finalized descriptor).
+  Bind the reviewed owner stage to the author metadata, exact repository and
+  independently verified provenance under the current validation claim. Require
+  the resulting witness before success. Never manufacture a build-service
+  attestation for an external build, and never grant its validation worker a
+  publication lease; use the isolated pull credential contract.
+- **Detection:** Compare every origin's worker branch, owner stage lookup,
+  admission subject, migration guard and final contract projection. Test a
+  correct package with deliberately different metadata/payload hashes, wrong
+  repository/descriptor/provenance, missing claim and legacy unbound stages.

@@ -1,0 +1,15 @@
+mutation BackupCancelCapture($requestId: UUID!) {
+  backupCancelCapture(requestId: $requestId) {
+    requestId
+    vaultId
+    acceptedEpoch
+    expiresEpoch
+    state
+    resolvedEpoch
+    claimId
+    claimedEpoch
+    archiveSha256
+    captureAuthorized
+    restoreAuthorized
+  }
+}

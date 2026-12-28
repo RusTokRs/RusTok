@@ -6,6 +6,8 @@ use rustok_runtime::RuntimeComposition;
 
 pub fn generated_providers(runtime: &RuntimeComposition) -> Vec<Box<dyn CommandProvider>> {
     vec![
+        // backup / backup
+        rustok_backup_cli::command_provider(runtime),
         // blog / blog
         #[cfg(any(feature = "content", feature = "full-distribution"))]
         rustok_blog_cli::command_provider(runtime),

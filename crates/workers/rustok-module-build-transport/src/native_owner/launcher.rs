@@ -6,8 +6,9 @@ use rustok_build_source::CasArchiveStore;
 use rustok_modules::{
     ModuleControlPlane, NativeOwnerAssignment, NativeOwnerAuthorityRegistry, NativeOwnerGrants,
     NativeOwnerPeerBinding, NativeReleaseInstallBinding, NativeReleaseInstallGrant,
-    NativeReleaseInstallRegistry, NativeReleaseInstallRequest, NativeServerPublicationError,
-    OciNativeServerPublicationVerifier, OciNativeServerSignatureBundleReader,
+    NativeReleaseInstallRegistry, NativeReleaseInstallRequest, NativeReleaseInstallSelection,
+    NativeReleaseInstallService, NativeServerPublicationError, OciNativeServerPublicationVerifier,
+    OciNativeServerSignatureBundleReader,
 };
 use rustok_verification_worker::{
     CosignExecutionEnvironment, CosignNativeServerSignatureVerifier, NativeServerSignaturePolicy,
@@ -38,6 +39,8 @@ pub enum NativeOwnerHostError {
     Authorization(&'static str),
     #[error("native owner trust verifier unavailable")]
     Verification,
+    #[error("native owner executable cache materialization failed")]
+    Materialization,
     #[error("native owner TLS listener unavailable")]
     Listener,
 }
@@ -225,6 +228,7 @@ fn install_error(error: NativeServerPublicationError) -> NativeOwnerHostError {
         NativeServerPublicationError::Store(_) | NativeServerPublicationError::Lease(_) => {
             NativeOwnerHostError::Database
         }
+        NativeServerPublicationError::Materialization => NativeOwnerHostError::Materialization,
         NativeServerPublicationError::VerificationRejected
         | NativeServerPublicationError::VerificationUnavailable => {
             NativeOwnerHostError::Verification
@@ -349,6 +353,61 @@ fn compose_native_verifier(
 pub async fn run_native_owner_install_preflight(
     config: NativeOwnerInstallConfig,
 ) -> Result<NativeReleaseInstallBinding, NativeOwnerHostError> {
+    let (service, selection) = prepare_native_owner_install(config).await?;
+    service
+        .check_current(&selection)
+        .await
+        .map_err(install_error)?;
+    Ok(selection.binding().clone())
+}
+
+/// Trusted operator-only cache stage. The local target must carry its existing
+/// instance marker, and its identity must exactly match the approved target.
+pub async fn run_native_owner_install_stage(
+    config: NativeOwnerInstallConfig,
+    instance_root: &Path,
+) -> Result<NativeReleaseInstallBinding, NativeOwnerHostError> {
+    let (service, selection) = prepare_native_owner_install(config).await?;
+    service
+        .stage_executables(&selection, instance_root)
+        .await
+        .map_err(install_error)?;
+    Ok(selection.binding().clone())
+}
+
+/// Prepare already staged, exactly admitted roles; returns only the existing
+/// local materialization receipts, never a rollout or execution credential.
+pub async fn run_native_owner_install_materialize(
+    config: NativeOwnerInstallConfig,
+    instance_root: &Path,
+) -> Result<Vec<rustok_runtime::RoleMaterializationReceipt>, NativeOwnerHostError> {
+    let (service, selection) = prepare_native_owner_install(config).await?;
+    service
+        .materialize_selected_roles(&selection, instance_root)
+        .await
+        .map_err(install_error)
+}
+
+/// Observe the exact prepared binary under the current independent grant.
+pub async fn run_native_owner_install_probe(
+    config: NativeOwnerInstallConfig,
+    instance_root: &Path,
+) -> Result<rustok_runtime::NativeStartupProbeResponse, NativeOwnerHostError> {
+    let (service, selection) = prepare_native_owner_install(config).await?;
+    Box::pin(service.probe_prepared_roles(&selection, instance_root))
+        .await
+        .map_err(install_error)
+}
+
+async fn prepare_native_owner_install(
+    config: NativeOwnerInstallConfig,
+) -> Result<
+    (
+        NativeReleaseInstallService<Arc<StrictNativeVerifier>>,
+        NativeReleaseInstallSelection,
+    ),
+    NativeOwnerHostError,
+> {
     let host = NativeOwnerHostConfig::load(&config.host_config_path, &config.host_config_digest)?;
     let db = connect_owner_db().await?;
     NativeOwnerAuthorityRegistry::new(db.clone())
@@ -361,11 +420,7 @@ pub async fn run_native_owner_install_preflight(
         .prepare(config.request)
         .await
         .map_err(install_error)?;
-    service
-        .check_current(&selection)
-        .await
-        .map_err(install_error)?;
-    Ok(selection.binding().clone())
+    Ok((service, selection))
 }
 
 /// Connect the actual strict OCI verifier and pinned public-key Cosign
