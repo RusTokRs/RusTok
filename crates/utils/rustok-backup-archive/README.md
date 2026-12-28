@@ -1088,5 +1088,4 @@ Only the linked migration owner can verify actual prerequisites and ordered
 pending steps; do not treat the offline candidate alone as proof.
 Require independent [signed target inspection](../rustok-installer-cli/README.md#inspect-a-signed-backup-target),
 current operator authority, source provenance, data/schema checks and the
-subsequent isolated receipt-bound migration before serving. CI uses the
-existing disposable forward-roundtrip fixture; evidence pending.
+subsequent isolated receipt-bound migration before serving. [Roundtrip 52242961796](https://github.com/RusTokRs/RusTok/actions/runs/52242961796) on `220a5fe` passed all 38 exact targeted invocations and scoped formatting, including the real isolated PostgreSQL forward-roundtrip: full/named partial history review before import, preserved omitted-owner history, selected identity/ordered step/dependency refusal and equality to the later receipt-bound phase. The stock migration binary compiled; this profile exercises the linked planner and archive command, not a separate invocation of the new stock migration CLI subcommand. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52242961796/artifacts/18027939630).

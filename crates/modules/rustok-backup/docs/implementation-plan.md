@@ -449,5 +449,5 @@ forward-roundtrip extends full and partial review before database creation,
 wrong digest/mode/target/steps/authority refusal, preserved omitted owner
 history, newly unmet dependency refusal and exact later prepared-phase
 parity. Standard scope change, independently signed installed release
-admission and connected operator review/execution remain separate. Targeted
-CI evidence pending.
+admission and connected operator review/execution remain separate. [Roundtrip 52242961796](https://github.com/RusTokRs/RusTok/actions/runs/52242961796) on `220a5fe` passed all 38 exact targeted invocations and scoped formatting, including the real isolated PostgreSQL forward-roundtrip: full/named partial history review before import, preserved omitted-owner history, selected identity/ordered step/dependency refusal and equality to the later receipt-bound phase. The stock migration binary compiled; this profile exercises the linked planner and archive command, not a separate invocation of the new stock migration CLI subcommand. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52242961796/artifacts/18027939630).
+Repository rules passed; global formatting reported only unrelated Forum/Distribution files. Signed installed target and connected operator admission are still pending.
