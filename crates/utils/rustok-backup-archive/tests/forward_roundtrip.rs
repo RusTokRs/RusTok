@@ -853,6 +853,20 @@ async fn older_archive_forward_migrates_on_newer_composition() {
         full_ack
     );
     assert!(full_candidate.request.excluded_modules.is_empty());
+    assert_eq!(
+        full_candidate
+            .request
+            .target_modules
+            .iter()
+            .map(|m| (m.slug.as_str(), m.version.as_str(), m.always_on))
+            .collect::<Vec<_>>(),
+        [
+            ("business_plus", "0.1.0", false),
+            ("fixture_base", "0.2.0", true),
+            ("fixture_extra", "0.1.0", false)
+        ]
+    );
+
     assert_eq!(full_candidate.request.steps, [EARLY_EXTRA, BACKFILL]);
     let full_history_review = review_restored_history_candidate(
         &inventory(true, false, true),
@@ -949,6 +963,41 @@ async fn older_archive_forward_migrates_on_newer_composition() {
         partial_candidate.request.captured,
         full_candidate.request.captured
     );
+    assert_eq!(partial_history_review.excluded_modules, ["business_plus"]);
+    assert_eq!(
+        partial_history_review.target_modules,
+        partial_candidate.request.target_modules
+    );
+    assert_eq!(
+        partial_candidate
+            .request
+            .target_modules
+            .iter()
+            .map(|module| module.slug.as_str())
+            .collect::<Vec<_>>(),
+        ["fixture_base", "fixture_extra"]
+    );
+    let mut contradictory = partial_candidate.request.clone();
+    contradictory.excluded_modules.push("fixture_base".into());
+    assert!(RestoredHistoryCandidate::new(contradictory).is_err());
+    // The actual linked inventory still contributes EXTRA, even if a forged
+    // candidate drops that target owner and computes a fresh checksum.
+    let mut omitted_contributor = partial_candidate.request.clone();
+    omitted_contributor
+        .target_modules
+        .retain(|module| module.slug != "fixture_extra");
+    let omitted_contributor = RestoredHistoryCandidate::new(omitted_contributor).unwrap();
+    assert!(
+        review_restored_history_candidate(
+            &target_inventory(true, false, true, true),
+            &omitted_contributor,
+            &archive_sha,
+            &partial_target_sha,
+            &omitted_contributor.acknowledgement_sha256,
+        )
+        .is_err()
+    );
+
     assert!(
         review_restored_history_candidate(
             &inventory(true, false, true),

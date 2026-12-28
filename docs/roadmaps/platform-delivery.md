@@ -108,11 +108,18 @@ effects. Follow the [Core Backup boundary](../../DECISIONS/2026-12-26-core-backu
 keep the independently executable archive tool and shared library; add the
 required Core Backup control plane and both operator clients after verifying
 the offline workflow. Mandatory distribution registration and a bounded
-independent control-schema health diagnostic are verified. A host-authorized
-read-only overview and connected CLI adapter are implemented; CI evidence
-for the connected command and both Admin clients remain ahead. Use the existing
-RusTok grid/table components for both Backup inventory workspaces. Do not wait for broader e-commerce expansion or claim
-update rollback as data restoration.
+independent control-schema health diagnostic are verified. The
+[Backup owner plan](../../crates/modules/rustok-backup/docs/implementation-plan.md)
+records targeted evidence for scheduled/manual capture, physical verified
+archive publication and isolated restore, connected CLI and both Admin
+catalog/schedule/manual actions. Both Admins use the existing RusTok grid/table
+components. Module review is source-wired; browser review evidence is pending.
+The offline pre-import full/partial migration review has targeted evidence;
+the signed target/complete registered roster comparison is source-wired,
+with a known Core Flex schema-contributor mismatch that must be resolved.
+Current operator restore admission, retention execution, full recovery
+verification and explicitly authorized cutover remain open. Do not wait for
+broader e-commerce expansion or claim update rollback as data restoration.
 
 The earlier [prepared CLI installs](../modules/module-presets-plan.md#first-end-to-end-scenario)
 and [API pilot](../modules/module-presets-plan.md#84-digital-keys-and-accounting-in-one-table)
@@ -121,7 +128,7 @@ provide regression cases. Repeat them together on the resulting build.
 ## Functional MVP
 
 Use the [two pilot manifests](../modules/module-presets-plan.md#current-pilot-and-digital-case)
-for Core (13 owners) and Digital Case (18).
+for Core (14 registered owners) and Digital Case (19).
 Run the embedded backend on PostgreSQL with transactional Outbox delivery.
 Keep the existing Magento storefront and deploy Next.js Admin separately.
 Use DigiSeller as a tenant-controlled adapter in Digital Case.

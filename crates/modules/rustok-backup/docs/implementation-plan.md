@@ -451,3 +451,25 @@ history, newly unmet dependency refusal and exact later prepared-phase
 parity. Standard scope change, independently signed installed release
 admission and connected operator review/execution remain separate. [Roundtrip 52242961796](https://github.com/RusTokRs/RusTok/actions/runs/52242961796) on `220a5fe` passed all 38 exact targeted invocations and scoped formatting, including the real isolated PostgreSQL forward-roundtrip: full/named partial history review before import, preserved omitted-owner history, selected identity/ordered step/dependency refusal and equality to the later receipt-bound phase. The stock migration binary compiled; this profile exercises the linked planner and archive command, not a separate invocation of the new stock migration CLI subcommand. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52242961796/artifacts/18027939630).
 Repository rules passed; global formatting reported only unrelated Forum/Distribution files. Signed installed target and connected operator admission are still pending.
+
+Signed target history review increment: the existing exact archive history
+candidate now retains the complete actual observed target module roster and
+rejects contradictory exclusions, missing target migration contributors and
+a registry classification inconsistent with the reviewed declaration.
+The explicit-target Installer CLI optionally joins the candidate, separately
+selected archive/manifest/acknowledgement, signed release receipt and actual
+linked registry/inventory in one read-only observation. The signed composition
+and inventory are checked first; the candidate roster must match every linked
+module including owners without migrations. The same canonical restored
+planner checks captured journal and pending steps. The exact selected raw
+manifest digest is not conflated with the signed host composition hash.
+No candidate self-signature, current operator authorization, source
+provenance, import, execution or serving is claimed. Targeted fixtures
+exercise actual signed linked Core receipt, altered/omitted non-migrating
+Cache and exact selector refusal, plus the real offline full/partial
+PostgreSQL history review. Core currently links Flex schema contributor
+migrations even when Flex is not registered as a native module; this
+separate composition/data-owner mismatch is surfaced, not bypassed, and
+requires an independently admitted schema-only ownership or corrected
+composition contract before history review can succeed on that target.
+CI evidence pending.

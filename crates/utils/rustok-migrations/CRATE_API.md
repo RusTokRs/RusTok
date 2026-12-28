@@ -178,3 +178,11 @@ observer:
     - `cargo test -p rustok-migrations --test payment_provider_event_recovery_smoke`: 2 passed.
     - `cargo test -p rustok-migrations --test payment_provider_event_replay_smoke`: 1 passed.
   - Clippy verification: 0 warnings with `-D warnings`.
+
+The pre-import `RestoredHistoryRequest` includes `target_modules`, a
+canonical sorted unique roster of observed slug, exact version and
+always-on classification. The linked `RestoredHistoryReview` retains that
+roster and exact excluded module list. Contradictory exclusions and
+migration contributors absent from the roster refuse the diagnostic. The
+signed Installer review independently compares the roster to its actual
+linked registry; migration-only review cannot authenticate membership.

@@ -26,6 +26,12 @@
   `sha256:<canonical export SHA-256>`. `BackupTargetReview` is a diagnostic
   projection with execution and serving authorization false; its signed
   data-contract digest is a declaration, not a verified data contract.
+  Optional `BackupTargetHistoryInput` binds the separately selected
+  archive/manifest/acknowledgement and bounded candidate file to that same
+  actual linked registry and canonical inventory. The complete module
+  roster and exact exclusions are checked by the migration owner; none of
+  the execution/restore/serving flags can be true. The trusted host must
+  supply its actual registry, never an archive or caller-supplied roster.
   Neither function connects to a database or creates an admission receipt.
 - `InstallerPersistenceService`: SeaORM-backed persistence manager for installer jobs, sessions, and step receipts.
   - `new(db: DatabaseConnection) -> Self`

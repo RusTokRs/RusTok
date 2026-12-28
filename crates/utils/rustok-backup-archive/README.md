@@ -1089,3 +1089,12 @@ pending steps; do not treat the offline candidate alone as proof.
 Require independent [signed target inspection](../rustok-installer-cli/README.md#inspect-a-signed-backup-target),
 current operator authority, source provenance, data/schema checks and the
 subsequent isolated receipt-bound migration before serving. [Roundtrip 52242961796](https://github.com/RusTokRs/RusTok/actions/runs/52242961796) on `220a5fe` passed all 38 exact targeted invocations and scoped formatting, including the real isolated PostgreSQL forward-roundtrip: full/named partial history review before import, preserved omitted-owner history, selected identity/ordered step/dependency refusal and equality to the later receipt-bound phase. The stock migration binary compiled; this profile exercises the linked planner and archive command, not a separate invocation of the new stock migration CLI subcommand. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52242961796/artifacts/18027939630).
+
+The candidate now retains the complete target registry roster, including
+non-migration modules, using the same validated owner identity report as
+the post-import derivation. Target registry always-on classification must
+agree with the target declaration. Use
+[the signed target history inspection](../rustok-installer-cli/README.md#bind-a-reviewed-archive-history-to-the-signed-target)
+to compare that roster and canonical migration chain with the actual
+compiled distribution and independently signed target receipt. This remains
+read-only evidence, not an import or serving permit.

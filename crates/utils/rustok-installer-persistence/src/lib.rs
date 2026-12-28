@@ -21,7 +21,8 @@ mod update_traffic;
 mod update_workers;
 
 pub use backup_target::{
-    BackupTargetReview, backup_target_inventory_sha256, inspect_backup_target,
+    BackupTargetHistoryInput, BackupTargetReview, backup_target_inventory_sha256,
+    inspect_backup_target,
 };
 pub use distribution_observation::{
     InstallerDeployment, InstallerOperationsTools, bind_install_rollout_command,
