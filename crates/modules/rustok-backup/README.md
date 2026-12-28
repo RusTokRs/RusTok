@@ -455,8 +455,13 @@ Unexplained contributors and named exclusions of retained shared schema
 are refused.
 [Roundtrip 52251676681](https://github.com/RusTokRs/RusTok/actions/runs/52251676681) on `f5edd6a` passed all 38 exact targeted invocations and scoped formatting. The historical schema-only fixture verified fresh isolated import and two forward steps, preserved original rows, journal timestamps and object hash, and refused unexplained or forged contributors before database creation. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52251676681/artifacts/18031924272).
 [Installer CLI 52251676752](https://github.com/RusTokRs/RusTok/actions/runs/52251676752) on `f5edd6a` passed all 16 exact invocations, including the actual linked Core signed history review with Flex schema-only, contradictory roster and named exclusion refusal, stock base inspection/status dispatch against disposable PostgreSQL, and scoped formatting. The combined review was exercised by the linked owner test, not a standalone stock combined-command invocation.
-Connected signed owner admission and changed Standard binding pre-import
-remain pending.
+Explicit changed-Standard pre-import diagnostic is now source-wired for
+complete and named partial recovery. It binds the exact observed historical
+and target declarations, preserves the historical marker, defers the new
+fresh-only marker and reuses the linked canonical scope planner without
+database access. Targeted CI is pending; actual stock-to-stock source
+capture and standalone combined-command execution evidence remain open.
+Connected signed owner admission remains pending.
 
 Hydrated/scriptless standalone browser parity, retention/restore actions,
 full writer fencing coverage and production scheduler deployment,

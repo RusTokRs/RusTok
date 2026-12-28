@@ -683,7 +683,12 @@ receipt. A named exclusion cannot mask a registered module; a migration
 contributor not accounted for in the selected membership is refused with
 its name. All four history options are required together. Output binds the
 existing signed release evidence and the exact candidate review with all
-authority flags false.
+authority flags false. A candidate explicitly prepared for changed Standard
+scope goes through the same signed target check and the migration owner's
+read-only scope planner. Both installation declarations are re-derived,
+the retained original and deferred fresh-only markers are reported, and
+only the exact pending data steps are planned. Ordinary restore execution
+still refuses changed binding; Standard/Iggy conversion is unsupported.
 
 The raw target manifest SHA-256 is a separately selected byte identity, not
 the signed host composition hash. The candidate checksum is not a signature;

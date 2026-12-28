@@ -52,7 +52,8 @@ fn body(name: &str, fail: bool) -> &'static str {
         EXTRA | EARLY_EXTRA => {
             "CREATE TABLE extra_preferences (id integer PRIMARY KEY, value text NOT NULL); INSERT INTO extra_preferences VALUES (1,'default')"
         }
-        SCOPE_TARGET | SCOPE_SOURCE => "SELECT 1/0", // fresh-only sentinel must not run
+        SCOPE_SOURCE => "SELECT 1", // historical fixture: actual fresh-install marker
+        SCOPE_TARGET => "SELECT 1/0", // fresh-only sentinel must not run
         _ => panic!("unknown fixture migration"),
     }
 }
@@ -883,6 +884,345 @@ async fn older_archive_forward_migrates_on_newer_composition() {
                 &args,
             )
         };
+    // A genuinely captured historical scoped fixture, with the platform
+    // marker committed by the ordinary fresh migration runner (not inserted
+    // into its journal). It uses synthetic owners, not a stock distribution.
+    let scoped_source_db = "forward_scoped_source";
+    sql(
+        SOURCE,
+        "postgres",
+        "postgres",
+        &format!("CREATE DATABASE {scoped_source_db} OWNER forward_backup TEMPLATE template0"),
+    );
+    let historical_inventory = || {
+        target_inventory_with_platform(
+            false,
+            false,
+            false,
+            false,
+            vec![Box::new(FixtureStep {
+                name: SCOPE_SOURCE,
+                fail: false,
+            })],
+            false,
+        )
+    };
+    let mut scoped_source_runner = StepRunner::connect(
+        &url(SOURCE, "forward_backup", scoped_source_db),
+        historical_inventory().into_migrations(),
+    )
+    .await
+    .unwrap();
+    while scoped_source_runner.apply_next().await.unwrap().is_some() {}
+    scoped_source_runner.close().await.unwrap();
+    sql(
+        SOURCE,
+        "forward_backup",
+        scoped_source_db,
+        &format!(
+            "INSERT INTO recovery_records VALUES (1,'Historical','restore/file.bin','{hash}',{}); INSERT INTO business_notes VALUES (1,1,'retain custom owner')",
+            object.len()
+        ),
+    );
+    let old_scope_staging = root.path().join("old-scoped-source");
+    fs::create_dir_all(old_scope_staging.join("objects")).unwrap();
+    fs::copy(
+        staging.join("objects/00000000"),
+        old_scope_staging.join("objects/00000000"),
+    )
+    .unwrap();
+    fs::copy(
+        staging.join("capture.json"),
+        old_scope_staging.join("capture.json"),
+    )
+    .unwrap();
+    create_composition(&old_scope_staging, false);
+    stage_identity_inventory(&old_scope_staging, false, false, historical_inventory());
+    let old_scope_archive = root.path().join("old-scoped.tar");
+    success(
+        invoke(
+            SOURCE,
+            "forward_backup",
+            scoped_source_db,
+            &[
+                "capture",
+                "--writers-drained",
+                path(&old_scope_staging),
+                path(&old_scope_archive),
+            ],
+        ),
+        "capture physical scoped fixture",
+    );
+    let old_scope_manifest =
+        rustok_backup_archive::verify(fs::File::open(&old_scope_archive).unwrap()).unwrap();
+    assert_eq!(old_scope_manifest.migration_journal.entries.len(), 3);
+    let old_scope_sha = digest(&fs::read(&old_scope_archive).unwrap());
+    let scoped_inventory = || {
+        target_inventory_with_platform(
+            true,
+            false,
+            true,
+            false,
+            vec![Box::new(FixtureStep {
+                name: SCOPE_TARGET,
+                fail: false,
+            })],
+            false,
+        )
+    };
+    let scoped_evidence = root.path().join("scope-target");
+    let scoped_plan = stage_identity_inventory(&scoped_evidence, true, false, scoped_inventory());
+    let scope_pre_import =
+        |mode: &str, source_archive: &Path, digest: &str, target_plan: &Path, evidence: &Path| {
+            invoke(
+                TARGET,
+                "forward_restore",
+                "nonexistent_preimport_database",
+                &[
+                    "preview-restored-history",
+                    mode,
+                    "--archive-sha256",
+                    digest,
+                    path(source_archive),
+                    path(&gap_modules),
+                    path(target_plan),
+                    path(evidence),
+                ],
+            )
+        };
+    assert!(
+        !scope_pre_import(
+            "--full",
+            &old_scope_archive,
+            &old_scope_sha,
+            &scoped_plan,
+            &scoped_evidence
+        )
+        .status
+        .success()
+    );
+    assert!(
+        !scope_pre_import(
+            "--standard-scope-full",
+            &archive,
+            &archive_sha,
+            &gap_plan,
+            &interleaved
+        )
+        .status
+        .success()
+    );
+    let scoped_history_candidate = RestoredHistoryCandidate::read(
+        success(
+            scope_pre_import(
+                "--standard-scope-full",
+                &old_scope_archive,
+                &old_scope_sha,
+                &scoped_plan,
+                &scoped_evidence,
+            ),
+            "changed Standard before import with physical historical marker",
+        )
+        .as_bytes(),
+    )
+    .unwrap();
+    let review_scoped = |candidate: &RestoredHistoryCandidate| {
+        review_restored_history_candidate(
+            &scoped_inventory(),
+            candidate,
+            &old_scope_sha,
+            &full_target_sha,
+            &candidate.acknowledgement_sha256,
+        )
+    };
+    let pre_scope_review = review_scoped(&scoped_history_candidate).unwrap();
+    assert_eq!(
+        pre_scope_review.migration_plan.pending,
+        [EARLY_EXTRA, BACKFILL]
+    );
+    let old_scope_row = old_scope_manifest
+        .migration_journal
+        .entries
+        .iter()
+        .find(|row| row.version == SCOPE_SOURCE)
+        .unwrap();
+    assert_eq!(
+        pre_scope_review.migration_plan.retained_source_binding,
+        Some(CapturedMigration {
+            version: SCOPE_SOURCE.to_owned(),
+            applied_at: old_scope_row.applied_at,
+            owner: MigrationOwner::Platform
+        })
+    );
+    assert_eq!(
+        pre_scope_review
+            .migration_plan
+            .deferred_target_binding
+            .as_deref(),
+        Some(SCOPE_TARGET)
+    );
+    assert!(pre_scope_review.excluded_modules.is_empty());
+    assert!(
+        !pre_scope_review.execution_authorized
+            && !pre_scope_review.restore_authorized
+            && !pre_scope_review.serving_authorized
+    );
+    let mut forged_scope = scoped_history_candidate.request.clone();
+    let linked_scope_inventory = scoped_inventory();
+    forged_scope.installation_binding =
+        rustok_migrations::execution::assess_restored_installation_binding(
+            linked_scope_inventory
+                .migrations()
+                .iter()
+                .map(String::as_str),
+            linked_scope_inventory
+                .migrations()
+                .iter()
+                .map(String::as_str),
+        )
+        .unwrap();
+    assert!(review_scoped(&RestoredHistoryCandidate::new(forged_scope).unwrap()).is_err());
+    let mut forged_steps = scoped_history_candidate.request.clone();
+    forged_steps.steps.insert(0, SCOPE_TARGET.to_owned());
+    assert!(review_scoped(&RestoredHistoryCandidate::new(forged_steps).unwrap()).is_err());
+    let scoped_to_unmarked = RestoredHistoryCandidate::read(
+        success(
+            scope_pre_import(
+                "--standard-scope-full",
+                &old_scope_archive,
+                &old_scope_sha,
+                &gap_plan,
+                &interleaved,
+            ),
+            "scoped historical archive to unmarked target",
+        )
+        .as_bytes(),
+    )
+    .unwrap();
+    let to_unmarked_review = review_restored_history_candidate(
+        &inventory(true, false, true),
+        &scoped_to_unmarked,
+        &old_scope_sha,
+        &full_target_sha,
+        &scoped_to_unmarked.acknowledgement_sha256,
+    )
+    .unwrap();
+    assert_eq!(
+        to_unmarked_review.migration_plan.retained_source_binding,
+        pre_scope_review.migration_plan.retained_source_binding
+    );
+    assert!(
+        to_unmarked_review
+            .migration_plan
+            .deferred_target_binding
+            .is_none()
+    );
+    assert_eq!(
+        to_unmarked_review.migration_plan.pending,
+        [EARLY_EXTRA, BACKFILL]
+    );
+    let partial_scoped_inventory = || {
+        target_inventory_with_platform(
+            true,
+            false,
+            true,
+            true,
+            vec![Box::new(FixtureStep {
+                name: SCOPE_TARGET,
+                fail: false,
+            })],
+            false,
+        )
+    };
+    let partial_scope_evidence = root.path().join("partial-scope-target");
+    let partial_scope_plan = stage_identity_inventory(
+        &partial_scope_evidence,
+        true,
+        true,
+        partial_scoped_inventory(),
+    );
+    assert!(
+        !pre_import(
+            "--standard-scope-full",
+            &archive_sha,
+            &partial_target,
+            &partial_scope_plan,
+            &partial_scope_evidence,
+            &[]
+        )
+        .status
+        .success()
+    );
+    let partial_scope = RestoredHistoryCandidate::read(
+        success(
+            pre_import(
+                "--standard-scope-partial",
+                &archive_sha,
+                &partial_target,
+                &partial_scope_plan,
+                &partial_scope_evidence,
+                &["business_plus"],
+            ),
+            "named partial changed Standard before import",
+        )
+        .as_bytes(),
+    )
+    .unwrap();
+    let partial_scope_review = review_restored_history_candidate(
+        &partial_scoped_inventory(),
+        &partial_scope,
+        &archive_sha,
+        &partial_target_sha,
+        &partial_scope.acknowledgement_sha256,
+    )
+    .unwrap();
+    assert_eq!(partial_scope_review.excluded_modules, ["business_plus"]);
+    assert_eq!(
+        partial_scope_review.migration_plan.retained_excluded.len(),
+        1
+    );
+    assert_eq!(
+        partial_scope_review.migration_plan.retained_excluded[0].version,
+        BUSINESS
+    );
+    assert_eq!(
+        partial_scope_review
+            .migration_plan
+            .deferred_target_binding
+            .as_deref(),
+        Some(SCOPE_TARGET)
+    );
+    assert_eq!(
+        partial_scope_review.migration_plan.pending,
+        [EARLY_EXTRA, BACKFILL]
+    );
+    let unmarked_scope_candidate = RestoredHistoryCandidate::read(
+        success(
+            scope_pre_import(
+                "--standard-scope-full",
+                &archive,
+                &archive_sha,
+                &scoped_plan,
+                &scoped_evidence,
+            ),
+            "changed Standard before import with unmarked historical archive",
+        )
+        .as_bytes(),
+    )
+    .unwrap();
+    let unmarked_scope_review = review_restored_history_candidate(
+        &scoped_inventory(),
+        &unmarked_scope_candidate,
+        &archive_sha,
+        &full_target_sha,
+        &unmarked_scope_candidate.acknowledgement_sha256,
+    )
+    .unwrap();
+    assert_eq!(
+        unmarked_scope_review.migration_plan.pending,
+        [EARLY_EXTRA, BACKFILL]
+    );
+    assert_eq!(count(), before_full);
     let full_candidate = RestoredHistoryCandidate::read(
         success(
             pre_import(
@@ -1354,21 +1694,6 @@ async fn older_archive_forward_migrates_on_newer_composition() {
     // target's actual linked synthetic inventory. Prepare a review candidate
     // from the real archive and prior import receipt; ordinary execution
     // must refuse it, and neither marker is an executable data migration.
-    let scoped_inventory = || {
-        target_inventory_with_platform(
-            true,
-            false,
-            true,
-            false,
-            vec![Box::new(FixtureStep {
-                name: SCOPE_TARGET,
-                fail: false,
-            })],
-            false,
-        )
-    };
-    let scoped_evidence = root.path().join("scope-target");
-    let scoped_plan = stage_identity_inventory(&scoped_evidence, true, false, scoped_inventory());
     let candidate = RestoredPhasePreview::read(
         success(
             invoke(
@@ -1397,6 +1722,29 @@ async fn older_archive_forward_migrates_on_newer_composition() {
     )
     .unwrap();
     assert_eq!(scope_review.migration_plan.pending, [EARLY_EXTRA, BACKFILL]);
+    assert_eq!(
+        scope_review.migration_plan,
+        unmarked_scope_review.migration_plan
+    );
+    assert_eq!(
+        scope_review.binding,
+        unmarked_scope_review.installation_binding
+    );
+    assert_eq!(
+        candidate.request.phase.captured,
+        unmarked_scope_candidate.request.captured
+    );
+    assert_eq!(
+        candidate.request.phase.steps,
+        unmarked_scope_candidate.request.steps
+    );
+    assert_eq!(
+        candidate.request.import_acknowledgement_sha256,
+        unmarked_scope_candidate
+            .request
+            .import_acknowledgement_sha256
+    );
+
     assert_eq!(
         scope_review
             .migration_plan
@@ -3749,6 +4097,7 @@ async fn older_archive_forward_migrates_on_newer_composition() {
         "restored_request_bound_to_import_and_compiled_inventory",
         "restored_request_changed_ack_or_inventory_refused",
         "changed_installation_scope_refused",
+        "preimport_changed_standard_scope_physical_marker_preserved",
         "ambiguous_and_foreign_binding_refused",
         "full_reviewed_import_and_interleaved_migration",
         "full_missing_or_stale_refused_before_database",

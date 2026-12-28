@@ -51,7 +51,9 @@
   checksum-bound pre-import candidate without an isolated database identity
   or authority. `review_restored_history_candidate` checks separately selected
   archive/manifest identities and the exact linked inventory through
-  `plan_restored_migrations`, returning `RestoredHistoryReview` with all
+  `plan_restored_migrations` or the read-only `review_standard_scope_migrations`
+  according to the exact re-derived installation binding declaration, returning
+  `RestoredHistoryReview` with all
   execution/restore/serving flags false.
 - `execution::StepRunner` (also with `--no-default-features`): owns a single,
   non-reconnecting PostgreSQL session and its migration writer lock.
@@ -196,3 +198,9 @@ absent but explicitly declared contributor roster; all unexplained
 contributors are errors. The history request and review distinguish source
 and target schema-only contributors from registered modules and exclusions.
 This is neither runtime activation nor a signed restore permit.
+
+The pre-import request and review also carry the exact source/target
+`RestoredInstallationBindingReview`. Changed Standard review uses the
+canonical scope planner without a database session, reports retained and
+deferred markers and exact pending data steps. Acknowledgement does not
+permit either marker to execute or replace the receipt-bound signed phase.

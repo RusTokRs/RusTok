@@ -1079,6 +1079,19 @@ request. Unsupported layout change, changed Standard binding (separate
 scope workflow), missing/unaccounted history and unsupported pending
 nontransactional migration refuse this ordinary review.
 
+For a changed Standard composition, use `--standard-scope-full` or
+`--standard-scope-partial` instead. The latter still requires the exact
+named optional exclusions. The independently known archive digest and
+target evidence are required as above. The candidate checksum binds both
+original and target installation declarations, the complete captured
+history, and only pending data steps. Retain the old platform marker if
+present, do not run the new fresh-only marker. The linked reviewer
+independently computes both declarations, deferred marker, exact pending
+data migrations and prerequisites. Unchanged declarations in explicit
+scope mode and Standard/Iggy conversions are refused. This is diagnostic
+only; the existing receipt-bound `prepare-standard-scope-review` and signed
+isolated execution remain separate.
+
 The candidate is not an operational request: no isolated database identity
 exists yet, and execution/restore/serving flags are false. Acknowledgement
 binds its contents but is not a signature. Run the target's linked
