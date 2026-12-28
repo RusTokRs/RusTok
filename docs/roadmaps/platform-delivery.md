@@ -123,7 +123,9 @@ isolated historical archive verification passed. See the owner plan for
 exact CI revisions and outcomes. Changed Standard composition pre-import
 diagnostic now uses the same canonical scope planner and signed target
 review, retaining the original marker and deferring the target fresh-only
-marker. Targeted CI is pending; actual stock-to-stock capture remains open.
+marker. The physical pre-import fixture and signed linked Core diagnostic
+passed 54 targeted invocations in total; actual stock-to-stock capture
+remains open. See the owner plan for exact CI evidence.
 Current operator restore admission, retention execution, full recovery
 verification and explicitly authorized cutover remain open. Do not wait for
 broader e-commerce expansion or claim update rollback as data restoration.

@@ -948,3 +948,5 @@ declared is refused; a listed contributor absent from the canonical inventory
 is invalid. All retained source contributors still need exact owner,
 migration identity and dependency evidence. Schema-only contributors
 cannot be named optional-runtime exclusions.
+
+[Roundtrip 52307134424](https://github.com/RusTokRs/RusTok/actions/runs/52307134424) on `34c0707` passed all 38 exact targeted invocations and scoped formatting. The disposable PostgreSQL fixture captured the original scope marker through the real fresh StepRunner; archive pre-import review preserved that row and timestamp, deferred the new marker, derived two pending data steps, checked named partial and wrong-mode/forged binding/steps refusal, and matched the later receipt-bound unmarked-to-scoped plan without creating a database during review. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52307134424/artifacts/18055553434).

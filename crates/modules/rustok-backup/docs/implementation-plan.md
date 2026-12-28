@@ -544,4 +544,8 @@ marker/step refusal, and compares unmarked-to-scoped review with later
 receipt-bound scope request. The signed Installer owner test uses actual
 linked Core with a synthetic predecessor and one real pending leaf step;
 this does not prove real stock-to-stock capture or standalone combined CLI
-execution. Targeted CI pending.
+execution. Targeted CI passed.
+
+[Roundtrip 52307134424](https://github.com/RusTokRs/RusTok/actions/runs/52307134424) on `34c0707` passed all 38 exact targeted invocations and scoped formatting. The disposable PostgreSQL fixture captured the original scope marker through the real fresh StepRunner; archive pre-import review preserved that row and timestamp, deferred the new marker, derived two pending data steps, checked named partial and wrong-mode/forged binding/steps refusal, and matched the later receipt-bound unmarked-to-scoped plan without creating a database during review. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52307134424/artifacts/18055553434).
+[Installer CLI 52307134350](https://github.com/RusTokRs/RusTok/actions/runs/52307134350) on `34c0707` passed all 16 exact targeted invocations, including the separately signed actual linked Core review against a synthetic predecessor marker and an actual pending migration, exact old/deferred markers, rehashed contradiction refusal, stock base inspection/status and scoped formatting. This does not establish stock-to-stock captured source or standalone combined-command execution.
+Repository Rules 52307134384 passed; global formatting 52307134387 reported only the concurrent Forum/Distribution paths. Connected current operator admission and stock-to-stock proof remain open.
