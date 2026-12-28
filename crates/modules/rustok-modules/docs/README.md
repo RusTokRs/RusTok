@@ -1845,7 +1845,25 @@ Transport errors hide storage details and receipt integers are checked.
 The matching preview is an owner read projection, not a GraphQL-side database
 join. The in-progress physical cutover binds serving collisions to the exact
 tenant/owner/instance; an active different owner with the same slug has separate
-bytes. The updated purge integration verifies this storage boundary, terminal
+bytes. Both data and settings purge now additionally call one shared
+retirement prerequisite at preview and under the destructive apply's owner
+transaction. The installation must have an explicit retired work generation
+with its retirement timestamp, no remaining tenant lifecycle intent, no
+nonterminal or claimed event/schedule rows for the affected tenant, no
+unresolved overlapping tenant/platform transition, and no overlapping
+lifecycle journal claim. A filtered PostgreSQL RLS view cannot prove
+absence. Queue enqueue, claim and schedule materialization hold shared
+installation/admission row fences on PostgreSQL until commit; the read
+following those fences observes current READ COMMITTED state. NOWAIT
+prevents inversion with an already held queue row; SQLite reserves its
+writer without mutating the admission row. The destructive owner holds
+platform-then-tenant slug and exclusive admission fences through commit.
+An enqueue admitted first remains visible and must be drained; a competing
+late enqueue fails rather than reviving retired work. No queue age or claim
+deadline is treated as physical work termination. Exact terminal receipt
+replays still bypass mutable target eligibility, not caller authority.
+The guard is only a database prerequisite and must not replace independent
+work/traffic/write quiescence, retention/hold or secret-continuity policy. The updated purge integration verifies this storage boundary, terminal
 replay, and permanent root tombstones. Remaining cutover and recovery gates
 stay open. Dynamic artifact settings
 have a separate owner service for recovery-point creation, purge, and restore.

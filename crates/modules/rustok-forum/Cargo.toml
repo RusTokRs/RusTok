@@ -62,6 +62,7 @@ url = { workspace = true, optional = true }
 [dev-dependencies]
 flex = { workspace = true, features = ["attached"] }
 rustok-channel.workspace = true
+rustok-distribution = { workspace = true, features = ["mod-forum"] }
 rustok-media.workspace = true
 tracing.workspace = true
 rustok-outbox.workspace = true

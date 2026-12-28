@@ -15066,6 +15066,7 @@ dependencies = [
  "rustok-channel-ports",
  "rustok-content-richtext",
  "rustok-core",
+ "rustok-distribution",
  "rustok-events",
  "rustok-media",
  "rustok-media-ports",

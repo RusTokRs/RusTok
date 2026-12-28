@@ -702,6 +702,24 @@ impl ArtifactSettingsPurgePreviewService {
             )
             .await;
         }
+        if let Some(block) = crate::artifact_retirement::artifact_retirement_block(
+            &transaction,
+            tenant_id,
+            installation_id,
+            &installation.descriptor.slug,
+        )
+        .await
+        .map_err(storage_error)?
+        {
+            return commit_settings_purge_preview(
+                transaction,
+                ArtifactSettingsPurgePreview {
+                    reason: block.to_string(),
+                    ..recovery_preview
+                },
+            )
+            .await;
+        }
         commit_settings_purge_preview(
             transaction,
             ArtifactSettingsPurgePreview {
@@ -1084,6 +1102,19 @@ where
         }
         ensure_no_active_owner_binding(&transaction, request.tenant_id, source.data_owner_id)
             .await?;
+        if crate::artifact_retirement::artifact_retirement_block(
+            &transaction,
+            request.tenant_id,
+            request.installation_id,
+            &source.descriptor.slug,
+        )
+        .await
+        .map_err(storage_error)?
+        .is_some()
+        {
+            return Err(ArtifactSettingsRecoveryError::PurgePrecondition);
+        }
+
         self.authorizer
             .policy()
             .authorize_purge_on(&transaction, &request, &recovery.authorization_context())
@@ -1154,6 +1185,19 @@ where
         }
         ensure_no_active_owner_binding(&transaction, request.tenant_id, source.data_owner_id)
             .await?;
+        if crate::artifact_retirement::artifact_retirement_block(
+            &transaction,
+            request.tenant_id,
+            request.installation_id,
+            &source.descriptor.slug,
+        )
+        .await
+        .map_err(storage_error)?
+        .is_some()
+        {
+            return Err(ArtifactSettingsRecoveryError::PurgePrecondition);
+        }
+
         self.authorizer
             .policy()
             .authorize_purge_on(
@@ -4357,6 +4401,13 @@ mod tests {
             crate::migrations::install_sqlite_platform_state_fixture(&database)
                 .await
                 .unwrap();
+        } else {
+            // External Tenant owner parent for the actual Modules static
+            // lifecycle migration; no serving state is synthesized.
+            database
+                .execute_unprepared("CREATE TABLE tenants (id UUID PRIMARY KEY)")
+                .await
+                .unwrap();
         }
         for migration in ModulesModule.migrations() {
             // PostgreSQL uses the actual settings/admission/uninstall and
@@ -4364,8 +4415,17 @@ mod tests {
             // witnesses require the complete platform publication fixture.
             if backend == SupportedBackend::Postgres
                 && ![
+                    "000060_create_tenant_modules",
                     "000001_module_artifact_installations",
                     "000002_module_artifact_admissions",
+                    "000009_artifact_tenant_lifecycle",
+                    "000018_artifact_event_deliveries",
+                    "000019_artifact_schedule_deliveries",
+                    "000046_module_transition_and_retention_tables",
+                    "000057_admitted_oci_releases",
+                    "000092_delivery_claim_tokens",
+                    "000093_settings_claim_fences",
+                    "000341_delivery_lease_retry_authority",
                     "000006_module_artifact_uninstall_operations",
                     "000008_module_artifact_deactivation_operations",
                     "000095_artifact_selection_generation",
@@ -4644,6 +4704,123 @@ mod tests {
             context: command_context(tenant_id, actor_id),
             reason: "purge retired settings".to_string(),
         };
+        // The exact same owner command is denied while a durable tenant
+        // intent remains, even if that intent explicitly disables the module.
+        database.execute_raw(fixture_statement(&database,
+            "INSERT INTO module_artifact_tenant_lifecycle (installation_id,tenant_id,enabled,revision,expected_revision,actor_id,trace_id,correlation_id,reason,updated_at)
+             VALUES (?1,?2,FALSE,1,1,?3,'test:retirement',?4,'retained intent','2026-08-13T00:00:00Z')",
+            vec![backend.uuid_value(source_installation_id),backend.uuid_value(tenant_id),backend.uuid_value(actor_id),backend.uuid_value(Uuid::new_v4())])).await.unwrap();
+        let preview = ArtifactSettingsPurgePreviewService::new(database.clone());
+        assert!(
+            preview
+                .preview(tenant_id, source_installation_id)
+                .await
+                .unwrap()
+                .reason
+                .contains("lifecycle intent")
+        );
+        assert_eq!(
+            service.purge(purge_request.clone()).await,
+            Err(ArtifactSettingsRecoveryError::PurgePrecondition)
+        );
+        database.execute_raw(fixture_statement(&database,"DELETE FROM module_artifact_tenant_lifecycle WHERE installation_id=?1 AND tenant_id=?2",
+            vec![backend.uuid_value(source_installation_id),backend.uuid_value(tenant_id)])).await.unwrap();
+
+        // Reuse the canonical transition owner's unresolved state semantics:
+        // an intervention-required checkpoint is not resolved.
+        let now = Utc::now();
+        let mut checkpoint = crate::ModuleTransitionCheckpoint {
+            operation_id: Uuid::new_v4(),
+            revision: 1,
+            module_slug: "recovery_module".into(),
+            tenant_id: None,
+            predecessor_digest: Some("predecessor".into()),
+            candidate_digest: "candidate".into(),
+            state: crate::ModuleTransitionState::InterventionRequired {
+                failure_reason: "fixture incident".into(),
+            },
+            security_epoch: crate::GlobalSecurityEpoch::INITIAL,
+            fences: crate::ConflictFenceSet::new(vec![]),
+            recovery_attempt_count: 0,
+            created_at: now,
+            updated_at: now,
+        };
+        crate::TransitionCheckpointStore::save_checkpoint(&database, &checkpoint)
+            .await
+            .unwrap();
+        assert!(
+            preview
+                .preview(tenant_id, source_installation_id)
+                .await
+                .unwrap()
+                .reason
+                .contains("transition")
+        );
+        assert_eq!(
+            service.purge(purge_request.clone()).await,
+            Err(ArtifactSettingsRecoveryError::PurgePrecondition)
+        );
+        checkpoint.revision += 1;
+        checkpoint.state = crate::ModuleTransitionState::Converged { finalized_at: now };
+        crate::TransitionCheckpointStore::save_checkpoint(&database, &checkpoint)
+            .await
+            .unwrap();
+
+        if backend == SupportedBackend::Postgres {
+            database
+                .execute_raw(Statement::from_sql_and_values(
+                    DbBackend::Postgres,
+                    "INSERT INTO tenants VALUES ($1)",
+                    [tenant_id.into()],
+                ))
+                .await
+                .unwrap();
+            database.execute_raw(Statement::from_sql_and_values(DbBackend::Postgres,
+                "INSERT INTO module_static_tenant_lifecycle (tenant_id,module_slug,revision,active_idempotency_key,claim_owner)
+                 VALUES ($1,'recovery_module',1,$2,'journal')", [tenant_id.into(),Uuid::new_v4().into()])).await.unwrap();
+            assert!(
+                preview
+                    .preview(tenant_id, source_installation_id)
+                    .await
+                    .unwrap()
+                    .reason
+                    .contains("journal claim")
+            );
+            assert_eq!(
+                service.purge(purge_request.clone()).await,
+                Err(ArtifactSettingsRecoveryError::PurgePrecondition)
+            );
+            database.execute_raw(Statement::from_sql_and_values(DbBackend::Postgres,
+                "UPDATE module_static_tenant_lifecycle SET active_idempotency_key=NULL WHERE tenant_id=$1 AND module_slug='recovery_module'",
+                [tenant_id.into()])).await.unwrap();
+            let restricted = database.begin().await.unwrap();
+            restricted
+                .execute_unprepared("SET LOCAL ROLE pg_read_all_data")
+                .await
+                .unwrap();
+            configure_tenant_scope(&restricted, tenant_id)
+                .await
+                .unwrap();
+            assert_eq!(
+                crate::artifact_retirement::artifact_retirement_block(
+                    &restricted,
+                    tenant_id,
+                    source_installation_id,
+                    "recovery_module"
+                )
+                .await
+                .unwrap(),
+                Some(crate::artifact_retirement::ArtifactRetirementBlock::Visibility)
+            );
+            restricted.rollback().await.unwrap();
+        }
+        assert!(
+            preview
+                .preview(tenant_id, source_installation_id)
+                .await
+                .unwrap()
+                .can_purge
+        );
         if let Some((locker, monitor)) = postgres_witnesses {
             let revocation = locker.begin().await.unwrap();
             revocation
@@ -5339,6 +5516,16 @@ mod tests {
             ))
             .await
             .expect("source uninstall evidence");
+        database
+            .execute_raw(fixture_statement(
+                database,
+                "INSERT INTO module_artifact_work_generations
+             (installation_id, work_generation, retired, retired_at, updated_at)
+             VALUES (?1,2,TRUE,'2026-08-13T00:00:00Z','2026-08-13T00:00:00Z')",
+                vec![backend.uuid_value(installation_id)],
+            ))
+            .await
+            .expect("durable retired work generation");
     }
 
     async fn count_rows(

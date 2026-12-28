@@ -202,7 +202,12 @@ async fn production_native_storefront_reads_channel_and_unpublish_before_relay()
     let event_bus = TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone())));
     let channel_service = ChannelService::new(db.clone());
     let web = create_enabled_channel(&channel_service, tenant_id, "web", "Web").await?;
-    let fixture = create_reviewed_published_page(&db, event_bus.clone(), tenant_id).await?;
+    let builder_host = rustok_core::ModuleRegistry::new()
+        .register(rustok_page_builder::PageBuilderModule::new())
+        .build_runtime_extensions()?
+        .apply_to_host_runtime(HostRuntimeContext::new(db.clone()));
+    let fixture =
+        create_reviewed_published_page(&db, event_bus.clone(), tenant_id, &builder_host).await?;
     let events = publication_events(&db, tenant_id, fixture.page_id).await?;
 
     let cache = CacheService::from_mode(CacheDeploymentMode::Memory, None);
@@ -234,7 +239,8 @@ async fn production_native_storefront_reads_channel_and_unpublish_before_relay()
             })
         }
     }
-    let host = HostRuntimeContext::new(db.clone())
+    let host = builder_host
+        .clone()
         .with_shared_value(
             rustok_api::module_policy::SharedModuleEffectivePolicyReader(Arc::new(PagesPolicy(
                 tenant_id,
@@ -312,9 +318,11 @@ async fn production_native_storefront_reads_channel_and_unpublish_before_relay()
 
     let mobile = create_enabled_channel(&channel_service, tenant_id, "mobile", "Mobile").await?;
     let mobile_context = channel_context(&mobile);
-    let pages = PageService::new(db.clone(), event_bus).with_module_settings(
-        rustok_modules::DatabaseStaticModuleSettingsReader::new(db.clone()),
-    );
+    let pages = PageService::new(db.clone(), event_bus)
+        .with_module_settings(rustok_modules::DatabaseStaticModuleSettingsReader::new(
+            db.clone(),
+        ))
+        .with_builder_computations_host(Some(&builder_host));
     pages
         .patch_metadata(
             tenant_id,
@@ -473,6 +481,7 @@ async fn create_reviewed_published_page(
     db: &DatabaseConnection,
     event_bus: TransactionalEventBus,
     tenant_id: Uuid,
+    builder_host: &HostRuntimeContext,
 ) -> TestResult<ReviewedFixture> {
     let project = json!({
         "pages": [{
@@ -494,9 +503,11 @@ async fn create_reviewed_published_page(
             }
         }]
     });
-    let service = PageService::new(db.clone(), event_bus).with_module_settings(
-        rustok_modules::DatabaseStaticModuleSettingsReader::new(db.clone()),
-    );
+    let service = PageService::new(db.clone(), event_bus)
+        .with_module_settings(rustok_modules::DatabaseStaticModuleSettingsReader::new(
+            db.clone(),
+        ))
+        .with_builder_computations_host(Some(builder_host));
     let draft = service
         .create(
             tenant_id,

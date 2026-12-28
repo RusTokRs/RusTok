@@ -2920,9 +2920,21 @@ or cross-owner authorization semantics.
   the supplied owner write transaction without request/cache snapshots.
   Terminal replay is rechecked after lifecycle serialization before mutable
   target reads. Lifecycle and collision checks do not establish
-  terminal production traffic/job/write or atomic revocation fences. The full
-  owner-keyed storage, continuity, recovery, and operational hold safety remain
-  open. Snapshot/restore now use real durable copy reservations and verified
+  terminal production traffic/job/write or atomic revocation fences. Both
+  separate purge paths now share a database retirement prerequisite: a
+  durable retired generation, no remaining tenant lifecycle intent, no
+  nonterminal or claimed event/schedule rows for the affected tenant, and
+  no overlapping unresolved transition or journal claim. The queue's
+  exact installation/admission row fence spans enqueue, materialization
+  and claim; later retirement/purge serializes with the same rows. Both
+  previews expose the first redacted blocker, while apply rechecks under
+  the existing platform/tenant slug and exclusive admission fences.
+  Complete visibility is mandatory; an expired lease is not terminal.
+  Local PostgreSQL 17.12 lock-wait/visibility/transition witness and SQLite
+  separate-purge/queue-drain regression pass. External traffic/job/process/write
+  containment, owner-keyed storage, continuity, recovery, and independent
+  operational hold policy remain open. Snapshot/restore now use real durable
+  copy reservations and verified
   bytes; source snapshot holds serialize with collection admission/resume,
   and full target manifest/byte verification seals a non-serving instance.
   The focused SQLite/local-storage runtime test passes 1/1. Authorized

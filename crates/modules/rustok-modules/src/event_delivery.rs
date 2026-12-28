@@ -1216,8 +1216,8 @@ impl SeaOrmArtifactEventDeliveryQueue {
     }
 }
 
-async fn load_admitted_descriptor<C: ConnectionTrait>(
-    connection: &C,
+async fn load_admitted_descriptor(
+    connection: &sea_orm::DatabaseTransaction,
     backend: SupportedBackend,
     tenant_id: Uuid,
     installation_id: Uuid,
