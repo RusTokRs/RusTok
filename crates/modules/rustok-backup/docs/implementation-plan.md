@@ -473,3 +473,16 @@ separate composition/data-owner mismatch is surfaced, not bypassed, and
 requires an independently admitted schema-only ownership or corrected
 composition contract before history review can succeed on that target.
 CI evidence pending.
+
+[Admin 52242041625](https://github.com/RusTokRs/RusTok/actions/runs/52242041625)
+on `51cd58a` passed both exact owner jobs, including actual Core SSR code
+generation, and five of six real Chromium cases. Embedded Leptos CSR review
+and separately mounted native authority/roster parity passed, as did both
+schedule and manual cases. The external Next review returned an admitted
+report and rendered its complete-membership message; the test incorrectly
+looked for a named table rather than the shared DataTableStatic's named
+scrollable region containing its semantic table. The targeted browser
+locator now follows the existing widget contract and additionally checks
+the exact ordered module slugs from the actual API in both clients.
+No widget, transport, result, or authority contract is changed; repeat
+browser evidence is pending.
