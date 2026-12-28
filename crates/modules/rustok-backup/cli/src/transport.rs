@@ -4,12 +4,14 @@ use reqwest::{Client, Url, header::HeaderValue, redirect::Policy};
 use rustok_backup_ports::{
     BackupManualCaptureError, BackupManualCapturePort, BackupManualCaptureRequest,
     BackupManualCaptureSettings, BackupManualCaptureStatus, BackupOverview, BackupOverviewRequest,
-    BackupReadError, BackupReadPort, BackupScheduleChangeRequest, BackupScheduleError,
-    BackupSchedulePort, BackupScheduleReceipt, BackupScheduleSettings, ManualCaptureState,
+    BackupReadError, BackupReadPort, BackupRestoreReview, BackupRestoreReviewError,
+    BackupRestoreReviewPort, BackupScheduleChangeRequest, BackupScheduleError, BackupSchedulePort,
+    BackupScheduleReceipt, BackupScheduleSettings, ManualCaptureState,
     graphql::{
-        decode_manual_settings, decode_manual_status, decode_overview, decode_schedule_receipt,
-        decode_schedule_settings,
+        decode_manual_settings, decode_manual_status, decode_overview, decode_restore_review,
+        decode_schedule_receipt, decode_schedule_settings,
     },
+    valid_archive_digest,
 };
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -19,6 +21,7 @@ use rustok_cli_core::CliCoreResult;
 
 const MAX_RESPONSE_BYTES: usize = 256 * 1024;
 const OVERVIEW_QUERY: &str = include_str!("../../contracts/graphql/overview.graphql");
+const RESTORE_REVIEW_QUERY: &str = include_str!("../../contracts/graphql/restore-review.graphql");
 const SCHEDULE_SETTINGS: &str = include_str!("../../contracts/graphql/schedule-settings.graphql");
 const SCHEDULE_CHANGE: &str = include_str!("../../contracts/graphql/change-schedule.graphql");
 const MANUAL_SETTINGS: &str =
@@ -68,6 +71,19 @@ impl From<WireError> for BackupReadError {
             WireError::Forbidden => Self::Forbidden,
             WireError::Invalid => Self::InvalidPage,
             _ => Self::Unavailable,
+        }
+    }
+}
+impl From<WireError> for BackupRestoreReviewError {
+    fn from(error: WireError) -> Self {
+        match error {
+            WireError::Forbidden => Self::Forbidden,
+            WireError::Invalid => Self::InvalidRequest,
+            // This read-only operation has one conflict: known catalog entry
+            // without its verified passport; no raw server message is shown.
+            WireError::Conflict => Self::PassportRequired,
+            WireError::NotFound => Self::NotFound,
+            WireError::Unavailable => Self::Unavailable,
         }
     }
 }
@@ -203,6 +219,27 @@ impl BackupReadPort for ConnectedBackupClient {
             .await?,
             &request,
         )
+    }
+}
+
+#[async_trait::async_trait]
+impl BackupRestoreReviewPort for ConnectedBackupClient {
+    async fn review_restore(
+        &self,
+        archive_sha256: String,
+    ) -> Result<BackupRestoreReview, BackupRestoreReviewError> {
+        if !valid_archive_digest(&archive_sha256) {
+            return Err(BackupRestoreReviewError::InvalidRequest);
+        }
+        let payload = self
+            .call(
+                RESTORE_REVIEW_QUERY,
+                json!({"archiveSha256":archive_sha256}),
+                "backupRestoreReview",
+                false,
+            )
+            .await?;
+        decode_restore_review(payload, &archive_sha256)
     }
 }
 

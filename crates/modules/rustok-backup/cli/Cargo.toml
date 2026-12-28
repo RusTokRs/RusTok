@@ -26,4 +26,5 @@ async-graphql.workspace = true
 axum.workspace = true
 rustok-api = { workspace = true, features = ["server"] }
 rustok-backup = { workspace = true, features = ["graphql"] }
+rustok-core.workspace = true
 tokio.workspace = true

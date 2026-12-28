@@ -163,6 +163,13 @@ schema guard covers the new query. [Roundtrip 52162413945](https://github.com/Ru
 This is not actual
 migration or restore admission.
 
+The stock connected `backup restore-review` command extends the exact CLI
+argument-guard and real owner/independent PostgreSQL subprocess checks. It
+must return the same review as the native port for the selected archive,
+reject missing archive/passport, invalid digest, credentials, redirects
+and forged/omitted response fields, never access local DB or execute
+restoration. Targeted evidence is pending.
+
 The [Platform Backup Roundtrip workflow](../../.github/workflows/platform-backup-roundtrip.yml)
 runs exact archive/refusal and module composition preview controls and the real isolated PostgreSQL +
 Local Storage roundtrip (two disposable PostgreSQL 16 clusters, synthetic
