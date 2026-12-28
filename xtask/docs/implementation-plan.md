@@ -2445,6 +2445,53 @@ serving activation are not demonstrated. Targeted tests only; a direct
 PostgreSQL test binary initially omitted the repository's 8 MiB
 `RUST_MIN_STACK`, then passed on a fresh database with the configured value.
 
+### Native preparation to existing signed bootstrap handoff
+
+The current `prepare-local-install` aggregate projects actual reverified
+bundle and role coordinates into the existing
+`ModuleStaticDistributionBuildEvidence` schema. Its root uses the immutable
+OCI bundle manifest digest (as the static publisher does), distinct from
+the native local payload digest and executable digests. Both existing SBOM
+and provenance field pairs refer to the one signed combined build-evidence
+artifact; no fictitious standalone references are made. The independent
+supervisor may use that evidence to construct its existing signed bootstrap
+receipt, with its own distribution IDs, promotion items and migration/data
+review. The native owner does not construct or sign those facts.
+
+The explicit trusted `verify-bootstrap-install` action consumes the existing
+installer receipt path and independently provisioned public key. It checks
+the actual existing bootstrap signature and DB-clock validity, exact
+reference/role set, source, toolchain, target and signed host composition
+against the already independently admitted native selection. It re-observes
+the prepared target with the existing offline probe and fences both the
+receipt and live installation grant again. It returns only the existing
+receipt digest; neither the bootstrap ledger nor the serving state is
+mutated. Migration and data identity are still owned and verified by the
+existing installer/supervisor. No production deployment or readiness is
+claimed.
+
+Focused verification, 2026-12-28: real native owner and existing independent
+Ed25519-signed bootstrap receipt on SQLite and disposable PostgreSQL 17.12
+**2/2 PASS**, log SHA-256
+`7f50ed2eeafa0d24622c5a56483b6ccd3c2b13d8b99dd21c76ae547579b66886` and
+`a2ba828a5a5afed3ebf627342be9d2217e027dcc0a2f633026cd0e5642dfec48`.
+Both verify the actual prepared exact target and independently signed
+receipt, deny valid signatures on substituted payload root, evidence and
+host composition, wrong signer/target, and expiry during the offline
+probe. The local cryptographic fixture now signs OCI-shaped manifests
+that bind and rehash their exact payload layers: receipt root and payload
+digests are distinct. Actual separate mismatch/qualification heartbeat
+**2/2 PASS**
+(`54748bc25f3b16927f0234d147f62bbab1099f203ff5a1bf501aafb165c9c94c`,
+`23cf062184b7681f94221fc026087a7f097f673745fbfd39cdaf4fa9252541d8`).
+Actual built owner CLI with pinned real Cosign 3.0.2 **1/1 PASS**
+(`e952534962143892117935bad205fcb83715c3f6cfe9b3ca05d33c5775598c14`),
+binary SHA-256 `f50317bf03f13a8ee35f86422f1eab61870061edcbe84e1147dfe15a8afae1f3`:
+the new command refuses absent independent grant without cache/role
+creation. The positive test uses local signed fixture bytes, verifies the
+existing signature contract, and does not import the distribution ledger
+or validate real migration/recovery evidence. Targeted checks only.
+
 ### Flex donor profile (opt-in, conformity gate)
 
 The generated owner integration guide now points to the

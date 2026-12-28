@@ -936,3 +936,35 @@ pub fn native_cart_shipping_runtime(
     ))
     .with_tax_calculation_port(rustok_tax::in_process_tax_calculation_port())
 }
+
+// Explicit native test composition. The production Commerce crate publishes
+// only its generic shipment participant, never a native Fulfillment factory.
+#[allow(dead_code)]
+pub fn fulfillment_service(
+    db: DatabaseConnection,
+    order_reads: std::sync::Arc<dyn rustok_order::OrderReadPort>,
+    inventory: Option<
+        rustok_inventory_ports::InventoryShipmentNativePort<sea_orm::DatabaseTransaction>,
+    >,
+) -> rustok_fulfillment::FulfillmentService {
+    rustok_fulfillment::FulfillmentService::new(db).with_shipment_stock_port(
+        rustok_commerce::inventory_shipment_stock_port(order_reads, inventory),
+    )
+}
+#[allow(dead_code)]
+pub fn fulfillment_admin_command_runtime(
+    db: DatabaseConnection,
+    provider_registry: rustok_fulfillment::providers::FulfillmentProviderRegistry,
+    order_reads: std::sync::Arc<dyn rustok_order::OrderReadPort>,
+    inventory: Option<
+        rustok_inventory_ports::InventoryShipmentNativePort<sea_orm::DatabaseTransaction>,
+    >,
+) -> rustok_fulfillment_ports::FulfillmentAdminCommandRuntime {
+    rustok_fulfillment_ports::FulfillmentAdminCommandRuntime::new(
+        rustok_fulfillment::in_process_fulfillment_admin_command_port_with_shipment_stock(
+            db,
+            provider_registry,
+            rustok_commerce::inventory_shipment_stock_port(order_reads, inventory),
+        ),
+    )
+}

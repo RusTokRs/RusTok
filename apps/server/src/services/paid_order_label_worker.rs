@@ -56,9 +56,17 @@ pub fn spawn_paid_order_create_label_worker(
         tracing::warn!("Paid-order label recovery capability not selected; skipping worker");
         return None;
     };
+    type Admission = Arc<dyn rustok_order_ports::PaidOrderAdmissionReadPort>;
+    let admission = runtime_ctx
+        .shared_get::<Arc<rustok_core::ModuleRuntimeExtensions>>()
+        .and_then(|extensions| extensions.get::<Option<Admission>>().cloned())
+        .unwrap_or_else(|| runtime_ctx.shared_get::<Option<Admission>>().flatten());
+    let Some(admission) = admission else {
+        tracing::warn!("Paid-order admission capability not selected; skipping worker");
+        return None;
+    };
     runtime_ctx.require_runtime_worker::<PaidOrderCreateLabelWorkerHandle>();
-    let service =
-        rustok_commerce::PaidOrderCreateLabelSweepService::new(runtime_ctx.db_clone(), port);
+    let service = rustok_commerce::PaidOrderCreateLabelSweepService::new(admission, port);
 
     tracing::info!(
         worker = "paid_order_create_label",

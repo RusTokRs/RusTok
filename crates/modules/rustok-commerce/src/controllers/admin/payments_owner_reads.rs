@@ -7,7 +7,7 @@ use rustok_api::{
     AuthContext, Permission, PortActor, PortContext, PortError, PortErrorKind, RequestContext,
     TenantContext,
 };
-use rustok_payment::{
+use rustok_payment_ports::{
     AuthorizeAdminPaymentCollectionRequest, CancelAdminPaymentCollectionRequest,
     CancelAdminRefundRequest, CaptureAdminPaymentCollectionRequest, CompleteAdminRefundRequest,
     CreateAdminRefundRequest, ListPaymentCollectionProjectionsRequest,
@@ -27,10 +27,7 @@ use crate::dto::{
     CompleteRefundInput, CreateRefundInput, PaymentCollectionResponse, RefundResponse,
 };
 
-/// Legacy mutation/OpenAPI compatibility re-export: the pre-cutover concrete-service handlers
-/// stay in source (see `payments.rs`), while this module owns the mounted owner-port surface.
-pub use super::payments_legacy::*;
-
+// The mounted HTTP surface delegates all Payment operations to selected owner ports.
 const MAX_IDEMPOTENCY_KEY_LENGTH: usize = 191;
 const MAX_REFUND_CREATION_KEY_LENGTH: usize = 191;
 const ADMIN_PAYMENT_READ_OWNER: &str = "rustok_payment.admin_read";
@@ -48,13 +45,17 @@ fn admin_payment_context(
     auth: &AuthContext,
     request_context: &RequestContext,
 ) -> PortContext {
-    let context = PortContext::new(
+    let mut context = PortContext::new(
         tenant.id.to_string(),
         PortActor::user(auth.user_id.to_string()),
         request_context.locale.as_str(),
         request_context.correlation_id.clone(),
     )
     .with_deadline(std::time::Duration::from_secs(2));
+    context.claims = auth.scopes.clone();
+    context
+        .claims
+        .extend(auth.permissions.iter().map(ToString::to_string));
     match request_context.channel_slug.as_deref() {
         Some(channel) => context.with_channel(channel),
         None => context,
@@ -344,19 +345,17 @@ pub async fn list_payment_collections(
     );
     let pagination = params.pagination.unwrap_or_default();
     let context = admin_payment_context(&tenant, &auth, &request_context);
+    let request = ListPaymentCollectionProjectionsRequest {
+        page: pagination.page(),
+        per_page: pagination.limit(),
+        status: params.status,
+        order_id: params.order_id,
+        cart_id: params.cart_id,
+        customer_id: params.customer_id,
+    };
     let page = runtime
         .payment_admin_read_port()
-        .list_payment_collection_projections(
-            context.clone(),
-            ListPaymentCollectionProjectionsRequest {
-                page: pagination.page(),
-                per_page: pagination.limit(),
-                status: params.status,
-                order_id: params.order_id,
-                cart_id: params.cart_id,
-                customer_id: params.customer_id,
-            },
-        )
+        .list_payment_collection_projections(context.clone(), request.clone())
         .await
         .map_err(|error| {
             map_payment_read_error(
@@ -368,6 +367,17 @@ pub async fn list_payment_collections(
                 error,
             )
         })?;
+    rustok_payment_ports::validate_payment_collection_projection_page(tenant.id, &request, &page)
+        .map_err(|error| {
+        map_payment_read_error(
+            tenant.id,
+            auth.user_id,
+            None,
+            "list_payment_collections",
+            &context,
+            error,
+        )
+    })?;
     Ok(Json(PaginatedResponse {
         data: page.items,
         meta: super::super::common::PaginationMeta::new(
@@ -416,12 +426,10 @@ pub async fn show_payment_collection(
         "handling show_payment_collection"
     );
     let context = admin_payment_context(&tenant, &auth, &request_context);
+    let request = ReadPaymentCollectionProjectionRequest { collection_id: id };
     let collection = runtime
         .payment_admin_read_port()
-        .read_payment_collection_projection(
-            context.clone(),
-            ReadPaymentCollectionProjectionRequest { collection_id: id },
-        )
+        .read_payment_collection_projection(context.clone(), request.clone())
         .await
         .map_err(|error| {
             map_payment_read_error(
@@ -433,6 +441,21 @@ pub async fn show_payment_collection(
                 error,
             )
         })?;
+    rustok_payment_ports::validate_payment_collection_projection_response(
+        tenant.id,
+        &request,
+        &collection,
+    )
+    .map_err(|error| {
+        map_payment_read_error(
+            tenant.id,
+            auth.user_id,
+            Some(id),
+            "show_payment_collection",
+            &context,
+            error,
+        )
+    })?;
     Ok(Json(collection))
 }
 
@@ -492,6 +515,17 @@ pub async fn authorize_payment_collection(
             },
         )
         .await
+        .map_err(|error| {
+            map_payment_command_error(
+                tenant.id,
+                auth.user_id,
+                id,
+                "authorize_payment_collection",
+                &context,
+                error,
+            )
+        })?;
+    rustok_payment_ports::validate_admin_collection_command_response(tenant.id, id, &collection)
         .map_err(|error| {
             map_payment_command_error(
                 tenant.id,
@@ -571,6 +605,17 @@ pub async fn capture_payment_collection(
                 error,
             )
         })?;
+    rustok_payment_ports::validate_admin_collection_command_response(tenant.id, id, &collection)
+        .map_err(|error| {
+            map_payment_command_error(
+                tenant.id,
+                auth.user_id,
+                id,
+                "capture_payment_collection",
+                &context,
+                error,
+            )
+        })?;
     Ok(Json(collection))
 }
 
@@ -640,6 +685,17 @@ pub async fn cancel_payment_collection(
                 error,
             )
         })?;
+    rustok_payment_ports::validate_admin_collection_command_response(tenant.id, id, &collection)
+        .map_err(|error| {
+            map_payment_command_error(
+                tenant.id,
+                auth.user_id,
+                id,
+                "cancel_payment_collection",
+                &context,
+                error,
+            )
+        })?;
     Ok(Json(collection))
 }
 
@@ -694,6 +750,7 @@ pub async fn create_refund(
     let creation_key = refund_creation_key(&headers)?;
     let context = admin_payment_context(&tenant, &auth, &request_context)
         .with_idempotency_key(creation_key.clone());
+    let amount = input.amount;
     let refund = runtime
         .payment_admin_refund_command_port()
         .create_refund(
@@ -716,6 +773,18 @@ pub async fn create_refund(
                 error,
             )
         })?;
+    rustok_payment_ports::validate_admin_refund_creation_response(tenant.id, id, amount, &refund)
+        .map_err(|error| {
+        map_refund_command_error(
+            tenant.id,
+            auth.user_id,
+            Some(id),
+            None,
+            "create_refund",
+            &context,
+            error,
+        )
+    })?;
     Ok((StatusCode::CREATED, Json(refund)))
 }
 
@@ -752,18 +821,16 @@ pub async fn list_refunds(
     );
     let pagination = params.pagination.unwrap_or_default();
     let context = admin_payment_context(&tenant, &auth, &request_context);
+    let request = ListRefundProjectionsRequest {
+        page: pagination.page(),
+        per_page: pagination.limit(),
+        payment_collection_id: params.payment_collection_id,
+        order_id: params.order_id,
+        status: params.status,
+    };
     let page = runtime
         .payment_admin_read_port()
-        .list_refund_projections(
-            context.clone(),
-            ListRefundProjectionsRequest {
-                page: pagination.page(),
-                per_page: pagination.limit(),
-                payment_collection_id: params.payment_collection_id,
-                order_id: params.order_id,
-                status: params.status,
-            },
-        )
+        .list_refund_projections(context.clone(), request.clone())
         .await
         .map_err(|error| {
             map_payment_read_error(
@@ -775,6 +842,18 @@ pub async fn list_refunds(
                 error,
             )
         })?;
+    rustok_payment_ports::validate_refund_projection_page(tenant.id, &request, &page).map_err(
+        |error| {
+            map_payment_read_error(
+                tenant.id,
+                auth.user_id,
+                None,
+                "list_refunds",
+                &context,
+                error,
+            )
+        },
+    )?;
     Ok(Json(PaginatedResponse {
         data: page.items,
         meta: super::super::common::PaginationMeta::new(
@@ -823,13 +902,22 @@ pub async fn show_refund(
         "handling show_refund"
     );
     let context = admin_payment_context(&tenant, &auth, &request_context);
+    let request = ReadRefundProjectionRequest { refund_id: id };
     let refund = runtime
         .payment_admin_read_port()
-        .read_refund_projection(
-            context.clone(),
-            ReadRefundProjectionRequest { refund_id: id },
-        )
+        .read_refund_projection(context.clone(), request.clone())
         .await
+        .map_err(|error| {
+            map_payment_read_error(
+                tenant.id,
+                auth.user_id,
+                Some(id),
+                "show_refund",
+                &context,
+                error,
+            )
+        })?;
+    rustok_payment_ports::validate_refund_projection_response(tenant.id, &request, &refund)
         .map_err(|error| {
             map_payment_read_error(
                 tenant.id,
@@ -910,6 +998,18 @@ pub async fn complete_refund(
                 error,
             )
         })?;
+    rustok_payment_ports::validate_admin_refund_transition_response(tenant.id, id, &refund)
+        .map_err(|error| {
+            map_refund_command_error(
+                tenant.id,
+                auth.user_id,
+                None,
+                Some(id),
+                "complete_refund",
+                &context,
+                error,
+            )
+        })?;
     Ok(Json(refund))
 }
 
@@ -969,6 +1069,18 @@ pub async fn cancel_refund(
             },
         )
         .await
+        .map_err(|error| {
+            map_refund_command_error(
+                tenant.id,
+                auth.user_id,
+                None,
+                Some(id),
+                "cancel_refund",
+                &context,
+                error,
+            )
+        })?;
+    rustok_payment_ports::validate_admin_refund_transition_response(tenant.id, id, &refund)
         .map_err(|error| {
             map_refund_command_error(
                 tenant.id,

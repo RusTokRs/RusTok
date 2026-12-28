@@ -11,14 +11,11 @@
     "module_must_be_enabled": "forum",
     "required_permission": "forum_topics:manage",
     "authenticated_human_actor_required_by_owner": true,
-    "tenant_is_derived_from_routed_TenantContext": true,
-    "optional_tenant_argument_must_equal_routed_tenant": true,
-    "tenant_mismatch_code": "PERMISSION_DENIED"
+    "storage_scope_source": "authenticated_request"
   },
   "command": {
     "field": "moveForumTopicReplyRange",
     "input_type": "MoveForumTopicReplyRangeGraphqlInput",
-    "source_topic_id_is_separate_argument": true,
     "input_fields": [
       "operation_id",
       "target_topic_id",
@@ -27,7 +24,11 @@
       "reason"
     ],
     "result_type": "GqlForumReplyRangeMove",
-    "calls_owner_method": "move_reply_range"
+    "calls_owner_method": "move_reply_range",
+    "arguments": [
+      "sourceTopicId",
+      "input"
+    ]
   },
   "receipt_result": {
     "type": "GqlForumReplyRangeMove",
@@ -65,15 +66,6 @@
     "raw_range_move_receipt_or_item_table_access_in_resolver": false,
     "canonical_topic_alias_resolution_for_mutation": false
   },
-  "compatibility": {
-    "owner_command_changed": false,
-    "receipt_schema_changed": false,
-    "semantic_event_schema_changed": false,
-    "rest_contract_changed": false,
-    "admin_ui_added": false,
-    "storefront_ui_added": false,
-    "graphql_field_is_additive": true
-  },
   "source_contract_test": "crates/modules/rustok-forum/tests/reply_range_move_graphql_contract.rs",
   "authorization_unit_test": "crates/modules/rustok-forum/src/graphql/topic_reply_range_move_mutation.rs",
   "owner_runtime_test": "crates/modules/rustok-forum/tests/reply_range_move_sqlite.rs",
@@ -88,12 +80,5 @@
     "cargo test -p rustok-forum --test reply_range_move_graphql_contract -- --nocapture",
     "cargo test -p rustok-forum --test reply_range_move_sqlite -- --nocapture",
     "cargo check -p rustok-forum --all-targets"
-  ],
-  "non_claims": [
-    "no verifier test formatter Cargo SQLite PostgreSQL workflow or CI execution is claimed",
-    "no REST native admin storefront or CLI reply-range transport is added",
-    "no reply-range admin UI is added",
-    "no owner transaction receipt or event schema is changed",
-    "FORUM-21 remains planned"
   ]
 }

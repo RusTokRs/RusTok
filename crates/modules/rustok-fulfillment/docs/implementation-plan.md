@@ -1,5 +1,62 @@
 # Implementation plan for `rustok-fulfillment`
 
+## Publish native shipment-stock transaction participant
+
+The defining scope, request, typed stock error, preparation and prepared
+plan traits now live in `rustok-fulfillment-ports` and are generic over the
+host's existing native transaction type. Native owner re-exports them,
+specializes using its original SeaORM transaction, and retains the private
+correlated stock token, original remaining budget and deterministic
+movement/provider checkpoint transaction. The former raw `DbErr` in the
+peer capability becomes a bounded storage refusal. Commerce publishes
+only the selected Order/Inventory adapter, not owner factories; test
+fixtures explicitly create native owners and the host composition still
+selects the original native writer. No ORM/runtime in ports. Locked
+normal/build Commerce graphs (standard and marketplace-financial) no
+longer include Fulfillment; root declarations reduced by one. 16 portable,
+120 owner unit, 22 native stock, 43 Commerce Order/Inventory reservation
+and 80 Commerce Inventory cases passed, with five ignored across the full
+packet and only the prior unrelated Order GraphQL conflict. Production server `mod-commerce` library compilation passed; deployment/restart separate.
+
+## Remove alternate Commerce provider execution
+
+The former Commerce native manual-create/provider-label facade and
+journaled command wrapper have no production callers and are removed.
+Current manual creation and lifecycle commands use the selected
+Fulfillment owner, whose journal, carrier admission, checkpoint and native
+stock transaction remain unchanged. The public `owner_port_error` helper
+preserves typed owner refusal with invariant retryability forced false;
+the native path re-exports it. Commerce's mounted manual creation
+uses the shared complete order-history proof and exact scope validation.
+15 portable, 120 owner, 13 provider-journal and 22 shipment-stock cases
+passed, plus the mounted selected Order storage refusal regression. The
+legacy wrapper source guards now test the only owner command path. Broader
+manual-create receipt replay/admission and native shipment participant
+packaging remain to be verified.
+
+## Shared bounded order shipment history and checkout cleanup
+
+The portable lifecycle read contract now defines the shared complete scoped
+history helper, preserving the existing return refusal mapping. Commerce
+removed the old one-shot checkout executor and unused journal wrapper rather
+than publishing another creation protocol; retained checkout scenarios now
+exercise the existing atomic, receipt-bound checkout execution port.
+Detached plan/runtime constructors no longer synthesize a native shipping
+reader. 35 migrated checkout integration cases passed. Provider/native
+factory residuals remain; declarations unchanged.
+
+## Portable shipment bounds and embedded return reads
+
+The existing `MAX_SHIPMENT_STOCK_ITEMS` and
+`MANUAL_FULFILLMENT_PROVIDER_ID` constants are defined in public ports,
+with native re-exports preserving their existing paths and values.
+Commerce's embedded return refund requires an explicit lifecycle reader
+and shares its bounded full-history validation with mounted return
+orchestration, rather than calling the native owner service directly.
+15 portable, 120 owner, 22 shipment-stock and eight Commerce Order-return
+cases passed, including refusal on missing selection before return creation.
+No persistence, runtime registration, or provider semantics changed.
+
 ## Selected paid-order label recovery
 
 Pending create-label queue projections and the queue/discovery/retry capability

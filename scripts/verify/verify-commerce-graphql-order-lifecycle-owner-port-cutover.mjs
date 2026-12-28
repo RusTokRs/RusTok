@@ -99,14 +99,14 @@ for (const forbidden of [
 }
 
 for (const marker of [
-  'use rustok_order::{OrderAdminCommandRuntime, OrderReadPort, in_process_order_read_port};',
+  'OrderAdminCommandRuntime,',
   'order_admin_command_runtime: OrderAdminCommandRuntime',
   'pub fn order_admin_command_runtime(&self) -> OrderAdminCommandRuntime',
-  '.shared_get::<OrderAdminCommandRuntime>()',
-  'commerce GraphQL requires OrderAdminCommandRuntime in host composition',
+  'selected_order_admin_command_from_host(inputs.host())',
+  'host.shared_get::<Option<OrderAdminCommand>>()',
   'pub(crate) fn order_admin_command_runtime_from_context(',
-  '.map(CommerceGraphqlRuntimeData::order_admin_command_runtime)',
-  'OrderAdminCommandRuntime::in_process(db, event_bus)',
+  'return runtime.order_admin_command_runtime()',
+  'raw_order_admin_runtime_from_context(ctx)',
 ]) requireText(graphqlRuntime, marker, `${paths.graphqlRuntime}: Order command runtime composition`);
 
 for (const marker of [
@@ -120,9 +120,9 @@ for (const marker of [
 ]) requireText(orderOwner, marker, `${paths.orderOwner}: Order owner command capability`);
 
 for (const marker of [
-  '.shared_get::<rustok_order::OrderAdminCommandRuntime>()',
-  'rustok_order::OrderAdminCommandRuntime::in_process(',
-  'host.with_shared_value(runtime)',
+  'shared_get::<OrderAdminCommandRuntime>()',
+  'rustok_order::in_process_order_admin_command_port_with_runtime(',
+  '.with_shared_value(runtime)',
 ]) requireText(hostRuntime, marker, `${paths.hostRuntime}: host-composed Order command runtime`);
 
 requireText(
@@ -137,8 +137,10 @@ for (const marker of [
   'cancel_order_change',
   'create_order_return',
   'cancel_order_return',
-  'OrderService::new',
-]) requireText(mutations, marker, `${paths.mutations}: explicitly open post-order owner work`);
+  'order_post_order_command_runtime_from_context',
+]) requireText(mutations, marker, `${paths.mutations}: selected post-order owner work`);
+forbidText(mutations, 'OrderService::new', 'GraphQL must not construct native Order');
+forbidText(graphqlRuntime, 'selected_order_native_runtime_from_context', 'GraphQL must not reconstruct Order');
 
 if (failures.length > 0) {
   console.error('Commerce GraphQL order lifecycle owner-port cutover verification failed:');

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { maskRustNonCode } from "./native-module-layout.mjs";
 
 const root = new URL("../../", import.meta.url);
@@ -33,9 +33,14 @@ const restCheckout = read(
 const nativeCheckout = read(
   "crates/modules/rustok-order/storefront/src/transport/native_server_adapter/server_functions.rs",
 );
-const journaledCheckout = read(
-  "crates/modules/rustok-commerce/src/services/journaled_checkout.rs",
-);
+const checkoutErrors = read("crates/modules/rustok-commerce/src/services/checkout.rs");
+const serviceExports = read("crates/modules/rustok-commerce/src/services/mod.rs");
+if (existsSync(new URL("crates/modules/rustok-commerce/src/services/journaled_checkout.rs", root))) {
+  failures.push("obsolete parallel checkout composition still exists");
+}
+forbidText(checkoutErrors, "pub struct CheckoutService", "obsolete one-shot executor");
+forbidText(serviceExports, "mod journaled_checkout;", "obsolete checkout module");
+forbidText(lib, "JournaledCheckoutService", "obsolete checkout export");
 const orderPorts = read("crates/modules/rustok-order/src/ports.rs");
 
 for (const [source, value, label] of [
@@ -350,17 +355,6 @@ const stagedConstruction = stagedCompletionCode.search(
 );
 if (providerBinding < 0 || stagedConstruction <= providerBinding) {
   failures.push("staged provider registry composition: pass the selected registry into the pipeline before staging");
-}
-
-const journaledCompletion = maskRustNonCode(journaledCheckout)
-  .split("pub async fn complete_checkout(")[1] ?? "";
-const journaledDelegation = [
-  String.raw`RecoveringStagedCheckoutService::new\(staged, compensation\)\s*`,
-  String.raw`\.complete_checkout\(tenant_id, actor_id, idempotency_key, input\)\s*`,
-  String.raw`\.await\s*\.map_err\(Into::into\)\s*\}`,
-].join("");
-if (!new RegExp(journaledDelegation).test(journaledCompletion)) {
-  failures.push("journaled staged delegation: completion must return the recovering service result");
 }
 
 const graphqlCompletion = between(

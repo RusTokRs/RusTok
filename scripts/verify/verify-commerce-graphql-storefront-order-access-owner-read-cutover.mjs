@@ -22,8 +22,8 @@ const plan = read('crates/modules/rustok-commerce/docs/implementation-plan.md');
 
 for (const marker of [
   'TenantContext',
-  'use rustok_order::ReadOrderProjectionRequest;',
-  'order_read_runtime_for_current_graphql_scope(',
+  'use rustok_order_ports::ReadOrderProjectionRequest;',
+  'order_read_runtime_from_context(',
   '.order_read_port()',
   '.read_order_projection(',
   'ReadOrderProjectionRequest {',
@@ -32,6 +32,7 @@ for (const marker of [
   'PortActor::user(auth.user_id.to_string())',
   '.with_deadline(std::time::Duration::from_secs(2))',
   'request.channel_slug.as_deref()',
+  'validate_order_projection_response(tenant_id, &request, &order)',
   'order.customer_id != Some(customer_id)',
   'owner_error_kind = ?error.kind',
   'owner_code_length = error.code.chars().count()',
@@ -46,8 +47,8 @@ for (const marker of [
 
 for (const marker of [
   'pub struct CommerceOrderReadRuntime',
-  'pub(crate) fn order_read_runtime_for_current_graphql_scope(',
-  'CURRENT_COMMERCE_ORDER_READ_RUNTIME',
+  'pub(crate) fn order_read_runtime_from_context(',
+  'selected_order_read_runtime_from_host(',
 ]) need(runtime, marker, 'commerce host-selected order runtime');
 
 for (const marker of [

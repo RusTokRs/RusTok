@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use async_trait::async_trait;
 use rust_decimal::Decimal;
 use rustok_api::{PortContext, PortError};
@@ -65,4 +67,55 @@ pub trait PaymentCollectionPort: Send + Sync {
         context: PortContext,
         request: PaymentCollectionStatusRequest,
     ) -> Result<PaymentCollectionStatusSnapshot, PortError>;
+}
+
+/// Selected portable Payment capability. Withdrawal never reconstructs an owner.
+#[derive(Clone)]
+pub struct PaymentCollectionRuntime {
+    port: Option<Arc<dyn PaymentCollectionPort>>,
+}
+
+impl PaymentCollectionRuntime {
+    pub fn new(port: Arc<dyn PaymentCollectionPort>) -> Self {
+        Self { port: Some(port) }
+    }
+
+    pub fn unavailable() -> Self {
+        Self { port: None }
+    }
+
+    pub fn selected_port(&self) -> Option<Arc<dyn PaymentCollectionPort>> {
+        self.port.clone()
+    }
+
+    pub fn port(&self) -> Arc<dyn PaymentCollectionPort> {
+        self.selected_port()
+            .unwrap_or_else(|| Arc::new(UnavailablePaymentCollectionPort))
+    }
+}
+
+struct UnavailablePaymentCollectionPort;
+
+#[async_trait]
+impl PaymentCollectionPort for UnavailablePaymentCollectionPort {
+    async fn create_or_reuse_collection(
+        &self,
+        _context: PortContext,
+        _request: PaymentCollectionCreateOrReuseRequest,
+    ) -> Result<PaymentCollectionResponse, PortError> {
+        Err(PortError::unavailable(
+            "payment.collection_unavailable",
+            "Selected Payment capability is unavailable",
+        ))
+    }
+    async fn read_collection_status(
+        &self,
+        _context: PortContext,
+        _request: PaymentCollectionStatusRequest,
+    ) -> Result<PaymentCollectionStatusSnapshot, PortError> {
+        Err(PortError::unavailable(
+            "payment.collection_unavailable",
+            "Selected Payment capability is unavailable",
+        ))
+    }
 }

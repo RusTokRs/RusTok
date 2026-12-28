@@ -2,7 +2,9 @@
   "contract": "forum_topic_merge_native_admin_v1",
   "task": "FORUM-21O",
   "parent_task": "FORUM-21",
-  "extends": ["FORUM-21N"],
+  "extends": [
+    "FORUM-21N"
+  ],
   "status": "source_ready_maintainer_execution_pending",
   "canonical_plan_status": "planned",
   "surface": "rustok-forum-admin",
@@ -36,7 +38,8 @@
     "expected_direct_session_lineage_required": true,
     "candidate_limit": 5000,
     "candidate_page_size": 100,
-    "selected_solution_path_preserved": true
+    "selected_solution_path_preserved": true,
+    "storage_scope_source": "authenticated_request"
   },
   "request_dto_policy": {
     "access_token": false,
@@ -46,8 +49,14 @@
     "database_handle": false,
     "event_bus_handle": false,
     "expected_session_id": "required_comparison_only",
-    "candidate_request_fields": ["locale", "expected_session_id"],
-    "merge_request_fields": ["command", "expected_session_id"]
+    "candidate_request_fields": [
+      "locale",
+      "expected_session_id"
+    ],
+    "merge_request_fields": [
+      "command",
+      "expected_session_id"
+    ]
   },
   "graphql_parity": {
     "adapter": "crates/modules/rustok-forum/admin/src/transport/topic_merge_graphql_adapter.rs",
@@ -63,13 +72,10 @@
     "ssr_feature_forwarded": true
   },
   "compatibility": {
-    "owner_changed": false,
-    "graphql_schema_changed": false,
     "rest_route_changed": false,
     "receipt_changed": false,
     "semantic_event_changed": false,
-    "migration_added": false,
-    "next_admin_changed": false
+    "migration_added": false
   },
   "verification": {
     "verifier": "scripts/verify/verify-forum-topic-merge-native-admin.mjs",

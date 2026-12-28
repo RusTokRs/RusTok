@@ -1,18 +1,13 @@
-use std::{future::Future, sync::Arc};
+use std::sync::Arc;
 
-use async_graphql::extensions::ExtensionContext;
-use rustok_api::{AuthContext, PortActor, RequestContext};
-use rustok_payment::{
+use async_graphql::Context;
+use rustok_api::{HostRuntimeContext, graphql::GraphqlRuntimeInputs};
+use rustok_payment_ports::{
     PaymentAdminReadPort, PaymentAdminReadRuntime, PaymentCartReadPort, PaymentCartReadRuntime,
-    PaymentOrderReadPort, PaymentOrderReadRuntime,
+    PaymentCommerceBinding, PaymentOrderReadPort, PaymentOrderReadRuntime,
 };
-use sea_orm::DatabaseConnection;
 
-/// Host-selected Payment owner reads consumed by mounted Commerce GraphQL resolvers.
-///
-/// The three underlying owner capabilities intentionally retain their existing narrow ownership:
-/// admin collection/refund projections, order-associated lookup, and storefront cart-associated
-/// lookup. Commerce only composes them for the resolver compatibility facade.
+/// Three independent selected Payment read capabilities, never native construction.
 #[derive(Clone)]
 pub struct CommercePaymentReadRuntime {
     admin_reads: PaymentAdminReadRuntime,
@@ -33,11 +28,11 @@ impl CommercePaymentReadRuntime {
         }
     }
 
-    pub fn in_process(db: DatabaseConnection) -> Self {
+    pub fn unavailable() -> Self {
         Self::new(
-            PaymentAdminReadRuntime::in_process(db.clone()),
-            PaymentOrderReadRuntime::in_process(db.clone()),
-            PaymentCartReadRuntime::in_process(db),
+            PaymentAdminReadRuntime::unavailable(),
+            PaymentOrderReadRuntime::unavailable(),
+            PaymentCartReadRuntime::unavailable(),
         )
     }
 
@@ -45,91 +40,180 @@ impl CommercePaymentReadRuntime {
         self.admin_reads.read_port()
     }
 
+    pub fn selected_admin_read_port(&self) -> Option<Arc<dyn PaymentAdminReadPort>> {
+        self.admin_reads.selected_read_port()
+    }
+
     pub fn order_read_port(&self) -> Arc<dyn PaymentOrderReadPort> {
         self.order_reads.read_port()
+    }
+
+    pub fn selected_order_read_port(&self) -> Option<Arc<dyn PaymentOrderReadPort>> {
+        self.order_reads.selected_read_port()
     }
 
     pub fn cart_read_port(&self) -> Arc<dyn PaymentCartReadPort> {
         self.cart_reads.read_port()
     }
-}
 
-/// Trusted request-owned identity facts used for Payment owner read `PortContext` values.
-#[derive(Clone)]
-pub(crate) struct CommercePaymentReadCallContext {
-    actor: PortActor,
-    channel: Option<String>,
-    locale: Option<String>,
-}
-
-impl CommercePaymentReadCallContext {
-    pub(crate) fn from_extension_context(ctx: &ExtensionContext<'_>) -> Self {
-        let actor = ctx
-            .data_opt::<AuthContext>()
-            .map(|auth| PortActor::user(auth.user_id.to_string()))
-            .unwrap_or_else(|| PortActor::service("rustok-commerce.graphql-payment-query"));
-        let request = ctx.data_opt::<RequestContext>();
-        Self {
-            actor,
-            channel: request.and_then(|request| request.channel_slug.clone()),
-            locale: request.map(|request| request.locale.clone()),
-        }
-    }
-
-    pub(crate) fn actor(&self) -> PortActor {
-        self.actor.clone()
-    }
-
-    pub(crate) fn channel(&self) -> Option<&str> {
-        self.channel.as_deref()
-    }
-
-    pub(crate) fn locale(&self) -> Option<&str> {
-        self.locale.as_deref()
+    pub fn selected_cart_read_port(&self) -> Option<Arc<dyn PaymentCartReadPort>> {
+        self.cart_reads.selected_read_port()
     }
 }
 
-impl Default for CommercePaymentReadCallContext {
-    fn default() -> Self {
-        Self {
-            actor: PortActor::service("rustok-commerce.graphql-payment-query"),
-            channel: None,
-            locale: None,
-        }
+type PaymentAdminRead = Arc<dyn PaymentAdminReadPort>;
+
+pub(crate) fn selected_payment_admin_read_from_host(
+    host: &HostRuntimeContext,
+) -> Option<PaymentAdminReadRuntime> {
+    if let Some(selected) = host.shared_get::<Option<PaymentAdminRead>>() {
+        return Some(
+            selected
+                .map(PaymentAdminReadRuntime::new)
+                .unwrap_or_else(PaymentAdminReadRuntime::unavailable),
+        );
     }
+    host.shared_get::<PaymentCommerceBinding>()
+        .and_then(|binding| binding.admin_read())
+        .or_else(|| host.shared_get::<PaymentAdminRead>())
+        .map(PaymentAdminReadRuntime::new)
+        .or_else(|| host.shared_get::<PaymentAdminReadRuntime>())
+        .or_else(|| {
+            host.shared_get::<CommercePaymentReadRuntime>()
+                .map(|runtime| runtime.admin_reads)
+        })
 }
 
-tokio::task_local! {
-    static CURRENT_COMMERCE_PAYMENT_READ_RUNTIME: CommercePaymentReadRuntime;
-    static CURRENT_COMMERCE_PAYMENT_READ_CALL_CONTEXT: CommercePaymentReadCallContext;
+fn detached_payment_admin_read(ctx: &Context<'_>) -> PaymentAdminReadRuntime {
+    if let Some(selected) = ctx.data_opt::<Option<PaymentAdminRead>>() {
+        return selected
+            .clone()
+            .map(PaymentAdminReadRuntime::new)
+            .unwrap_or_else(PaymentAdminReadRuntime::unavailable);
+    }
+    ctx.data_opt::<PaymentCommerceBinding>()
+        .and_then(|binding| binding.admin_read())
+        .or_else(|| ctx.data_opt::<PaymentAdminRead>().cloned())
+        .map(PaymentAdminReadRuntime::new)
+        .or_else(|| ctx.data_opt::<PaymentAdminReadRuntime>().cloned())
+        .or_else(|| {
+            ctx.data_opt::<CommercePaymentReadRuntime>()
+                .map(|runtime| runtime.admin_reads.clone())
+        })
+        .unwrap_or_else(PaymentAdminReadRuntime::unavailable)
 }
 
-pub(crate) async fn scope_current_payment_reads<F, T>(
-    runtime: CommercePaymentReadRuntime,
-    call_context: CommercePaymentReadCallContext,
-    future: F,
-) -> T
-where
-    F: Future<Output = T>,
-{
-    CURRENT_COMMERCE_PAYMENT_READ_RUNTIME
-        .scope(
-            runtime,
-            CURRENT_COMMERCE_PAYMENT_READ_CALL_CONTEXT.scope(call_context, future),
-        )
-        .await
+type PaymentOrderRead = Arc<dyn PaymentOrderReadPort>;
+
+pub(crate) fn selected_payment_order_read_from_host(
+    host: &HostRuntimeContext,
+) -> Option<PaymentOrderReadRuntime> {
+    if let Some(selected) = host.shared_get::<Option<PaymentOrderRead>>() {
+        return Some(
+            selected
+                .map(PaymentOrderReadRuntime::new)
+                .unwrap_or_else(PaymentOrderReadRuntime::unavailable),
+        );
+    }
+    host.shared_get::<PaymentCommerceBinding>()
+        .and_then(|binding| binding.order_read())
+        .or_else(|| host.shared_get::<PaymentOrderRead>())
+        .map(PaymentOrderReadRuntime::new)
+        .or_else(|| host.shared_get::<PaymentOrderReadRuntime>())
+        .or_else(|| {
+            host.shared_get::<CommercePaymentReadRuntime>()
+                .map(|runtime| runtime.order_reads)
+        })
 }
 
-pub(crate) fn runtime_for_current_graphql_scope(
-    db: DatabaseConnection,
-) -> CommercePaymentReadRuntime {
-    CURRENT_COMMERCE_PAYMENT_READ_RUNTIME
-        .try_with(Clone::clone)
-        .unwrap_or_else(|_| CommercePaymentReadRuntime::in_process(db))
+fn detached_payment_order_read(ctx: &Context<'_>) -> PaymentOrderReadRuntime {
+    if let Some(selected) = ctx.data_opt::<Option<PaymentOrderRead>>() {
+        return selected
+            .clone()
+            .map(PaymentOrderReadRuntime::new)
+            .unwrap_or_else(PaymentOrderReadRuntime::unavailable);
+    }
+    ctx.data_opt::<PaymentCommerceBinding>()
+        .and_then(|binding| binding.order_read())
+        .or_else(|| ctx.data_opt::<PaymentOrderRead>().cloned())
+        .map(PaymentOrderReadRuntime::new)
+        .or_else(|| ctx.data_opt::<PaymentOrderReadRuntime>().cloned())
+        .or_else(|| {
+            ctx.data_opt::<CommercePaymentReadRuntime>()
+                .map(|runtime| runtime.order_reads.clone())
+        })
+        .unwrap_or_else(PaymentOrderReadRuntime::unavailable)
 }
 
-pub(crate) fn call_context_for_current_graphql_scope() -> CommercePaymentReadCallContext {
-    CURRENT_COMMERCE_PAYMENT_READ_CALL_CONTEXT
-        .try_with(Clone::clone)
-        .unwrap_or_default()
+type PaymentCartRead = Arc<dyn PaymentCartReadPort>;
+
+pub(crate) fn selected_payment_cart_read_from_host(
+    host: &HostRuntimeContext,
+) -> Option<PaymentCartReadRuntime> {
+    if let Some(selected) = host.shared_get::<Option<PaymentCartRead>>() {
+        return Some(
+            selected
+                .map(PaymentCartReadRuntime::new)
+                .unwrap_or_else(PaymentCartReadRuntime::unavailable),
+        );
+    }
+    host.shared_get::<PaymentCommerceBinding>()
+        .and_then(|binding| binding.cart_read())
+        .or_else(|| host.shared_get::<PaymentCartRead>())
+        .map(PaymentCartReadRuntime::new)
+        .or_else(|| host.shared_get::<PaymentCartReadRuntime>())
+        .or_else(|| {
+            host.shared_get::<CommercePaymentReadRuntime>()
+                .map(|runtime| runtime.cart_reads)
+        })
+}
+
+fn detached_payment_cart_read(ctx: &Context<'_>) -> PaymentCartReadRuntime {
+    if let Some(selected) = ctx.data_opt::<Option<PaymentCartRead>>() {
+        return selected
+            .clone()
+            .map(PaymentCartReadRuntime::new)
+            .unwrap_or_else(PaymentCartReadRuntime::unavailable);
+    }
+    ctx.data_opt::<PaymentCommerceBinding>()
+        .and_then(|binding| binding.cart_read())
+        .or_else(|| ctx.data_opt::<PaymentCartRead>().cloned())
+        .map(PaymentCartReadRuntime::new)
+        .or_else(|| ctx.data_opt::<PaymentCartReadRuntime>().cloned())
+        .or_else(|| {
+            ctx.data_opt::<CommercePaymentReadRuntime>()
+                .map(|runtime| runtime.cart_reads.clone())
+        })
+        .unwrap_or_else(PaymentCartReadRuntime::unavailable)
+}
+
+pub(crate) fn selected_payment_read_runtime_from_host(
+    host: &HostRuntimeContext,
+) -> Option<CommercePaymentReadRuntime> {
+    let admin = selected_payment_admin_read_from_host(host);
+    let order = selected_payment_order_read_from_host(host);
+    let cart = selected_payment_cart_read_from_host(host);
+    if admin.is_none() && order.is_none() && cart.is_none() {
+        return None;
+    }
+    Some(CommercePaymentReadRuntime::new(
+        admin.unwrap_or_else(PaymentAdminReadRuntime::unavailable),
+        order.unwrap_or_else(PaymentOrderReadRuntime::unavailable),
+        cart.unwrap_or_else(PaymentCartReadRuntime::unavailable),
+    ))
+}
+
+pub(crate) fn payment_read_runtime_from_context(ctx: &Context<'_>) -> CommercePaymentReadRuntime {
+    if let Some(data) = ctx.data_opt::<super::CommerceGraphqlRuntimeData>() {
+        return data.payment_read_runtime();
+    }
+    if let Some(inputs) = ctx.data_opt::<GraphqlRuntimeInputs>() {
+        return selected_payment_read_runtime_from_host(inputs.host())
+            .unwrap_or_else(CommercePaymentReadRuntime::unavailable);
+    }
+    CommercePaymentReadRuntime::new(
+        detached_payment_admin_read(ctx),
+        detached_payment_order_read(ctx),
+        detached_payment_cart_read(ctx),
+    )
 }

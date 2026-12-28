@@ -51,20 +51,19 @@ assert.equal(contract.owner_service, "TopicService");
 assert.equal(contract.authorization.module_must_be_enabled, "forum");
 assert.equal(contract.authorization.required_permission, "forum_topics:update");
 assert.equal(contract.authorization.ownership_semantics_remain_owner_defined, true);
-assert.equal(contract.authorization.tenant_is_derived_from_routed_TenantContext, true);
-assert.equal(contract.authorization.optional_tenant_argument_must_equal_routed_tenant, true);
+assert.equal(contract.authorization.storage_scope_source, "authenticated_request");
 assert.equal(contract.command.field, "renameForumTopicSlug");
+assert.deepEqual(contract.command.arguments, ["topicId", "input"]);
 assert.equal(contract.command.input_type, "RenameForumTopicSlugGraphqlInput");
 assert.equal(contract.command.result_type, "GqlForumTopicSlugRename");
 assert.equal(contract.command.calls_owner_method, "rename_slug");
 assert.equal(contract.result.exact_normalized_replay_reports_changed_false, true);
+assert.equal(contract.result.exact_normalized_replay_returns_null_alias_id, true);
 assert.equal(contract.result.changed_write_returns_immutable_alias_id, true);
 assert.equal(contract.composition.resolver_contains_no_route_business_logic, true);
 assert.equal(contract.composition.raw_route_alias_table_access_in_resolver, false);
-assert.equal(contract.compatibility.owner_command_changed, false);
 assert.equal(contract.compatibility.route_alias_schema_changed, false);
 assert.equal(contract.compatibility.semantic_event_schema_changed, false);
-assert.equal(contract.compatibility.graphql_field_is_additive, true);
 assert.equal(ownerContract.task, "FORUM-24D");
 assert.equal(ownerContract.command, "TopicService::rename_slug");
 assert.equal(ownerContract.authorization.action, "update");
@@ -79,11 +78,9 @@ includesAll(
     "ctx.data::<TransactionalEventBus>()?",
     // Auth is obtained only through the shared forum guard.
     "super::require_forum_permission(",
-    "ctx.data::<TenantContext>()?",
     "Permission::FORUM_TOPICS_UPDATE",
     "Permission denied: forum_topics:update required",
-    // The mismatch wording is produced by the shared scope resolver the resolver must call.
-    "resolve_tenant_scope(tenant, tenant_id)?",
+    "StorageScope::graphql(ctx, None)?",
     "SecurityContext::from_permission_snapshot",
     "super::forum_graphql_runtime(ctx)",
     ".topic_service(",
@@ -105,6 +102,7 @@ for (const forbidden of [
   "resolve_canonical_topic",
   "ForumTopicMergeService",
   "ForumTopicMergeRouteBackfillService",
+  "tenant_id",
   "bestEffort",
   "ALLOW_MISSING",
   "SKIP_VALIDATION",
@@ -157,7 +155,8 @@ includesAll(
     '"GqlForumTopicRouteDescriptor"',
     '"previousPath"',
     '"shortId"',
-    "graphql_rename_adapter_uses_routed_tenant_update_scope_and_owner_service",
+    "renameForumTopicSlug(topicId: UUID!, input: RenameForumTopicSlugGraphqlInput!)",
+    "graphql_rename_adapter_uses_admitted_storage_and_owner_service",
   ],
   "GraphQL schema contract",
 );
@@ -187,7 +186,7 @@ includesAll(
 includesAll(
   docsIndex,
   [
-    "FORUM-24F exposes the localized topic slug rename owner through an additive routed-tenant GraphQL mutation",
+    "FORUM-24F exposes localized topic slug rename through `renameForumTopicSlug(topicId, input)`",
   ],
   "Forum docs index",
 );

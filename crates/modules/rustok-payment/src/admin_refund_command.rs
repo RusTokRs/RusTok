@@ -58,28 +58,6 @@ pub fn in_process_payment_admin_refund_command_port(
     ))
 }
 
-#[derive(Clone)]
-pub struct PaymentAdminRefundCommandRuntime {
-    command_port: Arc<dyn PaymentAdminRefundCommandPort>,
-}
-
-impl PaymentAdminRefundCommandRuntime {
-    pub fn new(command_port: Arc<dyn PaymentAdminRefundCommandPort>) -> Self {
-        Self { command_port }
-    }
-
-    pub fn in_process(db: DatabaseConnection, provider_registry: PaymentProviderRegistry) -> Self {
-        Self::new(in_process_payment_admin_refund_command_port(
-            db,
-            provider_registry,
-        ))
-    }
-
-    pub fn command_port(&self) -> Arc<dyn PaymentAdminRefundCommandPort> {
-        self.command_port.clone()
-    }
-}
-
 #[async_trait]
 impl PaymentAdminRefundCommandPort for InProcessPaymentAdminRefundCommandPort {
     async fn create_refund(

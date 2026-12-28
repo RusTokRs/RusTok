@@ -10,6 +10,72 @@ use uuid::Uuid;
 
 mod support;
 
+// These fixtures compose the same selected owner ports as mounted REST and
+// GraphQL. No alternate native Commerce post-order service.
+fn return_decision_service(
+    db: &sea_orm::DatabaseConnection,
+    fulfillment: std::sync::Arc<dyn rustok_fulfillment_ports::FulfillmentReadPort>,
+) -> rustok_commerce::ReturnDecisionOwnerOrchestrationService {
+    let events = mock_non_durable_event_bus();
+    rustok_commerce::ReturnDecisionOwnerOrchestrationService::new(
+        rustok_order::in_process_order_post_order_command_port(db.clone(), events.clone()),
+        rustok_payment_ports::PaymentAdminReadRuntime::new(
+            rustok_payment::in_process_payment_admin_read_port(db.clone()),
+        )
+        .read_port(),
+        rustok_payment_ports::PaymentAdminRefundCommandRuntime::new(
+            rustok_payment::in_process_payment_admin_refund_command_port(
+                db.clone(),
+                rustok_payment::providers::PaymentProviderRegistry::with_manual_provider(),
+            ),
+        )
+        .command_port(),
+        fulfillment,
+    )
+    .with_order_read_port(rustok_order::in_process_order_read_port(db.clone(), events))
+}
+
+fn selected_return_decision_service(
+    db: &sea_orm::DatabaseConnection,
+) -> rustok_commerce::ReturnDecisionOwnerOrchestrationService {
+    return_decision_service(
+        db,
+        rustok_fulfillment::in_process_fulfillment_read_port(db.clone()),
+    )
+}
+
+fn selected_change_service(
+    db: &sea_orm::DatabaseConnection,
+) -> rustok_commerce::OrderChangeOrchestrationService {
+    let events = mock_non_durable_event_bus();
+    rustok_commerce::OrderChangeOrchestrationService::from_order_ports(
+        rustok_order::in_process_order_read_port(db.clone(), events.clone()),
+        rustok_order::in_process_order_post_order_command_port(db.clone(), events),
+        rustok_payment_ports::PaymentAdminReadRuntime::new(
+            rustok_payment::in_process_payment_admin_read_port(db.clone()),
+        )
+        .read_port(),
+        rustok_payment_ports::PaymentAdminRefundCommandRuntime::new(
+            rustok_payment::in_process_payment_admin_refund_command_port(
+                db.clone(),
+                rustok_payment::providers::PaymentProviderRegistry::with_manual_provider(),
+            ),
+        )
+        .command_port(),
+    )
+}
+
+fn command_context(tenant_id: Uuid, actor_id: Uuid, key: &str) -> rustok_api::PortContext {
+    rustok_api::PortContext::new(
+        tenant_id.to_string(),
+        rustok_api::PortActor::user(actor_id.to_string()),
+        "en",
+        key,
+    )
+    .with_deadline(std::time::Duration::from_secs(5))
+    .with_idempotency_key(key)
+}
+
 #[tokio::test]
 async fn commerce_test_schema_supports_order_returns_filters() {
     let db = Database::connect("sqlite::memory:").await.unwrap();
@@ -158,8 +224,7 @@ async fn commerce_order_returns_listing_ignores_blank_status_filter() {
 #[tokio::test]
 async fn commerce_post_order_decision_creates_return_bound_refund() {
     use rustok_commerce::{
-        CreateReturnDecisionInput, PostOrderOrchestrationService, ReturnDecisionInput,
-        ReturnRefundDecisionInput,
+        CreateReturnDecisionInput, ReturnDecisionInput, ReturnRefundDecisionInput,
     };
     use rustok_payment::dto::{
         AuthorizePaymentInput, CapturePaymentInput, CreatePaymentCollectionInput,
@@ -261,23 +326,28 @@ async fn commerce_post_order_decision_creates_return_bound_refund() {
             metadata: serde_json::json!({"flow":"refund"}),
         },
     };
-    let service = PostOrderOrchestrationService::new(db.clone(), mock_non_durable_event_bus());
+    let service = return_decision_service(
+        &db,
+        rustok_commerce::graphql_runtime::CommerceFulfillmentLifecycleReadRuntime::unavailable()
+            .fulfillment_read_port(),
+    );
     let denied = service
         .create_return_decision(
+            command_context(tenant_id, actor_id, "commerce-return-refund-decision-test"),
             tenant_id,
-            actor_id,
             order.id,
-            "commerce-return-refund-decision-test",
             input.clone(),
         )
         .await
         .unwrap_err();
     assert!(matches!(
         denied,
-        rustok_commerce::PostOrderOrchestrationError::OwnerPort {
-            owner: "fulfillment",
-            ..
-        }
+        rustok_commerce::ReturnDecisionOwnerOrchestrationError::PostOrder(
+            rustok_commerce::PostOrderOrchestrationError::OwnerPort {
+                owner: "fulfillment",
+                ..
+            }
+        )
     ));
     let (_, total) = order_service
         .list_returns(
@@ -293,15 +363,11 @@ async fn commerce_post_order_decision_creates_return_bound_refund() {
         .unwrap();
     assert_eq!(total, 0);
 
-    let decision = service
-        .with_fulfillment_read_port(rustok_fulfillment::in_process_fulfillment_read_port(
-            db.clone(),
-        ))
+    let decision = selected_return_decision_service(&db)
         .create_return_decision(
+            command_context(tenant_id, actor_id, "commerce-return-refund-decision-test"),
             tenant_id,
-            actor_id,
             order.id,
-            "commerce-return-refund-decision-test",
             input,
         )
         .await
@@ -328,8 +394,7 @@ async fn commerce_post_order_decision_creates_return_bound_refund() {
 #[tokio::test]
 async fn commerce_post_order_decision_creates_return_bound_exchange_change() {
     use rustok_commerce::{
-        CreateReturnDecisionInput, PostOrderOrchestrationService, ReturnDecisionInput,
-        ReturnExchangeDecisionInput,
+        CreateReturnDecisionInput, ReturnDecisionInput, ReturnExchangeDecisionInput,
     };
 
     let db = Database::connect("sqlite::memory:").await.unwrap();
@@ -367,12 +432,11 @@ async fn commerce_post_order_decision_creates_return_bound_exchange_change() {
         .await
         .unwrap();
 
-    let decision = PostOrderOrchestrationService::new(db.clone(), mock_non_durable_event_bus())
+    let decision = selected_return_decision_service(&db)
         .create_return_decision(
+            command_context(tenant_id, actor_id, "commerce-return-exchange-decision-test"),
             tenant_id,
-            actor_id,
             order.id,
-            "commerce-return-exchange-decision-test",
             CreateReturnDecisionInput {
                 return_request: CreateOrderReturnInput {
                     reason: Some("wrong-size".to_string()),
@@ -430,8 +494,7 @@ async fn commerce_post_order_decision_creates_return_bound_exchange_change() {
 #[tokio::test]
 async fn commerce_post_order_decision_creates_return_bound_claim_change() {
     use rustok_commerce::{
-        CreateReturnDecisionInput, PostOrderOrchestrationService, ReturnClaimDecisionInput,
-        ReturnDecisionInput,
+        CreateReturnDecisionInput, ReturnClaimDecisionInput, ReturnDecisionInput,
     };
 
     let db = Database::connect("sqlite::memory:").await.unwrap();
@@ -469,12 +532,11 @@ async fn commerce_post_order_decision_creates_return_bound_claim_change() {
         .await
         .unwrap();
 
-    let decision = PostOrderOrchestrationService::new(db.clone(), mock_non_durable_event_bus())
+    let decision = selected_return_decision_service(&db)
         .create_return_decision(
+            command_context(tenant_id, actor_id, "commerce-return-claim-decision-test"),
             tenant_id,
-            actor_id,
             order.id,
-            "commerce-return-claim-decision-test",
             CreateReturnDecisionInput {
                 return_request: CreateOrderReturnInput {
                     reason: Some("damaged".to_string()),
@@ -562,8 +624,8 @@ impl rustok_payment::PaymentAdminRefundCommandPort for RefusingExchangeRefund {
 #[tokio::test]
 async fn commerce_apply_exchange_order_change_with_explicit_refund() {
     use rustok_commerce::{
-        CreateReturnDecisionInput, ExchangeDifferenceRefundInput, PostOrderOrchestrationService,
-        ReturnDecisionInput, ReturnExchangeDecisionInput,
+        CreateReturnDecisionInput, ExchangeDifferenceRefundInput, ReturnDecisionInput,
+        ReturnExchangeDecisionInput,
     };
     use rustok_payment::dto::{
         AuthorizePaymentInput, CapturePaymentInput, CreatePaymentCollectionInput,
@@ -647,14 +709,12 @@ async fn commerce_apply_exchange_order_change_with_explicit_refund() {
         .await
         .unwrap();
 
-    let orchestration =
-        PostOrderOrchestrationService::new(db.clone(), mock_non_durable_event_bus());
+    let orchestration = selected_return_decision_service(&db);
     let decision = orchestration
         .create_return_decision(
+            command_context(tenant_id, actor_id, "commerce-apply-exchange-decision-test"),
             tenant_id,
-            actor_id,
             order.id,
-            "commerce-apply-exchange-decision-test",
             CreateReturnDecisionInput {
                 return_request: CreateOrderReturnInput {
                     reason: Some("wrong-size".to_string()),
@@ -697,10 +757,7 @@ async fn commerce_apply_exchange_order_change_with_explicit_refund() {
         .as_bytes(),
     ));
     let command_context = order_context.clone().with_idempotency_key(owner_key);
-    let selected = rustok_commerce::OrderChangeOrchestrationService::new(
-        db.clone(),
-        mock_non_durable_event_bus(),
-    );
+    let selected = selected_change_service(&db);
     let difference = ExchangeDifferenceRefundInput {
         amount: Decimal::new(1000, 2),
         reason: Some("Exchange size price diff".to_string()),
@@ -767,19 +824,15 @@ async fn commerce_apply_exchange_order_change_with_explicit_refund() {
         "pending"
     );
 
-    let result = orchestration
-        .apply_exchange_order_change(
+    let result = selected
+        .apply_order_change_with_owner_ports(
             tenant_id,
-            actor_id,
-            order.id,
             change.id,
-            "commerce-apply-exchange-test",
-            Some(ExchangeDifferenceRefundInput {
-                amount: Decimal::new(1000, 2),
-                reason: Some("Exchange size price diff".to_string()),
-                metadata: serde_json::json!({}),
-            }),
-            serde_json::json!({"operator":"returns-desk"}),
+            order_context.clone(),
+            command_context.clone(),
+            true,
+            Some(difference.clone()),
+            metadata.clone(),
         )
         .await
         .unwrap();
@@ -792,11 +845,12 @@ async fn commerce_apply_exchange_order_change_with_explicit_refund() {
     let refusing = std::sync::Arc::new(RefusingExchangeRefund::default());
     let events = mock_non_durable_event_bus();
     let refused = rustok_commerce::OrderChangeOrchestrationService::from_order_ports(
-        db.clone(),
-        events.clone(),
         rustok_order::in_process_order_read_port(db.clone(), events.clone()),
         rustok_order::in_process_order_post_order_command_port(db.clone(), events),
-        rustok_payment::PaymentAdminReadRuntime::in_process(db.clone()).read_port(),
+        rustok_payment_ports::PaymentAdminReadRuntime::new(
+            rustok_payment::in_process_payment_admin_read_port(db.clone()),
+        )
+        .read_port(),
         refusing.clone(),
     )
     .apply_order_change_with_owner_ports(
@@ -820,6 +874,26 @@ async fn commerce_apply_exchange_order_change_with_explicit_refund() {
         [format!("order_change:{}:difference_refund", change.id)]
     );
 
+    // Both transports bind refund terms to the same owner receipt. A caller
+    // cannot change terms under the first key even if Payment has no receipt.
+    let mut changed = difference.clone();
+    changed.amount += Decimal::ONE;
+    let conflict = selected
+        .apply_order_change_with_owner_ports(
+            tenant_id,
+            change.id,
+            order_context.clone(),
+            command_context.clone(),
+            true,
+            Some(changed),
+            metadata.clone(),
+        )
+        .await
+        .unwrap_err();
+    assert!(matches!(conflict,
+        rustok_commerce::OrderChangeOrchestrationError::OrderCommand(error)
+            if error.kind == rustok_api::PortErrorKind::Conflict
+    ));
     let replay = selected
         .apply_order_change_with_owner_ports(
             tenant_id,
@@ -845,8 +919,7 @@ async fn commerce_apply_exchange_order_change_with_explicit_refund() {
 #[tokio::test]
 async fn commerce_apply_exchange_order_change_with_automated_refund() {
     use rustok_commerce::{
-        CreateReturnDecisionInput, PostOrderOrchestrationService, ReturnDecisionInput,
-        ReturnExchangeDecisionInput,
+        CreateReturnDecisionInput, ReturnDecisionInput, ReturnExchangeDecisionInput,
     };
     use rustok_payment::dto::{
         AuthorizePaymentInput, CapturePaymentInput, CreatePaymentCollectionInput,
@@ -930,14 +1003,12 @@ async fn commerce_apply_exchange_order_change_with_automated_refund() {
         .await
         .unwrap();
 
-    let orchestration =
-        PostOrderOrchestrationService::new(db.clone(), mock_non_durable_event_bus());
+    let orchestration = selected_return_decision_service(&db);
     let decision = orchestration
         .create_return_decision(
+            command_context(tenant_id, actor_id, "commerce-auto-exchange-decision-test"),
             tenant_id,
-            actor_id,
             order.id,
-            "commerce-auto-exchange-decision-test",
             CreateReturnDecisionInput {
                 return_request: CreateOrderReturnInput {
                     reason: Some("wrong-size".to_string()),
@@ -968,14 +1039,15 @@ async fn commerce_apply_exchange_order_change_with_automated_refund() {
 
     let change = decision.order_change.expect("change created");
 
-    let result = orchestration
-        .apply_exchange_order_change(
+    let context = command_context(tenant_id, actor_id, "commerce-auto-exchange-test");
+    let result = selected_change_service(&db)
+        .apply_order_change_with_owner_ports(
             tenant_id,
-            actor_id,
-            order.id,
             change.id,
-            "commerce-auto-exchange-test",
-            None, // Use automated extraction!
+            context.clone(),
+            context,
+            true,
+            None,
             serde_json::json!({"operator":"returns-desk"}),
         )
         .await
@@ -993,8 +1065,7 @@ async fn commerce_apply_exchange_order_change_with_automated_refund() {
 #[tokio::test]
 async fn commerce_apply_claim_order_change() {
     use rustok_commerce::{
-        CreateReturnDecisionInput, PostOrderOrchestrationService, ReturnClaimDecisionInput,
-        ReturnDecisionInput,
+        CreateReturnDecisionInput, ReturnClaimDecisionInput, ReturnDecisionInput,
     };
 
     let db = Database::connect("sqlite::memory:").await.unwrap();
@@ -1032,14 +1103,12 @@ async fn commerce_apply_claim_order_change() {
         .await
         .unwrap();
 
-    let orchestration =
-        PostOrderOrchestrationService::new(db.clone(), mock_non_durable_event_bus());
+    let orchestration = selected_return_decision_service(&db);
     let decision = orchestration
         .create_return_decision(
+            command_context(tenant_id, actor_id, "commerce-claim-decision-test"),
             tenant_id,
-            actor_id,
             order.id,
-            "commerce-claim-decision-test",
             CreateReturnDecisionInput {
                 return_request: CreateOrderReturnInput {
                     reason: Some("damaged".to_string()),
@@ -1065,12 +1134,15 @@ async fn commerce_apply_claim_order_change() {
 
     let change = decision.order_change.expect("claim change created");
 
-    let result = orchestration
-        .apply_claim_order_change(
+    let context = command_context(tenant_id, actor_id, "commerce-apply-claim-test");
+    let result = selected_change_service(&db)
+        .apply_order_change_with_owner_ports(
             tenant_id,
-            actor_id,
             change.id,
-            "commerce-apply-claim-test",
+            context.clone(),
+            context,
+            false,
+            None,
             serde_json::json!({"operator":"claims-desk"}),
         )
         .await

@@ -24,7 +24,8 @@ ssr = [
     "dep:leptos_axum",
     "dep:rustok-cart",
     "dep:rustok-core",
-    "dep:rustok-order",
+    "dep:rustok-order-ports",
+    "dep:rustok-commerce",
     "dep:rust_decimal",
     "dep:rustok-api",
     "rustok-api/server",
@@ -43,7 +44,8 @@ rustok-api = { workspace = true, optional = true, default-features = false }
 rustok-ui-i18n.workspace = true
 leptos-ui-routing.workspace = true
 rustok-core = { workspace = true, optional = true }
-rustok-order = { workspace = true, optional = true, features = ["server"] }
+rustok-order-ports = { workspace = true, optional = true }
+rustok-commerce = { workspace = true, optional = true, features = ["server"] }
 serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
 rust_decimal = { workspace = true, optional = true }
@@ -51,6 +53,9 @@ tracing.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
+rustok-payment-ports.workspace = true
+async-trait.workspace = true
+rustok-payment = { workspace = true, features = ["server"] }
 flex = { workspace = true, features = ["attached"] }
 flex-ports.workspace = true
 sea-orm-migration.workspace = true

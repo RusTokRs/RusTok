@@ -429,6 +429,194 @@ pub(super) async fn check_install(
                 expected.resumed = true;
                 assert_eq!(*replayed, expected);
             }
+            // The existing static-distribution contract has a distinct root
+            // identity: actual OCI manifest digest, not the native local
+            // payload namespace or executable digest.
+            let evidence = &prepared.distribution_evidence;
+            assert_eq!(
+                evidence.bundle_reference,
+                admitted.bundle.artifact.canonical()
+            );
+            assert_eq!(evidence.bundle_root_digest, admitted.bundle.artifact.digest);
+            assert_ne!(evidence.bundle_root_digest, admitted.payload_digest);
+            assert_ne!(evidence.bundle_root_digest, file.digest);
+            assert_eq!(evidence.roles, *roles);
+            assert_eq!(
+                evidence.role_set_digest,
+                admitted.bundle_payload.selected_roles.role_set_digest
+            );
+            assert_eq!(
+                evidence.sbom_reference,
+                admitted.bundle_payload.build_evidence.artifact.canonical()
+            );
+            assert_eq!(
+                evidence.sbom_digest,
+                admitted.bundle_payload.build_evidence.artifact.digest
+            );
+            assert_eq!(evidence.provenance_reference, evidence.sbom_reference);
+            assert_eq!(evidence.provenance_digest, evidence.sbom_digest);
+            assert_eq!(
+                evidence.signature_reference,
+                admitted.bundle.signature.canonical()
+            );
+            assert_eq!(
+                evidence.test_evidence_reference,
+                admitted.bundle_payload.test_evidence.artifact.canonical()
+            );
+            assert_eq!(replay.distribution_evidence, *evidence);
+
+            // Use the existing independently signed first-install bootstrap
+            // receipt shape, not a new release ID or unsigned install token.
+            // This fixture attests synthetic migration/data inputs; the
+            // handoff only matches native release evidence, not DB readiness.
+            use base64::{Engine, engine::general_purpose::STANDARD};
+            use ed25519_dalek::{Signer, SigningKey};
+            use rustok_modules::{
+                MODULE_STATIC_DISTRIBUTION_BOOTSTRAP_RECEIPT_CONTRACT,
+                ModuleStaticDistributionBootstrapPreparation,
+                ModuleStaticDistributionBootstrapReceipt,
+                ModuleStaticDistributionBootstrapReceiptPayload,
+                ModuleStaticDistributionReleaseAdmission,
+                module_static_distribution_composition_digest,
+            };
+            let supervisor = SigningKey::from_bytes(&[91; 32]);
+            let public_key = STANDARD.encode(supervisor.verifying_key().to_bytes());
+            let sign = |receipt: &mut ModuleStaticDistributionBootstrapReceipt| {
+                let bytes =
+                    rustok_api::manifest_hash::canonical_json_bytes(&receipt.payload).unwrap();
+                receipt.signature = STANDARD.encode(supervisor.sign(&bytes).to_bytes());
+            };
+            let identity = &admitted.bundle_payload.publication.inventory.identity;
+            let platform_source_digest = identity.binding.platform_source_digest.clone();
+            let platform_source_reference = format!("cas://{platform_source_digest}");
+            let items = Vec::new();
+            let composition_digest = module_static_distribution_composition_digest(
+                &platform_source_reference,
+                &platform_source_digest,
+                &identity.toolchain_digest,
+                &identity.target,
+                &items,
+            )
+            .unwrap();
+            let now: sea_orm::prelude::DateTimeUtc = SystemTime::now().into();
+            let mut bootstrap = ModuleStaticDistributionBootstrapReceipt {
+                payload: ModuleStaticDistributionBootstrapReceiptPayload {
+                    contract: MODULE_STATIC_DISTRIBUTION_BOOTSTRAP_RECEIPT_CONTRACT.into(),
+                    preparation_id: Uuid::new_v4(),
+                    distribution_release_id: Uuid::new_v4(),
+                    host_composition_revision: prepared.startup_probe.composition_revision.clone(),
+                    host_composition_hash: prepared.startup_probe.composition_hash.clone(),
+                    preparation: ModuleStaticDistributionBootstrapPreparation {
+                        composition_revision: 1,
+                        composition_digest,
+                        platform_source_reference,
+                        platform_source_digest,
+                        toolchain_digest: identity.toolchain_digest.clone(),
+                        build_target: identity.target.clone(),
+                        items,
+                        evidence: evidence.clone(),
+                        admission: ModuleStaticDistributionReleaseAdmission {
+                            verifier_identity: admitted.bundle_payload.reviewer_identity.clone(),
+                            policy_revision: admitted
+                                .bundle_payload
+                                .release_policy_revision
+                                .clone(),
+                            evidence_reference: evidence.bundle_reference.clone(),
+                            evidence_digest: evidence.bundle_root_digest.clone(),
+                            signature_verified: true,
+                            provenance_verified: true,
+                            sbom_verified: true,
+                            test_evidence_verified: true,
+                            dependency_policy_verified: true,
+                        },
+                    },
+                    migration_plan_digest: sha2_local::digest(b"fixture migration plan"),
+                    data_contract_digest: sha2_local::digest(b"fixture data contract"),
+                    signer_key_digest: sha2_local::digest(&supervisor.verifying_key().to_bytes()),
+                    issued_at: now - Duration::from_secs(1),
+                    expires_at: now + Duration::from_secs(30),
+                },
+                signature: String::new(),
+            };
+            sign(&mut bootstrap);
+            assert_eq!(
+                Box::pin(restarted.verify_bootstrap_handoff(
+                    &reselected,
+                    fresh_layout.root(),
+                    &bootstrap,
+                    &public_key
+                ))
+                .await
+                .unwrap(),
+                bootstrap.digest().unwrap()
+            );
+            // Independent valid signatures cannot substitute native payload,
+            // combined evidence documents, or the actual Core identity.
+            let mut wrong_root = bootstrap.clone();
+            wrong_root.payload.preparation.evidence.bundle_root_digest =
+                admitted.payload_digest.clone();
+            let mut wrong_evidence = bootstrap.clone();
+            wrong_evidence.payload.preparation.evidence.sbom_reference =
+                admitted.bundle_payload.test_evidence.artifact.canonical();
+            wrong_evidence.payload.preparation.evidence.sbom_digest = admitted
+                .bundle_payload
+                .test_evidence
+                .artifact
+                .digest
+                .clone();
+            let mut wrong_host = bootstrap.clone();
+            wrong_host.payload.host_composition_hash = "b".repeat(64);
+            for mut wrong in [wrong_root, wrong_evidence, wrong_host] {
+                sign(&mut wrong);
+                assert!(matches!(
+                    Box::pin(restarted.verify_bootstrap_handoff(
+                        &reselected,
+                        fresh_layout.root(),
+                        &wrong,
+                        &public_key
+                    ))
+                    .await,
+                    Err(NativeServerPublicationError::VerificationRejected)
+                ));
+            }
+            let foreign_key =
+                STANDARD.encode(SigningKey::from_bytes(&[92; 32]).verifying_key().to_bytes());
+            assert!(matches!(
+                Box::pin(restarted.verify_bootstrap_handoff(
+                    &reselected,
+                    fresh_layout.root(),
+                    &bootstrap,
+                    &foreign_key
+                ))
+                .await,
+                Err(NativeServerPublicationError::VerificationRejected)
+            ));
+            assert!(matches!(
+                Box::pin(restarted.verify_bootstrap_handoff(
+                    &reselected,
+                    foreign.root(),
+                    &bootstrap,
+                    &public_key
+                ))
+                .await,
+                Err(NativeServerPublicationError::Unauthorized)
+            ));
+            // The probe takes two seconds; an otherwise valid receipt that
+            // expires during it cannot yield even descriptive handoff success.
+            let mut expiring = bootstrap.clone();
+            expiring.payload.expires_at = sea_orm::prelude::DateTimeUtc::from(SystemTime::now())
+                + Duration::from_millis(1200);
+            sign(&mut expiring);
+            assert!(matches!(
+                Box::pin(restarted.verify_bootstrap_handoff(
+                    &reselected,
+                    fresh_layout.root(),
+                    &expiring,
+                    &public_key
+                ))
+                .await,
+                Err(NativeServerPublicationError::VerificationRejected)
+            ));
         } else {
             assert!(matches!(
                 prepared,

@@ -9,7 +9,7 @@ use rustok_fulfillment_ports::{
     CreateAdminShippingOptionRequest, DeactivateAdminShippingOptionRequest,
     ReactivateAdminShippingOptionRequest, UpdateAdminShippingOptionRequest,
 };
-use rustok_payment::{
+use rustok_payment_ports::{
     PaymentCollectionCreateOrReuseRequest, ReusablePaymentCollectionByCartRequest,
 };
 use uuid::Uuid;
@@ -130,7 +130,6 @@ impl CommerceCheckoutMutation {
         require_module_enabled(ctx, MODULE_SLUG).await?;
         super::super::require_storefront_channel_enabled(ctx).await?;
 
-        let db = ctx.data::<sea_orm::DatabaseConnection>()?;
         let request_context = ctx.data::<RequestContext>()?;
         let tenant_id =
             current_tenant_scope(ctx, tenant_id, "Storefront payment collection creation")?;
@@ -169,23 +168,34 @@ impl CommerceCheckoutMutation {
             request_context,
             ctx.data_opt::<AuthContext>(),
         );
-        if let Some(existing) =
-            crate::graphql_runtime::payment_read_runtime_for_current_graphql_scope(db.clone())
-                .cart_read_port()
-                .find_reusable_collection_by_cart(
-                    read_context.clone(),
-                    ReusablePaymentCollectionByCartRequest { cart_id: cart.id },
+        let read_request = ReusablePaymentCollectionByCartRequest { cart_id: cart.id };
+        let existing = crate::graphql_runtime::payment_read_runtime_from_context(ctx)
+            .cart_read_port()
+            .find_reusable_collection_by_cart(read_context.clone(), read_request.clone())
+            .await
+            .map_err(|error| {
+                payment_collection_owner_graphql_error(
+                    &read_context,
+                    cart.id,
+                    "find_reusable_collection_by_cart",
+                    error,
                 )
-                .await
-                .map_err(|error| {
-                    payment_collection_owner_graphql_error(
-                        &read_context,
-                        cart.id,
-                        "find_reusable_collection_by_cart",
-                        error,
-                    )
-                })?
-        {
+            })?;
+        crate::storefront_checkout_runtime::validate_storefront_reusable_payment_collection(
+            tenant_id,
+            cart.id,
+            cart.customer_id,
+            &existing,
+        )
+        .map_err(|error| {
+            payment_collection_owner_graphql_error(
+                &read_context,
+                cart.id,
+                "find_reusable_collection_by_cart",
+                error,
+            )
+        })?;
+        if let Some(existing) = existing {
             return Ok(existing.into());
         }
 
@@ -223,33 +233,46 @@ impl CommerceCheckoutMutation {
             request_context,
             ctx.data_opt::<AuthContext>(),
         );
-        let collection =
-            crate::graphql_runtime::payment_command_runtime_from_context(ctx, db.clone())
-                .collection_create_or_reuse_port()
-                .create_or_reuse_collection(
-                    command_context.clone(),
-                    PaymentCollectionCreateOrReuseRequest {
-                        cart_id: Some(cart.id),
-                        order_id: None,
-                        customer_id: cart.customer_id,
-                        currency_code: cart.currency_code.clone(),
-                        amount: cart.total_amount,
-                        metadata: merge_graphql_metadata(
-                            parse_optional_metadata(input.metadata.as_deref())?,
-                            cart_context_metadata(&cart, &store_context),
-                        ),
-                    },
+        let collection = crate::graphql_runtime::payment_command_runtime_from_context(ctx)
+            .collection_create_or_reuse_port()
+            .create_or_reuse_collection(
+                command_context.clone(),
+                PaymentCollectionCreateOrReuseRequest {
+                    cart_id: Some(cart.id),
+                    order_id: None,
+                    customer_id: cart.customer_id,
+                    currency_code: cart.currency_code.clone(),
+                    amount: cart.total_amount,
+                    metadata: merge_graphql_metadata(
+                        parse_optional_metadata(input.metadata.as_deref())?,
+                        cart_context_metadata(&cart, &store_context),
+                    ),
+                },
+            )
+            .await
+            .map_err(|error| {
+                payment_collection_owner_graphql_error(
+                    &command_context,
+                    cart.id,
+                    "create_or_reuse_collection",
+                    error,
                 )
-                .await
-                .map_err(|error| {
-                    payment_collection_owner_graphql_error(
-                        &command_context,
-                        cart.id,
-                        "create_or_reuse_collection",
-                        error,
-                    )
-                })?;
+            })?;
 
+        crate::storefront_checkout_runtime::validate_storefront_reusable_payment_collection(
+            tenant_id,
+            cart.id,
+            cart.customer_id,
+            &Some(collection.clone()),
+        )
+        .map_err(|error| {
+            payment_collection_owner_graphql_error(
+                &command_context,
+                cart.id,
+                "create_or_reuse_collection",
+                error,
+            )
+        })?;
         Ok(collection.into())
     }
 
@@ -292,8 +315,10 @@ impl CommerceCheckoutMutation {
             event_bus.clone(),
             crate::graphql_runtime::cart_shipping_runtime_from_graphql_context(ctx),
         )
-        .with_order_native_runtime(crate::graphql_runtime::selected_order_native_runtime_from_context(ctx))
+        .with_checkout_order_lifecycle(crate::graphql_runtime::selected_checkout_order_lifecycle_from_context(ctx))
         .with_fulfillment_execution_port(crate::graphql_runtime::selected_checkout_fulfillment_from_context(ctx))
+        .with_checkout_order_settlement(crate::graphql_runtime::selected_checkout_order_settlement_from_context(ctx))
+        .with_checkout_order_projection(crate::graphql_runtime::selected_checkout_order_projection_from_context(ctx))
         .with_customer_read_port(crate::graphql_runtime::selected_customer_read_port(ctx))
         .with_product_catalog_read_port(
             crate::graphql_runtime::selected_product_catalog_read_port(ctx),

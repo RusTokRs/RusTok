@@ -31,9 +31,29 @@ async fn setup() -> (DatabaseConnection, Uuid, Uuid) {
     (db, Uuid::new_v4(), Uuid::new_v4())
 }
 
+type CancellationOwner = std::sync::Arc<
+    dyn rustok_order_ports::OrderCancellationTransactionPort<sea_orm::DatabaseTransaction>,
+>;
+
 fn embedded_orchestrator(db: &DatabaseConnection) -> OrderCancellationOrchestrator {
+    cancellation_orchestrator(
+        db,
+        Some(
+            rustok_order::in_process_order_cancellation_transaction_port(
+                db.clone(),
+                mock_non_durable_event_bus(),
+                None,
+            ),
+        ),
+    )
+}
+
+fn cancellation_orchestrator(
+    db: &DatabaseConnection,
+    owner: Option<CancellationOwner>,
+) -> OrderCancellationOrchestrator {
     let events = mock_non_durable_event_bus();
-    let commands = rustok_commerce::fulfillment_admin_command_runtime(
+    let commands = support::fulfillment_admin_command_runtime(
         db.clone(),
         rustok_fulfillment::providers::FulfillmentProviderRegistry::with_manual_provider(),
         rustok_order::in_process_order_read_port(db.clone(), events.clone()),
@@ -49,7 +69,7 @@ fn embedded_orchestrator(db: &DatabaseConnection) -> OrderCancellationOrchestrat
     let payments = embedded_payment_commands(db);
     OrderCancellationOrchestrator::new(
         db.clone(),
-        events,
+        owner,
         rustok_fulfillment::in_process_fulfillment_read_port(db.clone()),
         commands,
         rustok_payment::in_process_payment_admin_read_port(db.clone()),
@@ -60,7 +80,24 @@ fn embedded_orchestrator(db: &DatabaseConnection) -> OrderCancellationOrchestrat
 }
 
 fn embedded_payment_commands(db: &DatabaseConnection) -> CommercePaymentCommandRuntime {
-    CommercePaymentCommandRuntime::in_process(
+    (|db: sea_orm::DatabaseConnection,
+      registry: rustok_payment::providers::PaymentProviderRegistry| {
+        rustok_commerce::graphql_runtime::CommercePaymentCommandRuntime::new(
+            rustok_payment_ports::PaymentCollectionRuntime::new(
+                rustok_payment::in_process_payment_collection_port(db.clone()),
+            ),
+            rustok_payment_ports::PaymentAdminCollectionCommandRuntime::new(
+                rustok_payment::in_process_payment_admin_collection_command_port(
+                    db.clone(),
+                    registry.clone(),
+                    rustok_commerce::checkout_execution_admission_port(db.clone()),
+                ),
+            ),
+            rustok_payment_ports::PaymentAdminRefundCommandRuntime::new(
+                rustok_payment::in_process_payment_admin_refund_command_port(db, registry),
+            ),
+        )
+    })(
         db.clone(),
         rustok_payment::providers::PaymentProviderRegistry::with_manual_provider(),
     )
@@ -186,6 +223,82 @@ async fn cancelling_a_plain_order_is_idempotent() {
     assert_eq!(replay.status, "cancelled");
 }
 
+struct SubstitutingCancellationOwner(OrderResponse);
+
+#[async_trait::async_trait]
+impl rustok_order_ports::OrderCancellationTransactionPort<sea_orm::DatabaseTransaction>
+    for SubstitutingCancellationOwner
+{
+    async fn read_for_cancellation(
+        &self,
+        _: PortContext,
+        _: Uuid,
+    ) -> Result<OrderResponse, rustok_api::PortError> {
+        Ok(self.0.clone())
+    }
+
+    async fn cancel(
+        &self,
+        _: PortContext,
+        _: CancelOrderRequest,
+        _: Option<
+            &dyn rustok_order_ports::LocalOrderCancellationEffect<sea_orm::DatabaseTransaction>,
+        >,
+    ) -> Result<OrderResponse, rustok_api::PortError> {
+        panic!("an unverified admission must not execute the final cancellation")
+    }
+}
+
+#[tokio::test]
+async fn withheld_or_substituted_order_cancellation_has_no_peer_effects() {
+    let (db, tenant_id, actor_id) = setup().await;
+    let order = create_order(&db, tenant_id, actor_id).await;
+    let collection = create_collection(&db, tenant_id, &order, false).await;
+    let mut foreign = order.clone();
+    foreign.tenant_id = Uuid::new_v4();
+    let mut wrong_order = order.clone();
+    wrong_order.id = Uuid::new_v4();
+    for (owner, expected) in [
+        (None, "order_cancellation.embedded_order_required"),
+        (
+            Some(std::sync::Arc::new(SubstitutingCancellationOwner(foreign)) as CancellationOwner),
+            "order.cancellation_response_invalid",
+        ),
+        (
+            Some(
+                std::sync::Arc::new(SubstitutingCancellationOwner(wrong_order))
+                    as CancellationOwner,
+            ),
+            "order.cancellation_response_invalid",
+        ),
+    ] {
+        let error = cancellation_orchestrator(&db, owner)
+            .cancel(
+                context(tenant_id, actor_id, "refused-owner"),
+                request(order.id),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(error.code, expected);
+        assert_eq!(
+            OrderService::new(db.clone(), mock_non_durable_event_bus())
+                .get_order(tenant_id, order.id)
+                .await
+                .unwrap()
+                .status,
+            order.status
+        );
+        assert_eq!(
+            PaymentService::new(db.clone())
+                .get_collection(tenant_id, collection.id)
+                .await
+                .unwrap()
+                .status,
+            "authorized"
+        );
+    }
+}
+
 #[tokio::test]
 async fn custom_order_runtime_cannot_enter_the_embedded_cancellation_saga() {
     let (db, tenant_id, actor_id) = setup().await;
@@ -194,10 +307,10 @@ async fn custom_order_runtime_cannot_enter_the_embedded_cancellation_saga() {
     let events = mock_non_durable_event_bus();
     // Even a port that can act on this local Order is not a trusted embedded
     // transaction binding when it was selected as an opaque host port.
-    let order_commands = rustok_order::OrderAdminCommandRuntime::new(
+    let order_commands = rustok_order_ports::OrderAdminCommandRuntime::new(
         rustok_order::in_process_order_admin_command_port(db.clone(), events.clone()),
     );
-    let projector = |commands: &rustok_order::OrderAdminCommandRuntime| {
+    let projector = |commands: &rustok_order_ports::OrderAdminCommandRuntime| {
         rustok_commerce::OrderShipmentProjector::new(
             rustok_order::in_process_order_read_port(db.clone(), mock_non_durable_event_bus()),
             commands.command_port(),
@@ -206,7 +319,7 @@ async fn custom_order_runtime_cannot_enter_the_embedded_cancellation_saga() {
     };
     let runtime = rustok_commerce::orchestrated_order_admin_command_runtime(
         order_commands.clone(),
-        embedded_orchestrator(&db),
+        cancellation_orchestrator(&db, None),
         projector(&order_commands),
     );
 
@@ -236,9 +349,34 @@ async fn custom_order_runtime_cannot_enter_the_embedded_cancellation_saga() {
         "authorized"
     );
 
-    let embedded = rustok_order::OrderAdminCommandRuntime::in_process(
-        db.clone(),
-        mock_non_durable_event_bus(),
+    // Withdrawing the admin capability must also refuse execution even when a
+    // transaction participant is explicitly present.
+    let withdrawn = rustok_order_ports::OrderAdminCommandRuntime::unavailable();
+    let runtime = rustok_commerce::orchestrated_order_admin_command_runtime(
+        withdrawn.clone(),
+        embedded_orchestrator(&db),
+        projector(&withdrawn),
+    );
+    let error = runtime
+        .command_port()
+        .cancel(
+            context(tenant_id, actor_id, "withdrawn-order"),
+            request(order.id),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(error.code, "order.admin_command_unavailable");
+    assert_eq!(
+        PaymentService::new(db.clone())
+            .get_collection(tenant_id, collection.id)
+            .await
+            .unwrap()
+            .status,
+        "authorized"
+    );
+
+    let embedded = rustok_order_ports::OrderAdminCommandRuntime::new(
+        rustok_order::in_process_order_admin_command_port(db.clone(), mock_non_durable_event_bus()),
     );
     let embedded = rustok_commerce::orchestrated_order_admin_command_runtime(
         embedded.clone(),
@@ -437,7 +575,13 @@ async fn selected_pending_cancellation_refusal_leaves_order_fulfillment_and_paym
     let payments = embedded_payment_commands(&db);
     let orchestrator = OrderCancellationOrchestrator::new(
         db.clone(),
-        mock_non_durable_event_bus(),
+        Some(
+            rustok_order::in_process_order_cancellation_transaction_port(
+                db.clone(),
+                mock_non_durable_event_bus(),
+                None,
+            ),
+        ),
         rustok_fulfillment::in_process_fulfillment_read_port(db.clone()),
         selected.clone(),
         rustok_payment::in_process_payment_admin_read_port(db.clone()),
@@ -621,7 +765,7 @@ async fn selected_payment_scope_and_void_refusal_do_not_fall_back_to_native_paym
             commands: Default::default(),
         });
         let events = mock_non_durable_event_bus();
-        let fulfillment_commands = rustok_commerce::fulfillment_admin_command_runtime(
+        let fulfillment_commands = support::fulfillment_admin_command_runtime(
             db.clone(),
             rustok_fulfillment::providers::FulfillmentProviderRegistry::with_manual_provider(),
             rustok_order::in_process_order_read_port(db.clone(), events.clone()),
@@ -635,7 +779,13 @@ async fn selected_payment_scope_and_void_refusal_do_not_fall_back_to_native_paym
         );
         let orchestrator = OrderCancellationOrchestrator::new(
             db.clone(),
-            events,
+            Some(
+                rustok_order::in_process_order_cancellation_transaction_port(
+                    db.clone(),
+                    events,
+                    None,
+                ),
+            ),
             rustok_fulfillment::in_process_fulfillment_read_port(db.clone()),
             fulfillment_commands.command_port(),
             selected.clone(),

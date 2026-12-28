@@ -95,7 +95,7 @@ async fn registered_native_host_resolves_forum_canonical_alias_and_missing_route
         .await?;
     topic_service
         .rename_slug(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id)?,
             topic_id,
             security,
             RenameForumTopicSlugInput {

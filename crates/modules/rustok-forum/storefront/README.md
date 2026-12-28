@@ -73,8 +73,19 @@ command; Forum and Taxonomy still own validation and persistence.
 - Owns dual-path storefront data access for category feeds, selected threads, reply rendering, authenticated visible-topic unread state, canonical topic-route admission, composer topic/reply writes with inline quotes, and exact historical quote-content reads.
 - Provides native Leptos `#[server]` calls and GraphQL as required parallel transports selected by build profile, never as runtime fallbacks.
 - Builds topic-card links with the localized canonical route `/{locale}/forum/t/{short_id}/{slug}` instead of UUID query links.
+- Resolves those paths using `locale`, `shortId` and `slug`. Native and GraphQL route reads bind storage from the same routed request context.
+- Resolves category paths using `locale` and `slug` in the same routed storage context. The owner returns the authorized canonical path for category redirects.
 - Presents the module as a NodeBB-inspired public discussion surface.
 - Ships package-owned `storefront/locales/en.ftl`, `storefront/locales/ru.ftl`, and `storefront/locales/ar.ftl` bundles declared through `[provides.storefront_ui.i18n]`; every composer and thread label resolves through `crate::i18n::t` with the locale published by `UiRouteContext`, and every label that carries a number or a slug resolves through `crate::i18n::count_message` / `crate::i18n::slug_message` so the catalog binds `$count`/`$slug` itself. A caller-side `"{count} threads"` template is not an acceptable substitute: Fluent reports a format error for an unbound argument, the shared resolver turns any format error into `Failed`, and the caller literal then wins in every locale, which silently deletes all plural variants.
+
+## Registered route verification
+
+The FORUM-24S [SQLite fixture](tests/native_host_route_decision_sqlite.rs)
+exercises `/api/fn/forum/storefront-category-route` and
+`/api/fn/forum/storefront-topic-route` on the registered native host. It
+supplies `TenantContextExtension` through the host and creates historical
+aliases through the owner commands. The topic route binds `StorageScope`
+before lookup and disclosure. Native runtime and browser verification remain pending.
 
 ## Topic selection and continuation
 

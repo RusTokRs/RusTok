@@ -231,7 +231,8 @@ execute the separate offline full/partial preview or replace it. The
 portable port and strict GraphQL decoder reject inconsistent or redirected
 responses. The stock [connected CLI](cli/README.md) now reads this report
 using `backup restore-review --archive-sha256 <sha256>` and the shared strict
-transport. Its targeted CI and both Admin review displays, independently
+transport. [Roundtrip 52228747667](https://github.com/RusTokRs/RusTok/actions/runs/52228747667) on `8e506f9` passed all 38 exact targeted invocations and scoped formatting, including stock CLI native parity, distinct missing archive/passport errors, redirect and malformed-response refusal without output. [Core 52228747895](https://github.com/RusTokRs/RusTok/actions/runs/52228747895) passed both jobs. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52228747667/artifacts/18024480135).
+Both Admin review displays, independently
 signed target/migration preflight and explicit partial admission remain
 pending. [Roundtrip 52162413945](https://github.com/RusTokRs/RusTok/actions/runs/52162413945) on `93c366a` passed all 38 exact targeted invocations and scoped formatting, including the real operator registry review. The first run's fixture expected the wrong internal error code; the canonical error code assertion was corrected without weakening the refusal. [Core 52161648185](https://github.com/RusTokRs/RusTok/actions/runs/52161648185) passed both jobs, including the actual mounted guard. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52162413945/artifacts/17997865363).
 [Admin regression 52161648212](https://github.com/RusTokRs/RusTok/actions/runs/52161648212) on `e97d3f7` passed both owner jobs and all six existing Chromium catalog, schedule and manual scenarios (1.3 minutes); the new review field has not yet been connected to the clients. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52161648212/artifacts/18000325644). Manual holds and non-destructive retention review are available; no removal is exposed.
@@ -441,7 +442,7 @@ and exact published worker status. [Redacted evidence](https://github.com/RusTok
 
 ## Known limitations / pending implementation
 
-Hydrated/scriptless standalone browser parity, connected restore review CLI verification/Admin and signed migration preflight, retention/restore actions, full writer fencing coverage and production scheduler deployment,
+Hydrated/scriptless standalone browser parity, connected restore review Admin and signed migration preflight, retention/restore actions, full writer fencing coverage and production scheduler deployment,
 remote archive location/retention execution/hold authorization/operation claims, current operator authorization,
 issuer revocation, authenticated endpoint and independent rollback
 protection, external effect reconciliation and explicit cutover remain open.

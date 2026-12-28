@@ -110,6 +110,9 @@ impl CheckoutStagePipeline {
         inventory_port: Arc<dyn InventoryReservationIdentityPort>,
         cart_checkout_port: Arc<dyn CartCheckoutPort>,
         fulfillment_port: Arc<dyn rustok_fulfillment_ports::CheckoutFulfillmentExecutionPort>,
+        settlement: Arc<dyn rustok_order_ports::CheckoutOrderPaymentSettlementPort>,
+        order_projection: Arc<dyn rustok_order_ports::CheckoutOrderProjectionReadPort>,
+        lifecycle: rustok_order_ports::CheckoutOrderLifecycleBinding,
     ) -> Self {
         Self {
             #[cfg(feature = "marketplace-financial")]
@@ -119,6 +122,8 @@ impl CheckoutStagePipeline {
                 db.clone(),
                 event_bus.clone(),
                 inventory_port,
+                order_projection,
+                lifecycle,
             ),
             #[cfg(feature = "marketplace-financial")]
             marketplace_allocation_stage: None,
@@ -134,24 +139,10 @@ impl CheckoutStagePipeline {
                 db.clone(),
                 event_bus.clone(),
                 fulfillment_port,
+                Some(settlement),
             ),
             finalization: CheckoutFinalizationExecutor::new(db, event_bus, cart_checkout_port),
         }
-    }
-
-    pub fn with_order_native_runtime(
-        mut self,
-        db: sea_orm::DatabaseConnection,
-        events: TransactionalEventBus,
-        runtime: Option<rustok_order::OrderServiceRuntime>,
-    ) -> Self {
-        self.order_stage = self.order_stage.with_order_native_runtime(runtime.clone());
-        self.fulfillment_stage = self.fulfillment_stage.with_order_payment_port(Arc::new(
-            rustok_order::InProcessCheckoutOrderPaymentSettlementPort::new_with_runtime(
-                db, events, runtime,
-            ),
-        ));
-        self
     }
 
     #[cfg(feature = "marketplace-financial")]

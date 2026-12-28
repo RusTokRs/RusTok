@@ -233,8 +233,36 @@ rustok-native-owner-host prepare-local-install --config /etc/rustok/install-chec
 This uses the same exact target, pinned configuration and independent
 operator grant. It stages every signed executable, materializes only the
 reviewed roles, then runs the same bounded offline challenge. Only successful
-completion of all three stages prints the binding, existing role receipts and
-fresh process-only observation together. A failed operation can leave inert
+completion of all three stages prints the binding, existing role receipts,
+exact distribution evidence and fresh process-only observation together. A failed operation can leave inert
 digest-addressed cache entries and role journals; replay the same request and
 target to reuse them, not a different installation ID. There is no new state
 machine, migration/seed, application-readiness claim or serving activation.
+
+For the independent bootstrap supervisor, the returned
+`distribution_evidence` is the existing static-distribution evidence shape.
+It uses the exact signed bundle OCI manifest digest and executable role
+digests; the local prepared bundle namespace remains the distinct payload
+digest. The single native signed build-evidence artifact contains both SBOM
+and provenance and is referenced in both existing fields (no synthetic
+separate evidence objects). The supervisor, not the worker, fills and signs
+the remaining existing bootstrap receipt (including migration/data review).
+
+Before handing that independently signed receipt to the existing installer,
+check it against the exact admitted and locally prepared native target:
+
+```text
+rustok-native-owner-host verify-bootstrap-install --config /etc/rustok/install-check.json --config-digest sha256:<digest> --instance-root /srv/rustok/instance
+```
+
+Provision the existing installer trust settings
+`RUSTOK_INSTALL_BASE_DISTRIBUTION_RECEIPT` (absolute signed receipt path) and
+`RUSTOK_INSTALL_BASE_DISTRIBUTION_PUBLIC_KEY` (independent supervisor key)
+outside worker input. The owner verifies the existing signature, validity
+using its DB clock, exact actual native references/source/composition, and
+prepared target with a fresh offline probe. It prints only the existing
+receipt digest after a final grant/time check. No receipt is imported, no
+static-distribution ID is synthesized, and no migration/data contract,
+application health or rollout is asserted by this check. The existing
+installer must still independently verify and import the signed receipt
+under its own target and migration/recovery admission.

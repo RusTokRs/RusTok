@@ -221,7 +221,7 @@ for (const [value, label] of [
     "static conflict message",
   ],
   [
-    "OrderError::Database(_) | rustok_order::error::OrderError::Core(_)",
+    'error.code == "commerce.return_completion_operation_storage_unavailable"',
     "storage classifier",
   ],
   ["StatusCode::SERVICE_UNAVAILABLE", "storage unavailable status"],

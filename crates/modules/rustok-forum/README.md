@@ -13,8 +13,8 @@ and Pages and does not change the website homepage.
 
 [Storage binding](docs/README.md#storage-binding) covers votes, subscriptions,
 topic read state, tag assignments, accepted solutions and their merge follow-ups. It also covers
-subscription policy, unread summaries, journal access, notification recipients
-and search projection revisions.
+subscription policy, unread summaries, journal access, notification recipients,
+search projection revisions and topic route resolution.
 
 ## Responsibilities
 

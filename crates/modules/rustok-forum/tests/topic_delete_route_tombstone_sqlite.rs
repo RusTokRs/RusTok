@@ -95,6 +95,7 @@ async fn create_category(
 async fn delete_records_gone_route_before_soft_delete() -> TestResult<()> {
     let (db, event_bus) = setup().await?;
     let tenant_id = Uuid::new_v4();
+    let storage = rustok_api::StorageScope::try_from(tenant_id)?;
     let actor_id = Uuid::new_v4();
     insert_user(&db, tenant_id, actor_id).await?;
     let admin = SecurityContext::new(UserRole::Admin, Some(actor_id));
@@ -120,7 +121,7 @@ async fn delete_records_gone_route_before_soft_delete() -> TestResult<()> {
 
     let route_service = ForumTopicRouteService::new(db.clone());
     let canonical = route_service
-        .canonical_descriptor(tenant_id, topic_id, "en")
+        .canonical_descriptor(storage, topic_id, "en")
         .await?;
     let short_id = canonical.short_id.clone();
 
@@ -176,7 +177,7 @@ async fn delete_records_gone_route_before_soft_delete() -> TestResult<()> {
     assert_eq!(alias.try_get::<String>("", "reason")?, "Topic deleted");
 
     let resolved = ForumTopicRouteService::new(db)
-        .resolve(tenant_id, "en", &canonical.short_id, "removed-route")
+        .resolve(storage, "en", &canonical.short_id, "removed-route")
         .await?;
     assert_eq!(resolved.disposition, ForumTopicRouteDisposition::Gone);
     assert_eq!(resolved.requested_topic_id, Some(topic_id));
@@ -190,6 +191,7 @@ async fn delete_records_gone_route_before_soft_delete() -> TestResult<()> {
 async fn repeated_delete_captures_current_visibility_and_keeps_old_generation() -> TestResult<()> {
     let (db, event_bus) = setup().await?;
     let tenant_id = Uuid::new_v4();
+    let storage = rustok_api::StorageScope::try_from(tenant_id)?;
     let actor_id = Uuid::new_v4();
     insert_user(&db, tenant_id, actor_id).await?;
     let admin = SecurityContext::new(UserRole::Admin, Some(actor_id));
@@ -217,13 +219,19 @@ async fn repeated_delete_captures_current_visibility_and_keeps_old_generation() 
     topics.delete(tenant_id, topic, admin.clone()).await?;
     assert!(
         visibility
-            .can_disclose_public_gone(tenant_id, topic, None)
+            .can_disclose_public_gone(storage, topic, None)
+            .await?
+    );
+    let other_storage = rustok_api::StorageScope::try_from(Uuid::new_v4())?;
+    assert!(
+        !visibility
+            .can_disclose_public_gone(other_storage, topic, None)
             .await?
     );
     topics.restore(tenant_id, topic, admin.clone()).await?;
     assert!(
         !visibility
-            .can_disclose_public_gone(tenant_id, topic, None)
+            .can_disclose_public_gone(storage, topic, None)
             .await?
     );
 
@@ -243,7 +251,7 @@ async fn repeated_delete_captures_current_visibility_and_keeps_old_generation() 
     topics.delete(tenant_id, topic, admin.clone()).await?;
     assert!(
         !visibility
-            .can_disclose_public_gone(tenant_id, topic, None)
+            .can_disclose_public_gone(storage, topic, None)
             .await?
     );
 
@@ -261,7 +269,7 @@ async fn repeated_delete_captures_current_visibility_and_keeps_old_generation() 
     topics.delete(tenant_id, topic, admin).await?;
     assert!(
         visibility
-            .can_disclose_public_gone(tenant_id, topic, None)
+            .can_disclose_public_gone(storage, topic, None)
             .await?
     );
 

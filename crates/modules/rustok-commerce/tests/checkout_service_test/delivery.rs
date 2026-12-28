@@ -391,7 +391,7 @@ async fn complete_checkout_rejects_missing_shipping_selection_for_delivery_group
         .await
         .expect_err("checkout must reject a delivery group without shipping selection");
 
-    match error {
+    match checkout_error(error) {
         CheckoutError::Validation(message) => {
             assert!(
                 message.contains("Delivery group bulky does not have a selected shipping option"),
@@ -961,7 +961,7 @@ async fn complete_checkout_rejects_stale_shipping_profile_snapshot_after_variant
         .await
         .expect_err("checkout must reject stale shipping profile snapshots");
 
-    match error {
+    match checkout_error(error) {
         CheckoutError::Validation(message) => {
             assert_eq!(
                 message,
@@ -979,7 +979,7 @@ async fn complete_checkout_rejects_stale_shipping_profile_snapshot_after_variant
 }
 
 #[tokio::test]
-async fn direct_checkout_recovers_locked_or_completed_state_before_considering_new_context() {
+async fn staged_checkout_refuses_unowned_locked_or_completed_cart_before_context_edit() {
     let (db, carts, checkout, _) = setup().await;
     let tenant_id = Uuid::new_v4();
     seed_tenant_context(&db, tenant_id).await;
@@ -1024,11 +1024,9 @@ async fn direct_checkout_recovers_locked_or_completed_state_before_considering_n
             )
             .await
             .unwrap_err();
-        if completed {
-            assert!(matches!(error, CheckoutError::CartNotReady(id) if id == cart.id));
-        } else {
-            assert!(matches!(error, CheckoutError::CheckoutInProgress(id) if id == cart.id));
-        }
+        assert!(matches!(checkout_error(error),
+            CheckoutError::BoundaryFailure { stage: "prepare_atomic_cart_checkout", kind: rustok_api::PortErrorKind::Conflict, code, retryable: false, .. }
+                if code == "cart.invalid_transition"));
         let current = carts.get_cart(tenant_id, cart.id).await.unwrap();
         assert_eq!(current.status, frozen.status);
         assert_eq!(current.updated_at, frozen.updated_at);
@@ -1097,7 +1095,19 @@ async fn direct_checkout_recovers_locked_or_completed_state_before_considering_n
         )
         .await
         .unwrap_err();
-    assert!(matches!(error, CheckoutError::Validation(_)));
+    let failure = checkout_error(error);
+    assert!(
+        matches!(
+            failure,
+            CheckoutError::BoundaryFailure {
+                stage: "prepare_atomic_cart_checkout",
+                kind: rustok_api::PortErrorKind::Validation,
+                retryable: false,
+                ..
+            } | CheckoutError::Validation(_)
+        ),
+        "expected typed validation refusal, got {failure:?}"
+    );
     let current = carts.get_cart(tenant_id, cart.id).await.unwrap();
     assert_eq!(current.status, "active");
     assert_eq!(current.updated_at, cart.updated_at);

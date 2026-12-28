@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::{collections::BTreeSet, sync::Arc};
 
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
@@ -53,6 +53,84 @@ pub trait FulfillmentReadPort: Send + Sync {
             "selected Fulfillment owner does not expose the recovery queue",
         ))
     }
+}
+
+/// Read a bounded complete order shipment history from one selected authority.
+/// Pagination is not a snapshot lease: changing totals, duplicated identities
+/// or incomplete pages are refused. Returns newest-first owner page order.
+pub async fn read_complete_order_shipment_history(
+    fulfillment_reads: &dyn FulfillmentReadPort,
+    context: &PortContext,
+    tenant_id: Uuid,
+    order_id: Uuid,
+) -> Result<Vec<FulfillmentResponse>, PortError> {
+    context.require_policy(PortCallPolicy::read())?;
+    if tenant_id.is_nil() || order_id.is_nil() || context.tenant_id != tenant_id.to_string() {
+        return Err(invalid_order_shipment_history());
+    }
+    const PAGE_SIZE: u64 = 100;
+    const MAX_SHIPMENTS: u64 = 1024;
+    let mut result = Vec::new();
+    let mut expected_total = None;
+    let mut shipment_ids = BTreeSet::new();
+    let mut item_ids = BTreeSet::new();
+    for page in 1..=MAX_SHIPMENTS.div_ceil(PAGE_SIZE) {
+        let response = fulfillment_reads
+            .list_fulfillment_projections(
+                context.clone(),
+                ListFulfillmentProjectionsRequest {
+                    page,
+                    per_page: PAGE_SIZE,
+                    status: None,
+                    order_id: Some(order_id),
+                    customer_id: None,
+                },
+            )
+            .await?;
+        let total = *expected_total.get_or_insert(response.total);
+        let expected_count = total.saturating_sub(result.len() as u64).min(PAGE_SIZE);
+        if total > MAX_SHIPMENTS
+            || response.total != total
+            || response.items.len() as u64 != expected_count
+        {
+            return Err(invalid_order_shipment_history());
+        }
+
+        for shipment in response.items {
+            let mut order_lines = BTreeSet::new();
+            if shipment.tenant_id != tenant_id
+                || shipment.order_id != order_id
+                || shipment.id.is_nil()
+                || !shipment_ids.insert(shipment.id)
+                || shipment.items.len() > MAX_SHIPMENT_STOCK_ITEMS
+                || shipment.items.iter().any(|item| {
+                    item.id.is_nil()
+                        || !item_ids.insert(item.id)
+                        || item.fulfillment_id != shipment.id
+                        || item.order_line_item_id.is_nil()
+                        || !order_lines.insert(item.order_line_item_id)
+                        || item.quantity <= 0
+                        || !(0..=item.quantity).contains(&item.shipped_quantity)
+                        || !(0..=item.shipped_quantity).contains(&item.delivered_quantity)
+                })
+            {
+                return Err(invalid_order_shipment_history());
+            }
+            result.push(shipment);
+        }
+
+        if result.len() as u64 == total {
+            return Ok(result);
+        }
+    }
+    Err(invalid_order_shipment_history())
+}
+
+fn invalid_order_shipment_history() -> PortError {
+    PortError::invariant_violation(
+        "fulfillment.order_shipment_history_unverified",
+        "cannot verify the complete order shipment history",
+    )
 }
 
 /// Selected shipment reader for all Commerce consumers. Separate from shipping options.

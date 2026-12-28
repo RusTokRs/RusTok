@@ -191,5 +191,25 @@
     "sql_executed": false,
     "readiness_promoted": false,
     "nullable_sku_presence_required": true
+  },
+  "direct_graphql_read_continuation": {
+    "recorded_at": "2026-12-27",
+    "source_base_revision": "c94551431eab0b389cb5fae47559b7bd836601e9",
+    "direct_selected_port": true,
+    "compatibility_shim_removed": true,
+    "task_local_order_scope_removed": true,
+    "embedded_fallback_allowed": false,
+    "explicit_withdrawal_authoritative": true,
+    "shared_producer_consumer_scope_validation": true,
+    "typed_port_error_retained": true,
+    "readiness_promoted": false,
+    "scoped_tests_executed": true,
+    "scoped_rust_passed": 605,
+    "scoped_rust_ignored": 4,
+    "mounted_and_detached_selected_read_fixture_passed": true,
+    "server_host_selection_regression_authored": true,
+    "server_host_selection_regression_executed": false,
+    "production_server_marketplace_financial_check_passed": true,
+    "source_mutation_regressions_passed": 106
   }
 }

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 import { readOwnerPortSource } from "./lib/order-payment-port-source.mjs";
-import { readFileSync } from 'node:fs';
+import { readFileSync, existsSync } from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -16,8 +16,8 @@ const failures = [];
 const paths = {
   query: 'crates/modules/rustok-commerce/src/graphql/query.rs',
   safeSource: 'crates/modules/rustok-commerce/src/graphql/safe_query/source.rs',
-  paymentShim:
-    'crates/modules/rustok-commerce/src/graphql/safe_query/source/rustok_payment_shim.rs',
+  boundary: 'crates/modules/rustok-commerce/src/graphql/safe_query/query_error_boundary.rs',
+  proof: 'crates/modules/rustok-payment/ports/src/read_proof.rs',
   graphqlRuntime: 'crates/modules/rustok-commerce/src/graphql_runtime.rs',
   hostComposition: 'apps/server/src/services/commerce_provider_runtime.rs',
   paymentRuntime: 'crates/modules/rustok-commerce/src/graphql_runtime/payment_reads.rs',
@@ -45,172 +45,62 @@ const forbidText = (source, value, label) => {
 };
 const countText = (source, value) => source.split(value).length - 1;
 
+const removedShim = 'crates/modules/rustok-commerce/src/graphql/safe_query/source/rustok_payment_shim.rs';
+if (existsSync(new URL(removedShim, root))) failures.push('retired Payment GraphQL shim still exists');
 for (const marker of [
-  'use rustok_payment::PaymentService;',
-  '.find_reusable_collection_by_cart(tenant.id, cart.id)',
-  '.find_latest_collection_by_order(tenant_id, id)',
-  '.get_collection(tenant_id, id)',
-  '.list_collections(',
-  '.get_refund(tenant_id, id)',
-  '.list_refunds(',
-  'Err(rustok_payment::error::PaymentError::PaymentCollectionNotFound(_))',
-  'Err(rustok_payment::error::PaymentError::RefundNotFound(_))',
-]) requireText(sources.query, marker, `${paths.query}: unchanged payment query contract`);
+  'find_reusable_collection_by_cart(context.clone(), request.clone())',
+  'find_latest_collection_by_order(', 'read_payment_collection_projection(',
+  'list_payment_collection_projections(', 'read_refund_projection(', 'list_refund_projections(',
+  'list_refunds_by_order(', 'payment_read_runtime_from_context(ctx)', 'payment_query_context(',
+  'validate_latest_payment_collection_response', 'validate_payment_collection_projection_page',
+  'validate_payment_collection_projection_response', 'validate_payment_order_refund_page',
+  'validate_refund_projection_page', 'validate_refund_projection_response',
+  'validate_storefront_reusable_payment_collection',
+  'Err(error) if error.kind == rustok_api::PortErrorKind::NotFound',
+]) requireText(sources.query, marker, `${paths.query}: direct selected Payment projection`);
+for (const forbidden of ['PaymentService::new', 'rustok_payment::error::PaymentError']) forbidText(sources.query, forbidden, 'GraphQL must not re-enter native Payment');
+for (const forbidden of ['rustok_payment_shim', 'as rustok_payment']) forbidText(sources.safeSource, forbidden, 'removed Payment shim alias');
+requireText(sources.safeSource, 'include!("../query.rs");', 'mounted query source');
+for (const marker of [
+  'payment_query_port_error(', 'PAYMENT_REQUEST_INVALID', 'PAYMENT_RESOURCE_NOT_FOUND',
+  'PAYMENT_STATE_CONFLICT', 'PAYMENT_TEMPORARILY_UNAVAILABLE',
+  'PAYMENT_RECONCILIATION_REQUIRED', 'PAYMENT_CONFIGURATION_ERROR',
+  'owner_code_length = error.code.chars().count()', 'let retryable = error.retryable',
+  'log_payment_read_error!(tracing::Level::ERROR)', 'log_payment_read_error!(tracing::Level::WARN)',
+]) requireText(sources.boundary, marker, 'bounded typed Payment error');
+const paymentMapper = sources.boundary.slice(sources.boundary.indexOf('pub(crate) fn payment_query_port_error('),sources.boundary.indexOf('impl From<BoundaryError> for Error'));
+for (const forbidden of ['error.message', 'error.to_string()', 'error = ?error', 'error = %error', 'owner_code =', 'correlation_id = %context']) forbidText(paymentMapper, forbidden, 'no raw Payment owner diagnostics');
 
-for (const [marker, expected] of [
-  ['PaymentService::new(db.clone())', 7],
-  ['.find_reusable_collection_by_cart(', 1],
-  ['.find_latest_collection_by_order(', 1],
-  ['.get_collection(', 1],
-  ['.list_collections(', 1],
-  ['.get_refund(', 1],
-  ['.list_refunds(', 2],
+for (const marker of [
+  'pub struct CommercePaymentReadRuntime', 'admin_reads: PaymentAdminReadRuntime',
+  'order_reads: PaymentOrderReadRuntime', 'cart_reads: PaymentCartReadRuntime',
+  'pub fn admin_read_port(&self)', 'pub fn order_read_port(&self)', 'pub fn cart_read_port(&self)',
+  'host.shared_get::<Option<PaymentAdminRead>>()',
+  'host.shared_get::<Option<PaymentOrderRead>>()',
+  'host.shared_get::<Option<PaymentCartRead>>()',
+  'PaymentCommerceBinding', 'selected_payment_read_runtime_from_host', 'payment_read_runtime_from_context',
+  'ctx.data_opt::<GraphqlRuntimeInputs>()',
+]) requireText(sources.paymentRuntime, marker, 'portable optional Payment read selection');
+for (const forbidden of ['in_process(', 'task_local!', 'DatabaseConnection', 'rustok_payment::']) forbidText(sources.paymentRuntime, forbidden, 'Payment consumer must not construct local authority');
+for (const marker of ['selected_payment_read_runtime_from_host(inputs.host())', 'payment_read_runtime: CommercePaymentReadRuntime', 'payment_read_runtime_from_context(ctx)']) requireText(sources.graphqlRuntime, marker, 'mounted direct selection');
+for (const forbidden of ['scope_current_payment_reads', 'payment_read_runtime_for_current_graphql_scope']) forbidText(sources.graphqlRuntime, forbidden, 'obsolete task-local bridge');
+for (const kind of ['Admin', 'Cart', 'Order']) {
+  requireText(sources.hostComposition, `rustok_payment_ports::Payment${kind}ReadRuntime`, 'portable host runtime');
+  requireText(sources.hostComposition, `rustok_payment::in_process_payment_${kind.toLowerCase()}_read_port(`, 'host native owner factory');
+}
+requireText(sources.hostComposition, 'host.with_shared_value(selected).with_shared_value(runtime)', 'host publishes authoritative optional slot');
+for (const [source, type, validator] of [
+  [sources.adminRead,'PaymentAdminReadPort','validate_payment_collection_projection_page'],
+  [sources.cartRead,'PaymentCartReadPort','validate_reusable_payment_collection_response'],
+  [sources.orderRead,'PaymentOrderReadPort','validate_payment_order_refund_page'],
 ]) {
-  const actual = countText(sources.query, marker);
-  if (actual !== expected) {
-    failures.push(`${paths.query}: expected ${expected} occurrences of ${marker}, found ${actual}`);
-  }
+  requireText(source, `pub trait ${type}`, 'existing defining port');
+  requireText(source, validator, 'native producer uses shared proof');
+  forbidText(source, 'error = ?error', 'raw owner debug');
+  forbidText(source, 'error = %error', 'raw owner display');
 }
-
-for (const marker of [
-  '#[path = "source/rustok_payment_shim.rs"]',
-  'mod rustok_payment_shim;',
-  'use self::rustok_payment_shim as rustok_payment;',
-  'include!("../query.rs");',
-]) requireText(sources.safeSource, marker, `${paths.safeSource}: mounted Payment facade`);
-
-for (const marker of [
-  'PaymentAdminReadPort',
-  'PaymentOrderReadPort',
-  'PaymentCartReadPort',
-  'payment_read_runtime_for_current_graphql_scope',
-  'payment_read_call_context_for_current_graphql_scope',
-  'PortContext::new(',
-  '.with_deadline(std::time::Duration::from_secs(2))',
-  'context.with_channel(channel)',
-  'ReusablePaymentCollectionByCartRequest { cart_id }',
-  'LatestPaymentCollectionByOrderRequest { order_id }',
-  'ReadPaymentCollectionProjectionRequest { collection_id }',
-  'ListPaymentCollectionProjectionsRequest {',
-  'ReadRefundProjectionRequest { refund_id }',
-  'ListRefundProjectionsRequest {',
-  'pub(crate) enum PaymentError {',
-  'PaymentCollectionNotFound(PaymentQueryError)',
-  'RefundNotFound(PaymentQueryError)',
-  'Other(PaymentQueryError)',
-  'PaymentError::from_owner_port',
-  'pub(crate) fn to_string(self) -> BoundaryError',
-  'fn is_configuration_error(error: &OwnerPortError)',
-  '"payment.admin_read_configuration"',
-  '"payment.order_read_configuration"',
-  '"payment.cart_read_configuration"',
-  'PAYMENT_REQUEST_INVALID',
-  'PAYMENT_RESOURCE_NOT_FOUND',
-  'PAYMENT_STATE_CONFLICT',
-  'PAYMENT_TEMPORARILY_UNAVAILABLE',
-  'PAYMENT_RECONCILIATION_REQUIRED',
-  'PAYMENT_CONFIGURATION_ERROR',
-  'error = ?diagnostic_error',
-  'owner_detail_length',
-  'BoundaryError::Public {',
-]) requireText(sources.paymentShim, marker, `${paths.paymentShim}: owner-port facade`);
-
-for (const forbidden of [
-  '::rustok_payment::PaymentService',
-  'inner: ::rustok_payment::PaymentService',
-  'error = ?self.error',
-  'error = %self.error',
-  'message = %self.error',
-  'self.error.message',
-  'self.error.to_string()',
-  'owner_code =',
-  'provider_id =',
-  'provider_operation =',
-  'validation_message =',
-]) forbidText(sources.paymentShim, forbidden, `${paths.paymentShim}: concrete/raw Payment payload`);
-
-for (const marker of [
-  'pub struct CommercePaymentReadRuntime',
-  'admin_reads: PaymentAdminReadRuntime',
-  'order_reads: PaymentOrderReadRuntime',
-  'cart_reads: PaymentCartReadRuntime',
-  'pub fn admin_read_port(&self)',
-  'pub fn order_read_port(&self)',
-  'pub fn cart_read_port(&self)',
-  'CURRENT_COMMERCE_PAYMENT_READ_RUNTIME',
-  'CURRENT_COMMERCE_PAYMENT_READ_CALL_CONTEXT',
-  'scope_current_payment_reads',
-  'ctx.data_opt::<AuthContext>()',
-  'ctx.data_opt::<RequestContext>()',
-  'PortActor::service("rustok-commerce.graphql-payment-query")',
-]) requireText(sources.paymentRuntime, marker, `${paths.paymentRuntime}: scoped Payment runtime`);
-
-for (const marker of [
-  'mod payment_reads;',
-  'pub use payment_reads::CommercePaymentReadRuntime;',
-  'payment_reads::scope_current_payment_reads(',
-  'payment_read_runtime: CommercePaymentReadRuntime',
-  'pub fn payment_read_runtime(&self) -> CommercePaymentReadRuntime',
-  '.shared_get::<CommercePaymentReadRuntime>()',
-  'MissingHostDependency("CommercePaymentReadRuntime")',
-  'pub(crate) fn payment_read_call_context_for_current_graphql_scope(',
-  '-> (PortActor, Option<String>, Option<String>)',
-]) requireText(sources.graphqlRuntime, marker, `${paths.graphqlRuntime}: host/runtime bridge`);
-
-for (const marker of [
-  'require_host_runtime::<rustok_payment::PaymentAdminReadRuntime>(',
-  'require_host_runtime::<rustok_payment::PaymentOrderReadRuntime>(',
-  'require_host_runtime::<rustok_payment::PaymentCartReadRuntime>(',
-  'CommercePaymentReadRuntime::new(',
-]) requireText(sources.hostComposition, marker, `${paths.hostComposition}: Payment read runtime composition`);
-
-for (const marker of [
-  'mod cart_read;',
-  'PaymentCartReadPort',
-  'PaymentCartReadRuntime',
-  'ReusablePaymentCollectionByCartRequest',
-  'in_process_payment_cart_read_port',
-]) requireText(sources.paymentLib, marker, `${paths.paymentLib}: cart read exports`);
-
-for (const marker of [
-  'pub trait PaymentCartReadPort',
-  'pub struct PaymentCartReadRuntime',
-  'context.require_policy(PortCallPolicy::read())',
-  '.find_reusable_collection_by_cart(tenant_id, request.cart_id)',
-  '"payment.cart_read_configuration"',
-  '"payment.cart_read_unavailable"',
-  'error_variant',
-  'cart_id_non_nil',
-]) requireText(sources.cartRead, marker, `${paths.cartRead}: Payment cart owner read`);
-for (const forbidden of ['error = ?error', 'error = %error']) {
-  forbidText(sources.cartRead, forbidden, `${paths.cartRead}: raw owner error`);
-}
-
-for (const marker of [
-  'pub trait PaymentAdminReadPort',
-  'context.require_policy(PortCallPolicy::read())',
-  '"payment.admin_read_configuration"',
-  '"payment.admin_read_unavailable"',
-]) requireText(sources.adminRead, marker, `${paths.adminRead}: Payment admin owner read`);
-forbidText(sources.adminRead, 'error = ?error', `${paths.adminRead}: raw owner debug`);
-forbidText(sources.adminRead, 'error = %error', `${paths.adminRead}: raw owner display`);
-
-for (const marker of [
-  'pub trait PaymentOrderReadPort',
-  '.find_latest_collection_by_order(tenant_id, request.order_id)',
-  '"payment.order_read_configuration"',
-  '"payment.order_read_unavailable"',
-]) requireText(sources.orderRead, marker, `${paths.orderRead}: Payment order owner read`);
-
-for (const marker of [
-  'pub struct PaymentService',
-  'pub async fn find_reusable_collection_by_cart(',
-  'pub async fn find_latest_collection_by_order(',
-  'pub async fn get_collection(',
-  'pub async fn list_collections(',
-  'pub async fn get_refund(',
-  'pub async fn list_refunds(',
-]) requireText(sources.ownerService, marker, `${paths.ownerService}: preserved owner service methods`);
+for (const marker of ['validate_payment_collection_projection_response','validate_payment_order_refund_page','response.order_id == request.order_id','distinct_non_nil','row.tenant_id == tenant']) requireText(sources.proof,marker,'portable projection proof');
+for (const marker of ['pub struct PaymentService','pub async fn find_reusable_collection_by_cart(', 'pub async fn find_latest_collection_by_order(', 'pub async fn list_refunds(']) requireText(sources.ownerService,marker,'preserved native owner');
 
 const expectedSourceContract = {
   query_resolver_source_changed: false,
@@ -293,12 +183,12 @@ if (!Array.isArray(evidence.execution) || evidence.execution.length !== 0) {
 for (const marker of [
   '# Commerce GraphQL payment query owner-port and error safety',
   'Status: `source_closed_unvalidated`',
-  '`PaymentCartReadPort` / `PaymentCartReadRuntime` are the only new Payment owner API',
+  'direct selected public Payment projections',
   '`CommercePaymentReadRuntime`',
   '`PAYMENT_TEMPORARILY_UNAVAILABLE`',
   '`PAYMENT_RECONCILIATION_REQUIRED`',
   'The broad Commerce topology P0 remains open',
-  'No compile, runtime, mounted GraphQL, remote-adapter, or parity evidence is claimed.',
+  'Historical source status',
 ]) requireText(sources.document, marker, `${paths.document}: truthful source contract`);
 
 requireText(

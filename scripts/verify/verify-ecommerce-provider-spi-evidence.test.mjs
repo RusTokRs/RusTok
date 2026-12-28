@@ -329,7 +329,9 @@ const createFixtureRoot = ({
     providerSource ?? readFileSync(join(process.cwd(), 'crates/modules/rustok-payment/src/providers.rs'), 'utf8'),
   );
   for (const sourcePath of [
-    'crates/modules/rustok-commerce/src/services/checkout.rs',
+    'crates/modules/rustok-commerce/src/services/checkout_payment_stages.rs',
+    'crates/modules/rustok-commerce/src/services/checkout_fulfillment_stages.rs',
+    'crates/modules/rustok-payment/src/checkout_execution/capture_provider.rs',
     'crates/modules/rustok-commerce/src/services/payment_orchestration.rs',
     'crates/modules/rustok-commerce/src/services/journaled_payment_provider.rs',
   ]) {

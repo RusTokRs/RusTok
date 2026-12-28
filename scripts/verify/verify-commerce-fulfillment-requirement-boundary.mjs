@@ -36,7 +36,7 @@ const checkoutCatalog = read(
   'crates/modules/rustok-commerce/src/services/checkout_catalog.rs',
 );
 const directCheckout = read(
-  'crates/modules/rustok-commerce/src/services/checkout.rs',
+  'crates/modules/rustok-commerce/src/services/checkout_plan_builder.rs',
 );
 const planJournal = read(
   'crates/modules/rustok-commerce/src/services/checkout_order_plan.rs',
@@ -48,7 +48,7 @@ const storefrontRest = read(
   'crates/modules/rustok-commerce/src/controllers/store/line_item_resolution.rs',
 );
 const storefrontGraphql = read(
-  'crates/modules/rustok-commerce/src/graphql/mutations/helpers.rs',
+  'crates/modules/rustok-commerce/src/storefront_cart_runtime.rs',
 );
 const graphqlShipping = read(
   'crates/modules/rustok-commerce/src/graphql/mutations/typed_shipping_option_helper.rs',
@@ -105,7 +105,7 @@ requireText(
 );
 requireText(
   cartService,
-  'in_process_shipping_option_read_port(',
+  'CartShippingRuntime::default().reader()',
   'Cart shipping port composition',
 );
 requireText(
@@ -156,7 +156,7 @@ for (const marker of [
 requireText(
   directCheckout,
   'super::checkout_catalog::validate_variant_line(',
-  'Direct checkout shares fulfillment preflight',
+  'Staged checkout shares fulfillment preflight',
 );
 for (const marker of [
   'OrderLineFulfillmentRequirement::Physical',

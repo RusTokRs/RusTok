@@ -51,6 +51,7 @@
   ],
   "disclosure_reader": {
     "method": "can_disclose_public_gone",
+    "storage_binding": "StorageScope",
     "result": "boolean_only",
     "latest_generation_only": true,
     "currently_deleted_topic_required": true,

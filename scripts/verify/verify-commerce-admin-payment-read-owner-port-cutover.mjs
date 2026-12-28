@@ -20,18 +20,17 @@ const forbidText = (source, text, label) => {
 
 const adminMod = read("crates/modules/rustok-commerce/src/controllers/admin/mod.rs");
 const mounted = read("crates/modules/rustok-commerce/src/controllers/admin/payments_owner_reads.rs");
-const legacy = read("crates/modules/rustok-commerce/src/controllers/admin/payments.rs");
 const httpRuntime = read("crates/modules/rustok-commerce/src/controllers/mod.rs");
 const paymentLib = read("crates/modules/rustok-payment/src/lib.rs");
 const ownerRead = read("crates/modules/rustok-payment/src/admin_read.rs");
 const openapi = read("crates/modules/rustok-commerce/src/openapi.rs");
 const plan = read("crates/modules/rustok-commerce/docs/implementation-plan.md");
 
-requireText(adminMod, '#[path = "payments.rs"]\nmod payments_legacy;', "legacy payment module alias");
 requireText(adminMod, '#[path = "payments_owner_reads.rs"]\npub mod payments;', "mounted payment owner read module");
 
 requireText(paymentLib, "mod admin_read;", "Payment admin read module registration");
-requireText(paymentLib, "PaymentAdminReadPort, PaymentAdminReadRuntime", "Payment admin read exports");
+requireText(paymentLib, "PaymentAdminReadPort", "Payment owner read export");
+requireText(read("crates/modules/rustok-payment/ports/src/admin_read.rs"), "pub struct PaymentAdminReadRuntime", "portable Payment read carrier");
 requireText(ownerRead, "pub trait PaymentAdminReadPort", "Payment admin read owner port");
 requireText(ownerRead, "pub struct PaymentAdminReadRuntime", "Payment admin read runtime");
 requireText(ownerRead, "context.require_policy(PortCallPolicy::read())", "read deadline policy admission");
@@ -41,7 +40,6 @@ requireText(ownerRead, ".get_collection(", "owner collection detail delegation")
 requireText(ownerRead, ".list_refunds(", "owner refund list delegation");
 requireText(ownerRead, ".get_refund(", "owner refund detail delegation");
 
-requireText(mounted, "pub use super::payments_legacy::*;", "legacy mutation/OpenAPI compatibility re-export");
 requireText(mounted, "runtime\n        .payment_admin_read_port()", "mounted owner read runtime call");
 requireText(mounted, ".list_payment_collection_projections(", "mounted collection list owner call");
 requireText(mounted, ".read_payment_collection_projection(", "mounted collection detail owner call");
@@ -54,23 +52,9 @@ requireText(mounted, "Permission::PAYMENTS_READ", "read permission preservation"
 forbidText(mounted, "PaymentService", "concrete Payment service in mounted read adapter");
 forbidText(mounted, "runtime.db_clone()", "Commerce DB access in mounted read adapter");
 
-for (const mutation of [
-  "authorize_payment_collection",
-  "capture_payment_collection",
-  "cancel_payment_collection",
-  "create_refund",
-  "complete_refund",
-  "cancel_refund",
-]) {
-  requireText(legacy, `pub async fn ${mutation}`, `legacy mutation source ${mutation}`);
-}
-
-requireText(httpRuntime, "payment_admin_read_runtime: rustok_payment::PaymentAdminReadRuntime", "Commerce payment admin read runtime field");
+requireText(httpRuntime, "payment_admin_read_runtime: rustok_payment_ports::PaymentAdminReadRuntime", "Commerce payment admin read runtime field");
 for (const [type, name] of [
   ["PaymentProviderRegistry", "PaymentProviderRegistry"],
-  ["rustok_payment::PaymentAdminReadRuntime", "PaymentAdminReadRuntime"],
-  ["rustok_payment::PaymentAdminCollectionCommandRuntime", "PaymentAdminCollectionCommandRuntime"],
-  ["rustok_payment::PaymentAdminRefundCommandRuntime", "PaymentAdminRefundCommandRuntime"],
 ]) {
   const required = new RegExp(
     `runtime\\s*\\.shared_get::<${type}>\\(\\)\\s*\\.ok_or\\(\\s*CommerceControllerError::MissingHostDependency\\(\\s*"${name}"\\s*,?\\s*\\)\\s*,?\\s*\\)\\?`,
@@ -79,7 +63,16 @@ for (const [type, name] of [
     throw new Error(`mounted Commerce HTTP must require ${name} from host composition`);
   }
 }
+requireText(httpRuntime, "selected_payment_admin_collection_command_from_host(runtime)", "selected collection commands");
+requireText(httpRuntime, "selected_payment_admin_refund_command_from_host(runtime)", "selected refund commands");
 requireText(httpRuntime, "fn payment_admin_read_port", "Commerce payment admin read port accessor");
+requireText(httpRuntime, "selected_payment_admin_read_from_host(runtime)", "authoritative HTTP read selection");
+for (const marker of ["validate_payment_collection_projection_page", "validate_payment_collection_projection_response",
+  "validate_refund_projection_page", "validate_refund_projection_response"]) {
+  requireText(mounted, marker, "shared consumer response proof");
+  requireText(ownerRead, marker, "shared owner response proof");
+}
+
 
 for (const operation of [
   "crate::controllers::admin::list_payment_collections",

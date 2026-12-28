@@ -91,9 +91,15 @@ async fn range_move_compares_uncommitted_inherited_base_visibility() {
     port.require_transaction = true;
     let (db, source, target) = fixture(&port).await;
     let txn = db.begin().await.unwrap();
-    validate_equal_access_in_tx(&port, &txn, port.tenant, &source, &target)
-        .await
-        .unwrap();
+    validate_equal_access_in_tx(
+        &port,
+        &txn,
+        StorageScope::try_from(port.tenant).unwrap(),
+        &source,
+        &target,
+    )
+    .await
+    .unwrap();
     forum_category_policy::ActiveModel {
         category_id: Set(port.parent),
         tenant_id: Set(port.tenant),
@@ -105,7 +111,7 @@ async fn range_move_compares_uncommitted_inherited_base_visibility() {
     .await
     .unwrap();
     assert!(
-        matches!(validate_equal_access_in_tx(&port, &txn, port.tenant, &source, &target).await, Err(ForumError::Validation(message)) if message == "Forum reply range move requires exactly equal effective base visibility")
+        matches!(validate_equal_access_in_tx(&port, &txn, StorageScope::try_from(port.tenant).unwrap(), &source, &target).await, Err(ForumError::Validation(message)) if message == "Forum reply range move requires exactly equal effective base visibility")
     );
     txn.rollback().await.unwrap();
 }
@@ -126,7 +132,7 @@ async fn range_move_compares_inherited_richer_visibility_not_just_topic_layers()
     .await
     .unwrap();
     assert!(
-        matches!(validate_equal_access_in_tx(&port, &txn, port.tenant, &source, &target).await, Err(ForumError::Validation(message)) if message == "Forum reply range move requires exactly equal effective visibility policy")
+        matches!(validate_equal_access_in_tx(&port, &txn, StorageScope::try_from(port.tenant).unwrap(), &source, &target).await, Err(ForumError::Validation(message)) if message == "Forum reply range move requires exactly equal effective visibility policy")
     );
     txn.rollback().await.unwrap();
 }
@@ -147,12 +153,19 @@ async fn range_move_compares_inherited_reply_creation_and_propagates_provider_fa
     .await
     .unwrap();
     assert!(
-        matches!(validate_equal_access_in_tx(&port, &txn, port.tenant, &source, &target).await, Err(ForumError::Validation(message)) if message == "Forum reply range move requires exactly equal effective reply-create policy")
+        matches!(validate_equal_access_in_tx(&port, &txn, StorageScope::try_from(port.tenant).unwrap(), &source, &target).await, Err(ForumError::Validation(message)) if message == "Forum reply range move requires exactly equal effective reply-create policy")
     );
     port.calls.lock().unwrap().clear();
     port.fail_at = Some("parents");
     assert!(matches!(
-        validate_equal_access_in_tx(&port, &txn, port.tenant, &source, &target).await,
+        validate_equal_access_in_tx(
+            &port,
+            &txn,
+            StorageScope::try_from(port.tenant).unwrap(),
+            &source,
+            &target
+        )
+        .await,
         Err(ForumError::CapabilityFailure { .. })
     ));
     txn.rollback().await.unwrap();

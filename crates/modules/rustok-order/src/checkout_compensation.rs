@@ -4,7 +4,6 @@ use async_trait::async_trait;
 use rustok_api::{PortCallPolicy, PortContext, PortError};
 use rustok_core::events::TransactionalEventBus;
 use sea_orm::{DatabaseConnection, DatabaseTransaction};
-use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::{
@@ -13,7 +12,8 @@ use crate::{
     ReadCheckoutOrderIdentityByOperationRequest,
 };
 
-use crate::services::cancellation::{LocalOrderCancellationEffect, OrderCancellationScope};
+use crate::services::cancellation::NativeOrderCancellationEffect;
+use rustok_order_ports::{LocalCheckoutOrderCompensationEffect, OrderCancellationScope};
 
 const ORDER_COMPENSATION_OWNER: &str = "rustok_order.checkout_compensation";
 const ORDER_COMPENSATION_BOUNDARY: &str = "checkout_order_compensation_port";
@@ -47,48 +47,10 @@ struct OrderCompensationOrderErrorFacts {
     opaque_payload_present: bool,
 }
 
-#[async_trait]
-pub trait CheckoutOrderCompensationPort: Send + Sync {
-    async fn compensate_checkout_order(
-        &self,
-        context: PortContext,
-        request: CheckoutOrderCompensationRequest,
-    ) -> Result<Option<CheckoutOrderCompensationSnapshot>, PortError>;
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct CheckoutOrderCompensationRequest {
-    pub checkout_operation_id: Uuid,
-    pub cart_id: Uuid,
-    pub expected_order_id: Option<Uuid>,
-    pub reason: Option<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct CheckoutOrderCompensationSnapshot {
-    pub order_id: Uuid,
-    pub status: String,
-}
-
-impl CheckoutOrderCompensationSnapshot {
-    pub fn status_kind(&self) -> OrderStatusKind {
-        OrderStatusKind::from_raw(self.status.as_str())
-    }
-}
-
-/// An effect configured by the embedded host, not by checkout request data.
-/// Runs after Order verifies unpaid cancellation under its lock. The effect
-/// may use only this transaction; no remote calls or concurrent release trigger.
-#[async_trait]
-pub trait LocalCheckoutOrderCompensationEffect: Send + Sync {
-    async fn apply(
-        &self,
-        txn: &DatabaseTransaction,
-        context: &PortContext,
-        request: &CheckoutOrderCompensationRequest,
-        scope: &OrderCancellationScope,
-    ) -> Result<(), PortError>;
-}
+pub use rustok_order_ports::{
+    CheckoutOrderCompensationPort, CheckoutOrderCompensationRequest,
+    CheckoutOrderCompensationSnapshot,
+};
 
 enum CancellationFailure {
     Order(OrderError),
@@ -102,13 +64,13 @@ impl From<OrderError> for CancellationFailure {
 }
 
 struct BoundCompensationEffect<'a> {
-    effect: &'a dyn LocalCheckoutOrderCompensationEffect,
+    effect: &'a dyn LocalCheckoutOrderCompensationEffect<DatabaseTransaction>,
     context: &'a PortContext,
     request: &'a CheckoutOrderCompensationRequest,
 }
 
 #[async_trait]
-impl LocalOrderCancellationEffect for BoundCompensationEffect<'_> {
+impl NativeOrderCancellationEffect for BoundCompensationEffect<'_> {
     type Error = CancellationFailure;
 
     async fn apply(
@@ -126,7 +88,7 @@ impl LocalOrderCancellationEffect for BoundCompensationEffect<'_> {
 pub struct InProcessCheckoutOrderCompensationPort {
     order_service: OrderService,
     identity_port: Arc<dyn CheckoutOrderIdentityPort>,
-    effect: Option<Arc<dyn LocalCheckoutOrderCompensationEffect>>,
+    effect: Option<Arc<dyn LocalCheckoutOrderCompensationEffect<DatabaseTransaction>>>,
 }
 
 impl InProcessCheckoutOrderCompensationPort {
@@ -158,7 +120,7 @@ impl InProcessCheckoutOrderCompensationPort {
     pub(crate) fn with_local_effect(
         db: DatabaseConnection,
         event_bus: TransactionalEventBus,
-        effect: Arc<dyn LocalCheckoutOrderCompensationEffect>,
+        effect: Arc<dyn LocalCheckoutOrderCompensationEffect<DatabaseTransaction>>,
     ) -> Self {
         Self {
             effect: Some(effect),

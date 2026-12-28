@@ -20,7 +20,8 @@ fn graphql_route_resolution_rechecks_exact_category_visibility() {
     for marker in [
         "forum_storefront_category_route",
         ".category_route_service(db.clone())",
-        "Some(tenant.default_locale.as_str())",
+        "StorageScope::graphql(ctx, None)?",
+        ".resolve(storage, &locale, &slug, Some(default_locale))",
         "runtime.category_audience_read_service(db.clone())",
         "ForumCategoryReadOperation::SelectedCategory",
         "ForumCategoryReadTransport::Graphql",
@@ -32,6 +33,7 @@ fn graphql_route_resolution_rechecks_exact_category_visibility() {
     }
     assert!(!source.contains("pub alias_id"));
     assert!(!source.contains("pub alias_reason"));
+    assert!(!source.contains("tenant_id"));
 }
 
 #[test]
@@ -62,7 +64,8 @@ fn native_route_resolution_uses_trusted_context_and_same_owners() {
         .next()
         .unwrap();
     assert!(!route.contains("access_token"));
-    assert!(!route.contains("tenant_id: String"));
+    assert!(route.contains("StorageScope::admitted(&tenant, auth.as_ref(), None)"));
+    assert!(!route.contains("tenant_id"));
 }
 
 #[test]
@@ -98,7 +101,7 @@ fn public_dto_and_adapters_have_graphql_native_parity() {
     ] {
         assert!(model.contains(marker), "missing model marker: {marker}");
     }
-    assert!(graphql.contains("forumStorefrontCategoryRoute"));
+    assert!(graphql.contains("forumStorefrontCategoryRoute(locale: $locale, slug: $slug)"));
     assert!(graphql.contains("categoryId locale slug path"));
     assert!(native.contains("map_native_category_route_resolution"));
     assert!(transport.contains("resolve_storefront_category_route"));

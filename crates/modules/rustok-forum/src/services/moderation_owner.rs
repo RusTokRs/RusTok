@@ -237,7 +237,12 @@ impl ModerationService {
         self.audience
             .require_topic_in_tx(&txn, tenant_id, topic_id, &security, context)
             .await?;
-        let topic = TopicService::find_topic_for_update_in_tx(&txn, tenant_id, topic_id).await?;
+        let topic = TopicService::find_topic_for_update_in_tx(
+            &txn,
+            super::storage_scope(tenant_id)?,
+            topic_id,
+        )
+        .await?;
         match topic.status {
             TopicStatus::Archived => return Err(ForumError::TopicArchived),
             TopicStatus::Pending => return Err(ForumError::TopicAwaitingModeration),
@@ -303,7 +308,12 @@ impl ModerationService {
         self.audience
             .require_topic_in_tx(&txn, tenant_id, topic_id, &security, context)
             .await?;
-        let topic = TopicService::find_topic_for_update_in_tx(&txn, tenant_id, topic_id).await?;
+        let topic = TopicService::find_topic_for_update_in_tx(
+            &txn,
+            super::storage_scope(tenant_id)?,
+            topic_id,
+        )
+        .await?;
         let current = topic.status;
         current.validate_transition(&target)?;
 
@@ -693,7 +703,12 @@ impl ModerationService {
         self.audience
             .require_topic_in_tx(&txn, tenant_id, topic_id, &security, context)
             .await?;
-        let topic = TopicService::find_topic_for_update_in_tx(&txn, tenant_id, topic_id).await?;
+        let topic = TopicService::find_topic_for_update_in_tx(
+            &txn,
+            super::storage_scope(tenant_id)?,
+            topic_id,
+        )
+        .await?;
         match topic.status {
             TopicStatus::Archived => return Err(ForumError::TopicArchived),
             TopicStatus::Pending => return Err(ForumError::TopicAwaitingModeration),
@@ -732,8 +747,12 @@ impl ModerationService {
         // committed between a pre-transaction check and this write cannot
         // slip through.
         lock_category_tree_in_tx(&txn, tenant_id).await?;
-        let locked_topic =
-            TopicService::find_topic_for_update_in_tx(&txn, tenant_id, topic_id).await?;
+        let locked_topic = TopicService::find_topic_for_update_in_tx(
+            &txn,
+            super::storage_scope(tenant_id)?,
+            topic_id,
+        )
+        .await?;
         if is_exact_topic_author(&security, locked_topic.author_id) {
             // The author path is an owned update, not an identity-only
             // bypass: a user whose forum role was revoked must not keep
@@ -845,8 +864,12 @@ impl ModerationService {
         // committed between a pre-transaction check and this write cannot
         // slip through.
         lock_category_tree_in_tx(&txn, tenant_id).await?;
-        let locked_topic =
-            TopicService::find_topic_for_update_in_tx(&txn, tenant_id, topic_id).await?;
+        let locked_topic = TopicService::find_topic_for_update_in_tx(
+            &txn,
+            super::storage_scope(tenant_id)?,
+            topic_id,
+        )
+        .await?;
         if is_exact_topic_author(&security, locked_topic.author_id) {
             // The author path is an owned update, not an identity-only
             // bypass: a user whose forum role was revoked must not keep
@@ -920,7 +943,12 @@ impl ModerationService {
         self.audience
             .require_reply_in_tx(&txn, tenant_id, reply_id, topic_id, &security, context)
             .await?;
-        let topic = TopicService::find_topic_for_update_in_tx(&txn, tenant_id, topic_id).await?;
+        let topic = TopicService::find_topic_for_update_in_tx(
+            &txn,
+            super::storage_scope(tenant_id)?,
+            topic_id,
+        )
+        .await?;
         lock_topic_solution_scopes_in_tx(
             &txn,
             crate::services::storage_scope(tenant_id)?,

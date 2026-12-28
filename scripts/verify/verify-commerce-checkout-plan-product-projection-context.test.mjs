@@ -23,7 +23,6 @@ const paths = {
   cart: 'crates/modules/rustok-commerce/src/storefront_cart_runtime.rs',
   plan: 'crates/modules/rustok-commerce/src/services/checkout_plan_builder.rs',
   catalog: 'crates/modules/rustok-commerce/src/services/checkout_catalog.rs',
-  direct: 'crates/modules/rustok-commerce/src/services/checkout.rs',
 };
 
 function verify(mutate = () => {}) {
@@ -80,15 +79,12 @@ test('the shared helper must select the exact requested UUID, not any available 
   assert.match(result.stderr, /exact selected UUID membership/);
 });
 
-test('direct checkout cannot bypass the shared Cart admission', () => {
+test('staged checkout cannot bypass shared Cart demand admission', () => {
   const result = verify((sources) => {
-    sources.direct = sources.direct.replaceAll(
-      'super::checkout_catalog::variant_demands(cart)?',
-      'unchecked_demands(cart)?',
-    );
+    sources.plan = sources.plan.replaceAll('super::checkout_catalog::variant_demands(cart)?', 'unchecked_demands(cart)?');
   });
   assert.equal(result.status, 1);
-  assert.match(result.stderr, /direct demand admission/);
+  assert.match(result.stderr, /demand/i);
 });
 
 test('guest delegation cannot be represented by a fabricated User actor', () => {

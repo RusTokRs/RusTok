@@ -8,6 +8,7 @@ mod cart_read;
 mod collection;
 mod dto;
 mod order_read;
+mod read_proof;
 
 pub use admin_collection_command::*;
 pub use admin_read::*;
@@ -17,3 +18,4 @@ pub use cart_read::*;
 pub use collection::*;
 pub use dto::*;
 pub use order_read::*;
+pub use read_proof::*;

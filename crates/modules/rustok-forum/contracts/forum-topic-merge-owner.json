@@ -144,7 +144,6 @@
     "solution_resolution_field": "mergeForumTopicResolvingSolution",
     "module_enablement_required": true,
     "required_permission": "forum_topics:manage",
-    "tenant_is_routed_and_optional_argument_is_assertion_only": true,
     "merge_input_type": "MergeForumTopicGraphqlInput",
     "merge_result_type": "GqlForumTopicMerge",
     "solution_resolution_input_type": "ResolveForumTopicMergeSolutionGraphqlInput",
@@ -156,7 +155,12 @@
     "resolvers_call_same_owner_service": true,
     "commands_inherit_cross_category_owner_policy_without_schema_change": true,
     "mutation_follows_canonical_source_alias": false,
-    "target_topic_hydration_after_command": false
+    "target_topic_hydration_after_command": false,
+    "storage_scope_source": "authenticated_request",
+    "arguments": [
+      "targetTopicId",
+      "input"
+    ]
   },
   "admin_ui": {
     "task": "FORUM-21N",

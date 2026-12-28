@@ -17,6 +17,9 @@ fn graphql_schema_exposes_topic_slug_rename_command() {
     .extension(ForumGraphqlErrorExtension)
     .finish();
     let sdl = schema.sdl();
+    assert!(sdl.contains(
+        "renameForumTopicSlug(topicId: UUID!, input: RenameForumTopicSlugGraphqlInput!)"
+    ));
 
     for marker in [
         "renameForumTopicSlug",
@@ -40,12 +43,12 @@ fn graphql_schema_exposes_topic_slug_rename_command() {
 }
 
 #[test]
-fn graphql_rename_adapter_uses_routed_tenant_update_scope_and_owner_service() {
+fn graphql_rename_adapter_uses_admitted_storage_and_owner_service() {
     for marker in [
         "require_module_enabled(ctx, MODULE_SLUG).await?",
         "Permission::FORUM_TOPICS_UPDATE",
         "Permission denied: forum_topics:update required",
-        "resolve_tenant_scope",
+        "StorageScope::graphql(ctx, None)?",
         "super::forum_graphql_runtime(ctx)",
         ".topic_service(",
         ".rename_slug(",
@@ -67,6 +70,7 @@ fn graphql_rename_adapter_uses_routed_tenant_update_scope_and_owner_service() {
         "resolve_canonical_topic",
         "ForumTopicMergeService",
         "ForumTopicMergeRouteBackfillService",
+        "tenant_id",
     ] {
         assert!(
             !TOPIC_SLUG_RENAME_GRAPHQL.contains(forbidden),

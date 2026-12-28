@@ -9,13 +9,13 @@ use std::sync::Arc;
 use async_graphql::{EmptyMutation, EmptySubscription, Schema, Value};
 use async_trait::async_trait;
 use rustok_api::{
-    AuthContext, HostRuntimeContext, Permission, PortError, SharedStaticModuleSettingsReader,
-    StaticModuleSettingsReader, StaticModuleSettingsSnapshot, TenantContext,
-    graphql::GraphqlRuntimeInputs,
+    AuthContext, HostRuntimeContext, Permission, PortError, RequestContext,
+    SharedStaticModuleSettingsReader, StaticModuleSettingsReader, StaticModuleSettingsSnapshot,
+    StorageScope, TenantContext, graphql::GraphqlRuntimeInputs,
 };
 use rustok_forum::{
-    ForumCategoryAudienceReadService, ForumError, ForumQuery, ForumSettingsProviders,
-    ForumTaxonomyPort,
+    ForumCategoryAudienceReadService, ForumCategoryRouteService, ForumError, ForumQuery,
+    ForumSettingsProviders, ForumTaxonomyPort,
     entities::*,
     graphql::{ForumGraphqlErrorExtension, attach_schema_data},
 };
@@ -153,7 +153,12 @@ async fn fixture_with_permissions(
 #[tokio::test]
 async fn graphql_injected_category_route_resolves_alias_and_canonical_metadata() {
     let port = TestTaxonomy::new();
-    let (_, schema) = fixture(&port, true).await;
+    let (db, schema) = fixture(&port, true).await;
+    assert!(
+        schema
+            .sdl()
+            .contains("forumStorefrontCategoryRoute(locale: String!, slug: String!)")
+    );
     for (slug, disposition) in [("help", "CANONICAL"), ("old-help", "REDIRECT")] {
         let response = schema.execute(format!("{{ result: forumStorefrontCategoryRoute(locale: \"en\", slug: \"{slug}\") {{ disposition canonical {{ categoryId slug path }} }} }}")).await;
         assert!(response.errors.is_empty(), "{:?}", response.errors);
@@ -164,9 +169,35 @@ async fn graphql_injected_category_route_resolves_alias_and_canonical_metadata()
             }})
         );
     }
-    let calls = port.calls.lock().unwrap();
-    for operation in ["route", "parents", "snapshots"] {
-        assert!(calls.contains(&operation), "{calls:?}");
+    {
+        let calls = port.calls.lock().unwrap();
+        for operation in ["route", "parents", "snapshots"] {
+            assert!(calls.contains(&operation), "{calls:?}");
+        }
+    }
+
+    let now = chrono::Utc::now();
+    forum_category_lifecycle::ActiveModel {
+        category_id: Set(port.category),
+        tenant_id: Set(port.tenant),
+        archived_at: Set(now.into()),
+        updated_at: Set(now.into()),
+    }
+    .insert(&db)
+    .await
+    .unwrap();
+
+    for slug in ["help", "old-help"] {
+        let response = schema
+            .execute(format!(
+                "{{ result: forumStorefrontCategoryRoute(locale: \"en\", slug: \"{slug}\") {{ disposition }} }}"
+            ))
+            .await;
+        assert!(response.errors.is_empty(), "{:?}", response.errors);
+        assert_eq!(
+            response.data.into_json().unwrap(),
+            serde_json::json!({"result": null})
+        );
     }
 }
 
@@ -201,6 +232,24 @@ async fn graphql_configured_provider_failures_are_typed_redacted_and_never_null(
         assert_eq!(extensions.get("retryAfter"), Some(&Value::from(5)));
         assert!(port.calls.lock().unwrap().contains(&operation));
     }
+}
+
+#[tokio::test]
+async fn category_redirect_rejects_a_provider_target_outside_the_storage_scope() {
+    let port = TestTaxonomy::new();
+    let (db, _) = fixture(&port, true).await;
+    let other_port = TestTaxonomy {
+        tenant: Uuid::new_v4(),
+        calls: Default::default(),
+        ..port
+    };
+    let storage = StorageScope::try_from(other_port.tenant).unwrap();
+    let routes = ForumCategoryRouteService::new(db).with_port(Arc::new(other_port.clone()));
+    assert!(matches!(
+        routes.resolve(storage, "en", "old-help", None).await,
+        Err(ForumError::CategoryRouteNotFound)
+    ));
+    assert_eq!(other_port.calls.lock().unwrap().as_slice(), &["route"]);
 }
 
 #[tokio::test]
@@ -289,11 +338,22 @@ async fn composed_audience_reader_uses_provider_metadata_and_propagates_hierarch
 }
 
 #[tokio::test]
-async fn cross_tenant_route_request_does_not_reach_the_provider() {
+async fn mismatched_route_request_context_does_not_reach_the_provider() {
     let port = TestTaxonomy::new();
     let (_, schema) = fixture(&port, true).await;
-    let foreign = Uuid::new_v4();
-    let response = schema.execute(format!("{{ result: forumStorefrontCategoryRoute(tenantId: \"{foreign}\", locale: \"en\", slug: \"help\") {{ disposition }} }}")).await;
+    let request = async_graphql::Request::new(
+        "{ result: forumStorefrontCategoryRoute(locale: \"en\", slug: \"help\") { disposition } }",
+    )
+    .data(RequestContext {
+        tenant_id: Uuid::new_v4(),
+        user_id: None,
+        channel_id: None,
+        channel_slug: None,
+        channel_resolution_source: None,
+        locale: "en".into(),
+        correlation_id: "forum-route-wiring".into(),
+    });
+    let response = schema.execute(request).await;
     assert_eq!(response.errors.len(), 1, "{:?}", response.errors);
     assert!(port.calls.lock().unwrap().is_empty());
 }

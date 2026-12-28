@@ -6,7 +6,7 @@ use rustok_inventory_ports::{
     InventoryIdentityReservationAdoptionSnapshot, InventoryReservationIdentityPort,
     MAX_RESERVATION_ADOPTION_ITEMS,
 };
-use rustok_order::OrderStatusKind;
+use rustok_order_ports::OrderStatusKind;
 use sea_orm::{
     ColumnTrait, Condition, ConnectionTrait, DatabaseConnection, EntityTrait, QueryFilter,
     QueryOrder, Set, TransactionTrait,
@@ -126,6 +126,14 @@ impl CheckoutInventoryOrderAdoptionService {
         }
     }
 
+    pub fn with_order_identity_read_port(
+        mut self,
+        port: Arc<dyn rustok_order_ports::CheckoutOrderIdentityPort>,
+    ) -> Self {
+        self.operation_journal = self.operation_journal.with_order_identity_read_port(port);
+        self
+    }
+
     pub fn with_lease_seconds(mut self, lease_seconds: i64) -> Self {
         self.lease_seconds = lease_seconds;
         self
@@ -140,7 +148,7 @@ impl CheckoutInventoryOrderAdoptionService {
         context: PortContext,
         operation_id: Uuid,
         lease_owner: impl Into<String>,
-        order: &rustok_order::OrderResponse,
+        order: &rustok_order_ports::OrderResponse,
     ) -> CheckoutInventoryOrderAdoptionResult<Vec<CheckoutInventoryOrderAdoption>> {
         context
             .require_policy(PortCallPolicy::write())
@@ -175,7 +183,17 @@ impl CheckoutInventoryOrderAdoptionService {
                 self.lease_seconds,
             )
             .await?;
-        validate_order_provenance(tenant_id, operation_id, order)?;
+        if order.tenant_id != tenant_id {
+            return Err(CheckoutInventoryOrderAdoptionError::Conflict(
+                "checkout Order belongs to another tenant".into(),
+            ));
+        }
+        // Before Inventory can change anything, the same selected owner must
+        // attest to the exact durable Cart/Order binding (or journal already holds it).
+        self.operation_journal
+            .verify_order_binding(&operation, order.id)
+            .await
+            .map_err(|error| after_owner_commit(error.into()))?;
 
         if operation.status != CheckoutOperationStatus::Executing.as_str() {
             return Err(CheckoutInventoryOrderAdoptionError::Conflict(format!(
@@ -476,7 +494,7 @@ impl CheckoutInventoryOrderAdoptionService {
         &self,
         tenant_id: Uuid,
         operation_id: Uuid,
-        order: &rustok_order::OrderResponse,
+        order: &rustok_order_ports::OrderResponse,
     ) -> CheckoutInventoryOrderAdoptionResult<Vec<CheckoutInventoryOrderAdoption>> {
         let bindings = order_line_bindings(order)?;
         self.validate_reservation_set(tenant_id, operation_id, &bindings)
@@ -529,35 +547,8 @@ where
         .collect())
 }
 
-fn validate_order_provenance(
-    tenant_id: Uuid,
-    operation_id: Uuid,
-    order: &rustok_order::OrderResponse,
-) -> CheckoutInventoryOrderAdoptionResult<()> {
-    // INVARIANT: cross-module order contract validation ensures foreign order response matches checkout tenant.
-    if order.tenant_id != tenant_id {
-        return Err(CheckoutInventoryOrderAdoptionError::Conflict(format!(
-            "order {} belongs to another tenant",
-            order.id
-        )));
-    }
-    let source_operation = order
-        .metadata
-        .get("checkout")
-        .and_then(|checkout| checkout.get("operation_id"))
-        .and_then(Value::as_str)
-        .and_then(|value| Uuid::parse_str(value).ok());
-    if source_operation != Some(operation_id) {
-        return Err(CheckoutInventoryOrderAdoptionError::Conflict(format!(
-            "order {} is not attributed to checkout operation {}",
-            order.id, operation_id
-        )));
-    }
-    Ok(())
-}
-
 fn order_line_bindings(
-    order: &rustok_order::OrderResponse,
+    order: &rustok_order_ports::OrderResponse,
 ) -> CheckoutInventoryOrderAdoptionResult<Vec<OrderLineBinding>> {
     order_line_bindings_from(
         order.id,
@@ -692,6 +683,7 @@ fn local_adoption_failure(cause: &CheckoutInventoryOrderAdoptionError) -> (&'sta
             )
             | CheckoutInventoryOrderAdoptionError::OperationJournal(
                 CheckoutOperationError::Database(_)
+                    | CheckoutOperationError::OrderOwnerRead { retryable: true }
             )
     );
     (

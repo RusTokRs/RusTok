@@ -10,7 +10,7 @@ for (const [key, marker, wrong] of [
   ["runtime", "return data.region_read_port.clone()", "return native_owner()"],
   ["runtime", "ctx.data_opt::<rustok_cart::CartShippingRuntime>()", "native_cart_region_tax_policy()"],
   ["context", "tokio::time::timeout(STORE_CONTEXT_PORT_TIMEOUT, read)", "unsafe_unbounded_read(read)"],
-  ["journal", "legacy_checkout.selected_region_read_port()", "rustok_region::RegionService::new(db.clone())"],
+  ["journal", "runtime.selected_region_read_port()", "rustok_region::RegionService::new(db.clone())"],
   ["fulfillment", "from_host_shipping_option_reader(", "with_shipping_option_read_port("],
   ["dispatch", "shared_get::<Option<Tax>>()", "shared_get::<Tax>()"],
   ["dispatch", "shared_get::<Option<Region>>()", "shared_get::<Region>()"],

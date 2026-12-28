@@ -18,8 +18,8 @@ const exports = read("crates/modules/rustok-order/src/lib.rs");
 const graphqlRuntime = read(
   "crates/modules/rustok-commerce/src/graphql_runtime.rs",
 );
-const graphqlOrderShim = read(
-  "crates/modules/rustok-commerce/src/graphql/safe_query/source/rustok_order_shim.rs",
+const graphqlOrderQuery = read(
+  "crates/modules/rustok-commerce/src/graphql/query.rs",
 );
 const httpRuntime = read(
   "crates/modules/rustok-commerce/src/controllers/mod.rs",
@@ -149,68 +149,68 @@ for (const [source, value, label] of [
     "pub struct CommerceOrderReadRuntime {",
     "Commerce order runtime",
   ],
-  [graphqlRuntime, "order_reads: Arc<dyn OrderReadPort>", "runtime owner port"],
+  [graphqlRuntime, "order_reads: Option<Arc<dyn OrderReadPort>>", "runtime owner port"],
   [
     graphqlRuntime,
-    "runtime_data.order_read_runtime()",
-    "GraphQL scoped runtime",
+    "runtime.order_read_runtime()",
+    "GraphQL direct mounted runtime",
   ],
-  [graphqlRuntime, ".data_opt::<AuthContext>()", "GraphQL actor source"],
+  [graphqlOrderQuery, ".data_opt::<AuthContext>()", "GraphQL actor source"],
   [
-    graphqlRuntime,
+    graphqlOrderQuery,
     "ctx.data_opt::<RequestContext>()",
     "GraphQL request source",
   ],
-  [graphqlRuntime, "request.locale.clone()", "GraphQL resolved locale source"],
+  [graphqlOrderQuery, "request.locale.as_str()", "GraphQL resolved locale source"],
   [
-    graphqlOrderShim,
-    "order_read_runtime_for_current_graphql_scope(",
+    graphqlOrderQuery,
+    "order_read_runtime_from_context(",
     "GraphQL runtime lookup",
   ],
   [
-    graphqlOrderShim,
+    graphqlOrderQuery,
     ".read_order_projection(",
     "GraphQL order detail port call",
   ],
   [
-    graphqlOrderShim,
+    graphqlOrderQuery,
     ".list_order_projections(",
     "GraphQL order list port call",
   ],
   [
-    graphqlOrderShim,
+    graphqlOrderQuery,
     ".read_order_return_projection(",
     "GraphQL return detail port call",
   ],
   [
-    graphqlOrderShim,
+    graphqlOrderQuery,
     ".list_order_return_projections(",
     "GraphQL return list port call",
   ],
   [
-    graphqlOrderShim,
+    graphqlOrderQuery,
     ".read_order_change_projection(",
     "GraphQL change detail port call",
   ],
   [
-    graphqlOrderShim,
+    graphqlOrderQuery,
     ".list_order_change_projections(",
     "GraphQL change list port call",
   ],
   [
-    graphqlOrderShim,
-    "OrderError::OrderReturnNotFound(id)",
-    "GraphQL return error compatibility",
+    graphqlOrderQuery,
+    "Err(error) if error.kind == rustok_api::PortErrorKind::NotFound => return Ok(None)",
+    "GraphQL typed detail absence",
   ],
   [
-    graphqlOrderShim,
-    "OrderError::OrderChangeNotFound(id)",
-    "GraphQL change error compatibility",
+    graphqlOrderQuery,
+    "validate_order_change_projection_response(tenant_id, &request, &item)",
+    "GraphQL exact change identity proof",
   ],
   [httpRuntime, "fn order_read_port(&self)", "HTTP port getter"],
   [
     serverRuntime,
-    "CommerceOrderReadRuntime::in_process_with_runtime(",
+    "rustok_order::in_process_order_read_port_with_runtime(",
     "server composition using selected native Order participant",
   ],
   [adminOrders, ".list_order_projections(", "admin order list port call"],
@@ -310,7 +310,7 @@ for (const [value, label] of [
   [".get_order_change(tenant_id, change_id)", "GraphQL concrete change detail"],
   [".list_order_changes(tenant_id, input)", "GraphQL concrete change list"],
 ])
-  forbidText(graphqlOrderShim, value, label);
+  forbidText(graphqlOrderQuery, value, label);
 for (const [value, label] of [
   ["OrderService::new", "mounted admin concrete owner construction"],
   [".get_return(", "mounted admin concrete return detail"],
@@ -413,6 +413,14 @@ for (const [source, value, label] of [
 ])
   requireText(source, value, label);
 
+const current = evidence.direct_graphql_read_continuation;
+for (const key of ["direct_selected_port", "compatibility_shim_removed", "task_local_order_scope_removed", "explicit_withdrawal_authoritative", "shared_producer_consumer_scope_validation", "typed_port_error_retained"]) {
+  if (current?.[key] !== true) failures.push(`direct_graphql_read_continuation.${key} must be true`);
+}
+if (current?.embedded_fallback_allowed !== false || current?.readiness_promoted !== false)
+  failures.push("current GraphQL evidence cannot imply embedded fallback or readiness promotion");
+// The earlier source-only checkpoint below is historical; it is not the
+// authority for current host selection or current scoped tests.
 const operationNames = evidence.operations
   ?.map((operation) => operation.name)
   .join(",");

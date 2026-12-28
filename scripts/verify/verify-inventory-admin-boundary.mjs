@@ -375,7 +375,7 @@ function assertCommercePublicChannelAvailabilityBoundary() {
   const graphqlCart = readRepo(graphqlCartPath);
   for (const marker of [
     "StorefrontCartRuntime::new(",
-    "in_process_inventory_reservation_port(",
+    "selected_inventory_availability_port(",
     ".prepare_add_line_item(",
     ".prepare_line_item_quantity(",
   ]) {
@@ -399,11 +399,11 @@ function assertCommercePublicChannelAvailabilityBoundary() {
   }
 
   const checkoutPath =
-    "crates/modules/rustok-commerce/src/services/checkout.rs";
+    "crates/modules/rustok-commerce/src/services/checkout_plan_builder.rs";
   const checkout = readRepo(checkoutPath);
   assertContains(
     checkout,
-    "inventory_reservation_port",
+    "inventory_availability_port",
     `${checkoutPath}: checkout availability must use the typed inventory provider port`,
   );
   assertContains(

@@ -27,6 +27,11 @@ if (contract.task !== "FORUM-24D") {
 if (contract.transaction.single_commit !== true) {
   throw new Error("slug rename must remain atomic");
 }
+if (contract.storage_binding !== "StorageScope" ||
+    contract.replay.changed !== false || contract.replay.alias_id !== null ||
+    contract.replay.publishes_topic_projection_invalidation !== false) {
+  throw new Error("slug rename must use admitted storage and preserve replay");
+}
 if (contract.resolution.deleted_topic !== "gone") {
   throw new Error("deleted self-target alias behavior must remain explicit");
 }
@@ -66,8 +71,24 @@ mustContain(
 mustNotContain(owner, "INSERT INTO forum_topic_route_aliases", "topic owner");
 mustContain(facade, "pub async fn rename_slug(", "public owner facade");
 
+for (const [source, signature] of [
+  [facade, "pub async fn rename_slug("],
+  [owner, "pub async fn rename_slug("],
+  [route, "pub(crate) async fn rename_topic_slug_in_tx("],
+]) {
+  const start = source.indexOf(signature);
+  const command = source.slice(start, source.indexOf("\n    }", start));
+  mustContain(command, "storage: StorageScope", signature);
+  mustNotContain(command, "tenant_id", signature);
+}
+mustContain(owner, "begin_storage_write(&self.db).await?", "scoped writer transaction");
+mustContain(owner, "ForumTopicRouteService::rename_topic_slug_in_tx(&txn, storage,", "bound alias writer");
+mustContain(owner, "if result.changed {", "projection invalidation gate");
+mustContain(route, "ON CONFLICT ({PARTITION}, locale, short_id, slug) DO NOTHING", "partitioned alias identity");
+
 mustContain(test, "RenameForumTopicSlugInput", "SQLite rename input");
 mustContain(test, "assert!(!replay.changed)", "exact replay assertion");
+mustContain(test, "Err(ForumError::TopicNotFound(id)) if id == topic_id", "foreign scope denial");
 mustContain(test, '"Topic slug changed"', "alias reason assertion");
 mustContain(
   test,

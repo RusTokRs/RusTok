@@ -1,6 +1,4 @@
-use rustok_api::PortError;
-#[cfg(test)]
-use rustok_api::PortErrorKind;
+use rustok_api::{PortError, PortErrorKind};
 use rustok_cart::AtomicCartCheckoutHandle;
 use rustok_cart_ports::CartCheckoutIdentityReadPort;
 use rustok_core::events::TransactionalEventBus;
@@ -196,7 +194,35 @@ impl StagedCheckoutService {
         {
             Ok(prepared) => prepared,
             Err(error) => {
+                let no_lock_acquired = claimed.stage == CheckoutOperationStage::Created.as_str()
+                    && claimed.attempt_count == 1
+                    && error.kind == PortErrorKind::Conflict
+                    && error.code == "cart.invalid_transition"
+                    && !error.retryable;
                 let checkout = checkout_port_error("prepare_atomic_cart_checkout", error);
+                if no_lock_acquired {
+                    // A first-attempt lifecycle refusal is not authority to release a
+                    // Cart already locked by another execution or already completed.
+                    return Err(
+                        match self
+                            .journal
+                            .mark_failed(
+                                tenant_id,
+                                claimed.id,
+                                lease_owner,
+                                checkout_error_code(&checkout),
+                                checkout.to_string(),
+                            )
+                            .await
+                        {
+                            Ok(_) => checkout.into(),
+                            Err(journal) => StagedCheckoutError::CheckoutAndJournal {
+                                checkout: Box::new(checkout),
+                                journal,
+                            },
+                        },
+                    );
+                }
                 return Err(self
                     .persist_checkout_failure(tenant_id, claimed.id, lease_owner, checkout)
                     .await);
@@ -424,7 +450,6 @@ enum FailureDisposition {
 
 fn checkout_failure_disposition(error: &CheckoutError) -> FailureDisposition {
     match error {
-        CheckoutError::CheckoutInProgress(_) => FailureDisposition::Retryable,
         CheckoutError::BoundaryFailure {
             retryable: true, ..
         } => FailureDisposition::Retryable,
@@ -528,7 +553,6 @@ fn checkout_error_code(error: &CheckoutError) -> String {
     match error {
         CheckoutError::Validation(_) => "checkout.validation",
         CheckoutError::CartNotReady(_) => "checkout.cart_not_ready",
-        CheckoutError::CheckoutInProgress(_) => "checkout.in_progress",
         CheckoutError::EmptyCart(_) => "checkout.empty_cart",
         CheckoutError::BoundaryFailure { code, .. } => code.as_str(),
         CheckoutError::StageFailure { stage, .. } => stage,
@@ -686,7 +710,7 @@ fn checkout_port_error(stage: &'static str, error: PortError) -> CheckoutError {
 pub(crate) async fn read_completed_checkout(
     db: sea_orm::DatabaseConnection,
     events: TransactionalEventBus,
-    order_native_runtime: Option<rustok_order::OrderServiceRuntime>,
+    order_projection: Arc<dyn rustok_order_ports::CheckoutOrderProjectionReadPort>,
     fulfillment_port: Arc<dyn rustok_fulfillment_ports::CheckoutFulfillmentExecutionPort>,
     atomic_cart: AtomicCartCheckoutHandle,
     cart_port: Arc<dyn rustok_cart::CartCheckoutPort>,
@@ -725,12 +749,10 @@ pub(crate) async fn read_completed_checkout(
     }
 
     let plans = super::CheckoutOrderPlanJournal::new(db.clone());
-    let order = rustok_order::CheckoutOrderRecoveryAdapter::new(db.clone(), events.clone())
-        .with_native_runtime(order_native_runtime);
     let ready = super::checkout_order_stages::read_checkout_payment_ready_state(
         &journal,
         &plans,
-        &order,
+        order_projection.as_ref(),
         tenant_id,
         operation.id,
     )
@@ -746,11 +768,15 @@ pub(crate) async fn read_completed_checkout(
         .load_payment_captured_state(tenant_id, operation.id, ready.order, ready.plan)
         .await
         .map_err(CheckoutStagePipelineError::from)?;
-    let fulfilled =
-        super::CheckoutFulfillmentStageExecutor::new(db.clone(), events.clone(), fulfillment_port)
-            .read_completed_fulfillment_state(tenant_id, captured)
-            .await
-            .map_err(CheckoutStagePipelineError::from)?;
+    let fulfilled = super::CheckoutFulfillmentStageExecutor::new(
+        db.clone(),
+        events.clone(),
+        fulfillment_port,
+        None,
+    )
+    .read_completed_fulfillment_state(tenant_id, captured)
+    .await
+    .map_err(CheckoutStagePipelineError::from)?;
     let completed = super::CheckoutFinalizationExecutor::new(db, events, cart_port)
         .read_completed(tenant_id, actor_id, fulfilled)
         .await

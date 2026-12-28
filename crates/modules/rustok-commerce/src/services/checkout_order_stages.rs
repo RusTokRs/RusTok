@@ -5,8 +5,10 @@ use rustok_api::{PortActor, PortContext, PortError};
 use rustok_cart::PreparedCartCheckoutSnapshot;
 use rustok_core::events::TransactionalEventBus;
 use rustok_inventory_ports::InventoryReservationIdentityPort;
-use rustok_order::{
-    CheckoutOrderRecoveryAdapter, OrderResponse, ReadCheckoutOrderProjectionRequest,
+use rustok_order_ports::OrderResponse;
+use rustok_order_ports::{
+    CheckoutOrderProjectionReadPort, ReadCheckoutOrderProjectionRequest,
+    validate_checkout_order_projection_response,
 };
 use thiserror::Error;
 use uuid::Uuid;
@@ -104,7 +106,7 @@ pub struct CheckoutOrderStageExecutor {
     inventory_executor: CheckoutInventoryReservationExecutor,
     order_creation: CheckoutOrderCreationExecutor,
     order_confirmation: CheckoutOrderConfirmationExecutor,
-    order_recovery: CheckoutOrderRecoveryAdapter,
+    order_projection: Arc<dyn CheckoutOrderProjectionReadPort>,
     lease_seconds: i64,
 }
 
@@ -113,6 +115,8 @@ impl CheckoutOrderStageExecutor {
         db: sea_orm::DatabaseConnection,
         event_bus: TransactionalEventBus,
         inventory_port: Arc<dyn InventoryReservationIdentityPort>,
+        order_projection: Arc<dyn CheckoutOrderProjectionReadPort>,
+        lifecycle: rustok_order_ports::CheckoutOrderLifecycleBinding,
     ) -> Self {
         Self {
             operation_journal: CheckoutOperationJournal::new(db.clone(), event_bus.clone()),
@@ -126,28 +130,18 @@ impl CheckoutOrderStageExecutor {
                 db.clone(),
                 event_bus.clone(),
                 inventory_port,
+                lifecycle.clone(),
+                order_projection.clone(),
             ),
             order_confirmation: CheckoutOrderConfirmationExecutor::new(
                 db.clone(),
                 event_bus.clone(),
+                lifecycle.commands(),
+                order_projection.clone(),
             ),
-            order_recovery: CheckoutOrderRecoveryAdapter::new(db, event_bus),
+            order_projection,
             lease_seconds: DEFAULT_CHECKOUT_LEASE_SECONDS,
         }
-    }
-
-    pub fn with_order_native_runtime(
-        mut self,
-        runtime: Option<rustok_order::OrderServiceRuntime>,
-    ) -> Self {
-        self.order_creation = self
-            .order_creation
-            .with_order_native_runtime(runtime.clone());
-        self.order_confirmation = self
-            .order_confirmation
-            .with_order_native_runtime(runtime.clone());
-        self.order_recovery = self.order_recovery.with_native_runtime(runtime);
-        self
     }
 
     pub fn with_stored_channel_admission(
@@ -158,16 +152,6 @@ impl CheckoutOrderStageExecutor {
             .inventory_executor
             .with_stored_channel_admission(owner.clone());
         self.order_creation = self.order_creation.with_stored_channel_admission(owner);
-        self
-    }
-
-    pub fn with_order_identity_port(
-        mut self,
-        order_identity_port: Arc<dyn rustok_order::CheckoutOrderIdentityPort>,
-    ) -> Self {
-        self.order_creation = self
-            .order_creation
-            .with_order_identity_port(order_identity_port);
         self
     }
 
@@ -305,7 +289,7 @@ impl CheckoutOrderStageExecutor {
         read_checkout_payment_ready_state(
             &self.operation_journal,
             &self.plan_journal,
-            &self.order_recovery,
+            self.order_projection.as_ref(),
             tenant_id,
             operation_id,
         )
@@ -321,7 +305,7 @@ impl CheckoutOrderStageExecutor {
 pub(crate) async fn read_checkout_payment_ready_state(
     journal: &CheckoutOperationJournal,
     plans: &CheckoutOrderPlanJournal,
-    order_recovery: &CheckoutOrderRecoveryAdapter,
+    order_projection: &dyn CheckoutOrderProjectionReadPort,
     tenant_id: Uuid,
     operation_id: Uuid,
 ) -> CheckoutOrderStageResult<CheckoutPaymentReadyState> {
@@ -338,15 +322,15 @@ pub(crate) async fn read_checkout_payment_ready_state(
         operation_id,
         plan.payload.context.locale.as_str(),
     );
-    let order = order_recovery
-        .read_checkout_order(
-            context.clone(),
-            ReadCheckoutOrderProjectionRequest {
-                checkout_operation_id: operation_id,
-                locale: Some(plan.payload.context.locale.clone()),
-                fallback_locale: Some(plan.payload.context.default_locale.clone()),
-            },
-        )
+    let request = ReadCheckoutOrderProjectionRequest {
+        checkout_operation_id: operation_id,
+        expected_order_id: order_id,
+        expected_cart_id: operation.cart_id,
+        locale: Some(plan.payload.context.locale.clone()),
+        fallback_locale: Some(plan.payload.context.default_locale.clone()),
+    };
+    let order = order_projection
+        .read_checkout_order(context.clone(), request.clone())
         .await
         .map_err(|error| {
             CheckoutOrderStageError::owner_read_failure(
@@ -356,12 +340,14 @@ pub(crate) async fn read_checkout_payment_ready_state(
                 error,
             )
         })?;
-    if order.id != order_id {
-        return Err(CheckoutOrderStageError::Conflict(format!(
-            "checkout operation {operation_id} resolved order {} but the operation journal records {order_id}",
-            order.id
-        )));
-    }
+    validate_checkout_order_projection_response(tenant_id, &request, &order).map_err(|error| {
+        CheckoutOrderStageError::owner_read_failure(
+            CHECKOUT_ORDER_READ_STAGE,
+            CHECKOUT_ORDER_READ_OPERATION,
+            &context,
+            error,
+        )
+    })?;
     Ok(CheckoutPaymentReadyState {
         operation_id,
         order,

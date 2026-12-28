@@ -110,7 +110,7 @@ for (const marker of [
   'PortError::not_found(',
   '"order.checkout_order_not_found"',
   '"checkout order was not found for the requested operation"',
-  'self.load_order(',
+  '.load_order(',
   'request.locale.as_deref()',
   'request.fallback_locale.as_deref()',
 ]) requireText(readCheckoutOrder, marker, `${paths.source}: preserved projection read`);

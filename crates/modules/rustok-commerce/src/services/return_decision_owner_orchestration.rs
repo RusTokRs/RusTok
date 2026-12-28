@@ -2,15 +2,15 @@ use std::sync::Arc;
 
 use rustok_api::{PortContext, PortError};
 use rustok_fulfillment_ports::{FulfillmentReadPort, FulfillmentResponse};
-use rustok_order::{
+use rustok_order_ports::{
     CompleteOrderReturnInput, CompleteOrderReturnRequest, CreateOrderChangeInput,
     CreateOrderChangeRequest, CreateOrderReturnRequest, ListOrderReturnProjectionsRequest,
     OrderPostOrderCommandPort, OrderReadPort, OrderReturnResponse, ReadOrderProjectionRequest,
 };
-use rustok_payment::{
-    CreateAdminRefundRequest, ListPaymentCollectionProjectionsRequest, PaymentAdminReadPort,
-    PaymentAdminRefundCommandPort, ReadPaymentCollectionProjectionRequest,
-    dto::{CreateRefundInput, PaymentCollectionStatusKind, RefundResponse, RefundStatusKind},
+use rustok_payment_ports::{
+    CreateAdminRefundRequest, CreateRefundInput, ListPaymentCollectionProjectionsRequest,
+    PaymentAdminReadPort, PaymentAdminRefundCommandPort, PaymentCollectionStatusKind,
+    ReadPaymentCollectionProjectionRequest, RefundResponse, RefundStatusKind,
 };
 use serde_json::Value;
 use thiserror::Error;
@@ -127,6 +127,22 @@ impl ReturnDecisionOwnerOrchestrationService {
         let action = normalize_decision_action(&input.decision.action)?;
         validate_decision_shape(&action, &input.decision)?;
 
+        // A refund decision needs selected shipment truth before the first
+        // Order effect, not after reserving a return with no usable owner.
+        let fulfillment_history = if action == "refund" {
+            if self.order_reads.is_none() {
+                return Err(ReturnDecisionOwnerOrchestrationError::OrderCommand(
+                    PortError::validation(
+                        "commerce.return_decision_order_read_port_missing",
+                        "return refund valuation requires an order read port",
+                    ),
+                ));
+            }
+            self.read_order_shipments(&base_context, tenant_id, order_id)
+                .await?
+        } else {
+            Vec::new()
+        };
         let decision_metadata = input.decision.metadata.clone();
         let create_context = command_context_for(&base_context, "create_return", order_id)?;
         let order_return = self
@@ -168,6 +184,7 @@ impl ReturnDecisionOwnerOrchestrationService {
                         order_id,
                         &order_return,
                         refund_input,
+                        &fulfillment_history,
                     )
                     .await?;
                 let order_return = self
@@ -305,6 +322,7 @@ impl ReturnDecisionOwnerOrchestrationService {
         order_id: Uuid,
         order_return: &OrderReturnResponse,
         input: &ReturnRefundDecisionInput,
+        fulfillments: &[FulfillmentResponse],
     ) -> ReturnDecisionOwnerOrchestrationResult<RefundResponse> {
         let collection = match input.payment_collection_id {
             Some(id) => {
@@ -384,9 +402,6 @@ impl ReturnDecisionOwnerOrchestrationService {
             )
             .await
             .map_err(ReturnDecisionOwnerOrchestrationError::OrderCommand)?;
-        let fulfillments = self
-            .read_order_shipments(base_context, tenant_id, order_id)
-            .await?;
         let other_returns = order_reads
             .list_order_return_projections(
                 owner_read_context_for(base_context, "list_order_returns", order_id),
@@ -404,7 +419,7 @@ impl ReturnDecisionOwnerOrchestrationService {
             &order,
             order_return,
             &other_returns,
-            &fulfillments,
+            fulfillments,
         )?;
         let amount = resolve_return_refund_amount(
             input.amount,

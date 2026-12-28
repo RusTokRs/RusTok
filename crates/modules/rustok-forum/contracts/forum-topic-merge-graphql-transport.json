@@ -12,21 +12,22 @@
     "module_must_be_enabled": "forum",
     "required_permission": "forum_topics:manage",
     "authenticated_human_actor_required_by_owner": true,
-    "tenant_is_derived_from_routed_TenantContext": true,
-    "optional_tenant_argument_must_equal_routed_tenant": true,
-    "tenant_mismatch_code": "PERMISSION_DENIED"
+    "storage_scope_source": "authenticated_request"
   },
   "ordinary_command": {
     "field": "mergeForumTopic",
     "input_type": "MergeForumTopicGraphqlInput",
-    "target_topic_id_is_separate_argument": true,
     "input_fields": [
       "operation_id",
       "source_topic_id",
       "reason"
     ],
     "result_type": "GqlForumTopicMerge",
-    "two_solutions_without_selection": "FORUM_TOPIC_MERGE_SOLUTION_CONFLICT"
+    "two_solutions_without_selection": "FORUM_TOPIC_MERGE_SOLUTION_CONFLICT",
+    "arguments": [
+      "targetTopicId",
+      "input"
+    ]
   },
   "solution_resolution_command": {
     "task": "FORUM-21L",
@@ -41,7 +42,11 @@
     "result_type": "GqlForumTopicMergeSolutionResolution",
     "returns_selected_reply_id_and_merge_receipt": true,
     "calls_owner_method": "merge_topic_resolving_solution",
-    "decision_audit_table": "forum_topic_merge_solution_resolutions"
+    "decision_audit_table": "forum_topic_merge_solution_resolutions",
+    "arguments": [
+      "targetTopicId",
+      "input"
+    ]
   },
   "receipt_result": {
     "type": "GqlForumTopicMerge",
@@ -72,19 +77,6 @@
     "topic_body_hydration_after_merge": false,
     "canonical_source_alias_resolution_for_mutation": false,
     "raw_solution_or_audit_table_access_in_resolver": false
-  },
-  "compatibility": {
-    "ordinary_field_changed": false,
-    "ordinary_input_changed": false,
-    "receipt_result_changed": false,
-    "receipt_schema_changed": false,
-    "merge_event_schema_or_payload_changed": false,
-    "post_merge_reconciliation_owner_changed": false,
-    "rest_contract_changed": false,
-    "solution_resolution_field_is_additive": true,
-    "resolution_audit_migration_is_owner_internal": true,
-    "admin_UI_added": false,
-    "storefront_UI_added": false
   },
   "runtime_test": "crates/modules/rustok-forum/src/graphql/topic_merge_mutation.rs",
   "ordinary_schema_contract_test": "crates/modules/rustok-forum/tests/topic_merge_graphql_contract.rs",

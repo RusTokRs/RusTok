@@ -1439,7 +1439,9 @@ async fn storefront_category_route_native(
 ) -> Result<Option<StorefrontForumCategoryRouteResolution>, ServerFnError> {
     #[cfg(feature = "ssr")]
     {
-        use rustok_api::{HostRuntimeContext, OptionalAuthContext, RequestContext, TenantContext};
+        use rustok_api::{
+            HostRuntimeContext, OptionalAuthContext, RequestContext, StorageScope, TenantContext,
+        };
         use rustok_core::SecurityContext;
         use rustok_forum::{
             ForumCategoryAudienceReadService, ForumCategoryReadOperation,
@@ -1458,8 +1460,10 @@ async fn storefront_category_route_native(
         let request = leptos_axum::extract::<RequestContext>()
             .await
             .map_err(ServerFnError::new)?;
+        let storage =
+            StorageScope::admitted(&tenant, auth.as_ref(), None).map_err(ServerFnError::new)?;
         rustok_forum::topic_read_transport::validate_forum_read_context(
-            tenant.id,
+            storage.for_adapter(),
             auth.as_ref(),
             Some(&request),
         )
@@ -1469,15 +1473,19 @@ async fn storefront_category_route_native(
             super::native_server_adapter::forum_settings_providers(&runtime_ctx);
         if auth.is_none()
             && !settings_providers
-                .anonymous_reading_allowed(tenant.id)
+                .anonymous_reading_allowed(storage.for_adapter())
                 .await
                 .map_err(server_error)?
         {
             return Ok(None);
         }
 
-        if !super::native_server_adapter::forum_channel_enabled(&runtime_ctx, tenant.id, &request)
-            .await?
+        if !super::native_server_adapter::forum_channel_enabled(
+            &runtime_ctx,
+            storage.for_adapter(),
+            &request,
+        )
+        .await?
         {
             return Ok(None);
         }
@@ -1485,7 +1493,7 @@ async fn storefront_category_route_native(
         let resolution = match ForumCategoryRouteService::new(db.clone())
             .with_port(forum_taxonomy_port(&runtime_ctx))
             .resolve(
-                tenant.id,
+                storage,
                 &locale,
                 &slug,
                 Some(tenant.default_locale.as_str()),
@@ -1511,7 +1519,7 @@ async fn storefront_category_route_native(
             let context = category_read_audience_port_context(
                 ForumCategoryReadTransport::NativeServer,
                 ForumCategoryReadOperation::SelectedCategory,
-                tenant.id,
+                storage.for_adapter(),
                 auth,
                 Some(&request),
                 resolution.canonical.locale.as_str(),
@@ -1519,7 +1527,7 @@ async fn storefront_category_route_native(
             .map_err(server_error)?;
             service
                 .get_authenticated_storefront_list_visible_with_audience_context(
-                    tenant.id,
+                    storage.for_adapter(),
                     security,
                     context,
                     resolution.canonical.category_id,
@@ -1529,7 +1537,7 @@ async fn storefront_category_route_native(
         } else {
             service
                 .get_public_storefront_visible_with_locale_fallback(
-                    tenant.id,
+                    storage.for_adapter(),
                     resolution.canonical.category_id,
                     resolution.canonical.locale.as_str(),
                     Some(tenant.default_locale.as_str()),
@@ -1601,7 +1609,9 @@ async fn storefront_topic_route_native(
 ) -> Result<Option<StorefrontForumTopicRouteResolution>, ServerFnError> {
     #[cfg(feature = "ssr")]
     {
-        use rustok_api::{HostRuntimeContext, OptionalAuthContext, RequestContext, TenantContext};
+        use rustok_api::{
+            HostRuntimeContext, OptionalAuthContext, RequestContext, StorageScope, TenantContext,
+        };
         use rustok_core::SecurityContext;
         use rustok_core::events::TransactionalEventBus;
         use rustok_forum::services::ForumTopicRouteTombstoneVisibilityService;
@@ -1622,8 +1632,10 @@ async fn storefront_topic_route_native(
         let request = leptos_axum::extract::<RequestContext>()
             .await
             .map_err(ServerFnError::new)?;
+        let storage =
+            StorageScope::admitted(&tenant, auth.as_ref(), None).map_err(ServerFnError::new)?;
         rustok_forum::topic_read_transport::validate_forum_read_context(
-            tenant.id,
+            storage.for_adapter(),
             auth.as_ref(),
             Some(&request),
         )
@@ -1633,20 +1645,24 @@ async fn storefront_topic_route_native(
             super::native_server_adapter::forum_settings_providers(&runtime_ctx);
         if auth.is_none()
             && !settings_providers
-                .anonymous_reading_allowed(tenant.id)
+                .anonymous_reading_allowed(storage.for_adapter())
                 .await
                 .map_err(server_error)?
         {
             return Ok(None);
         }
-        if !super::native_server_adapter::forum_channel_enabled(&runtime_ctx, tenant.id, &request)
-            .await?
+        if !super::native_server_adapter::forum_channel_enabled(
+            &runtime_ctx,
+            storage.for_adapter(),
+            &request,
+        )
+        .await?
         {
             return Ok(None);
         }
 
         let resolution = match ForumTopicRouteService::new(db.clone())
-            .resolve(tenant.id, &locale, &short_id, &slug)
+            .resolve(storage, &locale, &short_id, &slug)
             .await
         {
             Ok(resolution) => resolution,
@@ -1663,7 +1679,7 @@ async fn storefront_topic_route_native(
                 )
             })?;
             let disclose = ForumTopicRouteTombstoneVisibilityService::new(db.clone())
-                .can_disclose_public_gone(tenant.id, topic_id, request.channel_slug.as_deref())
+                .can_disclose_public_gone(storage, topic_id, request.channel_slug.as_deref())
                 .await
                 .map_err(server_error)?;
             if !disclose {
@@ -1695,7 +1711,7 @@ async fn storefront_topic_route_native(
             let context = topic_read_audience_port_context(
                 ForumTopicReadTransport::NativeServer,
                 ForumTopicReadOperation::SelectedTopic,
-                tenant.id,
+                storage.for_adapter(),
                 auth,
                 Some(&request),
                 canonical.locale.as_str(),
@@ -1703,7 +1719,7 @@ async fn storefront_topic_route_native(
             .map_err(server_error)?;
             service
                 .get_authenticated_storefront_visible_with_audience_context(
-                    tenant.id,
+                    storage.for_adapter(),
                     security,
                     context,
                     canonical.topic_id,
@@ -1714,7 +1730,7 @@ async fn storefront_topic_route_native(
         } else {
             service
                 .get_public_storefront_visible_with_locale_fallback(
-                    tenant.id,
+                    storage.for_adapter(),
                     canonical.topic_id,
                     canonical.locale.as_str(),
                     Some(tenant.default_locale.as_str()),

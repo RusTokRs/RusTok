@@ -9,24 +9,20 @@ use std::{
 use async_trait::async_trait;
 use chrono::Utc;
 use rustok_api::{PortCallPolicy, PortContext, PortError};
-use rustok_core::events::TransactionalEventBus;
 use rustok_inventory_ports::{
     InventoryCheckoutCancellationNativePort, InventoryCheckoutCancellationTransactionPort,
     InventoryIdentityReservationAdoptionItem, InventoryIdentityReservationAdoptionRequest,
     MAX_RESERVATION_ADOPTION_ITEMS,
 };
-use rustok_order::{
-    CheckoutOrderCompensationPort, CheckoutOrderCompensationRequest,
-    InProcessCheckoutOrderCompensationPort, LocalCheckoutOrderCompensationEffect, OrderError,
-    OrderResponse,
-    services::cancellation::{LocalOrderCancellationEffect, OrderCancellationScope},
+use rustok_order_ports::{
+    CheckoutOrderCompensationRequest, LocalCheckoutOrderCompensationEffect,
+    LocalOrderCancellationEffect, OrderCancellationScope, OrderResponse,
 };
 use sea_orm::{
-    ColumnTrait, Condition, ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbBackend,
-    EntityTrait, QueryFilter, QueryOrder, QuerySelect, Set,
+    ColumnTrait, Condition, ConnectionTrait, DatabaseTransaction, DbBackend, EntityTrait,
+    QueryFilter, QueryOrder, QuerySelect, Set,
 };
 use serde_json::Value;
-use thiserror::Error;
 use uuid::Uuid;
 
 use crate::entities::{
@@ -38,14 +34,6 @@ use super::{
     checkout_inventory_order_adoption::{order_line_bindings_from, validate_mapping},
     checkout_order_plan::read_bound_model,
 };
-
-#[derive(Debug, Error)]
-pub(super) enum CompletedCheckoutCancellationError {
-    #[error(transparent)]
-    Order(#[from] OrderError),
-    #[error("checkout Inventory release refused: {0:?}")]
-    Inventory(#[from] PortError),
-}
 
 /// The Order cancellation route only takes over stock for a verified completed operation.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -204,19 +192,17 @@ pub(super) struct MountedCheckoutCancellationEffect<'a> {
 }
 
 #[async_trait]
-impl LocalOrderCancellationEffect for MountedCheckoutCancellationEffect<'_> {
-    type Error = CompletedCheckoutCancellationError;
-
+impl LocalOrderCancellationEffect<DatabaseTransaction> for MountedCheckoutCancellationEffect<'_> {
     async fn apply(
         &self,
         txn: &DatabaseTransaction,
         order: &OrderCancellationScope,
-    ) -> Result<(), Self::Error> {
+    ) -> Result<(), PortError> {
         let current =
             checkout_cancellation_route(txn, order.tenant_id, order.order_id, &order.metadata)
                 .await?;
         if current != self.expected_route {
-            return Err(unverified().into());
+            return Err(unverified());
         }
         let CheckoutCancellationRoute::Completed(operation_id) = current else {
             return Ok(());
@@ -258,7 +244,7 @@ impl LocalOrderCancellationEffect for MountedCheckoutCancellationEffect<'_> {
             .await
             .map_err(storage)?;
         if updated.rows_affected != 1 {
-            return Err(unverified().into());
+            return Err(unverified());
         }
         Ok(())
     }
@@ -271,35 +257,12 @@ pub(super) fn compensation_attempt_claim(attempt: i32) -> String {
     format!("{COMPENSATION_ATTEMPT_CLAIM}{attempt}")
 }
 
-/// Default embedded Order provider for Commerce. An explicitly host-selected
-/// provider must be kept by the composition root instead of constructing this.
-pub fn in_process_order_compensation_with_inventory(
-    db: DatabaseConnection,
-    events: TransactionalEventBus,
+/// Host-selected Commerce participant; Order alone owns construction of the
+/// native compensation adapter and its cancellation transaction.
+pub fn checkout_inventory_compensation_effect(
     inventory: Option<InventoryCheckoutCancellationNativePort<DatabaseTransaction>>,
-) -> Arc<dyn CheckoutOrderCompensationPort> {
-    in_process_order_compensation_with_inventory_and_runtime(db, events, inventory, None)
-}
-
-pub fn in_process_order_compensation_with_inventory_and_runtime(
-    db: DatabaseConnection,
-    events: TransactionalEventBus,
-    inventory: Option<InventoryCheckoutCancellationNativePort<DatabaseTransaction>>,
-    runtime: Option<rustok_order::OrderServiceRuntime>,
-) -> Arc<dyn CheckoutOrderCompensationPort> {
-    match db.get_database_backend() {
-        DbBackend::Postgres | DbBackend::Sqlite => Arc::new(
-            InProcessCheckoutOrderCompensationPort::with_local_effect_and_runtime(
-                db,
-                events.clone(),
-                Arc::new(CompensatingCheckoutInventoryEffect { inventory }),
-                runtime,
-            ),
-        ),
-        _ => Arc::new(InProcessCheckoutOrderCompensationPort::new_with_runtime(
-            db, events, runtime,
-        )),
-    }
+) -> Arc<dyn LocalCheckoutOrderCompensationEffect<DatabaseTransaction>> {
+    Arc::new(CompensatingCheckoutInventoryEffect { inventory })
 }
 
 struct CompensatingCheckoutInventoryEffect {
@@ -307,7 +270,9 @@ struct CompensatingCheckoutInventoryEffect {
 }
 
 #[async_trait]
-impl LocalCheckoutOrderCompensationEffect for CompensatingCheckoutInventoryEffect {
+impl LocalCheckoutOrderCompensationEffect<DatabaseTransaction>
+    for CompensatingCheckoutInventoryEffect
+{
     async fn apply(
         &self,
         txn: &DatabaseTransaction,

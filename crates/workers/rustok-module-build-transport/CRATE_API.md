@@ -171,8 +171,19 @@ child. It returns process-only evidence, never health or a rollout admission.
 `prepare-local-install` uses the same pinned preflight once, stages the
 complete signed inventory, materializes exactly the selected roles and then
 performs the offline probe. The aggregate `NativeReleasePreparedTarget`
-reports the binding, existing role receipts and fresh process-only response
+reports the binding, existing role receipts, exact distribution evidence
+and fresh process-only response
 for that one reviewed target; it is not accepted as an authorization input.
 A failed stage returns no aggregate. Cleared/private probe state and inert
 cache/journal replay follow the individual stages; no migration, seed,
 rollout, health or serving activation is performed.
+
+`verify-bootstrap-install` reads the existing signed first-install receipt
+and independently provisioned public key from
+`RUSTOK_INSTALL_BASE_DISTRIBUTION_RECEIPT` and
+`RUSTOK_INSTALL_BASE_DISTRIBUTION_PUBLIC_KEY`. It matches the actual immutable
+OCI bundle, combined signed build evidence, test reference, selected roles,
+source/toolchain/target and signed composition against the sealed independent
+native grant; re-observes the prepared target offline; and returns only the
+existing receipt digest if both signature/time and grant remain valid. It
+never imports the receipt or grants the installer authority.

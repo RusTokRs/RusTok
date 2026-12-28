@@ -127,10 +127,11 @@ pub(super) async fn merge_topic_native(
             .await
             .map_err(ServerFnError::new)?;
 
-        require_tenant_scope(&auth, &tenant)?;
+        let storage = rustok_api::StorageScope::admitted(&tenant, Some(&auth), None)
+            .map_err(|error| ServerFnError::new(error.to_string()))?;
         require_expected_session(&auth, expected_session_id.as_deref())?;
         let (host, event_bus) = runtime()?;
-        require_forum_module_enabled(&host, tenant.id).await?;
+        require_forum_module_enabled(&host, storage.for_adapter()).await?;
         require_permission(
             &auth,
             rustok_api::Permission::FORUM_TOPICS_MANAGE,
@@ -146,7 +147,13 @@ pub(super) async fn merge_topic_native(
             .map(|value| parse_uuid(value, "selected_solution_reply_id"))
             .transpose()?;
 
-        let service = rustok_forum::ForumTopicMergeService::new(host.db_clone(), event_bus);
+        let service =
+            rustok_forum::ForumTopicMergeService::new(host.db_clone(), event_bus, storage);
+        let service = match host.shared_get::<std::sync::Arc<dyn rustok_forum::ForumTaxonomyPort>>()
+        {
+            Some(port) => service.with_taxonomy_port(port),
+            None => service,
+        };
         let security = rustok_core::SecurityContext::from_permission_snapshot(
             Some(auth.user_id),
             &auth.permissions,
@@ -161,7 +168,6 @@ pub(super) async fn merge_topic_native(
             Some(selected_solution_reply_id) => {
                 service
                     .merge_topic_resolving_solution(
-                        tenant.id,
                         target_topic_id,
                         security,
                         selected_solution_reply_id,
@@ -169,11 +175,7 @@ pub(super) async fn merge_topic_native(
                     )
                     .await
             }
-            None => {
-                service
-                    .merge_topic(tenant.id, target_topic_id, security, input)
-                    .await
-            }
+            None => service.merge_topic(target_topic_id, security, input).await,
         }
         .map_err(|error| ServerFnError::new(error.to_string()))?;
 

@@ -1,15 +1,13 @@
-# forum 24a topic route identity owner
+# FORUM-24A topic route identity owner
 
-Status: source-ready / unvalidated.
+`ForumTopicRouteService` builds canonical paths as
+`/{locale}/forum/t/{short_id}/{slug}`. The short ID is the first 64 bits of the
+topic UUID rendered as 16 lowercase hexadecimal characters. A collision in
+the same storage scope and locale fails closed.
 
-This owner note records the source boundary checked by `verify-forum-topic-route-identity-owner.mjs`. It is a maintainer handoff, not evidence of execution: tests, Cargo, formatting, and CI were not run by the implementation agent, and runtime execution or evidence admission remains maintainer-owned.
+The append-only alias ledger stores redirect or gone decisions. Redirect
+resolution derives the current canonical route from the target topic and
+the stored locale. The storefront checks visibility before disclosing the
+route decision.
 
-## Source contract
-
-- Owner note for `forum 24a topic route identity owner`.
-- Verifier: `scripts/verify/verify-forum-topic-route-identity-owner.mjs`.
-
-## Maintainer boundary
-
-- Source markers and contract paths below are retained for maintainer review only.
-- No runtime result, migration application, or admission decision is claimed here.
+See the [route identity contract](../contracts/forum-topic-route-identity-owner.json).

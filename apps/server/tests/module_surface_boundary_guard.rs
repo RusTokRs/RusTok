@@ -1699,7 +1699,9 @@ fn ordinary_order_flex_storage_uses_only_selected_native_participant() {
         .find("shipment_projector.clone()")
         .unwrap()
         + cancellation;
-    assert!(http[cancellation..next].contains(".with_order_native_runtime(runtime.shared_get())"));
+    assert!(http[cancellation..next].contains("selected_order_cancellation_from_host(runtime)"));
+    let composition = read("apps/server/src/services/commerce_provider_runtime.rs");
+    assert!(composition.contains("in_process_order_cancellation_transaction_port("));
     for path in [
         "apps/server/src/services/host_runtime.rs",
         "apps/server/src/services/commerce_provider_runtime.rs",

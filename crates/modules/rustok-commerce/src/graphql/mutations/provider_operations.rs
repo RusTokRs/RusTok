@@ -7,7 +7,7 @@ use rustok_fulfillment_ports::{
     CancelAdminFulfillmentRequest, DeliverAdminFulfillmentRequest, ReopenAdminFulfillmentRequest,
     ReshipAdminFulfillmentRequest, ShipAdminFulfillmentRequest,
 };
-use rustok_payment::{
+use rustok_payment_ports::{
     AuthorizeAdminPaymentCollectionRequest, CancelAdminPaymentCollectionRequest,
     CancelAdminRefundRequest, CaptureAdminPaymentCollectionRequest, CompleteAdminRefundRequest,
     CreateAdminRefundRequest,
@@ -238,7 +238,7 @@ fn payment_collection_command_context(
         .map(|request| request.locale.as_str())
         .filter(|locale| !locale.trim().is_empty())
         .unwrap_or("und");
-    let context = PortContext::new(
+    let mut context = PortContext::new(
         tenant_id.to_string(),
         PortActor::user(auth.user_id.to_string()),
         locale,
@@ -248,6 +248,10 @@ fn payment_collection_command_context(
         "graphql-payment-collection:{collection_id}:{operation}"
     ))
     .with_deadline(std::time::Duration::from_secs(2));
+    context.claims = auth.scopes.clone();
+    context
+        .claims
+        .extend(auth.permissions.iter().map(ToString::to_string));
     Ok(
         match request.and_then(|request| request.channel_slug.as_deref()) {
             Some(channel) => context.with_channel(channel),
@@ -269,7 +273,7 @@ fn payment_refund_create_context(
         .map(|request| request.locale.as_str())
         .filter(|locale| !locale.trim().is_empty())
         .unwrap_or("und");
-    let context = PortContext::new(
+    let mut context = PortContext::new(
         tenant_id.to_string(),
         PortActor::user(auth.user_id.to_string()),
         locale,
@@ -277,6 +281,10 @@ fn payment_refund_create_context(
     )
     .with_idempotency_key(creation_key.to_string())
     .with_deadline(std::time::Duration::from_secs(2));
+    context.claims = auth.scopes.clone();
+    context
+        .claims
+        .extend(auth.permissions.iter().map(ToString::to_string));
     Ok(
         match request.and_then(|request| request.channel_slug.as_deref()) {
             Some(channel) => context.with_channel(channel),
@@ -298,7 +306,7 @@ pub(super) fn payment_refund_transition_context(
         .map(|request| request.locale.as_str())
         .filter(|locale| !locale.trim().is_empty())
         .unwrap_or("und");
-    let context = PortContext::new(
+    let mut context = PortContext::new(
         tenant_id.to_string(),
         PortActor::user(auth.user_id.to_string()),
         locale,
@@ -306,6 +314,10 @@ pub(super) fn payment_refund_transition_context(
     )
     .with_idempotency_key(format!("graphql-refund:{refund_id}:{operation}"))
     .with_deadline(std::time::Duration::from_secs(2));
+    context.claims = auth.scopes.clone();
+    context
+        .claims
+        .extend(auth.permissions.iter().map(ToString::to_string));
     Ok(
         match request.and_then(|request| request.channel_slug.as_deref()) {
             Some(channel) => context.with_channel(channel),
@@ -524,8 +536,7 @@ impl CommerceProviderMutation {
             &[Permission::PAYMENTS_UPDATE],
             "Permission denied: payments:update required",
         )?;
-        let db = ctx.data::<sea_orm::DatabaseConnection>()?;
-        let runtime = payment_command_runtime_from_context(ctx, db.clone());
+        let runtime = payment_command_runtime_from_context(ctx);
         let context =
             payment_collection_command_context(ctx, tenant_id, id, "authorize_payment_collection")?;
         let collection = runtime
@@ -552,6 +563,20 @@ impl CommerceProviderMutation {
                     error,
                 )
             })?;
+        rustok_payment_ports::validate_admin_collection_command_response(
+            tenant_id,
+            id,
+            &collection,
+        )
+        .map_err(|error| {
+            payment_provider_graphql_error(
+                tenant_id,
+                id,
+                "authorize_payment_collection",
+                &context,
+                error,
+            )
+        })?;
         Ok(collection.into())
     }
 
@@ -568,8 +593,7 @@ impl CommerceProviderMutation {
             &[Permission::PAYMENTS_UPDATE],
             "Permission denied: payments:update required",
         )?;
-        let db = ctx.data::<sea_orm::DatabaseConnection>()?;
-        let runtime = payment_command_runtime_from_context(ctx, db.clone());
+        let runtime = payment_command_runtime_from_context(ctx);
         let context =
             payment_collection_command_context(ctx, tenant_id, id, "capture_payment_collection")?;
         let collection = runtime
@@ -594,6 +618,20 @@ impl CommerceProviderMutation {
                     error,
                 )
             })?;
+        rustok_payment_ports::validate_admin_collection_command_response(
+            tenant_id,
+            id,
+            &collection,
+        )
+        .map_err(|error| {
+            payment_provider_graphql_error(
+                tenant_id,
+                id,
+                "capture_payment_collection",
+                &context,
+                error,
+            )
+        })?;
         Ok(collection.into())
     }
 
@@ -610,8 +648,7 @@ impl CommerceProviderMutation {
             &[Permission::PAYMENTS_UPDATE],
             "Permission denied: payments:update required",
         )?;
-        let db = ctx.data::<sea_orm::DatabaseConnection>()?;
-        let runtime = payment_command_runtime_from_context(ctx, db.clone());
+        let runtime = payment_command_runtime_from_context(ctx);
         let context =
             payment_collection_command_context(ctx, tenant_id, id, "cancel_payment_collection")?;
         let collection = runtime
@@ -636,6 +673,20 @@ impl CommerceProviderMutation {
                     error,
                 )
             })?;
+        rustok_payment_ports::validate_admin_collection_command_response(
+            tenant_id,
+            id,
+            &collection,
+        )
+        .map_err(|error| {
+            payment_provider_graphql_error(
+                tenant_id,
+                id,
+                "cancel_payment_collection",
+                &context,
+                error,
+            )
+        })?;
         Ok(collection.into())
     }
 
@@ -653,14 +704,14 @@ impl CommerceProviderMutation {
             &[Permission::PAYMENTS_UPDATE],
             "Permission denied: payments:update required",
         )?;
-        let db = ctx.data::<sea_orm::DatabaseConnection>()?;
-        let runtime = payment_command_runtime_from_context(ctx, db.clone());
+        let runtime = payment_command_runtime_from_context(ctx);
         let context = payment_refund_create_context(
             ctx,
             tenant_id,
             payment_collection_id,
             idempotency_key.as_str(),
         )?;
+        let amount = parse_decimal(&input.amount)?;
         let refund = runtime
             .refund_command_port()
             .create_refund(
@@ -669,7 +720,7 @@ impl CommerceProviderMutation {
                     collection_id: payment_collection_id,
                     creation_key: idempotency_key,
                     input: crate::dto::CreateRefundInput {
-                        amount: parse_decimal(&input.amount)?,
+                        amount,
                         reason: input.reason,
                         metadata: parse_optional_metadata(input.metadata.as_deref())?,
                     },
@@ -685,6 +736,21 @@ impl CommerceProviderMutation {
                     error,
                 )
             })?;
+        rustok_payment_ports::validate_admin_refund_creation_response(
+            tenant_id,
+            payment_collection_id,
+            amount,
+            &refund,
+        )
+        .map_err(|error| {
+            payment_provider_graphql_error(
+                tenant_id,
+                payment_collection_id,
+                "create_refund",
+                &context,
+                error,
+            )
+        })?;
         Ok(refund.into())
     }
 
@@ -701,8 +767,7 @@ impl CommerceProviderMutation {
             &[Permission::PAYMENTS_UPDATE],
             "Permission denied: payments:update required",
         )?;
-        let db = ctx.data::<sea_orm::DatabaseConnection>()?;
-        let runtime = payment_command_runtime_from_context(ctx, db.clone());
+        let runtime = payment_command_runtime_from_context(ctx);
         let context = payment_refund_transition_context(ctx, tenant_id, id, "complete_refund")?;
         let refund = runtime
             .refund_command_port()
@@ -716,6 +781,10 @@ impl CommerceProviderMutation {
                 },
             )
             .await
+            .map_err(|error| {
+                payment_provider_graphql_error(tenant_id, id, "complete_refund", &context, error)
+            })?;
+        rustok_payment_ports::validate_admin_refund_transition_response(tenant_id, id, &refund)
             .map_err(|error| {
                 payment_provider_graphql_error(tenant_id, id, "complete_refund", &context, error)
             })?;
@@ -735,8 +804,7 @@ impl CommerceProviderMutation {
             &[Permission::PAYMENTS_UPDATE],
             "Permission denied: payments:update required",
         )?;
-        let db = ctx.data::<sea_orm::DatabaseConnection>()?;
-        let runtime = payment_command_runtime_from_context(ctx, db.clone());
+        let runtime = payment_command_runtime_from_context(ctx);
         let context = payment_refund_transition_context(ctx, tenant_id, id, "cancel_refund")?;
         let refund = runtime
             .refund_command_port()
@@ -751,6 +819,10 @@ impl CommerceProviderMutation {
                 },
             )
             .await
+            .map_err(|error| {
+                payment_provider_graphql_error(tenant_id, id, "cancel_refund", &context, error)
+            })?;
+        rustok_payment_ports::validate_admin_refund_transition_response(tenant_id, id, &refund)
             .map_err(|error| {
                 payment_provider_graphql_error(tenant_id, id, "cancel_refund", &context, error)
             })?;
@@ -836,8 +908,7 @@ impl CommerceProviderMutation {
             &[Permission::FULFILLMENTS_UPDATE],
             "Permission denied: fulfillments:update required",
         )?;
-        let db = ctx.data::<sea_orm::DatabaseConnection>()?;
-        let runtime = fulfillment_command_runtime_from_context(ctx, db.clone());
+        let runtime = fulfillment_command_runtime_from_context(ctx);
         let context = fulfillment_command_context(ctx, tenant_id, id, "ship", idempotency_key)?;
         let fulfillment = runtime
             .lifecycle_command_port()
@@ -882,8 +953,7 @@ impl CommerceProviderMutation {
             &[Permission::FULFILLMENTS_UPDATE],
             "Permission denied: fulfillments:update required",
         )?;
-        let db = ctx.data::<sea_orm::DatabaseConnection>()?;
-        let runtime = fulfillment_command_runtime_from_context(ctx, db.clone());
+        let runtime = fulfillment_command_runtime_from_context(ctx);
         let context = fulfillment_command_context(ctx, tenant_id, id, "deliver", idempotency_key)?;
         let fulfillment = runtime
             .lifecycle_command_port()
@@ -933,8 +1003,7 @@ impl CommerceProviderMutation {
             &[Permission::FULFILLMENTS_UPDATE],
             "Permission denied: fulfillments:update required",
         )?;
-        let db = ctx.data::<sea_orm::DatabaseConnection>()?;
-        let runtime = fulfillment_command_runtime_from_context(ctx, db.clone());
+        let runtime = fulfillment_command_runtime_from_context(ctx);
         let context = fulfillment_command_context(ctx, tenant_id, id, "reopen", idempotency_key)?;
         let fulfillment = runtime
             .lifecycle_command_port()
@@ -983,8 +1052,7 @@ impl CommerceProviderMutation {
             &[Permission::FULFILLMENTS_UPDATE],
             "Permission denied: fulfillments:update required",
         )?;
-        let db = ctx.data::<sea_orm::DatabaseConnection>()?;
-        let runtime = fulfillment_command_runtime_from_context(ctx, db.clone());
+        let runtime = fulfillment_command_runtime_from_context(ctx);
         let context = fulfillment_command_context(ctx, tenant_id, id, "reship", idempotency_key)?;
         let fulfillment = runtime
             .lifecycle_command_port()
@@ -1035,8 +1103,7 @@ impl CommerceProviderMutation {
             &[Permission::FULFILLMENTS_UPDATE],
             "Permission denied: fulfillments:update required",
         )?;
-        let db = ctx.data::<sea_orm::DatabaseConnection>()?;
-        let runtime = fulfillment_command_runtime_from_context(ctx, db.clone());
+        let runtime = fulfillment_command_runtime_from_context(ctx);
         let context = fulfillment_command_context(ctx, tenant_id, id, "cancel", idempotency_key)?;
         let fulfillment = runtime
             .lifecycle_command_port()

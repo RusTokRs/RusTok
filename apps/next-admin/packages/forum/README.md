@@ -2,7 +2,7 @@
 
 Next.js admin UI package for community forum management, category hierarchies, topic moderation, and reply restructuring.
 
-The host composes the Forum workspaces. Topic move, split and fork use the
+The host composes the Forum workspaces. Topic move, merge, split, fork, reply-range move and slug rename use the
 same-origin GraphQL gateway with the expected session. The gateway supplies
 the routing context from the authenticated session. After an acknowledged
 command, the workspace reloads the affected Forum data.

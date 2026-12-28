@@ -1,21 +1,20 @@
 use std::sync::Arc;
 
-use async_graphql::extensions::{
-    Extension, ExtensionContext, ExtensionFactory, NextResolve, ResolveInfo,
-};
-use async_graphql::{Context, ErrorExtensions, ServerResult, Value};
-use rustok_api::{AuthContext, PortActor, RequestContext, graphql::GraphqlRuntimeInputs};
+use async_graphql::{Context, ErrorExtensions};
+use rustok_api::{AuthContext, RequestContext, graphql::GraphqlRuntimeInputs};
 use rustok_cart::CartStorefrontPort;
 #[cfg(test)]
 use rustok_fulfillment::in_process_shipping_option_read_port;
-use rustok_fulfillment::providers::FulfillmentProviderRegistry;
 use rustok_fulfillment_ports::{
     FulfillmentLifecycleReadBinding, FulfillmentReadPort, ShippingOptionAdminCommandBinding,
     ShippingOptionAdminCommandPort, ShippingOptionAdminCommandRuntime, ShippingOptionAdminReadPort,
     ShippingOptionReadBinding, ShippingOptionReadPort,
 };
-use rustok_order::OrderPostOrderCommandRuntime;
-use rustok_order::{OrderAdminCommandRuntime, OrderReadPort, in_process_order_read_port};
+use rustok_order_ports::OrderReadPort;
+use rustok_order_ports::{
+    OrderAdminCommandPort, OrderAdminCommandRuntime, OrderPostOrderCommandPort,
+    OrderPostOrderCommandRuntime,
+};
 use rustok_payment::providers::PaymentProviderRegistry;
 #[cfg(test)]
 use rustok_product::{ProductCatalogCommandRuntime, ProductCatalogReadRuntime};
@@ -32,7 +31,17 @@ pub(crate) use fulfillment_commands::{
     selected_fulfillment_admin_create_command_from_host,
 };
 pub use payment_commands::CommercePaymentCommandRuntime;
+pub(crate) use payment_commands::{
+    payment_command_runtime_from_context, selected_payment_admin_collection_command_from_host,
+    selected_payment_admin_refund_command_from_host, selected_payment_collection_from_host,
+    selected_payment_command_runtime_from_host,
+};
 pub use payment_reads::CommercePaymentReadRuntime;
+pub(crate) use payment_reads::{
+    payment_read_runtime_from_context, selected_payment_admin_read_from_host,
+    selected_payment_cart_read_from_host, selected_payment_order_read_from_host,
+    selected_payment_read_runtime_from_host,
+};
 
 /// Host-selected shipping-option read ports used by mounted commerce GraphQL resolvers.
 ///
@@ -296,92 +305,75 @@ pub(crate) fn fulfillment_lifecycle_read_runtime_from_context(
         .unwrap_or_else(CommerceFulfillmentLifecycleReadRuntime::unavailable)
 }
 
-/// Host-selected complete order projection read port.
-///
-/// HTTP admin routes and mounted GraphQL resolvers consume this runtime. GraphQL schema data carries
-/// the host-selected value through the resolver scope so compatibility facades cannot silently
-/// construct a different owner adapter.
+/// Host-selected complete Order projection read capability.
 #[derive(Clone)]
 pub struct CommerceOrderReadRuntime {
-    order_reads: Arc<dyn OrderReadPort>,
+    order_reads: Option<Arc<dyn OrderReadPort>>,
 }
 
 impl CommerceOrderReadRuntime {
-    pub fn in_process_with_runtime(
-        db: DatabaseConnection,
-        events: rustok_core::events::TransactionalEventBus,
-        runtime: Option<rustok_order::OrderServiceRuntime>,
-    ) -> Self {
-        Self::new(rustok_order::in_process_order_read_port_with_runtime(
-            db, events, runtime,
-        ))
-    }
-
     pub fn new(order_reads: Arc<dyn OrderReadPort>) -> Self {
-        Self { order_reads }
+        Self {
+            order_reads: Some(order_reads),
+        }
     }
 
-    pub fn in_process(
-        db: DatabaseConnection,
-        event_bus: rustok_core::events::TransactionalEventBus,
-    ) -> Self {
-        Self::new(in_process_order_read_port(db, event_bus))
+    pub fn unavailable() -> Self {
+        Self { order_reads: None }
+    }
+
+    pub fn selected_order_read_port(&self) -> Option<Arc<dyn OrderReadPort>> {
+        self.order_reads.clone()
     }
 
     pub fn order_read_port(&self) -> Arc<dyn OrderReadPort> {
-        self.order_reads.clone()
+        self.selected_order_read_port()
+            .unwrap_or_else(|| Arc::new(rustok_order_ports::UnavailableOrderReadPort))
     }
 }
 
-/// Request-owned identity, channel, and locale facts used to build order read `PortContext` values.
-///
-/// Mounted GraphQL requests derive the actor only from validated `AuthContext` data. An absent
-/// principal uses a stable service actor. Channel and locale come from the host-resolved request
-/// context; caller-supplied identity headers are never consulted here.
-#[derive(Clone)]
-pub(crate) struct CommerceOrderReadCallContext {
-    actor: PortActor,
-    channel: Option<String>,
-    locale: Option<String>,
+type OrderRead = Arc<dyn OrderReadPort>;
+
+/// Explicit absence overrides even a previously composed or stale bare provider.
+pub(crate) fn selected_order_read_runtime_from_host(
+    host: &rustok_api::HostRuntimeContext,
+) -> Option<CommerceOrderReadRuntime> {
+    if let Some(selected) = host.shared_get::<Option<OrderRead>>() {
+        return Some(
+            selected
+                .map(CommerceOrderReadRuntime::new)
+                .unwrap_or_else(CommerceOrderReadRuntime::unavailable),
+        );
+    }
+    host.shared_get::<rustok_order_ports::OrderCommerceBinding>()
+        .and_then(|binding| binding.read())
+        .or_else(|| host.shared_get::<OrderRead>())
+        .map(CommerceOrderReadRuntime::new)
+        .or_else(|| host.shared_get::<CommerceOrderReadRuntime>())
 }
 
-impl CommerceOrderReadCallContext {
-    fn from_extension_context(ctx: &ExtensionContext<'_>) -> Self {
-        let actor = ctx
-            .data_opt::<AuthContext>()
-            .map(|auth| PortActor::user(auth.user_id.to_string()))
-            .unwrap_or_else(|| PortActor::service("rustok-commerce.graphql-order-query"));
-        let request = ctx.data_opt::<RequestContext>();
-        let channel = request.and_then(|request| request.channel_slug.clone());
-        let locale = request.map(|request| request.locale.clone());
-        Self {
-            actor,
-            channel,
-            locale,
-        }
+/// Resolver selects from mounted data, explicit host inputs, or an explicitly
+/// composed detached fixture. There is no resolver-local native owner fallback.
+pub(crate) fn order_read_runtime_from_context(ctx: &Context<'_>) -> CommerceOrderReadRuntime {
+    if let Some(runtime) = ctx.data_opt::<CommerceGraphqlRuntimeData>() {
+        return runtime.order_read_runtime();
     }
-
-    pub(crate) fn actor(&self) -> PortActor {
-        self.actor.clone()
+    if let Some(inputs) = ctx.data_opt::<GraphqlRuntimeInputs>() {
+        return selected_order_read_runtime_from_host(inputs.host())
+            .unwrap_or_else(CommerceOrderReadRuntime::unavailable);
     }
-
-    pub(crate) fn channel(&self) -> Option<&str> {
-        self.channel.as_deref()
+    if let Some(selected) = ctx.data_opt::<Option<OrderRead>>() {
+        return selected
+            .clone()
+            .map(CommerceOrderReadRuntime::new)
+            .unwrap_or_else(CommerceOrderReadRuntime::unavailable);
     }
-
-    pub(crate) fn locale(&self) -> Option<&str> {
-        self.locale.as_deref()
-    }
-}
-
-impl Default for CommerceOrderReadCallContext {
-    fn default() -> Self {
-        Self {
-            actor: PortActor::service("rustok-commerce.graphql-order-query"),
-            channel: None,
-            locale: None,
-        }
-    }
+    ctx.data_opt::<rustok_order_ports::OrderCommerceBinding>()
+        .and_then(|binding| binding.read())
+        .or_else(|| ctx.data_opt::<OrderRead>().cloned())
+        .map(CommerceOrderReadRuntime::new)
+        .or_else(|| ctx.data_opt::<CommerceOrderReadRuntime>().cloned())
+        .unwrap_or_else(CommerceOrderReadRuntime::unavailable)
 }
 
 /// Request-owned normalized public channel used by GraphQL fulfillment owner reads.
@@ -404,85 +396,6 @@ impl CommerceFulfillmentReadCallContext {
     pub(crate) fn channel(&self) -> Option<&str> {
         self.channel.as_deref()
     }
-}
-
-tokio::task_local! {
-    static CURRENT_COMMERCE_ORDER_READ_RUNTIME: CommerceOrderReadRuntime;
-    static CURRENT_COMMERCE_ORDER_READ_CALL_CONTEXT: CommerceOrderReadCallContext;
-}
-
-/// Resolver-scoped bridge from schema runtime data to private compatibility facades.
-///
-/// The mounted extension carries Payment and order
-/// capabilities for private compatibility readers. Product and Pricing resolve explicit
-/// schema/host capability bindings directly; neither is reconstructed from task-local state.
-#[derive(Default)]
-pub struct CommerceShippingOptionReadScope;
-
-impl ExtensionFactory for CommerceShippingOptionReadScope {
-    fn create(&self) -> Arc<dyn Extension> {
-        Arc::new(CommerceShippingOptionReadScopeExtension)
-    }
-}
-
-struct CommerceShippingOptionReadScopeExtension;
-
-#[async_trait::async_trait]
-impl Extension for CommerceShippingOptionReadScopeExtension {
-    async fn resolve(
-        &self,
-        ctx: &ExtensionContext<'_>,
-        info: ResolveInfo<'_>,
-        next: NextResolve<'_>,
-    ) -> ServerResult<Option<Value>> {
-        let Some(runtime_data) = ctx.data_opt::<CommerceGraphqlRuntimeData>() else {
-            return next.run(ctx, info).await;
-        };
-        let order_call_context = CommerceOrderReadCallContext::from_extension_context(ctx);
-        let payment_call_context =
-            payment_reads::CommercePaymentReadCallContext::from_extension_context(ctx);
-        payment_reads::scope_current_payment_reads(
-            runtime_data.payment_read_runtime(),
-            payment_call_context,
-            CURRENT_COMMERCE_ORDER_READ_CALL_CONTEXT.scope(
-                order_call_context,
-                CURRENT_COMMERCE_ORDER_READ_RUNTIME
-                    .scope(runtime_data.order_read_runtime(), next.run(ctx, info)),
-            ),
-        )
-        .await
-    }
-}
-
-pub(crate) fn order_read_runtime_for_current_graphql_scope(
-    db: DatabaseConnection,
-    event_bus: rustok_core::events::TransactionalEventBus,
-) -> CommerceOrderReadRuntime {
-    CURRENT_COMMERCE_ORDER_READ_RUNTIME
-        .try_with(Clone::clone)
-        .unwrap_or_else(|_| CommerceOrderReadRuntime::in_process(db, event_bus))
-}
-
-pub(crate) fn order_read_call_context_for_current_graphql_scope() -> CommerceOrderReadCallContext {
-    CURRENT_COMMERCE_ORDER_READ_CALL_CONTEXT
-        .try_with(Clone::clone)
-        .unwrap_or_default()
-}
-
-pub(crate) fn payment_read_runtime_for_current_graphql_scope(
-    db: DatabaseConnection,
-) -> CommercePaymentReadRuntime {
-    payment_reads::runtime_for_current_graphql_scope(db)
-}
-
-pub(crate) fn payment_read_call_context_for_current_graphql_scope()
--> (PortActor, Option<String>, Option<String>) {
-    let context = payment_reads::call_context_for_current_graphql_scope();
-    (
-        context.actor(),
-        context.channel().map(str::to_owned),
-        context.locale().map(str::to_owned),
-    )
 }
 
 #[cfg(test)]
@@ -814,8 +727,8 @@ fn selected_inventory_cancellation_from_context(
 
 pub(crate) fn selected_order_compensation_from_host(
     host: &rustok_api::HostRuntimeContext,
-) -> Option<Arc<dyn rustok_order::CheckoutOrderCompensationPort>> {
-    type OrderCompensation = Arc<dyn rustok_order::CheckoutOrderCompensationPort>;
+) -> Option<Arc<dyn rustok_order_ports::CheckoutOrderCompensationPort>> {
+    type OrderCompensation = Arc<dyn rustok_order_ports::CheckoutOrderCompensationPort>;
     host.shared_get::<Option<OrderCompensation>>()
         .unwrap_or_else(|| host.shared_get::<OrderCompensation>())
 }
@@ -880,6 +793,119 @@ pub(crate) fn selected_checkout_fulfillment_from_context(
     ctx.data_opt::<rustok_fulfillment_ports::CheckoutFulfillmentExecutionBinding>()
         .and_then(|binding| binding.port())
         .or_else(|| ctx.data_opt::<CheckoutFulfillmentPort>().cloned())
+}
+
+type CheckoutOrderSettlementPort = Arc<dyn rustok_order_ports::CheckoutOrderPaymentSettlementPort>;
+
+pub(crate) fn selected_checkout_order_settlement_from_host(
+    host: &rustok_api::HostRuntimeContext,
+) -> Option<CheckoutOrderSettlementPort> {
+    if let Some(selected) = host.shared_get::<Option<CheckoutOrderSettlementPort>>() {
+        return selected;
+    }
+    host.shared_get::<rustok_order_ports::OrderCommerceBinding>()
+        .and_then(|binding| binding.checkout_payment_settlement())
+        .or_else(|| host.shared_get::<CheckoutOrderSettlementPort>())
+}
+
+pub(crate) fn selected_checkout_order_settlement_from_context(
+    ctx: &Context<'_>,
+) -> Option<CheckoutOrderSettlementPort> {
+    if let Some(mounted) = ctx.data_opt::<CommerceGraphqlRuntimeData>() {
+        return mounted.checkout_order_settlement.clone();
+    }
+    if let Some(inputs) = ctx.data_opt::<GraphqlRuntimeInputs>() {
+        return selected_checkout_order_settlement_from_host(inputs.host());
+    }
+    if let Some(selected) = ctx.data_opt::<Option<CheckoutOrderSettlementPort>>() {
+        return selected.clone();
+    }
+    ctx.data_opt::<rustok_order_ports::OrderCommerceBinding>()
+        .and_then(|binding| binding.checkout_payment_settlement())
+        .or_else(|| ctx.data_opt::<CheckoutOrderSettlementPort>().cloned())
+}
+
+type CheckoutOrderProjectionPort = Arc<dyn rustok_order_ports::CheckoutOrderProjectionReadPort>;
+
+pub(crate) fn selected_checkout_order_projection_from_host(
+    host: &rustok_api::HostRuntimeContext,
+) -> Option<CheckoutOrderProjectionPort> {
+    if let Some(selected) = host.shared_get::<Option<CheckoutOrderProjectionPort>>() {
+        return selected;
+    }
+    host.shared_get::<rustok_order_ports::OrderCommerceBinding>()
+        .and_then(|binding| binding.checkout_order_projection())
+        .or_else(|| host.shared_get::<CheckoutOrderProjectionPort>())
+}
+
+pub(crate) fn selected_checkout_order_projection_from_context(
+    ctx: &Context<'_>,
+) -> Option<CheckoutOrderProjectionPort> {
+    if let Some(mounted) = ctx.data_opt::<CommerceGraphqlRuntimeData>() {
+        return mounted.checkout_order_projection.clone();
+    }
+    if let Some(inputs) = ctx.data_opt::<GraphqlRuntimeInputs>() {
+        return selected_checkout_order_projection_from_host(inputs.host());
+    }
+    if let Some(selected) = ctx.data_opt::<Option<CheckoutOrderProjectionPort>>() {
+        return selected.clone();
+    }
+    ctx.data_opt::<rustok_order_ports::OrderCommerceBinding>()
+        .and_then(|binding| binding.checkout_order_projection())
+        .or_else(|| ctx.data_opt::<CheckoutOrderProjectionPort>().cloned())
+}
+
+type CheckoutOrderLifecycle = rustok_order_ports::CheckoutOrderLifecycleBinding;
+
+pub(crate) fn selected_checkout_order_lifecycle_from_host(
+    host: &rustok_api::HostRuntimeContext,
+) -> Option<CheckoutOrderLifecycle> {
+    if let Some(selected) = host.shared_get::<Option<CheckoutOrderLifecycle>>() {
+        return selected;
+    }
+    host.shared_get::<rustok_order_ports::OrderCommerceBinding>()
+        .and_then(|binding| binding.checkout_order_lifecycle())
+        .or_else(|| host.shared_get::<CheckoutOrderLifecycle>())
+}
+
+pub(crate) fn selected_checkout_order_lifecycle_from_context(
+    ctx: &Context<'_>,
+) -> Option<CheckoutOrderLifecycle> {
+    if let Some(mounted) = ctx.data_opt::<CommerceGraphqlRuntimeData>() {
+        return mounted.checkout_order_lifecycle.clone();
+    }
+    if let Some(inputs) = ctx.data_opt::<GraphqlRuntimeInputs>() {
+        return selected_checkout_order_lifecycle_from_host(inputs.host());
+    }
+    if let Some(selected) = ctx.data_opt::<Option<CheckoutOrderLifecycle>>() {
+        return selected.clone();
+    }
+    ctx.data_opt::<rustok_order_ports::OrderCommerceBinding>()
+        .and_then(|binding| binding.checkout_order_lifecycle())
+        .or_else(|| ctx.data_opt::<CheckoutOrderLifecycle>().cloned())
+}
+
+type OrderCancellation =
+    Arc<dyn rustok_order_ports::OrderCancellationTransactionPort<sea_orm::DatabaseTransaction>>;
+
+pub(crate) fn selected_order_cancellation_from_host(
+    host: &rustok_api::HostRuntimeContext,
+) -> Option<OrderCancellation> {
+    host.shared_get::<Option<OrderCancellation>>()
+        .unwrap_or_else(|| host.shared_get::<OrderCancellation>())
+}
+
+fn selected_order_cancellation_from_context(ctx: &Context<'_>) -> Option<OrderCancellation> {
+    if let Some(mounted) = ctx.data_opt::<CommerceGraphqlRuntimeData>() {
+        return mounted.order_cancellation.clone();
+    }
+    if let Some(inputs) = ctx.data_opt::<GraphqlRuntimeInputs>() {
+        return selected_order_cancellation_from_host(inputs.host());
+    }
+    if let Some(selected) = ctx.data_opt::<Option<OrderCancellation>>() {
+        return selected.clone();
+    }
+    ctx.data_opt::<OrderCancellation>().cloned()
 }
 
 pub(crate) fn selected_checkout_inventory_from_host(
@@ -994,13 +1020,16 @@ pub struct CommerceGraphqlRuntimeData {
     region_read_port: Option<RegionRead>,
     stored_channel_admission: Option<ChannelAdmission>,
     payment_provider_registry: PaymentProviderRegistry,
-    fulfillment_provider_registry: FulfillmentProviderRegistry,
     #[cfg(feature = "marketplace-financial")]
     marketplace_financial_runtime: crate::MarketplaceFinancialRuntime,
     payment_read_runtime: CommercePaymentReadRuntime,
     payment_command_runtime: CommercePaymentCommandRuntime,
     fulfillment_command_runtime: CommerceFulfillmentCommandRuntime,
     fulfillment_execution_port: Option<CheckoutFulfillmentPort>,
+    checkout_order_settlement: Option<CheckoutOrderSettlementPort>,
+    checkout_order_projection: Option<CheckoutOrderProjectionPort>,
+    checkout_order_lifecycle: Option<CheckoutOrderLifecycle>,
+    order_cancellation: Option<OrderCancellation>,
     shipping_option_read_runtime: CommerceShippingOptionReadRuntime,
     shipping_option_admin_command_runtime: ShippingOptionAdminCommandRuntime,
     fulfillment_lifecycle_read_runtime: CommerceFulfillmentLifecycleReadRuntime,
@@ -1035,10 +1064,6 @@ pub struct CommerceGraphqlRuntimeData {
 impl CommerceGraphqlRuntimeData {
     pub fn payment_provider_registry(&self) -> PaymentProviderRegistry {
         self.payment_provider_registry.clone()
-    }
-
-    pub fn fulfillment_provider_registry(&self) -> FulfillmentProviderRegistry {
-        self.fulfillment_provider_registry.clone()
     }
 
     #[cfg(feature = "marketplace-financial")]
@@ -1107,20 +1132,17 @@ pub fn attach_schema_data(
     let payment_provider_registry = inputs.shared_get::<PaymentProviderRegistry>().ok_or(
         CommerceGraphqlRuntimeError::MissingHostDependency("PaymentProviderRegistry"),
     )?;
-    let fulfillment_provider_registry = inputs
-        .shared_get::<FulfillmentProviderRegistry>()
-        .unwrap_or_else(FulfillmentProviderRegistry::with_manual_provider);
 
-    let payment_read_runtime = inputs.shared_get::<CommercePaymentReadRuntime>().ok_or(
+    let payment_read_runtime = selected_payment_read_runtime_from_host(inputs.host()).ok_or(
         CommerceGraphqlRuntimeError::MissingHostDependency("CommercePaymentReadRuntime"),
     )?;
-    let payment_command_runtime = inputs.shared_get::<CommercePaymentCommandRuntime>().ok_or(
+    let payment_command_runtime = selected_payment_command_runtime_from_host(inputs.host()).ok_or(
         CommerceGraphqlRuntimeError::MissingHostDependency("CommercePaymentCommandRuntime"),
     )?;
     let cart_storefront_port = inputs.shared_get::<Arc<dyn CartStorefrontPort>>().ok_or(
         CommerceGraphqlRuntimeError::MissingHostDependency("CartStorefrontPort"),
     )?;
-    let order_read_runtime = inputs.shared_get::<CommerceOrderReadRuntime>().ok_or(
+    let order_read_runtime = selected_order_read_runtime_from_host(inputs.host()).ok_or(
         CommerceGraphqlRuntimeError::MissingHostDependency("CommerceOrderReadRuntime"),
     )?;
     let fulfillment_command_runtime =
@@ -1148,7 +1170,6 @@ pub fn attach_schema_data(
             inputs.host(),
         ),
         payment_provider_registry,
-        fulfillment_provider_registry,
         #[cfg(feature = "marketplace-financial")]
         marketplace_financial_runtime: inputs
             .shared_get::<crate::MarketplaceFinancialRuntime>()
@@ -1157,20 +1178,20 @@ pub fn attach_schema_data(
         payment_command_runtime,
         fulfillment_command_runtime,
         fulfillment_execution_port: selected_checkout_fulfillment_from_host(inputs.host()),
+        checkout_order_settlement: selected_checkout_order_settlement_from_host(inputs.host()),
+        checkout_order_projection: selected_checkout_order_projection_from_host(inputs.host()),
+        checkout_order_lifecycle: selected_checkout_order_lifecycle_from_host(inputs.host()),
+        order_cancellation: selected_order_cancellation_from_host(inputs.host()),
         shipping_option_read_runtime: selected_shipping_option_read_from_host(inputs.host()),
         shipping_option_admin_command_runtime: selected_shipping_option_admin_command_from_host(
             inputs.host(),
         ),
         fulfillment_lifecycle_read_runtime,
         order_read_runtime,
-        order_admin_command_runtime: inputs.shared_get::<OrderAdminCommandRuntime>().ok_or(
-            CommerceGraphqlRuntimeError::MissingHostDependency("OrderAdminCommandRuntime"),
-        )?,
-        order_post_order_command_runtime: inputs
-            .shared_get::<OrderPostOrderCommandRuntime>()
-            .ok_or(CommerceGraphqlRuntimeError::MissingHostDependency(
-                "OrderPostOrderCommandRuntime",
-            ))?,
+        order_admin_command_runtime: selected_order_admin_command_from_host(inputs.host()),
+        order_post_order_command_runtime: selected_order_post_order_command_from_host(
+            inputs.host(),
+        ),
         relations_read_port: selected_relations_read_from_host(inputs.host()),
         relations_write_port: selected_relations_write_from_host(inputs.host()),
         brand_read_port: selected_brand_read_from_host(inputs.host()),
@@ -1283,35 +1304,15 @@ pub(crate) fn payment_provider_registry_from_context(ctx: &Context<'_>) -> Payme
         .unwrap_or_else(PaymentProviderRegistry::with_manual_provider)
 }
 
-pub(crate) fn payment_command_runtime_from_context(
-    ctx: &Context<'_>,
-    db: DatabaseConnection,
-) -> CommercePaymentCommandRuntime {
-    ctx.data_opt::<CommerceGraphqlRuntimeData>()
-        .map(CommerceGraphqlRuntimeData::payment_command_runtime)
-        .unwrap_or_else(|| {
-            CommercePaymentCommandRuntime::in_process(
-                db,
-                payment_provider_registry_from_context(ctx),
-            )
-        })
-}
-
 pub(crate) fn fulfillment_command_runtime_from_context(
     ctx: &Context<'_>,
-    db: DatabaseConnection,
 ) -> CommerceFulfillmentCommandRuntime {
     let runtime = ctx
         .data_opt::<CommerceGraphqlRuntimeData>()
         .map(CommerceGraphqlRuntimeData::fulfillment_command_runtime)
         .unwrap_or_else(|| CommerceFulfillmentCommandRuntime::from_detached_context(ctx));
-    // Order shipment status follows fulfillment truth. Without an event bus in the request scope
-    // the projection is skipped and the manual order commands stay the fallback.
-    match ctx.data_opt::<rustok_core::events::TransactionalEventBus>() {
-        Some(event_bus) => runtime
-            .with_shipment_projection(order_shipment_projector_from_context(ctx, &db, event_bus)),
-        None => runtime,
-    }
+    // Projection uses the selected Order command/read authority, not a request-local event bus.
+    runtime.with_shipment_projection(order_shipment_projector_from_context(ctx))
 }
 
 pub(crate) fn selected_shipping_option_admin_command_from_host(
@@ -1365,51 +1366,91 @@ fn shipment_projection_fulfillment_read_port(ctx: &Context<'_>) -> Arc<dyn Fulfi
     fulfillment_lifecycle_read_runtime_from_context(ctx).fulfillment_read_port()
 }
 
-pub(crate) fn selected_order_native_runtime_from_context(
-    ctx: &Context<'_>,
-) -> Option<rustok_order::OrderServiceRuntime> {
-    match ctx.data_opt::<rustok_api::graphql::GraphqlRuntimeInputs>() {
-        Some(inputs) => inputs.shared_get(),
-        None => ctx.data_opt::<rustok_order::OrderServiceRuntime>().cloned(),
-    }
-}
+type OrderAdminCommand = Arc<dyn OrderAdminCommandPort>;
 
-fn raw_order_admin_runtime_from_context(
-    ctx: &Context<'_>,
-    db: &DatabaseConnection,
-    event_bus: &rustok_core::events::TransactionalEventBus,
+pub(crate) fn selected_order_admin_command_from_host(
+    host: &rustok_api::HostRuntimeContext,
 ) -> OrderAdminCommandRuntime {
-    ctx.data_opt::<CommerceGraphqlRuntimeData>()
-        .map(CommerceGraphqlRuntimeData::order_admin_command_runtime)
-        .or_else(|| ctx.data_opt::<OrderAdminCommandRuntime>().cloned())
-        .unwrap_or_else(|| {
-            OrderAdminCommandRuntime::in_process_with_runtime(
-                db.clone(),
-                event_bus.clone(),
-                selected_order_native_runtime_from_context(ctx),
-            )
-        })
+    if let Some(selected) = host.shared_get::<Option<OrderAdminCommand>>() {
+        return selected
+            .map(OrderAdminCommandRuntime::new)
+            .unwrap_or_else(OrderAdminCommandRuntime::unavailable);
+    }
+    host.shared_get::<rustok_order_ports::OrderCommerceBinding>()
+        .and_then(|binding| binding.admin_commands())
+        .or_else(|| host.shared_get::<OrderAdminCommand>())
+        .map(OrderAdminCommandRuntime::new)
+        .or_else(|| host.shared_get::<OrderAdminCommandRuntime>())
+        .unwrap_or_else(OrderAdminCommandRuntime::unavailable)
 }
 
-fn order_shipment_projector_from_context(
+fn raw_order_admin_runtime_from_context(ctx: &Context<'_>) -> OrderAdminCommandRuntime {
+    if let Some(runtime) = ctx.data_opt::<CommerceGraphqlRuntimeData>() {
+        return runtime.order_admin_command_runtime();
+    }
+    if let Some(inputs) = ctx.data_opt::<GraphqlRuntimeInputs>() {
+        return selected_order_admin_command_from_host(inputs.host());
+    }
+    if let Some(selected) = ctx.data_opt::<Option<OrderAdminCommand>>() {
+        return selected
+            .clone()
+            .map(OrderAdminCommandRuntime::new)
+            .unwrap_or_else(OrderAdminCommandRuntime::unavailable);
+    }
+    ctx.data_opt::<rustok_order_ports::OrderCommerceBinding>()
+        .and_then(|binding| binding.admin_commands())
+        .or_else(|| ctx.data_opt::<OrderAdminCommand>().cloned())
+        .map(OrderAdminCommandRuntime::new)
+        .or_else(|| ctx.data_opt::<OrderAdminCommandRuntime>().cloned())
+        .unwrap_or_else(OrderAdminCommandRuntime::unavailable)
+}
+
+type OrderPostOrderCommand = Arc<dyn OrderPostOrderCommandPort>;
+
+pub(crate) fn selected_order_post_order_command_from_host(
+    host: &rustok_api::HostRuntimeContext,
+) -> OrderPostOrderCommandRuntime {
+    if let Some(selected) = host.shared_get::<Option<OrderPostOrderCommand>>() {
+        return selected
+            .map(OrderPostOrderCommandRuntime::new)
+            .unwrap_or_else(OrderPostOrderCommandRuntime::unavailable);
+    }
+    host.shared_get::<rustok_order_ports::OrderCommerceBinding>()
+        .and_then(|binding| binding.post_order_commands())
+        .or_else(|| host.shared_get::<OrderPostOrderCommand>())
+        .map(OrderPostOrderCommandRuntime::new)
+        .or_else(|| host.shared_get::<OrderPostOrderCommandRuntime>())
+        .unwrap_or_else(OrderPostOrderCommandRuntime::unavailable)
+}
+
+pub(crate) fn order_post_order_command_runtime_from_context(
     ctx: &Context<'_>,
-    db: &DatabaseConnection,
-    event_bus: &rustok_core::events::TransactionalEventBus,
-) -> crate::OrderShipmentProjector {
-    let order_reads = ctx
-        .data_opt::<CommerceGraphqlRuntimeData>()
-        .map(CommerceGraphqlRuntimeData::order_read_runtime)
-        .or_else(|| ctx.data_opt::<CommerceOrderReadRuntime>().cloned())
-        .unwrap_or_else(|| {
-            CommerceOrderReadRuntime::in_process_with_runtime(
-                db.clone(),
-                event_bus.clone(),
-                selected_order_native_runtime_from_context(ctx),
-            )
-        });
+) -> OrderPostOrderCommandRuntime {
+    if let Some(runtime) = ctx.data_opt::<CommerceGraphqlRuntimeData>() {
+        return runtime.order_post_order_command_runtime();
+    }
+    if let Some(inputs) = ctx.data_opt::<GraphqlRuntimeInputs>() {
+        return selected_order_post_order_command_from_host(inputs.host());
+    }
+    if let Some(selected) = ctx.data_opt::<Option<OrderPostOrderCommand>>() {
+        return selected
+            .clone()
+            .map(OrderPostOrderCommandRuntime::new)
+            .unwrap_or_else(OrderPostOrderCommandRuntime::unavailable);
+    }
+    ctx.data_opt::<rustok_order_ports::OrderCommerceBinding>()
+        .and_then(|binding| binding.post_order_commands())
+        .or_else(|| ctx.data_opt::<OrderPostOrderCommand>().cloned())
+        .map(OrderPostOrderCommandRuntime::new)
+        .or_else(|| ctx.data_opt::<OrderPostOrderCommandRuntime>().cloned())
+        .unwrap_or_else(OrderPostOrderCommandRuntime::unavailable)
+}
+
+fn order_shipment_projector_from_context(ctx: &Context<'_>) -> crate::OrderShipmentProjector {
+    let order_reads = order_read_runtime_from_context(ctx);
     crate::OrderShipmentProjector::new(
         order_reads.order_read_port(),
-        raw_order_admin_runtime_from_context(ctx, db, event_bus).command_port(),
+        raw_order_admin_runtime_from_context(ctx).command_port(),
         shipment_projection_fulfillment_read_port(ctx),
     )
 }
@@ -1417,48 +1458,26 @@ fn order_shipment_projector_from_context(
 pub(crate) fn order_admin_command_runtime_from_context(
     ctx: &Context<'_>,
     db: DatabaseConnection,
-    event_bus: rustok_core::events::TransactionalEventBus,
 ) -> OrderAdminCommandRuntime {
     let reads = shipment_projection_fulfillment_read_port(ctx);
-    let commands =
-        fulfillment_command_runtime_from_context(ctx, db.clone()).lifecycle_command_port();
-    let payment_reads = ctx
-        .data_opt::<CommerceGraphqlRuntimeData>()
-        .map(CommerceGraphqlRuntimeData::payment_read_runtime)
-        .unwrap_or_else(|| CommercePaymentReadRuntime::in_process(db.clone()));
-    let payment_commands = payment_command_runtime_from_context(ctx, db.clone());
+    let commands = fulfillment_command_runtime_from_context(ctx).lifecycle_command_port();
+    let payment_reads = payment_read_runtime_from_context(ctx);
+    let payment_commands = payment_command_runtime_from_context(ctx);
     let cancellation_orchestrator = crate::OrderCancellationOrchestrator::new(
         db.clone(),
-        event_bus.clone(),
+        selected_order_cancellation_from_context(ctx),
         reads,
         commands,
         payment_reads.admin_read_port(),
         payment_commands.collection_command_port(),
         payment_commands.refund_command_port(),
         selected_inventory_cancellation_from_context(ctx),
-    )
-    .with_order_native_runtime(selected_order_native_runtime_from_context(ctx));
+    );
     crate::orchestrated_order_admin_command_runtime(
-        raw_order_admin_runtime_from_context(ctx, &db, &event_bus),
+        raw_order_admin_runtime_from_context(ctx),
         cancellation_orchestrator,
-        order_shipment_projector_from_context(ctx, &db, &event_bus),
+        order_shipment_projector_from_context(ctx),
     )
-}
-
-pub(crate) fn order_post_order_command_runtime_from_context(
-    ctx: &Context<'_>,
-    db: DatabaseConnection,
-    event_bus: rustok_core::events::TransactionalEventBus,
-) -> OrderPostOrderCommandRuntime {
-    ctx.data_opt::<CommerceGraphqlRuntimeData>()
-        .map(CommerceGraphqlRuntimeData::order_post_order_command_runtime)
-        .unwrap_or_else(|| {
-            OrderPostOrderCommandRuntime::in_process_with_runtime(
-                db,
-                event_bus,
-                selected_order_native_runtime_from_context(ctx),
-            )
-        })
 }
 
 pub(crate) fn manual_fulfillment_owner_orchestration_from_context(
@@ -1478,16 +1497,7 @@ pub(crate) fn manual_fulfillment_owner_orchestration_from_context(
             ),
         );
     }
-    let order_reads = if let Some(inputs) = ctx.data_opt::<GraphqlRuntimeInputs>() {
-        inputs
-            .shared_get::<CommerceOrderReadRuntime>()
-            .map(|runtime| runtime.order_read_port())
-            .or_else(|| inputs.shared_get::<Arc<dyn OrderReadPort>>())
-    } else {
-        ctx.data_opt::<CommerceOrderReadRuntime>()
-            .map(|runtime| runtime.order_read_port())
-            .or_else(|| ctx.data_opt::<Arc<dyn OrderReadPort>>().cloned())
-    }?;
+    let order_reads = order_read_runtime_from_context(ctx).selected_order_read_port()?;
     Some(
         crate::services::AdminManualFulfillmentOrchestrationService::new(
             order_reads,
@@ -1500,8 +1510,6 @@ pub(crate) fn manual_fulfillment_owner_orchestration_from_context(
 
 pub(crate) fn return_decision_owner_orchestration_from_context(
     ctx: &Context<'_>,
-    db: DatabaseConnection,
-    event_bus: rustok_core::events::TransactionalEventBus,
 ) -> crate::ReturnDecisionOwnerOrchestrationService {
     match ctx.data_opt::<CommerceGraphqlRuntimeData>() {
         Some(runtime) => crate::ReturnDecisionOwnerOrchestrationService::new(
@@ -1514,59 +1522,50 @@ pub(crate) fn return_decision_owner_orchestration_from_context(
         )
         .with_order_read_port(runtime.order_read_runtime().order_read_port()),
         None => {
-            let order_runtime = OrderPostOrderCommandRuntime::in_process_with_runtime(
-                db.clone(),
-                event_bus.clone(),
-                selected_order_native_runtime_from_context(ctx),
-            );
-            let payment_runtime = CommercePaymentReadRuntime::in_process(db.clone());
+            let order_runtime = order_post_order_command_runtime_from_context(ctx);
+            let payment_runtime = payment_read_runtime_from_context(ctx);
             crate::ReturnDecisionOwnerOrchestrationService::new(
                 order_runtime.command_port(),
                 payment_runtime.admin_read_port(),
-                payment_command_runtime_from_context(ctx, db.clone()).refund_command_port(),
+                payment_command_runtime_from_context(ctx).refund_command_port(),
                 shipment_projection_fulfillment_read_port(ctx),
             )
-            .with_order_read_port(
-                rustok_order::in_process_order_read_port_with_runtime(
-                    db,
-                    event_bus,
-                    selected_order_native_runtime_from_context(ctx),
-                ),
-            )
+            .with_order_read_port(order_read_runtime_from_context(ctx).order_read_port())
         }
     }
 }
 
+/// Compose the Commerce-owned order-change executor exclusively from serving host selections.
+pub fn selected_order_change_orchestration_from_host(
+    host: &rustok_api::HostRuntimeContext,
+) -> Option<crate::OrderChangeOrchestrationService> {
+    let order_read = selected_order_read_runtime_from_host(host)?.selected_order_read_port()?;
+    let order_write = selected_order_post_order_command_from_host(host).selected_command_port()?;
+    let payment_read = selected_payment_read_runtime_from_host(host)?;
+    let payment_write = selected_payment_command_runtime_from_host(host)?;
+    Some(crate::OrderChangeOrchestrationService::from_order_ports(
+        order_read,
+        order_write,
+        payment_read.admin_read_port(),
+        payment_write.refund_command_port(),
+    ))
+}
+
 pub(crate) fn order_change_orchestration_from_context(
     ctx: &Context<'_>,
-    db: DatabaseConnection,
-    event_bus: rustok_core::events::TransactionalEventBus,
 ) -> crate::OrderChangeOrchestrationService {
     match ctx.data_opt::<CommerceGraphqlRuntimeData>() {
         Some(runtime) => crate::OrderChangeOrchestrationService::from_order_ports(
-            db,
-            event_bus,
             runtime.order_read_runtime().order_read_port(),
             runtime.order_post_order_command_runtime().command_port(),
             runtime.payment_read_runtime().admin_read_port(),
             runtime.payment_command_runtime().refund_command_port(),
         ),
         None => crate::OrderChangeOrchestrationService::from_order_ports(
-            db.clone(),
-            event_bus.clone(),
-            rustok_order::in_process_order_read_port_with_runtime(
-                db.clone(),
-                event_bus.clone(),
-                selected_order_native_runtime_from_context(ctx),
-            ),
-            OrderPostOrderCommandRuntime::in_process_with_runtime(
-                db.clone(),
-                event_bus,
-                selected_order_native_runtime_from_context(ctx),
-            )
-            .command_port(),
-            CommercePaymentReadRuntime::in_process(db.clone()).admin_read_port(),
-            payment_command_runtime_from_context(ctx, db).refund_command_port(),
+            order_read_runtime_from_context(ctx).order_read_port(),
+            order_post_order_command_runtime_from_context(ctx).command_port(),
+            payment_read_runtime_from_context(ctx).admin_read_port(),
+            payment_command_runtime_from_context(ctx).refund_command_port(),
         ),
     }
 }
@@ -1574,7 +1573,6 @@ pub(crate) fn order_change_orchestration_from_context(
 pub(crate) fn return_completion_orchestration_from_context(
     ctx: &Context<'_>,
     db: DatabaseConnection,
-    event_bus: rustok_core::events::TransactionalEventBus,
 ) -> crate::ReturnCompletionOrchestrationService {
     match ctx.data_opt::<CommerceGraphqlRuntimeData>() {
         Some(runtime) => crate::ReturnCompletionOrchestrationService::new(
@@ -1586,18 +1584,10 @@ pub(crate) fn return_completion_orchestration_from_context(
             selected_return_restock_from_context(ctx),
         ),
         None => {
-            let order_read_runtime = CommerceOrderReadRuntime::in_process_with_runtime(
-                db.clone(),
-                event_bus.clone(),
-                selected_order_native_runtime_from_context(ctx),
-            );
-            let order_command_runtime = OrderPostOrderCommandRuntime::in_process_with_runtime(
-                db.clone(),
-                event_bus.clone(),
-                selected_order_native_runtime_from_context(ctx),
-            );
-            let payment_read_runtime = CommercePaymentReadRuntime::in_process(db.clone());
-            let payment_command_runtime = payment_command_runtime_from_context(ctx, db.clone());
+            let order_read_runtime = order_read_runtime_from_context(ctx);
+            let order_command_runtime = order_post_order_command_runtime_from_context(ctx);
+            let payment_read_runtime = payment_read_runtime_from_context(ctx);
+            let payment_command_runtime = payment_command_runtime_from_context(ctx);
             crate::ReturnCompletionOrchestrationService::new(
                 db,
                 order_read_runtime.order_read_port(),
@@ -1619,6 +1609,59 @@ mod product_port_selection_tests {
     };
 
     #[tokio::test]
+    async fn order_command_selection_preserves_both_explicit_withdrawals() {
+        let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
+        let events = rustok_test_utils::mock_non_durable_event_bus();
+        let admin = rustok_order::in_process_order_admin_command_port(db.clone(), events.clone());
+        let post = rustok_order::in_process_order_post_order_command_port(db.clone(), events);
+        let mut binding = rustok_order_ports::OrderCommerceBinding::default();
+        binding.register_admin_commands(admin.clone()).unwrap();
+        binding.register_post_order_commands(post.clone()).unwrap();
+        let host = rustok_api::HostRuntimeContext::new(db)
+            .with_shared_value(binding)
+            .with_shared_value(admin.clone())
+            .with_shared_value(post.clone());
+        assert!(Arc::ptr_eq(
+            &selected_order_admin_command_from_host(&host).command_port(),
+            &admin
+        ));
+        assert!(Arc::ptr_eq(
+            &selected_order_post_order_command_from_host(&host).command_port(),
+            &post
+        ));
+        let withheld = host
+            .with_shared_value(None::<OrderAdminCommand>)
+            .with_shared_value(None::<OrderPostOrderCommand>);
+        assert!(
+            selected_order_admin_command_from_host(&withheld)
+                .selected_command_port()
+                .is_none()
+        );
+        assert!(
+            selected_order_post_order_command_from_host(&withheld)
+                .selected_command_port()
+                .is_none()
+        );
+    }
+
+    #[tokio::test]
+    async fn order_cancellation_selection_preserves_explicit_withdrawal() {
+        let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
+        let port: OrderCancellation = rustok_order::in_process_order_cancellation_transaction_port(
+            db.clone(),
+            rustok_test_utils::mock_non_durable_event_bus(),
+            None,
+        );
+        let host = rustok_api::HostRuntimeContext::new(db).with_shared_value(port.clone());
+        assert!(Arc::ptr_eq(
+            &port,
+            &selected_order_cancellation_from_host(&host).unwrap()
+        ));
+        let withheld = host.with_shared_value(None::<OrderCancellation>);
+        assert!(selected_order_cancellation_from_host(&withheld).is_none());
+    }
+
+    #[tokio::test]
     async fn checkout_fulfillment_selection_is_not_replaced_by_stale_bare_binding() {
         let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
         let events = rustok_test_utils::mock_non_durable_event_bus();
@@ -1636,6 +1679,97 @@ mod product_port_selection_tests {
         assert!(selected_checkout_fulfillment_from_host(&withheld).is_none());
         let storefront = crate::storefront_checkout_runtime::StorefrontCheckoutRuntime::from_host_shipping_option_reader(&withheld, events);
         assert!(storefront.selected_fulfillment_execution_port().is_none());
+    }
+
+    #[tokio::test]
+    async fn checkout_order_lifecycle_selection_keeps_identity_and_commands_together() {
+        let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
+        let events = rustok_test_utils::mock_non_durable_event_bus();
+        let bundle = rustok_order::in_process_checkout_order_lifecycle_binding(
+            db.clone(),
+            events.clone(),
+            None,
+        );
+        let mut binding = rustok_order_ports::OrderCommerceBinding::default();
+        binding
+            .register_checkout_order_lifecycle(bundle.clone())
+            .unwrap();
+        assert!(
+            binding
+                .register_checkout_order_lifecycle(bundle.clone())
+                .is_err()
+        );
+        let host = rustok_api::HostRuntimeContext::new(db)
+            .with_shared_value(binding)
+            .with_shared_value(bundle.clone());
+        let chosen = selected_checkout_order_lifecycle_from_host(&host).unwrap();
+        assert!(Arc::ptr_eq(&chosen.identity(), &bundle.identity()));
+        assert!(Arc::ptr_eq(&chosen.commands(), &bundle.commands()));
+        let withheld = host.with_shared_value(None::<CheckoutOrderLifecycle>);
+        assert!(selected_checkout_order_lifecycle_from_host(&withheld).is_none());
+        let storefront = crate::storefront_checkout_runtime::StorefrontCheckoutRuntime::from_host_shipping_option_reader(&withheld, events);
+        assert!(storefront.selected_checkout_order_lifecycle().is_none());
+    }
+
+    #[tokio::test]
+    async fn checkout_order_projection_selection_does_not_fall_back_to_bare_binding() {
+        let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
+        let events = rustok_test_utils::mock_non_durable_event_bus();
+        let port = rustok_order::in_process_checkout_order_projection_read_port(
+            db.clone(),
+            events.clone(),
+            None,
+        );
+        let mut binding = rustok_order_ports::OrderCommerceBinding::default();
+        binding
+            .register_checkout_order_projection(port.clone())
+            .unwrap();
+        assert!(
+            binding
+                .register_checkout_order_projection(port.clone())
+                .is_err()
+        );
+        let host = rustok_api::HostRuntimeContext::new(db)
+            .with_shared_value(binding)
+            .with_shared_value(port.clone());
+        assert!(Arc::ptr_eq(
+            &selected_checkout_order_projection_from_host(&host).unwrap(),
+            &port
+        ));
+        let withheld = host.with_shared_value(None::<CheckoutOrderProjectionPort>);
+        assert!(selected_checkout_order_projection_from_host(&withheld).is_none());
+        let storefront = crate::storefront_checkout_runtime::StorefrontCheckoutRuntime::from_host_shipping_option_reader(&withheld, events);
+        assert!(storefront.selected_checkout_order_projection().is_none());
+    }
+
+    #[tokio::test]
+    async fn checkout_order_settlement_selection_is_not_replaced_by_stale_bare_binding() {
+        let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
+        let events = rustok_test_utils::mock_non_durable_event_bus();
+        let port = rustok_order::in_process_checkout_order_payment_settlement_port(
+            db.clone(),
+            events.clone(),
+        );
+        let mut binding = rustok_order_ports::OrderCommerceBinding::default();
+        binding
+            .register_checkout_payment_settlement(port.clone())
+            .unwrap();
+        assert!(
+            binding
+                .register_checkout_payment_settlement(port.clone())
+                .is_err()
+        );
+        let host = rustok_api::HostRuntimeContext::new(db)
+            .with_shared_value(binding)
+            .with_shared_value(port.clone());
+        assert!(Arc::ptr_eq(
+            &selected_checkout_order_settlement_from_host(&host).unwrap(),
+            &port
+        ));
+        let withheld = host.with_shared_value(None::<CheckoutOrderSettlementPort>);
+        assert!(selected_checkout_order_settlement_from_host(&withheld).is_none());
+        let storefront = crate::storefront_checkout_runtime::StorefrontCheckoutRuntime::from_host_shipping_option_reader(&withheld, events);
+        assert!(storefront.selected_checkout_order_settlement().is_none());
     }
 
     #[tokio::test]

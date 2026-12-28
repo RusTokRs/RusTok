@@ -37,21 +37,31 @@ expect(
   'Commerce GraphQL runtime data does not carry the post-order runtime',
 );
 expect(
-  runtime.includes('shared_get::<OrderPostOrderCommandRuntime>()'),
+  runtime.includes('selected_order_post_order_command_from_host(inputs.host())'),
   'mounted schema does not require host-selected post-order runtime',
 );
 expect(
   runtime.includes('order_post_order_command_runtime_from_context'),
-  'GraphQL compatibility runtime helper is missing',
+  'GraphQL selected runtime helper is missing',
 );
 expect(
-  host.includes('shared_get::<rustok_order::OrderPostOrderCommandRuntime>()'),
+  host.includes('shared_get::<OrderPostOrderCommandRuntime>()'),
   'server host does not preserve a supplied post-order runtime',
 );
 expect(
-  host.includes('rustok_order::OrderPostOrderCommandRuntime::in_process'),
+  host.includes('rustok_order::in_process_order_post_order_command_port_with_runtime'),
   'server host does not compose the Order-owned in-process fallback',
 );
+
+for (const marker of [
+  'host.shared_get::<Option<OrderPostOrderCommand>>()',
+  'ctx.data_opt::<Option<OrderPostOrderCommand>>()',
+  'OrderPostOrderCommandRuntime::unavailable',
+]) expect(runtime.includes(marker), `missing authoritative optional selection: ${marker}`);
+expect(!runtime.includes('OrderPostOrderCommandRuntime::in_process'), 'detached Commerce must not construct native Order');
+expect(!runtime.includes('selected_order_native_runtime_from_context'), 'native Order runtime escape remains');
+expect(owner.includes('selected_command_port'), 'portable selected command runtime missing');
+expect(host.includes('with_shared_value(selected)'), 'host does not publish the optional selected capability');
 
 const storefrontCreate = body('create_storefront_order_return');
 const createChange = body('create_order_change');
@@ -89,7 +99,7 @@ expect(
   'cross-domain order-change orchestration was unexpectedly removed',
 );
 expect(
-  body('create_order_return_decision').includes('post_order_orchestration_from_context'),
+  body('create_order_return_decision').includes('return_decision_owner_orchestration_from_context'),
   'return-decision orchestration was unexpectedly removed',
 );
 expect(

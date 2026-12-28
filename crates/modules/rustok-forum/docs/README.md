@@ -58,6 +58,29 @@ and category counters, and the platform binds the receipt and journal event
 in the same transaction. The host-selected Taxonomy provider supplies the
 category lifecycle and audience checks.
 
+Reply-range move binds the service to `StorageScope` at admission. The host
+supplies the Taxonomy provider and both admins send `sourceTopicId` and `input`.
+The bound transaction moves the replies, reconciles counters, batch-inserts
+the audit and records the journal event. Both the initial response and an
+exact replay return the stored receipt.
+
+Localized slug rename uses the authenticated request's `StorageScope` for
+the topic and translation locks, route and alias lookups, alias insertion and
+projection invalidation. The old path redirects to the current canonical
+route. Repeating the normalized slug returns the current descriptor with
+`changed = false` and a null alias ID.
+
+Topic route resolution uses the same `StorageScope` for live translations,
+historical aliases, merge redirects and the current deletion generation.
+Both storefront GraphQL route fields accept `locale`, `shortId` and `slug`.
+The host derives the binding from the request, including anonymous reads.
+
+Category route reads use the admitted `StorageScope` for Taxonomy's alias
+lookup and Forum's active-category check. GraphQL accepts
+`forumStorefrontCategoryRoute(locale, slug)`. The native and GraphQL
+storefronts apply the current audience and channel checks before disclosing
+the canonical path or redirect.
+
 ### FORUM-21Q reply-branch fork owner
 
 The [fork owner contract](../contracts/forum-topic-fork-owner.json) preserves
@@ -91,10 +114,15 @@ root. The client page is a preview.
 
 The [merge transport contract](../contracts/forum-topic-merge-graphql-transport.json)
 covers `mergeForumTopic` and `mergeForumTopicResolvingSolution`.
-Both enter one private `merge_topic_internal` transaction. The second
-operation accepts `selectedSolutionReplyId` and records the decision in
-`forum_topic_merge_solution_resolutions`. The journal retains schema version 1.
-Incompatible replay returns `FORUM_TOPIC_MERGE_OPERATION_CONFLICT`.
+Both accept `targetTopicId` and `input`. The host binds `StorageScope` from
+the authenticated request before creating the merge service. Both commands use
+one private `merge_topic_internal` transaction to move replies and reconcile
+follow-up relations in that storage scope.
+The second operation accepts `selectedSolutionReplyId` in the input and
+records the decision in `forum_topic_merge_solution_resolutions`. On replay,
+the bound receipt, journal event and solution audit verify the exact command.
+The journal retains schema version 1. Incompatible replay returns
+`FORUM_TOPIC_MERGE_OPERATION_CONFLICT`.
 
 ### FORUM-23B2G2B2 Search owner-revision checkpoint
 
@@ -306,29 +334,29 @@ owner state. This contract does not cover hard erasure or arbitrary
 - FORUM-21Q adds the transport-neutral reply-branch fork owner with deterministic copied identities, bounded administrative revision and current relation projection provenance, source immutability and explicit non-copy policy; FORUM-21U provides its manager GraphQL transport;
 - FORUM-21R connects `splitForumTopicReplies` to the split owner using the admitted `StorageScope` and `forum_topics:manage`. FORUM-21V provides the Leptos and Next-admin screens;
 - FORUM-21S adds the transport-neutral bounded reply-range move owner with deterministic append positions, explicit asymmetric parent policy, unchanged reply-owned references and checked ACL/solution/counter reconciliation; FORUM-21T provides its manager GraphQL transport;
-- FORUM-21T exposes `moveForumTopicReplyRange` as a routed-tenant, `forum_topics:manage` GraphQL adapter over the unchanged reply-range owner and immutable receipt; FORUM-21X provides its Leptos and Next-admin composition without inferring canonical positions from visible row order;
+- FORUM-21T connects `moveForumTopicReplyRange` to the admitted storage and requires `forum_topics:manage`. FORUM-21X provides the Leptos and Next-admin screens with explicit source positions;
 - FORUM-21U connects `forkForumTopicReplyBranch` to the fork owner using the admitted `StorageScope` and `forum_topics:manage`. FORUM-21W provides the Leptos and Next-admin screens.
 - FORUM-21V composes `splitForumTopicReplies` in the module-owned Leptos and Next-admin surfaces with stable retry/target identities and no transport-local movement policy.
-- FORUM-24A adds `ForumTopicRouteService`, a twelve-hex topic identity, exact-locale canonical descriptors and an append-only redirect/tombstone ledger; host mounting and owner write composition remain follow-up scope.
+- FORUM-24A adds `ForumTopicRouteService`, a 16-character hexadecimal topic identity, exact-locale canonical descriptors and an append-only redirect/tombstone ledger.
 - FORUM-24B composes immutable localized source-route redirects into new topic merges in the same owner transaction without changing merge receipts or events.
 - FORUM-24C records immutable localized `gone` routes in the topic delete transaction while preserving existing merge redirects.
 - FORUM-24D adds an explicit owner command for localized topic slug changes with atomic old-route aliases and delete/merge lifecycle resolution.
 - FORUM-24E provides a bounded, cursor-resumable owner repair that ensures exact route aliases for immutable merge receipts created before FORUM-24B.
-- FORUM-24F exposes the localized topic slug rename owner through an additive routed-tenant GraphQL mutation while preserving owner-defined update and ownership semantics.
+- FORUM-24F exposes localized topic slug rename through `renameForumTopicSlug(topicId, input)` using the admitted `StorageScope` and owner-defined update and ownership semantics.
 - FORUM-24G composes that mutation in the module-owned Leptos and Next-admin packages without adding route, alias, merge or locale-selection policy to either UI.
-- FORUM-24H exposes visibility-safe storefront canonical/redirect resolution through a legacy-compatible GraphQL field and exact category/topic audience recheck.
+- FORUM-24H exposes storefront canonical and redirect resolution with an exact category and topic audience recheck.
 - FORUM-24I composes the canonical localized topic route in `rustok-forum-storefront` and the shared Rust storefront router, cuts topic-card navigation over from UUID query links, and preserves native/GraphQL selected-path parity.
 - FORUM-24J records an immutable anonymous visibility and route-channel snapshot before topic deletion, seals channel scope with count and SHA-256 digest, and exposes only a boolean owner decision. The selected provider resolves both inherited base visibility and richer audience layers in the writer transaction; provider errors abort deletion instead of producing a public snapshot.
 - The FORUM-24J snapshot is now generation-scoped per deletion (migration 49); restoration invalidates current disclosure without deleting old evidence. See [Forum route deletion generations](../../../../DECISIONS/2026-12-09-forum-route-deletion-generations.md).
 - FORUM-24K adds a separate GraphQL route decision field, consumes the FORUM-24J boolean in GraphQL and native storefront paths, and maps only owner-authorized tombstones to private no-store `410 Gone` while preserving `404` for missing or unauthorized history. Authentication never broadens snapshot disclosure.
-- FORUM-24L adds `ForumCategoryRouteService` for `/{locale}/forum/c/{slug}`, reuses the existing tenant/locale slug uniqueness and shared locale fallback order, hides archived categories, and fails closed when first-available lookup crosses category identities; transport, aliases and SEO remain follow-up scope.
+- FORUM-24L defines the flat `/{locale}/forum/c/{slug}` path. `ForumCategoryRouteService` uses the Taxonomy route registry and locale fallback and hides archived Forum categories.
 - FORUM-24M composes explicit and name-derived category slug changes into an append-only tenant/locale route ledger, permanently reserves historical keys, and resolves exact-locale aliases before fallback current routes; transport, tombstone disclosure and SEO remain follow-up scope.
 - FORUM-24N exposes visibility-safe category route decisions through additive GraphQL and native storefront transports, rechecks the canonical category through the exact audience owner, and leaves host mounting, links, HTTP status policy and SEO unchanged.
 - FORUM-24O mounts the canonical localized category route in the shared Rust storefront, cuts category-card links over from UUID query selection, and applies private fail-closed `308`, `404` and `503` host policy without adding category tombstones or SEO composition.
 - FORUM-24P rewrites Forum category/topic SEO canonical, alternate, bulk and sitemap routes through the route owners, recognizes localized public paths, keeps visibility rechecks exact, and composes the existing SEO head on both Rust storefront route mounts.
 - FORUM-24Q cuts Forum Search navigation over to exact owner-projected localized category/topic routes, validates route envelopes centrally in Search, and leaves stale UUID route documents non-navigable until reindex without adding a compatibility fallback.
 - FORUM-24R adds an executable PostgreSQL harness for the FORUM-24Q reindex handoff, exercising real owner writes, the durable Forum inbox, staged tenant replacement, canonical Search URL acceptance and cross-tenant isolation without changing runtime code.
-- FORUM-24S adds executable SQLite evidence that the native category and topic route decisions resolve through registered Axum/Leptos server-function endpoints with trusted host and tenant context, owner-created aliases and fail-closed missing results.
+- FORUM-24S provides an [SQLite fixture for registered native routes](../storefront/README.md#registered-route-verification) with trusted host context, owner-created aliases and fail-closed missing results.
 
 ## Attachment relation concurrency
 
@@ -459,13 +487,6 @@ cooldown. No spawned task or absent-database success is allowed.
 - [forum-26h-approved-posts-posting-facts.md](./forum-26h-approved-posts-posting-facts.md) — source-ready owner note; runtime execution and admission remain maintainer-owned.
 - [forum-26i-approved-posts-index-hardening.md](./forum-26i-approved-posts-index-hardening.md) — source-ready owner note; runtime execution and admission remain maintainer-owned.
 - [forum-26j-create-window-posting-facts.md](./forum-26j-create-window-posting-facts.md) — source-ready owner note; runtime execution and admission remain maintainer-owned.
-- # FORUM-21T reply-range move GraphQL transport
-- `source_ready_maintainer_execution_pending`
-- ForumReplyRangeMoveService::move_reply_range
-- immutable owner receipt
-- FORUM-21` entry remains `planned`
-- No command above was run by the implementation agent
-- forum.topic.reply_range_moved
 - # FORUM-21I/J canonical merged-topic resolution and HTTP redirect
 - One source of truth
 - at most 32 edges
@@ -499,7 +520,7 @@ cooldown. No spawned task or absent-database success is allowed.
 - [forum-21p-topic-split-owner.md](./forum-21p-topic-split-owner.md) — source-ready owner note; runtime execution and admission remain maintainer-owned.
 - [forum-21r-topic-split-graphql-transport.md](./forum-21r-topic-split-graphql-transport.md) — source-ready owner note; runtime execution and admission remain maintainer-owned.
 - [forum-21s-reply-range-move-owner.md](./forum-21s-reply-range-move-owner.md) — source-ready owner note; runtime execution and admission remain maintainer-owned.
-- [forum-21t-reply-range-move-graphql-transport.md](./forum-21t-reply-range-move-graphql-transport.md) — source-ready owner note; runtime execution and admission remain maintainer-owned.
+- [FORUM-21T reply-range move GraphQL transport](./forum-21t-reply-range-move-graphql-transport.md)
 - [forum-23b2g2b3d10-normal-delivery-proof.md](./forum-23b2g2b3d10-normal-delivery-proof.md) — source-ready owner note; runtime execution and admission remain maintainer-owned.
 - [forum-23b2g2b3d11-aggregate-evidence-assembler.md](./forum-23b2g2b3d11-aggregate-evidence-assembler.md) — source-ready owner note; runtime execution and admission remain maintainer-owned.
 - [forum-23b2g2b3d12-retained-evidence-promotion.md](./forum-23b2g2b3d12-retained-evidence-promotion.md) — source-ready owner note; runtime execution and admission remain maintainer-owned.
@@ -530,7 +551,7 @@ cooldown. No spawned task or absent-database success is allowed.
 - forum.topic.merged / schema version 1
 - FORUM_TOPIC_MERGE_OPERATION_CONFLICT
 - [FORUM-21L competing solution resolution]
-- pub const FORUM_TOPIC_ROUTE_SHORT_ID_LEN: usize = 12
+- pub const FORUM_TOPIC_ROUTE_SHORT_ID_LEN: usize = 16
 - # FORUM-24F topic slug rename GraphQL transport
 - TopicService::rename_slug
 - # FORUM-24D topic slug rename owner

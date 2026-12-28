@@ -6,29 +6,32 @@ use serde_json::Value;
 use uuid::Uuid;
 
 use crate::OrderError;
+use rustok_order_ports::{OrderCancellationLine, OrderCancellationScope};
 
-/// Complete, persisted Order facts captured under the cancellation lock.
-#[derive(Debug)]
-pub struct OrderCancellationScope {
-    pub order_id: Uuid,
-    pub tenant_id: Uuid,
-    pub actor_id: Uuid,
-    pub metadata: Value,
-    pub lines: Vec<OrderCancellationLine>,
-}
-
+/// Native query projection; never crosses the owner boundary.
 #[derive(Debug, FromQueryResult)]
-pub struct OrderCancellationLine {
+pub(super) struct OrderCancellationLineRow {
     pub id: Uuid,
     pub variant_id: Option<Uuid>,
     pub quantity: i32,
     pub metadata: Value,
 }
 
+impl From<OrderCancellationLineRow> for OrderCancellationLine {
+    fn from(row: OrderCancellationLineRow) -> Self {
+        Self {
+            id: row.id,
+            variant_id: row.variant_id,
+            quantity: row.quantity,
+            metadata: row.metadata,
+        }
+    }
+}
+
 /// An embedded effect participating in the Order transaction. No remote I/O, independent
 /// transaction or trigger that performs the same mutation may coexist with this effect.
 #[async_trait]
-pub trait LocalOrderCancellationEffect: Send + Sync {
+pub(crate) trait NativeOrderCancellationEffect: Send + Sync {
     type Error: From<OrderError> + Send;
 
     async fn apply(

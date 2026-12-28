@@ -4,7 +4,6 @@
 use super::fulfillment_orchestration::{
     FulfillmentOrchestrationError, FulfillmentOrchestrationResult,
 };
-use super::journaled_fulfillment_orchestration::command_context;
 use crate::dto::FulfillmentResponse;
 use rustok_api::PortContext;
 use rustok_fulfillment_ports::{
@@ -34,9 +33,17 @@ impl FulfillmentReconciliationService {
                 "operation_id must not be nil".into(),
             ));
         }
+        if Uuid::parse_str(context.tenant_id.trim())
+            .ok()
+            .is_none_or(|id| id.is_nil())
+        {
+            return Err(FulfillmentOrchestrationError::Validation(
+                "tenant_id must be a non-nil UUID".into(),
+            ));
+        }
         self.commands
             .retry_local_persistence(
-                command_context(context, operation_id)?,
+                context,
                 RetryLocalFulfillmentPersistenceRequest { operation_id },
             )
             .await

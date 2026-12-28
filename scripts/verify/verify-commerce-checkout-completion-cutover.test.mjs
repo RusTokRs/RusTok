@@ -23,7 +23,7 @@ const confirmationFile =
 const files = {
   [stageFile]: `
 pub struct CheckoutOrderStageExecutor
-order_recovery: CheckoutOrderRecoveryAdapter
+order_projection: Arc<dyn CheckoutOrderProjectionReadPort>
 pub async fn advance_to_payment_ready(
 .reserve_and_checkpoint(
 .create_pending_and_adopt(
@@ -46,9 +46,7 @@ pub fn plan_journal(&self)
 pub(crate) const CHECKOUT_ORDER_OWNER_BOUNDARY
 pub(crate) struct CheckoutOrderDiagnosticError
 formatter.write_str("redacted")
-pub(crate) fn from_owner_error(error: &OrderError) -> Self
 pub(crate) fn from_port_error(error: PortError) -> Self
-pub(crate) fn observe_owner_error(
 pub(crate) fn observe_port_error(
 owner_message_shape
 owner_message_len
@@ -74,37 +72,48 @@ adopt_and_checkpoint(
 expected_stage: CheckoutOperationStage::InventoryReserved
 `,
   [creationFile]: `
+create_pending_checkout_order(
+validate_checkout_order_creation_response(
+checkout_order_request_hash(
+validate_checkout_order_economics_response(
 OrderBoundary {
 fn owner_failure(
-CheckoutOrderBoundaryFailure::from_owner_error(&error)
-failure.observe_owner_error(
+CheckoutOrderBoundaryFailure::from_port_error(error)
+failure.observe_port_error(
 pub fn bounded_failure(&self) -> Option<(&str, bool)>
 `,
   [confirmationFile]: `
+confirm_checkout_order(
+validate_checkout_order_confirmation_response(
+read_checkout_order(
 OrderBoundary {
 fn owner_failure(
-CheckoutOrderBoundaryFailure::from_owner_error(&error)
-failure.observe_owner_error(
+CheckoutOrderBoundaryFailure::from_port_error(error)
+failure.observe_port_error(
 pub fn bounded_failure(&self) -> Option<(&str, bool)>
 `,
   "crates/modules/rustok-order/src/checkout_order_recovery.rs": `
-pub struct CheckoutOrderRecoveryAdapter
+pub struct InProcessCheckoutOrderProjectionReadPort
 CheckoutOrderIdentityPort
 read_by_operation(
-recover_existing_checkout(
 read_checkout_order(
-owner_hashes_match
-legacy_hashes_match
+identity.order_id != request.expected_order_id
+identity.source_cart_id != Some(request.expected_cart_id)
+validate_checkout_order_projection_response(
 PortError::unavailable(
 PortError::conflict(
 `,
   "crates/modules/rustok-order/src/ports.rs": `
-trait CheckoutCompletionPort
 struct InProcessCheckoutCompletionPort
 read_checkout_result_by_operation(
 `,
+  "crates/modules/rustok-order/ports/src/checkout.rs": `
+trait CheckoutCompletionPort
+trait CheckoutOrderProjectionReadPort
+validate_checkout_order_projection_response(
+`,
   "crates/modules/rustok-order/src/lib.rs": `
-pub mod checkout_order_recovery;
+mod checkout_order_recovery;
 pub use checkout_order_recovery::{
 `,
 };
@@ -197,4 +206,15 @@ test("rejects a pipeline-owned OrderService", () => {
       error instanceof CommerceCheckoutCompletionCutoverError &&
       error.message.includes("forbidden OrderService"),
   );
+});
+
+test("rejects reinstated recovery writer", () => {
+  const recovery = "crates/modules/rustok-order/src/checkout_order_recovery.rs";
+  const root = fixture({ [recovery]: files[recovery] + "\nrecover_existing_checkout(" });
+  assert.throws(() => verifyCommerceCheckoutCompletionCutover({root}), /forbidden recover_existing_checkout/);
+});
+
+test("rejects direct native Order creation", () => {
+    const root = fixture({ [creationFile]: files[creationFile] + "\nOrderService::new(db, events)" });
+    assert.throws(() => verifyCommerceCheckoutCompletionCutover({root}), /forbidden OrderService/);
 });

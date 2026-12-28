@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use async_trait::async_trait;
 use rustok_api::{PortContext, PortError};
 use serde::{Deserialize, Serialize};
@@ -69,6 +71,77 @@ pub struct ReadRefundProjectionRequest {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RefundProjectionPage {
+    pub tenant_id: Uuid,
+    /// The selected owner must attest the exact Order filter; RefundResponse has no Order ID.
+    pub order_id: Option<Uuid>,
     pub items: Vec<RefundResponse>,
     pub total: u64,
+}
+
+/// The selected portable Payment capability; explicit withdrawal is terminal.
+#[derive(Clone)]
+pub struct PaymentAdminReadRuntime {
+    read_port: Option<Arc<dyn PaymentAdminReadPort>>,
+}
+
+impl PaymentAdminReadRuntime {
+    pub fn new(read_port: Arc<dyn PaymentAdminReadPort>) -> Self {
+        Self {
+            read_port: Some(read_port),
+        }
+    }
+
+    pub fn unavailable() -> Self {
+        Self { read_port: None }
+    }
+
+    pub fn selected_read_port(&self) -> Option<Arc<dyn PaymentAdminReadPort>> {
+        self.read_port.clone()
+    }
+
+    pub fn read_port(&self) -> Arc<dyn PaymentAdminReadPort> {
+        self.selected_read_port()
+            .unwrap_or_else(|| Arc::new(UnavailablePaymentAdminReadPort))
+    }
+}
+
+struct UnavailablePaymentAdminReadPort;
+
+fn unavailable_admin_read() -> PortError {
+    PortError::unavailable(
+        "payment.admin_read_unavailable",
+        "Selected Payment read capability is unavailable",
+    )
+}
+
+#[async_trait]
+impl PaymentAdminReadPort for UnavailablePaymentAdminReadPort {
+    async fn list_payment_collection_projections(
+        &self,
+        _context: PortContext,
+        _request: ListPaymentCollectionProjectionsRequest,
+    ) -> Result<PaymentCollectionProjectionPage, PortError> {
+        Err(unavailable_admin_read())
+    }
+    async fn read_payment_collection_projection(
+        &self,
+        _context: PortContext,
+        _request: ReadPaymentCollectionProjectionRequest,
+    ) -> Result<PaymentCollectionResponse, PortError> {
+        Err(unavailable_admin_read())
+    }
+    async fn list_refund_projections(
+        &self,
+        _context: PortContext,
+        _request: ListRefundProjectionsRequest,
+    ) -> Result<RefundProjectionPage, PortError> {
+        Err(unavailable_admin_read())
+    }
+    async fn read_refund_projection(
+        &self,
+        _context: PortContext,
+        _request: ReadRefundProjectionRequest,
+    ) -> Result<RefundResponse, PortError> {
+        Err(unavailable_admin_read())
+    }
 }

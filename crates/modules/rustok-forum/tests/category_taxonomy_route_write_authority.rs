@@ -19,6 +19,7 @@ async fn taxonomy_route_registry_rejects_writes_when_legacy_route_state_is_stale
 {
     let db = setup().await?;
     let tenant_id = Uuid::new_v4();
+    let storage = rustok_api::StorageScope::try_from(tenant_id)?;
     let service = CategoryService::new(db.clone());
 
     let owner = create_category(&service, tenant_id, None, "Support", "support").await?;
@@ -88,14 +89,14 @@ async fn taxonomy_route_registry_rejects_writes_when_legacy_route_state_is_stale
     );
 
     let routes = ForumCategoryRouteService::new(db);
-    let canonical = routes.resolve(tenant_id, "en", "help", None).await?;
+    let canonical = routes.resolve(storage, "en", "help", None).await?;
     assert_eq!(canonical.canonical.category_id, owner);
     assert_eq!(
         canonical.disposition,
         ForumCategoryRouteDisposition::Canonical
     );
 
-    let alias = routes.resolve(tenant_id, "en", "support", None).await?;
+    let alias = routes.resolve(storage, "en", "support", None).await?;
     assert_eq!(alias.canonical.category_id, owner);
     assert_eq!(alias.disposition, ForumCategoryRouteDisposition::Redirect);
     assert!(alias.alias_id.is_some());

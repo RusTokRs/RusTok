@@ -156,7 +156,7 @@ impl ForumTopicAudienceReadService {
             .validate_viewer_context(tenant_id, &viewer)?;
         let resolution = self
             .topic_service
-            .resolve_canonical_topic(tenant_id, security.clone(), topic_id)
+            .resolve_canonical_topic(super::storage_scope(tenant_id)?, security.clone(), topic_id)
             .await?;
         let Some(admission) = self
             .visibility
@@ -216,7 +216,7 @@ impl ForumTopicAudienceReadService {
         // The storefront audience must hold for that topic too, not only for the request id.
         let resolution = match self
             .topic_service
-            .resolve_canonical_topic(tenant_id, security.clone(), topic_id)
+            .resolve_canonical_topic(super::storage_scope(tenant_id)?, security.clone(), topic_id)
             .await
         {
             Ok(resolution) => resolution,

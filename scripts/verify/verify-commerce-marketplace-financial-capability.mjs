@@ -207,6 +207,27 @@ forbidMatch(commerceCargo.split("[dev-dependencies]")[0], /^rustok-marketplace\s
   "Commerce must consume the portable family contract, not the root runtime");
 requireMatch(providerRuntime, /selected_financial\.unwrap_or_else[\s\S]*in_process_marketplace_financial_provider_runtime\([\s\S]*commission\.command_port\(\),[\s\S]*ledger\.command_port\(\)/,
   "native root composition must use selected Commission and Balance; an explicit provider wins");
+const paidInbox = read("crates/modules/rustok-commerce/src/services/marketplace_paid_event_inbox.rs");
+const paidHandler = read("crates/modules/rustok-commerce/src/services/marketplace_paid_order_financial.rs");
+const operator = read("crates/modules/rustok-commerce/src/services/marketplace_financial_operator.rs");
+const worker = read("apps/server/src/services/marketplace_financial_worker.rs");
+const paidDispatcher = read("apps/server/src/services/module_event_dispatcher.rs");
+const module = read("crates/modules/rustok-commerce/src/module.rs");
+for (const [source, label] of [[paidInbox, "paid inbox"], [paidHandler, "paid handler"], [operator, "operator"], [runtime, "runtime"], [worker, "worker"]]) {
+  forbidMatch(source, /OrderService::new|OrderServiceRuntime|with_order_native_runtime/, `${label} cannot reconstruct a native Order owner`);
+}
+requireMatch(paidInbox, /read_checkout_order\(context, request\.clone\(\)\)[\s\S]*validate_checkout_order_projection_response\(tenant_id, &request, &order\)/,
+  "paid inbox must validate the exact selected checkout projection");
+requireMatch(paidInbox, /expected_cart_id: operation\.cart_id/, "paid event must request its persisted checkout Cart identity");
+requireMatch(paidInbox, /find_bound\([\s\S]*operation\.snapshot_hash\.as_deref\(\)/, "paid event must read the frozen bounded order plan");
+requireMatch(paidDispatcher, /select_marketplace_checkout_order_projection\([\s\S]*enriched\.insert\(projection\.clone\(\)\)[\s\S]*with_order_projection\(projection\)/,
+  "activated projection must be shared by listener and worker");
+requireMatch(providerRuntime, /financial\.with_order_projection\(selected\.clone\(\)\)/,
+  "HTTP/GraphQL financial runtime must use the selected checkout read");
+requireMatch(module, /financial_runtime\.paid_event_inbox\(ctx\.db\.clone\(\), event_bus\)/,
+  "listener must use the runtime's inbox");
+requireMatch(worker, /financial_runtime\.paid_event_inbox\(db\.clone\(\), event_bus\)/,
+  "recovery must use the same runtime inbox");
 const familyManifest = read("crates/modules/rustok-marketplace/ports/Cargo.toml");
 forbidMatch(familyManifest, /sea-orm|rustok-core|rustok-marketplace-balance\s*=|rustok-marketplace-commission\s*=/,
   "Marketplace root contract must be portable without owner runtimes");

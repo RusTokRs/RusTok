@@ -4,11 +4,12 @@ use super::*;
 use oci_distribution::secrets::RegistryAuth;
 use rustok_build_source::CasArchiveStore;
 use rustok_modules::{
-    ModuleControlPlane, NativeOwnerAssignment, NativeOwnerAuthorityRegistry, NativeOwnerGrants,
-    NativeOwnerPeerBinding, NativeReleaseInstallBinding, NativeReleaseInstallGrant,
-    NativeReleaseInstallRegistry, NativeReleaseInstallRequest, NativeReleaseInstallSelection,
-    NativeReleaseInstallService, NativeReleasePreparedTarget, NativeServerPublicationError,
-    OciNativeServerPublicationVerifier, OciNativeServerSignatureBundleReader,
+    ModuleControlPlane, ModuleStaticDistributionBootstrapReceipt, NativeOwnerAssignment,
+    NativeOwnerAuthorityRegistry, NativeOwnerGrants, NativeOwnerPeerBinding,
+    NativeReleaseInstallBinding, NativeReleaseInstallGrant, NativeReleaseInstallRegistry,
+    NativeReleaseInstallRequest, NativeReleaseInstallSelection, NativeReleaseInstallService,
+    NativeReleasePreparedTarget, NativeServerPublicationError, OciNativeServerPublicationVerifier,
+    OciNativeServerSignatureBundleReader,
 };
 use rustok_verification_worker::{
     CosignExecutionEnvironment, CosignNativeServerSignatureVerifier, NativeServerSignaturePolicy,
@@ -407,6 +408,29 @@ pub async fn run_native_owner_install_prepare_local(
 ) -> Result<NativeReleasePreparedTarget, NativeOwnerHostError> {
     let (service, selection) = prepare_native_owner_install(config).await?;
     Box::pin(service.prepare_local_target(&selection, instance_root))
+        .await
+        .map_err(install_error)
+}
+
+/// Compare the already independently signed bootstrap receipt used by the
+/// existing installer with the owner admission and an actual local probe.
+/// The supervisor trust anchor is deployment-provisioned, never worker input.
+pub async fn run_native_owner_install_verify_bootstrap(
+    config: NativeOwnerInstallConfig,
+    instance_root: &Path,
+) -> Result<String, NativeOwnerHostError> {
+    let (service, selection) = prepare_native_owner_install(config).await?;
+    let path = PathBuf::from(
+        std::env::var_os("RUSTOK_INSTALL_BASE_DISTRIBUTION_RECEIPT").ok_or(
+            NativeOwnerHostError::Configuration("bootstrap receipt path required"),
+        )?,
+    );
+    let key = std::env::var("RUSTOK_INSTALL_BASE_DISTRIBUTION_PUBLIC_KEY")
+        .map_err(|_| NativeOwnerHostError::Configuration("bootstrap public key required"))?;
+    let bytes = read_file(&path, 256 * 1024, false)?;
+    let receipt: ModuleStaticDistributionBootstrapReceipt = serde_json::from_slice(&bytes)
+        .map_err(|_| NativeOwnerHostError::Configuration("bootstrap receipt JSON shape"))?;
+    Box::pin(service.verify_bootstrap_handoff(&selection, instance_root, &receipt, &key))
         .await
         .map_err(install_error)
 }

@@ -7,6 +7,7 @@ use rustok_marketplace_commission_ports::MarketplaceCommissionCommandPort;
 use rustok_marketplace_ports::{
     MarketplaceFinancialCommandPort, MarketplaceFinancialProviderRuntime,
 };
+use rustok_order_ports::CheckoutOrderProjectionReadPort;
 use rustok_payment::PaymentProviderEventObservers;
 use sea_orm::DatabaseConnection;
 
@@ -20,7 +21,7 @@ use super::{
 /// event listeners, provider-event adapters, and background recovery workers.
 #[derive(Clone)]
 pub struct MarketplaceFinancialRuntime {
-    order_native_runtime: Option<rustok_order::OrderServiceRuntime>,
+    order_projection: Option<Arc<dyn CheckoutOrderProjectionReadPort>>,
     ledger_port: Arc<dyn MarketplaceLedgerCommandPort>,
     ledger_runtime: Option<MarketplaceLedgerRuntime>,
     financial_provider: MarketplaceFinancialProviderRuntime,
@@ -34,7 +35,7 @@ impl MarketplaceFinancialRuntime {
         financial_provider: MarketplaceFinancialProviderRuntime,
     ) -> Self {
         Self {
-            order_native_runtime: None,
+            order_projection: None,
             ledger_port,
             ledger_runtime: None,
             financial_provider,
@@ -59,7 +60,7 @@ impl MarketplaceFinancialRuntime {
         financial_provider: MarketplaceFinancialProviderRuntime,
     ) -> Self {
         Self {
-            order_native_runtime: None,
+            order_projection: None,
             ledger_port: ledger,
             ledger_runtime: None,
             financial_provider,
@@ -103,7 +104,12 @@ impl MarketplaceFinancialRuntime {
     }
 
     #[cfg(test)]
-    pub fn in_process(db: DatabaseConnection) -> Self {
+    pub fn in_process(db: DatabaseConnection, event_bus: TransactionalEventBus) -> Self {
+        let order_projection = rustok_order::in_process_checkout_order_projection_read_port(
+            db.clone(),
+            event_bus,
+            None,
+        );
         let allocation =
             rustok_marketplace_allocation::in_process_marketplace_allocation_runtime(db.clone());
         let commission = Arc::new(
@@ -121,13 +127,14 @@ impl MarketplaceFinancialRuntime {
             ledger.clone(),
         );
         Self::from_selected_ports(allocation.command_port(), commission, ledger, financial)
+            .with_order_projection(Some(order_projection))
     }
 
-    pub fn with_order_native_runtime(
+    pub fn with_order_projection(
         mut self,
-        runtime: Option<rustok_order::OrderServiceRuntime>,
+        projection: Option<Arc<dyn CheckoutOrderProjectionReadPort>>,
     ) -> Self {
-        self.order_native_runtime = runtime;
+        self.order_projection = projection;
         self
     }
 
@@ -148,8 +155,12 @@ impl MarketplaceFinancialRuntime {
         db: DatabaseConnection,
         event_bus: TransactionalEventBus,
     ) -> MarketplacePaidEventInboxService {
-        MarketplacePaidEventInboxService::new(db, event_bus, self.ledger_port())
-            .with_order_native_runtime(self.order_native_runtime.clone())
+        MarketplacePaidEventInboxService::new(
+            db,
+            event_bus,
+            self.ledger_port(),
+            self.order_projection.clone(),
+        )
     }
 
     pub fn reversal_event_inbox(
@@ -186,8 +197,12 @@ impl MarketplaceFinancialRuntime {
         db: DatabaseConnection,
         event_bus: TransactionalEventBus,
     ) -> MarketplaceFinancialOperatorService {
-        MarketplaceFinancialOperatorService::new(db, event_bus, self.ledger_port())
-            .with_order_native_runtime(self.order_native_runtime.clone())
+        MarketplaceFinancialOperatorService::new(
+            db,
+            event_bus,
+            self.ledger_port(),
+            self.order_projection.clone(),
+        )
     }
 
     pub fn reversal_operator_service(

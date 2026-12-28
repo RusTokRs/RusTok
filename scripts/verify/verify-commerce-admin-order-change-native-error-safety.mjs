@@ -87,16 +87,16 @@ for (const marker of [
   "uuid::Uuid::new_v4()",
   "struct OrderChangeRequestContextFacts",
   "fn order_change_request_context_facts(",
-  "struct OrderChangeOwnerErrorFacts",
-  "fn order_change_owner_error_facts(",
+  "fn order_change_port_error(",
+  "fn order_change_port_context(",
   "fn order_change_context_error<E>(",
   "fn order_change_auth_context_error<E>(",
   "fn order_change_tenant_context_error<E>(",
   "optional_order_change_request_context",
   "struct OrderChangeOwnerErrorContext",
   "fn order_change_owner_error(",
-  "error: rustok_order::error::OrderError",
-  "Commerce order-change runtime is temporarily unavailable",
+  "error: PortError",
+  "Selected order change orchestration is unavailable",
 ]) {
   assertContains(adapter, marker, `${adapterPath}: missing order-change safety marker ${marker}`);
 }
@@ -114,13 +114,13 @@ for (const obsolete of [
 }
 
 for (const [variant, publicMessage] of [
-  ["OrderError::Validation(_)", "Order change request is invalid"],
-  ["OrderError::OrderNotFound(_)", "Order resource was not found"],
-  ["OrderError::OrderReturnNotFound(_)", "Order resource was not found"],
-  ["OrderError::OrderChangeNotFound(_)", "Order resource was not found"],
-  ["OrderError::InvalidTransition { .. }", "Order change conflicts with the current order state"],
-  ["OrderError::Database(_)", "Order storage is temporarily unavailable"],
-  ["OrderError::Core(_)", "Order change could not be completed safely"],
+  ["PortErrorKind::Validation", "Order change request is invalid"],
+  ["PortErrorKind::NotFound", "Order resource was not found"],
+  ["PortErrorKind::Conflict", "Order change conflicts with the current order state"],
+  ["PortErrorKind::Forbidden", "Order change permission is required"],
+  ["PortErrorKind::Unavailable", "Order change is temporarily unavailable"],
+  ["PortErrorKind::Timeout", "Order change is temporarily unavailable"],
+  ["PortErrorKind::InvariantViolation", "Order change could not be completed safely"],
 ]) {
   assertContains(adapter, variant, `${adapterPath}: typed owner mapping must cover ${variant}`);
   assertContains(adapter, publicMessage, `${adapterPath}: missing static public message ${publicMessage}`);
@@ -155,68 +155,26 @@ for (const forbidden of ["error = ?error", "error = %error"]) {
   );
 }
 
-const runtimeBody = functionBody(adapter, "order_service_from_context");
+const contextBody = functionBody(adapter, "order_change_port_context");
 for (const marker of [
-  "order_change_request_context_facts(request_context)",
-  'code = "commerce.admin_order_change_runtime_unavailable"',
-  'ServerFnError::new("Commerce order-change runtime is temporarily unavailable")',
-  "tenant_id_non_nil = !tenant.id.is_nil()",
-  "actor_id_non_nil = !auth.user_id.is_nil()",
-  "request_context_present = request_facts.request_context_present",
-  "request_tenant_id_non_nil = ?request_facts.request_tenant_id_non_nil",
-  "request_user_id_present = request_facts.request_user_id_present",
-  "request_user_id_non_nil = ?request_facts.request_user_id_non_nil",
-  "channel_id_present = request_facts.channel_id_present",
-  "channel_id_non_nil = ?request_facts.channel_id_non_nil",
-  "channel_slug_present = request_facts.channel_slug_present",
-  "channel_slug_length = ?request_facts.channel_slug_length",
-  "locale_present = request_facts.locale_present",
-  "locale_length = ?request_facts.locale_length",
+  "request.ok_or_else", "auth.tenant_id != tenant.id", "request.tenant_id != tenant.id",
+  "user_id != auth.user_id", "has_effective_permission", "SharedModuleEffectivePolicyReader",
+  "decision.module_slug == \"commerce\" && decision.enabled", "PortContext::new",
+  "context.channel = request.channel_slug.clone()", "context.claims", ".with_deadline(",
+]) assertContains(contextBody, marker, `${adapterPath}: trusted context is missing ${marker}`);
+for (const [name, trait] of [
+  ["selected_order_change_read_port", "OrderReadPort"],
+  ["selected_order_change_command_port", "OrderPostOrderCommandPort"],
 ]) {
-  assertContains(runtimeBody, marker, `${adapterPath}: runtime mapper missing ${marker}`);
+  const body = functionBody(adapter, name);
+  assertContains(body, `shared_get::<Option<Arc<dyn ${trait}>>>()`, `${name}: authoritative optional host selection required`);
+  assertNotContains(body, "OrderService::new", `${name}: forbidden native owner construction`);
 }
-for (const forbidden of [
-  "tenant_id = %tenant.id",
-  "actor_id = %auth.user_id",
-  "request_tenant_id = ?request_tenant_id",
-  "request_user_id = ?request_user_id",
-  "channel_id = ?channel_id",
-  "channel_slug = ?channel_slug",
-  "locale = ?locale",
-  "Commerce admin requires TransactionalEventBus in host runtime context",
-]) {
-  assertNotContains(runtimeBody, forbidden, `${adapterPath}: runtime diagnostics contain ${forbidden}`);
-}
-
-const factsBody = functionBody(adapter, "order_change_owner_error_facts");
-for (const marker of [
-  "OrderError::Validation(detail)",
-  "validation_detail_length: Some(detail.chars().count())",
-  "OrderError::OrderNotFound(id)",
-  "OrderError::OrderReturnNotFound(id)",
-  "OrderError::OrderChangeNotFound(id)",
-  "resource_id_non_nil: Some(!id.is_nil())",
-  "OrderError::InvalidTransition { from, to }",
-  "transition_from_length: Some(from.chars().count())",
-  "transition_to_length: Some(to.chars().count())",
-  "OrderError::Database(_)",
-  "database_cause_present: true",
-  "OrderError::Core(_)",
-  "core_cause_present: true",
-]) {
-  assertContains(factsBody, marker, `${adapterPath}: owner error facts missing ${marker}`);
-}
-
-const ownerBody = functionBody(adapter, "order_change_owner_error");
+const ownerBody = functionBody(adapter, "order_change_port_error");
 for (const marker of [
   "order_change_request_context_facts(context.request_context)",
-  "order_change_owner_error_facts(&error)",
-  "order_id_present",
-  "order_id_non_nil",
-  "order_change_id_present",
-  "order_change_id_non_nil",
-  "tenant_id_non_nil = !context.tenant.id.is_nil()",
-  "actor_id_non_nil = !context.auth.user_id.is_nil()",
+  "order_id_present", "order_id_non_nil", "order_change_id_present", "order_change_id_non_nil",
+  "tenant_id_non_nil = !context.tenant.id.is_nil()", "actor_id_non_nil = !context.auth.user_id.is_nil()",
   "request_context_present = request_facts.request_context_present",
   "request_tenant_id_non_nil = ?request_facts.request_tenant_id_non_nil",
   "request_user_id_present = request_facts.request_user_id_present",
@@ -225,37 +183,17 @@ for (const marker of [
   "channel_id_non_nil = ?request_facts.channel_id_non_nil",
   "channel_slug_present = request_facts.channel_slug_present",
   "channel_slug_length = ?request_facts.channel_slug_length",
-  "locale_present = request_facts.locale_present",
-  "locale_length = ?request_facts.locale_length",
-  "validation_detail_present = error_facts.validation_detail_present",
-  "validation_detail_length = ?error_facts.validation_detail_length",
-  "resource_id_present = error_facts.resource_id_present",
-  "resource_id_non_nil = ?error_facts.resource_id_non_nil",
-  "transition_from_length = ?error_facts.transition_from_length",
-  "transition_to_length = ?error_facts.transition_to_length",
-  "database_cause_present = error_facts.database_cause_present",
-  "core_cause_present = error_facts.core_cause_present",
-  "tracing::error!",
-  "tracing::warn!",
-  "ServerFnError::new(public_message)",
-]) {
-  assertContains(ownerBody, marker, `${adapterPath}: owner mapper missing ${marker}`);
-}
+  "locale_present = request_facts.locale_present", "locale_length = ?request_facts.locale_length",
+  "error_kind = ?error.kind", "owner_code_length = error.code.chars().count()",
+  "retryable = error.retryable", "ServerFnError::new(public_message)",
+]) assertContains(ownerBody, marker, `${adapterPath}: owner mapper missing ${marker}`);
 for (const forbidden of [
-  "error = ?error",
-  "error = %error",
-  "tenant_id = %context.tenant.id",
-  "actor_id = %context.auth.user_id",
-  "order_id = ?context.order_id",
-  "order_change_id = ?context.order_change_id",
-  "request_tenant_id = ?request_tenant_id",
-  "request_user_id = ?request_user_id",
-  "channel_id = ?channel_id",
-  "channel_slug = ?channel_slug",
-  "locale = ?locale",
-]) {
-  assertNotContains(ownerBody, forbidden, `${adapterPath}: owner diagnostics contain ${forbidden}`);
-}
+  "error = ?error", "error = %error", "error.message", "error.to_string()",
+  "tenant_id = %context.tenant.id", "actor_id = %context.auth.user_id",
+  "order_id = ?context.order_id", "order_change_id = ?context.order_change_id",
+  "request_tenant_id = ?request_tenant_id", "request_user_id = ?request_user_id",
+  "channel_id = ?channel_id", "channel_slug = ?channel_slug", "locale = ?locale",
+]) assertNotContains(ownerBody, forbidden, `${adapterPath}: owner diagnostics contain ${forbidden}`);
 
 for (const functionName of [
   "commerce_admin_order_changes_native",
@@ -270,22 +208,25 @@ for (const functionName of [
   assertNotContains(body, ".map_err(ServerFnError::new)", `${adapterPath}: ${functionName} must not publish raw framework extraction errors`);
 }
 
-for (const functionName of [
-  "fetch_order_changes_native_with_context",
-  "apply_order_change_native_with_context",
-  "cancel_order_change_native_with_context",
+for (const [functionName, markers] of [
+  ["fetch_order_changes_native_with_context", ["selected_order_change_read_port", "list_order_change_projections", "validate_order_change_projection_page"]],
+  ["apply_order_change_native_with_context", ["selected_order_change_orchestration_from_host", "apply_order_change_with_owner_ports", "order_change_apply_key", "PAYMENTS_UPDATE", "order_change_orchestration_error"]],
+  ["cancel_order_change_native_with_context", ["selected_order_change_command_port", "cancel_change(", "order_change_cancel_key", "validate_order_change_cancel_result"]],
 ]) {
   const body = functionBody(adapter, functionName);
-  assertContains(body, "order_service_from_context(", `${adapterPath}: ${functionName} must use the safe runtime mapper`);
+  for (const marker of ["order_change_port_context", ...markers]) assertContains(body, marker, `${functionName}: missing ${marker}`);
   assertContains(body, "order_change_owner_error(", `${adapterPath}: ${functionName} must map typed owner errors`);
   assertNotContains(body, ".map_err(ServerFnError::new)", `${adapterPath}: ${functionName} must not publish raw owner errors`);
 }
-
-const ownerMapperUses =
-  adapter.match(/order_change_owner_error\(\s+OrderChangeOwnerErrorContext\s*\{/g) ?? [];
-if (ownerMapperUses.length !== 3) {
-  fail(`${adapterPath}: expected three typed order-change owner mapper callsites, found ${ownerMapperUses.length}`);
+const production = adapter.split("#[cfg(test)]")[0];
+const client = readRepo("crates/modules/rustok-commerce/admin/src/transport/native_server_adapter.rs");
+for (const source of [production, client]) {
+  assertNotContains(source, "rustok_order::", "Order native owner must be fixture-only");
+  assertNotContains(source, "order_service_from_context", "retired native Order escape");
 }
+const manifest = readRepo("crates/modules/rustok-commerce/admin/Cargo.toml").split("[dev-dependencies]")[0];
+assertNotContains(manifest, /^rustok-order\s*=/m, "native Order must be dev-only");
+assertContains(manifest, "rustok-order-ports =", "Order ports dependency required");
 
 for (const marker of [
   "struct PromotionRequestContextFacts",
@@ -363,10 +304,10 @@ for (const field of [
   }
 }
 
-assertContains(doc, "Status: `source-complete / unvalidated`", `${docPath}: status must remain unvalidated`);
+assertContains(doc, "Status: `source-complete / unvalidated`", `${docPath}: historical source status must remain explicit`);
 assertContains(doc, "complete framework extraction errors are not logged", `${docPath}: framework diagnostic policy`);
 assertContains(doc, "no longer require a `Debug`", `${docPath}: type-only helper contract`);
-assertContains(doc, "complete `OrderError` and identity values are not logged", `${docPath}: owner diagnostic policy`);
+assertContains(doc, "complete `PortError` and identity values are not logged", `${docPath}: owner diagnostic policy`);
 
 if (failures.length > 0) {
   console.error("Commerce admin order-change native diagnostic-safety check failed:");

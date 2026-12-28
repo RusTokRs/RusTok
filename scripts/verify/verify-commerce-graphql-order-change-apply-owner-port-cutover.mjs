@@ -64,7 +64,7 @@ for (const [value, label] of [
   ['current_tenant_scope(ctx, Some(tenant_id), "Apply order change")', 'tenant scope admission'],
   ['order_change_read_context(ctx, tenant_id, id)?', 'Order read context'],
   ['order_post_order_command_context(ctx, tenant_id, id, "apply_order_change")?', 'Order command context'],
-  ['order_change_orchestration_from_context(ctx, db.clone(), event_bus.clone())', 'runtime orchestration factory'],
+  ['order_change_orchestration_from_context(ctx)', 'runtime orchestration factory'],
   ['.apply_order_change_with_owner_ports(', 'shared owner orchestration entrypoint'],
   ['.with_idempotency_key(order_change_apply_key(', 'stable exchange command identity'],
   ['difference_refund.as_ref()', 'refund terms bind the replay key'],

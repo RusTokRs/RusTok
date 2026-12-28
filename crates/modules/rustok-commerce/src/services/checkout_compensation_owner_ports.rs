@@ -2,6 +2,7 @@ use std::{sync::Arc, time::Duration};
 
 use rustok_api::{PLATFORM_FALLBACK_LOCALE, PortActor, PortContext, PortError, PortErrorKind};
 use rustok_cart::{CartService, CartStatus};
+use rustok_core::events::TransactionalEventBus;
 use rustok_inventory::{
     InventoryIdentityReservationReleaseRequest, InventoryIdentityReservationRetirement,
     InventoryIdentityReservationRetirementRequest, InventoryReservationIdentityPort,
@@ -9,10 +10,8 @@ use rustok_inventory::{
 use rustok_order::{
     CheckoutOrderCompensationPort, CheckoutOrderCompensationRequest, OrderStatusKind,
 };
-use rustok_core::events::TransactionalEventBus;
-use rustok_payment::{
-    CheckoutPaymentCompensationPort, CheckoutPaymentCompensationRequest, PaymentCollectionStatusKind,
-};
+use rustok_payment::{CheckoutPaymentCompensationPort, CheckoutPaymentCompensationRequest};
+use rustok_payment_ports::PaymentCollectionStatusKind;
 use sea_orm::{DatabaseConnection, TransactionTrait};
 use serde_json::json;
 use thiserror::Error;
@@ -84,7 +83,7 @@ impl CheckoutCompensationService {
         db: DatabaseConnection,
         event_bus: TransactionalEventBus,
         reservation_port: Arc<dyn InventoryReservationIdentityPort>,
-            order_compensation_port: Option<Arc<dyn CheckoutOrderCompensationPort>>,
+        order_compensation_port: Option<Arc<dyn CheckoutOrderCompensationPort>>,
         payment_compensation_port: Option<Arc<dyn CheckoutPaymentCompensationPort>>,
     ) -> Self {
         Self {
@@ -168,12 +167,9 @@ impl CheckoutCompensationService {
             if current.status == CheckoutOperationStatus::Compensated.as_str() {
                 return Ok(current);
             }
-            return Err(CheckoutCompensationError::Conflict(format!(
-                "checkout operation {} cannot be claimed for compensation; status={}, lease_owner={}",
-                current.id,
-                current.status,
-                current.lease_owner.as_deref().unwrap_or("none")
-            )));
+            return Err(CheckoutCompensationError::Conflict(
+                "checkout operation cannot be claimed for compensation".into(),
+            ));
         };
 
         let result = match self
@@ -234,10 +230,9 @@ impl CheckoutCompensationService {
         if stage_rank(operation.stage.as_str())?
             >= stage_rank(CheckoutOperationStage::PaymentCaptured.as_str())?
         {
-            return Err(CheckoutCompensationError::ManualReconciliation(format!(
-                "checkout operation {} reached `{}`; captured funds must be reconciled through refund policy",
-                operation.id, operation.stage
-            )));
+            return Err(CheckoutCompensationError::ManualReconciliation(
+                "captured checkout state requires refund reconciliation".into(),
+            ));
         }
 
         // Refuse a foreign or corrupted binding before any Payment, Order, or
@@ -313,12 +308,13 @@ impl CheckoutCompensationService {
             // to compare against. The status check is the same in both cases —
             // the compensation is done only once the collection is cancelled.
             if snapshot.collection_id.is_nil()
-                || operation.payment_collection_id.is_some_and(|id| id != snapshot.collection_id)
+                || operation
+                    .payment_collection_id
+                    .is_some_and(|id| id != snapshot.collection_id)
             {
-                return Err(CheckoutCompensationError::Conflict(format!(
-                    "payment compensation result does not match checkout operation {}",
-                    operation.id
-                )));
+                return Err(CheckoutCompensationError::Conflict(
+                    "payment compensation result does not match checkout operation".into(),
+                ));
             }
             if !snapshot.captured_amount.is_zero() {
                 return Err(CheckoutCompensationError::ManualReconciliation(
@@ -326,16 +322,12 @@ impl CheckoutCompensationService {
                 ));
             }
             if snapshot.status_kind() != PaymentCollectionStatusKind::Cancelled {
-                return Err(CheckoutCompensationError::Conflict(format!(
-                    "payment collection {} is not cancelled after checkout compensation",
-                    snapshot.collection_id
-                )));
+                return Err(CheckoutCompensationError::Conflict(
+                    "payment collection is not cancelled after checkout compensation".into(),
+                ));
             }
         } else if operation.payment_collection_id.is_some() {
-            return Err(CheckoutCompensationError::ManualReconciliation(format!(
-                "checkout operation {} records a payment collection but payment owner returned no compensation result",
-                operation.id
-            )));
+            return Err(CheckoutCompensationError::ManualReconciliation("checkout records a payment collection but payment owner returned no compensation result".into()));
         }
         Ok(())
     }
@@ -370,24 +362,23 @@ impl CheckoutCompensationService {
             })?;
         if let Some(snapshot) = snapshot {
             if snapshot.order_id.is_nil()
-                || operation.order_id.is_some_and(|order_id| order_id != snapshot.order_id)
+                || operation
+                    .order_id
+                    .is_some_and(|order_id| order_id != snapshot.order_id)
             {
-                return Err(CheckoutCompensationError::Conflict(format!(
-                    "order compensation result does not match checkout operation {}",
-                    operation.id
-                )));
+                return Err(CheckoutCompensationError::Conflict(
+                    "order compensation result does not match checkout operation".into(),
+                ));
             }
             if snapshot.status_kind() != OrderStatusKind::Cancelled {
-                return Err(CheckoutCompensationError::Conflict(format!(
-                    "order {} is not cancelled after checkout compensation",
-                    snapshot.order_id
-                )));
+                return Err(CheckoutCompensationError::Conflict(
+                    "order is not cancelled after checkout compensation".into(),
+                ));
             }
         } else if operation.order_id.is_some() {
-            return Err(CheckoutCompensationError::ManualReconciliation(format!(
-                "checkout operation {} records an order but order owner returned no compensation result",
-                operation.id
-            )));
+            return Err(CheckoutCompensationError::ManualReconciliation(
+                "checkout records an order but order owner returned no compensation result".into(),
+            ));
         }
         Ok(())
     }
@@ -412,16 +403,14 @@ impl CheckoutCompensationService {
                     continue;
                 }
                 status if status == CheckoutInventoryReservationStatus::Consumed.as_str() => {
-                    return Err(CheckoutCompensationError::ManualReconciliation(format!(
-                        "inventory reservation {} is already consumed",
-                        reservation.reservation_id
-                    )));
+                    return Err(CheckoutCompensationError::ManualReconciliation(
+                        "consumed inventory reservation requires reconciliation".into(),
+                    ));
                 }
-                status => {
-                    return Err(CheckoutCompensationError::Conflict(format!(
-                        "inventory reservation {} has unsupported status `{status}`",
-                        reservation.reservation_id
-                    )));
+                _ => {
+                    return Err(CheckoutCompensationError::Conflict(
+                        "inventory reservation state does not allow compensation".into(),
+                    ));
                 }
             };
             if reservation.order_line_item_id.is_some() {
@@ -448,13 +437,21 @@ impl CheckoutCompensationService {
                     .reservation_port
                     .retire_unallocated_inventory_by_identity(retirement_context.clone(), request)
                     .await
-                    .map_err(|error| inventory_settlement_error(
-                        &retirement_context, INVENTORY_RETIREMENT_OPERATION, "retire_inventory", error,
-                    ))?
-                {
+                    .map_err(|error| {
+                        inventory_settlement_error(
+                            &retirement_context,
+                            INVENTORY_RETIREMENT_OPERATION,
+                            "retire_inventory",
+                            error,
+                        )
+                    })? {
                     InventoryIdentityReservationRetirement::RetiredUnallocated => {
                         self.reservation_journal
-                            .mark_retired_unallocated(tenant_id, operation.id, reservation.reservation_id)
+                            .mark_retired_unallocated(
+                                tenant_id,
+                                operation.id,
+                                reservation.reservation_id,
+                            )
                             .await?;
                         continue;
                     }
@@ -475,9 +472,14 @@ impl CheckoutCompensationService {
                     },
                 )
                 .await
-                .map_err(|error| inventory_settlement_error(
-                    &inventory_context, INVENTORY_COMPENSATION_OPERATION, "release_inventory", error,
-                ))?;
+                .map_err(|error| {
+                    inventory_settlement_error(
+                        &inventory_context,
+                        INVENTORY_COMPENSATION_OPERATION,
+                        "release_inventory",
+                        error,
+                    )
+                })?;
             if released.reservation_id != reservation.reservation_id
                 || released.external_id != reservation.external_id
                 || released.variant_id != reservation.variant_id
@@ -667,7 +669,13 @@ fn inventory_settlement_error(
             "checkout inventory reservation could not be verified in its expected scope".into(),
         );
     }
-    owner_boundary_error(context, INVENTORY_COMPENSATION_OWNER, operation, stage, error)
+    owner_boundary_error(
+        context,
+        INVENTORY_COMPENSATION_OWNER,
+        operation,
+        stage,
+        error,
+    )
 }
 
 fn owner_boundary_error(
@@ -783,8 +791,8 @@ fn stage_rank(stage: &str) -> CheckoutCompensationResult<u8> {
         "fulfillment_created" => Ok(7),
         "cart_completed" => Ok(8),
         "completed" => Ok(9),
-        other => Err(CheckoutCompensationError::Conflict(format!(
-            "unsupported checkout stage `{other}`"
-        ))),
+        _ => Err(CheckoutCompensationError::Conflict(
+            "checkout stage does not allow compensation".into(),
+        )),
     }
 }

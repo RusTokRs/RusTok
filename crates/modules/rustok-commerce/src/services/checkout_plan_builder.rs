@@ -7,7 +7,6 @@ use rustok_cart::{
     MarketplaceCartSnapshotReadPort, PreparedCartCheckoutSnapshot,
     in_process_marketplace_cart_snapshot_read_port,
 };
-use rustok_fulfillment::in_process_shipping_option_read_port;
 use rustok_fulfillment_ports::{ReadShippingOptionProjectionRequest, ShippingOptionReadPort};
 use rustok_inventory_ports::{InventoryAvailabilityRequest, InventoryReservationPort};
 use rustok_product_ports::{
@@ -91,7 +90,7 @@ impl CheckoutPlanBuilder {
             marketplace_snapshot_read_port: in_process_marketplace_cart_snapshot_read_port(
                 db.clone(),
             ),
-            shipping_option_read_port: in_process_shipping_option_read_port(db.clone()),
+            shipping_option_read_port: rustok_cart::CartShippingRuntime::default().reader(),
             context_service: StoreContextService::with_selected_ports(
                 storefront_languages,
                 region_read_port,
@@ -292,10 +291,10 @@ impl CheckoutPlanBuilder {
                         variant_id: item.variant_id,
                         fulfillment_requirement: match item.fulfillment_requirement {
                             rustok_cart::CartLineFulfillmentRequirement::Digital => {
-                                rustok_order::OrderLineFulfillmentRequirement::Digital
+                                rustok_order_ports::OrderLineFulfillmentRequirement::Digital
                             }
                             rustok_cart::CartLineFulfillmentRequirement::Physical => {
-                                rustok_order::OrderLineFulfillmentRequirement::Physical
+                                rustok_order_ports::OrderLineFulfillmentRequirement::Physical
                             }
                         },
                         shipping_profile_slug: item.shipping_profile_slug.clone(),
@@ -510,6 +509,19 @@ impl CheckoutPlanBuilder {
             .collect::<Vec<_>>();
         let options = try_join_all(shipping_futures).await?;
         for (delivery_group, option) in cart.delivery_groups.iter().zip(options.iter()) {
+            if option.tenant_id != tenant_id
+                || Some(option.id) != delivery_group.selected_shipping_option_id
+                || !option.active
+            {
+                return Err(CheckoutError::BoundaryFailure {
+                    stage: "load_shipping_option",
+                    kind: PortErrorKind::InvariantViolation,
+                    code: "commerce.checkout_shipping_option_scope_unverified".to_string(),
+                    message: "Shipping option owner returned an invalid checkout projection"
+                        .to_string(),
+                    retryable: false,
+                });
+            }
             if !option
                 .currency_code
                 .eq_ignore_ascii_case(&cart.currency_code)

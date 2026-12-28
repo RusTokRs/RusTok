@@ -21,11 +21,15 @@ mod admin_command;
 #[cfg(feature = "server")]
 pub mod analytics;
 #[cfg(feature = "server")]
+mod cancellation_transaction;
+#[cfg(feature = "server")]
 mod checkout_compensation;
 #[cfg(feature = "server")]
 mod checkout_compensation_local_context;
 #[cfg(feature = "server")]
-pub mod checkout_order_recovery;
+mod checkout_order_lifecycle;
+#[cfg(feature = "server")]
+mod checkout_order_recovery;
 #[path = "checkout_owner_context.rs"]
 #[cfg(feature = "server")]
 mod checkout_owner_context_impl;
@@ -47,6 +51,8 @@ pub mod module;
 mod order_line_inventory;
 #[cfg(feature = "server")]
 mod order_read;
+#[cfg(feature = "server")]
+mod paid_order_admission;
 #[cfg(feature = "server")]
 pub mod ports;
 #[cfg(feature = "server")]
@@ -75,24 +81,29 @@ pub mod checkout_owner_context {
 #[cfg(feature = "server")]
 pub use admin_command::{
     CancelOrderRequest, DeliverOrderRequest, InProcessOrderAdminCommandPort, MarkOrderPaidRequest,
-    OrderAdminCommandPort, OrderAdminCommandRuntime, ShipOrderRequest,
-    in_process_order_admin_command_port,
+    OrderAdminCommandPort, ShipOrderRequest, in_process_order_admin_command_port,
+    in_process_order_admin_command_port_with_runtime,
 };
 #[cfg(feature = "server")]
 pub use analytics::{OrderStatsSnapshot, load_order_stats_snapshot};
 #[cfg(feature = "server")]
+pub use cancellation_transaction::in_process_order_cancellation_transaction_port;
+#[cfg(feature = "server")]
 pub use checkout_compensation::{
     CheckoutOrderCompensationPort, CheckoutOrderCompensationRequest,
-    CheckoutOrderCompensationSnapshot, LocalCheckoutOrderCompensationEffect,
+    CheckoutOrderCompensationSnapshot,
 };
 #[cfg(feature = "server")]
 pub use checkout_compensation_local_context::{
     InProcessCheckoutOrderCompensationPort, in_process_checkout_order_compensation_port,
+    in_process_checkout_order_compensation_with_effect,
 };
 #[cfg(feature = "server")]
+pub use checkout_order_lifecycle::in_process_checkout_order_lifecycle_binding;
+#[cfg(feature = "server")]
 pub use checkout_order_recovery::{
-    CheckoutOrderRecoveryAdapter, ReadCheckoutOrderProjectionRequest,
-    RecoverExistingCheckoutOrderRequest, in_process_checkout_order_recovery_adapter,
+    CheckoutOrderProjectionReadPort, InProcessCheckoutOrderProjectionReadPort,
+    ReadCheckoutOrderProjectionRequest, in_process_checkout_order_projection_read_port,
 };
 #[cfg(feature = "server")]
 pub use checkout_owner_context_impl::{
@@ -128,6 +139,8 @@ pub use order_read::{
     ReadOrderProjectionRequest, ReadOrderReturnProjectionRequest, in_process_order_read_port,
 };
 #[cfg(feature = "server")]
+pub use paid_order_admission::in_process_paid_order_admission_read_port;
+#[cfg(feature = "server")]
 pub use ports::{
     BindCheckoutOrderIdentityRequest, CheckoutCompletionPort, CheckoutCompletionSnapshot,
     CheckoutOrderIdentityPort, CheckoutOrderIdentitySnapshot, CheckoutResultByOperationRequest,
@@ -141,8 +154,9 @@ pub use ports::{
 pub use post_order_command::{
     ApplyOrderChangeRequest, CancelOrderChangeRequest, CancelOrderReturnRequest,
     CompleteOrderReturnRequest, CreateOrderChangeRequest, CreateOrderReturnRequest,
-    InProcessOrderPostOrderCommandPort, OrderPostOrderCommandPort, OrderPostOrderCommandRuntime,
+    InProcessOrderPostOrderCommandPort, OrderPostOrderCommandPort,
     in_process_order_post_order_command_port,
+    in_process_order_post_order_command_port_with_runtime,
 };
 #[cfg(feature = "server")]
 pub use services::{

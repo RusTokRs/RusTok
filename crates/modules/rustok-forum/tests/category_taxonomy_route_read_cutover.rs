@@ -15,6 +15,7 @@ type TestResult<T> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
 async fn category_routes_read_taxonomy_after_legacy_route_copy_is_removed() -> TestResult<()> {
     let db = setup().await?;
     let tenant_id = Uuid::new_v4();
+    let storage = rustok_api::StorageScope::try_from(tenant_id)?;
     let service = CategoryService::new(db.clone());
 
     let category = service
@@ -72,25 +73,25 @@ async fn category_routes_read_taxonomy_after_legacy_route_copy_is_removed() -> T
 
     let routes = ForumCategoryRouteService::new(db.clone());
     let canonical_en = routes
-        .canonical_descriptor(tenant_id, category.id, "en", None)
+        .canonical_descriptor(storage, category.id, "en", None)
         .await?;
     assert_eq!(canonical_en.locale, "en");
     assert_eq!(canonical_en.slug, "help");
     assert_eq!(canonical_en.path, "/en/forum/c/help");
 
     let canonical_fr = routes
-        .canonical_descriptor(tenant_id, category.id, "fr-CA", Some("fr"))
+        .canonical_descriptor(storage, category.id, "fr-CA", Some("fr"))
         .await?;
     assert_eq!(canonical_fr.locale, "fr");
     assert_eq!(canonical_fr.slug, "aide");
     assert_eq!(canonical_fr.path, "/fr/forum/c/aide");
 
-    let exact = routes.resolve(tenant_id, "fr", "aide", Some("en")).await?;
+    let exact = routes.resolve(storage, "fr", "aide", Some("en")).await?;
     assert_eq!(exact.disposition, ForumCategoryRouteDisposition::Canonical);
     assert_eq!(exact.canonical.path, "/fr/forum/c/aide");
     assert_eq!(exact.alias_id, None);
 
-    let alias = routes.resolve(tenant_id, "en", "support", None).await?;
+    let alias = routes.resolve(storage, "en", "support", None).await?;
     assert_eq!(alias.disposition, ForumCategoryRouteDisposition::Redirect);
     assert_eq!(alias.canonical.path, "/en/forum/c/help");
     assert!(
@@ -98,7 +99,7 @@ async fn category_routes_read_taxonomy_after_legacy_route_copy_is_removed() -> T
         "Taxonomy alias identity must survive cutover"
     );
 
-    let fallback_match = routes.resolve(tenant_id, "fr", "help", Some("en")).await?;
+    let fallback_match = routes.resolve(storage, "fr", "help", Some("en")).await?;
     assert_eq!(
         fallback_match.disposition,
         ForumCategoryRouteDisposition::Redirect
@@ -109,12 +110,12 @@ async fn category_routes_read_taxonomy_after_legacy_route_copy_is_removed() -> T
         .exec(&db)
         .await?;
     assert!(
-        routes.resolve(tenant_id, "en", "help", None).await.is_err(),
+        routes.resolve(storage, "en", "help", None).await.is_err(),
         "Taxonomy route lookup must fail closed when the Taxonomy Category is missing"
     );
     assert!(
         routes
-            .canonical_descriptor(tenant_id, category.id, "en", None)
+            .canonical_descriptor(storage, category.id, "en", None)
             .await
             .is_err(),
         "canonical route reads must not fall back to legacy Forum copy"

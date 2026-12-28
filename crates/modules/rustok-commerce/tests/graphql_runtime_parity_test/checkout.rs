@@ -543,11 +543,40 @@ async fn admin_graphql_order_payment_and_fulfillment_surface_matches_runtime_ser
         mutation_json["markOrderPaid"]["status"],
         Value::from("paid")
     );
-    assert_eq!(mutation_json["shipOrder"]["status"], Value::from("shipped"));
     assert_eq!(
-        mutation_json["deliverOrder"]["status"],
-        Value::from("delivered")
+        mutation_json["shipFulfillment"]["status"],
+        Value::from("shipped")
     );
+    // Fulfillment owns shipment truth and the selected projector already
+    // advanced Order through shipped/delivered. A second manual transition
+    // must refuse, not overwrite the projected outcome.
+    let projected = order_service
+        .get_order(tenant_id, confirmed_order.id)
+        .await
+        .unwrap();
+    assert_eq!(projected.status, "delivered");
+    assert_eq!(projected.tracking_number.as_deref(), Some("TRACK-789"));
+    let duplicate_mutations = [
+        format!(
+            r#"mutation {{ shipOrder(tenantId: "{tenant_id}", userId: "{actor_id}", id: "{}", input: {{ trackingNumber: "TRACK-789", carrier: "manual" }}) {{ status }} }}"#,
+            confirmed_order.id
+        ),
+        format!(
+            r#"mutation {{ deliverOrder(tenantId: "{tenant_id}", userId: "{actor_id}", id: "{}", input: {{ deliveredSignature: "signed-by-customer" }}) {{ status }} }}"#,
+            confirmed_order.id
+        ),
+    ];
+    for command in duplicate_mutations {
+        let refused = schema.execute(Request::new(command)).await;
+        assert_eq!(refused.errors.len(), 1, "{:?}", refused.errors);
+        assert_eq!(
+            refused.errors[0]
+                .extensions
+                .as_ref()
+                .and_then(|ext| ext.get("code")),
+            Some(&async_graphql::Value::from("ORDER_STATE_CONFLICT"))
+        );
+    }
     assert_eq!(
         mutation_json["deliverFulfillment"]["status"],
         Value::from("delivered")
@@ -2118,10 +2147,28 @@ async fn tracked_return_without_selected_stock_reference_refuses_before_order_ch
         .expect("return should be created");
 
     let events = mock_non_durable_event_bus();
-    let payments = rustok_commerce::graphql_runtime::CommercePaymentCommandRuntime::in_process(
-        db.clone(),
-        rustok_payment::providers::PaymentProviderRegistry::with_manual_provider(),
-    );
+    let payments =
+        (|db: sea_orm::DatabaseConnection,
+          registry: rustok_payment::providers::PaymentProviderRegistry| {
+            rustok_commerce::graphql_runtime::CommercePaymentCommandRuntime::new(
+                rustok_payment_ports::PaymentCollectionRuntime::new(
+                    rustok_payment::in_process_payment_collection_port(db.clone()),
+                ),
+                rustok_payment_ports::PaymentAdminCollectionCommandRuntime::new(
+                    rustok_payment::in_process_payment_admin_collection_command_port(
+                        db.clone(),
+                        registry.clone(),
+                        rustok_commerce::checkout_execution_admission_port(db.clone()),
+                    ),
+                ),
+                rustok_payment_ports::PaymentAdminRefundCommandRuntime::new(
+                    rustok_payment::in_process_payment_admin_refund_command_port(db, registry),
+                ),
+            )
+        })(
+            db.clone(),
+            rustok_payment::providers::PaymentProviderRegistry::with_manual_provider(),
+        );
     let restock = rustok_inventory::return_restock::in_process_return_restock_port(
         rustok_inventory::InventoryProductAvailabilityRuntime::default(),
         db.clone(),
@@ -3878,6 +3925,55 @@ async fn storefront_graphql_checkout_reuses_cart_payment_collection_for_guest_ca
         Some(region_port),
         None,
     );
+    let settlement_withheld = build_schema_with_checkout_owners(
+        &db,
+        tenant_context(tenant_id),
+        request_context(tenant_id, "de"),
+        None,
+        Some(rustok_region::in_process_region_read_port(db.clone())),
+        Some(rustok_region::in_process_region_read_port(db.clone())),
+        Some(observed.clone()),
+        None,
+    );
+    let projection_withheld = build_schema_with_checkout_projection(
+        &db,
+        tenant_context(tenant_id),
+        request_context(tenant_id, "de"),
+        None,
+        Some(rustok_region::in_process_region_read_port(db.clone())),
+        Some(rustok_region::in_process_region_read_port(db.clone())),
+        Some(observed.clone()),
+        Some(
+            rustok_order::in_process_checkout_order_payment_settlement_port(
+                db.clone(),
+                mock_non_durable_event_bus(),
+            ),
+        ),
+        None,
+    );
+    let lifecycle_withheld = build_schema_with_checkout_lifecycle(
+        &db,
+        tenant_context(tenant_id),
+        request_context(tenant_id, "de"),
+        None,
+        Some(rustok_region::in_process_region_read_port(db.clone())),
+        Some(rustok_region::in_process_region_read_port(db.clone())),
+        Some(observed.clone()),
+        Some(
+            rustok_order::in_process_checkout_order_payment_settlement_port(
+                db.clone(),
+                mock_non_durable_event_bus(),
+            ),
+        ),
+        Some(
+            rustok_order::in_process_checkout_order_projection_read_port(
+                db.clone(),
+                mock_non_durable_event_bus(),
+                None,
+            ),
+        ),
+        None,
+    );
     // Commerce's metadata reader is absent, while selected Pricing retains its
     // own verified Region authority. This must not reintroduce local quote IO.
     let without_region = build_schema_with_region_and_pricing_region(
@@ -3974,6 +4070,51 @@ async fn storefront_graphql_checkout_reuses_cart_payment_collection_for_guest_ca
             "checkout_temporarily_unavailable"
         ))
     );
+    let denied = rustok_cart::with_guest_cart_request_scope(
+        guest_token.clone(),
+        settlement_withheld.execute(Request::new(checkout_mutation.clone())),
+    )
+    .await;
+    assert_eq!(denied.errors.len(), 1, "{:?}", denied.errors);
+    assert_eq!(
+        denied.errors[0]
+            .extensions
+            .as_ref()
+            .and_then(|ext| ext.get("code")),
+        Some(&async_graphql::Value::from(
+            "checkout_temporarily_unavailable"
+        ))
+    );
+    let denied = rustok_cart::with_guest_cart_request_scope(
+        guest_token.clone(),
+        projection_withheld.execute(Request::new(checkout_mutation.clone())),
+    )
+    .await;
+    assert_eq!(denied.errors.len(), 1, "{:?}", denied.errors);
+    assert_eq!(
+        denied.errors[0]
+            .extensions
+            .as_ref()
+            .and_then(|ext| ext.get("code")),
+        Some(&async_graphql::Value::from(
+            "checkout_temporarily_unavailable"
+        ))
+    );
+    let denied = rustok_cart::with_guest_cart_request_scope(
+        guest_token.clone(),
+        lifecycle_withheld.execute(Request::new(checkout_mutation.clone())),
+    )
+    .await;
+    assert_eq!(denied.errors.len(), 1, "{:?}", denied.errors);
+    assert_eq!(
+        denied.errors[0]
+            .extensions
+            .as_ref()
+            .and_then(|ext| ext.get("code")),
+        Some(&async_graphql::Value::from(
+            "checkout_temporarily_unavailable"
+        ))
+    );
     assert!(observed.calls.lock().unwrap().is_empty());
     assert_eq!(
         cart_service
@@ -3984,8 +4125,8 @@ async fn storefront_graphql_checkout_reuses_cart_payment_collection_for_guest_ca
         "active"
     );
     let response = rustok_cart::with_guest_cart_request_scope(
-        guest_token,
-        schema.execute(Request::new(checkout_mutation)),
+        guest_token.clone(),
+        schema.execute(Request::new(checkout_mutation.clone())),
     )
     .await;
     assert!(
@@ -4041,6 +4182,56 @@ async fn storefront_graphql_checkout_reuses_cart_payment_collection_for_guest_ca
     assert_eq!(
         json["completeStorefrontCheckout"]["context"]["currencyCode"],
         Value::from("EUR")
+    );
+
+    // Same caller key; omit the separate createPayment mutation from replay.
+    let (_, complete_tail) = checkout_mutation
+        .split_once("completeStorefrontCheckout(")
+        .unwrap();
+    let replay = rustok_cart::with_guest_cart_request_scope(
+        guest_token.clone(),
+        settlement_withheld.execute(Request::new(format!(
+            "mutation {{ completeStorefrontCheckout({complete_tail}"
+        ))),
+    )
+    .await;
+    assert!(replay.errors.is_empty(), "{:?}", replay.errors);
+    assert_eq!(
+        replay.data.into_json().unwrap()["completeStorefrontCheckout"],
+        json["completeStorefrontCheckout"]
+    );
+    let denied_replay = rustok_cart::with_guest_cart_request_scope(
+        guest_token.clone(),
+        projection_withheld.execute(Request::new(format!(
+            "mutation {{ completeStorefrontCheckout({complete_tail}"
+        ))),
+    )
+    .await;
+    assert_eq!(denied_replay.errors.len(), 1, "{:?}", denied_replay.errors);
+    assert_eq!(
+        denied_replay.errors[0]
+            .extensions
+            .as_ref()
+            .and_then(|ext| ext.get("code")),
+        Some(&async_graphql::Value::from(
+            "checkout_temporarily_unavailable"
+        ))
+    );
+    let replay_without_lifecycle = rustok_cart::with_guest_cart_request_scope(
+        guest_token,
+        lifecycle_withheld.execute(Request::new(format!(
+            "mutation {{ completeStorefrontCheckout({complete_tail}"
+        ))),
+    )
+    .await;
+    assert!(
+        replay_without_lifecycle.errors.is_empty(),
+        "{:?}",
+        replay_without_lifecycle.errors
+    );
+    assert_eq!(
+        replay_without_lifecycle.data.into_json().unwrap()["completeStorefrontCheckout"],
+        json["completeStorefrontCheckout"]
     );
     let calls = observed.calls.lock().unwrap();
     assert_eq!(

@@ -41,35 +41,13 @@ pub fn in_process_order_post_order_command_port(
     Arc::new(InProcessOrderPostOrderCommandPort::new(db, event_bus))
 }
 
-#[derive(Clone)]
-pub struct OrderPostOrderCommandRuntime {
-    command_port: Arc<dyn OrderPostOrderCommandPort>,
-}
-
-impl OrderPostOrderCommandRuntime {
-    pub fn in_process_with_runtime(
-        db: DatabaseConnection,
-        events: TransactionalEventBus,
-        runtime: Option<crate::OrderServiceRuntime>,
-    ) -> Self {
-        Self {
-            command_port: Arc::new(
-                InProcessOrderPostOrderCommandPort::new(db, events).with_native_runtime(runtime),
-            ),
-        }
-    }
-
-    pub fn new(command_port: Arc<dyn OrderPostOrderCommandPort>) -> Self {
-        Self { command_port }
-    }
-
-    pub fn in_process(db: DatabaseConnection, event_bus: TransactionalEventBus) -> Self {
-        Self::new(in_process_order_post_order_command_port(db, event_bus))
-    }
-
-    pub fn command_port(&self) -> Arc<dyn OrderPostOrderCommandPort> {
-        self.command_port.clone()
-    }
+/// Host-only native owner factory with the selected Order service collaborators.
+pub fn in_process_order_post_order_command_port_with_runtime(
+    db: DatabaseConnection,
+    events: TransactionalEventBus,
+    runtime: Option<crate::OrderServiceRuntime>,
+) -> Arc<dyn OrderPostOrderCommandPort> {
+    Arc::new(InProcessOrderPostOrderCommandPort::new(db, events).with_native_runtime(runtime))
 }
 
 fn validate_non_nil_uuid(id: Uuid, field: &'static str) -> Result<(), PortError> {

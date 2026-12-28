@@ -426,8 +426,8 @@ test("shipment movement cannot escape the caller's transaction", () => {
 test("a withheld Inventory movement must not become a no-op", () => {
   fixture((root) => {
     replace(root, "adapter",
-      "None => Arc::new(rustok_fulfillment::UnconfiguredShipmentStockPort)",
-      "None => Arc::new(rustok_fulfillment::NoopShipmentStockPort)");
+      "None => Arc::new(rustok_fulfillment_ports::UnconfiguredShipmentStockPort)",
+      "None => Arc::new(rustok_fulfillment_ports::NoopShipmentStockPort)");
     rejected(root, "withdrawn movement fails closed");
   });
 });

@@ -20,6 +20,7 @@ const paths = {
   model: "crates/modules/rustok-forum/storefront/src/model.rs",
   graphqlAdapter:
     "crates/modules/rustok-forum/storefront/src/transport/graphql_adapter.rs",
+  nextApi: "apps/next-frontend/packages/rustok-forum/src/api/forum.ts",
   nativeAdapter:
     "crates/modules/rustok-forum/storefront/src/transport/native_server_adapter.rs",
   nativeShared:
@@ -66,7 +67,8 @@ for (const marker of [
   "async fn forum_storefront_category_route(",
   "require_module_enabled(ctx, MODULE_SLUG)",
   "runtime.category_route_service(db.clone())",
-  "Some(tenant.default_locale.as_str())",
+  "StorageScope::graphql(ctx, None)?",
+  ".resolve(storage, &locale, &slug, Some(default_locale))",
   "if !forum_channel_enabled(ctx).await?",
   "runtime.category_audience_read_service(db.clone())",
   "ForumCategoryReadTransport::Graphql",
@@ -137,7 +139,8 @@ for (const marker of [
   "extract::<TenantContext>()",
   "extract::<OptionalAuthContext>()",
   "extract::<RequestContext>()",
-  "super::native_server_adapter::forum_channel_enabled(&runtime_ctx, tenant.id, &request).await?",
+  "StorageScope::admitted(&tenant, auth.as_ref(), None)",
+  ".resolve( storage, &locale, &slug, Some(tenant.default_locale.as_str()), )",
   "ForumCategoryRouteService::new(db.clone())",
   "ForumCategoryAudienceReadService::with_audience_facts",
   "ForumCategoryReadTransport::NativeServer",
@@ -153,6 +156,13 @@ requireText(
   '.for_request(tenant_id, request)',
   paths.nativeShared,
 );
+
+for (const adapter of ["graphqlAdapter", "nextApi"]) {
+  const query = source[adapter].match(/query StorefrontForumCategoryRoute[\s\S]*?canonical \{/)?.[0] ?? "";
+  requireText(query, "forumStorefrontCategoryRoute(locale: $locale, slug: $slug)", paths[adapter]);
+  forbidText(query, "tenantId", paths[adapter]);
+}
+forbidText(source.graphql, "tenant_id", paths.graphql);
 
 for (const marker of [
   "pub async fn resolve_storefront_category_route(",
@@ -211,6 +221,10 @@ if (contract) {
   }
   if (contract.graphql?.field !== "forumStorefrontCategoryRoute") {
     failures.push(`${paths.contract}: unexpected GraphQL field`);
+  }
+  if (contract.graphql?.arguments?.join(",") !== "locale,slug" ||
+      contract.authorization?.storage_scope_source !== "active_request") {
+    failures.push(`${paths.contract}: category route must use active request storage and path arguments`);
   }
   if (contract.route?.gone_supported !== false) {
     failures.push(`${paths.contract}: category gone must remain unsupported`);

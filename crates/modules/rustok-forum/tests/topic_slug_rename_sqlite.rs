@@ -3,9 +3,10 @@ mod posting_cooldown;
 
 use std::sync::Arc;
 
+use rustok_api::StorageScope;
 use rustok_core::{MigrationSource, SecurityContext, UserRole};
 use rustok_forum::{
-    CategoryService, CreateCategoryInput, CreateTopicInput, ForumModule,
+    CategoryService, CreateCategoryInput, CreateTopicInput, ForumError, ForumModule,
     ForumTopicRouteDisposition, ForumTopicRouteService, RenameForumTopicSlugInput, TopicService,
 };
 use rustok_outbox::{OutboxModule, OutboxTransport, TransactionalEventBus};
@@ -91,6 +92,7 @@ async fn create_category(
 async fn rename_records_one_alias_and_old_route_becomes_gone_after_delete() -> TestResult<()> {
     let (db, event_bus) = setup().await?;
     let tenant_id = Uuid::new_v4();
+    let storage = StorageScope::try_from(tenant_id)?;
     let actor_id = Uuid::new_v4();
     insert_user(&db, tenant_id, actor_id).await?;
     let admin = SecurityContext::new(UserRole::Admin, Some(actor_id));
@@ -118,7 +120,7 @@ async fn rename_records_one_alias_and_old_route_becomes_gone_after_delete() -> T
     let short_id = ForumTopicRouteService::short_identity(topic_id);
     let renamed = service
         .rename_slug(
-            tenant_id,
+            storage,
             topic_id,
             admin.clone(),
             RenameForumTopicSlugInput {
@@ -142,7 +144,7 @@ async fn rename_records_one_alias_and_old_route_becomes_gone_after_delete() -> T
 
     let replay = service
         .rename_slug(
-            tenant_id,
+            storage,
             topic_id,
             admin.clone(),
             RenameForumTopicSlugInput {
@@ -153,6 +155,23 @@ async fn rename_records_one_alias_and_old_route_becomes_gone_after_delete() -> T
         .await?;
     assert!(!replay.changed);
     assert_eq!(replay.alias_id, None);
+    assert_eq!(replay.canonical, renamed.canonical);
+
+    let other_storage = StorageScope::try_from(Uuid::new_v4())?;
+    assert!(matches!(
+        service
+            .rename_slug(
+                other_storage,
+                topic_id,
+                admin.clone(),
+                RenameForumTopicSlugInput {
+                    locale: "en".to_string(),
+                    slug: "other-project".to_string(),
+                },
+            )
+            .await,
+        Err(ForumError::TopicNotFound(id)) if id == topic_id
+    ));
 
     let alias_count = db
         .query_one_raw(Statement::from_sql_and_values(
@@ -188,7 +207,7 @@ async fn rename_records_one_alias_and_old_route_becomes_gone_after_delete() -> T
 
     let route_service = ForumTopicRouteService::new(db.clone());
     let old_active = route_service
-        .resolve(tenant_id, "en", &short_id, "old-route")
+        .resolve(storage, "en", &short_id, "old-route")
         .await?;
     assert_eq!(old_active.disposition, ForumTopicRouteDisposition::Redirect);
     assert_eq!(
@@ -199,14 +218,14 @@ async fn rename_records_one_alias_and_old_route_becomes_gone_after_delete() -> T
     service.delete(tenant_id, topic_id, admin).await?;
 
     let old_deleted = route_service
-        .resolve(tenant_id, "en", &short_id, "old-route")
+        .resolve(storage, "en", &short_id, "old-route")
         .await?;
     assert_eq!(old_deleted.disposition, ForumTopicRouteDisposition::Gone);
     assert_eq!(old_deleted.alias_id, Some(alias_id));
     assert_eq!(old_deleted.canonical, None);
 
     let current_deleted = route_service
-        .resolve(tenant_id, "en", &short_id, "new-route")
+        .resolve(storage, "en", &short_id, "new-route")
         .await?;
     assert_eq!(
         current_deleted.disposition,

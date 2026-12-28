@@ -15,6 +15,7 @@ type TestResult<T> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
 async fn category_slug_history_survives_without_forum_alias_storage() -> TestResult<()> {
     let db = setup().await?;
     let tenant_id = Uuid::new_v4();
+    let storage = rustok_api::StorageScope::try_from(tenant_id)?;
     let service = CategoryService::new(db.clone());
 
     let category = service
@@ -75,7 +76,7 @@ async fn category_slug_history_survives_without_forum_alias_storage() -> TestRes
 
     let routes = ForumCategoryRouteService::new(db);
 
-    let canonical = routes.resolve(tenant_id, "en", "assistance", None).await?;
+    let canonical = routes.resolve(storage, "en", "assistance", None).await?;
     assert_eq!(canonical.canonical.category_id, category.id);
     assert_eq!(canonical.canonical.slug, "assistance");
     assert_eq!(
@@ -84,7 +85,7 @@ async fn category_slug_history_survives_without_forum_alias_storage() -> TestRes
     );
     assert_eq!(canonical.alias_id, None);
 
-    let first_alias = routes.resolve(tenant_id, "en", "support", None).await?;
+    let first_alias = routes.resolve(storage, "en", "support", None).await?;
     assert_eq!(first_alias.canonical.category_id, category.id);
     assert_eq!(first_alias.canonical.slug, "assistance");
     assert_eq!(
@@ -93,7 +94,7 @@ async fn category_slug_history_survives_without_forum_alias_storage() -> TestRes
     );
     assert!(first_alias.alias_id.is_some());
 
-    let second_alias = routes.resolve(tenant_id, "en", "help", None).await?;
+    let second_alias = routes.resolve(storage, "en", "help", None).await?;
     assert_eq!(second_alias.canonical.category_id, category.id);
     assert_eq!(second_alias.canonical.slug, "assistance");
     assert_eq!(

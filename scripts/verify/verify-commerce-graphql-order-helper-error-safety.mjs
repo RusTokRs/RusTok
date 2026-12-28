@@ -188,7 +188,7 @@ for (const [value, label] of [
   ['.data::<AuthContext>()', 'authenticated actor lookup'],
   ['resolve_optional_storefront_customer_id(', 'safe customer lookup reuse'],
   ['Some(auth),', 'authenticated customer context'],
-  ['order_read_runtime_for_current_graphql_scope(', 'selected Order owner runtime'],
+  ['order_read_runtime_from_context(', 'selected Order owner runtime'],
   ['.read_order_projection(', 'Order owner read port'],
   ['StorefrontOrderGraphqlErrorContext::new(', 'typed order mapper context'],
   ['auth.user_id,', 'actor identity forwarding'],

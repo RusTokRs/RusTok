@@ -170,14 +170,15 @@ requireText(resolveRoutes, '.resolve_provider_operation(', 'confirmation uses se
 forbidText(resolveRoutes, 'FulfillmentProviderOperationRecovery::new', 'confirmation cannot use an embedded fallback');
 const resolutionOwner = read('crates/modules/rustok-fulfillment/src/admin_command.rs');
 requireText(resolutionOwner, '.quarantine_stale_executing(tenant_id, cutoff, request.limit)', 'quarantine inside Fulfillment');
-requireText(resolutionOwner, 'stale_after_seconds.clamp(60, 7 * 24 * 60 * 60)', 'bounded stale interval inside owner');
+requireText(resolutionOwner, 'QuarantineStaleFulfillmentOperationsRequest::new(', 'owner reuses bounded stale interval contract');
+requireText(read('crates/modules/rustok-fulfillment/ports/src/admin_commands.rs'), 'stale_after_seconds.clamp(60, 7 * 24 * 60 * 60)', 'portable stale interval bound');
 requireText(resolutionOwner, '.resolve_unknown_as_succeeded_snapshot(', 'owner checks retained success evidence');
 requireText(resolutionOwner, '.resolve_unknown_as_failed_snapshot(', 'owner checks retry safety');
 requireText(resolutionOwner, '"fulfillment.reconciliation_encoding_failed"', 'typed encoding failure crosses owner port');
 
 const ownerMapper = between(
   source,
-  'fn map_reconciliation_fulfillment_error(',
+  'fn map_reconciliation_port_error(',
   'fn map_reconciliation_orchestration_error(',
   'reconciliation fulfillment mapper',
 );
@@ -228,95 +229,37 @@ for (const [value, label] of [
   ['"retry_create_label"', 'retry-label operation context'],
   ['auth.user_id', 'truthful actor identity'],
   ['Some(operation_id)', 'truthful provider operation identity'],
-  ['map_reconciliation_fulfillment_error(', 'owner mapper handoff'],
+  ['map_reconciliation_port_error(', 'owner mapper handoff'],
   ['map_reconciliation_orchestration_error(', 'orchestration mapper handoff'],
   ['map_provider_result_encoding_error(context)', 'encoding mapper handoff'],
 ]) requireText(source, value, label);
 
 for (const [value, label] of [
-  ['FulfillmentError::Validation(_)', 'validation variant'],
-  ['FulfillmentError::ShippingOptionNotFound(_)', 'shipping-option not-found variant'],
-  ['FulfillmentError::FulfillmentNotFound(_)', 'fulfillment not-found variant'],
-  ['FulfillmentError::InvalidTransition { .. }', 'transition variant'],
-  ['FulfillmentError::Database(_)', 'database variant'],
-  [
-    'let context = AdminReconciliationDiagnosticContext::from(&context);',
-    'owner diagnostic projection',
-  ],
-  ['let error = AdminReconciliationDiagnosticError;', 'owner error shadow'],
-  ['error = ?error', 'redacted owner error event'],
-  ['tenant_id = %context.tenant_id', 'bounded tenant log'],
-  ['actor_id = %context.actor_id', 'bounded actor log'],
-  [
-    'provider_operation_id = %context.provider_operation_id',
-    'bounded optional operation log',
-  ],
-  ['operation = %context.operation', 'bounded route operation log'],
+  ['rustok_fulfillment_ports::owner_port_error(&cause)', 'portable conservative owner refusal'],
+  ['PortErrorKind::Validation', 'validation variant'],
+  ['PortErrorKind::NotFound', 'not-found variant'],
+  ['PortErrorKind::Forbidden', 'forbidden variant'],
+  ['PortErrorKind::Unavailable | PortErrorKind::Timeout if cause.retryable', 'retryable unavailability'],
+  ['let context = AdminReconciliationDiagnosticContext::from(&context);', 'bounded diagnostic projection'],
+  ['owner_code_length = cause.code.chars().count()', 'bounded code shape'],
+  ['retryable = cause.retryable', 'typed retry decision'],
   ['owner = ADMIN_RECONCILIATION_FULFILLMENT_OWNER', 'owner log'],
   ['boundary = ADMIN_RECONCILIATION_BOUNDARY', 'boundary log'],
   ['"Fulfillment request is invalid"', 'static validation envelope'],
   ['"Commerce resource not found"', 'static not-found envelope'],
-  [
-    '"Fulfillment operation conflicts with the current state"',
-    'static conflict envelope',
-  ],
-  ['"Fulfillment storage is temporarily unavailable"', 'static storage envelope'],
-  ['HttpError::new(status, code, message)', 'single owner envelope constructor'],
-]) requireText(ownerMapper, value, label);
-requireBefore(
-  ownerMapper,
-  'FulfillmentError::Validation(_)',
-  'let context = AdminReconciliationDiagnosticContext::from(&context);',
-  'owner typed policy before projection',
-);
-requireBefore(
-  ownerMapper,
-  'let error = AdminReconciliationDiagnosticError;',
-  'tracing::error!(',
-  'owner error shadow before event',
-);
-
-for (const [value, label] of [
-  ['FulfillmentOrchestrationError::Fulfillment(error)', 'nested owner delegation'],
-  ['FulfillmentOrchestrationError::OrderNotFound(_)', 'order-not-found variant'],
-  ['FulfillmentOrchestrationError::Database(_)', 'database variant'],
-  ['FulfillmentOrchestrationError::Validation(_)', 'validation variant'],
-  [
-    'FulfillmentOrchestrationError::ProviderAfterPersistence { .. }',
-    'provider-after-persistence variant',
-  ],
-  [
-    'FulfillmentOrchestrationError::PersistenceAfterProvider { .. }',
-    'persistence-after-provider variant',
-  ],
-  [
-    'let context = AdminReconciliationDiagnosticContext::from(&context);',
-    'orchestration diagnostic projection',
-  ],
-  ['let error = AdminReconciliationDiagnosticError;', 'orchestration error shadow'],
-  ['owner = ADMIN_RECONCILIATION_ORCHESTRATION_OWNER', 'orchestration owner log'],
-  ['tenant_id = %context.tenant_id', 'bounded orchestration tenant log'],
-  ['actor_id = %context.actor_id', 'bounded orchestration actor log'],
-  [
-    'provider_operation_id = %context.provider_operation_id',
-    'bounded orchestration operation identity log',
-  ],
   ['"Fulfillment operation requires reconciliation"', 'static reconciliation envelope'],
-  ['HttpError::new(status, code, message)', 'single orchestration envelope constructor'],
+  ['"Fulfillment storage is temporarily unavailable"', 'static storage envelope'],
+  ['HttpError::new(status, code, message).with_retryable(cause.retryable)', 'single typed owner envelope'],
+]) requireText(ownerMapper, value, label);
+for (const [value, label] of [
+  ['FulfillmentOrchestrationError::Owner(cause) => {', 'selected owner refusal branch'],
+  ['map_reconciliation_port_error(context, cause)', 'same selected owner mapper'],
+  ['FulfillmentOrchestrationError::Validation(_)', 'local validation refusal'],
+  ['rustok_api::PortError::validation(', 'local refusal converted to public type'],
 ]) requireText(orchestrationMapper, value, label);
-requireBefore(
-  orchestrationMapper,
-  'FulfillmentOrchestrationError::OrderNotFound(_)',
-  'let context = AdminReconciliationDiagnosticContext::from(&context);',
-  'orchestration typed policy before projection',
-);
-requireBefore(
-  orchestrationMapper,
-  'let error = AdminReconciliationDiagnosticError;',
-  'tracing::error!(',
-  'orchestration error shadow before event',
-);
-
+forbidText(source, 'fn map_reconciliation_fulfillment_error(', 'retired native error mapper');
+forbidText(ownerMapper, 'cause.message', 'peer diagnostic payload');
+forbidText(ownerMapper, 'cause.code,', 'peer error code text');
 for (const [value, label] of [
   ['axum::http::StatusCode::INTERNAL_SERVER_ERROR', 'fail-closed encoding status'],
   [
@@ -391,7 +334,6 @@ if (forbiddenResponses.length < 6) {
 
 for (const [value, expected, label] of [
   ['AdminReconciliationErrorContext::new(', 5, 'five route contexts, including shared resolution'],
-  ['map_reconciliation_fulfillment_error(', 2, 'owner mapper definition and nested orchestration handoff'],
   ['map_reconciliation_orchestration_error(', 2, 'orchestration mapper definition and local retry handoff'],
   ['map_provider_result_encoding_error(', 2, 'encoding mapper definition and handoff'],
 ]) {

@@ -2,6 +2,7 @@
   "task": "FORUM-24D",
   "owner": "rustok-forum",
   "command": "TopicService::rename_slug",
+  "storage_binding": "StorageScope",
   "input": {
     "type": "RenameForumTopicSlugInput",
     "fields": ["locale", "slug"],
@@ -31,6 +32,12 @@
     "append_only": true,
     "exact_replay_idempotent": true,
     "payload_drift_fails_closed": true
+  },
+  "replay": {
+    "matches_current_normalized_slug": true,
+    "changed": false,
+    "alias_id": null,
+    "publishes_topic_projection_invalidation": false
   },
   "resolution": {
     "active_old_slug": "redirect_to_current_canonical_route",

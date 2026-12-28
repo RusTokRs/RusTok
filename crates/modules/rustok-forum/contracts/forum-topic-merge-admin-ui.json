@@ -2,7 +2,11 @@
   "contract": "forum_topic_merge_admin_ui_v1",
   "task": "FORUM-21N",
   "parent_task": "FORUM-21",
-  "extends": ["FORUM-21K", "FORUM-21L", "FORUM-21M"],
+  "extends": [
+    "FORUM-21K",
+    "FORUM-21L",
+    "FORUM-21M"
+  ],
   "status": "source_ready_maintainer_execution_pending",
   "canonical_plan_status": "planned",
   "backend_owner": "ForumTopicMergeService",
@@ -12,9 +16,8 @@
   ],
   "authorization": {
     "required_permission": "forum_topics:manage",
-    "tenant_authority": "routed_context",
-    "optional_tenant_id_is_assertion_only": true,
-    "owner_revalidates_authorization": true
+    "owner_revalidates_authorization": true,
+    "storage_scope_source": "authenticated_request"
   },
   "leptos_admin": {
     "route": "/modules/forum/merge",
@@ -24,11 +27,10 @@
     "ui_adapter": "admin/src/ui/topic_merge.rs",
     "transport_facade": "admin/src/transport.rs",
     "graphql_adapter": "admin/src/transport/topic_merge_graphql_adapter.rs",
-    "candidate_limit": 100,
-    "transport_state": "single_adapter_graphql",
-    "native_server_path_claimed": false,
+    "transport_state": "native_ssr_and_graphql_csr",
     "access_token_in_server_function_dto": false,
-    "rest_fallback": false
+    "rest_fallback": false,
+    "candidate_page_size": 100
   },
   "next_admin": {
     "route": "/dashboard/forum/merge",
@@ -37,12 +39,16 @@
     "ui_adapter": "apps/next-admin/packages/forum/src/components/forum-topic-merge.tsx",
     "graphql_proxy": "apps/next-admin/src/app/api/rustok/graphql/route.ts",
     "host_page_is_composition_only": true,
-    "candidate_limit": 100,
     "browser_transport": "same_origin_graphql_proxy",
     "proxy_session_authentication": true,
     "client_access_token_serialized": false,
-    "package_owned_locales": ["en", "ru"],
-    "navigation_permission": "forum_topics:manage"
+    "package_owned_locales": [
+      "ar",
+      "en",
+      "ru"
+    ],
+    "navigation_permission": "forum_topics:manage",
+    "candidate_page_size": 100
   },
   "command_policy": {
     "source_and_target_must_differ": true,
@@ -63,8 +69,6 @@
     "refreshes_candidate_projection_after_success": true
   },
   "compatibility": {
-    "backend_owner_changed": false,
-    "graphql_schema_changed": false,
     "receipt_changed": false,
     "semantic_event_changed": false,
     "migration_added": false,

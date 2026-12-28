@@ -108,14 +108,38 @@ async fn service(reads: Arc<dyn FulfillmentReadPort>) -> OrderCancellationOrches
         ),
     )
     .command_port();
-    let payments = crate::graphql_runtime::CommercePaymentCommandRuntime::in_process(
-        db.clone(),
-        rustok_payment::providers::PaymentProviderRegistry::with_manual_provider(),
-    );
+    let payments =
+        (|db: sea_orm::DatabaseConnection,
+          registry: rustok_payment::providers::PaymentProviderRegistry| {
+            crate::graphql_runtime::CommercePaymentCommandRuntime::new(
+                rustok_payment_ports::PaymentCollectionRuntime::new(
+                    rustok_payment::in_process_payment_collection_port(db.clone()),
+                ),
+                rustok_payment_ports::PaymentAdminCollectionCommandRuntime::new(
+                    rustok_payment::in_process_payment_admin_collection_command_port(
+                        db.clone(),
+                        registry.clone(),
+                        crate::checkout_execution_admission_port(db.clone()),
+                    ),
+                ),
+                rustok_payment_ports::PaymentAdminRefundCommandRuntime::new(
+                    rustok_payment::in_process_payment_admin_refund_command_port(db, registry),
+                ),
+            )
+        })(
+            db.clone(),
+            rustok_payment::providers::PaymentProviderRegistry::with_manual_provider(),
+        );
     let payment_reads = rustok_payment::in_process_payment_admin_read_port(db.clone());
     OrderCancellationOrchestrator::new(
-        db,
-        rustok_test_utils::mock_non_durable_event_bus(),
+        db.clone(),
+        Some(
+            rustok_order::in_process_order_cancellation_transaction_port(
+                db.clone(),
+                rustok_test_utils::mock_non_durable_event_bus(),
+                None,
+            ),
+        ),
         reads,
         commands,
         payment_reads,

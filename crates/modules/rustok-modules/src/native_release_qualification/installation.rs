@@ -4,6 +4,7 @@
 use super::*;
 use crate::native_candidate_lease::{database_time_ms, recorded_lease};
 use crate::{
+    ModuleStaticDistributionBootstrapReceipt, ModuleStaticDistributionBuildEvidence,
     NativeServerFile, NativeServerPublicationVerifier, OciArtifactReference,
     verify_native_server_inventory,
 };
@@ -158,6 +159,8 @@ pub struct NativeReleaseInstallBinding {
 pub struct NativeReleasePreparedTarget {
     pub binding: NativeReleaseInstallBinding,
     pub roles: Vec<RoleMaterializationReceipt>,
+    /// Existing distribution evidence coordinates for independent bootstrap review.
+    pub distribution_evidence: ModuleStaticDistributionBuildEvidence,
     pub startup_probe: rustok_runtime::NativeStartupProbeResponse,
 }
 
@@ -334,6 +337,7 @@ impl<
     where
         V: NativeReleaseExecutableReader,
     {
+        let distribution_evidence = distribution_evidence(selection)?;
         self.stage_executables(selection, instance_root).await?;
         let roles = self
             .materialize_selected_roles(selection, instance_root)
@@ -345,6 +349,7 @@ impl<
         Ok(NativeReleasePreparedTarget {
             binding: selection.binding.clone(),
             roles,
+            distribution_evidence,
             startup_probe,
         })
     }
@@ -361,6 +366,93 @@ impl<
         // Refuse before any local mutation where process observation is not
         // supported, rather than return partially prepared success.
         Err(NativeServerPublicationError::VerificationUnavailable)
+    }
+
+    /// Verify that an independently signed existing first-install bootstrap
+    /// receipt describes the exact admitted native bundle and prepared target.
+    /// The receipt remains input to the existing installer/ledger; this check
+    /// never imports it, admits a distribution, or authorizes migration/seed.
+    /// The supervisor public key must be provisioned outside candidate input.
+    pub async fn verify_bootstrap_handoff(
+        &self,
+        selection: &NativeReleaseInstallSelection,
+        instance_root: &Path,
+        receipt: &ModuleStaticDistributionBootstrapReceipt,
+        trusted_public_key: &str,
+    ) -> Result<String, NativeServerPublicationError> {
+        // Validate the independent signature, time and actual native evidence
+        // before any target process starts. Revalidate after child settlement.
+        self.check_bootstrap_receipt(selection, receipt, trusted_public_key)
+            .await?;
+        Box::pin(self.probe_prepared_roles(selection, instance_root)).await?;
+        self.check_bootstrap_receipt(selection, receipt, trusted_public_key)
+            .await?;
+        receipt
+            .digest()
+            .map_err(|_| NativeServerPublicationError::VerificationRejected)
+    }
+
+    async fn check_bootstrap_receipt(
+        &self,
+        selection: &NativeReleaseInstallSelection,
+        receipt: &ModuleStaticDistributionBootstrapReceipt,
+        trusted_public_key: &str,
+    ) -> Result<(), NativeServerPublicationError> {
+        let started = tokio::time::Instant::now();
+        let tx = transaction(&self.db).await?;
+        let grant = require_grant(&tx, &selection.binding.request).await?;
+        let current = read_input(&tx, &grant).await?;
+        if grant != selection.grant || current.admission != selection.binding.admission {
+            return Err(NativeServerPublicationError::Unauthorized);
+        }
+        let backend =
+            SupportedBackend::new(tx.get_database_backend()).map_err(sea_orm::DbErr::from)?;
+        let now = chrono::DateTime::<chrono::Utc>::from_timestamp_millis(
+            database_time_ms(&tx, backend).await?,
+        )
+        .ok_or(NativeServerPublicationError::VerificationUnavailable)?;
+        receipt
+            .verify(trusted_public_key, now)
+            .map_err(|_| NativeServerPublicationError::VerificationRejected)?;
+        let payload = &receipt.payload;
+        let preparation = &payload.preparation;
+        let identity = &selection
+            .binding
+            .admission
+            .bundle_payload
+            .publication
+            .inventory
+            .identity;
+        if preparation.evidence != distribution_evidence(selection)?
+            || preparation.platform_source_digest != identity.binding.platform_source_digest
+            || preparation.toolchain_digest != identity.toolchain_digest
+            || preparation.build_target != identity.target
+            || payload.host_composition_revision != selection.expected_startup.composition_revision
+            || payload.host_composition_hash != selection.expected_startup.composition_hash
+        {
+            return Err(NativeServerPublicationError::VerificationRejected);
+        }
+        // Recheck receipt time on the same DB clock after signature/content
+        // validation, then fence the current grant and transaction commit.
+        let now = chrono::DateTime::<chrono::Utc>::from_timestamp_millis(
+            database_time_ms(&tx, backend).await?,
+        )
+        .ok_or(NativeServerPublicationError::VerificationUnavailable)?;
+        let remaining = payload
+            .expires_at
+            .timestamp_millis()
+            .checked_sub(now.timestamp_millis())
+            .and_then(|value| u64::try_from(value).ok())
+            .filter(|value| *value > 0)
+            .ok_or(NativeServerPublicationError::VerificationRejected)?;
+        let receipt_deadline = started
+            .checked_add(Duration::from_millis(remaining))
+            .ok_or(NativeServerPublicationError::VerificationRejected)?;
+        commit_live_deadline(tx, &grant, started).await?;
+        if tokio::time::Instant::now() >= receipt_deadline {
+            return Err(NativeServerPublicationError::VerificationRejected);
+        }
+        Ok(())
     }
 
     /// Stage every signed executable (including an optional Iggy companion)
@@ -661,6 +753,38 @@ impl<
         )?
         .startup_probe)
     }
+}
+
+/// Project only independently reverified coordinates into the existing
+/// distribution contract. Native build evidence contains both SBOM and
+/// provenance in one signed referrer; both existing fields refer to those
+/// same actual immutable bytes, not new synthetic standalone documents.
+/// The distribution bundle root is the OCI manifest digest as in the static
+/// publisher, not the native payload digest used for local preparation.
+fn distribution_evidence(
+    selection: &NativeReleaseInstallSelection,
+) -> Result<ModuleStaticDistributionBuildEvidence, NativeServerPublicationError> {
+    let admission = &selection.binding.admission;
+    let payload = &admission.bundle_payload;
+    let bundle = &admission.command.bundle;
+    let evidence = ModuleStaticDistributionBuildEvidence {
+        bundle_reference: bundle.artifact.canonical(),
+        bundle_root_digest: bundle.artifact.digest.clone(),
+        role_set_digest: payload.selected_roles.role_set_digest.clone(),
+        roles: payload.selected_roles.roles.clone(),
+        sbom_reference: payload.build_evidence.artifact.canonical(),
+        sbom_digest: payload.build_evidence.artifact.digest.clone(),
+        provenance_reference: payload.build_evidence.artifact.canonical(),
+        provenance_digest: payload.build_evidence.artifact.digest.clone(),
+        signature_reference: bundle.signature.canonical(),
+        signature_digest: bundle.signature.digest.clone(),
+        test_evidence_reference: payload.test_evidence.artifact.canonical(),
+        test_evidence_digest: payload.test_evidence.artifact.digest.clone(),
+    };
+    evidence
+        .validate()
+        .map_err(|_| NativeServerPublicationError::VerificationRejected)?;
+    Ok(evidence)
 }
 
 fn selected_role_requests(

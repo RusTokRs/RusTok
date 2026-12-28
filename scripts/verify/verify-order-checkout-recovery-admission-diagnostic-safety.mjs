@@ -37,31 +37,15 @@ const evidence = JSON.parse(read(evidencePath));
 const documentation = read(documentationPath);
 const plan = read('crates/modules/rustok-commerce/docs/implementation-plan.md');
 
-const operationAdmission = between(
-  source,
-  'fn require_operation_context(',
-  'fn parse_tenant_id(',
-  'operation admission',
-);
-const tenantAdmission = between(
-  source,
-  'fn parse_tenant_id(',
-  'fn parse_actor_id(',
-  'tenant admission',
-);
-const actorAdmission = between(
-  source,
-  'fn parse_actor_id(',
-  'fn checkout_request_hashes(',
-  'actor admission',
-);
+const readAdmission = between(source, "async fn read_checkout_order(", "let identity = self", "read admission");
+const tenantAdmission = between(source, "fn parse_tenant_id(", "struct CheckoutOrderRecoveryContextFacts", "tenant admission");
 const admissionLogger = between(
   source,
   'fn log_checkout_order_recovery_admission_rejection(',
   'fn checkout_order_recovery_owner_error_facts(',
   'admission logger',
 );
-const admissionHelpers = `${operationAdmission}\n${tenantAdmission}\n${actorAdmission}`;
+const admissionHelpers = `${readAdmission}\n${tenantAdmission}`;
 
 for (const marker of [
   'const CHECKOUT_ORDER_RECOVERY_OWNER: &str = "rustok_order.checkout_order_recovery";',
@@ -71,34 +55,19 @@ for (const marker of [
 ]) requireText(source, marker, 'shared admission contract');
 
 for (const marker of [
-  'log_checkout_order_recovery_admission_rejection(',
-  '"causation_id"',
-  'context.causation_id.is_some()',
-  '.map(|value| value.chars().count())',
-  'context_operation.is_some()',
-  'context_operation.map(|value| !value.is_nil())',
-  'Some(!checkout_operation_id.is_nil())',
-  'Some(false)',
-  '"order.checkout_operation_id_invalid"',
-  'PortError::validation(',
-  '"checkout operation context is invalid"',
-]) requireText(operationAdmission, marker, 'causation admission');
-
-for (const [block, field, code] of [
-  [tenantAdmission, 'tenant_id', 'order.tenant_id_invalid'],
-  [actorAdmission, 'actor_id', 'order.actor_id_invalid'],
-]) {
-  for (const marker of [
-    'Uuid::parse_str(',
-    '.map_err(|_| {',
-    'log_checkout_order_recovery_admission_rejection(',
-    `"${field}"`,
-    'true,',
-    'false,',
-    `"${code}"`,
-    'PortError::validation(',
-    '"order request context is invalid"',
-  ]) requireText(block, marker, `${field} admission`);
+  'context.require_policy(PortCallPolicy::read())?',
+  'validate_non_nil_uuid(request.checkout_operation_id, "checkout_operation_id")?',
+  'validate_non_nil_uuid(request.expected_order_id, "expected_order_id")?',
+  'validate_non_nil_uuid(request.expected_cart_id, "expected_cart_id")?',
+  'let tenant_id = parse_tenant_id(&context, READ_OPERATION)?;',
+]) requireText(readAdmission, marker, 'read admission');
+for (const marker of [
+  'Uuid::parse_str(&context.tenant_id)', 'log_checkout_order_recovery_admission_rejection(',
+  '"order.tenant_id_invalid"', '"order.tenant_id_nil"', 'PortError::validation(',
+  '"order request context is invalid"', 'if tenant_id.is_nil()',
+]) requireText(tenantAdmission, marker, 'tenant admission');
+for (const retired of ['fn require_operation_context(', 'fn parse_actor_id(', 'recover_existing_checkout(', 'PortCallPolicy::write()']) {
+  forbidText(source, retired, 'unused recovery writer admission must not return');
 }
 
 for (const marker of [

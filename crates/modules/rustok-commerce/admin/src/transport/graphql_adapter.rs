@@ -365,7 +365,6 @@ pub async fn apply_order_change(
     id: String,
     draft: CommerceOrderChangeActionDraft,
 ) -> Result<CommerceOrderChange, ApiError> {
-    let _ = &draft.idempotency_key;
     let response: ApplyOrderChangeResponse = request(
         APPLY_ORDER_CHANGE_MUTATION,
         Some(TenantScopedVariables {
@@ -391,7 +390,6 @@ pub async fn cancel_order_change(
     id: String,
     draft: CommerceOrderChangeActionDraft,
 ) -> Result<CommerceOrderChange, ApiError> {
-    let _ = &draft.idempotency_key;
     let response: CancelOrderChangeResponse = request(
         CANCEL_ORDER_CHANGE_MUTATION,
         Some(TenantScopedVariables {

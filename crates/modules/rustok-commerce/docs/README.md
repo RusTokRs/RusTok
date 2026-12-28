@@ -123,7 +123,7 @@ for checkout, REST/GraphQL transport and split-module integration in addition to
 
 ### GraphQL Query & Port Error Safety Specifications
 
-- [GraphQL Order Read Shim](./graphql-order-read-shim.md)
+- [GraphQL Order Read Port](./graphql-order-read-port.md)
 - [GraphQL Query Cart Read Error Safety](./graphql-query-cart-read-error-safety.md)
 - [GraphQL Query Channel Error Safety](./graphql-query-channel-error-safety.md)
 - [GraphQL Query Customer Error Safety](./graphql-query-customer-error-safety.md)
@@ -141,6 +141,7 @@ for checkout, REST/GraphQL transport and split-module integration in addition to
 - GraphQL surface is preserved and uses the same application services as REST; for admin commerce there is parity on order/payment/fulfillment/order-change queries, including list read-path for `paymentCollections`, `fulfillments` and `orderChanges`, lifecycle mutations, `createOrderChange`, `createOrderReturnDecision` (`return_only/refund/exchange/claim`) and manual `createFulfillment`, while the storefront surface now includes `storefrontRegions`, `storefrontShippingOptions`, `storefrontCart`, `createStorefrontCart`, `updateStorefrontCartContext`, cart line-item lifecycle, `storefrontMe`, customer-owned `storefrontOrder`, `createStorefrontPaymentCollection`, `completeStorefrontCheckout`, as well as pricing-facing read helpers `storefrontPricingChannels`, `storefrontActivePriceLists(channelId, channelSlug)`, `storefrontPricingProduct` and `adminPricingProduct` for module-owned fallback surfaces.
 - `storefrontCatalogSearchOptions` preserves the existing filter values and labels, and includes `name` and `parentId` for [Product category navigation](../../rustok-product/docs/category-locale-contract.md#storefront-category-options). Attribute options are unchanged.
 - Generic catalog roots `product` / `storefrontProduct` should now be treated only as a catalog-authoritative surface: their `variants.prices` remains a compatibility snapshot without explicit currency/region/price-list/channel resolution and is not considered a pricing source of truth alongside dedicated pricing roots.
+- Payment read and command carriers are defined in `rustok-payment-ports`; mounted REST/GraphQL and storefront select one owner authority for each independent capability. The obsolete native admin Payment handlers have been removed; absent commands cannot fall back to a local Payment executor. Checkout execution/compensation and provider-event/journal paths remain native migration work.
 - `apps/server` remains a thin host layer: routes, OpenAPI and schema composition, without duplication of commerce business logic.
 - Cart snapshot already stores storefront context (`region_id`, `country_code`, `locale_code`, `selected_shipping_option_id`, `customer_id`, `email`, `currency_code`) and channel snapshot (`channel_id`, `channel_slug`); the same channel snapshot is now carried over into order transport on checkout.
 - The shared storefront add-to-cart workflow snapshots the tax class and seller from the selected Product projection. Buyer metadata can carry notes and other custom fields. The workflow discards buyer-supplied tax, seller, and pricing overrides before calling Cart.

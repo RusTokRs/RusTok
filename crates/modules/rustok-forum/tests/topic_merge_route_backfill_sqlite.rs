@@ -126,18 +126,21 @@ async fn merge_topic(
     security: SecurityContext,
     reason: &str,
 ) -> TestResult<()> {
-    ForumTopicMergeService::new(db.clone(), event_bus.clone())
-        .merge_topic(
-            tenant_id,
-            target_topic_id,
-            security,
-            MergeForumTopicInput {
-                operation_id: Uuid::new_v4(),
-                source_topic_id,
-                reason: reason.to_string(),
-            },
-        )
-        .await?;
+    ForumTopicMergeService::new(
+        db.clone(),
+        event_bus.clone(),
+        rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+    )
+    .merge_topic(
+        target_topic_id,
+        security,
+        MergeForumTopicInput {
+            operation_id: Uuid::new_v4(),
+            source_topic_id,
+            reason: reason.to_string(),
+        },
+    )
+    .await?;
     Ok(())
 }
 
@@ -171,6 +174,7 @@ async fn alias_count(db: &DatabaseConnection, tenant_id: Uuid) -> TestResult<i64
 async fn historical_merge_aliases_backfill_in_bounded_replay_safe_pages() -> TestResult<()> {
     let (db, event_bus) = setup().await?;
     let tenant_id = Uuid::new_v4();
+    let storage = rustok_api::StorageScope::try_from(tenant_id)?;
     let actor_id = Uuid::new_v4();
     insert_user(&db, tenant_id, actor_id).await?;
     let admin = SecurityContext::new(UserRole::Admin, Some(actor_id));
@@ -292,7 +296,7 @@ async fn historical_merge_aliases_backfill_in_bounded_replay_safe_pages() -> Tes
     ] {
         let resolved = ForumTopicRouteService::new(db.clone())
             .resolve(
-                tenant_id,
+                storage,
                 "en",
                 &ForumTopicRouteService::short_identity(source_topic_id),
                 source_slug,

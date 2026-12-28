@@ -5,7 +5,7 @@ use rustok_marketplace_commission_ports::{
     AssessMarketplaceOrderCommissionsInput, AssessMarketplaceOrderCommissionsResponse,
     MarketplaceCommissionCommandPort,
 };
-use rustok_order::OrderResponse;
+use rustok_order_ports::OrderResponse;
 use thiserror::Error;
 use uuid::Uuid;
 

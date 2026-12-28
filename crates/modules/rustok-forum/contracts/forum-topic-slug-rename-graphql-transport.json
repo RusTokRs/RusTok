@@ -11,13 +11,11 @@
     "module_must_be_enabled": "forum",
     "required_permission": "forum_topics:update",
     "ownership_semantics_remain_owner_defined": true,
-    "tenant_is_derived_from_routed_TenantContext": true,
-    "optional_tenant_argument_must_equal_routed_tenant": true,
-    "tenant_mismatch_code": "PERMISSION_DENIED"
+    "storage_scope_source": "authenticated_request"
   },
   "command": {
     "field": "renameForumTopicSlug",
-    "topic_id_is_separate_argument": true,
+    "arguments": ["topicId", "input"],
     "input_type": "RenameForumTopicSlugGraphqlInput",
     "input_fields": ["locale", "slug"],
     "result_type": "GqlForumTopicSlugRename",
@@ -38,6 +36,7 @@
     "canonical_type": "GqlForumTopicRouteDescriptor",
     "canonical_fields": ["topic_id", "locale", "short_id", "slug", "path"],
     "exact_normalized_replay_reports_changed_false": true,
+    "exact_normalized_replay_returns_null_alias_id": true,
     "changed_write_returns_immutable_alias_id": true
   },
   "composition": {
@@ -49,13 +48,11 @@
     "canonical_merge_resolution_in_resolver": false
   },
   "compatibility": {
-    "owner_command_changed": false,
     "route_alias_schema_changed": false,
     "semantic_event_schema_changed": false,
     "rest_contract_changed": false,
     "admin_ui_added": false,
-    "storefront_ui_added": false,
-    "graphql_field_is_additive": true
+    "storefront_ui_added": false
   },
   "source_contract_test": "crates/modules/rustok-forum/tests/topic_slug_rename_graphql_contract.rs",
   "authorization_unit_test": "crates/modules/rustok-forum/src/graphql/topic_slug_rename_mutation.rs",

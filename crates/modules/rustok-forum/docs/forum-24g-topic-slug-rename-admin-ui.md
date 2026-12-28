@@ -1,21 +1,14 @@
-# forum 24g topic slug rename admin ui
+# FORUM-24G topic slug rename admin UI
 
-Status: source-ready / unvalidated.
+Leptos mounts `/modules/forum/rename-slug`. Next Admin mounts
+`/dashboard/forum/rename-slug` and sends the expected session to the
+GraphQL gateway. Both send `renameForumTopicSlug` with the topic ID and
+localized input. The backend requires `forum_topics:update` and derives
+the storage binding from the authenticated request.
 
-This owner note records the source boundary checked by `verify-forum-topic-slug-rename-admin-ui.mjs`. It is a maintainer handoff, not evidence of execution: tests, Cargo, formatting, and CI were not run by the implementation agent, and runtime execution or evidence admission remains maintainer-owned.
+The workspace presents the previous and canonical paths, the returned alias
+ID and the owner's change status. It refreshes topic candidates after an
+acknowledged command. Browser verification of the storage-bound command
+is pending.
 
-## Source contract
-
-- Owner note for `forum 24g topic slug rename admin ui`.
-- Verifier: `scripts/verify/verify-forum-topic-slug-rename-admin-ui.mjs`.
-
-## Maintainer boundary
-
-- Source markers and contract paths below are retained for maintainer review only.
-- No runtime result, migration application, or admission decision is claimed here.
-- # FORUM-24G topic slug rename admin UI
-- `renameForumTopicSlug`
-- `forum_topics:update`
-- `/modules/forum/rename-slug`
-- `/dashboard/forum/rename-slug`
-- No command above was run by the implementation agent
+See the [admin contract](../contracts/forum-topic-slug-rename-admin-ui.json).

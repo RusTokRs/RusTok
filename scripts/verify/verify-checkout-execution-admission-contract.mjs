@@ -428,7 +428,6 @@ forbidText(
 );
 for (const commerceJournalOwner of [
   'crates/modules/rustok-commerce/src/services/payment_orchestration.rs',
-  'crates/modules/rustok-commerce/src/services/checkout_compensation.rs',
 ]) {
   requireText(
     read(commerceJournalOwner),
@@ -437,6 +436,15 @@ for (const commerceJournalOwner of [
   );
 }
 
+// Compensation is an owner-local unwinding effect, not extension of checkout:
+const mountedCompensation = read('crates/modules/rustok-commerce/src/services/checkout_compensation_owner_ports.rs');
+requireText(mountedCompensation, '.compensate_checkout_payment(', 'selected payment compensation command');
+forbidText(mountedCompensation, 'PaymentProviderOperationJournal', 'Commerce must not reconstruct payment admission or journal');
+const paymentCompensation = read('crates/modules/rustok-payment/src/checkout_compensation.rs');
+requireText(paymentCompensation, 'Cancellation claims are unwinding effects', 'owner compensation admission policy');
+requireText(paymentCompensation, 'operation_journal: PaymentProviderOperationJournal::new(db)', 'owner journal without extending-effect admission');
+requireText(paymentCompensation, 'reject_unsafe_provider_operations(', 'unresolved provider-effect refusal');
+requireText(paymentCompensation, '.cancel_collection(', 'owner cancellation effect');
 // Both checkout payment stage constructors must build the admission reader and
 // hand it to the owner port factory. The retired compatibility source had its
 // own copy of these constructors; it is gone, so the two live constructors in
@@ -454,7 +462,7 @@ for (const constructor of [
 const serverRuntime = read('apps/server/src/services/commerce_provider_runtime.rs');
 requireText(
   serverRuntime,
-  'rustok_commerce::checkout_execution_admission_port(server.db_clone())',
+  'rustok_commerce::checkout_execution_admission_port(',
   'host runtime admin collection command admission wiring',
 );
 const commerceLib = read('crates/modules/rustok-commerce/src/lib.rs');
@@ -469,18 +477,12 @@ requireText(
   'checkout_execution_admission_port(db.clone()),',
   'admin collection command runtime admission wiring',
 );
-const selectedAdminCommands = /\.shared_get::<rustok_payment::PaymentAdminCollectionCommandRuntime>\(\)\s*\.ok_or\(\s*CommerceControllerError::MissingHostDependency\(\s*"PaymentAdminCollectionCommandRuntime"\s*,?\s*\)\s*,?\s*\)\?/;
-if (!selectedAdminCommands.test(controllers)) {
-  failures.push('mounted Commerce must require the admin collection command runtime from the host');
-}
+requireText(controllers, 'selected_payment_admin_collection_command_from_host(runtime)', 'selected admin command runtime');
 const graphqlPaymentCommands = read(
   'crates/modules/rustok-commerce/src/graphql_runtime/payment_commands.rs',
 );
-requireText(
-  graphqlPaymentCommands,
-  'checkout_execution_admission_port(db.clone()),',
-  'graphql payment command runtime admission wiring',
-);
+requireText(graphqlPaymentCommands, 'selected_payment_command_runtime_from_host(inputs.host())', 'GraphQL selected owner command');
+if (graphqlPaymentCommands.includes('::in_process(')) failures.push('GraphQL cannot create a native Payment runtime');
 
 // The park stamps the new generation before the new level becomes visible, so a
 // claim decided under the previous generation fails its own conditional write.

@@ -168,7 +168,7 @@ argument-guard and real owner/independent PostgreSQL subprocess checks. It
 must return the same review as the native port for the selected archive,
 reject missing archive/passport, invalid digest, credentials, redirects
 and forged/omitted response fields, never access local DB or execute
-restoration. Targeted evidence is pending.
+restoration. [Roundtrip 52228747667](https://github.com/RusTokRs/RusTok/actions/runs/52228747667) on `8e506f9` passed all 38 exact targeted invocations and scoped formatting, including stock CLI native parity, distinct missing archive/passport errors, redirect and malformed-response refusal without output. [Core 52228747895](https://github.com/RusTokRs/RusTok/actions/runs/52228747895) passed both jobs. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52228747667/artifacts/18024480135).
 
 The [Platform Backup Roundtrip workflow](../../.github/workflows/platform-backup-roundtrip.yml)
 runs exact archive/refusal and module composition preview controls and the real isolated PostgreSQL +

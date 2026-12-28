@@ -21,7 +21,7 @@ for(const [key,marker,wrong] of [
   ["returns","self.return_restock_port.clone()","in_process_return_restock_port(local_reference(), db.clone(), events)"],
   ["returnCore","admit_fresh_restock(self.return_restock_port.as_deref(), &restock_plan)?","()"],
   ["shipment","inventory: InventoryShipmentNativePort<DatabaseTransaction>","inventory: InventoryShipmentRuntime"],
-  ["shipment","None => Arc::new(rustok_fulfillment::UnconfiguredShipmentStockPort)","None => Arc::new(rustok_fulfillment::NoopShipmentStockPort)"],
+  ["shipment","None => Arc::new(rustok_fulfillment_ports::UnconfiguredShipmentStockPort)","None => Arc::new(rustok_fulfillment_ports::NoopShipmentStockPort)"],
   ["graphql","host.shared_get::<Option<Reference>>()","host.shared_get::<Reference>()"],
   ["graphql","return data.inventory_cancellation.clone()","return local_reference()"],
   ["http","selected_inventory_cancellation_from_host(runtime)","local_reference(runtime)"],

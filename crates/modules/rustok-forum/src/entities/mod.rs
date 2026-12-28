@@ -35,6 +35,8 @@ pub mod forum_quote_revision_content;
 pub mod forum_relation_revision;
 pub mod forum_reply;
 pub mod forum_reply_body;
+pub(crate) mod forum_reply_range_move_item;
+pub(crate) mod forum_reply_range_move_operation;
 pub mod forum_reply_revision;
 pub mod forum_reply_vote;
 pub mod forum_solution;

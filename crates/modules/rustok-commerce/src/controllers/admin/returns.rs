@@ -7,21 +7,18 @@ use rustok_api::{
     AuthContext, Permission, PortActor, PortContext, PortError, PortErrorKind, RequestContext,
     TenantContext,
 };
-use rustok_order::error::OrderError;
-use rustok_payment::error::PaymentError;
 use rustok_web::{HttpError, HttpResult};
 use uuid::Uuid;
 
 use super::{
     super::{CommerceHttpRuntime, common::ensure_permissions},
-    AdminCompleteOrderReturnInput, AdminErrorPolicy, order_error_policy, payment_error_policy,
-    reserved_refund_error_policy,
+    AdminCompleteOrderReturnInput, AdminErrorPolicy,
 };
 use crate::{
     CompleteReturnClaimInput, CompleteReturnExchangeInput, CompleteReturnRefundInput,
-    CompleteReturnResolutionInput, CreateReturnDecisionInput, PaymentOrchestrationError,
-    PostOrderOrchestrationError, ReturnDecisionOwnerOrchestrationError,
-    ReturnDecisionOwnerOrchestrationService, ReturnDecisionResponse, dto::OrderReturnResponse,
+    CompleteReturnResolutionInput, CreateReturnDecisionInput, PostOrderOrchestrationError,
+    ReturnDecisionOwnerOrchestrationError, ReturnDecisionOwnerOrchestrationService,
+    ReturnDecisionResponse, dto::OrderReturnResponse,
 };
 
 const ADMIN_ORDER_RETURN_ORCHESTRATION_OWNER: &str =
@@ -293,41 +290,10 @@ fn admin_owner_port_policy(owner: &str, error: &PortError) -> AdminOrderReturnHt
 }
 
 fn map_admin_order_return_orchestration_error(
-    mut context: AdminOrderReturnOrchestrationErrorContext,
+    context: AdminOrderReturnOrchestrationErrorContext,
     error: PostOrderOrchestrationError,
 ) -> HttpError {
     let (status, code, message, error_kind, source_owner) = match &error {
-        PostOrderOrchestrationError::Order(source) => {
-            match source {
-                OrderError::OrderNotFound(id) => context.order_id = Some(*id),
-                OrderError::OrderReturnNotFound(id) => context.return_id = Some(*id),
-                _ => {}
-            }
-            let (status, code, message, error_kind) = order_error_policy(source);
-            (status, code, message, error_kind, "rustok_order")
-        }
-        PostOrderOrchestrationError::Payment(source) => {
-            if let PaymentError::RefundNotFound(id) = source {
-                context.refund_id = Some(*id);
-            }
-            let (status, code, message, error_kind) = payment_error_policy(source);
-            (status, code, message, error_kind, "rustok_payment")
-        }
-        PostOrderOrchestrationError::PaymentOrchestration(source) => match source {
-            PaymentOrchestrationError::Provider(source)
-            | PaymentOrchestrationError::Payment(source) => {
-                if let PaymentError::RefundNotFound(id) = source {
-                    context.refund_id = Some(*id);
-                }
-                let (status, code, message, error_kind) = payment_error_policy(source);
-                (status, code, message, error_kind, "rustok_payment")
-            }
-            PaymentOrchestrationError::ProviderAfterRefundReservation { refund_id, source } => {
-                context.refund_id = Some(*refund_id);
-                let (status, code, message, error_kind) = reserved_refund_error_policy(source);
-                (status, code, message, error_kind, "rustok_payment")
-            }
-        },
         PostOrderOrchestrationError::OwnerPort { owner, error } => {
             let (status, code, message, error_kind) = admin_owner_port_policy(owner, error);
             (status, code, message, error_kind, *owner)
@@ -360,7 +326,11 @@ fn map_admin_order_return_orchestration_error(
         boundary = ADMIN_ORDER_RETURN_BOUNDARY,
         "commerce admin order return orchestration failed with bounded diagnostics"
     );
-    HttpError::new(status, code, message)
+    let retryable = match &error {
+        PostOrderOrchestrationError::OwnerPort { error, .. } => error.retryable,
+        PostOrderOrchestrationError::Validation(_) => false,
+    };
+    HttpError::new(status, code, message).with_retryable(retryable)
 }
 
 #[utoipa::path(

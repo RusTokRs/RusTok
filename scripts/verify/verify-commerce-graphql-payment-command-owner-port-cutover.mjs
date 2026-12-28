@@ -109,12 +109,8 @@ for (const marker of [
   'pub use payment_commands::CommercePaymentCommandRuntime;',
   'payment_command_runtime: CommercePaymentCommandRuntime',
   'pub fn payment_command_runtime(&self) -> CommercePaymentCommandRuntime',
-  '.shared_get::<CommercePaymentCommandRuntime>()',
+  'selected_payment_command_runtime_from_host(inputs.host())',
   'MissingHostDependency("CommercePaymentCommandRuntime")',
-  'pub(crate) fn payment_command_runtime_from_context(',
-  '.map(CommerceGraphqlRuntimeData::payment_command_runtime)',
-  'CommercePaymentCommandRuntime::in_process(',
-  'payment_provider_registry_from_context(ctx)',
 ]) requireText(graphqlRuntime, marker, `${paths.graphqlRuntime}: GraphQL command runtime composition`);
 
 forbidText(
@@ -127,9 +123,12 @@ for (const marker of [
   'pub struct CommercePaymentCommandRuntime',
   'PaymentAdminCollectionCommandRuntime',
   'PaymentAdminRefundCommandRuntime',
-  'PaymentAdminCollectionCommandRuntime::in_process(',
-  'PaymentAdminRefundCommandRuntime::in_process(',
-  'checkout_execution_admission_port(db.clone())',
+  'pub(crate) fn payment_command_runtime_from_context(',
+  'ctx.data_opt::<super::CommerceGraphqlRuntimeData>()',
+  'selected_payment_command_runtime_from_host(inputs.host())',
+  'CommercePaymentCommandRuntime::unavailable',
+  'host.shared_get::<Option<PaymentAdminCollectionCommand>>()',
+  'host.shared_get::<Option<PaymentAdminRefundCommand>>()',
   'pub fn collection_command_port(&self) -> Arc<dyn PaymentAdminCollectionCommandPort>',
   'pub fn refund_command_port(&self) -> Arc<dyn PaymentAdminRefundCommandPort>',
 ]) requireText(paymentCommands, marker, `${paths.paymentCommands}: host-selected Payment owner commands`);

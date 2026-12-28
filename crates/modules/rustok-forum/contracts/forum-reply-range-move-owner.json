@@ -38,7 +38,7 @@
     "reply_votes_preserved": true,
     "authors_preserved": true,
     "statuses_preserved": true,
-    "target_policy": "append_after_current_target_max",
+    "target_policy": "append_from_target_allocation_watermark",
     "target_positions": "contiguous_in_source_position_order",
     "target_next_reply_position": "monotonic_at_least_target_end_plus_one",
     "source_next_reply_position": "monotonic_not_reduced",
@@ -59,7 +59,7 @@
   },
   "solution_policy": {
     "unselected_source_solution": "remains_source",
-    "selected_source_solution_when_target_unsolved": "follows_reply_via_fk_cascade",
+    "selected_source_solution_when_target_unsolved": "transferred_with_original_marker",
     "selected_source_solution_when_target_solved": "fail_closed",
     "target_solution_when_source_solution_not_selected": "remains_target",
     "stable_conflict_code": "FORUM_TOPIC_REPLY_RANGE_MOVE_SOLUTION_CONFLICT"
@@ -112,23 +112,13 @@
   ],
   "verification": {
     "sqlite_contract": "crates/modules/rustok-forum/tests/reply_range_move_sqlite.rs",
-    "static_verifier": "scripts/verify/verify-forum-reply-range-move-owner.mjs",
-    "commands_run_by_implementation_agent": false
-  },
-  "compatibility": {
-    "graphql_schema_changed": false,
-    "rest_routes_changed": false,
-    "admin_ui_changed": false,
-    "existing_move_merge_split_fork_receipts_changed": false,
-    "existing_semantic_events_changed": false
+    "static_verifier": "scripts/verify/verify-forum-reply-range-move-owner.mjs"
   },
   "remaining_scope": [
     "maintainer SQLite and PostgreSQL execution evidence",
-    "public manager transport and admin composition",
     "final localized canonical aliases and route tombstones under FORUM-24"
   ],
   "non_claims": [
-    "no verifier Cargo formatter workflow browser or CI execution is claimed",
     "no source position compaction is claimed",
     "no source position watermark reduction is claimed",
     "no ACL reconciliation or broadening is claimed",

@@ -85,7 +85,7 @@ impl ForumTopicMergeReadStateReconciliationService {
         let txn = self.db.begin().await?;
         // Match the outer merge's lock order before taking the domain recovery
         // lock. A legacy receipt may share its target with a concurrent merge.
-        super::topic_merge::lock_topic_merge_tenant_in_tx(&txn, storage.for_adapter()).await?;
+        super::topic_merge::lock_topic_merge_in_tx(&txn, storage).await?;
         let operation = self
             .reconcile_in_tx(
                 &txn,

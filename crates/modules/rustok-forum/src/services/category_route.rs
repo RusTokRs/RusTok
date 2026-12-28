@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
-use rustok_api::locale::normalize_locale_code;
-use sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter};
+use rustok_api::{StorageScope, locale::normalize_locale_code};
+use sea_orm::{ColumnTrait, DatabaseConnection, QueryFilter, QuerySelect, sea_query::Query};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -64,21 +64,21 @@ impl ForumCategoryRouteService {
 
     pub async fn canonical_descriptor(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         category_id: Uuid,
         requested_locale: &str,
         fallback_locale: Option<&str>,
     ) -> ForumResult<ForumCategoryRouteDescriptor> {
         let requested_locale = normalize_route_locale(requested_locale)?;
         let fallback_locale = fallback_locale.map(normalize_route_locale).transpose()?;
-        ensure_active_category(&self.db, tenant_id, category_id).await?;
+        ensure_active_category(&self.db, storage, category_id).await?;
 
         let taxonomy_category_id = category_id;
         let taxonomy_categories = self
             .port
             .load_scoped_categories(
                 (&self.db).into(),
-                tenant_id,
+                storage.for_adapter(),
                 Some(&[taxonomy_category_id]),
                 requested_locale.as_str(),
                 fallback_locale.as_deref(),
@@ -107,7 +107,7 @@ impl ForumCategoryRouteService {
 
     pub async fn resolve(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         requested_locale: &str,
         requested_slug: &str,
         fallback_locale: Option<&str>,
@@ -120,7 +120,7 @@ impl ForumCategoryRouteService {
             .port
             .resolve_category_route(
                 (&self.db).into(),
-                tenant_id,
+                storage.for_adapter(),
                 requested_locale.as_str(),
                 requested_slug.as_str(),
                 fallback_locale.as_deref(),
@@ -129,11 +129,9 @@ impl ForumCategoryRouteService {
             .ok_or(ForumError::CategoryRouteNotFound)?;
 
         let category_id = route.term_id;
-        ensure_active_category(&self.db, tenant_id, category_id).await?;
-
         let canonical = self
             .canonical_descriptor(
-                tenant_id,
+                storage,
                 category_id,
                 requested_locale.as_str(),
                 fallback_locale.as_deref(),
@@ -161,27 +159,26 @@ impl ForumCategoryRouteService {
 
 async fn ensure_active_category(
     db: &DatabaseConnection,
-    tenant_id: Uuid,
+    storage: StorageScope,
     category_id: Uuid,
 ) -> ForumResult<()> {
-    let category_exists = forum_category::Entity::find_by_id(category_id)
-        .filter(forum_category::Column::TenantId.eq(tenant_id))
+    let archived = Query::select()
+        .column(forum_category_lifecycle::Column::CategoryId)
+        .from(forum_category_lifecycle::Entity)
+        .and_where(storage.predicate::<forum_category_lifecycle::Entity>())
+        .and_where(forum_category_lifecycle::Column::CategoryId.eq(category_id))
+        .to_owned();
+    storage
+        .rows::<forum_category::Entity>()
+        .filter(forum_category::Column::Id.eq(category_id))
+        .filter(forum_category::Column::Id.not_in_subquery(archived))
+        .select_only()
+        .column(forum_category::Column::Id)
+        .into_tuple::<Uuid>()
         .one(db)
         .await?
-        .is_some();
-    if !category_exists {
-        return Err(ForumError::CategoryRouteNotFound);
-    }
-    let archived = forum_category_lifecycle::Entity::find()
-        .filter(forum_category_lifecycle::Column::TenantId.eq(tenant_id))
-        .filter(forum_category_lifecycle::Column::CategoryId.eq(category_id))
-        .one(db)
-        .await?
-        .is_some();
-    if archived {
-        return Err(ForumError::CategoryRouteNotFound);
-    }
-    Ok(())
+        .map(|_| ())
+        .ok_or(ForumError::CategoryRouteNotFound)
 }
 
 fn normalize_route_locale(value: &str) -> ForumResult<String> {

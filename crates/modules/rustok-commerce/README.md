@@ -61,6 +61,20 @@ attachments and localized labels for storefront links, without a second read.
 
 ## Known Limitations / Pending Implementation
 
+- Payment read capabilities and already-published DTO/trait imports now
+  use the defining `rustok-payment-ports`. GraphQL reads select direct
+  owner ports without a request-local/native fallback; the public response
+  proof is shared across REST and SSR. Payment native root remains for
+  checkout execution/compensation, command carriers and provider/journal
+  integration. See the [selected Payment read cut](docs/implementation-plan.md#selected-payment-read-runtime-and-projection-proof).
+
+- Backend Order read/admin/post-order command selection now uses only
+  `rustok-order-ports`; the native Order dependency is dev-only for
+  backend and Leptos SSR fixtures. The Leptos Order-change transport uses
+  the same selected Commerce orchestration as GraphQL/REST; the broader
+  Payment/Cart native contract migration and deployed acceptance remain.
+  See the [public native transport cut](docs/implementation-plan.md#leptos-order-change-selected-contract-and-executor-parity).
+
 - The native Region owner-schema continuation is verified in Region and Cart.
   Commerce's older `pricing_service_test` target still imports private Pricing
   entities and has Product constructors missing `brands`. Its compilation and
@@ -152,7 +166,7 @@ unrun regressions, not SQL/runtime certification or completion of Product step 8
 - Expose admin shipping-option management over REST and GraphQL (`list/show/create/update/deactivate/reactivate`) on top of `FulfillmentService`, so delivery compatibility and lifecycle are configurable without dropping to direct service calls.
 - Expose admin shipping-profile management over REST and GraphQL (`list/show/create/update/deactivate/reactivate`) on top of `ShippingProfileService`.
 - Expose only commerce-owned checkout/context/shipping-profile DTOs and shipping-profile entities; owner DTO/service contracts are imported directly from `rustok-cart`, `rustok-customer-ports`, `rustok-product`, `rustok-region`, `rustok-pricing`, `rustok-inventory`, `rustok-order`, `rustok-payment`, and `rustok-fulfillment`. Region mappings remain private to Region. Its consumer fixtures use owner migrations and commands.
-- Expose commerce-owned orchestration services such as `CheckoutService`, `StoreContextService`, `ShippingProfileService`, `PaymentOrchestrationService`, and `PostOrderOrchestrationService`.
+- Expose commerce-owned orchestration services such as `RecoveringStagedCheckoutService`, `StoreContextService`, `ShippingProfileService`, `PaymentOrchestrationService`, and `PostOrderOrchestrationService`.
 - Buyer admission requires a matching page Channel UUID/slug pair (or two absent selectors), including Commerce-only catalog and quote operations. Checkout instead reads the saved Cart/plan selector; the active identity and explicit Commerce/Cart module denials are checked in one Channel owner snapshot. New order creation repeats that admission after preflight, including the staged inventory-reserved path. Recovery of an existing order does not depend on current Channel availability. A rejected new-order admission uses the existing retry/compensation disposition. Each still-planned inventory reservation now rechecks the saved Channel before its owner call; already confirmed reservations are adopted without a new check. A transient Channel admission failure at reservation time retains the operation for retry. Permanent refusal retains planned identities for reconciliation because a previous Inventory call may have committed without its checkpoint. These are bounded observations, not a cross-owner transaction fence; a concurrent Channel change after the last observation is still possible. Historical slug-only selectors retain their existing meaning. Order history is not deleted or rewritten. Regression sources are authored; runtime execution is pending.
 - Mounted REST Cart routes use the host-selected `CartStorefrontPort` for reads and writes. Cart-scoped shipping discovery and payment collection preparation use the same provider. A host without that provider does not mount Commerce HTTP; the explicit in-process REST runtime still composes the guarded Cart owner for embedded callers. Mounted GraphQL also requires that provider for cart reads and mutations, cart-scoped shipping and payment collection preparation. Embedded GraphQL schemas must pass a Cart provider explicitly; no resolver constructs one.
 - Keep shared/admin product, storefront product/catalog/order/cart/checkout, admin order/change/return, admin fulfillment, admin shipping, and admin payment HTTP handlers on narrow `CommerceHttpRuntime` state; remaining admin/storefront REST adapters are still cut over in separate owner-boundary slices.
@@ -249,7 +263,7 @@ records 58 focused Rust and 30 Node definitions, all uncompiled/unrun; it does n
   [downstream plan](docs/implementation-plan.md#product-downstream-continuation-2026-10-30).
   Step 8 still requires mounted verification of Pricing with remote Product SKU identity, Cart quantity/tier runtime certification,
   complete Order/Fulfillment/stock/event/outbox effects and selected mounted execution remain
-  to verify. Direct `CheckoutService` is availability-only, not staged reservation durability.
+  to verify. Checkout has one durable staged execution path; no direct availability-only checkout executor is exported.
 
 - This code was written without a Rust toolchain: it has not been compiled, checked by native
   rustfmt or tested. Selected Scalar syntax/format checks and source guards are not Rust/runtime evidence.
@@ -284,7 +298,7 @@ records 58 focused Rust and 30 Node definitions, all uncompiled/unrun; it does n
 
 - `CommerceModule`
 - `ShippingProfileService`
-- `CheckoutService`
+- `RecoveringStagedCheckoutService` (canonical durable checkout; storefront transports use the shared staged entrypoint)
 - `StoreContextService`
 - `PaymentOrchestrationService`
 - `PostOrderOrchestrationService`

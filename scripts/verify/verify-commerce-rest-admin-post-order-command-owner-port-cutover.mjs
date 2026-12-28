@@ -107,21 +107,21 @@ for (const value of [
 ]) forbidText(commands, value, 'raw owner diagnostic');
 
 for (const [value, label] of [
-  ['order_post_order_command_runtime: rustok_order::OrderPostOrderCommandRuntime', 'HTTP runtime field'],
+  ['order_post_order_command_runtime: rustok_order_ports::OrderPostOrderCommandRuntime', 'HTTP runtime field'],
   ['fn order_post_order_command_port(', 'HTTP owner accessor'],
-  ['std::sync::Arc<dyn rustok_order::OrderPostOrderCommandPort>', 'HTTP trait object'],
+  ['std::sync::Arc<dyn rustok_order_ports::OrderPostOrderCommandPort>', 'HTTP trait object'],
   ['self.order_post_order_command_runtime.command_port()', 'HTTP selected command port'],
-  ['shared_get::<rustok_order::OrderPostOrderCommandRuntime>()', 'HTTP host runtime requirement'],
+  ['selected_order_post_order_command_from_host(runtime)', 'HTTP selected host command'],
 ]) requireText(httpRuntime, value, label);
-if (!/shared_get::<rustok_order::OrderPostOrderCommandRuntime>\(\)\s*\.ok_or\(CommerceControllerError::MissingHostDependency\(\s*"OrderPostOrderCommandRuntime",?\s*\)\)\?/.test(httpRuntime)) {
-  failures.push('HTTP fail-closed host requirement: the specific Order post-order binding must be required');
+if (!httpRuntime.includes('selected_order_post_order_command_from_host(runtime)')) {
+  failures.push('HTTP must select the public Order post-order binding');
 }
 
 for (const [value, label] of [
-  ['shared_get::<rustok_order::OrderPostOrderCommandRuntime>()', 'server preserves host runtime'],
-  ['server.shared_get::<rustok_order::OrderPostOrderCommandRuntime>()', 'server preserves server runtime'],
-  ['rustok_order::OrderPostOrderCommandRuntime::in_process_with_runtime(', 'server selected native baseline'],
-  ['host.with_shared_value(runtime)', 'server attaches runtime to host'],
+  ['shared_get::<OrderPostOrderCommandRuntime>()', 'server preserves host runtime'],
+  ['shared_get::<OrderPostOrderCommandRuntime>()', 'server preserves server runtime'],
+  ['rustok_order::in_process_order_post_order_command_port_with_runtime(', 'server selected native baseline'],
+  ['.with_shared_value(runtime)', 'server attaches runtime to host'],
 ]) requireText(server, value, label);
 
 for (const [value, label] of [

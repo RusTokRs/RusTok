@@ -205,8 +205,14 @@ async fn complete_checkout_rejects_empty_cart() {
         .await
         .unwrap_err();
 
-    match error {
-        CheckoutError::EmptyCart(cart_id) => assert_eq!(cart_id, cart.id),
+    match checkout_error(error) {
+        CheckoutError::BoundaryFailure {
+            stage: "prepare_atomic_cart_checkout",
+            kind: rustok_api::PortErrorKind::Validation,
+            code,
+            retryable: false,
+            ..
+        } => assert_eq!(code, "cart.checkout_validation"),
         other => panic!("expected empty cart error, got {other:?}"),
     }
 }

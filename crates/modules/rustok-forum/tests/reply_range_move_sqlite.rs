@@ -3,6 +3,7 @@ mod posting_cooldown;
 
 use std::sync::Arc;
 
+use rustok_api::StorageScope;
 use rustok_core::{MigrationSource, SecurityContext, UserRole};
 use rustok_forum::{
     CategoryService, CreateCategoryInput, CreateReplyInput, CreateTopicInput, ForumError,
@@ -357,15 +358,48 @@ async fn reply_range_move_is_atomic_idempotent_and_preserves_identity() -> TestR
         end_position: 3,
         reason: "Move a bounded support exchange".to_string(),
     };
-    let service = ForumReplyRangeMoveService::new(db.clone(), event_bus);
+    let service = ForumReplyRangeMoveService::new(
+        db.clone(),
+        event_bus.clone(),
+        StorageScope::try_from(tenant_id)?,
+    );
     let first = service
-        .move_reply_range(tenant_id, source_topic_id, admin.clone(), input.clone())
+        .move_reply_range(source_topic_id, admin.clone(), input.clone())
         .await?;
     let replay = service
-        .move_reply_range(tenant_id, source_topic_id, admin.clone(), input.clone())
+        .move_reply_range(source_topic_id, admin.clone(), input.clone())
         .await?;
 
     assert_eq!(first, replay);
+    let other_project = Uuid::new_v4();
+    let other_actor = Uuid::new_v4();
+    execute(
+        &db,
+        "INSERT INTO users (id, tenant_id) VALUES (?, ?)",
+        vec![other_actor.into(), other_project.into()],
+    )
+    .await?;
+    let foreign_replay = ForumReplyRangeMoveService::new(
+        db.clone(),
+        event_bus,
+        StorageScope::try_from(other_project)?,
+    )
+    .move_reply_range(
+        source_topic_id,
+        SecurityContext::new(UserRole::Admin, Some(other_actor)),
+        input.clone(),
+    )
+    .await;
+    assert!(matches!(foreign_replay, Err(ForumError::TopicNotFound(id)) if id == source_topic_id));
+    assert_eq!(
+        count(
+            &db,
+            "SELECT COUNT(*) AS value FROM forum_reply_range_move_operations WHERE tenant_id = ?",
+            vec![other_project.into()],
+        )
+        .await?,
+        0,
+    );
     assert_eq!(first.operation_id, operation_id);
     assert_eq!(first.event_id, operation_id);
     assert_eq!(first.source_start_position, 2);
@@ -511,7 +545,7 @@ async fn reply_range_move_is_atomic_idempotent_and_preserves_identity() -> TestR
     conflict.reason = "Changed command".to_string();
     assert!(matches!(
         service
-            .move_reply_range(tenant_id, source_topic_id, admin, conflict)
+            .move_reply_range(source_topic_id, admin, conflict)
             .await,
         Err(ForumError::TopicReplyRangeMoveOperationConflict(id)) if id == operation_id
     ));
@@ -601,21 +635,21 @@ async fn reply_range_move_rejects_outgoing_child_boundary_atomically() -> TestRe
     .await?;
 
     let operation_id = Uuid::new_v4();
-    let error = ForumReplyRangeMoveService::new(db.clone(), event_bus)
-        .move_reply_range(
-            tenant_id,
-            source_topic_id,
-            admin,
-            MoveForumReplyRangeInput {
-                operation_id,
-                target_topic_id,
-                start_position: 2,
-                end_position: 2,
-                reason: "Must reject the crossing child".to_string(),
-            },
-        )
-        .await
-        .expect_err("outgoing child edge must fail");
+    let error =
+        ForumReplyRangeMoveService::new(db.clone(), event_bus, StorageScope::try_from(tenant_id)?)
+            .move_reply_range(
+                source_topic_id,
+                admin,
+                MoveForumReplyRangeInput {
+                    operation_id,
+                    target_topic_id,
+                    start_position: 2,
+                    end_position: 2,
+                    reason: "Must reject the crossing child".to_string(),
+                },
+            )
+            .await
+            .expect_err("outgoing child edge must fail");
     assert!(error.to_string().contains("leave a child behind"));
     assert_eq!(
         reply_location(&db, tenant_id, keep_id).await?.0,
@@ -730,9 +764,8 @@ async fn reply_range_move_rejects_competing_solutions_atomically() -> TestResult
 
     let operation_id = Uuid::new_v4();
     assert!(matches!(
-        ForumReplyRangeMoveService::new(db.clone(), event_bus)
+        ForumReplyRangeMoveService::new(db.clone(), event_bus, StorageScope::try_from(tenant_id)?)
             .move_reply_range(
-                tenant_id,
                 source_topic_id,
                 admin,
                 MoveForumReplyRangeInput {
@@ -804,10 +837,10 @@ async fn range_move_and_merge_never_reuse_vacated_destination_positions() -> Tes
         None,
     )
     .await?;
-    let range = ForumReplyRangeMoveService::new(db.clone(), bus.clone());
+    let range =
+        ForumReplyRangeMoveService::new(db.clone(), bus.clone(), StorageScope::try_from(tenant)?);
     range
         .move_reply_range(
-            tenant,
             destination,
             admin.clone(),
             MoveForumReplyRangeInput {
@@ -842,7 +875,6 @@ async fn range_move_and_merge_never_reuse_vacated_destination_positions() -> Tes
     .await?;
     let result = range
         .move_reply_range(
-            tenant,
             ids[2],
             admin.clone(),
             MoveForumReplyRangeInput {
@@ -861,7 +893,6 @@ async fn range_move_and_merge_never_reuse_vacated_destination_positions() -> Tes
     );
     range
         .move_reply_range(
-            tenant,
             destination,
             admin.clone(),
             MoveForumReplyRangeInput {
@@ -883,10 +914,13 @@ async fn range_move_and_merge_never_reuse_vacated_destination_positions() -> Tes
         None,
     )
     .await?;
-    let merge = ForumTopicMergeService::new(db.clone(), bus.clone());
+    let merge = ForumTopicMergeService::new(
+        db.clone(),
+        bus.clone(),
+        rustok_api::StorageScope::try_from(tenant).expect("fixture storage"),
+    );
     let receipt = merge
         .merge_topic(
-            tenant,
             destination,
             admin.clone(),
             MergeForumTopicInput {

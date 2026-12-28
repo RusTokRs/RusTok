@@ -1,5 +1,12 @@
 # Checkout order recovery admission diagnostic safety
 
+> Historical source review. The unused recovery writer and its dual-hash
+> adoption / lifecycle helpers have been removed. The active checkout Order
+> projection is read-only, selected by host, and validates the exact persisted
+> tenant, operation, Cart and Order binding. Writer-specific evidence below
+> is retained as history, not proof of a serving operation.
+
+
 Status: `source_reviewed_unvalidated`
 
 This continuation closes only the request-context admission diagnostics in

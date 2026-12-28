@@ -31,42 +31,25 @@ for (const value of [
 for (const [value, label] of [
   ['ErrorExtensions', 'GraphQL extension support'],
   ['fn public_provider_graphql_error(', 'public envelope constructor'],
-  ['fn payment_error_envelope(', 'payment owner mapper'],
-  ['fn payment_orchestration_error_envelope(', 'payment orchestration mapper'],
-  ['fn fulfillment_error_envelope(', 'fulfillment owner mapper'],
-  ['fn fulfillment_orchestration_error_envelope(', 'fulfillment orchestration mapper'],
-  ['fn payment_provider_graphql_error(', 'payment provider logger'],
-  ['fn fulfillment_provider_graphql_error(', 'fulfillment provider logger'],
-  ['tenant_id = %tenant_id', 'tenant logging'],
-  ['resource_id = %resource_id', 'resource logging'],
+  ['fn payment_command_error_envelope(', 'typed Payment owner mapper'],
+  ['fn fulfillment_command_error_envelope(', 'typed Fulfillment owner mapper'],
+  ['fn payment_provider_graphql_error(', 'Payment provider logger'],
+  ['fn fulfillment_owner_graphql_error(', 'Fulfillment owner logger'],
+  ['tenant_id_non_nil = !tenant_id.is_nil()', 'bounded tenant logging'],
+  ['resource_id_non_nil = !resource_id.is_nil()', 'bounded resource logging'],
+  ['owner_code_length = error.code.chars().count()', 'bounded owner code logging'],
   ['operation,', 'operation logging'],
   ['extensions.set("code", code)', 'stable code extension'],
   ['extensions.set("retryable", retryable)', 'retryability extension'],
-  ['PaymentError::Validation(_)', 'payment validation mapping'],
-  ['PaymentError::PaymentCollectionNotFound(_)', 'payment collection not-found mapping'],
-  ['PaymentError::PaymentNotFound(_)', 'payment not-found mapping'],
-  ['PaymentError::RefundNotFound(_)', 'refund not-found mapping'],
-  ['PaymentError::InvalidTransition { .. }', 'payment transition mapping'],
-  ['PaymentError::ProviderUnavailable { .. }', 'payment provider outage mapping'],
-  ['PaymentError::ProviderRejected { .. }', 'payment provider rejection mapping'],
-  ['PaymentError::ProviderInvalidResponse { .. }', 'payment invalid response mapping'],
-  ['PaymentError::ProviderOutcomeUnknown { .. }', 'payment unknown outcome mapping'],
-  ['PaymentError::ProviderConfiguration { .. }', 'payment configuration mapping'],
-  ['PaymentError::Database(_)', 'payment database mapping'],
-  ['PaymentOrchestrationError::Provider(source)', 'payment orchestration provider mapping'],
-  ['PaymentOrchestrationError::ProviderAfterRefundReservation { .. }', 'payment reserved-refund mapping'],
-  ['PaymentOrchestrationError::Payment(source)', 'payment orchestration owner mapping'],
-  ['FulfillmentError::Validation(_)', 'fulfillment validation mapping'],
-  ['FulfillmentError::ShippingOptionNotFound(_)', 'shipping option not-found mapping'],
-  ['FulfillmentError::FulfillmentNotFound(_)', 'fulfillment not-found mapping'],
-  ['FulfillmentError::InvalidTransition { .. }', 'fulfillment transition mapping'],
-  ['FulfillmentError::Database(_)', 'fulfillment database mapping'],
-  ['FulfillmentOrchestrationError::OrderNotFound(_)', 'fulfillment order mapping'],
-  ['FulfillmentOrchestrationError::Database(_)', 'fulfillment orchestration database mapping'],
-  ['FulfillmentOrchestrationError::Fulfillment(source)', 'fulfillment owner orchestration mapping'],
-  ['FulfillmentOrchestrationError::Validation(_)', 'fulfillment orchestration validation mapping'],
-  ['FulfillmentOrchestrationError::ProviderAfterPersistence { .. }', 'provider-after-persistence mapping'],
-  ['FulfillmentOrchestrationError::PersistenceAfterProvider { .. }', 'persistence-after-provider mapping'],
+  ['PortErrorKind::Validation', 'typed validation mapping'],
+  ['PortErrorKind::NotFound', 'typed not-found mapping'],
+  ['PortErrorKind::Conflict', 'typed conflict mapping'],
+  ['PortErrorKind::Unavailable | PortErrorKind::Timeout', 'typed unavailable mapping'],
+  ['PortErrorKind::InvariantViolation', 'typed reconciliation mapping'],
+  ['PortErrorKind::Forbidden', 'typed refusal mapping'],
+  ['"payment.provider_outcome_unknown"', 'unknown payment outcome'],
+  ['"payment.provider_not_configured"', 'payment configuration error'],
+  ['"fulfillment.reconciliation_required"', 'retained fulfillment reconciliation outcome'],
   ['"PAYMENT_REQUEST_INVALID"', 'payment validation code'],
   ['"PAYMENT_RESOURCE_NOT_FOUND"', 'payment resource code'],
   ['"PAYMENT_STATE_CONFLICT"', 'payment conflict code'],
@@ -101,13 +84,17 @@ for (const operation of [
   requireText(`async fn ${operation}(`, `${operation} mutation preservation`);
 }
 
+for (const value of [
+  'FulfillmentOrchestrationError::', 'FulfillmentError::', 'tenant_id = %tenant_id',
+  'resource_id = %resource_id', 'error.message', 'error = ?error',
+]) forbidText(value, 'no native fulfillment error or peer diagnostic payload');
 const paymentMapperCalls = source.match(/payment_provider_graphql_error\(/g) ?? [];
 if (paymentMapperCalls.length !== 7) {
   failures.push(`expected payment mapper definition plus six calls, found ${paymentMapperCalls.length}`);
 }
-const fulfillmentMapperCalls = source.match(/fulfillment_provider_graphql_error\(/g) ?? [];
-if (fulfillmentMapperCalls.length !== 7) {
-  failures.push(`expected fulfillment mapper definition plus six calls, found ${fulfillmentMapperCalls.length}`);
+const fulfillmentMapperCalls = source.match(/fulfillment_owner_graphql_error\(/g) ?? [];
+if (fulfillmentMapperCalls.length !== 8) {
+  failures.push(`expected fulfillment mapper definition plus seven calls, found ${fulfillmentMapperCalls.length}`);
 }
 
 if (failures.length > 0) {

@@ -16,6 +16,7 @@ const services = read('crates/modules/rustok-commerce/src/services/mod.rs');
 const facade = read('crates/modules/rustok-commerce/src/services/checkout_compensation_error_safe.rs');
 const retained = read('crates/modules/rustok-commerce/src/services/checkout_compensation_owner_ports.rs');
 const owner = read('crates/modules/rustok-order/src/checkout_compensation.rs');
+const contract = read('crates/modules/rustok-order/ports/src/checkout.rs');
 const evidence = JSON.parse(read(
   'crates/modules/rustok-commerce/contracts/evidence/checkout-order-compensation-error-safety-source-review.json',
 ));
@@ -27,7 +28,6 @@ for (const marker of [
   'CheckoutOrderCompensationPort as CanonicalCheckoutOrderCompensationPort',
   'BoundaryFacts::order(&request)',
   'order_compensation_port: Option<Arc<dyn CanonicalCheckoutOrderCompensationPort>>',
-  'order_compensation_port.map(rustok_order_shim::wrap_checkout_order_compensation_port)',
   '"Checkout order compensation requires manual reconciliation"',
   '"Checkout order compensation request is invalid"',
   '"Checkout order compensation resource was not found"',
@@ -40,6 +40,7 @@ for (const marker of [
   'retryable: error.retryable',
 ]) requireText(facade, marker, 'order adapter');
 
+if (!/order_compensation_port\s*\.map\(rustok_order_shim::wrap_checkout_order_compensation_port\)/.test(facade)) failures.push('selected Order must enter the sanitizing wrapper');
 for (const marker of [
   'in_process_checkout_order_compensation_port(',
   'InProcessCheckoutOrderCompensationPort::with_identity_port(',
@@ -63,10 +64,13 @@ for (const marker of [
   'mark_compensation_retryable(',
 ]) requireText(retained, marker, 'retained order flow');
 for (const marker of [
-  'trait CheckoutOrderCompensationPort',
   'compensate_checkout_order(',
   'order.checkout_compensation_manual_reconciliation',
 ]) requireText(owner, marker, 'order owner contract');
+
+requireText(contract, 'trait CheckoutOrderCompensationPort', 'defining portable Order owner contract');
+requireText(contract, 'compensate_checkout_order(', 'defining portable Order owner operation');
+forbidText(owner, 'pub trait CheckoutOrderCompensationPort', 'duplicate native Order owner contract');
 
 for (const [key, expected] of Object.entries({
   mounted_combined_payment_order_inventory_cart_facade_active: true,

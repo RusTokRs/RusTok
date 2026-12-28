@@ -31,7 +31,7 @@ fn graphql_keeps_legacy_field_and_adds_authorized_decision() {
             "Gone",
             "pub canonical: Option<GqlForumTopicRouteDescriptor>",
             "ForumTopicRouteTombstoneVisibilityService::new(db.clone())",
-            ".can_disclose_public_gone(",
+            ".can_disclose_public_gone(storage,",
             "public_channel_slug(ctx).as_deref()",
         ],
     );
@@ -80,7 +80,7 @@ fn storefront_transports_share_terminal_decision_shape() {
     require(
         GRAPHQL_ADAPTER,
         &[
-            "forumStorefrontTopicRouteDecision",
+            "forumStorefrontTopicRouteDecision(locale: $locale, shortId: $shortId, slug: $slug)",
             "StorefrontForumTopicRouteDecision",
             "canonical { topicId locale shortId slug path }",
         ],
@@ -89,7 +89,7 @@ fn storefront_transports_share_terminal_decision_shape() {
         NATIVE_ADAPTER,
         &[
             "ForumTopicRouteTombstoneVisibilityService",
-            ".can_disclose_public_gone(",
+            ".can_disclose_public_gone(storage,",
             "request.channel_slug.as_deref()",
             "StorefrontForumTopicRouteDisposition::Gone",
             "(StorefrontForumTopicRouteDisposition::Gone, None)",

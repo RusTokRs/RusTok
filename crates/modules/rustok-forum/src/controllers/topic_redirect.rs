@@ -73,9 +73,10 @@ pub(crate) async fn redirect_merged_topic(
         Some(auth.user_id),
         &auth.permissions,
     );
+    let storage = super::engagement_storage(&tenant, &auth)?;
     let service = runtime.topic_service();
     let resolution = service
-        .resolve_canonical_topic(tenant.id, security.clone(), topic_id)
+        .resolve_canonical_topic(storage, security.clone(), topic_id)
         .await
         .map_err(super::map_forum_error)?;
 
@@ -360,18 +361,21 @@ mod tests {
             "target",
         )
         .await?;
-        ForumTopicMergeService::new(db.clone(), event_bus.clone())
-            .merge_topic(
-                tenant_id,
-                target_topic_id,
-                admin,
-                MergeForumTopicInput {
-                    operation_id: Uuid::new_v4(),
-                    source_topic_id,
-                    reason: "Redirect the merged source".to_string(),
-                },
-            )
-            .await?;
+        ForumTopicMergeService::new(
+            db.clone(),
+            event_bus.clone(),
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+        )
+        .merge_topic(
+            target_topic_id,
+            admin,
+            MergeForumTopicInput {
+                operation_id: Uuid::new_v4(),
+                source_topic_id,
+                reason: "Redirect the merged source".to_string(),
+            },
+        )
+        .await?;
 
         let runtime = ForumHttpRuntime {
             flex_runtime: None,

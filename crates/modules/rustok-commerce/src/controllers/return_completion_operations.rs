@@ -332,14 +332,17 @@ fn return_completion_operator_policy(
                 "conflict",
             ))
         }
-        PostOrderOrchestrationError::Order(
-            rustok_order::error::OrderError::Database(_) | rustok_order::error::OrderError::Core(_),
-        ) => Some((
-            StatusCode::SERVICE_UNAVAILABLE,
-            "return_completion_storage_unavailable",
-            "Return completion recovery storage is unavailable",
-            "storage_unavailable",
-        )),
+        PostOrderOrchestrationError::OwnerPort { owner, error }
+            if *owner == "rustok_commerce.return_completion_operation"
+                && error.code == "commerce.return_completion_operation_storage_unavailable" =>
+        {
+            Some((
+                StatusCode::SERVICE_UNAVAILABLE,
+                "return_completion_storage_unavailable",
+                "Return completion recovery storage is unavailable",
+                "storage_unavailable",
+            ))
+        }
         _ => None,
     }
 }

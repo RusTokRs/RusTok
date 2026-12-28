@@ -82,8 +82,15 @@ and makes injected clock/ID/event-writer infrastructure request-dependent.
   respectively. Authority withdrawal, timeout, missing bytes or unconfirmed
   child settlement prevents success. `prepare_local_target` composes those
   same three stages under a single sealed selection and returns
-  `NativeReleasePreparedTarget` (binding, existing role receipts, fresh
-  process-only observation) only after all stages succeed. It creates no
+  `NativeReleasePreparedTarget` (binding, existing role receipts, exact
+  distribution evidence coordinates, fresh process-only observation) only
+  after all stages succeed. Its distribution root is the signed bundle's
+  OCI manifest digest, not the native local payload namespace; SBOM and
+  provenance refer to the same signed combined build-evidence artifact.
+  `verify_bootstrap_handoff` verifies the existing independent signed
+  bootstrap receipt under the owner DB clock and compares actual source,
+  toolchain, target, signed evidence and composition, rechecks the prepared
+  target with an offline probe, and fences grant and receipt validity again. It creates no
   second journal or lifecycle. No distribution release, rollout or
   activation is performed.
 
@@ -154,6 +161,16 @@ and makes injected clock/ID/event-writer infrastructure request-dependent.
   `OciArtifactReference` carry immutable artifact identity and release lineage.
 - `ModuleInstaller`, `ArtifactRuntime`, `ArtifactCommandBindingRequest`, and
   `ArtifactHttpBindingRequest` admit and dispatch exact installed artifacts.
+- `VaultSettingsRecoveryCipher::new` implements the existing
+  `ArtifactSettingsRecoveryCipher` port with a deployment-pinned HTTPS Vault
+  origin, exclusive CA bundle, exact Transit key name and stable deployment
+  UUID, and a fixed host-owned credential resolver/key. It validates the
+  non-exportable derived AES-256-GCM key before each operation, authenticates
+  all recovery context fields via key derivation, checks the canonical provider
+  ciphertext/version and binds the stored version label to the authority.
+  No caller chooses an endpoint, key, or credential. The adapter does not
+  grant purge/restore authority; the host must supply the independent policy
+  port. See the [operator contract](docs/README.md#vault-transit-settings-recovery).
 - `SeaOrmArtifactSettingsRecoveryService::collect` returns a bounded
   `ArtifactSettingsRecoveryCollectionResult` with an optional `next` scan
   cursor. Supply it as the next request's `after` for the same tenant and

@@ -828,7 +828,7 @@ impl ReplyService {
         super::category_audience::lock_category_tree_in_tx(&txn, tenant_id).await?;
         let locked_topic = super::topic_facade::TopicService::find_topic_for_update_in_tx(
             &txn,
-            tenant_id,
+            super::storage_scope(tenant_id)?,
             initial_topic_id,
         )
         .await?;

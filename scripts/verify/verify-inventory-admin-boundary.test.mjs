@@ -185,10 +185,10 @@ function checkoutAvailabilityCallerSource({
 
   return `
 use rustok_inventory::{InventoryAvailabilityRequest, InventoryReservationPort};
-struct Checkout { inventory_reservation_port: Box<dyn InventoryReservationPort> }
+struct Checkout { inventory_availability_port: Box<dyn InventoryReservationPort> }
 impl Checkout {
 async fn validate_storefront_variant_inventory(&self) {
-    self.inventory_reservation_port.check_availability(context, InventoryAvailabilityRequest { variant_id, requested_quantity: 1, channel_slug: None }).await;
+    self.inventory_availability_port.check_availability(context, InventoryAvailabilityRequest { variant_id, requested_quantity: 1, channel_slug: None }).await;
 }
 }
 `;
@@ -317,7 +317,7 @@ function withFixture(options = {}) {
   writeFixtureFile(
     root,
     "crates/modules/rustok-commerce/src/graphql/mutations/cart.rs",
-    "StorefrontCartRuntime::new(in_process_inventory_reservation_port()); .prepare_add_line_item(); .prepare_line_item_quantity();",
+    "StorefrontCartRuntime::new(selected_inventory_availability_port()); .prepare_add_line_item(); .prepare_line_item_quantity();",
   );
   writeFixtureFile(
     root,
@@ -336,7 +336,7 @@ function withFixture(options = {}) {
   );
   writeFixtureFile(
     root,
-    "crates/modules/rustok-commerce/src/services/checkout.rs",
+    "crates/modules/rustok-commerce/src/services/checkout_plan_builder.rs",
     checkoutAvailabilityCallerSource(options),
   );
   writeFixtureFile(

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -12,7 +12,9 @@ const read = (relativePath) => readFileSync(path.join(root, relativePath), "utf8
 const failures = [];
 
 const paths = {
-  source: "crates/modules/rustok-commerce/src/services/checkout_compensation.rs",
+  source: "crates/modules/rustok-commerce/src/services/checkout_compensation_owner_ports.rs",
+  facade: "crates/modules/rustok-commerce/src/services/checkout_compensation_error_safe.rs",
+  retired: "crates/modules/rustok-commerce/src/services/checkout_compensation.rs",
   evidence:
     "crates/modules/rustok-commerce/contracts/evidence/checkout-compensation-public-envelope-safety-source-review.json",
   doc: "crates/modules/rustok-commerce/docs/checkout-compensation-public-envelope-safety.md",
@@ -73,69 +75,36 @@ const evidence = JSON.parse(read(paths.evidence));
 const doc = read(paths.doc);
 const plan = read(paths.plan);
 
+if (existsSync(path.join(root, paths.retired))) failures.push("unmounted compensation executor must not return");
+const facade = read(paths.facade);
 for (const marker of [
-  '#[error("checkout compensation requires manual reconciliation: {0}")]',
-  "ManualReconciliation(String)",
-  '#[error("checkout compensation conflict: {0}")]',
-  "Conflict(String)",
-  "Payment(#[from] PaymentError)",
-  "PaymentOrchestration(#[from] PaymentOrchestrationError)",
-  "Order(#[from] OrderError)",
-  "Boundary {",
-  "CompensationAndJournal {",
-]) requireText(source, marker, `${paths.source}: preserved error shape`);
-
-const manualHelper = functionBody(source, "manual_reconciliation");
-for (const marker of [
-  "message: &'static str",
-  "CheckoutCompensationError::ManualReconciliation(message.to_string())",
-]) requireText(manualHelper, marker, `${paths.source}: manual helper`);
-
-const conflictHelper = functionBody(source, "compensation_conflict");
-for (const marker of [
-  "message: &'static str",
-  "CheckoutCompensationError::Conflict(message.to_string())",
-]) requireText(conflictHelper, marker, `${paths.source}: conflict helper`);
-
-requireCount(source, "manual_reconciliation(", 8, "seven manual sites plus helper");
-requireCount(source, "compensation_conflict(", 11, "ten conflict sites plus helper");
-
+  'ManualReconciliation(String)', 'Conflict(String)', 'Boundary {', 'CompensationAndJournal {',
+]) requireText(source, marker, 'active compensation error shape');
+for (const forbidden of [
+  'Payment(#[from] PaymentError)', 'Order(#[from] OrderError)',
+  'CheckoutCompensationError::ManualReconciliation(format!',
+  'CheckoutCompensationError::Conflict(format!',
+  'status={}, lease_owner={}', 'unsupported checkout stage `{other}`',
+]) forbidText(source, forbidden, 'active compensation envelope');
 for (const message of [
   "checkout operation cannot be claimed for compensation",
   "captured checkout state requires refund reconciliation",
-  "checkout order identity is missing",
-  "payment provider operation requires reconciliation",
-  "captured payment collection requires reconciliation",
-  "payment collection state does not allow compensation",
-  "order checkpoint does not match checkout operation",
-  "order state requires manual cancellation reconciliation",
-  "order state does not allow compensation",
-  "inventory release result does not match reservation",
+  "payment compensation result does not match checkout operation",
+  "payment collection is not cancelled after checkout compensation",
+  "checkout records a payment collection but payment owner returned no compensation result",
+  "order compensation result does not match checkout operation",
+  "order is not cancelled after checkout compensation",
+  "checkout records an order but order owner returned no compensation result",
   "consumed inventory reservation requires reconciliation",
   "inventory reservation state does not allow compensation",
-  "cart release did not restore the active state",
-  "completed cart requires reconciliation",
-  "cart state does not allow release",
-  "order identity does not match checkout operation",
   "checkout stage does not allow compensation",
-]) requireText(source, `"${message}"`, `${paths.source}: stable branch reason`);
-
-for (const forbidden of [
-  "CheckoutCompensationError::ManualReconciliation(format!",
-  "CheckoutCompensationError::Conflict(format!",
-  "cannot be claimed for compensation; status=",
-  "captured funds must be reconciled through refund policy",
-  "but has no order-owner identity",
-  "payment provider operation {} is",
-  "payment collection {collection_id}",
-  "order {order_id}",
-  "checkout reservation {}",
-  "inventory reservation {}",
-  "cart {}",
-  "typed order identity does not match checkout operation {}",
-  "unsupported checkout stage `{other}`",
-  "lease_owner={}",
-]) forbidText(source, forbidden, `${paths.source}: dynamic state envelope`);
+]) requireText(source, `"${message}"`, 'stable active branch reason');
+requireText(facade, 'wrap_checkout_order_compensation_port', 'selected and sanitized Order owner');
+requireText(facade, 'wrap_checkout_payment_compensation_port', 'selected and sanitized Payment owner');
+requireText(facade, 'wrap_inventory_reservation_identity_port', 'selected and sanitized Inventory owner');
+requireText(facade, 'kind: error.kind', 'retain owner kind');
+requireText(facade, 'code: error.code', 'retain owner code');
+requireText(facade, 'retryable: error.retryable', 'retain owner retryability');
 
 const compensate = functionBody(source, "compensate");
 for (const marker of [
@@ -160,46 +129,25 @@ requireOrder(
 
 const payment = functionBody(source, "compensate_payment");
 for (const marker of [
-  ".list_by_collection(tenant_id, collection_id)",
-  "provider_operations.iter().any(|provider_operation|",
-  "PROVIDER_OPERATION_EXECUTING",
-  "PROVIDER_OPERATION_SUCCEEDED",
-  "PROVIDER_OPERATION_RECONCILIATION_REQUIRED",
-  ".cancel_collection(",
-  'reason: Some("checkout_compensation".to_string())',
-]) requireText(payment, marker, `${paths.source}: preserved payment behavior`);
-
+  ".compensate_checkout_payment(", "snapshot.collection_id.is_nil()", "snapshot.captured_amount.is_zero()",
+  "PaymentCollectionStatusKind::Cancelled",
+]) requireText(payment, marker, "active Payment settlement proof");
 const order = functionBody(source, "compensate_order");
 for (const marker of [
-  ".get_order_with_locale_fallback(",
-  "operation.order_id.is_some() && operation.order_id != Some(order.id)",
-  '"pending" | "confirmed"',
-  ".cancel_order(",
-  'Some("checkout_compensation".to_string())',
-  '"paid" | "shipped" | "delivered"',
-]) requireText(order, marker, `${paths.source}: preserved order behavior`);
-
+  ".compensate_checkout_order(", "snapshot.order_id.is_nil()", "OrderStatusKind::Cancelled",
+]) requireText(order, marker, "active Order settlement proof");
 const inventory = functionBody(source, "release_remaining_reservations");
 for (const marker of [
-  ".list_by_operation(tenant_id, operation.id)",
-  "CheckoutInventoryReservationStatus::Reserved.as_str()",
-  ".release_inventory_by_identity(",
-  "released.reservation_id != reservation.reservation_id",
-  "released.external_id != reservation.external_id",
-  "released.variant_id != reservation.variant_id",
-  ".mark_released(tenant_id, reservation.reservation_id)",
-  "CheckoutInventoryReservationStatus::Consumed.as_str()",
-]) requireText(inventory, marker, `${paths.source}: preserved inventory behavior`);
-
-const cart = functionBody(source, "release_cart");
+  ".list_by_operation(tenant_id, operation.id)", "CheckoutInventoryReservationStatus::Reserved.as_str()",
+  ".release_inventory_by_identity(", "released.reservation_id != reservation.reservation_id",
+  "released.external_id != reservation.external_id", "released.variant_id != reservation.variant_id",
+  ".mark_released(tenant_id, reservation.reservation_id)", "CheckoutInventoryReservationStatus::Consumed.as_str()",
+]) requireText(inventory, marker, "active Inventory settlement proof");
+const cart = functionBody(source, "finish_compensation");
 for (const marker of [
-  ".read_cart_checkout_snapshot(",
-  "CartStatus::CheckingOut.as_str()",
-  ".release_cart_checkout(",
-  "released.status != CartStatus::Active.as_str()",
-  "CartStatus::Active.as_str()",
-  "CartStatus::Completed.as_str()",
-]) requireText(cart, marker, `${paths.source}: preserved cart behavior`);
+  "CartService::settle_failed_checkout_in_tx(", "CartStatus::CheckingOut | CartStatus::Active",
+  "CartStatus::Completed", "txn.rollback()", "txn.commit()",
+]) requireText(cart, marker, "active Cart transaction");
 
 const boundary = functionBody(source, "boundary_error");
 for (const marker of [
@@ -214,8 +162,6 @@ const codes = functionBody(source, "compensation_error_code");
 for (const marker of [
   '"checkout.compensation_manual_reconciliation"',
   '"checkout.compensation_boundary_failed"',
-  '"checkout.compensation_payment_failed"',
-  '"checkout.compensation_order_failed"',
   '"checkout.compensation_inventory_failed"',
   '"checkout.compensation_failed"',
 ]) requireText(codes, marker, `${paths.source}: preserved compensation code`);
@@ -275,5 +221,5 @@ if (failures.length > 0) {
 }
 
 console.log(
-  "Commerce checkout compensation state-derived manual-reconciliation and conflict envelopes are stable and payload-free; execution validation remains open",
+  "Active checkout compensation state envelopes are static and its selected owner and transaction boundaries are preserved; historical evidence remains historical",
 );

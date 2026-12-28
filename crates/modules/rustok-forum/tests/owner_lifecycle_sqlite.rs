@@ -3,6 +3,7 @@ mod posting_cooldown;
 
 use std::sync::Arc;
 
+use rustok_api::StorageScope;
 use rustok_core::{MigrationSource, SecurityContext, UserRole};
 use rustok_forum::{
     CreateReplyInput, ForumError, ForumModule, ForumReplyRangeMoveService, ForumTopicMergeService,
@@ -275,19 +276,22 @@ async fn owner_topic_restore_rejects_merged_source_topic() {
     .await;
 
     let admin = SecurityContext::new(UserRole::Admin, Some(actor_id));
-    ForumTopicMergeService::new(db.clone(), event_bus(db.clone()))
-        .merge_topic(
-            tenant_id,
-            target_topic_id,
-            admin.clone(),
-            MergeForumTopicInput {
-                operation_id,
-                source_topic_id,
-                reason: "Duplicate topic".to_string(),
-            },
-        )
-        .await
-        .expect("source topic should merge into target");
+    ForumTopicMergeService::new(
+        db.clone(),
+        event_bus(db.clone()),
+        rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+    )
+    .merge_topic(
+        target_topic_id,
+        admin.clone(),
+        MergeForumTopicInput {
+            operation_id,
+            source_topic_id,
+            reason: "Duplicate topic".to_string(),
+        },
+    )
+    .await
+    .expect("source topic should merge into target");
 
     assert_eq!(topic_status(&db, source_topic_id).await, "archived");
     assert!(!topic_deleted(&db, source_topic_id).await);
@@ -790,35 +794,41 @@ async fn reply_relocation_rejects_tombstones_before_mutation() {
     )
     .await;
     assert!(matches!(
-        ForumReplyRangeMoveService::new(db.clone(), event_bus(db.clone()))
-            .move_reply_range(
-                tenant_id,
-                source,
-                admin.clone(),
-                MoveForumReplyRangeInput {
-                    operation_id: Uuid::new_v4(),
-                    target_topic_id: target,
-                    start_position: position,
-                    end_position: position,
-                    reason: "Move tombstone".into(),
-                }
-            )
-            .await,
+        ForumReplyRangeMoveService::new(
+            db.clone(),
+            event_bus(db.clone()),
+            StorageScope::try_from(tenant_id).expect("fixture storage"),
+        )
+        .move_reply_range(
+            source,
+            admin.clone(),
+            MoveForumReplyRangeInput {
+                operation_id: Uuid::new_v4(),
+                target_topic_id: target,
+                start_position: position,
+                end_position: position,
+                reason: "Move tombstone".into(),
+            }
+        )
+        .await,
         Err(ForumError::ReplyDeleted)
     ));
     assert!(matches!(
-        ForumTopicMergeService::new(db.clone(), event_bus(db.clone()))
-            .merge_topic(
-                tenant_id,
-                target,
-                admin.clone(),
-                MergeForumTopicInput {
-                    operation_id: Uuid::new_v4(),
-                    source_topic_id: source,
-                    reason: "Merge with tombstone".into(),
-                }
-            )
-            .await,
+        ForumTopicMergeService::new(
+            db.clone(),
+            event_bus(db.clone()),
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+        )
+        .merge_topic(
+            target,
+            admin.clone(),
+            MergeForumTopicInput {
+                operation_id: Uuid::new_v4(),
+                source_topic_id: source,
+                reason: "Merge with tombstone".into(),
+            }
+        )
+        .await,
         Err(ForumError::ReplyDeleted)
     ));
     assert_eq!(topic_status(&db, source).await, "open");

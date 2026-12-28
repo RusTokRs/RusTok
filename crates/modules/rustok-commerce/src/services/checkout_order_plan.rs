@@ -1,6 +1,6 @@
 use chrono::Utc;
 use rustok_cart::CartMarketplaceLineSnapshot;
-use rustok_order::{CreateOrderInput, OrderLineFulfillmentRequirement};
+use rustok_order_ports::{CreateOrderInput, OrderLineFulfillmentRequirement};
 use sea_orm::{ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, Set};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;

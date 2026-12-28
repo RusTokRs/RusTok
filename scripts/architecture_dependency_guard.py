@@ -346,6 +346,14 @@ def check_application_storage(errors: list[str], root: Path = ROOT) -> None:
         "services/topic_solution_lock.rs",
         "services/topic_split.rs", "services/topic_fork/implementation.rs",
         "services/topic_move.rs", "entities/forum_topic_move_operation.rs", "graphql/topic_move_mutation.rs",
+        "services/topic_reply_range_move.rs", "services/reply_move_position.rs",
+        "entities/forum_reply_range_move_operation.rs", "entities/forum_reply_range_move_item.rs",
+        "graphql/topic_reply_range_move_mutation.rs",
+        "services/topic_merge.rs", "services/topic_merge_follow_up_reconciliation.rs",
+        "graphql/topic_merge_mutation.rs", "graphql/topic_slug_rename_mutation.rs",
+        "graphql/topic_route_query.rs", "services/topic_route.rs",
+        "services/topic_canonical_resolution.rs",
+        "graphql/category_route_query.rs", "services/category_route.rs",
     )
     for name in forum_bound:
         path = forum / name

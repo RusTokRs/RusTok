@@ -85,7 +85,10 @@ compatible. Runtime verification of scoped writes and revocation is pending.
 the platform binding for votes, subscriptions, subscription policy, topic
 read state, unread summaries, reading facts, tag assignments, accepted solutions, their merge receipts, event
 journal access, notification delivery, search projection revisions and Forum
-topic move, split and fork commands.
+topic move, merge, split, fork, reply-range move and slug rename commands.
+Topic route reads use the same binding for aliases, merge edges and deletion
+disclosure generations. Category route reads bind Taxonomy lookup and Forum
+lifecycle admission to the same storage scope.
 Remaining Forum aggregates still use explicit scope.
 The inventory below records the earlier snapshot after Newsletter.
 

@@ -15,7 +15,7 @@ for (const [key, marker, replacement] of [
   ["runtime", "return data.storefront_languages.clone()", "return native_tenant()"],
   ["runtime", "ctx.data_opt::<Option<StorefrontLanguages>>()", "ctx.data_opt::<StorefrontLanguages>()"],
   ["host", "shared_get::<Option<TenantBinding>>()", "shared_get::<TenantBinding>()"],
-  ["journal", "storefront_languages: legacy_checkout.selected_storefront_languages()", "storefront_languages: None"],
+  ["journal", "runtime.selected_storefront_languages()", "storefront_languages: None"],
   ["staged", "runtime.selected_storefront_languages()", "None"],
   ["buyer", "StoreContextService::from_host(&scope.host)", "StoreContextService::new(scope.host.db_clone(), region)"],
   ["shop", "shared_get::<Option<Settings>>()", "shared_get::<Settings>()"],

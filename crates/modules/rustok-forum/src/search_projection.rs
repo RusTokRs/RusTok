@@ -864,9 +864,10 @@ async fn exact_category_route(
     category_id: Uuid,
     locale: &str,
 ) -> Result<String> {
+    let storage = crate::services::storage_scope(tenant_id).map_err(map_forum_error)?;
     let descriptor = ForumCategoryRouteService::new(db.clone())
         .with_port(taxonomy_port)
-        .canonical_descriptor(tenant_id, category_id, locale, None)
+        .canonical_descriptor(storage, category_id, locale, None)
         .await
         .map_err(map_forum_error)?;
     if descriptor.category_id != category_id || descriptor.locale != locale {
@@ -883,8 +884,9 @@ async fn exact_topic_route(
     topic_id: Uuid,
     locale: &str,
 ) -> Result<String> {
+    let storage = crate::services::storage_scope(tenant_id).map_err(map_forum_error)?;
     let descriptor = ForumTopicRouteService::new(db.clone())
-        .canonical_descriptor(tenant_id, topic_id, locale)
+        .canonical_descriptor(storage, topic_id, locale)
         .await
         .map_err(map_forum_error)?;
     if descriptor.topic_id != topic_id || descriptor.locale != locale {

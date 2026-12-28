@@ -1,5 +1,190 @@
 # Implementation plan for `rustok-order`
 
+## Leptos Commerce native order-change consumer cut
+
+The Commerce admin SSR transport now consumes its selected public Order
+read and post-order command capabilities; Order native runtime remains
+dev-only in that package. The same Commerce executor handles apply for
+SSR, GraphQL and REST, including exchange refund scope, exact effect
+fingerprint and receipt handling. The consumer uses the existing portable
+Order change read/page proof before accepting a projection and shared
+Commerce command response proof for exact change/tenant/order/type/state.
+A withheld capability cannot revive a native Order provider. Browser
+hydrate has no backend Order dependency; no new Order ports or owner
+edge. Locked offline packet: 594 distinct Rust passes (42 actual admin
+SSR/contract), two ignored, 106 source mutation cases; hydrate WASM and
+production marketplace-financial server checks passed. See the [Commerce implementation record](../../rustok-commerce/docs/implementation-plan.md#leptos-order-change-selected-contract-and-executor-parity).
+
+## Portable admin/post-order command carriers
+
+On base `c94551431e`, both selected Order command runtimes now belong to
+`rustok-order-ports`. They contain only an optional public trait object;
+an unavailable binding refuses commands with typed PortError. The native
+factory is only composed by the host or explicit test fixtures. HTTP,
+mounted GraphQL and detached GraphQL select the same public binding;
+explicit withdrawal beats stale bare/runtime data, and an independent
+Order registry does not imply local storage. Direct post-order GraphQL
+commands no longer require a database or event-bus handle. The ordinary
+cancellation orchestrator admits only an explicitly selected Order
+transaction participant before peer effects; the host may construct that
+participant only when it selects its native Order command owner, not an
+opaque external provider. No native fallback is inferred. No changes to
+Order receipt, transaction, or write admission semantics.
+
+The Commerce backend now declares Order native only as a dev fixture
+dependency. Its locked normal/build tree excludes the Order root.
+The FBA declaration table is 71 owners, 44 ports, 96 portable imports and
+10 owner-root pairs. At that backend checkpoint, the separate Leptos SSR client still had
+direct OrderService access; the subsequent consumer cut above replaces
+it. This is not deployed-profile acceptance.
+The first locked/offline scoped packet passed 616 distinct Rust cases:
+397 Commerce unit, 53 selected transport (including mounted/detached
+command withdrawal), 92 GraphQL parity, nine cancellation, two storefront
+return, 21 native Order unit, 29 Order service and 13 portable tests;
+four ignored. All 106 source mutation regressions, nine relevant source
+guards, strict Order FBA lint and dependency/table checks passed.
+Final Commerce repeat (553 cases) and production marketplace-financial
+server library check passed after removing the stale request-local
+event-bus condition on shipment projection and aligning HTTP read
+selection. The orchestration wrapper is private; the targeted
+withdrawn-admin/selected-transaction regression passed without mutating
+the authorized Payment collection. Scoped remediation gate passed.
+CodeGraph traced the original runtime and orchestration callers; the
+post-edit targeted queries hit a stale index and the bounded sync timed
+out during parsing. Final direct caller/import and locked dependency
+inspection covered the changed boundary.
+Server-host regression authored, not executed;
+PostgreSQL/deployed profile acceptance remains separate.
+
+## Direct GraphQL projection reads and shared response proofs
+
+All six complete/post-order query operations now use the selected
+portable OrderReadPort directly. The native adapter and Commerce share
+exact tenant/resource, known lifecycle, nested scope, filters and bounded
+unique page identity proof. The explicit unavailable reader is portable
+and never constructs native Order. The resolver retains trusted actor,
+channel, locale and deadline; typed NotFound alone produces a detail null.
+No Order task-local, fake OrderService or raw OrderError bridge remains.
+Native Order read factory composition belongs to the host; fixtures
+select explicit native adapters. No new package or owner edge.
+Locked offline packet: 605 distinct scoped Rust successes (396 Commerce
+unit, 52 transport including the new mounted/detached selected/withheld
+read regression, all 92 GraphQL parity, two storefront return GraphQL,
+21 Order unit, 29 Order service integration and 13 portable); four
+ignored. The new fixture's tenant module-policy admission was explicitly
+bound and its targeted rerun passed. Owner and consumer both verify
+response scope. 106 source mutation regressions, nine relevant source
+guards and architecture/table checks passed. Locked production server
+`commerce-marketplace-financial` library compilation passed. Host selection/
+withdrawal regression authored; full server test/restart/deployment/remote
+acceptance not run.
+
+
+## Selected cancellation transaction and portable compensation participant
+
+The defining native-transaction-generic cancellation and compensation
+participant contracts and saved scope are now in Order ports. Native
+query rows and error adapters are private to Order. Ordinary Commerce
+cancellation uses a selected admission and transition authority; exact
+response scope and cancelled state are shared public proofs. A concurrent
+cancelled transition is adopted by the same owner without reapplying the
+participant. Host absence or an opaque admin provider does not construct a
+local cancellation service. Checkout compensation now has one native
+owner factory selected by the host with Commerce's Inventory participant;
+its existing unpaid lock, attempt fence, receipt/replay and rollback
+semantics remain. No new package or owner edge.
+Locked offline packet: 629 scoped Rust successes (396 Commerce unit,
+51 selected transport, 92 GraphQL parity, 9 ordinary cancellation,
+43 Inventory/Order reservation and adoption, 21 Order unit, five native
+lifecycle/transaction cases and 12 portable), six ignored; zero failures.
+New selected authority absence and foreign tenant/Order pre-effect refusal
+cases passed. 100 source mutation regressions and active cancellation/
+compensation boundary guard passed; strict FBA, table, architecture and
+scoped remediation checks passed. Locked production server `mod-commerce`
+library compilation passed. Real host selection/withdrawal fixture
+authored; PostgreSQL and full server/deployed runtime tests remain separate.
+
+
+## Selected paid-label admission and checkout identity binding
+
+The portable paid subset reader exposes only requested current-paid
+Order IDs under one tenant and the recovery-service actor; it keeps the
+same native status query with strict bounded request and response
+validation. The old root existence wrappers and unused paid instance
+wrapper were retired after CodeGraph found no remaining callers. The
+native paid helper is private to the owner. Commerce uses the selected
+existing checkout identity reader for first exact journal binding and
+immutable Order CAS on subsequent checkpoints. No additional package
+or owner-import pair. Scoped Rust packet passed 609 tests, three ignored;
+portable subset substitution and duplicate refusal and selected paid
+worker sweep tested. 100 source mutation cases passed; locked production
+server `mod-commerce` library check passed.
+
+
+## Selected staged checkout Order lifecycle commands
+
+Pending creation and confirmation now have one public defining
+`CheckoutOrderLifecyclePort`. The `CheckoutOrderLifecycleBinding` binds
+the actual CheckoutOrderIdentityPort to the writer authority; host
+composition can select it or withhold it. The native adapter delegates
+to the owner transaction that already binds Order and checkout identity;
+it observes before create and reads actual persisted evidence after
+success or ambiguous failure. The immutable request digest and response
+proof are public, preserving the existing digest for valid staged
+requests, excluding the derived hash itself. Confirmation proves the
+persisted exact operation/Cart/Order relation and remains a separate
+command after Inventory adoption. Native Order error mapping preserves
+the earlier bounded consumer codes without exposing raw owner errors.
+
+
+## Checkout projection read: single public contract, no recovery writer
+
+The selected reader is defined in Order ports, native stored identity
+proof stays with Order, and Commerce requires the exact returned
+tenant/Order/lifecycle. The retained read adapter is read-only. The
+previous unused dual-hash resume/confirm operation and public request
+were removed after CodeGraph and source confirmed no callers; historical
+writer evidence is not a serving contract. The regular creation,
+confirmation and owner-local checkout identity paths remain. Locked offline packet:
+606 scoped Rust successes, three ignored; native exact stored identity
+read/refusal and mounted fresh/replay withdrawal covered. 91 source
+regression cases passed.
+
+
+## Select checkout payment settlement at Commerce composition
+
+The existing portable Order commerce registration now has a settlement
+slot. Duplicate registration conflicts, explicit withdrawal overrides
+bare/registered authority, native factory stays in the server host.
+Commerce checks exact selected response tenant/Order/payment and
+paid lifecycle using the defining package validator; the native Order
+implementation uses that same validator after its existing identity and
+payment reference checks. The historical completed receipt read path
+does not require a selected writer. Other native checkout operations are
+still open. 602 scoped Rust successes, three ignored; selected response
+substitution and withdrawal plus completed replay covered, including all
+92 GraphQL parity tests.
+
+
+## Publish checkout owner contracts for Commerce
+
+On base `c94551431e`, identity read/bind, completion/read-result,
+compensation and payment settlement use their single defining contract in
+`rustok-order-ports/src/checkout.rs`. Existing native adapters implement
+the identical traits; the owner-private identity-to-projection mapper
+keeps persistence out of ports. Wire fields, immutable hashes,
+authorization and lifecycle/transaction behavior remain unchanged.
+Commerce imports these and existing Order read/admin/post-order DTOs
+directly from the portable package. Strict FBA layout, portable
+normal/build tree and declaration inventory checks passed. Native
+creation/recovery and transactional cancellation still require further
+selected capability migration. The locked offline packet passed 472 distinct
+Rust cases (392 Commerce unit, 35 checkout, 8 cancellation, 21 Order unit,
+7 Order checkout identity/completion cases, 9 portable), one ignored.
+12 source regression cases passed; the known GraphQL Order parity
+conflict was not rerun in this packet.
+
+
 Last reviewed: 2026-07-31
 
 ## Current state
@@ -157,7 +342,7 @@ digital order creation or historical reads. The canonical matrix is in
 - `scripts/verify/verify-order-admin-boundary.mjs`,
   `scripts/verify/verify-order-storefront-boundary.mjs`,
   `scripts/verify/verify-order-read-port.mjs`,
-  `scripts/verify/verify-commerce-graphql-order-read-shim.mjs`,
+  `scripts/verify/verify-commerce-graphql-order-read-port.mjs`,
   `scripts/verify/verify-commerce-storefront-order-read-cutover.mjs`,
   `scripts/verify/verify-commerce-storefront-post-order-read-cutover.mjs`,
   `scripts/verify/verify-commerce-admin-post-order-read-cutover.mjs`,
@@ -372,7 +557,7 @@ digital order creation or historical reads. The canonical matrix is in
 - `node scripts/verify/verify-order-payment-settlement-local-context.mjs`
 - `node scripts/verify/verify-order-payment-settlement-error-context.mjs`
 - `node scripts/verify/verify-order-checkout-owner-context.mjs`
-- `node scripts/verify/verify-commerce-graphql-order-read-shim.mjs`
+- `node scripts/verify/verify-commerce-graphql-order-read-port.mjs`
 - `node scripts/verify/verify-commerce-storefront-order-read-cutover.mjs`
 - `node scripts/verify/verify-commerce-storefront-post-order-read-cutover.mjs`
 - `node scripts/verify/verify-commerce-admin-post-order-read-cutover.mjs`

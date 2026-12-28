@@ -17,10 +17,7 @@ import {
 import en from './reply-range/locales/en.json';
 import ru from './reply-range/locales/ru.json';
 
-type ClientGqlOpts = Pick<
-  GqlOpts,
-  'tenantId' | 'tenantSlug' | 'expectedSessionId'
->;
+type ClientGqlOpts = Pick<GqlOpts, 'expectedSessionId'>;
 
 export function ForumTopicReplyRange({
   topics,

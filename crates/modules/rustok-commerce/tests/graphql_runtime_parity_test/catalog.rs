@@ -631,7 +631,7 @@ async fn storefront_graphql_rejects_inactive_channel() {
 }
 
 #[tokio::test]
-async fn legacy_catalog_read_path_is_stable_after_complete_checkout() {
+async fn catalog_identity_is_stable_and_inventory_is_reserved_after_staged_checkout() {
     let (db, catalog, cart_service, checkout, fulfillment) = setup_checkout().await;
     let tenant_id = Uuid::new_v4();
     let actor_id = Uuid::new_v4();
@@ -650,7 +650,7 @@ async fn legacy_catalog_read_path_is_stable_after_complete_checkout() {
         .first()
         .expect("published product must have variant");
 
-    let before = serde_json::to_value(
+    let mut before = serde_json::to_value(
         catalog
             .get_product(tenant_id, published.id)
             .await
@@ -757,6 +757,14 @@ async fn legacy_catalog_read_path_is_stable_after_complete_checkout() {
     )
     .expect("product response must serialize");
 
+    let available_before = before["variants"][0]["inventory_quantity"]
+        .as_i64()
+        .unwrap();
+    assert_eq!(
+        after["variants"][0]["inventory_quantity"].as_i64(),
+        Some(available_before - 1)
+    );
+    before["variants"][0]["inventory_quantity"] = serde_json::json!(available_before - 1);
     assert_eq!(before, after);
     assert_eq!(
         after["translations"][0]["title"],

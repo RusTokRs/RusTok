@@ -2,18 +2,16 @@
 //! perform peer I/O under Fulfillment's transaction. An unavailable selected owner is not Noop.
 use async_trait::async_trait;
 use rustok_api::{PortCallPolicy, PortContext, PortError};
-use rustok_fulfillment::providers::FulfillmentProviderRegistry;
-use rustok_fulfillment::{
-    FulfillmentService, PreparedShipmentStock, ShipmentStockAction, ShipmentStockError,
-    ShipmentStockPort, ShipmentStockRequest, ShipmentStockScope,
+use rustok_fulfillment_ports::{
+    PreparedShipmentStock, ShipmentStockAction, ShipmentStockError, ShipmentStockPort,
+    ShipmentStockRequest, ShipmentStockScope,
 };
-use rustok_fulfillment_ports::FulfillmentAdminCommandRuntime;
 use rustok_inventory_ports::{
     InventoryShipmentNativePort, ShipmentStockAction as InventoryShipmentAction,
     ShipmentStockBatch, ShipmentStockLine,
 };
-use rustok_order::{OrderReadPort, ReadOrderLineInventoryBindingsRequest};
-use sea_orm::{DatabaseConnection, DatabaseTransaction};
+use rustok_order_ports::{OrderReadPort, ReadOrderLineInventoryBindingsRequest};
+use sea_orm::DatabaseTransaction;
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::Arc,
@@ -51,12 +49,12 @@ impl InventoryShipmentPlan {
 }
 
 #[async_trait]
-impl ShipmentStockPort for InventoryShipmentStockPort {
+impl ShipmentStockPort<DatabaseTransaction> for InventoryShipmentStockPort {
     async fn prepare(
         &self,
         context: &PortContext,
         scope: &ShipmentStockScope,
-    ) -> Result<Arc<dyn PreparedShipmentStock>, ShipmentStockError> {
+    ) -> Result<Arc<dyn PreparedShipmentStock<DatabaseTransaction>>, ShipmentStockError> {
         context
             .require_policy(PortCallPolicy::write())
             .map_err(ShipmentStockError::Owner)?;
@@ -188,7 +186,7 @@ impl ShipmentStockPort for InventoryShipmentStockPort {
 }
 
 #[async_trait]
-impl PreparedShipmentStock for InventoryShipmentPlan {
+impl PreparedShipmentStock<DatabaseTransaction> for InventoryShipmentPlan {
     async fn apply(
         &self,
         txn: &DatabaseTransaction,
@@ -247,47 +245,12 @@ fn deadline_expired() -> ShipmentStockError {
 pub fn inventory_shipment_stock_port(
     order_reads: Arc<dyn OrderReadPort>,
     inventory: Option<InventoryShipmentNativePort<DatabaseTransaction>>,
-) -> Arc<dyn ShipmentStockPort> {
+) -> Arc<dyn ShipmentStockPort<DatabaseTransaction>> {
     match inventory {
         Some(inventory) => Arc::new(InventoryShipmentStockPort {
             inventory,
             order_reads,
         }),
-        None => Arc::new(rustok_fulfillment::UnconfiguredShipmentStockPort),
+        None => Arc::new(rustok_fulfillment_ports::UnconfiguredShipmentStockPort),
     }
-}
-pub fn fulfillment_service(
-    db: DatabaseConnection,
-    order_reads: Arc<dyn OrderReadPort>,
-    inventory: Option<InventoryShipmentNativePort<DatabaseTransaction>>,
-) -> FulfillmentService {
-    FulfillmentService::new(db)
-        .with_shipment_stock_port(inventory_shipment_stock_port(order_reads, inventory))
-}
-pub fn fulfillment_admin_command_runtime(
-    db: DatabaseConnection,
-    provider_registry: FulfillmentProviderRegistry,
-    order_reads: Arc<dyn OrderReadPort>,
-    inventory: Option<InventoryShipmentNativePort<DatabaseTransaction>>,
-) -> FulfillmentAdminCommandRuntime {
-    FulfillmentAdminCommandRuntime::new(
-        rustok_fulfillment::in_process_fulfillment_admin_command_port_with_shipment_stock(
-            db,
-            provider_registry,
-            inventory_shipment_stock_port(order_reads, inventory),
-        ),
-    )
-}
-
-#[cfg(test)]
-/// Explicit test intent/actor. Production entrypoints must use the caller's canonical context.
-pub(crate) fn test_shipment_context(tenant_id: uuid::Uuid) -> rustok_api::PortContext {
-    rustok_api::PortContext::new(
-        tenant_id.to_string(),
-        rustok_api::PortActor::user(uuid::Uuid::new_v4().to_string()),
-        "en",
-        uuid::Uuid::new_v4().to_string(),
-    )
-    .with_idempotency_key(uuid::Uuid::new_v4().to_string())
-    .with_deadline(std::time::Duration::from_secs(30))
 }

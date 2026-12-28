@@ -348,7 +348,7 @@ async fn fulfillment_shipping_consumes_reservation_and_gates_order_delivery() {
 
     // Stock moves in the owner's transaction through the inventory-backed port; the former
     // `fulfillment_inventory_consume_on_ship` trigger is gone.
-    let fulfillment_service = rustok_commerce::fulfillment_service(
+    let fulfillment_service = support::fulfillment_service(
         db.clone(),
         rustok_order::in_process_order_read_port(db.clone(), mock_non_durable_event_bus()),
         Some(
@@ -821,7 +821,7 @@ fn ship_all_input(fulfillment_item_id: Uuid) -> ShipFulfillmentInput {
 #[tokio::test]
 async fn cancelling_a_shipped_fulfillment_returns_stock_and_reopening_takes_it_again() {
     let (db, catalog, inventory, orders) = setup().await;
-    let service = rustok_commerce::fulfillment_service(
+    let service = support::fulfillment_service(
         db.clone(),
         rustok_order::in_process_order_read_port(db.clone(), mock_non_durable_event_bus()),
         Some(
@@ -885,7 +885,7 @@ async fn cancelling_a_shipped_fulfillment_returns_stock_and_reopening_takes_it_a
 #[tokio::test]
 async fn shipping_through_an_unwired_fulfillment_service_fails_closed() {
     let (db, catalog, inventory, orders) = setup().await;
-    let wired = rustok_commerce::fulfillment_service(
+    let wired = support::fulfillment_service(
         db.clone(),
         rustok_order::in_process_order_read_port(db.clone(), mock_non_durable_event_bus()),
         Some(
@@ -924,7 +924,7 @@ async fn return_restock_adds_stock_once_and_skips_untracked_lines() {
     use rustok_inventory::return_restock::restock_returned_items;
 
     let (db, catalog, inventory, orders) = setup().await;
-    let service = rustok_commerce::fulfillment_service(
+    let service = support::fulfillment_service(
         db.clone(),
         rustok_order::in_process_order_read_port(db.clone(), mock_non_durable_event_bus()),
         Some(
@@ -1036,7 +1036,7 @@ struct ReturnStockFixture {
 
 async fn shipped_return_stock_fixture() -> ReturnStockFixture {
     let (db, catalog, inventory, orders) = setup().await;
-    let service = rustok_commerce::fulfillment_service(
+    let service = support::fulfillment_service(
         db.clone(),
         rustok_order::in_process_order_read_port(db.clone(), mock_non_durable_event_bus()),
         Some(
@@ -1319,7 +1319,7 @@ async fn return_restock_rejects_a_later_invalid_line_without_partial_batch_effec
 async fn return_restock_global_primary_key_collision_never_adopts_a_foreign_tenant_receipt() {
     use rustok_inventory::return_restock::restock_returned_items;
     let (db, catalog, inventory, orders) = setup().await;
-    let service = rustok_commerce::fulfillment_service(
+    let service = support::fulfillment_service(
         db.clone(),
         rustok_order::in_process_order_read_port(db.clone(), mock_non_durable_event_bus()),
         Some(

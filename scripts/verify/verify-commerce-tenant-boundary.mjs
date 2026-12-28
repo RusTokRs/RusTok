@@ -17,8 +17,7 @@ export const files = {
   cart: c + "src/graphql/mutations/cart.rs",
   checkout: c + "src/graphql/mutations/checkout.rs",
   query: c + "src/graphql/query.rs",
-  legacy: c + "src/services/checkout.rs",
-  journal: c + "src/services/journaled_checkout.rs",
+  journal: c + "src/storefront_staged_checkout_runtime.rs",
   plan: c + "src/services/checkout_plan_builder.rs",
   staged: c + "src/storefront_staged_checkout_runtime.rs",
   native: c + "src/storefront_checkout_runtime.rs",
@@ -65,9 +64,8 @@ export function verifyCommerceTenantBoundary(s) {
   need("http", "storefront_languages: crate::graphql_runtime::storefront_languages_from_host(runtime)");
   need("httpContext", "StoreContextService::with_selected_ports(languages, region)");
   for (const key of ["cart", "checkout", "query"]) need(key, "selected_storefront_languages(ctx)");
-  need("legacy", "StoreContextService::new(storefront_languages, region_read_port)");
-  need("journal", "storefront_languages: legacy_checkout.selected_storefront_languages()");
-  need("journal", "self.storefront_languages.clone()");
+  need("journal", "runtime.selected_storefront_languages()");
+  need("journal", "runtime.selected_storefront_languages()");
   need("plan", "StoreContextService::with_selected_ports(storefront_languages, region_read_port,)");
   need("staged", "runtime.selected_storefront_languages()");
   need("native", "with_storefront_languages(crate::graphql_runtime::storefront_languages_from_host(host))");
@@ -77,7 +75,7 @@ export function verifyCommerceTenantBoundary(s) {
   need("shop", "shared_get::<Option<Settings>>()");
   need("shop", 'settings.settings(tenant_id, "commerce")');
   need("shop", "record.enabled == Some(false)");
-  for (const key of ["context", "runtime", "cart", "checkout", "query", "legacy", "plan", "staged", "native", "shop"]) {
+  for (const key of ["context", "runtime", "cart", "checkout", "query", "plan", "staged", "native", "shop"]) {
     const production = s[key].split("\n#[cfg(test)]\nmod ")[0];
     for (const marker of ["rustok_tenant::", "rustok_tenant_ports::", "TenantService::new(", "in_process_tenant_storefront_ports(", "with_optional_region_read_port("]) forbid(key, marker, production);
   }

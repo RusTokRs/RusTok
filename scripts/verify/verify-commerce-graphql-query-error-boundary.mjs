@@ -61,30 +61,25 @@ const borrowedMapper = between(
 const databaseMapper = between(
   boundary,
   'impl From<sea_orm::DbErr> for BoundaryError {',
-  'impl From<rustok_product::CommerceError> for BoundaryError {',
+  'impl From<rustok_product_ports::ProductQueryInputError> for BoundaryError {',
   'database mapper',
 );
 const commerceMapper = between(
   boundary,
   'impl From<crate::CommerceError> for BoundaryError {',
-  'impl From<FulfillmentError> for BoundaryError {',
+  'pub(crate) fn order_query_port_error(',
   'commerce mapper',
 );
-const fulfillmentMapper = between(
-  boundary,
-  'impl From<FulfillmentError> for BoundaryError {',
-  'impl From<OrderError> for BoundaryError {',
-  'fulfillment mapper',
-);
+const fulfillmentMapper = read('crates/modules/rustok-commerce/src/graphql/safe_query/source/fulfillment_query_boundary.rs');
 const orderMapper = between(
   boundary,
-  'impl From<OrderError> for BoundaryError {',
-  'impl From<PaymentError> for BoundaryError {',
+  'pub(crate) fn order_query_port_error(',
+  'pub(crate) fn payment_query_port_error(',
   'order mapper',
 );
 const paymentMapper = between(
   boundary,
-  'impl From<PaymentError> for BoundaryError {',
+  'pub(crate) fn payment_query_port_error(',
   'impl From<BoundaryError> for Error {',
   'payment mapper',
 );
@@ -107,9 +102,8 @@ for (const [value, label] of [
   ['impl From<String> for BoundaryError', 'string conversion'],
   ['impl From<sea_orm::DbErr> for BoundaryError', 'database conversion'],
   ['impl From<crate::CommerceError> for BoundaryError', 'commerce conversion'],
-  ['impl From<FulfillmentError> for BoundaryError', 'fulfillment conversion'],
-  ['impl From<OrderError> for BoundaryError', 'order conversion'],
-  ['impl From<PaymentError> for BoundaryError', 'payment conversion'],
+  ['pub(crate) fn order_query_port_error(', 'direct typed Order mapping'],
+  ['pub(crate) fn payment_query_port_error(', 'payment conversion'],
   ['impl From<BoundaryError> for Error', 'GraphQL restoration'],
   ['extensions.set("code", code)', 'code extension'],
   ['extensions.set("retryable", retryable)', 'retryability extension'],
@@ -159,9 +153,6 @@ for (const mapper of [
   ['borrowed', borrowedMapper],
   ['database', databaseMapper],
   ['commerce', commerceMapper],
-  ['fulfillment', fulfillmentMapper],
-  ['order', orderMapper],
-  ['payment', paymentMapper],
 ]) {
   const [label, content] = mapper;
   requireText(content, 'let error = QueryDiagnosticError;', `${label} diagnostic shadow`);
@@ -198,12 +189,16 @@ requireBefore(
   'commerce policy before projection',
 );
 
+forbidText(boundary, 'impl From<FulfillmentError> for BoundaryError', 'retired native owner mapper');
+requireText(fulfillmentMapper, 'let diagnostic_error = FulfillmentQueryDiagnosticError;', 'selected fulfillment redacted diagnostics');
+requireText(fulfillmentMapper, 'error = ?diagnostic_error', 'selected fulfillment error field');
+requireText(fulfillmentMapper, 'boundary = GRAPHQL_QUERY_FULFILLMENT_BOUNDARY', 'selected fulfillment query boundary');
 for (const [value, label] of [
-  ['FulfillmentError::Validation(_)', 'fulfillment validation'],
-  ['FulfillmentError::ShippingOptionNotFound(_)', 'fulfillment option not-found'],
-  ['FulfillmentError::FulfillmentNotFound(_)', 'fulfillment not-found'],
-  ['FulfillmentError::InvalidTransition { .. }', 'fulfillment conflict'],
-  ['FulfillmentError::Database(_)', 'fulfillment unavailable'],
+  ['PortErrorKind::Validation', 'fulfillment validation'],
+  ['FulfillmentError::ShippingOptionNotFound(', 'fulfillment option not-found'],
+  ['FulfillmentError::FulfillmentNotFound(', 'fulfillment not-found'],
+  ['PortErrorKind::Conflict', 'fulfillment conflict'],
+  ['PortErrorKind::Unavailable | PortErrorKind::Timeout', 'fulfillment unavailable'],
   ['"FULFILLMENT_REQUEST_INVALID"', 'fulfillment validation code'],
   ['"FULFILLMENT_RESOURCE_NOT_FOUND"', 'fulfillment not-found code'],
   ['"FULFILLMENT_STATE_CONFLICT"', 'fulfillment conflict code'],
@@ -212,13 +207,14 @@ for (const [value, label] of [
 ]) requireText(fulfillmentMapper, value, label);
 
 for (const [value, label] of [
-  ['OrderError::Validation(_)', 'order validation'],
-  ['OrderError::OrderNotFound(_)', 'order not-found'],
-  ['OrderError::OrderReturnNotFound(_)', 'return not-found'],
-  ['OrderError::OrderChangeNotFound(_)', 'change not-found'],
-  ['OrderError::InvalidTransition { .. }', 'order conflict'],
-  ['OrderError::Database(_)', 'order unavailable'],
-  ['OrderError::Core(_)', 'order internal'],
+  ['PortErrorKind::Validation | PortErrorKind::Forbidden', 'order validation and denial'],
+  ['PortErrorKind::NotFound', 'order not-found'],
+  ['PortErrorKind::Conflict', 'order conflict'],
+  ['PortErrorKind::Unavailable | PortErrorKind::Timeout', 'order unavailable'],
+  ['PortErrorKind::InvariantViolation', 'order integrity failure'],
+  ['let retryable = error.retryable;', 'owner retryability carried'],
+  ['owner_code_length = error.code.chars().count()', 'bounded owner diagnostics'],
+  ['boundary = QUERY_ERROR_BOUNDARY', 'bounded Order query scope'],
   ['"ORDER_REQUEST_INVALID"', 'order validation code'],
   ['"ORDER_RESOURCE_NOT_FOUND"', 'order not-found code'],
   ['"ORDER_STATE_CONFLICT"', 'order conflict code'],
@@ -228,15 +224,14 @@ for (const [value, label] of [
 ]) requireText(orderMapper, value, label);
 
 for (const [value, label] of [
-  ['PaymentError::Validation(_)', 'payment validation'],
-  ['PaymentError::PaymentCollectionNotFound(_)', 'payment collection not-found'],
-  ['PaymentError::PaymentNotFound(_)', 'payment not-found'],
-  ['PaymentError::RefundNotFound(_)', 'refund not-found'],
-  ['PaymentError::ProviderUnavailable { .. }', 'provider unavailable'],
-  ['PaymentError::ProviderRejected { .. }', 'provider rejection'],
-  ['PaymentError::ProviderInvalidResponse { .. }', 'provider invalid response'],
-  ['PaymentError::ProviderOutcomeUnknown { .. }', 'provider unknown outcome'],
-  ['PaymentError::ProviderConfiguration { .. }', 'provider configuration'],
+  ['PortErrorKind::Validation', 'payment validation'],
+  ['PortErrorKind::NotFound', 'payment not-found'],
+  ['PortErrorKind::Conflict', 'payment conflict'],
+  ['PortErrorKind::Unavailable | PortErrorKind::Timeout', 'payment unavailable'],
+  ['PortErrorKind::InvariantViolation', 'payment invariant'],
+  ['payment.admin_read_configuration', 'provider configuration'],
+  ['let retryable = error.retryable', 'typed retryability'],
+  ['owner_code_length = error.code.chars().count()', 'bounded owner code'],
   ['"PAYMENT_REQUEST_INVALID"', 'payment validation code'],
   ['"PAYMENT_RESOURCE_NOT_FOUND"', 'payment not-found code'],
   ['"PAYMENT_STATE_CONFLICT"', 'payment conflict code'],
@@ -257,7 +252,7 @@ for (const [ownerSource, value, label] of [
   [fulfillmentErrors, 'FulfillmentNotFound(Uuid)', 'owner fulfillment not-found'],
 ]) requireText(ownerSource, value, label);
 
-requireText(routing, 'pub(crate) fn map_product_service_error(', 'existing typed GraphQL preservation');
+requireText(boundary, 'super::map_product_query_input_error(', 'existing typed GraphQL preservation');
 
 for (const value of [
   'BoundaryError::Graphql(error) => error',
@@ -312,11 +307,11 @@ if ((facade.match(/(?:include!\("\.\.\/query\.rs"\)|#\[path = "\.\.\/query\.rs"\
 }
 
 const shadows = boundary.match(/let error = QueryDiagnosticError;/g) ?? [];
-if (shadows.length !== 7) {
-  failures.push(`expected seven diagnostic shadows, found ${shadows.length}`);
+if (shadows.length !== 4) {
+  failures.push(`expected four diagnostic shadows, found ${shadows.length}`);
 }
-if ((boundary.match(/error = \?error/g) ?? []).length !== 7) {
-  failures.push('expected seven redacted diagnostic error fields');
+if ((boundary.match(/error = \?error/g) ?? []).length !== 4) {
+  failures.push('expected four redacted diagnostic error fields');
 }
 for (const value of [
   'error_message = %self',
@@ -328,17 +323,14 @@ for (const value of [
 for (const code of [
   'COMMERCE_QUERY_TEMPORARILY_UNAVAILABLE',
   'FULFILLMENT_TEMPORARILY_UNAVAILABLE',
-  'ORDER_TEMPORARILY_UNAVAILABLE',
-  'PAYMENT_TEMPORARILY_UNAVAILABLE',
 ]) {
   const policy = new RegExp(`"${code}"[\\s\\S]{0,80}true`);
-  if (!policy.test(boundary)) {
+  if (!policy.test(code.startsWith("FULFILLMENT_") ? fulfillmentMapper : boundary)) {
     failures.push(`retryable temporary envelope missing for ${code}`);
   }
 }
-if (!/"PAYMENT_RECONCILIATION_REQUIRED"[\s\S]{0,80}false/.test(boundary)) {
-  failures.push('non-retryable reconciliation envelope missing');
-}
+requireText(paymentMapper, 'let retryable = error.retryable', 'Payment retryability must remain typed');
+for (const marker of ['error.message', 'error.to_string()', 'error = ?error', 'error = %error']) forbidText(paymentMapper, marker, 'raw Payment query error');
 
 if (failures.length > 0) {
   console.error('Commerce GraphQL query diagnostic-safety verification failed:');

@@ -1,8 +1,8 @@
 const CATEGORY_ROUTE: &str = include_str!("../src/services/category_route.rs");
 const SERVICES_MOD: &str = include_str!("../src/services/mod.rs");
 const ERROR: &str = include_str!("../src/error.rs");
-const INITIAL_MIGRATION: &str =
-    include_str!("../src/migrations/m20260328_000001_create_forum_tables.rs");
+const ROUTE_REGISTRY_MIGRATION: &str =
+    include_str!("../../rustok-taxonomy/src/migrations/m20260812_000008_add_route_key_registry.rs");
 const SLUG_LOCALE_DECISION: &str =
     include_str!("../../../../DECISIONS/2026-03-29-forum-slug-locale-contract.md");
 
@@ -13,8 +13,9 @@ fn owner_uses_locale_aware_category_slug_and_existing_unique_route_key() {
         "pub async fn canonical_descriptor(",
         "pub async fn resolve(",
         "format!(\"/{locale}/forum/c/{slug}\")",
-        "TaxonomyOwnerCategoryReader",
-        "MAX_FORUM_CATEGORY_ROUTE_CANDIDATES: u64 = 64",
+        "storage: StorageScope",
+        ".load_scoped_categories(",
+        ".resolve_category_route(",
         "ForumCategoryRouteDisposition::Canonical",
         "ForumCategoryRouteDisposition::Redirect",
     ] {
@@ -25,14 +26,16 @@ fn owner_uses_locale_aware_category_slug_and_existing_unique_route_key() {
     }
 
     for marker in [
-        "idx_forum_category_translations_tenant_locale_slug",
-        ".col(ForumCategoryTranslations::TenantId)",
-        ".col(ForumCategoryTranslations::Locale)",
-        ".col(ForumCategoryTranslations::Slug)",
-        ".unique()",
+        "pk_taxonomy_term_route_keys",
+        ".col(TaxonomyTermRouteKeys::TenantId)",
+        ".col(TaxonomyTermRouteKeys::Kind)",
+        ".col(TaxonomyTermRouteKeys::ScopeType)",
+        ".col(TaxonomyTermRouteKeys::ScopeValue)",
+        ".col(TaxonomyTermRouteKeys::Locale)",
+        ".col(TaxonomyTermRouteKeys::RouteKey)",
     ] {
         assert!(
-            INITIAL_MIGRATION.contains(marker),
+            ROUTE_REGISTRY_MIGRATION.contains(marker),
             "missing existing category route persistence marker {marker}"
         );
     }
@@ -51,10 +54,11 @@ fn owner_uses_locale_aware_category_slug_and_existing_unique_route_key() {
 #[test]
 fn resolver_is_bounded_lifecycle_safe_and_fail_closed_on_ambiguity() {
     for marker in [
-        "resolve_term_route_for_module",
-        "forum_category_lifecycle::Entity::find()",
+        "storage.predicate::<forum_category_lifecycle::Entity>()",
+        ".rows::<forum_category::Entity>()",
+        ".filter(forum_category::Column::Id.not_in_subquery(archived))",
         "ensure_active_category",
-        "Err(ForumError::CategoryRouteNotFound)",
+        ".ok_or(ForumError::CategoryRouteNotFound)",
         "Err(ForumError::CategoryRouteResolutionConflict)",
     ] {
         assert!(
@@ -103,6 +107,7 @@ fn owner_is_exported_without_transport_storage_or_visibility_policy() {
         "UPDATE ",
         "DELETE FROM",
         "StatusCode::",
+        "tenant_id",
     ] {
         assert!(
             !CATEGORY_ROUTE.contains(forbidden),

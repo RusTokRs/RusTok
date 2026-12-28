@@ -293,7 +293,7 @@ impl VoteService {
         // topic left the public engagement set while authorization ran.
         let parent_topic = crate::services::TopicService::find_topic_for_update_in_tx(
             &txn,
-            storage.for_adapter(),
+            storage,
             parent.topic_id,
         )
         .await?;

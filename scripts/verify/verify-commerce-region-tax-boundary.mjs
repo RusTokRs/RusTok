@@ -14,7 +14,7 @@ export const files = {
   cart: "crates/modules/rustok-commerce/src/graphql/mutations/cart.rs",
   checkout: "crates/modules/rustok-commerce/src/graphql/mutations/checkout.rs",
   context: "crates/modules/rustok-commerce/src/services/context.rs",
-  journal: "crates/modules/rustok-commerce/src/services/journaled_checkout.rs",
+  journal: "crates/modules/rustok-commerce/src/storefront_staged_checkout_runtime.rs",
   native: "crates/modules/rustok-commerce/src/storefront_checkout_runtime.rs",
   host: "apps/server/src/services/commerce_provider_runtime.rs",
   dispatch: "apps/server/src/services/module_event_dispatcher.rs",
@@ -58,8 +58,8 @@ export function verifyCommerceRegionTaxBoundary(source) {
   need("context", "tokio::time::timeout(STORE_CONTEXT_PORT_TIMEOUT, read)");
   need("context", "bounded_region_read(port.read_region(");
   need("query", "bounded_region_read(");
-  need("journal", "region_read_port: legacy_checkout.selected_region_read_port()");
-  need("journal", "self.region_read_port.clone()");
+  need("journal", "runtime.selected_region_read_port()");
+  need("journal", "runtime.selected_region_read_port()");
   for (const key of ["journal", "native", "query", "cart", "checkout", "context"])
     for (const marker of ["rustok_region::", "rustok_tax::", "RegionService::new("]) forbid(key, marker, source[key].split("\n#[cfg(test)]\n")[0]);
   need("native", "cart_shipping_runtime_from_host(host)");

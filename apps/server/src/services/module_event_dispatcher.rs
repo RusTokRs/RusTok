@@ -285,7 +285,7 @@ pub fn spawn_module_event_dispatcher(
             "Required Auth recovery email binding cannot be removed from this runtime".into(),
         ));
     }
-    let extensions = enrich_runtime_extensions_after_event_start(ctx, extensions);
+    let extensions = enrich_runtime_extensions_after_event_start(ctx, registry, extensions);
 
     let Some(bus) = event_bus else {
         tracing::info!(
@@ -403,10 +403,75 @@ fn start_module_event_dispatcher(
     Ok(())
 }
 
+#[cfg(feature = "commerce-marketplace-financial")]
+type MarketplaceCheckoutOrderProjection =
+    std::sync::Arc<dyn rustok_order_ports::CheckoutOrderProjectionReadPort>;
+
+/// Select the very same checkout projection contract for event delivery, durable
+/// recovery and the later host composition. A separately selected Order
+/// authority cannot imply an embedded projection.
+#[cfg(feature = "commerce-marketplace-financial")]
+fn select_marketplace_checkout_order_projection(
+    ctx: &ServerRuntimeContext,
+    registry: &ModuleRegistry,
+    extensions: &ModuleRuntimeExtensions,
+    order_runtime: rustok_order::OrderServiceRuntime,
+) -> Option<MarketplaceCheckoutOrderProjection> {
+    type Binding = rustok_order_ports::OrderCommerceBinding;
+    type Read = MarketplaceCheckoutOrderProjection;
+    if !registry.contains("commerce")
+        || !registry.contains("order")
+        || ctx.settings().runtime.is_registry_only()
+    {
+        return None;
+    }
+    if let Some(explicit) = extensions.get::<Option<Read>>() {
+        return explicit.clone();
+    }
+    if let Some(selected) = extensions
+        .get::<Binding>()
+        .and_then(|binding| binding.checkout_order_projection())
+        .or_else(|| extensions.get::<Read>().cloned())
+    {
+        return Some(selected);
+    }
+    if let Some(explicit) = ctx.shared_get::<Option<Read>>() {
+        return explicit;
+    }
+    if let Some(selected) = ctx
+        .shared_get::<Binding>()
+        .and_then(|binding| binding.checkout_order_projection())
+        .or_else(|| ctx.shared_get::<Read>())
+    {
+        return Some(selected);
+    }
+    if extensions.contains::<Binding>()
+        || extensions.contains::<rustok_order_ports::CheckoutOrderLifecycleBinding>()
+        || extensions.contains::<std::sync::Arc<dyn rustok_order_ports::OrderReadPort>>()
+        || ctx.shared_contains::<Binding>()
+        || ctx.shared_contains::<rustok_order_ports::CheckoutOrderLifecycleBinding>()
+        || ctx.shared_contains::<std::sync::Arc<dyn rustok_order_ports::OrderReadPort>>()
+    {
+        return None;
+    }
+    extensions
+        .get::<rustok_core::events::TransactionalEventBus>()
+        .cloned()
+        .map(|events| {
+            rustok_order::in_process_checkout_order_projection_read_port(
+                ctx.db_clone(),
+                events,
+                Some(order_runtime),
+            )
+        })
+}
+
 fn enrich_runtime_extensions_after_event_start(
     ctx: &ServerRuntimeContext,
+    registry: &ModuleRegistry,
     extensions: Arc<ModuleRuntimeExtensions>,
 ) -> Arc<ModuleRuntimeExtensions> {
+    let _ = registry; // marketplace selection is feature-gated
     let mut enriched = extensions.as_ref().clone();
     enriched.insert(crate::services::event_bus::transactional_event_bus_from_context(ctx));
 
@@ -457,9 +522,12 @@ fn enrich_runtime_extensions_after_event_start(
             });
         ctx.shared_insert(order_runtime.clone());
         enriched.insert(order_runtime.clone());
+        let projection =
+            select_marketplace_checkout_order_projection(ctx, registry, &enriched, order_runtime);
+        enriched.insert(projection.clone());
         let financial_runtime =
             crate::services::commerce_provider_runtime::ensure_marketplace_financial_runtime(ctx)
-                .with_order_native_runtime(Some(order_runtime));
+                .with_order_projection(projection);
         ctx.shared_insert(financial_runtime.clone());
         enriched.insert(financial_runtime.clone());
 
@@ -621,6 +689,65 @@ fn select_paid_order_label_recovery(
         .map(|registry| {
             rustok_fulfillment::in_process_paid_order_label_recovery_port(ctx.db_clone(), registry)
         })
+}
+
+#[cfg(feature = "mod-commerce")]
+type PaidOrderAdmission = Arc<dyn rustok_order_ports::PaidOrderAdmissionReadPort>;
+
+#[cfg(feature = "mod-commerce")]
+fn select_paid_order_admission(
+    ctx: &ServerRuntimeContext,
+    registry: &ModuleRegistry,
+    extensions: &ModuleRuntimeExtensions,
+) -> Option<PaidOrderAdmission> {
+    if !registry.contains("commerce")
+        || !registry.contains("fulfillment")
+        || !registry.contains("order")
+        || ctx.settings().runtime.is_registry_only()
+    {
+        return None;
+    }
+    if let Some(explicit) = extensions.get::<Option<PaidOrderAdmission>>() {
+        return explicit.clone();
+    }
+    if let Some(registered) = extensions
+        .get::<rustok_order_ports::OrderCommerceBinding>()
+        .and_then(|binding| binding.paid_order_admission())
+        .or_else(|| extensions.get::<PaidOrderAdmission>().cloned())
+    {
+        return Some(registered);
+    }
+    if let Some(explicit) = ctx.shared_get::<Option<PaidOrderAdmission>>() {
+        return explicit;
+    }
+    if let Some(registered) = ctx
+        .shared_get::<rustok_order_ports::OrderCommerceBinding>()
+        .and_then(|binding| binding.paid_order_admission())
+        .or_else(|| ctx.shared_get::<PaidOrderAdmission>())
+    {
+        return Some(registered);
+    }
+    // A separately registered Order owner may not share native storage.
+    // No local subset reader is inferred for that authority.
+    if extensions.contains::<rustok_order_ports::OrderCommerceBinding>()
+        || extensions.contains::<Arc<dyn rustok_order_ports::OrderReadPort>>()
+        || extensions.contains::<rustok_order_ports::CheckoutOrderLifecycleBinding>()
+        || ctx.shared_contains::<rustok_order_ports::OrderCommerceBinding>()
+        || ctx.shared_contains::<Arc<dyn rustok_order_ports::OrderReadPort>>()
+        || ctx.shared_contains::<rustok_order_ports::CheckoutOrderLifecycleBinding>()
+    {
+        return None;
+    }
+    #[cfg(feature = "mod-order")]
+    {
+        Some(rustok_order::in_process_paid_order_admission_read_port(
+            ctx.db_clone(),
+        ))
+    }
+    #[cfg(not(feature = "mod-order"))]
+    {
+        None
+    }
 }
 
 #[cfg(feature = "mod-commerce")]
@@ -1789,6 +1916,8 @@ pub(super) fn materialize_prepared_runtime_extensions_with_host_providers(
         // listener and sweep worker consume this exact Arc; no server-local
         // native fallback is constructed at worker startup.
         extensions.insert(selected);
+        let admission = select_paid_order_admission(&runtime_ctx, registry, &extensions);
+        extensions.insert(admission);
     }
 
     #[cfg(feature = "commerce-marketplace-financial")]
@@ -3383,6 +3512,91 @@ mod lifecycle_tests {
         }
     }
 
+    #[cfg(feature = "commerce-marketplace-financial")]
+    #[test]
+    fn marketplace_checkout_projection_selection_is_exact_and_withheld() {
+        let ctx = ServerRuntimeContext::new(
+            sea_orm::DatabaseConnection::default(),
+            RustokSettings::default(),
+        );
+        let registry = ModuleRegistry::new()
+            .register(rustok_commerce::CommerceModule)
+            .register(rustok_order::OrderModule);
+        let order_runtime = rustok_order::OrderServiceRuntime::new(
+            flex::in_process_attached_values_transaction_port(
+                flex_ports::FlexDonorRegistry::default(),
+            ),
+        );
+        let events = rustok_core::events::TransactionalEventBus::new(Arc::new(
+            rustok_outbox::OutboxTransport::new(ctx.db_clone()),
+        ));
+        let port: MarketplaceCheckoutOrderProjection =
+            rustok_order::in_process_checkout_order_projection_read_port(
+                ctx.db_clone(),
+                events.clone(),
+                Some(order_runtime.clone()),
+            );
+        let mut extensions = ModuleRuntimeExtensions::default();
+        extensions.insert(events.clone());
+        assert!(
+            select_marketplace_checkout_order_projection(
+                &ctx,
+                &registry,
+                &extensions,
+                order_runtime.clone()
+            )
+            .is_some()
+        );
+        let mut binding = rustok_order_ports::OrderCommerceBinding::default();
+        binding
+            .register_checkout_order_projection(port.clone())
+            .unwrap();
+        extensions.insert(binding);
+        assert!(Arc::ptr_eq(
+            &port,
+            &select_marketplace_checkout_order_projection(
+                &ctx,
+                &registry,
+                &extensions,
+                order_runtime.clone()
+            )
+            .unwrap()
+        ));
+        extensions.insert(None::<MarketplaceCheckoutOrderProjection>);
+        ctx.shared_insert(port.clone());
+        assert!(
+            select_marketplace_checkout_order_projection(
+                &ctx,
+                &registry,
+                &extensions,
+                order_runtime.clone()
+            )
+            .is_none()
+        );
+        let unrelated = ServerRuntimeContext::new(ctx.db_clone(), RustokSettings::default());
+        let mut extensions = ModuleRuntimeExtensions::default();
+        extensions.insert(events);
+        extensions.insert(rustok_order_ports::OrderCommerceBinding::default());
+        assert!(
+            select_marketplace_checkout_order_projection(
+                &unrelated,
+                &registry,
+                &extensions,
+                order_runtime.clone()
+            )
+            .is_none()
+        );
+        assert!(
+            select_marketplace_checkout_order_projection(
+                &ctx,
+                &ModuleRegistry::new(),
+                &extensions,
+                order_runtime
+            )
+            .is_none()
+        );
+    }
+
     #[cfg(feature = "mod-commerce")]
     #[test]
     fn paid_label_authority_selection_refuses_stale_and_unpaired_owner() {
@@ -3458,8 +3672,20 @@ mod lifecycle_tests {
         spawn_paid_order_label_worker_if_enabled(&ctx)
             .expect("active withdrawal masks stale server binding");
         assert!(!ctx.shared_contains::<PaidOrderCreateLabelWorkerHandle>());
+        let mut without_admission = ModuleRuntimeExtensions::default();
+        without_admission.insert(Some(port.clone()));
+        without_admission.insert(None::<PaidOrderAdmission>);
+        let stale = rustok_order::in_process_paid_order_admission_read_port(ctx.db_clone());
+        ctx.shared_insert(Some(stale));
+        ctx.shared_insert(Arc::new(without_admission));
+        spawn_paid_order_label_worker_if_enabled(&ctx)
+            .expect("explicit Order admission withdrawal masks stale native admission");
+        assert!(!ctx.shared_contains::<PaidOrderCreateLabelWorkerHandle>());
+        assert!(!snapshot().required);
+        let admission = rustok_order::in_process_paid_order_admission_read_port(ctx.db_clone());
         let mut selected = ModuleRuntimeExtensions::default();
         selected.insert(Some(port));
+        selected.insert(Some(admission));
         ctx.shared_insert(Arc::new(selected));
         spawn_paid_order_label_worker_if_enabled(&ctx)
             .expect("selected paid-label authority enables the worker");

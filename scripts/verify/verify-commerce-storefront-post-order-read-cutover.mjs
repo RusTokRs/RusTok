@@ -11,7 +11,7 @@ const root = configuredRoot
 const read = (relativePath) =>
   readFileSync(new URL(relativePath, root), "utf8");
 
-const owner = read("crates/modules/rustok-order/src/order_read.rs");
+const owner = read("crates/modules/rustok-order/ports/src/order_read.rs") + "\n" + read("crates/modules/rustok-order/src/order_read.rs");
 const exports = read("crates/modules/rustok-order/src/lib.rs");
 const storefront = read(
   "crates/modules/rustok-commerce/src/controllers/store/orders.rs",

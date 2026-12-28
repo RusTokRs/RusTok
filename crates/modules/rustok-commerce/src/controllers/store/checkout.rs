@@ -8,7 +8,7 @@ use rustok_api::{
     RequestContext, TenantContext,
 };
 use rustok_cart::CartStorefrontReadRequest;
-use rustok_payment::{
+use rustok_payment_ports::{
     PaymentCollectionCreateOrReuseRequest, ReusablePaymentCollectionByCartRequest,
 };
 use rustok_web::{HttpError, HttpResult};
@@ -235,7 +235,7 @@ pub async fn create_payment_collection(
         "find_reusable_collection_by_cart",
         false,
     );
-    if let Some(existing) = runtime
+    let existing = runtime
         .payment_cart_read_port()
         .find_reusable_collection_by_cart(
             read_context.clone(),
@@ -255,8 +255,28 @@ pub async fn create_payment_collection(
                 &read_context,
                 error,
             )
-        })?
-    {
+        })?;
+    crate::storefront_checkout_runtime::validate_storefront_reusable_payment_collection(
+        tenant.id,
+        cart.id,
+        cart.customer_id,
+        &existing,
+    )
+    .map_err(|error| {
+        payment_collection_http_error(
+            StorefrontPaymentCollectionErrorContext::new(
+                tenant.id,
+                actor_id,
+                cart.id,
+                cart.customer_id,
+                &request_context,
+                "find_reusable_collection_by_cart",
+            ),
+            &read_context,
+            error,
+        )
+    })?;
+    if let Some(existing) = existing {
         return Ok((StatusCode::OK, Json(existing)));
     }
 
@@ -308,6 +328,26 @@ pub async fn create_payment_collection(
             )
         })?;
 
+    crate::storefront_checkout_runtime::validate_storefront_reusable_payment_collection(
+        tenant.id,
+        cart.id,
+        cart.customer_id,
+        &Some(collection.clone()),
+    )
+    .map_err(|error| {
+        payment_collection_http_error(
+            StorefrontPaymentCollectionErrorContext::new(
+                tenant.id,
+                actor_id,
+                cart.id,
+                cart.customer_id,
+                &request_context,
+                "create_or_reuse_collection",
+            ),
+            &command_context,
+            error,
+        )
+    })?;
     Ok((StatusCode::CREATED, Json(collection)))
 }
 
@@ -387,7 +427,7 @@ pub async fn complete_cart_checkout(
             runtime.event_bus(),
             runtime.cart_shipping_runtime(),
         )
-        .with_order_native_runtime(runtime.order_native_runtime.clone())
+        .with_checkout_order_lifecycle(runtime.checkout_order_lifecycle.clone())
         .with_customer_read_port(runtime.customer_read_port.clone())
         .with_product_catalog_read_port(runtime.selected_product_catalog_read_port.clone())
         .with_pricing_read_port(runtime.pricing_read_port.clone())
@@ -395,6 +435,8 @@ pub async fn complete_cart_checkout(
         .with_region_read_port(runtime.region_read_port.clone())
         .with_checkout_inventory(runtime.checkout_inventory.clone())
         .with_fulfillment_execution_port(runtime.fulfillment_execution_port.clone())
+        .with_checkout_order_settlement(runtime.checkout_order_settlement.clone())
+        .with_checkout_order_projection(runtime.checkout_order_projection.clone())
         .with_order_compensation_port(runtime.selected_order_compensation_port())
         .with_payment_compensation_port(runtime.selected_payment_compensation_port())
         .with_stored_channel_admission(runtime.stored_channel_admission.clone());

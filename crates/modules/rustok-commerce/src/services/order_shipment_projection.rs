@@ -33,8 +33,8 @@ use rustok_fulfillment_ports::{
     FulfillmentReadPort, FulfillmentResponse, FulfillmentStatusKind,
     ListFulfillmentProjectionsRequest,
 };
-use rustok_order::dto::OrderLineFulfillmentRequirement;
-use rustok_order::{
+use rustok_order_ports::OrderLineFulfillmentRequirement;
+use rustok_order_ports::{
     DeliverOrderRequest, OrderAdminCommandPort, OrderReadPort, OrderResponse,
     ReadOrderProjectionRequest, ShipOrderRequest,
 };
@@ -582,7 +582,7 @@ mod tests {
     use chrono::Utc;
     use rust_decimal::Decimal;
     use rustok_fulfillment_ports::FulfillmentItemResponse;
-    use rustok_order::dto::OrderLineItemResponse;
+    use rustok_order_ports::OrderLineItemResponse;
     use serde_json::json;
 
     use super::*;

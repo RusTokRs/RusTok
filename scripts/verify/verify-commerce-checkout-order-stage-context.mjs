@@ -33,6 +33,7 @@ const stage = read("crates/modules/rustok-commerce/src/services/checkout_order_s
 const ownerFailure = read(
   "crates/modules/rustok-commerce/src/services/checkout_order_owner_failure.rs",
 );
+const nativeLifecycle = read("crates/modules/rustok-order/src/checkout_order_lifecycle.rs");
 const creation = read(
   "crates/modules/rustok-commerce/src/services/checkout_order_creation.rs",
 );
@@ -84,15 +85,13 @@ for (const [value, label] of [
   ["message: error.message", "raw owner message propagation"],
 ]) forbidText(stage, value, label);
 
+for (const code of ["checkout.order_request_invalid","checkout.order_resource_not_found","checkout.order_state_conflict","checkout.order_temporarily_unavailable","checkout.order_receipt_corrupt","checkout.order_operation_failed"]) requireText(nativeLifecycle, code, "stable owner lifecycle code");
 for (const [value, label] of [
   ["pub(crate) const CHECKOUT_ORDER_OWNER_BOUNDARY", "adapter boundary"],
   ["pub(crate) struct CheckoutOrderDiagnosticError", "redacted diagnostic token"],
   ['formatter.write_str("redacted")', "redacted debug output"],
-  ["pub(crate) fn from_owner_error(error: &OrderError) -> Self", "owner error projection"],
   ["pub(crate) fn from_port_error(error: PortError) -> Self", "port error projection"],
-  ["fn of_owner_error(error: &OrderError) -> Self", "typed owner classification"],
   ["fn of_port_error(kind: &PortErrorKind) -> Self", "typed port classification"],
-  ["pub(crate) fn observe_owner_error(", "owner error diagnostics"],
   ["pub(crate) fn observe_port_error(", "port error diagnostics"],
   ["owner_message_shape", "owner message shape"],
   ["owner_message_len", "owner message length"],
@@ -106,12 +105,6 @@ for (const [value, label] of [
   ["Checkout order operation is not permitted", "forbidden public message"],
   ["Checkout order service is temporarily unavailable", "availability public message"],
   ["Checkout order operation could not be completed safely", "invariant public message"],
-  ["checkout.order_request_invalid", "validation code"],
-  ["checkout.order_resource_not_found", "not-found code"],
-  ["checkout.order_state_conflict", "conflict code"],
-  ["checkout.order_temporarily_unavailable", "availability code"],
-  ["checkout.order_receipt_corrupt", "receipt code"],
-  ["checkout.order_operation_failed", "core code"],
   ["impl From<&PortContext> for CheckoutOrderContextFacts", "bounded context projection"],
 ]) requireText(ownerFailure, value, label);
 
@@ -128,8 +121,8 @@ for (const [source, label] of [
   for (const [value, marker] of [
     ["OrderBoundary {", "bounded owner failure variant"],
     ["fn owner_failure(", "owner failure projection"],
-    ["CheckoutOrderBoundaryFailure::from_owner_error(&error)", "owner error classification"],
-    ["failure.observe_owner_error(", "bounded owner diagnostics"],
+    ["CheckoutOrderBoundaryFailure::from_port_error(error)", "owner error classification"],
+    ["failure.observe_port_error(", "bounded owner diagnostics"],
     ["pub fn bounded_failure(&self) -> Option<(&str, bool)>", "bounded failure accessor"],
   ]) requireText(source, value, `${label} ${marker}`);
   for (const [value, marker] of [

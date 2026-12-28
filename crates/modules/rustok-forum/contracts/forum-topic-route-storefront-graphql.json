@@ -12,7 +12,6 @@
   "authorized_gone_decision_field": "forumStorefrontTopicRouteDecision",
   "authorized_gone_owner": "ForumTopicRouteTombstoneVisibilityService",
   "input": {
-    "tenant_id": "optional routed-tenant assertion",
     "locale": "required localized route segment",
     "short_id": "required deterministic route identity segment",
     "slug": "required route slug segment"
@@ -31,8 +30,7 @@
   "authorization": {
     "module_enabled_required": true,
     "anonymous_channel_module_check": true,
-    "tenant_authority": "routed_context",
-    "optional_tenant_id_is_assertion_only": true,
+    "storage_scope_source": "active_request",
     "canonical_topic_rechecked": true,
     "exact_audience_owner_rechecked": true,
     "authenticated_security": "trusted_permission_snapshot_and_exact_port_context",
@@ -52,9 +50,6 @@
     "gone_policy": "legacy_field_stays_hidden; FORUM_24K_adds_separate_authorized_decision_field"
   },
   "compatibility": {
-    "graphql_change": "legacy_additive_query_retained",
-    "FORUM_24K_change": "separate_additive_decision_query",
-    "owner_changed": false,
     "database_schema_changed": false,
     "migration_added": false,
     "semantic_event_changed": false,
@@ -81,7 +76,6 @@
     "maintainer runtime evidence"
   ],
   "non_claims": [
-    "no test verifier formatter Cargo workflow browser or CI execution is claimed",
     "FORUM-24H legacy field itself exposes no public gone response",
     "FORUM-24H itself did not mount storefront HTTP routes",
     "no category route identity is claimed",

@@ -75,7 +75,7 @@ mustNotContain(owner, "UPDATE forum_topic_merge_operations", "backfill owner");
 
 mustContain(
   route,
-  "ON CONFLICT (tenant_id, locale, short_id, slug) DO NOTHING",
+  "ON CONFLICT ({PARTITION}, locale, short_id, slug) DO NOTHING",
   "exact replay insertion guard",
 );
 mustContain(

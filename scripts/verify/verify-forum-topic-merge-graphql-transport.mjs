@@ -39,7 +39,7 @@ const cumulativeContract = JSON.parse(read(paths.cumulativeContract));
 const docs = read(paths.docs);
 const resolutionDocs = read(paths.resolutionDocs);
 const cumulativeDocs = read(paths.cumulativeDocs);
-const graphql = read(paths.graphql);
+const graphql = read(paths.graphql).split("#[cfg(test)]", 1)[0];
 const graphqlMod = read(paths.graphqlMod);
 
 // The shared forum guard is the only authorization entry point for these mutations: it must keep
@@ -49,8 +49,6 @@ for (const needle of [
   "rustok_api::graphql::require_graphql_auth(ctx, permissions, message)?",
   "if auth.tenant_id.is_nil()",
   "if auth.user_id.is_nil()",
-  "pub(crate) fn resolve_tenant_scope(",
-  "Permission denied: tenant scope mismatch",
 ]) {
   assert.ok(
     graphqlMod.includes(needle),
@@ -75,8 +73,9 @@ assert.equal(contract.transport, "graphql");
 assert.equal(contract.owner_service, "ForumTopicMergeService");
 assert.equal(contract.authorization.module_must_be_enabled, "forum");
 assert.equal(contract.authorization.required_permission, "forum_topics:manage");
-assert.equal(contract.authorization.tenant_is_derived_from_routed_TenantContext, true);
-assert.equal(contract.authorization.optional_tenant_argument_must_equal_routed_tenant, true);
+assert.equal(contract.authorization.storage_scope_source, "authenticated_request");
+assert.deepEqual(contract.ordinary_command.arguments, ["targetTopicId", "input"]);
+assert.deepEqual(contract.solution_resolution_command.arguments, ["targetTopicId", "input"]);
 assert.equal(contract.ordinary_command.field, "mergeForumTopic");
 assert.equal(contract.ordinary_command.input_type, "MergeForumTopicGraphqlInput");
 assert.equal(contract.ordinary_command.result_type, "GqlForumTopicMerge");
@@ -114,12 +113,6 @@ assert.equal(
 assert.equal(contract.composition.topic_body_hydration_after_merge, false);
 assert.equal(contract.composition.canonical_source_alias_resolution_for_mutation, false);
 assert.equal(contract.composition.raw_solution_or_audit_table_access_in_resolver, false);
-assert.equal(contract.compatibility.ordinary_field_changed, false);
-assert.equal(contract.compatibility.ordinary_input_changed, false);
-assert.equal(contract.compatibility.receipt_result_changed, false);
-assert.equal(contract.compatibility.merge_event_schema_or_payload_changed, false);
-assert.equal(contract.compatibility.post_merge_reconciliation_owner_changed, false);
-assert.equal(contract.compatibility.solution_resolution_field_is_additive, true);
 assert.equal(resolutionContract.task, "FORUM-21L");
 assert.equal(resolutionContract.graphql.field, "mergeForumTopicResolvingSolution");
 assert.equal(resolutionContract.semantic_event_compatibility.schema_version, 1);
@@ -139,19 +132,12 @@ includesAll(
     "require_module_enabled(ctx, MODULE_SLUG).await?;",
     "ctx.data::<DatabaseConnection>()?",
     "ctx.data::<TransactionalEventBus>()?",
-    // Auth is obtained only through the shared forum guard, which pins AuthContext, non-nil
-    // tenant/user and the permission set in one place; the tenant scope goes through
-    // resolve_tenant_scope() instead of an in-resolver comparison.
     "super::require_forum_permission(",
-    "super::resolve_tenant_scope(tenant, tenant_id)?",
-    "ctx.data::<TenantContext>()?",
+    "StorageScope::graphql(ctx, None)?",
     "Permission::FORUM_TOPICS_MANAGE",
     "Permission denied: forum_topics:manage required",
-    // The mismatch wording is produced by the shared scope resolver in graphql/mod.rs, which the
-    // mutation must call; pinning the literal here only pinned where the string used to live.
-    "resolve_tenant_scope(tenant, tenant_id)?",
     "SecurityContext::from_permission_snapshot",
-    "ForumTopicMergeService::new(db.clone(), event_bus.clone())",
+    "ForumTopicMergeService::new(db.clone(), event_bus.clone(), storage)",
     ".merge_topic(",
     ".merge_topic_resolving_solution(",
     "selected_solution_reply_id = input.selected_solution_reply_id",
@@ -169,11 +155,13 @@ assert.equal(
 const ordinaryResolver = graphql.indexOf("async fn merge_forum_topic(");
 const resolutionResolver = graphql.indexOf("async fn merge_forum_topic_resolving_solution(");
 const permission = graphql.indexOf("super::require_forum_permission(", resolutionResolver);
-const tenantScope = graphql.indexOf("super::resolve_tenant_scope(tenant, tenant_id)?", resolutionResolver);
+const storageAdmission = graphql.indexOf("StorageScope::graphql(ctx, None)?", resolutionResolver);
 const resolutionOwner = graphql.indexOf(".merge_topic_resolving_solution(", resolutionResolver);
 assert.ok(ordinaryResolver >= 0 && ordinaryResolver < resolutionResolver);
-assert.ok(permission > resolutionResolver && permission < tenantScope && tenantScope < resolutionOwner);
+assert.ok(permission > resolutionResolver && permission < storageAdmission && storageAdmission < resolutionOwner);
 for (const forbidden of [
+  "tenant_id",
+  "TenantContext",
   "resolve_canonical_topic",
   "forum_topic_merge_operations",
   "forum_topic_merge_solution_resolutions",
@@ -212,7 +200,7 @@ includesAll(
   ],
   "topic merge owner",
 );
-assert.equal((owner.match(/self\.db\.begin\(\)\.await\?/g) ?? []).length, 1);
+assert.equal((owner.match(/begin_storage_write\(&self\.db\)\.await\?/g) ?? []).length, 1);
 assert.ok(!owner.includes("FORUM_TOPIC_MERGED_SOLUTION_RESOLUTION_SCHEMA_VERSION"));
 assert.ok(!owner.includes('"solution_resolution"'));
 

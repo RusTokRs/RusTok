@@ -196,9 +196,9 @@ includesAll(
     "pub async fn merge_topic(",
     "pub async fn merge_topic_resolving_solution(",
     "async fn merge_topic_internal(",
-    "self.merge_topic_internal(tenant_id, target_topic_id, security, None, input)",
+    "self.merge_topic_internal(target_topic_id, security, None, input)",
     "Some(selected_solution_reply_id)",
-    "validate_existing_semantic_event_in_tx(&txn, &existing)",
+    "validate_existing_semantic_event_in_tx(&txn, storage, &existing)",
     "load_solution_resolution_audit_in_tx(",
     "TopicMergeOperationConflict(input.operation_id)",
     "plan_solution_merge(",
@@ -217,11 +217,11 @@ includesAll(
   ],
   "merge solution-resolution owner",
 );
-assert.equal((owner.match(/self\.db\.begin\(\)\.await\?/g) ?? []).length, 1);
+assert.equal((owner.match(/begin_storage_write\(&self\.db\)\.await\?/g) ?? []).length, 1);
 assert.ok(!owner.includes("FORUM_TOPIC_MERGED_SOLUTION_RESOLUTION_SCHEMA_VERSION"));
 assert.ok(!owner.includes('"solution_resolution"'));
-const replayLookup = owner.indexOf("forum_topic_merge_operation::Entity::find_by_id");
-const replayEvent = owner.indexOf("validate_existing_semantic_event_in_tx(&txn, &existing)");
+const replayLookup = owner.indexOf(".rows::<forum_topic_merge_operation::Entity>()");
+const replayEvent = owner.indexOf("validate_existing_semantic_event_in_tx(&txn, storage, &existing)");
 const replayAudit = owner.indexOf("load_solution_resolution_audit_in_tx(");
 const preliminaryRead = owner.indexOf("let preliminary_source =");
 const solutionPlan = owner.indexOf("let solution_plan = plan_solution_merge");
@@ -275,8 +275,7 @@ includesAll(
     "selected_solution_reply_id = input.selected_solution_reply_id",
     ".merge_topic_resolving_solution(",
     "Permission::FORUM_TOPICS_MANAGE",
-    // The mismatch wording is produced by the shared scope resolver the resolver must call.
-    "resolve_tenant_scope(tenant, tenant_id)?",
+    "StorageScope::graphql(ctx, None)?",
   ],
   "solution-resolution GraphQL adapter",
 );

@@ -1,5 +1,14 @@
 # Checkout compensation public state-envelope safety
 
+> **Historical source review superseded:** the unmounted one-shot compensation
+> executor was removed. The active selected owner flow is
+> `src/services/checkout_compensation_error_safe.rs` including
+> `checkout_compensation_owner_ports.rs`. Its state-derived messages are
+> now static, the actual owner-port and Cart transaction checks are
+> verified against serving code. The historical evidence below is kept as
+> a record, not current runtime proof.
+
+
 Status: **source-ready / unvalidated**
 
 ## Scope

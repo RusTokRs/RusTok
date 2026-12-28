@@ -86,7 +86,7 @@ async fn complete_checkout_rejects_shipping_option_hidden_for_cart_channel() {
         .await
         .expect_err("hidden shipping option must fail checkout");
 
-    match error {
+    match checkout_error(error) {
         CheckoutError::Validation(message) => {
             assert!(
                 message.contains("not available for the cart channel"),
@@ -199,7 +199,7 @@ async fn complete_checkout_rejects_line_item_hidden_for_cart_channel() {
         .await
         .expect_err("channel-hidden product must fail checkout");
 
-    match error {
+    match checkout_error(error) {
         CheckoutError::Validation(message) => {
             assert!(
                 message.contains("is not available for the cart channel"),
@@ -307,7 +307,7 @@ async fn complete_checkout_rejects_line_item_without_channel_visible_inventory()
         .await
         .expect_err("channel-hidden inventory must fail checkout");
 
-    match error {
+    match checkout_error(error) {
         CheckoutError::Validation(message) => {
             assert!(
                 message.contains("does not have enough available inventory for the cart channel"),
@@ -417,7 +417,7 @@ async fn complete_checkout_rejects_shipping_option_incompatible_with_cart_shippi
         .await
         .expect_err("incompatible shipping profile must fail checkout");
 
-    match error {
+    match checkout_error(error) {
         CheckoutError::Validation(message) => {
             assert!(
                 message.contains("not compatible with delivery group bulky"),
@@ -580,7 +580,7 @@ async fn complete_checkout_rejects_channel_hidden_inventory_on_deny_policy() {
         .await
         .expect_err("checkout must reject cart with channel-hidden deny-policy inventory");
 
-    match error {
+    match checkout_error(error) {
         CheckoutError::Validation(message) => {
             assert!(
                 message.contains("does not have enough available inventory for the cart channel"),
@@ -592,7 +592,7 @@ async fn complete_checkout_rejects_channel_hidden_inventory_on_deny_policy() {
 }
 
 #[tokio::test]
-async fn complete_checkout_allows_backorder_variant_when_channel_inventory_hidden() {
+async fn staged_checkout_backorder_requires_a_channel_visible_reservation_location() {
     let (db, cart_service, checkout, fulfillment) = setup().await;
     let tenant_id = Uuid::new_v4();
     let actor_id = Uuid::new_v4();
@@ -748,25 +748,49 @@ async fn complete_checkout_allows_backorder_variant_when_channel_inventory_hidde
         .await
         .unwrap();
 
-    // Checkout must succeed: backorder policy bypasses inventory availability check
-    let completed = checkout
-        .complete_checkout(
-            tenant_id,
-            actor_id,
-            CompleteCheckoutInput {
-                cart_id: cart.id,
-                shipping_option_id: None,
-                shipping_selections: None,
-                region_id: None,
-                country_code: None,
-                locale: None,
-                create_fulfillment: true,
-                metadata: serde_json::json!({ "flow": "channel-backorder-test" }),
-            },
-        )
+    // Backorder permits zero physical stock, not a reservation in a foreign-channel location.
+    let input = CompleteCheckoutInput {
+        cart_id: cart.id,
+        shipping_option_id: None,
+        shipping_selections: None,
+        region_id: None,
+        country_code: None,
+        locale: None,
+        create_fulfillment: true,
+        metadata: serde_json::json!({"flow": "channel-backorder-test"}),
+    };
+    let denied = checkout
+        .complete_checkout(tenant_id, actor_id, input.clone())
         .await
-        .expect("backorder variant checkout must succeed even with channel-hidden stock location");
-
+        .expect_err("no channel-visible allocation location must refuse checkout");
+    match denied {
+        rustok_commerce::RecoveringStagedCheckoutError::Staged(
+            rustok_commerce::StagedCheckoutError::Pipeline(
+                rustok_commerce::CheckoutStagePipelineError::OrderStage(stage),
+            ),
+        ) => assert!(matches!(stage.as_ref(),
+            rustok_commerce::CheckoutOrderStageError::Inventory(
+                rustok_commerce::CheckoutInventoryExecutionError::Boundary { code, retryable: false, .. }
+            ) if code == "inventory.insufficient_inventory")),
+        other => panic!("expected owner reservation refusal, got {other:?}"),
+    }
+    assert!(
+        PaymentService::new(db.clone())
+            .find_latest_collection_by_cart(tenant_id, cart.id)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    // Restore an eligible location without adding stock. A new explicit command
+    // may now create the durable backorder reservation.
+    set_stock_location_channel_visibility(&db, tenant_id, &[channel_slug.as_str()]).await;
+    let mut input = input;
+    input.metadata =
+        serde_json::json!({"flow":"channel-backorder-test", "attempt":"visible-location"});
+    let completed = checkout
+        .complete_checkout(tenant_id, actor_id, input)
+        .await
+        .expect("backorder with an eligible location must succeed even at zero stock");
     assert_eq!(completed.cart.status, "completed");
     assert_eq!(completed.order.status, "paid");
     assert_eq!(completed.order.line_items.len(), 1);
@@ -921,12 +945,12 @@ async fn complete_checkout_accepts_variant_when_stock_location_visible_for_cart_
         .await
         .unwrap_err();
     assert!(
-        matches!(error, rustok_commerce::services::CheckoutError::BoundaryFailure {
+        matches!(checkout_error(error), rustok_commerce::services::CheckoutError::BoundaryFailure {
         code, retryable: true, ..
     } if code == "commerce.checkout_channel_provider_unavailable")
     );
     let after = cart_service.get_cart(tenant_id, cart.id).await.unwrap();
-    assert_eq!(after.status, "active");
+    assert_eq!(after.status, "checking_out");
     assert_eq!(after.line_items.len(), cart.line_items.len());
     assert_eq!(after.total_amount, cart.total_amount);
     let checkout = checkout.with_stored_channel_admission(Some(

@@ -96,6 +96,39 @@ fn build_schema(
     // weakening the production identity check or letting a raw schema reconstruct an owner.
     request_context.user_id = auth.as_ref().map(|auth| auth.user_id);
     let host = rustok_api::HostRuntimeContext::new(db.clone())
+        .with_shared_value(rustok_payment::in_process_payment_collection_port(
+            db.clone(),
+        ))
+        .with_shared_value(
+            rustok_payment::in_process_payment_admin_collection_command_port(
+                db.clone(),
+                rustok_payment::providers::PaymentProviderRegistry::with_manual_provider(),
+                rustok_commerce::checkout_execution_admission_port(db.clone()),
+            ),
+        )
+        .with_shared_value(
+            rustok_payment::in_process_payment_admin_refund_command_port(
+                db.clone(),
+                rustok_payment::providers::PaymentProviderRegistry::with_manual_provider(),
+            ),
+        )
+        .with_shared_value(rustok_payment::in_process_payment_admin_read_port(
+            db.clone(),
+        ))
+        .with_shared_value(rustok_payment::in_process_payment_order_read_port(
+            db.clone(),
+        ))
+        .with_shared_value(rustok_payment::in_process_payment_cart_read_port(
+            db.clone(),
+        ))
+        .with_shared_value(rustok_order::in_process_order_read_port(
+            db.clone(),
+            event_bus.clone(),
+        ))
+        .with_shared_value(rustok_order::in_process_order_post_order_command_port(
+            db.clone(),
+            event_bus.clone(),
+        ))
         .with_shared_value(rustok_customer::in_process_customer_read_port(db.clone()))
         .with_shared_value(
             rustok_api::module_policy::SharedModuleEffectivePolicyReader(std::sync::Arc::new(

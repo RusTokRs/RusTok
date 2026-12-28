@@ -5,11 +5,11 @@ use std::time::Duration;
 use rustok_api::{PLATFORM_FALLBACK_LOCALE, PortActor, PortContext};
 use rustok_core::events::TransactionalEventBus;
 use rustok_fulfillment_ports::CheckoutFulfillmentExecutionPort as CanonicalCheckoutFulfillmentExecutionPort;
-use rustok_order::{
+use rustok_order_ports::{
     CheckoutOrderPaymentSettlementPort as CanonicalCheckoutOrderPaymentSettlementPort,
     OrderResponse,
 };
-use rustok_payment::{PaymentCollectionResponse, PaymentCollectionStatusKind};
+use rustok_payment_ports::{PaymentCollectionResponse, PaymentCollectionStatusKind};
 use serde_json::Value;
 use thiserror::Error;
 use uuid::Uuid;
@@ -27,7 +27,7 @@ use fulfillment_execution_port::{
 };
 use order_payment_settlement_port::{
     CheckoutOrderPaymentSettlementPort, OrderLineItemResponse, SettleCheckoutOrderPaymentRequest,
-    in_process_checkout_order_payment_settlement_port, wrap_checkout_order_payment_settlement_port,
+    wrap_checkout_order_payment_settlement_port,
 };
 use owner_execution_boundary::{BoundaryPortError, public_message};
 
@@ -363,11 +363,10 @@ mod order_payment_settlement_port {
     use std::sync::Arc;
 
     use ::rustok_api::PortContext;
-    use ::rustok_core::events::TransactionalEventBus;
 
     use super::owner_execution_boundary::{BoundaryPortError, sanitize_owner_error};
 
-    pub use ::rustok_order::{
+    pub use ::rustok_order_ports::{
         OrderLineItemResponse, OrderResponse, SettleCheckoutOrderPaymentRequest,
     };
 
@@ -381,7 +380,7 @@ mod order_payment_settlement_port {
     }
 
     struct SanitizingCheckoutOrderPaymentSettlementPort {
-        inner: Arc<dyn ::rustok_order::CheckoutOrderPaymentSettlementPort>,
+        inner: Arc<dyn ::rustok_order_ports::CheckoutOrderPaymentSettlementPort>,
     }
 
     #[async_trait::async_trait]
@@ -407,17 +406,8 @@ mod order_payment_settlement_port {
         }
     }
 
-    pub fn in_process_checkout_order_payment_settlement_port(
-        db: sea_orm::DatabaseConnection,
-        event_bus: TransactionalEventBus,
-    ) -> Arc<dyn CheckoutOrderPaymentSettlementPort> {
-        wrap_checkout_order_payment_settlement_port(
-            ::rustok_order::in_process_checkout_order_payment_settlement_port(db, event_bus),
-        )
-    }
-
     pub(crate) fn wrap_checkout_order_payment_settlement_port(
-        inner: Arc<dyn ::rustok_order::CheckoutOrderPaymentSettlementPort>,
+        inner: Arc<dyn ::rustok_order_ports::CheckoutOrderPaymentSettlementPort>,
     ) -> Arc<dyn CheckoutOrderPaymentSettlementPort> {
         Arc::new(SanitizingCheckoutOrderPaymentSettlementPort { inner })
     }
@@ -453,7 +443,7 @@ pub type CheckoutFulfillmentStageResult<T> = Result<T, CheckoutFulfillmentStageE
 
 pub struct CheckoutFulfillmentStageExecutor {
     fulfillment_port: Arc<dyn CheckoutFulfillmentExecutionPort>,
-    order_payment_port: Arc<dyn CheckoutOrderPaymentSettlementPort>,
+    order_payment_port: Option<Arc<dyn CheckoutOrderPaymentSettlementPort>>,
     operation_journal: CheckoutOperationJournal,
     lease_seconds: i64,
     port_deadline: Duration,
@@ -464,13 +454,11 @@ impl CheckoutFulfillmentStageExecutor {
         db: sea_orm::DatabaseConnection,
         event_bus: TransactionalEventBus,
         fulfillment_port: Arc<dyn CanonicalCheckoutFulfillmentExecutionPort>,
+        order_payment_port: Option<Arc<dyn CanonicalCheckoutOrderPaymentSettlementPort>>,
     ) -> Self {
         Self {
             fulfillment_port: wrap_checkout_fulfillment_execution_port(fulfillment_port),
-            order_payment_port: in_process_checkout_order_payment_settlement_port(
-                db.clone(),
-                event_bus.clone(),
-            ),
+            order_payment_port: order_payment_port.map(wrap_checkout_order_payment_settlement_port),
             operation_journal: CheckoutOperationJournal::new(db, event_bus),
             lease_seconds: DEFAULT_CHECKOUT_LEASE_SECONDS,
             port_deadline: Duration::from_secs(FULFILLMENT_EXECUTION_PORT_DEADLINE_SECONDS),
@@ -482,14 +470,6 @@ impl CheckoutFulfillmentStageExecutor {
         fulfillment_port: Arc<dyn CanonicalCheckoutFulfillmentExecutionPort>,
     ) -> Self {
         self.fulfillment_port = wrap_checkout_fulfillment_execution_port(fulfillment_port);
-        self
-    }
-
-    pub fn with_order_payment_port(
-        mut self,
-        order_payment_port: Arc<dyn CanonicalCheckoutOrderPaymentSettlementPort>,
-    ) -> Self {
-        self.order_payment_port = wrap_checkout_order_payment_settlement_port(order_payment_port);
         self
     }
 
@@ -520,6 +500,7 @@ impl CheckoutFulfillmentStageExecutor {
 
             match operation.stage.as_str() {
                 stage if stage == CheckoutOperationStage::PaymentCaptured.as_str() => {
+                    self.require_order_payment_port()?;
                     let fulfillments = self.ensure_fulfillments(tenant_id, &state).await?;
                     let paid_order = self.settle_paid_order(tenant_id, actor_id, &state).await?;
                     self.operation_journal
@@ -683,6 +664,19 @@ impl CheckoutFulfillmentStageExecutor {
             })
     }
 
+    fn require_order_payment_port(
+        &self,
+    ) -> CheckoutFulfillmentStageResult<&dyn CheckoutOrderPaymentSettlementPort> {
+        self.order_payment_port
+            .as_deref()
+            .ok_or_else(|| CheckoutFulfillmentStageError::Boundary {
+                stage: "settle_order_payment",
+                code: "order.checkout_payment_settlement_unavailable".into(),
+                message: "checkout Order payment settlement is temporarily unavailable".into(),
+                retryable: true,
+            })
+    }
+
     async fn settle_paid_order(
         &self,
         tenant_id: Uuid,
@@ -702,28 +696,49 @@ impl CheckoutFulfillmentStageExecutor {
             state.plan.payload.context.locale.as_str(),
             self.port_deadline,
         );
-        self.order_payment_port
-            .settle_checkout_payment(
-                order_context.clone(),
-                SettleCheckoutOrderPaymentRequest {
-                    checkout_operation_id: state.operation_id,
-                    cart_id: state.payment_collection.cart_id.ok_or_else(|| {
-                        CheckoutFulfillmentStageError::Conflict(
-                            "captured payment collection has no checkout cart identity".to_string(),
-                        )
-                    })?,
-                    order_id: state.order.id,
-                    payment_collection_id: state.payment_collection.id,
-                    payment_reference,
-                    payment_method,
-                    locale: Some(state.plan.payload.context.locale.clone()),
-                    fallback_locale: Some(state.plan.payload.context.default_locale.clone()),
-                },
-            )
+        let request = SettleCheckoutOrderPaymentRequest {
+            checkout_operation_id: state.operation_id,
+            cart_id: state.payment_collection.cart_id.ok_or_else(|| {
+                CheckoutFulfillmentStageError::Conflict(
+                    "captured payment collection has no checkout cart identity".to_string(),
+                )
+            })?,
+            order_id: state.order.id,
+            payment_collection_id: state.payment_collection.id,
+            payment_reference,
+            payment_method,
+            locale: Some(state.plan.payload.context.locale.clone()),
+            fallback_locale: Some(state.plan.payload.context.default_locale.clone()),
+        };
+        let settled = self
+            .require_order_payment_port()?
+            .settle_checkout_payment(order_context, request.clone())
             .await
             .map_err(|error| {
                 fulfillment_stage_boundary_error("rustok_order", "settle_order_payment", error)
-            })
+            })?;
+        rustok_order_ports::validate_checkout_payment_settlement_response(
+            tenant_id, &request, &settled,
+        )
+        .map_err(|error| CheckoutFulfillmentStageError::Boundary {
+            stage: "settle_order_payment",
+            code: error.code,
+            message: "checkout Order payment settlement requires reconciliation".into(),
+            retryable: false,
+        })?;
+        if settled.currency_code != state.order.currency_code
+            || settled.total_amount != state.order.total_amount
+            || settled.channel_id != state.order.channel_id
+            || settled.customer_id != state.order.customer_id
+        {
+            return Err(CheckoutFulfillmentStageError::Boundary {
+                stage: "settle_order_payment",
+                code: "order.checkout_payment_settlement_response_invalid".into(),
+                message: "checkout Order payment settlement requires reconciliation".into(),
+                retryable: false,
+            });
+        }
+        Ok(settled)
     }
 }
 

@@ -47,13 +47,12 @@ const operationErrors = read(
   "crates/modules/rustok-commerce/src/services/checkout_operation.rs",
 );
 const compensationErrors = read(
-  "crates/modules/rustok-commerce/src/services/checkout_compensation.rs",
+  "crates/modules/rustok-commerce/src/services/checkout_compensation_owner_ports.rs",
 );
 const reservationErrors = read(
   "crates/modules/rustok-commerce/src/services/checkout_inventory_reservation_journal.rs",
 );
 const paymentErrors = read("crates/modules/rustok-payment/src/error.rs");
-const orderErrors = read("crates/modules/rustok-order/src/error.rs");
 const paymentOrchestration = read(
   "crates/modules/rustok-commerce/src/services/payment_orchestration.rs",
 );
@@ -133,7 +132,7 @@ const requireEveryVariant = (variants, content, enumName, target, label) => {
   }
 };
 
-const controllerImports = between(controller, "use super::{", "use crate::{", "controller imports");
+const controllerImports = between(controller, "use crate::controllers::{", "use crate::{", "controller imports");
 const boundaryConstants = between(
   controller,
   "const ADMIN_CHECKOUT_OPERATION_OWNER:",
@@ -268,37 +267,7 @@ const boundaryOwner = between(
 );
 const sweepMapper = from(controller, "fn map_sweep_error(", "checkout sweep mapper");
 
-const paymentPolicy = between(
-  adminMod,
-  "pub(crate) fn payment_error_policy(",
-  "pub(crate) fn reserved_refund_error_policy(",
-  "shared admin payment policy",
-);
-const reservedRefundPolicy = between(
-  adminMod,
-  "pub(crate) fn reserved_refund_error_policy(",
-  "pub(crate) fn payment_orchestration_error_policy(",
-  "shared admin reserved refund policy",
-);
-const orchestrationPolicy = between(
-  adminMod,
-  "pub(crate) fn payment_orchestration_error_policy(",
-  "pub(crate) fn map_payment_orchestration_error(",
-  "shared admin payment orchestration policy",
-);
-const orderPolicy = between(
-  adminMod,
-  "pub(crate) fn order_error_policy(",
-  "pub(crate) fn map_order_error(",
-  "shared admin order policy",
-);
-const orderMapper = between(
-  adminMod,
-  "pub(crate) fn map_order_error(",
-  "pub(crate) fn map_post_order_orchestration_error(",
-  "shared admin order mapper",
-);
-
+const paymentPolicy = read("crates/modules/rustok-commerce/src/controllers/admin/payments_owner_reads.rs");
 // --- Boundary constants, context, and shared policy wiring --------------------------------------
 
 for (const [value, label] of [
@@ -383,14 +352,10 @@ for (const [value, label] of [
 ]) requireText(shapeHelpers, value, label);
 
 for (const [value, label] of [
-  ["AdminErrorPolicy,", "shared admin policy type import"],
-  ["payment_error_policy,", "shared payment policy import"],
-  ["payment_orchestration_error_policy,", "shared payment orchestration policy import"],
-  ["order_error_policy,", "shared order policy import"],
+  ["admin::AdminErrorPolicy,", "shared admin policy type import"],
 ]) requireText(controllerImports, value, label);
 
 for (const [value, label] of [
-  ["use rustok_order::error::OrderError;", "typed order error import"],
   ["use rustok_payment::error::PaymentError;", "typed payment error import"],
   ["use sea_orm::DbErr;", "typed sweep database import"],
   ["CheckoutCompensationError,", "typed compensation error import"],
@@ -518,7 +483,7 @@ const routes = [
     permission: "[Permission::ORDERS_READ]",
     identity: "tenant.id, auth.user_id, None,",
     operation: '"list_checkout_operations"',
-    serviceCall: ".list_by_status(",
+    serviceCall: "list_checkout_operations_by_status(",
     mapper: "map_operation_error(",
     addressable: false,
   },
@@ -538,7 +503,7 @@ const routes = [
     permission: "[Permission::ORDERS_READ]",
     identity: "tenant.id, auth.user_id, Some(id),",
     operation: '"list_checkout_reconciliation_actions"',
-    serviceCall: ".list_actions(",
+    serviceCall: "read_reconciliation_actions_for_operator(",
     mapper: "map_reconciliation_error(",
     addressable: true,
   },
@@ -601,9 +566,10 @@ requireText(
 );
 requireText(
   reconciliationActionRoute,
-  "Ok((StatusCode::CREATED, Json(map_reconciliation_action(record))))",
+  "Json(map_reconciliation_action(record, None))",
   "reconciliation created response",
 );
+requireText(reconciliationActionRoute, "StatusCode::CREATED,", "reconciliation created status");
 
 requireCount(
   controller,
@@ -614,10 +580,10 @@ requireCount(
 
 for (const [value, label] of [
   [
-    ".with_payment_provider_registry(runtime.payment_provider_registry())",
-    "provider registry forwarding",
+    "runtime.selected_payment_compensation_port()",
+    "selected Payment owner forwarding",
   ],
-  ["in_process_cart_checkout_port(runtime.db_clone())", "cart checkout port forwarding"],
+  ["runtime.selected_order_compensation_port()", "selected Order owner forwarding"],
   ['format!(\n                "admin-checkout-compensation:{}:{}"', "compensation lease owner"],
   ['format!("admin:{}", auth.user_id)', "sweep worker identity"],
   ["input.limit", "sweep limit forwarding"],
@@ -633,9 +599,9 @@ const operationVariants = enumVariants(
   "CheckoutOperationError",
   "checkout operation error enum",
 );
-if (operationVariants.length !== 6) {
+if (operationVariants.length !== 7) {
   failures.push(
-    `checkout operation error enum: expected 6 variants, found ${operationVariants.length}`,
+    `checkout operation error enum: expected 7 variants, found ${operationVariants.length}`,
   );
 }
 requireEveryVariant(
@@ -658,6 +624,7 @@ for (const [value, label] of [
   ['"internal_error"', "operation internal code"],
   ['"checkout_operation_event_failed"', "operation event code"],
   ['"checkout_operation_cart_unverified"', "Cart owner verification code"],
+  ['"checkout_operation_order_unverified"', "Order owner verification code"],
   ['"Checkout operation not found"', "static operation not-found message"],
   [
     '"Checkout operation conflicts with the current state"',
@@ -677,101 +644,25 @@ requireText(operationMapper, '"rustok_commerce.checkout_operation"', "operation 
 
 // --- Shared admin policies ----------------------------------------------------------------------
 
-const paymentVariants = enumVariants(paymentErrors, "PaymentError", "payment error enum");
-if (paymentVariants.length !== 11) {
-  failures.push(`payment error enum: expected 11 variants, found ${paymentVariants.length}`);
+// Active transport maps selected PortError, not an unused native classifier.
+for (const marker of [
+  "fn payment_command_error_policy(", "PortErrorKind::Validation", "PortErrorKind::NotFound",
+  "PortErrorKind::Conflict", "PortErrorKind::Forbidden", "PortErrorKind::Unavailable",
+  "PortErrorKind::Timeout", "PortErrorKind::InvariantViolation",
+  "payment.refund_reserved_reconciliation_required", "payment.refund_reserved_provider_unavailable",
+  "commerce_admin_refund_reconciliation_required", "commerce_admin_refund_provider_unavailable",
+  "commerce_admin_payment_provider_invalid_response", "commerce_admin_payment_reconciliation_required",
+  "commerce_admin_payment_provider_not_configured", "commerce_admin_payment_storage_unavailable",
+]) requireText(paymentPolicy, marker, "selected Payment transport policy");
+for (const retired of ["fn payment_error_policy(", "fn reserved_refund_error_policy(", "fn payment_orchestration_error_policy("])
+  forbidText(adminMod, retired, "retired native Payment mapper");
+
+// The former raw Order Error classifier has no serving callers; only typed
+// selected owner PortError can cross the Commerce boundary.
+for (const retired of ["OrderError::", "fn order_error_policy(", "fn map_order_error(", "use rustok_order::error::OrderError;"]) {
+  forbidText(adminMod, retired, "retired native Order error mapper");
+  forbidText(controller, retired, "retired native Order error mapper");
 }
-requireEveryVariant(
-  paymentVariants,
-  paymentPolicy,
-  "PaymentError",
-  paymentPolicy,
-  "shared admin payment policy",
-);
-forbidText(paymentPolicy, "        _ =>", "wildcard in the shared payment policy");
-
-for (const [value, label] of [
-  ['"commerce_admin_not_found"', "payment not-found code"],
-  ['"Commerce resource not found"', "payment not-found message"],
-  ['"commerce_admin_payment_invalid"', "payment invalid code"],
-  ['"commerce_admin_payment_state_conflict"', "payment conflict code"],
-  ['"commerce_admin_payment_provider_unavailable"', "payment provider unavailable code"],
-  ['"commerce_admin_payment_provider_invalid_response"', "payment provider response code"],
-  ['"commerce_admin_payment_reconciliation_required"', "payment reconciliation code"],
-  ['"commerce_admin_payment_provider_not_configured"', "payment provider configuration code"],
-  ['"commerce_admin_payment_storage_unavailable"', "payment storage code"],
-  ["StatusCode::BAD_GATEWAY", "payment invalid-response status"],
-]) requireText(paymentPolicy, value, label);
-
-for (const [value, label] of [
-  ["PaymentError::ProviderOutcomeUnknown { .. }", "reserved unknown-outcome variant"],
-  ["PaymentError::ProviderInvalidResponse { .. }", "reserved invalid-response variant"],
-  ["PaymentError::ProviderUnavailable { .. }", "reserved unavailable variant"],
-  ['"commerce_admin_refund_reconciliation_required"', "reserved refund reconciliation code"],
-  [
-    '"Refund remains reserved while the provider outcome is reconciled"',
-    "reserved refund reconciliation message",
-  ],
-  ['"commerce_admin_refund_provider_unavailable"', "reserved refund retry code"],
-  [
-    '"Refund remains reserved and the provider operation may be retried safely"',
-    "reserved refund retry message",
-  ],
-  ["other => payment_error_policy(other)", "reserved refund fallback to the payment policy"],
-]) requireText(reservedRefundPolicy, value, label);
-
-const orchestrationVariants = enumVariants(
-  paymentOrchestration,
-  "PaymentOrchestrationError",
-  "payment orchestration error enum",
-);
-if (orchestrationVariants.length !== 3) {
-  failures.push(
-    `payment orchestration error enum: expected 3 variants, found ${orchestrationVariants.length}`,
-  );
-}
-requireEveryVariant(
-  orchestrationVariants,
-  orchestrationPolicy,
-  "PaymentOrchestrationError",
-  orchestrationPolicy,
-  "shared admin payment orchestration policy",
-);
-forbidText(orchestrationPolicy, "        _ =>", "wildcard in the orchestration policy");
-
-for (const [value, label] of [
-  ["(payment_error_policy(source), \"rustok_payment\")", "orchestration payment policy handoff"],
-  ["reserved_refund_error_policy(source),", "orchestration reserved refund handoff"],
-  ['"rustok_payment.refund_reservation"', "reserved refund source owner"],
-]) requireText(orchestrationPolicy, value, label);
-
-const orderVariants = enumVariants(orderErrors, "OrderError", "order error enum");
-requireEveryVariant(
-  orderVariants,
-  orderPolicy,
-  "OrderError",
-  orderPolicy,
-  "shared admin order policy",
-);
-forbidText(orderPolicy, "        _ =>", "wildcard in the shared order policy");
-
-for (const [value, label] of [
-  ['"commerce_admin_order_invalid"', "order invalid code"],
-  ['"commerce_admin_order_state_conflict"', "order conflict code"],
-  ['"commerce_admin_order_storage_unavailable"', "order storage code"],
-  ['"commerce_admin_order_failed"', "order fail-closed code"],
-  ['"Order request is invalid"', "static order invalid message"],
-  ['"Commerce resource not found"', "static order not-found message"],
-  ['"Order operation conflicts with the current state"', "static order conflict message"],
-  ['"Order storage is temporarily unavailable"', "static order storage message"],
-  ['"Order operation could not be completed safely"', "static order fail-closed message"],
-]) requireText(orderPolicy, value, label);
-
-requireText(
-  orderMapper,
-  'admin_public_error("rustok_order", error_kind, status, code, message)',
-  "order mapper keeps the shared admin public error helper",
-);
 
 // --- Compensation mapper ------------------------------------------------------------------------
 
@@ -783,9 +674,6 @@ const compensationVariants = enumVariants(
 for (const required of [
   "Operation",
   "ReservationJournal",
-  "Payment",
-  "PaymentOrchestration",
-  "Order",
   "ManualReconciliation",
   "Conflict",
   "Boundary",
@@ -807,14 +695,9 @@ forbidText(compensationMapper, "        _ =>", "wildcard in the compensation map
 for (const [value, label] of [
   ["adopt_operation_error_identity(&mut context, source)", "operation identity adoption"],
   ["adopt_reservation_error_identity(&mut context, source)", "reservation identity adoption"],
-  ["adopt_payment_error_identity(&mut context, source)", "payment identity adoption"],
-  ["adopt_order_error_identity(&mut context, source)", "order identity adoption"],
   ["checkout_operation_error_policy(source)", "operation policy handoff"],
   ['"rustok_commerce.checkout_operation"', "operation source owner"],
   ['"rustok_commerce.checkout_inventory_reservation"', "reservation source owner"],
-  ["(payment_error_policy(source), \"rustok_payment\")", "payment policy handoff"],
-  ["payment_orchestration_error_policy(source)", "payment orchestration policy handoff"],
-  ["(order_error_policy(source), \"rustok_order\")", "order policy handoff"],
   ['"checkout_reconciliation_required"', "manual reconciliation code"],
   ['"Checkout requires manual reconciliation"', "static manual reconciliation message"],
   ['"checkout_compensation_conflict"', "compensation conflict code"],
@@ -838,8 +721,8 @@ for (const [value, label] of [
 requireCount(
   compensationMapper,
   /CheckoutCompensationError::Boundary \{/g,
-  2,
-  "retryable and terminal boundary branches",
+  4,
+  "missing Order/Payment, retryable and terminal boundary branches",
 );
 
 for (const [value, label] of [
@@ -868,13 +751,8 @@ for (const [value, label] of [
    "payment identity projection"],
   ["PaymentError::RefundNotFound(id) => context.refund_id = Some(*id)",
    "refund identity projection"],
-  ["fn adopt_order_error_identity(", "order identity adoption helper"],
-  ["OrderError::OrderNotFound(id) => context.order_id = Some(*id)", "order identity projection"],
-  ["OrderError::OrderReturnNotFound(id) => context.order_return_id = Some(*id)",
-   "order return identity projection"],
-  ["OrderError::OrderChangeNotFound(id) => context.order_change_id = Some(*id)",
-   "order change identity projection"],
 ]) requireTextNormalized(identityAdoption, value, label);
+forbidText(controller, "fn adopt_order_error_identity(", "retired native Order diagnostic identity");
 
 // --- Reconciliation policy and mapper -----------------------------------------------------------
 

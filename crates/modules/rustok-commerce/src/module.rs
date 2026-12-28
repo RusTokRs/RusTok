@@ -78,11 +78,7 @@ impl RusToKModule for CommerceModule {
             };
             registry.register(services::MarketplacePaidOrderFinancialHandler::new(
                 ctx.db.clone(),
-                event_bus,
-                financial_runtime.ledger_port(),
-                ctx.extensions
-                    .get::<rustok_order::OrderServiceRuntime>()
-                    .cloned(),
+                financial_runtime.paid_event_inbox(ctx.db.clone(), event_bus),
             ));
         }
     }

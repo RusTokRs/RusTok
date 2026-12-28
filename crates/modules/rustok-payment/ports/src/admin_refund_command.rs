@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use async_trait::async_trait;
 use rustok_api::{PortContext, PortError};
 use serde::{Deserialize, Serialize};
@@ -60,4 +62,77 @@ pub struct CancelAdminRefundRequest {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RetryRefundProviderRequest {
     pub refund_id: Uuid,
+}
+
+/// Selected portable Payment capability. Withdrawal never reconstructs an owner.
+#[derive(Clone)]
+pub struct PaymentAdminRefundCommandRuntime {
+    command_port: Option<Arc<dyn PaymentAdminRefundCommandPort>>,
+}
+
+impl PaymentAdminRefundCommandRuntime {
+    pub fn new(command_port: Arc<dyn PaymentAdminRefundCommandPort>) -> Self {
+        Self {
+            command_port: Some(command_port),
+        }
+    }
+
+    pub fn unavailable() -> Self {
+        Self { command_port: None }
+    }
+
+    pub fn selected_command_port(&self) -> Option<Arc<dyn PaymentAdminRefundCommandPort>> {
+        self.command_port.clone()
+    }
+
+    pub fn command_port(&self) -> Arc<dyn PaymentAdminRefundCommandPort> {
+        self.selected_command_port()
+            .unwrap_or_else(|| Arc::new(UnavailablePaymentAdminRefundCommandPort))
+    }
+}
+
+struct UnavailablePaymentAdminRefundCommandPort;
+
+#[async_trait]
+impl PaymentAdminRefundCommandPort for UnavailablePaymentAdminRefundCommandPort {
+    async fn create_refund(
+        &self,
+        _context: PortContext,
+        _request: CreateAdminRefundRequest,
+    ) -> Result<RefundResponse, PortError> {
+        Err(PortError::unavailable(
+            "payment.admin_refund_command_unavailable",
+            "Selected Payment capability is unavailable",
+        ))
+    }
+    async fn complete_refund(
+        &self,
+        _context: PortContext,
+        _request: CompleteAdminRefundRequest,
+    ) -> Result<RefundResponse, PortError> {
+        Err(PortError::unavailable(
+            "payment.admin_refund_command_unavailable",
+            "Selected Payment capability is unavailable",
+        ))
+    }
+    async fn retry_refund_provider(
+        &self,
+        _context: PortContext,
+        _request: RetryRefundProviderRequest,
+    ) -> Result<RefundResponse, PortError> {
+        Err(PortError::unavailable(
+            "payment.admin_refund_command_unavailable",
+            "Selected Payment capability is unavailable",
+        ))
+    }
+    async fn cancel_refund(
+        &self,
+        _context: PortContext,
+        _request: CancelAdminRefundRequest,
+    ) -> Result<RefundResponse, PortError> {
+        Err(PortError::unavailable(
+            "payment.admin_refund_command_unavailable",
+            "Selected Payment capability is unavailable",
+        ))
+    }
 }

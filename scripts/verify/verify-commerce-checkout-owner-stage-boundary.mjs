@@ -6,7 +6,7 @@
  * rejection is projected onto a sanitized stage boundary before the stage mapper
  * sees it:
  *
- * - order: `CheckoutOrderRecoveryAdapter` (owner policy + bounded `PortError`),
+ * - order: selected `CheckoutOrderProjectionReadPort` (owner policy + bounded `PortError`),
  *   projected by `CheckoutOrderStageError::owner_read_failure`;
  * - payment and fulfillment: sanitizing owner adapters mounted by the stage
  *   facades;
@@ -51,6 +51,7 @@ const fulfillmentStageFacade = read(
 const pipeline = read(
   "crates/modules/rustok-commerce/src/services/checkout_stage_pipeline_owner_ports.rs",
 );
+const orderContract = read("crates/modules/rustok-order/ports/src/checkout.rs");
 const orderCompletionOwner = read("crates/modules/rustok-order/src/ports.rs");
 const orderRecoveryOwner = read("crates/modules/rustok-order/src/checkout_order_recovery.rs");
 const paymentOwner = read("crates/modules/rustok-payment/src/checkout_execution/types.rs");
@@ -83,7 +84,7 @@ for (const [source, label, required] of [
     orderStageFacade,
     "order stage",
     [
-      "order_recovery: CheckoutOrderRecoveryAdapter",
+      "order_projection: Arc<dyn CheckoutOrderProjectionReadPort>",
       "read_checkout_order(",
       "ReadCheckoutOrderProjectionRequest {",
       "fn owner_read_failure(",
@@ -169,7 +170,7 @@ for (const [source, label] of [
 
 for (const [source, label, port, operation] of [
   [
-    orderCompletionOwner,
+    orderContract,
     "order completion owner",
     "CheckoutCompletionPort",
     "complete_checkout(",
@@ -187,16 +188,38 @@ for (const [source, label, port, operation] of [
     "ensure_checkout_fulfillments(",
   ],
   [
-    orderSettlementOwner,
+    orderContract,
     "order settlement owner",
     "CheckoutOrderPaymentSettlementPort",
-    "mark_paid(",
+    "settle_checkout_payment(",
   ],
 ]) {
   requireText(source, `trait ${port}`, label);
   requireText(source, operation, label);
 }
 
+requireText(orderCompletionOwner, "pub use rustok_order_ports::{", "single defining Order completion identity");
+forbidText(orderCompletionOwner, "pub trait CheckoutCompletionPort", "single defining Order completion identity");
+requireText(orderSettlementOwner, "pub use rustok_order_ports::{", "single defining Order settlement identity");
+forbidText(orderSettlementOwner, "pub trait CheckoutOrderPaymentSettlementPort", "single defining Order settlement identity");
+requireText(orderSettlementOwner, "mark_paid(", "native Order payment settlement");
+requireText(fulfillmentStageFacade, "rustok_order_ports::CheckoutOrderPaymentSettlementPort", "Commerce consumes portable settlement contract");
+for (const source of [fulfillmentStageFacade, pipeline]) {
+  forbidText(source, "rustok_order::in_process_checkout_order_payment_settlement_port", "Commerce must not construct a local settlement writer");
+  forbidText(source, "rustok_order::InProcessCheckoutOrderPaymentSettlementPort", "Commerce must not construct a local settlement writer");
+}
+requireText(fulfillmentStageFacade, "rustok_order_ports::validate_checkout_payment_settlement_response", "selected settlement response correlation");
+requireText(fulfillmentStageFacade, "self.require_order_payment_port()?;", "settlement withdrawal refuses before fulfillment effects");
+requireText(storefrontCheckout, "runtime.selected_checkout_order_settlement()", "fresh checkout requires selected settlement");
+requireText(storefrontCheckout, "read_completed_checkout(", "completed receipt can be read with a withheld writer");
+requireText(hostComposition, "host.shared_get::<Option<Settlement>>()", "authoritative optional host settlement selection");
+requireText(hostComposition, "binding.checkout_payment_settlement()", "public registration selects settlement");
+requireText(hostComposition, "rustok_order::InProcessCheckoutOrderPaymentSettlementPort::new_with_runtime(", "native settlement factory belongs to host");
+requireText(storefrontCheckout, "runtime.selected_checkout_order_lifecycle()", "fresh checkout requires selected lifecycle and identity bundle");
+requireText(hostComposition, "host.shared_get::<Option<OrderLifecycle>>()", "authoritative optional lifecycle selection");
+requireText(hostComposition, "binding.checkout_order_lifecycle()", "public registration selects lifecycle");
+requireText(hostComposition, "rustok_order::in_process_checkout_order_lifecycle_binding(", "native lifecycle factory only at host");
+forbidText(pipeline, "with_order_native_runtime(", "staged pipeline cannot reconstruct native Order writers");
 requireText(fulfillmentNative, "pub use rustok_fulfillment_ports::{", "single defining Fulfillment port identity");
 forbidText(fulfillmentNative, "pub trait CheckoutFulfillmentExecutionPort", "single defining Fulfillment port identity");
 forbidText(fulfillmentStageFacade, "rustok_fulfillment::in_process_checkout_fulfillment_execution_port", "consumer may not manufacture execution authority");
@@ -227,12 +250,17 @@ requireText(
 );
 
 for (const [value, label] of [
-  ["pub struct CheckoutOrderRecoveryAdapter", "order recovery adapter"],
-  ["recover_existing_checkout(", "order recovery operation"],
+  ["pub struct InProcessCheckoutOrderProjectionReadPort", "order projection reader"],
   ["read_checkout_order(", "order recovery read operation"],
-  ["context.require_policy(PortCallPolicy::write())?;", "order recovery write policy"],
   ["context.require_policy(PortCallPolicy::read())?;", "order recovery read policy"],
 ]) requireText(orderRecoveryOwner, value, label);
+forbidText(orderRecoveryOwner, "recover_existing_checkout(", "obsolete recovery writer");
+forbidText(orderRecoveryOwner, ".confirm_order(", "projection may not confirm Order");
+forbidText(orderStageFacade, "CheckoutOrderRecoveryAdapter", "consumer must not construct reader");
+requireText(orderStageFacade, "validate_checkout_order_projection_response", "selected projection proof");
+requireText(storefrontCheckout, "selected_checkout_order_projection()", "checkout projection authority required");
+requireText(hostComposition, "host.shared_get::<Option<Projection>>()", "authoritative optional projection selection");
+requireText(hostComposition, "binding.checkout_order_projection()", "public registry projection selection");
 
 
 if (failures.length > 0) {

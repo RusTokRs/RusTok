@@ -33,9 +33,6 @@ const orderChangeOrchestration = read(
   "crates/modules/rustok-commerce/src/services/order_change_orchestration.rs",
 );
 const postOrder = read("crates/modules/rustok-commerce/src/services/post_order.rs");
-const paymentOrchestration = read(
-  "crates/modules/rustok-commerce/src/services/payment_orchestration.rs",
-);
 const failures = [];
 
 const requireText = (content, value, label) => {
@@ -107,12 +104,6 @@ const contextConstructor = between(
   "fn optional_uuid_shape(",
   "order-change error context constructor",
 );
-const identityAdoption = between(
-  controller,
-  "fn adopt_order_change_order_error_identity(",
-  "fn map_admin_order_change_port_error(",
-  "order-change identity adoption",
-);
 const orchestrationMapper = between(
   controller,
   "fn map_admin_order_change_orchestration_error(",
@@ -147,19 +138,9 @@ for (const [value, label] of [
   ["refund_id: None,", "refund identity default"],
 ]) requireText(contextConstructor, value, label);
 
-for (const [value, label] of [
-  ["OrderError::OrderNotFound(id) => context.order_id = Some(*id),", "order identity adoption"],
-  [
-    "OrderError::OrderChangeNotFound(id) => context.order_change_id = Some(*id),",
-    "order-change identity adoption",
-  ],
-  [
-    "PaymentError::PaymentCollectionNotFound(id) => context.payment_collection_id = Some(*id),",
-    "payment collection identity adoption",
-  ],
-  ["PaymentError::PaymentNotFound(id) => context.payment_id = Some(*id),", "payment identity adoption"],
-  ["PaymentError::RefundNotFound(id) => context.refund_id = Some(*id),", "refund identity adoption"],
-]) requireText(identityAdoption, value, label);
+for (const retired of ["OrderError::", "PaymentError::", "PaymentOrchestrationError::", "adopt_order_change_order_error_identity", "adopt_order_change_payment_error_identity"]) {
+  forbidText(controller, retired, "retired native error identity path");
+}
 
 // --- Orchestration dispatch --------------------------------------------------------------------
 
@@ -185,27 +166,15 @@ const postOrderVariants = enumVariants(
   "PostOrderOrchestrationError",
   "post-order orchestration error enum",
 );
-if (postOrderVariants.length !== 5) {
+if (postOrderVariants.length !== 2) {
   failures.push(
-    `post-order orchestration error enum: expected 5 variants, found ${postOrderVariants.length}`,
+    `post-order orchestration error enum: expected 2 variants, found ${postOrderVariants.length}`,
   );
 }
 requireEveryVariant(
   postOrderVariants,
   orchestrationMapper,
   "PostOrderOrchestrationError",
-  "order-change orchestration mapper",
-);
-
-const paymentOrchestrationVariants = enumVariants(
-  paymentOrchestration,
-  "PaymentOrchestrationError",
-  "payment orchestration error enum",
-);
-requireEveryVariant(
-  paymentOrchestrationVariants,
-  orchestrationMapper,
-  "PaymentOrchestrationError",
   "order-change orchestration mapper",
 );
 
@@ -228,21 +197,12 @@ for (const [value, label] of [
 ]) requireTextNormalized(applyMapper, value, `apply mapper: ${label}`);
 
 for (const [value, label] of [
-  ["order_error_policy(source)", "order policy handoff"],
-  ["payment_error_policy(source)", "payment policy handoff"],
-  ["reserved_refund_error_policy(source)", "reserved refund policy handoff"],
   ["admin_order_change_port_error_policy(error)", "owner port policy handoff"],
-  ['"rustok_order"', "order source owner"],
-  ['"rustok_payment"', "payment source owner"],
+  ["PostOrderOrchestrationError::OwnerPort { owner, error }", "actual selected owner error"],
+  ["(status, code, message, error_kind, *owner)", "selected source owner"],
   ['"rustok_commerce"', "commerce source owner"],
   ['"commerce_admin_post_order_invalid"', "post-order validation code"],
   ['"Post-order request is invalid"', "post-order validation message"],
-  ["context.refund_id = Some(*refund_id);", "reserved refund identity adoption"],
-  ["adopt_order_change_order_error_identity(&mut context, source);", "order identity adoption call"],
-  [
-    "adopt_order_change_payment_error_identity(&mut context, source);",
-    "payment identity adoption call",
-  ],
 ]) requireText(orchestrationMapper, value, `orchestration mapper: ${label}`);
 
 for (const [value, label] of [
@@ -294,20 +254,11 @@ requireCount(controller, /tracing::error!\(/g, 2, "two owner mapper error lines"
 requireCount(controller, /tracing::debug!\(/g, 1, "one bounded entry line");
 forbidRawContextLogging(failures, controller, "admin order-change controller");
 
-// --- Shared policies ---------------------------------------------------------------------------
-
-for (const [value, label] of [
-  ["pub(crate) fn order_error_policy(", "shared order policy"],
-  ["pub(crate) fn payment_error_policy(", "shared payment policy"],
-  ["pub(crate) fn reserved_refund_error_policy(", "shared reserved refund policy"],
-  ['"commerce_admin_refund_reconciliation_required"', "reserved reconciliation code"],
-  ['"Refund remains reserved while the provider outcome is reconciled"',
-   "reserved reconciliation message"],
-  ['"commerce_admin_refund_provider_unavailable"', "reserved retry code"],
-  ['"Refund remains reserved and the provider operation may be retried safely"',
-   "reserved retry message"],
-]) requireText(adminMod, value, label);
-
+// --- Selected Payment owner policy (no dead native mapper) -------------------
+const paymentPolicy = read("crates/modules/rustok-commerce/src/controllers/admin/payments_owner_reads.rs");
+for (const marker of ["fn payment_command_error_policy(", "payment.refund_reserved_reconciliation_required",
+  "payment.refund_reserved_provider_unavailable", "commerce_admin_refund_reconciliation_required",
+  "commerce_admin_refund_provider_unavailable"]) requireText(paymentPolicy, marker, "selected Payment policy");
 if (failures.length > 0) {
   console.error("Commerce admin order-change owner-port orchestration error verification failed:");
   for (const failure of failures) console.error(`✗ ${failure}`);

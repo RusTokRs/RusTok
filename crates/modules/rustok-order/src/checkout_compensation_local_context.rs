@@ -3,12 +3,13 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use rustok_api::{PortContext, PortError, PortErrorKind};
 use rustok_core::events::TransactionalEventBus;
+use rustok_order_ports::LocalCheckoutOrderCompensationEffect;
 use sea_orm::DatabaseConnection;
+use sea_orm::DatabaseTransaction;
 
 use crate::{
     CheckoutOrderCompensationPort, CheckoutOrderCompensationRequest,
-    CheckoutOrderCompensationSnapshot, CheckoutOrderIdentityPort,
-    LocalCheckoutOrderCompensationEffect, checkout_owner_context_impl,
+    CheckoutOrderCompensationSnapshot, CheckoutOrderIdentityPort, checkout_owner_context_impl,
 };
 
 const ORDER_COMPENSATION_OWNER: &str = "rustok_order.checkout_compensation";
@@ -66,7 +67,7 @@ impl InProcessCheckoutOrderCompensationPort {
     pub fn with_local_effect_and_runtime(
         db: DatabaseConnection,
         event_bus: TransactionalEventBus,
-        effect: Arc<dyn LocalCheckoutOrderCompensationEffect>,
+        effect: Arc<dyn LocalCheckoutOrderCompensationEffect<DatabaseTransaction>>,
         runtime: Option<crate::OrderServiceRuntime>,
     ) -> Self {
         Self {
@@ -103,7 +104,7 @@ impl InProcessCheckoutOrderCompensationPort {
     pub fn with_local_effect(
         db: DatabaseConnection,
         event_bus: TransactionalEventBus,
-        effect: Arc<dyn LocalCheckoutOrderCompensationEffect>,
+        effect: Arc<dyn LocalCheckoutOrderCompensationEffect<DatabaseTransaction>>,
     ) -> Self {
         Self {
             inner: Arc::new(
@@ -132,6 +133,28 @@ impl CheckoutOrderCompensationPort for InProcessCheckoutOrderCompensationPort {
                 error,
             )
         })
+    }
+}
+
+/// Compose the native owner with the host's selected transaction participant.
+/// Real SQL backends always mount the supplied participant; the mock driver
+/// cannot run native inventory transactions and is only used by detached fixtures.
+pub fn in_process_checkout_order_compensation_with_effect(
+    db: DatabaseConnection,
+    event_bus: TransactionalEventBus,
+    effect: Arc<dyn LocalCheckoutOrderCompensationEffect<DatabaseTransaction>>,
+    runtime: Option<crate::OrderServiceRuntime>,
+) -> Arc<dyn CheckoutOrderCompensationPort> {
+    use sea_orm::DbBackend;
+    match db.get_database_backend() {
+        DbBackend::Postgres | DbBackend::Sqlite => Arc::new(
+            InProcessCheckoutOrderCompensationPort::with_local_effect_and_runtime(
+                db, event_bus, effect, runtime,
+            ),
+        ),
+        _ => Arc::new(InProcessCheckoutOrderCompensationPort::new_with_runtime(
+            db, event_bus, runtime,
+        )),
     }
 }
 

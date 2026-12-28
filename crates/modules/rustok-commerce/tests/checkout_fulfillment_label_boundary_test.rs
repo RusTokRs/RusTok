@@ -216,7 +216,76 @@ async fn paid_order_sweep_does_not_starve_earlier_ready_ops_before_later_orphans
         .unwrap();
     assert_eq!(retained.status, PROVIDER_OPERATION_PENDING);
     assert_eq!(retained.idempotency_key, "ready-k1");
-    let sweep = PaidOrderCreateLabelSweepService::new(db.clone(), port);
+    use rustok_order_ports::{
+        PaidOrderAdmissionReadPort, PaidOrderAdmissionSnapshot, ReadPaidOrderAdmissionRequest,
+    };
+    let admission = rustok_order::in_process_paid_order_admission_read_port(db.clone());
+    let read_context = rustok_api::PortContext::new(
+        tenant_id.to_string(),
+        rustok_api::PortActor::service(rustok_order_ports::PAID_ORDER_ADMISSION_ACTOR),
+        "und",
+        "paid-order-admission-test",
+    )
+    .with_deadline(std::time::Duration::from_secs(3));
+    let absent = Uuid::new_v4();
+    let admission_request = ReadPaidOrderAdmissionRequest {
+        order_ids: vec![order_id, absent],
+    };
+    let proof = admission
+        .read_paid_order_admission(read_context.clone(), admission_request.clone())
+        .await
+        .unwrap();
+    assert_eq!(proof.paid_order_ids, vec![order_id]);
+    let mut wrong_actor = read_context.clone();
+    wrong_actor.actor = rustok_api::PortActor::user(Uuid::new_v4().to_string());
+    assert_eq!(
+        admission
+            .read_paid_order_admission(wrong_actor, admission_request.clone())
+            .await
+            .unwrap_err()
+            .kind,
+        rustok_api::PortErrorKind::Forbidden
+    );
+    let mut foreign = read_context;
+    foreign.tenant_id = Uuid::new_v4().to_string();
+    assert!(
+        admission
+            .read_paid_order_admission(foreign, admission_request)
+            .await
+            .unwrap()
+            .paid_order_ids
+            .is_empty()
+    );
+
+    struct SubstitutedAdmission;
+    #[async_trait::async_trait]
+    impl PaidOrderAdmissionReadPort for SubstitutedAdmission {
+        async fn read_paid_order_admission(
+            &self,
+            context: rustok_api::PortContext,
+            _: ReadPaidOrderAdmissionRequest,
+        ) -> Result<PaidOrderAdmissionSnapshot, rustok_api::PortError> {
+            Ok(PaidOrderAdmissionSnapshot {
+                tenant_id: Uuid::parse_str(&context.tenant_id).unwrap(),
+                paid_order_ids: vec![Uuid::new_v4()],
+            })
+        }
+    }
+    let rejected = PaidOrderCreateLabelSweepService::new(
+        std::sync::Arc::new(SubstitutedAdmission),
+        port.clone(),
+    );
+    assert_eq!(
+        rejected.process_pending_once(1).await.unwrap_err().code,
+        "order.paid_label_admission_response_invalid"
+    );
+    let still_pending = rustok_fulfillment::FulfillmentProviderOperationJournal::new(db.clone())
+        .get_snapshot(tenant_id, ready_operation_id)
+        .await
+        .unwrap();
+    assert_eq!(still_pending.status, PROVIDER_OPERATION_PENDING);
+
+    let sweep = PaidOrderCreateLabelSweepService::new(admission.clone(), port);
 
     let first_report = sweep.process_pending_once(1).await.unwrap();
     assert_eq!(
@@ -229,7 +298,7 @@ async fn paid_order_sweep_does_not_starve_earlier_ready_ops_before_later_orphans
         }
     );
 
-    let saved = rustok_fulfillment::FulfillmentProviderOperationJournal::new(db)
+    let saved = rustok_fulfillment::FulfillmentProviderOperationJournal::new(db.clone())
         .get_snapshot(tenant_id, ready_operation_id)
         .await
         .unwrap();
@@ -249,5 +318,34 @@ async fn paid_order_sweep_does_not_starve_earlier_ready_ops_before_later_orphans
             skipped_unpaid: 0,
             failed: 1,
         }
+    );
+    use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
+    order::Entity::update_many()
+        .col_expr(
+            order::Column::Status,
+            sea_orm::sea_query::Expr::value("shipped"),
+        )
+        .filter(order::Column::Id.eq(order_id))
+        .exec(&db)
+        .await
+        .unwrap();
+    let after_shipment = admission
+        .read_paid_order_admission(
+            rustok_api::PortContext::new(
+                tenant_id.to_string(),
+                rustok_api::PortActor::service(rustok_order_ports::PAID_ORDER_ADMISSION_ACTOR),
+                "und",
+                "paid-after-shipment",
+            )
+            .with_deadline(std::time::Duration::from_secs(3)),
+            ReadPaidOrderAdmissionRequest {
+                order_ids: vec![order_id],
+            },
+        )
+        .await
+        .unwrap();
+    assert!(
+        after_shipment.paid_order_ids.is_empty(),
+        "only current paid status admits label recovery"
     );
 }

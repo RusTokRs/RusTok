@@ -1867,9 +1867,67 @@ The plaintext-tag cipher and permissive settings authorizer were deleted.
 Settings mutations now consume a host-composed owner service through
 `GraphqlRuntimeInputs`; absent policy/encryption ports return unavailable, and
 the matching preview cannot indicate apply readiness. The owner accepts shared
-ports without default implementations. Real encryption/KMS and owner-backed
-retention/secret-handle/hold/fence composition remain incomplete. Owner-port
-tests do not prove encrypted recovery, KMS rotation, or production hold safety.
+ports without default implementations. The owner now provides an explicit Vault Transit cipher (see below); it is not
+automatically composed. Owner-backed retention/secret-handle/hold/fence
+composition and production KMS/IAM provisioning remain incomplete.
+Owner-port tests alone do not prove production hold safety.
+
+#### Vault Transit settings recovery
+
+Use `VaultSettingsRecoveryCipher` with the existing shared-port owner service,
+not a separate purge implementation. Supply the exact deployment HTTPS
+origin, exclusive CA PEM bundle, a stable non-nil deployment UUID, pre-created
+Transit key name, and a deployment-owned fixed credential resolver/key (for
+example a `MountedFileResolver` reading a projected workload token). The
+supported deployment uses the standard `transit` mount at the root Vault
+namespace. Do not accept any of these selectors from settings or a caller.
+
+An independent Vault operator provisions a dedicated `aes256-gcm96` key with
+`derived=true`, `exportable=false`, `convergent_encryption=false`,
+`allow_plaintext_backup=false`, and `deletion_allowed=false`. The adapter
+reads these exact key facts on every invocation; missing fields, unexpected
+configuration or stale/foreign version evidence deny. Give the workload
+only read on `transit/keys/<key>` and update (not create) on
+`transit/encrypt/<key>`, `transit/decrypt/<key>`, and `transit/rewrap/<key>`.
+Creation, rotation, export, deletion, and policy administration belong to a
+different identity. Keep the authority UUID/origin/name stable for retained
+copies; key replacement is not rotation. Retain old decryptable versions
+until separately authorized recovery retention/collection permits retirement.
+
+The derived-key context covers all four recovery UUIDs, schema, descriptor,
+value and secret-handle digests, plus the exact deployment authority. Vault
+generates ciphertext and nonces; the owner stores the canonical provider
+ciphertext with a checked authority-bound key version. Encryption and
+rewrap select the latest Vault version, reject a lower or mismatched
+response, and rewrap never returns plaintext to the client. The owner
+independently decrypts and checks the value before persisting creation or
+rewrap, and again before destructive purge or restore. Calls forbid
+redirects and proxy use, use only the supplied CA, enforce 15-second
+credential/request deadlines, cap decoded settings and streamed provider
+responses, and return a redacted integrity error. Provider failure has no
+plaintext or local-key fallback. The provider's privileged administration
+and backend continuity are deployment obligations, not established by TLS
+metadata readback.
+
+To exercise the actual cipher and existing owner lifecycle in a disposable
+TLS Vault (no production credentials), compile the crate test binary and pass
+its executable path shown by Cargo:
+
+```sh
+cargo test --locked -p rustok-modules --lib artifact_settings_recovery --no-run
+python scripts/verify/run-settings-recovery-kms-fixture.py /path/to/vault /path/from-cargo/rustok_modules-<hash>
+```
+
+The fixture uses separate workload and rotation tokens. It checks eight
+independent context substitutions, damaged ciphertext, foreign authority,
+changed mounted credential, missing permission, nonderived key, real
+rotation, and the actual SQLite
+owner creation/retention/rewrap/purge/restore/bind/collection and outbox
+lifecycle. On 2026-12-28, both live tests passed with Vault 1.20.4, and
+26 targeted owner/secret/retention/data regressions passed. Its test-only
+policy does not prove production authorization.
+The server remains fail-closed until a real independently authorized
+policy and operational fences are composed.
 
 The target also installs an owner compatibility guard before a dynamic or
 native/static settings-bearing rollout. It binds both N/N+1 schema digests and

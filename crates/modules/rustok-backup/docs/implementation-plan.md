@@ -400,5 +400,6 @@ No caller composition, force, path or tenant parameters. The real stock
 subprocess fixture extends the existing read test with native parity,
 missing/extra owners, malformed digest before credentials, denial, missing
 passport/archive, redirect refusal and forged success-response rejection.
-CI evidence is pending; both shared-grid Admin clients and actual signed
+[Roundtrip 52228747667](https://github.com/RusTokRs/RusTok/actions/runs/52228747667) on `8e506f9` passed all 38 exact targeted invocations and scoped formatting, including stock CLI native parity, distinct missing archive/passport errors, redirect and malformed-response refusal without output. [Core 52228747895](https://github.com/RusTokRs/RusTok/actions/runs/52228747895) passed both jobs. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52228747667/artifacts/18024480135).
+Both shared-grid Admin clients and actual signed
 migration/exclusion admission remain open.

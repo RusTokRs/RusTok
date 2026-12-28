@@ -153,6 +153,7 @@ async fn insert_direct_merge_receipt(
 async fn merged_topic_ids_resolve_to_one_visible_canonical_target() -> TestResult<()> {
     let (db, event_bus) = setup().await?;
     let tenant_id = Uuid::new_v4();
+    let storage = rustok_api::StorageScope::try_from(tenant_id)?;
     let actor_id = Uuid::new_v4();
     insert_user(&db, tenant_id, actor_id).await?;
     let admin = SecurityContext::new(UserRole::Admin, Some(actor_id));
@@ -171,37 +172,43 @@ async fn merged_topic_ids_resolve_to_one_visible_canonical_target() -> TestResul
     .await?;
 
     let operation_ab = Uuid::new_v4();
-    ForumTopicMergeService::new(db.clone(), event_bus.clone())
-        .merge_topic(
-            tenant_id,
-            topic_b,
-            admin.clone(),
-            MergeForumTopicInput {
-                operation_id: operation_ab,
-                source_topic_id: topic_a,
-                reason: "Collapse the first duplicate topic".to_string(),
-            },
-        )
-        .await?;
+    ForumTopicMergeService::new(
+        db.clone(),
+        event_bus.clone(),
+        rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+    )
+    .merge_topic(
+        topic_b,
+        admin.clone(),
+        MergeForumTopicInput {
+            operation_id: operation_ab,
+            source_topic_id: topic_a,
+            reason: "Collapse the first duplicate topic".to_string(),
+        },
+    )
+    .await?;
 
     let operation_bc = Uuid::new_v4();
-    ForumTopicMergeService::new(db.clone(), event_bus.clone())
-        .merge_topic(
-            tenant_id,
-            topic_c,
-            admin.clone(),
-            MergeForumTopicInput {
-                operation_id: operation_bc,
-                source_topic_id: topic_b,
-                reason: "Collapse the intermediate duplicate topic".to_string(),
-            },
-        )
-        .await?;
+    ForumTopicMergeService::new(
+        db.clone(),
+        event_bus.clone(),
+        rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+    )
+    .merge_topic(
+        topic_c,
+        admin.clone(),
+        MergeForumTopicInput {
+            operation_id: operation_bc,
+            source_topic_id: topic_b,
+            reason: "Collapse the intermediate duplicate topic".to_string(),
+        },
+    )
+    .await?;
 
     let service = TopicService::new(db.clone(), event_bus)
         .with_settings_providers(posting_cooldown::zero_cooldown_providers());
     let resolution_a = service
-        .resolve_canonical_topic(tenant_id, admin.clone(), topic_a)
+        .resolve_canonical_topic(storage, admin.clone(), topic_a)
         .await?;
     assert_eq!(resolution_a.requested_topic_id, topic_a);
     assert_eq!(resolution_a.canonical_topic_id, topic_c);
@@ -213,14 +220,14 @@ async fn merged_topic_ids_resolve_to_one_visible_canonical_target() -> TestResul
     );
 
     let resolution_b = service
-        .resolve_canonical_topic(tenant_id, admin.clone(), topic_b)
+        .resolve_canonical_topic(storage, admin.clone(), topic_b)
         .await?;
     assert_eq!(resolution_b.canonical_topic_id, topic_c);
     assert_eq!(resolution_b.hop_count, 1);
     assert_eq!(resolution_b.merge_operation_ids, vec![operation_bc]);
 
     let resolution_c = service
-        .resolve_canonical_topic(tenant_id, admin.clone(), topic_c)
+        .resolve_canonical_topic(storage, admin.clone(), topic_c)
         .await?;
     assert_eq!(resolution_c.canonical_topic_id, topic_c);
     assert!(!resolution_c.redirected);
@@ -256,7 +263,7 @@ async fn merged_topic_ids_resolve_to_one_visible_canonical_target() -> TestResul
     let missing_id = Uuid::new_v4();
     assert!(matches!(
         service
-            .resolve_canonical_topic(tenant_id, admin.clone(), missing_id)
+            .resolve_canonical_topic(storage, admin.clone(), missing_id)
             .await,
         Err(ForumError::TopicNotFound(id)) if id == missing_id
     ));
@@ -296,6 +303,7 @@ async fn merged_topic_ids_resolve_to_one_visible_canonical_target() -> TestResul
 async fn merge_rejects_extending_existing_redirects_past_reader_limit() -> TestResult<()> {
     let (db, bus) = setup().await?;
     let tenant = Uuid::new_v4();
+    let storage = rustok_api::StorageScope::try_from(tenant)?;
     let actor = Uuid::new_v4();
     insert_user(&db, tenant, actor).await?;
     let admin = SecurityContext::new(UserRole::Admin, Some(actor));
@@ -315,12 +323,15 @@ async fn merge_rejects_extending_existing_redirects_past_reader_limit() -> TestR
             .await?,
         );
     }
-    let merge = ForumTopicMergeService::new(db.clone(), bus.clone());
+    let merge = ForumTopicMergeService::new(
+        db.clone(),
+        bus.clone(),
+        rustok_api::StorageScope::try_from(tenant).expect("fixture storage"),
+    );
     // Each edge is a real merge. All earlier receipts remain immutable.
     for index in 0..limit {
         merge
             .merge_topic(
-                tenant,
                 ids[index + 1],
                 admin.clone(),
                 MergeForumTopicInput {
@@ -334,7 +345,7 @@ async fn merge_rejects_extending_existing_redirects_past_reader_limit() -> TestR
     let topics = TopicService::new(db.clone(), bus)
         .with_settings_providers(posting_cooldown::zero_cooldown_providers());
     let before = topics
-        .resolve_canonical_topic(tenant, admin.clone(), ids[0])
+        .resolve_canonical_topic(storage, admin.clone(), ids[0])
         .await?;
     assert_eq!(before.hop_count, limit as u32);
     assert_eq!(before.canonical_topic_id, ids[limit]);
@@ -352,7 +363,6 @@ async fn merge_rejects_extending_existing_redirects_past_reader_limit() -> TestR
     .await?;
     merge
         .merge_topic(
-            tenant,
             ids[limit],
             admin.clone(),
             MergeForumTopicInput {
@@ -365,7 +375,6 @@ async fn merge_rejects_extending_existing_redirects_past_reader_limit() -> TestR
     let rejected_id = Uuid::new_v4();
     let rejected = merge
         .merge_topic(
-            tenant,
             ids[limit + 1],
             admin.clone(),
             MergeForumTopicInput {
@@ -380,13 +389,13 @@ async fn merge_rejects_extending_existing_redirects_past_reader_limit() -> TestR
     );
     assert_eq!(
         topics
-            .resolve_canonical_topic(tenant, admin.clone(), ids[0])
+            .resolve_canonical_topic(storage, admin.clone(), ids[0])
             .await?,
         before
     );
     assert_eq!(
         topics
-            .resolve_canonical_topic(tenant, admin.clone(), ids[limit + 1])
+            .resolve_canonical_topic(storage, admin.clone(), ids[limit + 1])
             .await?
             .hop_count,
         0

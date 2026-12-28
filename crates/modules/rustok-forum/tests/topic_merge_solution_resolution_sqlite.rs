@@ -273,11 +273,14 @@ async fn manager_can_select_source_solution_and_replay_exact_audit() -> TestResu
         source_topic_id: fixture.source_topic_id,
         reason: "Select the source answer after moderator review".to_string(),
     };
-    let service = ForumTopicMergeService::new(fixture.db.clone(), fixture.event_bus.clone());
+    let service = ForumTopicMergeService::new(
+        fixture.db.clone(),
+        fixture.event_bus.clone(),
+        rustok_api::StorageScope::try_from(fixture.tenant_id).expect("fixture storage"),
+    );
 
     let unresolved = service
         .merge_topic(
-            fixture.tenant_id,
             fixture.target_topic_id,
             fixture.admin.clone(),
             input.clone(),
@@ -291,7 +294,6 @@ async fn manager_can_select_source_solution_and_replay_exact_audit() -> TestResu
 
     let merged = service
         .merge_topic_resolving_solution(
-            fixture.tenant_id,
             fixture.target_topic_id,
             fixture.admin.clone(),
             fixture.source_reply_id,
@@ -335,7 +337,6 @@ async fn manager_can_select_source_solution_and_replay_exact_audit() -> TestResu
 
     let replay = service
         .merge_topic_resolving_solution(
-            fixture.tenant_id,
             fixture.target_topic_id,
             fixture.admin.clone(),
             fixture.source_reply_id,
@@ -359,7 +360,6 @@ async fn manager_can_select_source_solution_and_replay_exact_audit() -> TestResu
 
     let selection_drift = service
         .merge_topic_resolving_solution(
-            fixture.tenant_id,
             fixture.target_topic_id,
             fixture.admin.clone(),
             fixture.target_reply_id,
@@ -371,12 +371,7 @@ async fn manager_can_select_source_solution_and_replay_exact_audit() -> TestResu
         Err(ForumError::TopicMergeOperationConflict(id)) if id == operation_id
     ));
     let command_shape_drift = service
-        .merge_topic(
-            fixture.tenant_id,
-            fixture.target_topic_id,
-            fixture.admin,
-            input,
-        )
+        .merge_topic(fixture.target_topic_id, fixture.admin, input)
         .await;
     assert!(matches!(
         command_shape_drift,
@@ -411,11 +406,14 @@ async fn manager_can_select_source_solution_and_replay_exact_audit() -> TestResu
 #[tokio::test]
 async fn manager_can_select_target_solution_and_invalid_selection_is_atomic() -> TestResult<()> {
     let fixture = fixture("target-wins").await?;
-    let service = ForumTopicMergeService::new(fixture.db.clone(), fixture.event_bus.clone());
+    let service = ForumTopicMergeService::new(
+        fixture.db.clone(),
+        fixture.event_bus.clone(),
+        rustok_api::StorageScope::try_from(fixture.tenant_id).expect("fixture storage"),
+    );
     let invalid_operation_id = Uuid::new_v4();
     let invalid = service
         .merge_topic_resolving_solution(
-            fixture.tenant_id,
             fixture.target_topic_id,
             fixture.admin.clone(),
             Uuid::new_v4(),
@@ -449,7 +447,6 @@ async fn manager_can_select_target_solution_and_invalid_selection_is_atomic() ->
     let operation_id = Uuid::new_v4();
     let merged = service
         .merge_topic_resolving_solution(
-            fixture.tenant_id,
             fixture.target_topic_id,
             fixture.admin,
             fixture.target_reply_id,
@@ -686,7 +683,11 @@ async fn competing_solutions_by_one_author_keep_exactly_one_solution_statistic()
         } else {
             fixture.target_solution.clone()
         };
-        let service = ForumTopicMergeService::new(fixture.db.clone(), fixture.event_bus.clone());
+        let service = ForumTopicMergeService::new(
+            fixture.db.clone(),
+            fixture.event_bus.clone(),
+            rustok_api::StorageScope::try_from(fixture.tenant_id).expect("fixture storage"),
+        );
         let input = MergeForumTopicInput {
             operation_id: Uuid::new_v4(),
             source_topic_id: fixture.source_topic_id,
@@ -694,7 +695,6 @@ async fn competing_solutions_by_one_author_keep_exactly_one_solution_statistic()
         };
         let merged = service
             .merge_topic_resolving_solution(
-                fixture.tenant_id,
                 fixture.target_topic_id,
                 fixture.admin.clone(),
                 selected,
@@ -717,7 +717,6 @@ async fn competing_solutions_by_one_author_keep_exactly_one_solution_statistic()
             merged,
             service
                 .merge_topic_resolving_solution(
-                    fixture.tenant_id,
                     fixture.target_topic_id,
                     fixture.admin.clone(),
                     selected,

@@ -255,7 +255,12 @@ impl ForumQuoteCommandService {
                     .topic_id
             }
         };
-        let topic = TopicService::find_topic_for_update_in_tx(txn, tenant_id, topic_id).await?;
+        let topic = TopicService::find_topic_for_update_in_tx(
+            txn,
+            super::storage_scope(tenant_id)?,
+            topic_id,
+        )
+        .await?;
         enforce_topic_engagement(
             &topic,
             match source {

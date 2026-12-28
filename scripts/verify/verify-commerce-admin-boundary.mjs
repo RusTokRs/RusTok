@@ -50,7 +50,6 @@ const files = {
   providerOperations: "crates/modules/rustok-commerce/src/graphql/mutations/provider_operations.rs",
   graphqlFulfillment: "crates/modules/rustok-commerce/src/graphql/mutations/fulfillment.rs",
   graphqlRuntime: "crates/modules/rustok-commerce/src/graphql_runtime.rs",
-  fulfillmentFacade: "crates/modules/rustok-commerce/src/services/fulfillment_orchestration_facade.rs",
   fulfillmentGuard: "apps/server/tests/commerce_fulfillment_transport_guard.rs",
   adminChanges: "crates/modules/rustok-commerce/src/controllers/admin/changes.rs",
   orderChangeOrchestration:
@@ -86,7 +85,6 @@ const commerceRoot = readRepo(files.commerceRoot);
 const providerOperations = readRepo(files.providerOperations);
 const graphqlFulfillment = readRepo(files.graphqlFulfillment);
 const graphqlRuntime = readRepo(files.graphqlRuntime);
-const fulfillmentFacade = readRepo(files.fulfillmentFacade);
 const fulfillmentGuard = readRepo(files.fulfillmentGuard);
 const adminChanges = readRepo(files.adminChanges);
 const orderChangeOrchestration = readRepo(files.orderChangeOrchestration);
@@ -154,16 +152,6 @@ for (const operation of [
     providerOperations,
     operation,
     `${files.providerOperations}: missing fulfillment orchestration call ${operation}`,
-  );
-}
-for (const method of [
-  "pub async fn deliver_fulfillment(",
-  "pub async fn reopen_fulfillment(",
-]) {
-  assertContains(
-    fulfillmentFacade,
-    method,
-    `${files.fulfillmentFacade}: missing transport-safe fulfillment facade method ${method}`,
   );
 }
 assertContains(
@@ -270,21 +258,15 @@ assertContains(
   ".apply_change(",
   `${files.orderChangeOrchestration}: default mounted apply must use OrderPostOrderCommandPort`,
 );
-assertContains(
-  orderChangeOrchestration,
+for (const retired of [
   "pub async fn apply_order_change(",
-  `${files.orderChangeOrchestration}: directly embedded compatibility entrypoint must remain explicit`,
-);
-for (const operation of [
   ".apply_exchange_order_change(",
   ".apply_claim_order_change(",
-]) {
-  assertContains(
-    orderChangeOrchestration,
-    operation,
-    `${files.orderChangeOrchestration}: missing order-change orchestration call ${operation}`,
-  );
-}
+  "OrderService::new(",
+  "PostOrderOrchestrationService",
+  "bind_refund_to_order_receipt",
+]) assertNotContains(orderChangeOrchestration, retired, `${files.orderChangeOrchestration}: obsolete alternate executor ${retired}`);
+assertContains(orderChangeOrchestration, "Some(exchange_refund_fingerprint(", `${files.orderChangeOrchestration}: all exchange commands bind refund terms to the receipt`);
 assertContains(
   orderChangeGuard,
   "order_change_application_uses_commerce_orchestration",

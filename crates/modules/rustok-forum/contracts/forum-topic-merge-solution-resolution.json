@@ -100,16 +100,18 @@
     "field": "mergeForumTopicResolvingSolution",
     "input_type": "ResolveForumTopicMergeSolutionGraphqlInput",
     "result_type": "GqlForumTopicMergeSolutionResolution",
-    "tenant_is_routed_and_optional_argument_is_assertion_only": true,
     "module_enablement_required": true,
     "required_permission": "forum_topics:manage",
     "resolver_calls_same_owner_service": true,
     "canonical_source_alias_resolution": false,
-    "topic_hydration_after_command": false
+    "topic_hydration_after_command": false,
+    "storage_scope_source": "authenticated_request",
+    "arguments": [
+      "targetTopicId",
+      "input"
+    ]
   },
   "compatibility": {
-    "ordinary_owner_method_changed": false,
-    "ordinary_graphql_field_changed": false,
     "receipt_schema_changed": false,
     "audit_migration_added": true,
     "event_type_changed": false,

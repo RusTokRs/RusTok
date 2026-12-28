@@ -158,8 +158,8 @@ for (const marker of [
   /DROP TABLE (?:IF EXISTS )?forum_category_route_aliases/,
   'slug: Some("help".to_string())',
   'slug: Some("assistance".to_string())',
-  'resolve(tenant_id, "en", "support", None)',
-  'resolve(tenant_id, "en", "help", None)',
+  'resolve(storage, "en", "support", None)',
+  'resolve(storage, "en", "help", None)',
 ]) {
   requireText(source.ownedAliasTest, marker, paths.ownedAliasTest);
 }

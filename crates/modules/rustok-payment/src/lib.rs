@@ -68,27 +68,25 @@ mod contract_tests;
 pub use admin_collection_command::{
     AuthorizeAdminPaymentCollectionRequest, CancelAdminPaymentCollectionRequest,
     CaptureAdminPaymentCollectionRequest, InProcessPaymentAdminCollectionCommandPort,
-    PaymentAdminCollectionCommandPort, PaymentAdminCollectionCommandRuntime,
-    in_process_payment_admin_collection_command_port,
+    PaymentAdminCollectionCommandPort, in_process_payment_admin_collection_command_port,
 };
 #[cfg(feature = "runtime")]
 pub use admin_read::{
     InProcessPaymentAdminReadPort, ListPaymentCollectionProjectionsRequest,
-    ListRefundProjectionsRequest, PaymentAdminReadPort, PaymentAdminReadRuntime,
-    PaymentCollectionProjectionPage, ReadPaymentCollectionProjectionRequest,
-    ReadRefundProjectionRequest, RefundProjectionPage, in_process_payment_admin_read_port,
+    ListRefundProjectionsRequest, PaymentAdminReadPort, PaymentCollectionProjectionPage,
+    ReadPaymentCollectionProjectionRequest, ReadRefundProjectionRequest, RefundProjectionPage,
+    in_process_payment_admin_read_port,
 };
 #[cfg(feature = "runtime")]
 pub use admin_refund_command::{
     CancelAdminRefundRequest, CompleteAdminRefundRequest, CreateAdminRefundRequest,
     InProcessPaymentAdminRefundCommandPort, PaymentAdminRefundCommandPort,
-    PaymentAdminRefundCommandRuntime, RetryRefundProviderRequest,
-    in_process_payment_admin_refund_command_port,
+    RetryRefundProviderRequest, in_process_payment_admin_refund_command_port,
 };
 #[cfg(feature = "runtime")]
 pub use cart_read::{
-    InProcessPaymentCartReadPort, PaymentCartReadPort, PaymentCartReadRuntime,
-    ReusablePaymentCollectionByCartRequest, in_process_payment_cart_read_port,
+    InProcessPaymentCartReadPort, PaymentCartReadPort, ReusablePaymentCollectionByCartRequest,
+    in_process_payment_cart_read_port,
 };
 #[cfg(feature = "runtime")]
 pub use checkout_compensation::{
@@ -103,7 +101,7 @@ pub use checkout_execution::{
     in_process_checkout_payment_execution_port,
 };
 #[cfg(feature = "runtime")]
-pub use collection_runtime::PaymentCollectionRuntime;
+pub use collection_runtime::in_process_payment_collection_port;
 #[cfg(feature = "runtime")]
 pub use dto::{
     AuthorizePaymentInput, CancelPaymentInput, CancelRefundInput, CapturePaymentInput,
@@ -123,8 +121,8 @@ pub use module::PaymentModule;
 #[cfg(feature = "runtime")]
 pub use order_read::{
     InProcessPaymentOrderReadPort, LatestPaymentCollectionByOrderRequest,
-    ListRefundsByOrderRequest, PaymentOrderReadPort, PaymentOrderReadRuntime,
-    PaymentOrderRefundPage, in_process_payment_order_read_port,
+    ListRefundsByOrderRequest, PaymentOrderReadPort, PaymentOrderRefundPage,
+    in_process_payment_order_read_port,
 };
 #[cfg(feature = "runtime")]
 pub use ports::{

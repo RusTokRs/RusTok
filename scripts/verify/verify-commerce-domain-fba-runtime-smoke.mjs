@@ -59,7 +59,8 @@ export function verifyCommerceDomainFbaRuntimeSmoke({ root = defaultRoot, module
   const trace = json(invocationTracePath);
   const commerceRegistry = json('crates/modules/rustok-commerce/contracts/commerce-fba-registry.json');
   const commerceFbaSource = read('crates/modules/rustok-commerce/src/fba.rs');
-  const checkoutSource = read('crates/modules/rustok-commerce/src/services/checkout.rs');
+  const checkoutSource = read('crates/modules/rustok-commerce/src/services/checkout_plan_builder.rs');
+  const checkoutCartSource = ['staged_checkout.rs','checkout_stage_pipeline_owner_ports.rs','checkout_finalization.rs','checkout_compensation_owner_ports.rs'].map(file => read('crates/modules/rustok-commerce/src/services/' + file)).join('\n');
   const cartServiceSource = read('crates/modules/rustok-cart/src/services/cart.rs')
     + read('crates/modules/rustok-cart/src/services/cart/pricing.rs');
   const cartWorkflowSource = read('crates/modules/rustok-commerce/src/storefront_cart_runtime.rs');
@@ -118,14 +119,14 @@ export function verifyCommerceDomainFbaRuntimeSmoke({ root = defaultRoot, module
   }
 
   for (const marker of [
-    'inventory_reservation_port: Arc<dyn InventoryReservationPort>',
-    '.inventory_reservation_port',
+    'inventory_availability_port: Arc<dyn InventoryReservationPort>',
+    '.inventory_availability_port',
     '.check_availability(',
     'InventoryAvailabilityRequest {',
-    'checkout_inventory_port_context(',
+    'inventory_context(',
     'super::checkout_catalog::checkout_actor(actor_id)',
     '.with_deadline(Duration::from_secs(2))',
-    'checkout_port_error("check_inventory_availability", error)',
+    'checkout_plan_inventory_boundary_error(',
     'CheckoutError::BoundaryFailure',
   ]) {
     if (!checkoutSource.includes(marker)) {
@@ -142,8 +143,8 @@ export function verifyCommerceDomainFbaRuntimeSmoke({ root = defaultRoot, module
     '.read_variant_product_projection(',
     'ProductProjectionRequest {',
     'VariantProductProjectionRequest {',
-    'checkout_product_port_context(',
-    'checkout_port_error("read_checkout_product_projection", error)',
+    'product_context(',
+    'checkout_plan_product_projection_boundary_error(',
   ]) {
     if (!checkoutSource.includes(marker)) {
       fail(`checkout product provider-consumer boundary missing: ${marker}`);
@@ -154,21 +155,18 @@ export function verifyCommerceDomainFbaRuntimeSmoke({ root = defaultRoot, module
   }
   for (const marker of [
     'cart_checkout_port: Arc<dyn CartCheckoutPort>',
-    '.read_cart_checkout_snapshot(',
-    '.update_cart_checkout_context(',
-    '.begin_cart_checkout(',
-    '.release_cart_checkout(',
+    'self.atomic_cart_checkout',
+    '.prepare(',
+    'CartService::settle_failed_checkout_in_tx(',
     '.complete_cart_checkout(',
-    'checkout_cart_port_context(',
     'CartCheckoutLifecycleRequest {',
-    'write: bool',
-    'context.with_idempotency_key(',
+    '.with_idempotency_key(',
   ]) {
-    if (!checkoutSource.includes(marker)) {
+    if (!checkoutCartSource.includes(marker)) {
       fail(`checkout cart provider-consumer boundary missing: ${marker}`);
     }
   }
-  if (checkoutSource.includes('CartService::new(')) {
+  if (checkoutCartSource.includes('CartService::new(')) {
     fail('checkout must not construct CartService outside the CartCheckoutPort boundary');
   }
 

@@ -614,7 +614,7 @@ fn map_reconciliation_port_error(
     cause: rustok_api::PortError,
 ) -> HttpError {
     use rustok_api::PortErrorKind;
-    let cause = rustok_fulfillment::error::owner_port_error(&cause);
+    let cause = rustok_fulfillment_ports::owner_port_error(&cause);
     let (status, code, message) = match &cause.kind {
         PortErrorKind::Validation => (
             axum::http::StatusCode::BAD_REQUEST,
@@ -655,121 +655,21 @@ fn map_reconciliation_port_error(
     HttpError::new(status, code, message).with_retryable(cause.retryable)
 }
 
-fn map_reconciliation_fulfillment_error(
-    context: AdminReconciliationErrorContext,
-    error: FulfillmentError,
-) -> HttpError {
-    let (status, code, message, error_kind) = match &error {
-        FulfillmentError::Validation(_) => (
-            axum::http::StatusCode::BAD_REQUEST,
-            "commerce_admin_fulfillment_invalid",
-            "Fulfillment request is invalid",
-            "validation",
-        ),
-        FulfillmentError::ShippingOptionNotFound(_) | FulfillmentError::FulfillmentNotFound(_) => (
-            axum::http::StatusCode::NOT_FOUND,
-            "commerce_admin_not_found",
-            "Commerce resource not found",
-            "not_found",
-        ),
-        FulfillmentError::InvalidTransition { .. }
-        | FulfillmentError::ShippingOptionTranslationRevisionConflict(_)
-        | FulfillmentError::ProviderResultInvalid(_) => (
-            axum::http::StatusCode::CONFLICT,
-            "commerce_admin_fulfillment_state_conflict",
-            "Fulfillment operation conflicts with the current state",
-            "state_conflict",
-        ),
-        FulfillmentError::OwnerPort(cause) => {
-            return map_reconciliation_port_error(context, cause.clone());
-        }
-        FulfillmentError::Database(_) => (
-            axum::http::StatusCode::SERVICE_UNAVAILABLE,
-            "commerce_admin_fulfillment_storage_unavailable",
-            "Fulfillment storage is temporarily unavailable",
-            "database",
-        ),
-    };
-    let context = AdminReconciliationDiagnosticContext::from(&context);
-    let error = AdminReconciliationDiagnosticError;
-    tracing::error!(
-        error = ?error,
-        owner = ADMIN_RECONCILIATION_FULFILLMENT_OWNER,
-        tenant_id = %context.tenant_id,
-        actor_id = %context.actor_id,
-        provider_operation_id = %context.provider_operation_id,
-        operation = %context.operation,
-        error_kind,
-        public_code = code,
-        status = %status,
-        boundary = ADMIN_RECONCILIATION_BOUNDARY,
-        "commerce admin fulfillment reconciliation owner operation failed"
-    );
-    HttpError::new(status, code, message)
-}
-
 fn map_reconciliation_orchestration_error(
     context: AdminReconciliationErrorContext,
     error: FulfillmentOrchestrationError,
 ) -> HttpError {
     match error {
-        FulfillmentOrchestrationError::Fulfillment(error) => {
-            map_reconciliation_fulfillment_error(context, error)
+        FulfillmentOrchestrationError::Owner(cause) => {
+            map_reconciliation_port_error(context, cause)
         }
-        error => {
-            let (status, code, message, error_kind) = match &error {
-                FulfillmentOrchestrationError::Owner(cause) => {
-                    return map_reconciliation_port_error(context, cause.clone());
-                }
-                FulfillmentOrchestrationError::OrderNotFound(_) => (
-                    axum::http::StatusCode::NOT_FOUND,
-                    "commerce_admin_not_found",
-                    "Commerce resource not found",
-                    "order_not_found",
-                ),
-                FulfillmentOrchestrationError::Database(_) => (
-                    axum::http::StatusCode::SERVICE_UNAVAILABLE,
-                    "commerce_admin_fulfillment_storage_unavailable",
-                    "Fulfillment storage is temporarily unavailable",
-                    "database",
-                ),
-                FulfillmentOrchestrationError::Validation(_) => (
-                    axum::http::StatusCode::BAD_REQUEST,
-                    "commerce_admin_fulfillment_invalid",
-                    "Fulfillment request is invalid",
-                    "validation",
-                ),
-                FulfillmentOrchestrationError::ProviderAfterPersistence { .. }
-                | FulfillmentOrchestrationError::PersistenceAfterProvider { .. } => (
-                    axum::http::StatusCode::CONFLICT,
-                    "commerce_admin_fulfillment_reconciliation_required",
-                    "Fulfillment operation requires reconciliation",
-                    "reconciliation_required",
-                ),
-                FulfillmentOrchestrationError::Fulfillment(_) => (
-                    axum::http::StatusCode::BAD_GATEWAY,
-                    "commerce_admin_fulfillment_provider_error",
-                    "Fulfillment provider error",
-                    "provider",
-                ),
-            };
-            let context = AdminReconciliationDiagnosticContext::from(&context);
-            let error = AdminReconciliationDiagnosticError;
-            tracing::error!(
-                error = ?error,
-                owner = ADMIN_RECONCILIATION_ORCHESTRATION_OWNER,
-                tenant_id = %context.tenant_id,
-                actor_id = %context.actor_id,
-                provider_operation_id = %context.provider_operation_id,
-                operation = %context.operation,
-                error_kind,
-                public_code = code,
-                status = %status,
-                boundary = ADMIN_RECONCILIATION_BOUNDARY,
-                "commerce admin fulfillment reconciliation orchestration failed"
-            );
-            HttpError::new(status, code, message)
-        }
+        FulfillmentOrchestrationError::Validation(_) => map_reconciliation_port_error(
+            context,
+            rustok_api::PortError::validation(
+                "commerce_admin_fulfillment_invalid",
+                "Fulfillment request is invalid",
+            ),
+        ),
     }
 }
 

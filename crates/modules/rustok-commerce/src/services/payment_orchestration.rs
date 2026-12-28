@@ -1,14 +1,14 @@
 use rust_decimal::Decimal;
-use rustok_payment::dto::{
-    AuthorizePaymentInput, CancelPaymentInput, CancelRefundInput, CapturePaymentInput,
-    CompleteRefundInput, CreateRefundInput, PaymentCollectionResponse, PaymentCollectionStatusKind,
-    RefundResponse,
-};
 use rustok_payment::error::PaymentError;
 use rustok_payment::providers::{PaymentProviderOperationRequest, PaymentProviderRegistry};
 use rustok_payment::{
     PROVIDER_OPERATION_RECONCILIATION_REQUIRED, PROVIDER_OPERATION_SUCCEEDED,
     PaymentProviderOperationJournal, PaymentRefundCreationService, PaymentService,
+};
+use rustok_payment_ports::{
+    AuthorizePaymentInput, CancelPaymentInput, CancelRefundInput, CapturePaymentInput,
+    CompleteRefundInput, CreateRefundInput, PaymentCollectionResponse, PaymentCollectionStatusKind,
+    RefundResponse,
 };
 use sea_orm::DatabaseConnection;
 use serde_json::Value;

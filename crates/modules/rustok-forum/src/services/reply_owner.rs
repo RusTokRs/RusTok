@@ -828,8 +828,12 @@ impl ReplyService {
 
         let txn = self.db.begin().await?;
         lock_category_tree_in_tx(&txn, tenant_id).await?;
-        let topic =
-            TopicService::find_topic_for_update_in_tx(&txn, tenant_id, initial_topic_id).await?;
+        let topic = TopicService::find_topic_for_update_in_tx(
+            &txn,
+            super::storage_scope(tenant_id)?,
+            initial_topic_id,
+        )
+        .await?;
         enforce_topic_engagement(
             &topic,
             TopicEngagementKind::RestoreReply,
@@ -998,8 +1002,12 @@ impl ReplyService {
         // All reply-moving owners lock the topic before reply rows. Keep deletion in
         // the same topic -> reply order so concurrent lifecycle mutations cannot
         // deadlock on inverted row-lock acquisition.
-        let topic =
-            TopicService::find_topic_for_update_in_tx(txn, tenant_id, initial_topic_id).await?;
+        let topic = TopicService::find_topic_for_update_in_tx(
+            txn,
+            super::storage_scope(tenant_id)?,
+            initial_topic_id,
+        )
+        .await?;
         super::topic_solution_lock::lock_topic_solution_scopes_in_tx(
             txn,
             crate::services::storage_scope(tenant_id)?,
@@ -1477,7 +1485,12 @@ impl ReplyService {
         let txn = super::engagement_mode::begin_settings_write(&self.db).await?;
         lock_category_tree_in_tx(&txn, tenant_id).await?;
         lock_topic_reply_create_audience_in_tx(&txn, tenant_id, topic_id).await?;
-        let topic = TopicService::find_topic_for_update_in_tx(&txn, tenant_id, topic_id).await?;
+        let topic = TopicService::find_topic_for_update_in_tx(
+            &txn,
+            super::storage_scope(tenant_id)?,
+            topic_id,
+        )
+        .await?;
         let category =
             CategoryService::find_category_for_update_in_tx(&txn, tenant_id, topic.category_id)
                 .await?;

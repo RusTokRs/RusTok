@@ -23,7 +23,7 @@ struct Fixture {
 impl Fixture {
     async fn new() -> Self {
         let (db, catalog, inventory, orders) = setup().await;
-        let service = rustok_commerce::fulfillment_service(
+        let service = support::fulfillment_service(
             db.clone(),
             rustok_order::in_process_order_read_port(db.clone(), mock_non_durable_event_bus()),
             Some(
@@ -158,7 +158,7 @@ async fn shipment_without_selected_transaction_proof_does_not_move_stock() {
     let f = Fixture::new().await;
     let original = f.allocation().await;
     let stock = f.stock().await;
-    let service = rustok_commerce::fulfillment_service(
+    let service = support::fulfillment_service(
         f.db.clone(),
         rustok_order::in_process_order_read_port(f.db.clone(), mock_non_durable_event_bus()),
         Some(
@@ -184,7 +184,7 @@ async fn shipment_without_selected_transaction_proof_does_not_move_stock() {
     assert_eq!(f.allocation().await, original);
     assert!(f.proof().await.is_none());
     assert_eq!(f.current().await.status, f.fulfillment.status);
-    let withheld = rustok_commerce::fulfillment_service(
+    let withheld = support::fulfillment_service(
         f.db.clone(),
         rustok_order::in_process_order_read_port(f.db.clone(), mock_non_durable_event_bus()),
         None,
@@ -726,7 +726,7 @@ async fn shipment_provider_success_local_failure_and_owner_recovery_commit_stock
     f.db.execute_raw(Statement::from_string(DbBackend::Sqlite, "CREATE TRIGGER fail_shipment_progress BEFORE UPDATE OF status ON fulfillments WHEN NEW.status = 'shipped' BEGIN SELECT RAISE(ABORT, 'shipment recovery fixture'); END".to_string())).await.expect("late failure fixture");
     let selected_order =
         || rustok_order::in_process_order_read_port(f.db.clone(), mock_non_durable_event_bus());
-    let commands = rustok_commerce::fulfillment_admin_command_runtime(
+    let commands = support::fulfillment_admin_command_runtime(
         f.db.clone(),
         FulfillmentProviderRegistry::with_manual_provider(),
         selected_order(),
@@ -774,7 +774,7 @@ async fn shipment_provider_success_local_failure_and_owner_recovery_commit_stock
     .await
     .expect("operator corrects local storage");
     // No carrier is registered: recovery must need only the retained outcome and local owners.
-    let recovery = rustok_commerce::fulfillment_admin_command_runtime(
+    let recovery = support::fulfillment_admin_command_runtime(
         f.db.clone(),
         FulfillmentProviderRegistry::new(),
         selected_order(),

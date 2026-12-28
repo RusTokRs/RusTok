@@ -6,9 +6,6 @@
 use ::rustok_api::{PortError, PortErrorKind};
 use async_graphql::{Error, ErrorExtensions};
 use rustok_api::PortContext;
-use rustok_fulfillment::error::FulfillmentError;
-use rustok_order::error::OrderError;
-use rustok_payment::error::PaymentError;
 
 const QUERY_ERROR_BOUNDARY: &str = "commerce_graphql_query";
 const QUERY_REGION_ERROR_BOUNDARY: &str = "commerce_graphql_query_region";
@@ -447,162 +444,132 @@ impl From<crate::CommerceError> for BoundaryError {
     }
 }
 
-impl From<FulfillmentError> for BoundaryError {
-    fn from(error: FulfillmentError) -> Self {
-        let (message, code, retryable, error_kind) = match &error {
-            FulfillmentError::Validation(_) => (
-                "Fulfillment query is invalid",
-                "FULFILLMENT_REQUEST_INVALID",
-                false,
-                "validation",
-            ),
-            FulfillmentError::ShippingOptionNotFound(_)
-            | FulfillmentError::FulfillmentNotFound(_) => (
-                "Fulfillment resource was not found",
-                "FULFILLMENT_RESOURCE_NOT_FOUND",
-                false,
-                "not_found",
-            ),
-            FulfillmentError::InvalidTransition { .. }
-            | FulfillmentError::ShippingOptionTranslationRevisionConflict(_)
-            | FulfillmentError::ProviderResultInvalid(_) => (
-                "Fulfillment state conflicts with this query",
-                "FULFILLMENT_STATE_CONFLICT",
-                false,
-                "invalid_transition",
-            ),
-            FulfillmentError::OwnerPort(stock) => (
-                "Fulfillment operation requires owner reconciliation",
-                "FULFILLMENT_RECONCILIATION_REQUIRED",
-                rustok_fulfillment::error::owner_port_error(stock).retryable,
-                "shipment_stock",
-            ),
-            FulfillmentError::Database(_) => (
-                "Fulfillment data is temporarily unavailable",
-                "FULFILLMENT_TEMPORARILY_UNAVAILABLE",
-                true,
-                "database",
-            ),
-        };
-        let error = QueryDiagnosticError;
-        tracing::error!(
-            error = ?error,
-            owner = "rustok_fulfillment",
-            error_kind,
-            public_code = code,
-            retryable,
-            boundary = QUERY_ERROR_BOUNDARY,
-            "commerce GraphQL fulfillment query failed"
-        );
-        Self::public(message, code, retryable)
-    }
+/// Order reads cross directly as a selected owner's typed port error.
+pub(crate) fn order_query_port_error(
+    context: &PortContext,
+    operation: &'static str,
+    error: PortError,
+) -> BoundaryError {
+    let (message, code, error_kind) = match error.kind {
+        PortErrorKind::Validation | PortErrorKind::Forbidden => (
+            "Order query is invalid",
+            "ORDER_REQUEST_INVALID",
+            "validation",
+        ),
+        PortErrorKind::NotFound => (
+            "Order resource was not found",
+            "ORDER_RESOURCE_NOT_FOUND",
+            "not_found",
+        ),
+        PortErrorKind::Conflict => (
+            "Order state conflicts with this query",
+            "ORDER_STATE_CONFLICT",
+            "conflict",
+        ),
+        PortErrorKind::Unavailable | PortErrorKind::Timeout => (
+            "Order data is temporarily unavailable",
+            "ORDER_TEMPORARILY_UNAVAILABLE",
+            "unavailable",
+        ),
+        PortErrorKind::InvariantViolation => (
+            "Order query could not be completed safely",
+            "ORDER_OPERATION_FAILED",
+            "invariant_violation",
+        ),
+    };
+    let retryable = error.retryable;
+    tracing::error!(
+        owner = "rustok_order",
+        owner_operation = operation,
+        correlation_id_length = context.correlation_id.chars().count(),
+        tenant_id_length = context.tenant_id.chars().count(),
+        actor_kind = ?context.actor.kind,
+        actor_id_length = context.actor.id.chars().count(),
+        channel_present = context.channel.is_some(),
+        locale_length = context.locale.chars().count(),
+        deadline_ms = ?context.deadline_ms,
+        owner_code_length = error.code.chars().count(),
+        error_kind, public_code = code, retryable,
+        boundary = QUERY_ERROR_BOUNDARY,
+        "commerce GraphQL selected Order projection failed with bounded diagnostics"
+    );
+    BoundaryError::public(message, code, retryable)
 }
 
-impl From<OrderError> for BoundaryError {
-    fn from(error: OrderError) -> Self {
-        let (message, code, retryable, error_kind) = match &error {
-            OrderError::Validation(_) => (
-                "Order query is invalid",
-                "ORDER_REQUEST_INVALID",
-                false,
-                "validation",
-            ),
-            OrderError::OrderNotFound(_)
-            | OrderError::OrderReturnNotFound(_)
-            | OrderError::OrderChangeNotFound(_) => (
-                "Order resource was not found",
-                "ORDER_RESOURCE_NOT_FOUND",
-                false,
-                "not_found",
-            ),
-            OrderError::InvalidTransition { .. } | OrderError::IdempotencyConflict => (
-                "Order state conflicts with this query",
-                "ORDER_STATE_CONFLICT",
-                false,
-                "invalid_transition",
-            ),
-            OrderError::Database(_) | OrderError::CommandReceiptCorrupt => (
-                "Order data is temporarily unavailable",
-                "ORDER_TEMPORARILY_UNAVAILABLE",
-                true,
-                "database",
-            ),
-            OrderError::Core(_) => (
-                "Order query could not be completed safely",
-                "ORDER_OPERATION_FAILED",
-                false,
-                "core",
-            ),
-        };
-        let error = QueryDiagnosticError;
-        tracing::error!(
-            error = ?error,
-            owner = "rustok_order",
-            error_kind,
-            public_code = code,
-            retryable,
-            boundary = QUERY_ERROR_BOUNDARY,
-            "commerce GraphQL order query failed"
-        );
-        Self::public(message, code, retryable)
-    }
-}
-
-impl From<PaymentError> for BoundaryError {
-    fn from(error: PaymentError) -> Self {
-        let (message, code, retryable, error_kind) = match &error {
-            PaymentError::Validation(_) => (
+/// Selected Payment reads cross directly as bounded typed PortError.
+pub(crate) fn payment_query_port_error(
+    context: &PortContext,
+    operation: &'static str,
+    error: PortError,
+) -> BoundaryError {
+    let configuration = matches!(
+        error.code.as_str(),
+        "payment.admin_read_configuration"
+            | "payment.order_read_configuration"
+            | "payment.cart_read_configuration"
+    );
+    let (message, code, error_kind) = if configuration {
+        (
+            "Payment provider configuration is invalid",
+            "PAYMENT_CONFIGURATION_ERROR",
+            "configuration",
+        )
+    } else {
+        match error.kind {
+            PortErrorKind::Validation | PortErrorKind::Forbidden => (
                 "Payment query is invalid",
                 "PAYMENT_REQUEST_INVALID",
-                false,
                 "validation",
             ),
-            PaymentError::PaymentCollectionNotFound(_)
-            | PaymentError::PaymentNotFound(_)
-            | PaymentError::RefundNotFound(_) => (
+            PortErrorKind::NotFound => (
                 "Payment resource was not found",
                 "PAYMENT_RESOURCE_NOT_FOUND",
-                false,
                 "not_found",
             ),
-            PaymentError::InvalidTransition { .. } | PaymentError::ProviderRejected { .. } => (
+            PortErrorKind::Conflict => (
                 "Payment state conflicts with this query",
                 "PAYMENT_STATE_CONFLICT",
-                false,
-                "state_conflict",
+                "conflict",
             ),
-            PaymentError::ProviderUnavailable { .. } | PaymentError::Database(_) => (
+            PortErrorKind::Unavailable | PortErrorKind::Timeout => (
                 "Payment data is temporarily unavailable",
                 "PAYMENT_TEMPORARILY_UNAVAILABLE",
-                true,
-                "temporarily_unavailable",
+                "unavailable",
             ),
-            PaymentError::ProviderInvalidResponse { .. }
-            | PaymentError::ProviderOutcomeUnknown { .. } => (
+            PortErrorKind::InvariantViolation => (
                 "Payment state requires reconciliation",
                 "PAYMENT_RECONCILIATION_REQUIRED",
-                false,
-                "reconciliation_required",
+                "invariant_violation",
             ),
-            PaymentError::ProviderConfiguration { .. } => (
-                "Payment provider configuration is invalid",
-                "PAYMENT_CONFIGURATION_ERROR",
-                false,
-                "configuration",
-            ),
+        }
+    };
+    let retryable = error.retryable;
+    macro_rules! log_payment_read_error {
+        ($level:expr) => {
+            tracing::event!($level,
+        owner = "rustok_payment", owner_operation = operation,
+        correlation_id_length = context.correlation_id.chars().count(),
+        tenant_id_length = context.tenant_id.chars().count(),
+        actor_kind = ?context.actor.kind,
+        actor_id_length = context.actor.id.chars().count(),
+        channel_present = context.channel.is_some(), locale_length = context.locale.chars().count(),
+        deadline_ms = ?context.deadline_ms, owner_code_length = error.code.chars().count(),
+        error_kind, public_code = code, retryable, boundary = QUERY_ERROR_BOUNDARY,
+        "commerce GraphQL selected Payment projection failed with bounded diagnostics"
+    );
         };
-        let error = QueryDiagnosticError;
-        tracing::error!(
-            error = ?error,
-            owner = "rustok_payment",
-            error_kind,
-            public_code = code,
-            retryable,
-            boundary = QUERY_ERROR_BOUNDARY,
-            "commerce GraphQL payment query failed"
-        );
-        Self::public(message, code, retryable)
     }
+    if configuration
+        || matches!(
+            error.kind,
+            PortErrorKind::Unavailable | PortErrorKind::Timeout | PortErrorKind::InvariantViolation
+        )
+    {
+        log_payment_read_error!(tracing::Level::ERROR);
+    } else {
+        log_payment_read_error!(tracing::Level::WARN);
+    }
+    BoundaryError::public(message, code, retryable)
 }
 
 impl From<BoundaryError> for Error {

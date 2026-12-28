@@ -151,6 +151,23 @@ let changed = storage.upsert_if_changed_on::<forum_topic_vote::Entity>(
 Review native writes with
 `rg -n '\.update\(&?tx|::update_many\(|::delete_many\(|support_returning\(' crates/modules/rustok-{profiles,navigation,newsletter}/src`.
 
+### P-RECEIPT-TIMESTAMP-PRECISION — Return the stored command receipt
+
+**Category:** Persistence. **Dimensions:** Temporal correctness and idempotency.
+
+The Forum reply-range move returned the in-memory `Utc::now()` on success
+and decoded `moved_at` from PostgreSQL on replay. PostgreSQL timestamps have
+microsecond precision, so these paths could return different receipts for the
+same command. Return the persisted receipt from the original transaction using
+the same bound query as replay when the insert API does not return a row.
+
+```rust
+storage.insert_on::<MoveReceipt>(txn, [operation]).await?;
+let saved = receipt_query.one(txn).await?.ok_or(MissingReceipt)?;
+```
+
+Review first-response construction with `rg -n 'moved_at: now|split_at: now|forked_at: now' crates/modules/rustok-forum/src/services`.
+
 ### P-TEXT-STORAGE-BOUNDS — Match input bounds to the stored representation
 
 **Category:** Storage portability. **Dimensions:** Input bounds and error behavior.
@@ -7728,6 +7745,20 @@ adapter: [scaffold registration](../../xtask/src/scaffold/registration_toml.rs).
   database clock after acquiring owner locks. Missing or foreign identity
   remains retained, even if the object exists and no local reference is visible.
 - **Owner:** [data-object GC](../../crates/modules/rustok-modules/src/data/gc.rs).
+
+### P-RECOVERY-CIPHERTEXT-EXACT-READBACK
+
+- **Category / dimensions:** recovery integrity, side-effect ordering.
+  A structurally valid ciphertext/KMS key-version response alone does not
+  establish a usable recovery point. The settings owner previously validated
+  only the ciphertext envelope before persisting creation. Authenticate the
+  returned ciphertext under the full reviewed context and compare the exact
+  canonical bytes before writing a point, receipt or outbox event:
+  `if cipher.decrypt(&context, &ciphertext).await? != canonical_bytes { return Err(integrity_error); }`.
+  A wrong authenticated value or unavailable decrypt must leave no durable
+  recovery claim. Recheck integrity independently before purge/restore.
+- **Detection:** `rg -n 'cipher\.encrypt|cipher\.decrypt|validate_ciphertext' crates/modules/rustok-modules/src/artifact_settings_recovery.rs`; review create-before-insert control flow and the wrong-plaintext regression.
+- **Owner:** [settings recovery](../../crates/modules/rustok-modules/src/artifact_settings_recovery.rs).
 
 ### P-MODULE-SETTINGS-COLLECTION-HELD-PREFIX
 

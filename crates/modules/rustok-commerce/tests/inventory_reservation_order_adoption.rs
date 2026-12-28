@@ -854,7 +854,7 @@ async fn mounted_checkout_cancellation(completed: bool) {
     let mut context = stock.context();
     context.actor = PortActor::user(actor_id.to_string());
     let db = &stock.db;
-    let commands = rustok_commerce::fulfillment_admin_command_runtime(
+    let commands = support::fulfillment_admin_command_runtime(
         db.clone(),
         rustok_fulfillment::providers::FulfillmentProviderRegistry::with_manual_provider(),
         rustok_order::in_process_order_read_port(db.clone(), events.clone()),
@@ -867,10 +867,28 @@ async fn mounted_checkout_cancellation(completed: bool) {
         ),
     )
     .command_port();
-    let payments = rustok_commerce::graphql_runtime::CommercePaymentCommandRuntime::in_process(
-        db.clone(),
-        rustok_payment::providers::PaymentProviderRegistry::with_manual_provider(),
-    );
+    let payments =
+        (|db: sea_orm::DatabaseConnection,
+          registry: rustok_payment::providers::PaymentProviderRegistry| {
+            rustok_commerce::graphql_runtime::CommercePaymentCommandRuntime::new(
+                rustok_payment_ports::PaymentCollectionRuntime::new(
+                    rustok_payment::in_process_payment_collection_port(db.clone()),
+                ),
+                rustok_payment_ports::PaymentAdminCollectionCommandRuntime::new(
+                    rustok_payment::in_process_payment_admin_collection_command_port(
+                        db.clone(),
+                        registry.clone(),
+                        rustok_commerce::checkout_execution_admission_port(db.clone()),
+                    ),
+                ),
+                rustok_payment_ports::PaymentAdminRefundCommandRuntime::new(
+                    rustok_payment::in_process_payment_admin_refund_command_port(db, registry),
+                ),
+            )
+        })(
+            db.clone(),
+            rustok_payment::providers::PaymentProviderRegistry::with_manual_provider(),
+        );
     if completed {
         for selected in [
             None,
@@ -883,7 +901,13 @@ async fn mounted_checkout_cancellation(completed: bool) {
         ] {
             let unavailable = OrderCancellationOrchestrator::new(
                 db.clone(),
-                events.clone(),
+                Some(
+                    rustok_order::in_process_order_cancellation_transaction_port(
+                        db.clone(),
+                        events.clone(),
+                        None,
+                    ),
+                ),
                 rustok_fulfillment::in_process_fulfillment_read_port(db.clone()),
                 commands.clone(),
                 rustok_payment::in_process_payment_admin_read_port(db.clone()),
@@ -918,7 +942,13 @@ async fn mounted_checkout_cancellation(completed: bool) {
     }
     let orchestrator = OrderCancellationOrchestrator::new(
         db.clone(),
-        events.clone(),
+        Some(
+            rustok_order::in_process_order_cancellation_transaction_port(
+                db.clone(),
+                events.clone(),
+                None,
+            ),
+        ),
         rustok_fulfillment::in_process_fulfillment_read_port(db.clone()),
         commands,
         rustok_payment::in_process_payment_admin_read_port(db.clone()),

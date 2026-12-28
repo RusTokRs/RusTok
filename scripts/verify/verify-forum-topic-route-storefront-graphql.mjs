@@ -63,13 +63,14 @@ for (const marker of [
   "ForumTopicRouteDisposition::Gone => return Ok(None)",
   "async fn forum_storefront_topic_route_decision(",
   "ForumTopicRouteTombstoneVisibilityService::new(db.clone())",
-  ".can_disclose_public_gone(",
+  ".can_disclose_public_gone(storage,",
   "GqlForumStorefrontTopicRouteDecisionDisposition::Gone",
   "pub canonical: Option<GqlForumTopicRouteDescriptor>",
   "require_module_enabled(ctx, MODULE_SLUG).await?",
   "forum_channel_enabled(ctx).await?",
-  "super::resolve_tenant_scope(tenant, requested_tenant_id)?",
+  "StorageScope::graphql(ctx, None)?",
   "ForumTopicRouteService::new(db.clone())",
+  ".resolve(storage, &locale, &short_id, &slug)",
   ".topic_audience_read_service(db.clone(), event_bus.clone())",
   "topic_read_audience_port_context(",
   ".get_authenticated_storefront_visible_with_audience_context(",
@@ -90,6 +91,7 @@ for (const marker of [
   "record_redirect_alias_in_tx",
   "record_gone_alias_in_tx",
   "ForumTopicRouteService::short_identity",
+  "tenant_id",
 ]) {
   forbidText(query, marker, paths.query);
 }
@@ -128,9 +130,9 @@ for (const marker of [
 for (const marker of [
   "FORUM-24J",
   "FORUM-24K",
-  "legacy",
-  "does not expose",
-  "No commands were executed",
+  "forumStorefrontTopicRoute(locale, shortId, slug)",
+  "forumStorefrontTopicRouteDecision(locale, shortId, slug)",
+  "latest generation of a currently deleted topic",
 ]) {
   requireText(docs, marker, paths.docs);
 }
@@ -150,6 +152,10 @@ if (contract) {
   }
   if (contract.authorization?.canonical_topic_rechecked !== true) {
     failures.push(`${paths.contract}: canonical topic visibility recheck is required`);
+  }
+  if (contract.authorization?.storage_scope_source !== "active_request" ||
+      Object.keys(contract.input ?? {}).join(",") !== "locale,short_id,slug") {
+    failures.push(`${paths.contract}: bind the three route arguments to request storage`);
   }
 }
 

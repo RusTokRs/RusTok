@@ -630,17 +630,15 @@ export async function createForumReply(
 
 export async function mergeForumTopics(
   command: ForumTopicMergeCommand,
-  opts: GqlOpts = {}
+  opts: Pick<GqlOpts, 'expectedSessionId'> = {}
 ): Promise<ForumTopicMergeReceipt> {
   if (command.selectedSolutionReplyId) {
     const mutation = `
       mutation MergeForumTopicResolvingSolution(
-        $tenantId: UUID
         $targetTopicId: UUID!
         $input: ResolveForumTopicMergeSolutionGraphqlInput!
       ) {
         mergeForumTopicResolvingSolution(
-          tenantId: $tenantId
           targetTopicId: $targetTopicId
           input: $input
         ) {
@@ -663,7 +661,6 @@ export async function mergeForumTopics(
     `;
     const data = await graphqlRequest<
       {
-        tenantId?: string | null;
         targetTopicId: string;
         input: {
           operationId: string;
@@ -678,7 +675,6 @@ export async function mergeForumTopics(
     >(
       mutation,
       {
-        tenantId: opts.tenantId,
         targetTopicId: command.targetTopicId,
         input: {
           operationId: command.operationId,
@@ -688,20 +684,18 @@ export async function mergeForumTopics(
         }
       },
       undefined,
-      opts.tenantSlug,
-      { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId }
+      undefined,
+      { expectedSessionId: opts.expectedSessionId }
     );
     return data.mergeForumTopicResolvingSolution.merge;
   }
 
   const mutation = `
     mutation MergeForumTopic(
-      $tenantId: UUID
       $targetTopicId: UUID!
       $input: MergeForumTopicGraphqlInput!
     ) {
       mergeForumTopic(
-        tenantId: $tenantId
         targetTopicId: $targetTopicId
         input: $input
       ) {
@@ -722,7 +716,6 @@ export async function mergeForumTopics(
   `;
   const data = await graphqlRequest<
     {
-      tenantId?: string | null;
       targetTopicId: string;
       input: {
         operationId: string;
@@ -734,7 +727,6 @@ export async function mergeForumTopics(
   >(
     mutation,
     {
-      tenantId: opts.tenantId,
       targetTopicId: command.targetTopicId,
       input: {
         operationId: command.operationId,
@@ -743,8 +735,8 @@ export async function mergeForumTopics(
       }
     },
     undefined,
-    opts.tenantSlug,
-    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId }
+    undefined,
+    { expectedSessionId: opts.expectedSessionId }
   );
   return data.mergeForumTopic;
 }
@@ -805,16 +797,14 @@ export async function moveForumTopic(
 
 export async function renameForumTopicSlug(
   command: ForumTopicSlugRenameCommand,
-  opts: GqlOpts = {}
+  opts: Pick<GqlOpts, 'expectedSessionId'> = {}
 ): Promise<ForumTopicSlugRenameReceipt> {
   const mutation = `
     mutation RenameForumTopicSlug(
-      $tenantId: UUID
       $topicId: UUID!
       $input: RenameForumTopicSlugGraphqlInput!
     ) {
       renameForumTopicSlug(
-        tenantId: $tenantId
         topicId: $topicId
         input: $input
       ) {
@@ -838,7 +828,6 @@ export async function renameForumTopicSlug(
 
   const data = await graphqlRequest<
     {
-      tenantId?: string | null;
       topicId: string;
       input: { locale: string; slug: string };
     },
@@ -846,7 +835,6 @@ export async function renameForumTopicSlug(
   >(
     mutation,
     {
-      tenantId: opts.tenantId,
       topicId: command.topicId,
       input: {
         locale: command.locale,
@@ -854,8 +842,8 @@ export async function renameForumTopicSlug(
       }
     },
     undefined,
-    opts.tenantSlug,
-    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId }
+    undefined,
+    { expectedSessionId: opts.expectedSessionId }
   );
 
   return data.renameForumTopicSlug;

@@ -56,7 +56,7 @@ impl CheckoutCompensationSweepService {
         db: DatabaseConnection,
         event_bus: TransactionalEventBus,
         reservation_port: Arc<dyn InventoryReservationIdentityPort>,
-        order_compensation_port: Arc<dyn rustok_order::CheckoutOrderCompensationPort>,
+        order_compensation_port: Arc<dyn rustok_order_ports::CheckoutOrderCompensationPort>,
         payment_compensation_port: Arc<dyn rustok_payment::CheckoutPaymentCompensationPort>,
     ) -> Self {
         Self {
@@ -190,6 +190,7 @@ fn operation_error_kind(error: &CheckoutOperationError) -> &'static str {
         CheckoutOperationError::NotFound(_) => "not_found",
         CheckoutOperationError::Conflict(_) => "conflict",
         CheckoutOperationError::CartOwnerRead { .. } => "cart_owner_read",
+        CheckoutOperationError::OrderOwnerRead { .. } => "order_owner_read",
         CheckoutOperationError::Database(_) => "database",
         CheckoutOperationError::Event(_) => "event",
     }

@@ -654,8 +654,8 @@ export interface StorefrontForumTopicRouteResolution {
 }
 
 const STOREFRONT_FORUM_TOPIC_ROUTE_QUERY = `
-  query StorefrontForumTopicRouteDecision($tenantId: UUID, $locale: String!, $shortId: String!, $slug: String!) {
-    forumStorefrontTopicRouteDecision(tenantId: $tenantId, locale: $locale, shortId: $shortId, slug: $slug) {
+  query StorefrontForumTopicRouteDecision($locale: String!, $shortId: String!, $slug: String!) {
+    forumStorefrontTopicRouteDecision(locale: $locale, shortId: $shortId, slug: $slug) {
       requestedLocale
       requestedShortId
       requestedSlug
@@ -672,7 +672,6 @@ const STOREFRONT_FORUM_TOPIC_ROUTE_QUERY = `
 `;
 
 export async function resolveStorefrontTopicRoute(options: {
-  tenantId?: string;
   tenantSlug?: string;
   token?: string;
   locale: string;
@@ -686,7 +685,6 @@ export async function resolveStorefrontTopicRoute(options: {
     tenant: options.tenantSlug,
     token: options.token,
     variables: {
-      tenantId: options.tenantId,
       locale: options.locale,
       shortId: options.shortId,
       slug: options.slug,
@@ -709,8 +707,8 @@ export interface StorefrontForumCategoryRouteResolution {
 }
 
 const STOREFRONT_FORUM_CATEGORY_ROUTE_QUERY = `
-  query StorefrontForumCategoryRoute($tenantId: UUID, $locale: String!, $slug: String!) {
-    forumStorefrontCategoryRoute(tenantId: $tenantId, locale: $locale, slug: $slug) {
+  query StorefrontForumCategoryRoute($locale: String!, $slug: String!) {
+    forumStorefrontCategoryRoute(locale: $locale, slug: $slug) {
       disposition
       canonical { categoryId locale slug path }
     }
@@ -718,7 +716,6 @@ const STOREFRONT_FORUM_CATEGORY_ROUTE_QUERY = `
 `;
 
 export async function resolveStorefrontCategoryRoute(options: {
-  tenantId?: string;
   tenantSlug?: string;
   token?: string;
   locale: string;
@@ -730,7 +727,7 @@ export async function resolveStorefrontCategoryRoute(options: {
     query: STOREFRONT_FORUM_CATEGORY_ROUTE_QUERY,
     tenant: options.tenantSlug,
     token: options.token,
-    variables: { tenantId: options.tenantId, locale: options.locale, slug: options.slug },
+    variables: { locale: options.locale, slug: options.slug },
   });
 
   assertGraphqlResult("forum category route", result);

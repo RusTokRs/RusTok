@@ -230,7 +230,7 @@ includesAll(
     "has_any_effective_permission(&auth.permissions, &[Permission::FORUM_TOPICS_READ])",
     // The redirect resolves the merged alias through the canonical-resolution owner instead of
     // hydrating whichever topic the caller asked for.
-    ".resolve_canonical_topic(tenant.id, security.clone(), topic_id)",
+    ".resolve_canonical_topic(storage, security.clone(), topic_id)",
     "url::form_urlencoded::Serializer::new",
   ],
   "HTTP redirect owner",
@@ -271,7 +271,7 @@ includesAll(
     "impl SeoTargetProvider for ForumTopicSeoTargetProvider",
     // Public SEO metadata follows the storefront audience contract; authoring keeps the owner read.
     "get_public_storefront_visible_with_locale_fallback(",
-    "let service = TopicService::new(runtime.db.clone(), runtime.event_bus.clone());",
+    "let service = TopicService::new(runtime.db.clone(), runtime.event_bus.clone())",
   ],
   "Forum SEO topic path",
 );

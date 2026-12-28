@@ -23,6 +23,7 @@ const storefrontStore = read('crates/modules/rustok-commerce/src/controllers/sto
 const order = read('crates/modules/rustok-order/ports/src/status.rs');
 const orderLib = read('crates/modules/rustok-order/src/lib.rs');
 const orderCompensation = read('crates/modules/rustok-order/src/checkout_compensation.rs');
+const orderCheckoutContract = read('crates/modules/rustok-order/ports/src/checkout.rs');
 const orderRecovery = read('crates/modules/rustok-order/src/checkout_order_recovery.rs');
 const orderStageFacade = read('crates/modules/rustok-commerce/src/services/checkout_order_stages.rs');
 const orderCreation = read('crates/modules/rustok-commerce/src/services/checkout_order_creation.rs');
@@ -63,10 +64,7 @@ const fulfillmentAdminCommand = read(
   'crates/modules/rustok-fulfillment/src/admin_command.rs',
 );
 const fulfillmentCommerceOrchestration = read(
-  'crates/modules/rustok-commerce/src/services/fulfillment_orchestration.rs',
-);
-const fulfillmentCommerceFacade = read(
-  'crates/modules/rustok-commerce/src/services/fulfillment_orchestration_facade.rs',
+  'crates/modules/rustok-commerce/src/services/admin_manual_fulfillment_orchestration.rs',
 );
 const finalization = read('crates/modules/rustok-commerce/src/services/checkout_finalization.rs');
 const compensation = read(
@@ -75,7 +73,7 @@ const compensation = read(
 
 requireText(
   orderStageFacade,
-  'CheckoutOrderRecoveryAdapter',
+  'CheckoutOrderProjectionReadPort',
   'mounted order-stage recovery adapter',
 );
 requireText(
@@ -108,11 +106,9 @@ for (const [source, value, label] of [
   [order, 'pub fn status_kind(&self) -> OrderStatusKind', 'order typed accessor'],
   [order, '_ => Self::Unknown', 'order unknown mapping'],
   [orderLib, 'pub mod status;', 'order status module export'],
-  [orderCompensation, 'pub fn status_kind(&self) -> OrderStatusKind', 'order snapshot typed accessor'],
-  [orderRecovery, 'match order.status_kind()', 'typed order recovery dispatch'],
-  [orderRecovery, 'OrderStatusKind::Pending', 'typed pending recovery'],
-  [orderRecovery, 'OrderStatusKind::Cancelled', 'typed cancelled recovery'],
-  [orderRecovery, 'OrderStatusKind::Unknown', 'typed unknown recovery'],
+  [orderCheckoutContract, 'pub fn status_kind(&self) -> OrderStatusKind', 'order snapshot typed accessor'],
+  [orderCheckoutContract, 'response.status_kind() == OrderStatusKind::Unknown', 'read projection rejects unknown lifecycle'],
+  [orderRecovery, 'validate_checkout_order_projection_response(', 'owner read checks typed projection'],
   [orderCreation, 'OrderStatusKind', 'order creation typed status import'],
   [orderCreation, 'order.status_kind() != OrderStatusKind::Pending', 'typed order creation admission'],
   [orderConfirmation, 'OrderStatusKind', 'order confirmation typed status import'],
@@ -176,11 +172,6 @@ for (const [source, value, label] of [
     fulfillmentCommerceOrchestration,
     'FulfillmentStatusKind::Cancelled',
     'commerce fulfillment orchestration typed cancellation filter',
-  ],
-  [
-    fulfillmentCommerceFacade,
-    'current.status_kind() == FulfillmentStatusKind::Shipped',
-    'commerce fulfillment facade typed reship replay',
   ],
   [finalization, 'let cart = match cart_status(&current)?', 'typed cart finalization dispatch'],
   [finalization, 'PaymentCollectionStatusKind::Captured', 'typed finalization payment admission'],
@@ -270,11 +261,6 @@ forbidText(
   fulfillmentCommerceOrchestration,
   'fulfillment.status == "cancelled"',
   'commerce fulfillment orchestration raw lifecycle status',
-);
-forbidText(
-  fulfillmentCommerceFacade,
-  'current.status == "shipped"',
-  'commerce fulfillment facade raw lifecycle status',
 );
 
 forbidText(
