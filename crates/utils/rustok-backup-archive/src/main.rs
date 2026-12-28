@@ -398,6 +398,40 @@ fn main() -> Result<()> {
             )?;
             return Ok(());
         }
+        [
+            command,
+            mode,
+            digest_flag,
+            digest,
+            archive,
+            target,
+            plan,
+            evidence,
+            exclusions @ ..,
+        ] if command == "preview-restored-history" && digest_flag == "--archive-sha256" => {
+            let sha = digest.to_str().context("invalid archive digest")?;
+            let target = rustok_backup_archive::CompositionPassport::read(Path::new(target))?;
+            let named = excluded_modules(exclusions)?;
+            let exclusions = match mode.to_str() {
+                Some("--full") if named.is_empty() => None,
+                Some("--partial") if !named.is_empty() => Some(named.as_slice()),
+                _ => bail!("select explicit full or named partial recovery"),
+            };
+            let candidate = rustok_backup_archive::preview_restored_history(
+                open_archive(Path::new(archive))?,
+                sha,
+                &target,
+                Path::new(plan),
+                Path::new(evidence),
+                exclusions,
+            )?;
+            writeln!(
+                io::stdout().lock(),
+                "{}",
+                serde_json::to_string_pretty(&candidate)?
+            )?;
+            return Ok(());
+        }
         [command, archive, target] if command == "preview-full-restore" => {
             let target = rustok_backup_archive::CompositionPassport::read(Path::new(target))?;
             let preview = rustok_backup_archive::preview_full_restore(
@@ -612,7 +646,7 @@ fn main() -> Result<()> {
             )
         }
         _ => bail!(
-            "usage: rustok-backup-archive observe-migration-journal | verify <archive.tar> | preview-restore <archive.tar> <target-modules.toml> [target-migration-plan.json [target-evidence-dir]] | prepare-standard-scope-review --full|--partial <archive.tar> <receipt-staging-dir> <target-modules.toml> <target-migration-plan.json> <target-evidence-dir> | preview-full-restore <archive.tar> <target-modules.toml> | restore-db-full --isolated-target --trusted-archive --acknowledge <sha256> <archive.tar> <private-parent> <target-modules.toml> | prepare-full-migrations <archive.tar> <receipt-staging-dir> <target-modules.toml> <target-migration-plan.json> <target-evidence-dir> | preview-partial-restore <archive.tar> <target-modules.toml> <missing-module>... | prepare-partial-migrations <archive.tar> <receipt-staging-dir> <target-modules.toml> <target-migration-plan.json> <target-evidence-dir> | restore-db-partial --isolated-target --trusted-archive --acknowledge <sha256> <archive.tar> <private-parent> <target-modules.toml> <missing-module>... | stage-restore <archive.tar> <private-parent> | restore-db --isolated-target --trusted-archive <archive.tar> <private-parent> | restore-local-storage <archive.tar> <private-parent> | verify-local-storage --writers-drained --archive-sha256 <sha256> <archive.tar> <existing-private-root> | pack <staging-dir> <archive.tar> | capture --writers-drained <storage-staging-dir> <archive.tar> | capture-due --writers-drained --claim-id <uuid> --worker-id <uuid> --revision <n> <storage-staging-dir> | capture-due-local --writers-drained --claim-id <uuid> --worker-id <uuid> --revision <n> <source-evidence-dir> | schedule-tick --external-writers-fenced --worker-id <uuid> <source-evidence-dir> | schedule-worker --external-writers-fenced --worker-id <uuid> --poll-seconds <seconds> <source-evidence-dir> | reconcile-writers --claim-id <uuid> --actor-id <uuid> --confirm-no-capture-running | capture-due-managed-local --external-writers-drained --claim-id <uuid> --worker-id <uuid> --revision <n> <source-evidence-dir> | catalog-register --archive-sha256 <sha256> <archive.tar> (requires catalog-control feature) | vault-enroll --confirm | catalog-store --archive-sha256 <sha256> <archive.tar> | catalog-verify-copy --archive-sha256 <sha256> (Unix, catalog-control feature)"
+            "usage: rustok-backup-archive observe-migration-journal | verify <archive.tar> | preview-restore <archive.tar> <target-modules.toml> [target-migration-plan.json [target-evidence-dir]] | prepare-standard-scope-review --full|--partial <archive.tar> <receipt-staging-dir> <target-modules.toml> <target-migration-plan.json> <target-evidence-dir> | preview-restored-history --full|--partial --archive-sha256 <sha256> <archive.tar> <target-modules.toml> <target-migration-plan.json> <target-evidence-dir> [missing-module...] | preview-full-restore <archive.tar> <target-modules.toml> | restore-db-full --isolated-target --trusted-archive --acknowledge <sha256> <archive.tar> <private-parent> <target-modules.toml> | prepare-full-migrations <archive.tar> <receipt-staging-dir> <target-modules.toml> <target-migration-plan.json> <target-evidence-dir> | preview-partial-restore <archive.tar> <target-modules.toml> <missing-module>... | prepare-partial-migrations <archive.tar> <receipt-staging-dir> <target-modules.toml> <target-migration-plan.json> <target-evidence-dir> | restore-db-partial --isolated-target --trusted-archive --acknowledge <sha256> <archive.tar> <private-parent> <target-modules.toml> <missing-module>... | stage-restore <archive.tar> <private-parent> | restore-db --isolated-target --trusted-archive <archive.tar> <private-parent> | restore-local-storage <archive.tar> <private-parent> | verify-local-storage --writers-drained --archive-sha256 <sha256> <archive.tar> <existing-private-root> | pack <staging-dir> <archive.tar> | capture --writers-drained <storage-staging-dir> <archive.tar> | capture-due --writers-drained --claim-id <uuid> --worker-id <uuid> --revision <n> <storage-staging-dir> | capture-due-local --writers-drained --claim-id <uuid> --worker-id <uuid> --revision <n> <source-evidence-dir> | schedule-tick --external-writers-fenced --worker-id <uuid> <source-evidence-dir> | schedule-worker --external-writers-fenced --worker-id <uuid> --poll-seconds <seconds> <source-evidence-dir> | reconcile-writers --claim-id <uuid> --actor-id <uuid> --confirm-no-capture-running | capture-due-managed-local --external-writers-drained --claim-id <uuid> --worker-id <uuid> --revision <n> <source-evidence-dir> | catalog-register --archive-sha256 <sha256> <archive.tar> (requires catalog-control feature) | vault-enroll --confirm | catalog-store --archive-sha256 <sha256> <archive.tar> | catalog-verify-copy --archive-sha256 <sha256> (Unix, catalog-control feature)"
         ),
     };
     writeln!(

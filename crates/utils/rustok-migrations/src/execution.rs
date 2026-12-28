@@ -40,10 +40,12 @@ mod scope_verification;
 pub use recovery::{
     CapturedMigration, DeclaredInstallationBinding, InstallationBindingTransition,
     RESTORED_DATABASE_OBSERVATION_SQL, RestoredDatabaseIdentity, RestoredExecutionPhase,
+    RestoredHistoryCandidate, RestoredHistoryRequest, RestoredHistoryReview,
     RestoredInstallationBindingReview, RestoredMigrationPlan, RestoredPhasePreview,
     RestoredPhaseRequest, RestoredStandardScopeReview, assess_restored_installation_binding,
     installation_binding, plan_restored_migrations, restored_inventory_sha256,
-    review_standard_scope_migrations, review_standard_scope_request,
+    review_restored_history_candidate, review_standard_scope_migrations,
+    review_standard_scope_request,
 };
 #[cfg(feature = "scope-execution")]
 pub use scope_authorization::{

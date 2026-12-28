@@ -1054,3 +1054,39 @@ databases refusing connections. The new target must preserve historical
 journal rows and object hashes, apply only the two reviewed new migrations,
 and exclude later source data and objects. The original source and control
 publication must survive unchanged. [Roundtrip 52116387575](https://github.com/RusTokRs/RusTok/actions/runs/52116387575) on `88e5dbb` passed all 29 exact invocations and scoped formatting, including the cold-restore receipt (2 captured journal rows, 4 restored rows, 2 verified objects, unchanged original publication and source, no serving authority). [Roundtrip 52117187064](https://github.com/RusTokRs/RusTok/actions/runs/52117187064) on `e9efc3c` repeated the same successful proof among all 30 exact invocations. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52117187064/artifacts/17978893873). This does not authorize serving, cutover or production recovery.
+
+## Review exact migration history before creating a restore database
+
+For the same installation-schema declaration, prepare the complete historical
+journal, contributing source owners, named optional exceptions, exact target
+inventory digest and pending ordered migrations without restoring a database
+or writing any Storage object. Use the selected archive's independently
+known SHA-256 and exported target evidence:
+
+```sh
+rustok-backup-archive preview-restored-history --full --archive-sha256 <archive-sha256> \
+  backup.tar target/modules.toml target/migration-plan.json target > history-candidate.json
+```
+
+For a deliberately incomplete composition, replace `--full` with
+`--partial` and append every distinct missing optional module slug after the
+target evidence directory. The existing reviewed import policy refuses
+required owners and retained dependencies, retains all historical journal
+rows including omitted owners, and never infers absent data. The same
+source/target registry, contributor and local migration source checks now
+feed both this diagnostic candidate and the later receipt-bound migration
+request. Unsupported layout change, changed Standard binding (separate
+scope workflow), missing/unaccounted history and unsupported pending
+nontransactional migration refuse this ordinary review.
+
+The candidate is not an operational request: no isolated database identity
+exists yet, and execution/restore/serving flags are false. Acknowledgement
+binds its contents but is not a signature. Run the target's linked
+`rustok-migrate review-restored-history` with independently selected archive
+and target manifest digests (see [migration review](../rustok-migrations/README.md#review-restored-history-before-import)).
+Only the linked migration owner can verify actual prerequisites and ordered
+pending steps; do not treat the offline candidate alone as proof.
+Require independent [signed target inspection](../rustok-installer-cli/README.md#inspect-a-signed-backup-target),
+current operator authority, source provenance, data/schema checks and the
+subsequent isolated receipt-bound migration before serving. CI uses the
+existing disposable forward-roundtrip fixture; evidence pending.

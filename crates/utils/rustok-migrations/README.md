@@ -892,3 +892,27 @@ scenario uses the shared exclusive disposable PostgreSQL supervisor and the
 explicit `RUSTOK_MIGRATION_VERIFY_TEST_ADMIN_URL`. It retains the separate
 session-bound StepRunner and advisory writer-lock assertions; the scoped Test
 utilities CI runs that exact owner test without the full composition.
+
+### Review restored history before import
+
+A Backup-generated `RestoredHistoryCandidate` can be reviewed against the
+trusted target executable's actual inventory without opening a database:
+
+```sh
+rustok-migrate review-restored-history --schema standard \
+  --archive-sha256 <selected-archive-sha256> \
+  --target-manifest-sha256 <selected-target-manifest-sha256> \
+  --acknowledge <candidate-acknowledgement-sha256> history-candidate.json
+```
+
+Use `iggy` only when it is the explicitly selected matching schema.
+The command re-derives the inventory digest and the existing canonical
+restored-history plan. It refuses changed source owners, unapplied
+prerequisites of already recorded migrations, omitted owners still selected
+for migration, mismatched steps, contradictory acknowledgement or substituted
+archive/target identity. The diagnostic output distinguishes retained
+excluded history and pending steps; execution, restore and serving flags are
+false. This is not a signed release inspection or source authentication,
+not an isolated database identity and not the separate Standard scope
+change operation. The post-import execution request must still be derived
+from the actual isolated import receipt and checked against the runner.

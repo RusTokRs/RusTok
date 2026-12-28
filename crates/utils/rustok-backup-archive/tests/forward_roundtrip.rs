@@ -6,9 +6,10 @@ use rustok_migrations::{
     MigrationInventory, MigrationOwner, ModuleMigrationSource,
     execution::{
         CapturedMigration, ExecutionError, ExecutionPhase, RestoredDatabaseIdentity,
-        RestoredExecutionPhase, RestoredPhasePreview, STANDARD_SCOPE_EXECUTION_CONTRACT,
-        StandardScopeExecutionAuthorization, StandardScopeExecutionPayload, StepRunner,
-        observe_standard_scope_schema_reference, plan_restored_migrations,
+        RestoredExecutionPhase, RestoredHistoryCandidate, RestoredPhasePreview,
+        STANDARD_SCOPE_EXECUTION_CONTRACT, StandardScopeExecutionAuthorization,
+        StandardScopeExecutionPayload, StepRunner, observe_standard_scope_schema_reference,
+        plan_restored_migrations, review_restored_history_candidate,
         review_standard_scope_migrations, review_standard_scope_request,
         verify_standard_scope_completion, verify_standard_scope_schema,
     },
@@ -798,6 +799,246 @@ async fn older_archive_forward_migrates_on_newer_composition() {
     assert_eq!(full_preview["plan"]["serving_authorized"], false);
     let full_ack = full_preview["acknowledgement_sha256"].as_str().unwrap();
     let before_full = count();
+    // Read and review both modes before any database is provisioned. The
+    // archive adapter checks the exact bytes and the linked planner separately
+    // checks actual target prerequisites, retained owners and pending order.
+    let archive_sha = digest(&fs::read(&archive).unwrap());
+    let full_target_sha = digest(&fs::read(&gap_modules).unwrap());
+    let partial_target_sha = digest(&fs::read(&partial_target).unwrap());
+    let partial_evidence = root.path().join("partial-target-evidence");
+    let partial_plan = stage_identity_for(&partial_evidence, true, true, true);
+    let pre_import =
+        |mode: &str, sha: &str, target: &Path, plan: &Path, evidence: &Path, missing: &[&str]| {
+            let mut args = vec![
+                "preview-restored-history",
+                mode,
+                "--archive-sha256",
+                sha,
+                path(&archive),
+                path(target),
+                path(plan),
+                path(evidence),
+            ];
+            args.extend_from_slice(missing);
+            // The database cannot be used, even if the adapter tried.
+            invoke(
+                TARGET,
+                "forward_restore",
+                "nonexistent_preimport_database",
+                &args,
+            )
+        };
+    let full_candidate = RestoredHistoryCandidate::read(
+        success(
+            pre_import(
+                "--full",
+                &archive_sha,
+                &gap_modules,
+                &gap_plan,
+                &interleaved,
+                &[],
+            ),
+            "full history candidate before import",
+        )
+        .as_bytes(),
+    )
+    .unwrap();
+    assert!(
+        !full_candidate.execution_authorized
+            && !full_candidate.restore_authorized
+            && !full_candidate.serving_authorized
+    );
+    assert_eq!(
+        full_candidate.request.import_acknowledgement_sha256,
+        full_ack
+    );
+    assert!(full_candidate.request.excluded_modules.is_empty());
+    assert_eq!(full_candidate.request.steps, [EARLY_EXTRA, BACKFILL]);
+    let full_history_review = review_restored_history_candidate(
+        &inventory(true, false, true),
+        &full_candidate,
+        &archive_sha,
+        &full_target_sha,
+        &full_candidate.acknowledgement_sha256,
+    )
+    .unwrap();
+    assert_eq!(
+        full_history_review.migration_plan.pending,
+        [EARLY_EXTRA, BACKFILL]
+    );
+    assert!(
+        !full_history_review.execution_authorized
+            && !full_history_review.restore_authorized
+            && !full_history_review.serving_authorized
+    );
+    assert!(
+        !pre_import(
+            "--full",
+            &"0".repeat(64),
+            &gap_modules,
+            &gap_plan,
+            &interleaved,
+            &[]
+        )
+        .status
+        .success()
+    );
+    assert!(
+        !pre_import(
+            "--full",
+            &archive_sha,
+            &partial_target,
+            &partial_plan,
+            &partial_evidence,
+            &[]
+        )
+        .status
+        .success()
+    );
+    assert!(
+        !pre_import(
+            "--partial",
+            &archive_sha,
+            &partial_target,
+            &partial_plan,
+            &partial_evidence,
+            &[]
+        )
+        .status
+        .success()
+    );
+    let partial_candidate = RestoredHistoryCandidate::read(
+        success(
+            pre_import(
+                "--partial",
+                &archive_sha,
+                &partial_target,
+                &partial_plan,
+                &partial_evidence,
+                &["business_plus"],
+            ),
+            "named optional history candidate before import",
+        )
+        .as_bytes(),
+    )
+    .unwrap();
+    let partial_history_review = review_restored_history_candidate(
+        &target_inventory(true, false, true, true),
+        &partial_candidate,
+        &archive_sha,
+        &partial_target_sha,
+        &partial_candidate.acknowledgement_sha256,
+    )
+    .unwrap();
+    assert_eq!(
+        partial_history_review.migration_plan.pending,
+        [EARLY_EXTRA, BACKFILL]
+    );
+    assert_eq!(
+        partial_history_review
+            .migration_plan
+            .retained_excluded
+            .len(),
+        1
+    );
+    assert_eq!(
+        partial_history_review.migration_plan.retained_excluded[0].version,
+        BUSINESS
+    );
+    assert_eq!(
+        partial_candidate.request.captured,
+        full_candidate.request.captured
+    );
+    assert!(
+        review_restored_history_candidate(
+            &inventory(true, false, true),
+            &full_candidate,
+            &"0".repeat(64),
+            &full_target_sha,
+            &full_candidate.acknowledgement_sha256
+        )
+        .is_err()
+    );
+    assert!(
+        review_restored_history_candidate(
+            &inventory(true, false, true),
+            &full_candidate,
+            &archive_sha,
+            &partial_target_sha,
+            &full_candidate.acknowledgement_sha256
+        )
+        .is_err()
+    );
+    assert!(
+        review_restored_history_candidate(
+            &inventory(true, false, false),
+            &full_candidate,
+            &archive_sha,
+            &full_target_sha,
+            &full_candidate.acknowledgement_sha256
+        )
+        .is_err()
+    );
+    let mut forged = full_candidate.clone();
+    forged.restore_authorized = true;
+    assert!(
+        review_restored_history_candidate(
+            &inventory(true, false, true),
+            &forged,
+            &archive_sha,
+            &full_target_sha,
+            &forged.acknowledgement_sha256
+        )
+        .is_err()
+    );
+    let mut altered = full_candidate.request.clone();
+    altered.steps.reverse();
+    let altered = RestoredHistoryCandidate::new(altered).unwrap();
+    assert!(
+        review_restored_history_candidate(
+            &inventory(true, false, true),
+            &altered,
+            &archive_sha,
+            &full_target_sha,
+            &altered.acknowledgement_sha256
+        )
+        .is_err()
+    );
+    // Even a matched exported inventory and fresh digest cannot legitimize
+    // adding a previously unapplied prerequisite to the historical base step.
+    let new_prereq_dir = root.path().join("preimport-new-prerequisite");
+    let new_prereq_plan = stage_identity_inventory(
+        &new_prereq_dir,
+        true,
+        true,
+        inventory_with_new_prerequisite(),
+    );
+    let new_prereq = RestoredHistoryCandidate::read(
+        success(
+            pre_import(
+                "--partial",
+                &archive_sha,
+                &partial_target,
+                &new_prereq_plan,
+                &new_prereq_dir,
+                &["business_plus"],
+            ),
+            "declared candidate with new prerequisite",
+        )
+        .as_bytes(),
+    )
+    .unwrap();
+    assert!(
+        review_restored_history_candidate(
+            &inventory_with_new_prerequisite(),
+            &new_prereq,
+            &archive_sha,
+            &partial_target_sha,
+            &new_prereq.acknowledgement_sha256
+        )
+        .is_err()
+    );
+    assert_eq!(count(), before_full);
     let apply_full = |ack: &str, target: &Path| {
         invoke(
             TARGET,
@@ -899,6 +1140,18 @@ async fn older_archive_forward_migrates_on_newer_composition() {
     assert_eq!(full_request.request.phase.isolated_database, full_db);
     assert!(full_request.request.phase.excluded_modules.is_empty());
     assert_eq!(full_request.request.phase.steps, [EARLY_EXTRA, BACKFILL]);
+    assert_eq!(
+        full_request.request.phase.captured,
+        full_candidate.request.captured
+    );
+    assert_eq!(
+        full_request.request.target_inventory_sha256,
+        full_candidate.request.target_inventory_sha256
+    );
+    assert_eq!(
+        full_request.request.phase.steps,
+        full_candidate.request.steps
+    );
     assert_eq!(full_request.request.import_acknowledgement_sha256, full_ack);
     let expected_identity: RestoredDatabaseIdentity =
         serde_json::from_value(full_receipt["database_identity"].clone()).unwrap();
@@ -2867,8 +3120,6 @@ async fn older_archive_forward_migrates_on_newer_composition() {
     // The actual utility CLI produces a request tied to the private import
     // receipt and canonical export of the partial target. The same target
     // CLI adapter checks acknowledgment and re-exports its linked inventory.
-    let partial_evidence = root.path().join("partial-target-evidence");
-    let partial_plan = stage_identity_for(&partial_evidence, true, true, true);
     let handoff = success(
         invoke(
             TARGET,
@@ -2887,6 +3138,19 @@ async fn older_archive_forward_migrates_on_newer_composition() {
     );
     let handoff = RestoredPhasePreview::read(handoff.as_bytes()).unwrap();
     assert_eq!(handoff.request.phase, phase);
+    assert_eq!(
+        handoff.request.phase.captured,
+        partial_candidate.request.captured
+    );
+    assert_eq!(
+        handoff.request.phase.excluded_modules,
+        partial_candidate.request.excluded_modules
+    );
+    assert_eq!(handoff.request.phase.steps, partial_candidate.request.steps);
+    assert_eq!(
+        handoff.request.import_acknowledgement_sha256,
+        partial_candidate.request.import_acknowledgement_sha256
+    );
     handoff
         .validate_acknowledgement(&handoff.acknowledgement_sha256)
         .unwrap();

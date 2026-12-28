@@ -434,3 +434,20 @@ passed the existing targeted owner checks; I18n and repository rules passed.
 Repeat full Core Admin code generation and targeted Chromium evidence remain
 pending. The workspace-wide formatting failure was confined to concurrent
 Forum/Distribution changes, outside this increment.
+
+Pre-import migration-history review: the standalone archive CLI now derives
+a bounded checksum-bound history candidate against the exact selected archive
+and target manifest, exported inventory and owner source evidence before
+database creation. Full versus named partial exclusions use the same import
+policy and the later receipt-bound phase uses the same derivation. The
+linked migration owner exposes a separate read-only command that rechecks
+the requested archive/target identities, actual inventory digest, captured
+contributors, canonical prerequisites and exact pending step order using
+the existing restored planner. No database identity is invented and all
+execution/restore/serving flags stay false. The existing disposable
+forward-roundtrip extends full and partial review before database creation,
+wrong digest/mode/target/steps/authority refusal, preserved omitted owner
+history, newly unmet dependency refusal and exact later prepared-phase
+parity. Standard scope change, independently signed installed release
+admission and connected operator review/execution remain separate. Targeted
+CI evidence pending.
