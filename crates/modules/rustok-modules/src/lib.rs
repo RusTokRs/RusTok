@@ -483,6 +483,11 @@ pub use contracts::{
     ModuleControlPlaneSnapshot, ModuleErrorCode, ModuleSnapshotKind, RevisionedModuleCommand,
 };
 pub use control_plane::{EffectivePolicyService, ModuleControlPlane};
+pub use data::direct_write_reconciliation::{
+    ArtifactDataDirectWriteReconciliationService, DirectWriteDisposition, DirectWriteKind,
+    DirectWriteReconciliationAuthorizer, DirectWriteReconciliationReceipt,
+    DirectWriteReconciliationRequest, DirectWriteReservationIdentity,
+};
 pub use data::{
     ArtifactBindingDataUpgradeHook, ArtifactDataAccess, ArtifactDataAuthorizer,
     ArtifactDataBatchWrite, ArtifactDataBroker, ArtifactDataDeleteRequest,

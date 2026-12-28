@@ -930,3 +930,14 @@ The migration-only command does not authenticate that registry. A schema
 contributor that is not a registered module must be resolved by the target
 composition/data-ownership contract, not silently treated as a partial
 restore exception.
+
+The export names explicitly permitted shared schema contributors in
+`schema_only_contributors`, included in the canonical signed inventory
+digest. Flex's historical shared schema is such a contributor. This is a
+migration-composition declaration, not a module lifecycle grant. The
+pre-import review derives the exact schema-only roster from the linked
+inventory and complete runtime roster. An unregistered owner not expressly
+declared is refused; a listed contributor absent from the canonical inventory
+is invalid. All retained source contributors still need exact owner,
+migration identity and dependency evidence. Schema-only contributors
+cannot be named optional-runtime exclusions.

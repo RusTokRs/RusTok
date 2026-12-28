@@ -215,10 +215,18 @@ async function exercise(page: Page, client: Client) {
     name: 'Close review',
     exact: true
   });
-  const reviewTable = workspace.getByRole('table', {
-    name: 'Restore review',
-    exact: true
-  });
+  // Native DataGrid names its table; the shared Next DataTableStatic names
+  // the scrollable region containing the semantic table. Keep the assertion
+  // scoped to that named review (not the separate archive catalog).
+  const reviewTable =
+    client === 'leptos'
+      ? workspace.getByRole('table', {
+          name: 'Restore review',
+          exact: true
+        })
+      : workspace
+          .getByRole('region', { name: 'Restore review', exact: true })
+          .getByRole('table');
   const review = async () => {
     const [response] = await Promise.all([
       page.waitForResponse((r) => isReviewRequest(r.request())),
@@ -257,8 +265,12 @@ async function exercise(page: Page, client: Client) {
   await expect(
     reviewTable.getByRole('cell', { name: 'backup', exact: true })
   ).toBeVisible();
+  await expect(reviewTable).toBeVisible();
   await expect(reviewTable.locator('tbody tr')).toHaveCount(
     report.modules.length
+  );
+  await expect(reviewTable.locator('tbody tr td:first-child')).toHaveText(
+    report.modules.map((row: { slug: string }) => row.slug)
   );
   await close.click();
   await expect(page).not.toHaveURL(/archive_sha256=/);

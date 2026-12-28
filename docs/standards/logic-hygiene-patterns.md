@@ -7794,12 +7794,16 @@ adapter: [scaffold registration](../../xtask/src/scaffold/registration_toml.rs).
   Keep provider I/O outside SQL locks. Data purge reads the reserved,
   non-abandoned identities with complete visibility under the namespace
   fence. No timeout or compensation is terminal proof; ambiguous reservations
-  need independent reconciliation. Do not reuse the restore-specific
-  abandonment command for direct writes.
+  need independent reconciliation. The host-only direct absence command
+  binds the exact reserved non-referenced identity and unique independent
+  evidence, observes provider HEAD outside SQL locks, then reauthorizes and
+  commits receipt/abandonment together. It never deletes visible bytes.
+  Do not reuse the restore-specific abandonment command for direct writes.
 - **Detection:** `rg -n 'prepare_object_write|lock_open_upload_chunk_on|has_unsettled_private_object_keys' crates/modules/rustok-modules/src/data`.
 - **Owners:** [object broker](../../crates/modules/rustok-modules/src/data/objects.rs),
   [chunk owner](../../crates/modules/rustok-modules/src/data/upload.rs),
   [allocation ledger](../../crates/modules/rustok-modules/src/data/helpers.rs),
+  [direct reconciliation](../../crates/modules/rustok-modules/src/data/direct_write_reconciliation.rs),
   [purge owner](../../crates/modules/rustok-modules/src/data/purge.rs).
 
 ### P-MODULE-SETTINGS-COLLECTION-HELD-PREFIX

@@ -98,3 +98,7 @@ role snapshot using the existing owned-process supervisor. It clears the
 inherited environment, bounds its nonce-bound response, and separates
 cancellable observation from confirmed child settlement. Consumers retain
 responsibility for authorization and interpretation of process-only evidence.
+The trusted pre-layout installer can privately snapshot its independently
+authenticated staged executable without manufacturing a materialization
+journal. The live assignment path still requires the actual role and journal;
+both use the same digest-bound private image and child supervisor.

@@ -51,6 +51,24 @@ identity rewriting, state reset and retirement reversal. No remote storage call
 holds the owner SQL transaction. Failed or ambiguous reservations remain
 reserved and do not authorize collection.
 
+For direct object and upload-chunk reservations, a host-only absence
+reconciliation command may settle an exact previously allocated, unreferenced
+canonical physical identity. The owner independently authenticates current
+authority, retention/hold policy, provider identity and evidence that the
+original dispatch cannot start or cause further effects, including paused
+workers, prior deployments and provider retries. A provider HEAD observation
+of absence is additionally required between two authorized transactions;
+a visible object or unknown observation does not authorize abandonment.
+This command issues no DELETE and cannot turn a collision or ambiguous
+response into deletion authority. It commits immutable evidence and the
+one-way reserved-key abandonment atomically under the namespace and key
+fences. Published, foreign, referenced, snapshot/restore/migration and
+unattributed keys cannot be adopted by this command. Exact receipt replay
+requires current authority and cannot replace the attestation. This is
+logical absence of the exact key, not proof of physical version reclamation.
+Independent host evidence, provider cleanup where necessary, and coordinated
+deployment writer exclusion remain required; no default verifier is enabled.
+
 ## Non-goals
 
 No additional event, UI, channel, locale or currency authority is introduced.

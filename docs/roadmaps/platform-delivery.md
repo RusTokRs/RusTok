@@ -115,8 +115,10 @@ archive publication and isolated restore, connected CLI and both Admin
 catalog/schedule/manual actions. Both Admins use the existing RusTok grid/table
 components. Module review is source-wired; browser review evidence is pending.
 The offline pre-import full/partial migration review has targeted evidence;
-the signed target/complete registered roster comparison is source-wired,
-with a known Core Flex schema-contributor mismatch that must be resolved.
+the signed target/complete registered roster comparison is source-wired.
+The canonical target inventory now explicitly separates the shared Flex
+schema contributor in Core from standalone runtime registration; targeted
+verification remains pending.
 Current operator restore admission, retention execution, full recovery
 verification and explicitly authorized cutover remain open. Do not wait for
 broader e-commerce expansion or claim update rollback as data restoration.

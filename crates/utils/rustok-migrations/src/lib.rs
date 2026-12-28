@@ -888,7 +888,9 @@ mod composition {
                 alloy::migrations::MODULE_SLUG,
                 &alloy::migrations::AlloyMigrationSource,
             ),
-            super::ModuleMigrationSource::from_source(
+            // Historical donor migrations require Flex's shared schema even
+            // in Core without mod-flex. It is not a standalone runtime grant.
+            super::ModuleMigrationSource::shared_schema(
                 flex::migrations::MODULE_SLUG,
                 &flex::migrations::FlexMigrationSource,
             ),

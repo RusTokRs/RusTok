@@ -18,6 +18,7 @@ use rustok_migrations::{
         CapturedMigration, InstallationBindingTransition, RestoredExecutionPhase,
         RestoredHistoryCandidate, RestoredHistoryRequest, RestoredPhasePreview,
         RestoredPhaseRequest, RestoredTargetModule, installation_binding,
+        resolve_schema_only_contributors,
     },
 };
 use sha2::{Digest, Sha256};
@@ -305,8 +306,9 @@ fn derive_history_request(
     let active: BTreeSet<_> = target
         .modules
         .iter()
-        .map(|module| module.slug.as_str())
+        .map(|module| module.slug.clone())
         .collect();
+    let mut contributors = BTreeSet::new();
     let entries = declarations["entries"]
         .as_array()
         .context("target inventory declarations missing")?;
@@ -322,18 +324,37 @@ fn derive_history_request(
                 "target Standard binding must be a platform contributor"
             );
         }
-        ensure!(
-            match owner["kind"].as_str() {
-                Some("platform") => true,
-                Some("module") => owner["slug"]
+        match owner["kind"].as_str() {
+            Some("platform") => {}
+            Some("module") => {
+                let slug = owner["slug"]
                     .as_str()
-                    .is_some_and(|slug| active.contains(slug)),
-                _ => false,
-            },
-            "target inventory contains a migration contributor outside the reviewed target composition"
-        );
+                    .context("target migration contributor missing")?;
+                ensure!(
+                    rustok_manifest::is_valid_module_slug(slug),
+                    "invalid target migration contributor"
+                );
+                contributors.insert(slug.to_owned());
+            }
+            _ => anyhow::bail!("target migration contributor has unknown kind"),
+        }
     }
 
+    ensure!(
+        contributors
+            .iter()
+            .eq(target_applied.inventory_contributors.iter()),
+        "target contributor roster differs from reviewed inventory"
+    );
+    let target_schema_only_contributors = resolve_schema_only_contributors(
+        &contributors,
+        &target_applied.schema_only_contributors,
+        &active,
+    )?;
+    ensure!(
+        target_schema_only_contributors == identity.target_schema_only_contributors,
+        "target schema-only contributors differ from reviewed registry/inventory"
+    );
     let target_registry = candidate
         .module_registry
         .as_ref()
@@ -362,6 +383,14 @@ fn derive_history_request(
         .iter()
         .map(|module| module.slug.clone())
         .collect();
+    ensure!(
+        identity
+            .source_schema_only_contributors
+            .iter()
+            .chain(&target_schema_only_contributors)
+            .all(|slug| !excluded_modules.contains(slug)),
+        "a schema-only contributor cannot be a missing optional runtime exclusion"
+    );
     let omitted: BTreeSet<_> = excluded_modules.iter().map(String::as_str).collect();
     let absent: BTreeSet<_> = names
         .applied_missing_from_target
@@ -426,6 +455,8 @@ fn derive_history_request(
         import_acknowledgement_sha256: reviewed.acknowledgement_sha256.clone(),
         target_inventory_sha256: names.target_inventory_sha256,
         target_modules,
+        source_schema_only_contributors: identity.source_schema_only_contributors,
+        target_schema_only_contributors,
         captured,
         excluded_modules,
         steps: names

@@ -186,3 +186,13 @@ roster and exact excluded module list. Contradictory exclusions and
 migration contributors absent from the roster refuse the diagnostic. The
 signed Installer review independently compares the roster to its actual
 linked registry; migration-only review cannot authenticate membership.
+
+`ModuleMigrationSource::shared_schema` declares a contributor deliberately
+required independent of standalone runtime registration. Its ordered
+`MigrationInventory::schema_only_contributors()` projection is included in
+the canonical export when nonempty. Historical exports without the field
+declare no exception. `resolve_schema_only_contributors` computes the exact
+absent but explicitly declared contributor roster; all unexplained
+contributors are errors. The history request and review distinguish source
+and target schema-only contributors from registered modules and exclusions.
+This is neither runtime activation nor a signed restore permit.

@@ -447,9 +447,12 @@ review acceptance remains pending. The offline full/named-partial pre-import
 history review has targeted physical PostgreSQL evidence. Signed target
 history inspection now compares the exact declared roster to the real
 native registry and canonical signed migration inventory without database
-access (targeted CI pending). A Core target with an unregistered Flex
-schema contributor is not a verified restore composition; resolve that
-separate module/data-owner layout contract rather than ignoring the data.
+access (targeted CI pending). The target migration inventory now explicitly
+declares shared-schema contributors such as Flex in Core; its separately
+reviewed schema-only roster is not phantom runtime membership. The
+historical contributor history still needs exact target/source evidence.
+Unexplained contributors and named exclusions of retained shared schema
+are refused.
 Connected signed owner admission and changed Standard binding pre-import
 remain pending.
 

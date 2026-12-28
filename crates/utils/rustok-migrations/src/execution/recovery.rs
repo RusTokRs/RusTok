@@ -47,6 +47,8 @@ pub struct RestoredHistoryRequest {
     pub import_acknowledgement_sha256: String,
     pub target_inventory_sha256: String,
     pub target_modules: Vec<RestoredTargetModule>,
+    pub source_schema_only_contributors: Vec<String>,
+    pub target_schema_only_contributors: Vec<String>,
     pub captured: Vec<CapturedMigration>,
     pub excluded_modules: Vec<String>,
     pub steps: Vec<String>,
@@ -88,6 +90,19 @@ impl RestoredHistoryCandidate {
                         b.is_ascii_alphanumeric() || matches!(b, b'.' | b'+' | b'-' | b'_')
                     })
             })
+            || !canonical_contributor_slugs(&request.source_schema_only_contributors)
+            || !canonical_contributor_slugs(&request.target_schema_only_contributors)
+            || request.target_schema_only_contributors.iter().any(|slug| {
+                request
+                    .target_modules
+                    .iter()
+                    .any(|module| module.slug == *slug)
+            })
+            || request
+                .source_schema_only_contributors
+                .iter()
+                .chain(&request.target_schema_only_contributors)
+                .any(|slug| request.excluded_modules.contains(slug))
             || request.excluded_modules.len() > 256
             || request
                 .excluded_modules
@@ -124,6 +139,43 @@ impl RestoredHistoryCandidate {
     }
 }
 
+fn canonical_contributor_slugs(slugs: &[String]) -> bool {
+    slugs.len() <= 256
+        && slugs.windows(2).all(|pair| pair[0] < pair[1])
+        && slugs
+            .iter()
+            .all(|slug| rustok_manifest::is_valid_module_slug(slug))
+}
+
+/// Derive actual schema-only contributors from the inventory's explicit
+/// permission and complete registered roster. An unexplained absent owner
+/// is never considered a schema-only contributor just because it has DDL.
+pub fn resolve_schema_only_contributors(
+    contributors: &BTreeSet<String>,
+    declared: &[String],
+    registered: &BTreeSet<String>,
+) -> Result<Vec<String>> {
+    if !canonical_contributor_slugs(declared)
+        || contributors.len() > 256
+        || contributors
+            .iter()
+            .any(|slug| !rustok_manifest::is_valid_module_slug(slug))
+        || declared.iter().any(|slug| !contributors.contains(slug))
+    {
+        return Err(invalid("invalid schema-only inventory declaration"));
+    }
+    let absent: Vec<_> = contributors.difference(registered).cloned().collect();
+    let unexplained: Vec<_> = absent
+        .iter()
+        .filter(|slug| !declared.contains(slug))
+        .cloned()
+        .collect();
+    if !unexplained.is_empty() {
+        return Err(ExecutionError::UnregisteredTargetContributors(unexplained));
+    }
+    Ok(absent)
+}
+
 /// A linked target's read-only review is not release/source provenance,
 /// current operator authorization, a database observation, or a restore permit.
 #[derive(Debug, PartialEq, Eq, serde::Serialize)]
@@ -134,6 +186,8 @@ pub struct RestoredHistoryReview {
     pub import_acknowledgement_sha256: String,
     pub target_inventory_sha256: String,
     pub target_modules: Vec<RestoredTargetModule>,
+    pub source_schema_only_contributors: Vec<String>,
+    pub target_schema_only_contributors: Vec<String>,
     pub excluded_modules: Vec<String>,
     pub migration_plan: RestoredMigrationPlan,
     pub execution_authorized: bool,
@@ -165,25 +219,30 @@ pub fn review_restored_history_candidate(
             "pre-import candidate differs from selected archive, target or linked inventory",
         ));
     }
-    let absent_contributors: BTreeSet<_> = inventory
+    let contributors: BTreeSet<_> = inventory
         .entries()
         .iter()
         .filter_map(|entry| match &entry.owner {
-            MigrationOwner::Module { slug }
-                if !request
-                    .target_modules
-                    .iter()
-                    .any(|module| module.slug == *slug) =>
-            {
-                Some(slug.clone())
-            }
-            _ => None,
+            MigrationOwner::Module { slug } => Some(slug.clone()),
+            MigrationOwner::Platform => None,
         })
         .collect();
-    if !absent_contributors.is_empty() {
-        return Err(ExecutionError::UnregisteredTargetContributors(
-            absent_contributors.into_iter().collect(),
-        ));
+    let target_schema_only = resolve_schema_only_contributors(
+        &contributors,
+        inventory.schema_only_contributors(),
+        &request
+            .target_modules
+            .iter()
+            .map(|module| module.slug.clone())
+            .collect(),
+    )?;
+    if target_schema_only != request.target_schema_only_contributors
+        || request.source_schema_only_contributors.iter().any(|slug| {
+            !inventory.schema_only_contributors().contains(slug)
+                || !request.captured.iter().any(|row| matches!(&row.owner, MigrationOwner::Module {slug: owner} if owner == slug))
+        })
+    {
+        return Err(invalid("reviewed schema-only contributors differ from linked inventory or captured history"));
     }
     let migration_plan =
         plan_restored_migrations(inventory, &request.captured, &request.excluded_modules)?;
@@ -199,6 +258,8 @@ pub fn review_restored_history_candidate(
         import_acknowledgement_sha256: request.import_acknowledgement_sha256.clone(),
         target_inventory_sha256: request.target_inventory_sha256.clone(),
         target_modules: request.target_modules.clone(),
+        source_schema_only_contributors: request.source_schema_only_contributors.clone(),
+        target_schema_only_contributors: target_schema_only,
         excluded_modules: request.excluded_modules.clone(),
         migration_plan,
         execution_authorized: false,

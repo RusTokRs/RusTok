@@ -2558,6 +2558,35 @@ wrong actor, wrong receipt digest, missing key and missing acknowledgement.
 Build transcript `b1885f5a5691e63de56f191d63a49541b9bba15f95c7de978a90a0ea8f1a34ec`.
 No new deployment writer, production KMS or live serving activation is claimed.
 
+### Prepared Core's actual native image before schema and rollout
+
+The existing signed Core preparation provider now runs the exact staged
+monolith in the shared runtime's isolated, credential-free startup probe
+before target reservation and again before rollout. The pre-layout snapshot
+uses the same private digest-verified image creation and owned process
+supervisor as materialized roles, without inventing a materialization
+journal or deployment state before the instance layout exists. The signed
+topology fixes expected linked composition, and the actual child must return
+the fresh challenge and exact identity. The independent preparation expiry
+bounds observation and child settlement precedes acceptance; confirmation
+before owner schema rehashes the staged monolith and retained recovery
+archive, as does rollout. Actual scoped prepared Core PostgreSQL 17.12
+profile **1/1 PASS** (9.65s,
+`e3fd36116c3dc6ed2d8231668369d2f63b79a1b477e441e6ed107db24009c81a`),
+using the built real mTLS artifact controller (SHA-256
+`5d031b71b65a6cf67b1d90f390f9fd629beb0bf76b5c682c0f059737513f3330`),
+real dump/restore rehearsal and a process-only signed executable fixture.
+A separately signed contradictory composition was refused; an actual
+hung child was killed and reaped after supervisor expiry, no instance
+layout or owner schema was created, tampered bytes were refused before
+migration and rollout, independent DB target denial and exclusive
+reservation held, and the actual owner submitted only one Preparing
+rollout with no observed serving. Shared native runtime tests **2/2 PASS**
+(0.11s, `6a11816e65c2274083bb74214c1ec730b43ab5126cd210a0e8b0b122e216aae1`)
+including source replacement after private snapshot, symlink refusal,
+exact challenge and confirmed cancellation. This is not a production Core
+executable or readiness claim.
+
 ### Flex donor profile (opt-in, conformity gate)
 
 The generated owner integration guide now points to the

@@ -1878,7 +1878,29 @@ may still produce a provider effect, and any ambiguous or interrupted direct
 write conservatively stays reserved. No timeout, missing object or
 best-effort compensation constitutes terminal evidence. The existing
 restore-abandonment procedure is not authority for ordinary direct writes;
-a separately verified direct-write reconciliation/cleanup path remains open.
+the host-only direct-write absence reconciliation described below
+performs no provider deletion; independently authorized cleanup of visible
+bytes and deployment evidence remain separate gates.
+Migration 000364 introduces a permanent evidence receipt keyed by the
+existing physical allocation (not a second key catalog). The
+`ArtifactDataDirectWriteReconciliationService::reconcile_absent` command
+reconstructs the exact canonical object/part path, locks the namespace and
+key, demands complete visibility and absence of competing references, and
+requires an explicit host authorizer to authenticate terminal effect,
+storage identity, retention and hold evidence. The authorized preflight
+commits before calling the common provider HEAD absence observation.
+A second owner transaction reacquires current authority and facts, rechecks
+the exact reserved allocation, inserts the immutable globally unique
+evidence receipt and abandons the key with the same recorded timestamp.
+A visible object, unknown HEAD, stale state, changed evidence, revoked
+authority, or foreign/copy key cannot authorize settlement. Exact replay
+requires current authority, returns the original receipt, and dispatches
+no new provider operation. The database preserves the existing restore
+abandonment predicate and separately gates direct abandonment on the exact
+receipt. No guest route, default policy, provider deletion, or version
+reclamation is introduced. Production host verification of external
+quiescence and authorized cleanup of visible bytes remain required.
+
 Other snapshot/migration/external providers and historical writers still
 require their own terminal evidence. The guard is only a database prerequisite
 and must not replace independent work/traffic/write quiescence, retention/hold

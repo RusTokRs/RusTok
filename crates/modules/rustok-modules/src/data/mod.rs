@@ -40,6 +40,7 @@ pub(crate) use crate::{
 pub mod broker;
 pub mod capabilities;
 pub mod constants;
+pub mod direct_write_reconciliation;
 pub mod error;
 pub mod export;
 pub mod gc;

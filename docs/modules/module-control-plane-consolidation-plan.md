@@ -2945,8 +2945,23 @@ or cross-owner authorization semantics.
   namespace lock-wait orders using independent sessions: a late writer cannot
   allocate, and a writer admitted first makes its durable reservation visible
   before publication. Restricted visibility denies. Unknown outcomes remain
-  blocked pending independent direct-write reconciliation, not inferred from
-  compensation.
+  blocked until the independently authorized direct-write absence
+  reconciliation accepts exact terminal evidence, performs a provider HEAD
+  outside SQL locks, and atomically records the immutable receipt plus
+  abandonment under refreshed authority. Migration 000364 extends the
+  permanent allocation guard without weakening restore eligibility.
+  Visible bytes, unknown provider response and unresolved references still
+  deny; no DELETE or default production verifier is introduced. Full SQLite
+  owner migrations and real local files verify visible-byte denial, denied
+  second authorization/commit rollback, exact immutable replay, evidence
+  reuse rejection, no cross-scope adoption, and successful qualified purge
+  only after all reservations reconcile. PostgreSQL 17.12 with the actual
+  direct data/allocation/reconciliation migrations and neighboring reference
+  projection fixture verifies independent-session exact replay, publication
+  winning an observed namespace lock wait, cross-tenant reference rejection
+  and restricted visibility. Existing snapshot/restore cleanup and purge-to-
+  restore integrations pass, without invoking the direct reconciliation path
+  for restore keys.
   External traffic/job/process/write containment, owner-keyed storage,
   continuity, recovery, and independent
   operational hold policy remain open. Snapshot/restore now use real durable

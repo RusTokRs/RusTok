@@ -7,10 +7,10 @@ use chrono::{DateTime, Utc};
 use ed25519_dalek::{Signature, VerifyingKey};
 use rustok_artifact_node_transport::GrpcInstallerController;
 use rustok_installer::{
-    InstallDeploymentPort, InstallDistributionBinding, InstallDistributionDeployment,
-    InstallDistributionDeploymentRequest, InstallDistributionPreparation,
-    InstallDistributionPreparationRequest, InstallExecutionError, InstallRole, InstallTopologyMode,
-    InstancePlacement,
+    InstallComposition, InstallDeploymentPort, InstallDistributionBinding,
+    InstallDistributionDeployment, InstallDistributionDeploymentRequest,
+    InstallDistributionPreparation, InstallDistributionPreparationRequest, InstallExecutionError,
+    InstallRole, InstallTopologyMode, InstancePlacement,
 };
 use rustok_modules::{
     ModuleCommandContext, ModuleControlPlane, ModuleStaticDistributionAssignment,
@@ -530,6 +530,36 @@ impl PreparedCoreDeployment {
         .map_err(|_| error("Core preparation file verification did not complete"))?
     }
 
+    /// The signed topology fixes both the admitted monolith digest and linked
+    /// composition. Observe the exact staged image in the shared private
+    /// process probe before touching the target and again before rollout.
+    async fn verify_prepared_monolith(
+        &self,
+        session: &PreparedCoreSession,
+    ) -> Result<(), InstallExecutionError> {
+        self.require_current()?;
+        let composition = session
+            .request
+            .topology
+            .composition
+            .as_ref()
+            .ok_or_else(|| error("Core preparation has no signed composition"))?;
+        let request = rustok_runtime::RoleMaterializationRequest {
+            operation_id: self.payload.preparation_id,
+            role: ModuleStaticDistributionRole::Monolith.as_str().to_owned(),
+            bundle_digest: session.binding.bundle_root_digest.clone(),
+            artifact_digest: self.payload.artifact_digest.clone(),
+        };
+        verify_staged_core_probe(
+            self.files.monolith.clone(),
+            request,
+            composition,
+            self.payload.expires_at,
+        )
+        .await?;
+        self.require_current()
+    }
+
     async fn check_target(
         &self,
         db: &impl ConnectionTrait,
@@ -558,6 +588,7 @@ impl InstallDeploymentPort<DatabaseConnection> for PreparedCoreDeployment {
         let prepared = self.prepare_session(request)?;
         self.verify_files().await?;
         self.payload.target.require_endpoint(database_url)?;
+        self.verify_prepared_monolith(&prepared).await?;
         let mut options = ConnectOptions::new(database_url.to_owned());
         options
             .sqlx_logging(false)
@@ -629,6 +660,10 @@ impl InstallDeploymentPort<DatabaseConnection> for PreparedCoreDeployment {
                 "Core preparation evidence belongs to another installer attempt",
             ));
         }
+        // The earlier probe used a private exact image. Refuse changed
+        // staged bytes or recovery evidence before the first owner write.
+        self.verify_files().await?;
+        self.require_current()?;
         self.check_target(db, true).await?;
         let mut state = self.session.lock().await;
         let current = state
@@ -636,6 +671,7 @@ impl InstallDeploymentPort<DatabaseConnection> for PreparedCoreDeployment {
             .filter(|x| &x.prepared.request == request && &x.prepared.evidence == evidence)
             .ok_or_else(|| error("Core preparation session changed before migration"))?;
         self.check_target(&current.lease, true).await?;
+        self.require_current()?;
         current.prepared.confirmed = true;
         Ok(())
     }
@@ -666,6 +702,7 @@ impl InstallDeploymentPort<DatabaseConnection> for PreparedCoreDeployment {
         }
         self.check_target(db, false).await?;
         self.verify_files().await?;
+        self.verify_prepared_monolith(&session).await?;
         self.require_current()?;
         let command = bind_install_rollout_command(
             &request,
@@ -730,6 +767,83 @@ impl InstallDeploymentPort<DatabaseConnection> for PreparedCoreDeployment {
         .await
         .map_err(|_| rollout_deadline_error(last_verified_status))?
     }
+}
+
+/// One process-only observation under the already authenticated supervisor
+/// expiry. It is not readiness, a release admission or a second writer.
+#[cfg(any(target_os = "linux", windows))]
+async fn verify_staged_core_probe(
+    artifact: PathBuf,
+    request: rustok_runtime::RoleMaterializationRequest,
+    composition: &InstallComposition,
+    expires_at: DateTime<Utc>,
+) -> Result<(), InstallExecutionError> {
+    use rustok_runtime::{NativeStartupProbe, snapshot_staged_native_role_for_probe};
+    let started = tokio::time::Instant::now();
+    let remaining = (expires_at - Utc::now())
+        .to_std()
+        .map_err(|_| error("Core preparation expired before the native probe"))?;
+    let deadline = started
+        .checked_add(remaining)
+        .ok_or_else(|| error("Core preparation native probe deadline is invalid"))?;
+    // This only creates a private temporary image; it never creates the
+    // installation root, opens its database, or forwards caller credentials.
+    let snapshot = tokio::task::spawn_blocking(move || {
+        snapshot_staged_native_role_for_probe(&artifact, &request)
+    })
+    .await
+    .map_err(|_| error("Core staged native image verification did not complete"))?
+    .map_err(|_| error("Core staged native image differs from signed preparation"))?;
+    if tokio::time::Instant::now() >= deadline || Utc::now() >= expires_at {
+        return Err(error("Core preparation expired before the native probe"));
+    }
+    let mut probe = NativeStartupProbe::start(snapshot)
+        .await
+        .map_err(|_| error("Core staged native probe could not start"))?;
+    let expired = async {
+        loop {
+            if Utc::now() >= expires_at {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+    };
+    let observed = tokio::select! {
+        biased;
+        _ = tokio::time::sleep_until(deadline) => Err(error("Core preparation expired during the native probe")),
+        _ = expired => Err(error("Core preparation expired during the native probe")),
+        result = probe.observe() => result.map_err(|_| error("Core staged native probe failed")),
+    };
+    // Observation can time out or be cancelled at expiry; the same owned
+    // child must always be settled before accepting or refusing its result.
+    probe
+        .settle()
+        .await
+        .map_err(|_| error("Core native probe termination was not confirmed"))?;
+    let response = observed?;
+    if tokio::time::Instant::now() >= deadline || Utc::now() >= expires_at {
+        return Err(error("Core preparation expired during the native probe"));
+    }
+    if response.composition_revision != composition.revision
+        || response.composition_hash != composition.hash
+    {
+        return Err(error(
+            "Core staged native composition differs from signed topology",
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(not(any(target_os = "linux", windows)))]
+async fn verify_staged_core_probe(
+    _artifact: PathBuf,
+    _request: rustok_runtime::RoleMaterializationRequest,
+    _composition: &InstallComposition,
+    _expires_at: DateTime<Utc>,
+) -> Result<(), InstallExecutionError> {
+    Err(error(
+        "Core staged native probe is unsupported on this host",
+    ))
 }
 
 fn rollout_deadline_error(

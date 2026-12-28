@@ -473,3 +473,54 @@ separate composition/data-owner mismatch is surfaced, not bypassed, and
 requires an independently admitted schema-only ownership or corrected
 composition contract before history review can succeed on that target.
 CI evidence pending.
+
+[Admin 52242041625](https://github.com/RusTokRs/RusTok/actions/runs/52242041625)
+on `51cd58a` passed both exact owner jobs, including actual Core SSR code
+generation, and five of six real Chromium cases. Embedded Leptos CSR review
+and separately mounted native authority/roster parity passed, as did both
+schedule and manual cases. The external Next review returned an admitted
+report and rendered its complete-membership message; the test incorrectly
+looked for a named table rather than the shared DataTableStatic's named
+scrollable region containing its semantic table. The targeted browser
+locator now follows the existing widget contract and additionally checks
+the exact ordered module slugs from the actual API in both clients.
+No widget, transport, result, or authority contract is changed; repeat
+browser evidence is pending.
+
+Shared-schema contributor increment: existing reduced Core intentionally
+includes Flex's attached/historical schema even without `mod-flex`. The
+canonical migration composition now explicitly declares this shared-schema
+contributor and includes the declaration in the signed export digest; no
+SQL, applied migration owner/name/order, runtime registration or feature
+selection changes. The archive evidence retains the contributor roster and
+the declaration, and the target review distinguishes registered modules,
+source historical shared-schema history and actual target shared-schema
+contributors. Historical archives lacking the declaration are accounted
+for only by explicit reviewed target declaration plus identical applied
+contributor/fingerprint history. The linked migration owner independently
+derives and compares the exact absent-but-declared roster; unexplained
+contributors and schema-only optional exceptions fail closed. The existing
+signed Installer fixture now requires success on its real Core composition
+with explicit Flex schema and refusal of altered/invented/excluded schema
+rosters, while the physical roundtrip additionally captures a historical
+archive without standalone shared-schema module, requires explicit target
+declaration, rejects unexplained/forged contributor before database
+creation, imports a fresh target and migrates and verifies retained rows,
+journal and object. Targeted CI pending. Removing a previously registered
+optional module while retaining its active shared schema is still a
+separate policy decision; no serving or current restore authority.
+
+[Installer CLI 52247636690](https://github.com/RusTokRs/RusTok/actions/runs/52247636690)
+on `148fe8d` passed 16 exact targeted invocations, stock Core CLI base
+signed target and status dispatch, disposable PostgreSQL and scoped
+formatting. The combined target test verified exact signed target
+membership refusal for a substituted/omitted Cache and correctly refused
+the then-undeclared Flex contributor. The shared-schema increment above
+replaces that conservative refusal only with an explicit canonical migration
+owner declaration, which still requires fresh targeted verification.
+[Roundtrip 52247636666](https://github.com/RusTokRs/RusTok/actions/runs/52247636666)
+on `148fe8d` also passed all 38 exact targeted invocations and scoped
+formatting, including the complete/partial roster and missing-contributor
+checks, actual forward restore, and connected capture/regression paths.
+[Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52247636666/artifacts/18031807905).
+Global formatting remained confined to concurrent Forum/Distribution files.

@@ -229,9 +229,13 @@ digests and cannot change the active composition or an existing intake record.
   unresolved physical-key reservations for the exact tenant/owner/namespace.
   Direct object/chunk allocation commits under current execution and namespace
   fences before provider I/O; a published replay allocates no new key. Ambiguous
-  or interrupted direct writes retain their reservations and require separately
-  verified reconciliation; no age, compensation or HEAD result clears them.
-  Historical writers, snapshot/restore/provider effects and external process or
+  or interrupted direct writes retain their reservations until separately
+  authenticated terminal evidence and observed absence are accepted by the
+  host-only `artifact_data_direct_write_reconciliation` command. Its immutable
+  receipt and abandonment commit atomically under owner locks; it issues no
+  DELETE and no age, compensation or HEAD alone grants authority. The host
+  verifier and independently authorized provider cleanup for visible bytes
+  are not configured by default. Historical writers, snapshot/restore/provider effects and external process or
   traffic termination remain separate production gates. The server does not enable destructive operations merely
   because a KMS adapter exists. See the [settings recovery guide](docs/README.md#vault-transit-settings-recovery).
 - The Modules owner now resolves reviewed dependencies through

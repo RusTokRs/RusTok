@@ -30,7 +30,8 @@
   Optional `BackupTargetHistoryInput` binds the separately selected
   archive/manifest/acknowledgement and bounded candidate file to that same
   actual linked registry and canonical inventory. The complete module
-  roster and exact exclusions are checked by the migration owner; none of
+  roster, explicit shared-schema contributors and exact exclusions are checked
+  by the migration owner against its linked inventory; none of
   the execution/restore/serving flags can be true. The trusted host must
   supply its actual registry, never an archive or caller-supplied roster.
   Neither function connects to a database or creates an admission receipt.
@@ -68,8 +69,13 @@
 - `InstallerDeployment::prepared_core` opts in to first install only. It
   verifies the supervisor signature, rehashes the staged monolith and the
   retained restore-tested archive, matches the normalized plan and exact
-  existing PostgreSQL target, then rechecks the actual migration connection.
-  It grants only the signed first-rollout command to Modules. A desired row
+  existing PostgreSQL target, then rechecks the actual migration connection
+  and both files before the first owner write. Before target reservation and
+  again before rollout it uses the shared private native startup probe on
+  the exact staged monolith, compares its fresh nonce and actual linked
+  composition to the signed topology, and settles the child even if the
+  preparation expires. The probe has no database credentials or serving
+  authority. It grants only the signed first-rollout command to Modules. A desired row
   is not a successful install; convergence with exact role health is required.
 - `SeaOrmInstallerApplyPorts<'a>`: Standalone installer executor adapter independent of HTTP host state.
   - `new(registry: &'a ModuleRegistry) -> Self`

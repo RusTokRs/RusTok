@@ -690,7 +690,10 @@ the signed host composition hash. The candidate checksum is not a signature;
 this check does not authenticate archive origin, prove target source/build
 provenance independently, verify current operator policy, or grant import,
 migration or serving authority. Use the actual isolated receipt afterward.
-Core's current migration composition includes Flex schema sources even
-when the native Flex module is not registered; do not bypass that
-inconsistency using partial restore. Targeted Installer CLI and Backup
-Roundtrip evidence is pending.
+Core intentionally includes the shared Flex schema without standalone Flex
+registration. The canonical migration export explicitly declares this
+schema-only contributor, bound by the signed target inventory digest. The
+actual review compares its exact distinct roster; a registered module
+cannot be hidden as schema-only and an unexplained contributor or named
+schema exclusion fails. Targeted Installer CLI and Backup Roundtrip
+evidence is pending.
