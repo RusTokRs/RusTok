@@ -174,6 +174,20 @@ mod tests {
             assert!(html.contains("2026-12-27T00:00:00.000000Z"));
             let empty = view! { <ArchiveGrid records=vec![] navigation=navigation locale=Some("ru".to_owned()) on_review=Callback::new(|_: String| {}) /> }.to_html();
             assert!(empty.contains("Нет зарегистрированных резервных копий."));
+            let review = super::super::restore_review::review_grid(vec![
+                rustok_backup_ports::BackupRestoreModuleReview {
+                    slug: "business_plus".into(),
+                    source_always_on: Some(false),
+                    source_default_enabled: Some(true),
+                    source_declared_version: Some("0.1.0".into()),
+                    source_registry_version: None,
+                    target_always_on: None,
+                    target_registry_version: None,
+                    version_relation: rustok_backup_ports::BackupRestoreVersionRelation::NotComparable,
+                },
+            ], Some("ru".to_owned())).to_html();
+            assert!(review.contains("business_plus"));
+            assert!(review.contains("Отсутствует необязательный модуль"));
         });
         owner.cleanup();
     }

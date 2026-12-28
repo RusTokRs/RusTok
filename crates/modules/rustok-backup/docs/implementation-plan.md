@@ -418,3 +418,19 @@ now check actual host denial/allowed comparison, exact query selection and
 native mounted parity; the existing Next wire test checks contradictory
 responses and typed error mapping. CI pending; migration-chain and explicit
 partial/full restore admission remain subsequent work.
+
+
+[Admin 52237018924](https://github.com/RusTokRs/RusTok/actions/runs/52237018924)
+on `f79e730` passed the Next package wire, grid, typecheck and lint checks;
+the exact Leptos owner and portable checks and CSR/hydrate check-only builds
+also passed. Actual Core SSR and embedded CSR code generation failed on the
+concrete shared review grid's nested async view layout (Rust query depth).
+The review-grid view is now erased at its own boundary, with the same
+bounded compiler recursion limit already used by other native Admin crates.
+The existing exact SSR grid fixture exercises the real review table and
+localized missing-owner row. No widget, authorization or review semantics
+changed. [Roundtrip 52237018906](https://github.com/RusTokRs/RusTok/actions/runs/52237018906)
+passed the existing targeted owner checks; I18n and repository rules passed.
+Repeat full Core Admin code generation and targeted Chromium evidence remain
+pending. The workspace-wide formatting failure was confined to concurrent
+Forum/Distribution changes, outside this increment.
