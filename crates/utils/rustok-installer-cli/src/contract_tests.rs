@@ -23,6 +23,7 @@ mod tests {
 
         let expected_install = [
             "plan",
+            "observe-backup-composition",
             "inspect-backup-target",
             "preflight",
             "apply",

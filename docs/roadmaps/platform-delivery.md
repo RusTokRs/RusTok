@@ -125,7 +125,10 @@ diagnostic now uses the same canonical scope planner and signed target
 review, retaining the original marker and deferring the target fresh-only
 marker. The physical pre-import fixture and signed linked Core diagnostic
 passed 54 targeted invocations in total; actual stock-to-stock capture
-remains open. See the owner plan for exact CI evidence.
+remains open. The source/target CLI can now export the exact linked
+registry and migration inventory offline; the signed target review
+recomputes its registry digest. Targeted verification of the observation
+boundary is pending. See the owner plan for exact CI evidence.
 Current operator restore admission, retention execution, full recovery
 verification and explicitly authorized cutover remain open. Do not wait for
 broader e-commerce expansion or claim update rollback as data restoration.

@@ -204,3 +204,8 @@ The pre-import request and review also carry the exact source/target
 canonical scope planner without a database session, reports retained and
 deferred markers and exact pending data steps. Acknowledgement does not
 permit either marker to execute or replace the receipt-bound signed phase.
+
+`execution::restored_inventory_json` owns the exact canonical rendered
+inventory (pretty JSON with a final newline). The existing exporter,
+`restored_inventory_sha256` and offline linked composition observation
+consume the same byte convention. No executable plan or journal changes.

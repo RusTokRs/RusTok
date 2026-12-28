@@ -167,3 +167,12 @@ seeding. The seed adapter rejects mismatched identities and passes the
 owner-validated schema to the lifecycle writer so missing defaults are
 normalized transactionally. Unknown schema evidence still fails closed for a
 new enablement; existing immutable receipt replay retains its former behavior.
+
+`observe_backup_composition` takes the actual host-linked composition
+identity, registry and selected event-delivery profile and emits
+`BackupCompositionObservation` with exact data-free archive evidence bytes
+and digests. The offline page snapshot is domain-separated from tenant
+queries. It shares the native roster/owner accounting with
+`inspect_backup_target`, whose signed review now reports the recomputed
+registry digest and schema-only contributor list. Neither is a release or
+source attestation on its own, or permits database access or serving.

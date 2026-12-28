@@ -122,3 +122,10 @@
 - `src/contract_tests.rs`: Comprehensive test suite verifying provider construction, descriptor registration, dry-run execution, option validation, and error paths without requiring a live database.
 - `tests`: Regression tests validating CLI execution against simulated runtime compositions.
 
+`install observe-backup-composition --event-delivery outbox|iggy` is an
+explicit-target read-only command using only the linked distribution and
+canonical migration inventory. It returns exact archive-compatible registry
+page JSON and migration-plan JSON strings and SHA-256 values, shared-schema
+roster, composition identity and false authority flags. Reject unknown or
+additional options and unavailable profiles. Signed target inspection
+recomputes the identical registry digest using the same linked roster.

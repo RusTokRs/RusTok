@@ -417,9 +417,12 @@ impl RestoredPhasePreview {
 
 /// Exact byte convention of the existing migration export CLI. This compares
 /// declarations/order of the linked inventory, not the executable code digest.
+pub fn restored_inventory_json(inventory: &MigrationInventory) -> Result<String> {
+    Ok(format!("{}\n", serde_json::to_string_pretty(inventory)?))
+}
+
 pub fn restored_inventory_sha256(inventory: &MigrationInventory) -> Result<String> {
-    let bytes = format!("{}\n", serde_json::to_string_pretty(inventory)?);
-    Ok(digest(bytes.as_bytes()))
+    Ok(digest(restored_inventory_json(inventory)?.as_bytes()))
 }
 
 fn invalid(reason: &'static str) -> ExecutionError {

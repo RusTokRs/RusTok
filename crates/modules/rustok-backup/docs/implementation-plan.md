@@ -549,3 +549,18 @@ execution. Targeted CI passed.
 [Roundtrip 52307134424](https://github.com/RusTokRs/RusTok/actions/runs/52307134424) on `34c0707` passed all 38 exact targeted invocations and scoped formatting. The disposable PostgreSQL fixture captured the original scope marker through the real fresh StepRunner; archive pre-import review preserved that row and timestamp, deferred the new marker, derived two pending data steps, checked named partial and wrong-mode/forged binding/steps refusal, and matched the later receipt-bound unmarked-to-scoped plan without creating a database during review. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52307134424/artifacts/18055553434).
 [Installer CLI 52307134350](https://github.com/RusTokRs/RusTok/actions/runs/52307134350) on `34c0707` passed all 16 exact targeted invocations, including the separately signed actual linked Core review against a synthetic predecessor marker and an actual pending migration, exact old/deferred markers, rehashed contradiction refusal, stock base inspection/status and scoped formatting. This does not establish stock-to-stock captured source or standalone combined-command execution.
 Repository Rules 52307134384 passed; global formatting 52307134387 reported only the concurrent Forum/Distribution paths. Connected current operator admission and stock-to-stock proof remain open.
+
+Stock evidence collection increment: the linked Installer CLI now exposes
+an explicit-target offline composition observation returning exact
+archive-compatible registry pages and migration export bytes, digests,
+shared-schema contributor roster and false authority flags. The existing
+signed target inspection independently recomputes the identical registry
+digest; unexplained migration owners, empty native registry and unsupported
+profiles refuse. Canonical export serialization is shared with the migration
+owner. The existing targeted Installer test exercises the actual linked Core
+observer, repeated byte equality, stock signed target parity, and the real
+archive identity reader as a test-only dependency. It deliberately uses a
+fixture journal and does not pretend to authenticate the source or restore
+from two actual stock distributions. Targeted CI pending. Separately bind
+local migration source evidence from each stock build and capture the
+physical source; then run the combined stock target preflight.

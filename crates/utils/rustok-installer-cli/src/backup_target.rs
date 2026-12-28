@@ -7,6 +7,43 @@ use crate::{environment, failed, input, option};
 use rustok_installer_persistence::BackupTargetHistoryInput;
 use std::path::Path;
 
+/// Export exact, data-free evidence from the selected binary. Source
+/// provenance and target signature are deliberately separate steps.
+pub(super) fn observe_command(args: &serde_json::Value) -> CliCoreResult<CommandOutcome> {
+    let options = args["options"]
+        .as_object()
+        .ok_or_else(|| input("backup composition observation requires normalized options"))?;
+    if args
+        .get("positionals")
+        .is_some_and(|value| !value.as_array().is_some_and(Vec::is_empty))
+        || options.len() != 1
+        || !options.contains_key("event_delivery")
+    {
+        return Err(input(
+            "backup composition observation requires only --event-delivery outbox or iggy",
+        ));
+    }
+    let profile = option(&args["options"], "event_delivery").ok_or_else(|| {
+        input("backup composition observation requires --event-delivery outbox or iggy")
+    })?;
+    let event_delivery = InstallEventDelivery::parse_cli_value(&profile)
+        .map_err(|_| input("invalid backup composition event-delivery profile"))?;
+    let actual = rustok_distribution::composition_identity();
+    let observation = rustok_installer_persistence::observe_backup_composition(
+        &InstallComposition {
+            revision: actual.revision,
+            hash: actual.hash,
+        },
+        &rustok_distribution::build_registry(),
+        event_delivery,
+    )
+    .map_err(|error| input(error.to_string()))?;
+    Ok(
+        CommandOutcome::success("Linked backup composition observed; no restore authorized")
+            .with_data(serde_json::to_value(observation).map_err(failed)?),
+    )
+}
+
 pub(super) fn inspect_command(args: &serde_json::Value) -> CliCoreResult<CommandOutcome> {
     let options = args["options"]
         .as_object()
@@ -57,7 +94,6 @@ pub(super) fn inspect_command(args: &serde_json::Value) -> CliCoreResult<Command
             if [archive, manifest, ack].iter().all(|s| valid_sha256(s)) =>
         {
             Some(BackupTargetHistoryInput {
-                linked_registry: &registry,
                 candidate_path: Path::new(path),
                 archive_sha256: archive,
                 target_manifest_sha256: manifest,
@@ -85,6 +121,7 @@ pub(super) fn inspect_command(args: &serde_json::Value) -> CliCoreResult<Command
             revision: actual.revision,
             hash: actual.hash,
         },
+        &registry,
         event_delivery,
         &inventory,
         chrono::Utc::now(),
