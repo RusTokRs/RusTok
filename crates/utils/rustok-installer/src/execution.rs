@@ -240,6 +240,19 @@ pub trait InstallBootstrapPort<R>: Send + Sync {
         Option<rustok_modules::ModuleStaticDistributionBootstrapImportReceipt>,
         InstallExecutionError,
     >;
+
+    /// Re-read the signed bootstrap from the current release owner after
+    /// schema completion and again before submitting the rollout. This is
+    /// a read-only check of the exact imported receipt, not an import replay.
+    /// An already admitted owner-ledger plan has neither a receipt nor an
+    /// import result and returns None.
+    async fn verify_imported_base_distribution(
+        &self,
+        runtime: &R,
+        plan: &InstallPlan,
+        public_key_base64: Option<&str>,
+        imported: Option<&rustok_modules::ModuleStaticDistributionBootstrapImportReceipt>,
+    ) -> Result<Option<rustok_modules::ModuleStaticDistributionInstallBinding>, InstallExecutionError>;
 }
 
 #[async_trait::async_trait]
@@ -360,6 +373,31 @@ where
     if !report.passed() {
         return Err(InstallExecutionError::new("installer preflight failed"));
     }
+    let selected_binding = plan.topology.distribution.as_ref().ok_or_else(|| {
+        InstallExecutionError::new("install plan requires an admitted distribution binding")
+    })?;
+    // Refuse invalid fresh-target authority before creating layout, opening
+    // or mutating the database. Import and subsequent owner readbacks still
+    // independently enforce the authoritative database clock and receipt.
+    let verify_fresh_bootstrap = || -> Result<(), InstallExecutionError> {
+        if let Some(receipt) = selected_binding.bootstrap_receipt.as_deref() {
+            let key = options
+                .bootstrap_public_key_base64
+                .as_deref()
+                .ok_or_else(|| {
+                    InstallExecutionError::new(
+                        "signed base distribution requires a host-selected public key",
+                    )
+                })?;
+            receipt.verify(key, Utc::now()).map_err(|_| {
+                InstallExecutionError::new(
+                    "signed base distribution verification failed before installation",
+                )
+            })?;
+        }
+        Ok(())
+    };
+    verify_fresh_bootstrap()?;
     if plan.requests_demo_data() && !ports.supports_demo_import() {
         return Err(InstallExecutionError::new(
             "selected installer has no demonstration importer",
@@ -412,6 +450,9 @@ where
         .verify_distribution_preparation(&preparation_request, &database_url)
         .await?;
     preparation.validate_for(&preparation_request)?;
+    // Independent staging and recovery verification may outlive the signed
+    // bootstrap window. Recheck before the first local or database write.
+    verify_fresh_bootstrap()?;
 
     let layout_preparation = crate::prepare_instance_layout(&layout)
         .map_err(|error| InstallExecutionError::requiring_recovery(error.to_string()))?;
@@ -460,6 +501,16 @@ where
             .await);
         }
     };
+    if let Err(error) = selected_binding.validate_bootstrap_import(bootstrap_import.as_ref()) {
+        return Err(persist_failure_state(
+            ports,
+            &database.runtime,
+            &session,
+            InstallState::RecoveryRequired,
+            InstallExecutionError::new(error),
+        )
+        .await);
+    }
     if let Err(error) = ports.apply_remaining_schema(&database.runtime).await {
         return Err(persist_failure_state(
             ports,
@@ -470,6 +521,22 @@ where
         )
         .await);
     }
+
+    let bootstrap_binding = recoverable_stage(ports, &database.runtime, &session, async {
+        let binding = ports
+            .verify_imported_base_distribution(
+                &database.runtime,
+                &plan,
+                options.bootstrap_public_key_base64.as_deref(),
+                bootstrap_import.as_ref(),
+            )
+            .await?;
+        selected_binding
+            .validate_bootstrap_readback(binding.as_ref())
+            .map_err(InstallExecutionError::new)?;
+        Ok(binding)
+    })
+    .await?;
 
     let preflight = recoverable_stage(
         ports,
@@ -485,7 +552,8 @@ where
                 "report": report,
                 "mode": "apply",
                 "note": "preflight receipt recorded after owner-schema bootstrap and base-distribution import",
-                "base_distribution_import": bootstrap_import,
+                "base_distribution_import": &bootstrap_import,
+                "base_distribution_binding": &bootstrap_binding,
                 "distribution_preparation": &preparation
             }),
         ),
@@ -665,6 +733,22 @@ where
     )
     .await?;
     let output = recoverable_stage(ports, &database.runtime, &session, async {
+        let current_binding = ports
+            .verify_imported_base_distribution(
+                &database.runtime,
+                &plan,
+                options.bootstrap_public_key_base64.as_deref(),
+                bootstrap_import.as_ref(),
+            )
+            .await?;
+        selected_binding
+            .validate_bootstrap_readback(current_binding.as_ref())
+            .map_err(InstallExecutionError::new)?;
+        if current_binding != bootstrap_binding {
+            return Err(InstallExecutionError::new(
+                "imported base distribution changed after schema completion",
+            ));
+        }
         let request = crate::distribution_deployment_request(
             &plan,
             &preparation_request,

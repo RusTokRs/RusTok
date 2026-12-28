@@ -1862,8 +1862,27 @@ An enqueue admitted first remains visible and must be drained; a competing
 late enqueue fails rather than reviving retired work. No queue age or claim
 deadline is treated as physical work termination. Exact terminal receipt
 replays still bypass mutable target eligibility, not caller authority.
-The guard is only a database prerequisite and must not replace independent
-work/traffic/write quiescence, retention/hold or secret-continuity policy. The updated purge integration verifies this storage boundary, terminal
+Data purge additionally inspects the permanent physical-key allocation
+ledger under the namespace lock and refuses any reserved, non-abandoned
+identity in the exact tenant/owner/instance. Migration 000363 indexes this
+scope and predicate. Direct object and upload-chunk admission now reserves
+the key in the current execution/namespace transaction, including the exact
+open session and replay checks, before dispatching create-only provider I/O.
+The identical quota/revision rules run before admission and before
+publication; a known conflict or replay does not create another reservation.
+Chunk replay also checks the exact published, non-retired physical identity.
+PostgreSQL BIGINT quota sums are explicitly cast to checked BIGINT results
+rather than decoded as the provider's NUMERIC aggregate.
+The provider call remains outside SQL locks. A concurrent admitted reservation
+may still produce a provider effect, and any ambiguous or interrupted direct
+write conservatively stays reserved. No timeout, missing object or
+best-effort compensation constitutes terminal evidence. The existing
+restore-abandonment procedure is not authority for ordinary direct writes;
+a separately verified direct-write reconciliation/cleanup path remains open.
+Other snapshot/migration/external providers and historical writers still
+require their own terminal evidence. The guard is only a database prerequisite
+and must not replace independent work/traffic/write quiescence, retention/hold
+or secret-continuity policy. The updated purge integration verifies this storage boundary, terminal
 replay, and permanent root tombstones. Remaining cutover and recovery gates
 stay open. Dynamic artifact settings
 have a separate owner service for recovery-point creation, purge, and restore.

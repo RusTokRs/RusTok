@@ -27,6 +27,15 @@ pub struct CapturedMigration {
     pub owner: MigrationOwner,
 }
 
+/// Complete observed target registry, including owners without migrations.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RestoredTargetModule {
+    pub slug: String,
+    pub version: String,
+    pub always_on: bool,
+}
+
 /// Exact pre-import history candidate; no database identity or execution
 /// permit exists yet. The archive owner derives it from verified bytes and
 /// reviewed source evidence. It must be checked against the linked inventory.
@@ -37,6 +46,7 @@ pub struct RestoredHistoryRequest {
     pub target_manifest_sha256: String,
     pub import_acknowledgement_sha256: String,
     pub target_inventory_sha256: String,
+    pub target_modules: Vec<RestoredTargetModule>,
     pub captured: Vec<CapturedMigration>,
     pub excluded_modules: Vec<String>,
     pub steps: Vec<String>,
@@ -64,7 +74,32 @@ impl RestoredHistoryCandidate {
         .all(|value| valid_digest(value))
             || request.captured.is_empty()
             || request.captured.len().saturating_add(request.steps.len()) > MAX_HISTORY
+            || request.target_modules.is_empty()
+            || request.target_modules.len() > 256
+            || request
+                .target_modules
+                .windows(2)
+                .any(|pair| pair[0].slug >= pair[1].slug)
+            || request.target_modules.iter().any(|module| {
+                !rustok_manifest::is_valid_module_slug(&module.slug)
+                    || module.version.is_empty()
+                    || module.version.len() > 128
+                    || !module.version.bytes().all(|b| {
+                        b.is_ascii_alphanumeric() || matches!(b, b'.' | b'+' | b'-' | b'_')
+                    })
+            })
             || request.excluded_modules.len() > 256
+            || request
+                .excluded_modules
+                .windows(2)
+                .any(|pair| pair[0] >= pair[1])
+            || request.excluded_modules.iter().any(|slug| {
+                !rustok_manifest::is_valid_module_slug(slug)
+                    || request
+                        .target_modules
+                        .iter()
+                        .any(|module| module.slug == *slug)
+            })
         {
             return Err(invalid("invalid pre-import history candidate"));
         }
@@ -96,7 +131,10 @@ pub struct RestoredHistoryReview {
     pub acknowledgement_sha256: String,
     pub archive_sha256: String,
     pub target_manifest_sha256: String,
+    pub import_acknowledgement_sha256: String,
     pub target_inventory_sha256: String,
+    pub target_modules: Vec<RestoredTargetModule>,
+    pub excluded_modules: Vec<String>,
     pub migration_plan: RestoredMigrationPlan,
     pub execution_authorized: bool,
     pub restore_authorized: bool,
@@ -127,6 +165,26 @@ pub fn review_restored_history_candidate(
             "pre-import candidate differs from selected archive, target or linked inventory",
         ));
     }
+    let absent_contributors: BTreeSet<_> = inventory
+        .entries()
+        .iter()
+        .filter_map(|entry| match &entry.owner {
+            MigrationOwner::Module { slug }
+                if !request
+                    .target_modules
+                    .iter()
+                    .any(|module| module.slug == *slug) =>
+            {
+                Some(slug.clone())
+            }
+            _ => None,
+        })
+        .collect();
+    if !absent_contributors.is_empty() {
+        return Err(ExecutionError::UnregisteredTargetContributors(
+            absent_contributors.into_iter().collect(),
+        ));
+    }
     let migration_plan =
         plan_restored_migrations(inventory, &request.captured, &request.excluded_modules)?;
     if migration_plan.pending != request.steps {
@@ -138,7 +196,10 @@ pub fn review_restored_history_candidate(
         acknowledgement_sha256: canonical.acknowledgement_sha256,
         archive_sha256: request.archive_sha256.clone(),
         target_manifest_sha256: request.target_manifest_sha256.clone(),
+        import_acknowledgement_sha256: request.import_acknowledgement_sha256.clone(),
         target_inventory_sha256: request.target_inventory_sha256.clone(),
+        target_modules: request.target_modules.clone(),
+        excluded_modules: request.excluded_modules.clone(),
         migration_plan,
         execution_authorized: false,
         restore_authorized: false,

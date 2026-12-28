@@ -200,24 +200,18 @@ pub(crate) async fn persist_artifact_data_object(
         return Ok(existing);
     }
     let current = find_artifact_data_object(transaction, scope, &requested.name).await?;
-    enforce_object_data_quota(
+    let next_revision = check_new_object_write_on(
         transaction,
         scope,
+        upload,
+        requested,
         quota,
-        current.as_ref().map(|stored| stored.object.size_bytes),
-        requested.size_bytes,
+        current.as_ref(),
     )
     .await?;
     let revision = match current {
         Some(current) => {
-            if upload.expected_revision != Some(current.object.revision) {
-                return Err(ArtifactDataError::RevisionConflict);
-            }
-            let revision = current
-                .object
-                .revision
-                .checked_add(1)
-                .ok_or(ArtifactDataError::RevisionConflict)?;
+            let revision = next_revision;
             let result = transaction
                 .execute_raw(Statement::from_sql_and_values(
                     backend.db_backend(),
@@ -255,9 +249,6 @@ pub(crate) async fn persist_artifact_data_object(
             revision
         }
         None => {
-            if upload.expected_revision.is_some() {
-                return Err(ArtifactDataError::RevisionConflict);
-            }
             let result = transaction
                 .execute_raw(Statement::from_sql_and_values(
                     backend.db_backend(),
@@ -322,6 +313,38 @@ pub(crate) async fn persist_artifact_data_object(
     Ok(stored)
 }
 
+/// Validate both before irreversible provider dispatch and immediately before
+/// publication: concurrent work may consume quota or change the revision.
+pub(crate) async fn check_new_object_write_on(
+    transaction: &DatabaseTransaction,
+    scope: &ArtifactDataScope,
+    upload: &ArtifactDataObjectUpload,
+    requested: &ArtifactDataObject,
+    quota: ArtifactDataQuota,
+    current: Option<&StoredArtifactDataObject>,
+) -> Result<u64, ArtifactDataError> {
+    if upload.expected_revision != current.map(|stored| stored.object.revision) {
+        return Err(ArtifactDataError::RevisionConflict);
+    }
+    let revision = match current {
+        Some(stored) => stored
+            .object
+            .revision
+            .checked_add(1)
+            .ok_or(ArtifactDataError::RevisionConflict)?,
+        None => 1,
+    };
+    enforce_object_data_quota(
+        transaction,
+        scope,
+        quota,
+        current.map(|stored| stored.object.size_bytes),
+        requested.size_bytes,
+    )
+    .await?;
+    Ok(revision)
+}
+
 pub(crate) async fn enforce_object_data_quota<C: ConnectionTrait>(
     connection: &C,
     scope: &ArtifactDataScope,
@@ -335,7 +358,7 @@ pub(crate) async fn enforce_object_data_quota<C: ConnectionTrait>(
         .query_one_raw(Statement::from_sql_and_values(
             backend.db_backend(),
             format!(
-                "SELECT COUNT(*) AS object_count, COALESCE(SUM(size_bytes), 0) AS total_bytes
+                "SELECT COUNT(*) AS object_count, CAST(COALESCE(SUM(size_bytes), 0) AS BIGINT) AS total_bytes
                  FROM module_artifact_data_objects
                  WHERE tenant_id = {} AND data_owner_id = {} AND namespace_instance_id = {}",
                 backend.placeholder(1),

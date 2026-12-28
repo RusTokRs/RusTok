@@ -916,3 +916,17 @@ false. This is not a signed release inspection or source authentication,
 not an isolated database identity and not the separate Standard scope
 change operation. The post-import execution request must still be derived
 from the actual isolated import receipt and checked against the runner.
+
+[Roundtrip 52242961796](https://github.com/RusTokRs/RusTok/actions/runs/52242961796) on `220a5fe` passed all 38 exact targeted invocations and scoped formatting, including the real isolated PostgreSQL forward-roundtrip: full/named partial history review before import, preserved omitted-owner history, selected identity/ordered step/dependency refusal and equality to the later receipt-bound phase. The stock migration binary compiled; this profile exercises the linked planner and archive command, not a separate invocation of the new stock migration CLI subcommand. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52242961796/artifacts/18027939630).
+
+The candidate and linked review now retain the complete observed target
+module roster (slug, actual version and always-on classification) and exact
+named exclusions. A missing migration contributor or a contradictory
+exclusion is refused. The
+[installer's signed target inspection](../rustok-installer-cli/README.md#bind-a-reviewed-archive-history-to-the-signed-target)
+independently checks the complete roster against the actual native registry
+bound by the signed release, including owners that contribute no migrations.
+The migration-only command does not authenticate that registry. A schema
+contributor that is not a registered module must be resolved by the target
+composition/data-ownership contract, not silently treated as a partial
+restore exception.

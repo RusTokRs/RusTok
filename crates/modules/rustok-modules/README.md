@@ -225,8 +225,14 @@ digests and cannot change the active composition or an existing intake record.
   Both data and settings purge now use the same durable retirement
   prerequisites: retired generation, no tenant intent, terminal exact-tenant
   delivery ledgers and no overlapping unresolved transition/journal claim.
-  Admission is fenced through the queue transaction. These are not evidence
-  of external process or traffic termination. The server does not enable destructive operations merely
+  Admission is fenced through the queue transaction. Data purge also refuses
+  unresolved physical-key reservations for the exact tenant/owner/namespace.
+  Direct object/chunk allocation commits under current execution and namespace
+  fences before provider I/O; a published replay allocates no new key. Ambiguous
+  or interrupted direct writes retain their reservations and require separately
+  verified reconciliation; no age, compensation or HEAD result clears them.
+  Historical writers, snapshot/restore/provider effects and external process or
+  traffic termination remain separate production gates. The server does not enable destructive operations merely
   because a KMS adapter exists. See the [settings recovery guide](docs/README.md#vault-transit-settings-recovery).
 - The Modules owner now resolves reviewed dependencies through
   `ModuleControlPlane::review_artifact_dependencies` against a consistent

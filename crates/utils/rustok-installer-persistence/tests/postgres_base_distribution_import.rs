@@ -1105,6 +1105,19 @@ async fn verify_signed_base_distribution(
         ports.apply_owner_schema(&db).await?;
         assert_postgres_table_missing(&db, "users").await?;
 
+        // A structurally exact acknowledgement and a valid independent
+        // signature are not proof that the owner actually imported them.
+        let unimported = rustok_modules::ModuleStaticDistributionBootstrapImportReceipt {
+            preparation_id: binding.preparation_id,
+            distribution_release_id: release_id,
+            release_revision: 1,
+            receipt_digest: digest.clone(),
+            created: true,
+        };
+        assert!(ports.verify_imported_base_distribution(
+            &db, &plan, Some(&public_key), Some(&unimported),
+        ).await.is_err());
+
         let mut tampered = plan.clone();
         tampered
             .topology
@@ -1147,9 +1160,60 @@ async fn verify_signed_base_distribution(
                 "owner returned a different binding from the signed base distribution".into(),
             );
         }
+        assert_eq!(
+            ports
+                .verify_imported_base_distribution(&db, &plan, Some(&public_key), Some(&imported))
+                .await?,
+            Some(before.clone()),
+        );
+        assert!(
+            ports
+                .verify_imported_base_distribution(&db, &plan, None, Some(&imported))
+                .await
+                .is_err()
+        );
+        assert!(
+            ports
+                .verify_imported_base_distribution(&db, &plan, Some(&public_key), None)
+                .await
+                .is_err()
+        );
+        let mut wrong_import = imported.clone();
+        wrong_import.receipt_digest = test_digest('f');
+        assert!(
+            ports
+                .verify_imported_base_distribution(
+                    &db,
+                    &plan,
+                    Some(&public_key),
+                    Some(&wrong_import)
+                )
+                .await
+                .is_err()
+        );
+        let mut wrong_instance = plan.clone();
+        wrong_instance.placement.instance_id = Uuid::new_v4();
+        assert!(
+            ports
+                .verify_imported_base_distribution(
+                    &db,
+                    &wrong_instance,
+                    Some(&public_key),
+                    Some(&imported)
+                )
+                .await
+                .is_err()
+        );
         assert_postgres_table_missing(&db, "users").await?;
 
         ports.apply_remaining_schema(&db).await?;
+        // Same durable binding across the actual owner migration sequence.
+        assert_eq!(
+            ports
+                .verify_imported_base_distribution(&db, &plan, Some(&public_key), Some(&imported))
+                .await?,
+            Some(before.clone()),
+        );
         let journal: Vec<_> = Migrator::get_migration_models(&db)
             .await?
             .into_iter()

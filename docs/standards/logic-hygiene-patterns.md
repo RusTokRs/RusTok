@@ -7782,6 +7782,26 @@ adapter: [scaffold registration](../../xtask/src/scaffold/registration_toml.rs).
 - **Owners:** [delivery admission](../../crates/modules/rustok-modules/src/delivery_descriptor.rs),
   [retirement prerequisite](../../crates/modules/rustok-modules/src/artifact_retirement.rs).
 
+### P-ARTIFACT-PRIVATE-WRITE-RESERVATION-FENCE
+
+- **Category / dimensions:** external effects, idempotency, concurrency,
+  destructive admission. Direct object/chunk writes previously allocated a
+  permanent key in a separate transaction after checking execution/session
+  eligibility. Purge or revocation could win the gap before provider I/O,
+  and an exact chunk replay allocated a new unresolved key. Commit the exact
+  physical reservation with current execution and namespace/session authority;
+  check the same quota/revision rules before dispatch and publication.
+  Keep provider I/O outside SQL locks. Data purge reads the reserved,
+  non-abandoned identities with complete visibility under the namespace
+  fence. No timeout or compensation is terminal proof; ambiguous reservations
+  need independent reconciliation. Do not reuse the restore-specific
+  abandonment command for direct writes.
+- **Detection:** `rg -n 'prepare_object_write|lock_open_upload_chunk_on|has_unsettled_private_object_keys' crates/modules/rustok-modules/src/data`.
+- **Owners:** [object broker](../../crates/modules/rustok-modules/src/data/objects.rs),
+  [chunk owner](../../crates/modules/rustok-modules/src/data/upload.rs),
+  [allocation ledger](../../crates/modules/rustok-modules/src/data/helpers.rs),
+  [purge owner](../../crates/modules/rustok-modules/src/data/purge.rs).
+
 ### P-MODULE-SETTINGS-COLLECTION-HELD-PREFIX
 
 - **Category / dimensions:** liveness, bounded scanning.

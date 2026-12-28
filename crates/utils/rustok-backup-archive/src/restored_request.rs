@@ -17,7 +17,7 @@ use rustok_migrations::{
     execution::{
         CapturedMigration, InstallationBindingTransition, RestoredExecutionPhase,
         RestoredHistoryCandidate, RestoredHistoryRequest, RestoredPhasePreview,
-        RestoredPhaseRequest, installation_binding,
+        RestoredPhaseRequest, RestoredTargetModule, installation_binding,
     },
 };
 use sha2::{Digest, Sha256};
@@ -334,6 +334,28 @@ fn derive_history_request(
         );
     }
 
+    let target_registry = candidate
+        .module_registry
+        .as_ref()
+        .context("target registry evidence required")?;
+    let target_modules = target_registry
+        .modules
+        .iter()
+        .zip(&target.modules)
+        .map(|(observed, declared)| {
+            ensure!(
+                observed.slug == declared.slug
+                    && (observed.kind == "core")
+                        == (declared.required || declared.runtime == "extension"),
+                "target registry classification differs from reviewed target declaration"
+            );
+            Ok(RestoredTargetModule {
+                slug: observed.slug.clone(),
+                version: observed.version.clone(),
+                always_on: observed.kind == "core",
+            })
+        })
+        .collect::<Result<Vec<_>>>()?;
     let excluded_modules: Vec<String> = reviewed
         .plan
         .excluded_modules
@@ -403,6 +425,7 @@ fn derive_history_request(
         target_manifest_sha256: target.declared_manifest_sha256.clone(),
         import_acknowledgement_sha256: reviewed.acknowledgement_sha256.clone(),
         target_inventory_sha256: names.target_inventory_sha256,
+        target_modules,
         captured,
         excluded_modules,
         steps: names

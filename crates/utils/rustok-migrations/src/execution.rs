@@ -42,9 +42,9 @@ pub use recovery::{
     RESTORED_DATABASE_OBSERVATION_SQL, RestoredDatabaseIdentity, RestoredExecutionPhase,
     RestoredHistoryCandidate, RestoredHistoryRequest, RestoredHistoryReview,
     RestoredInstallationBindingReview, RestoredMigrationPlan, RestoredPhasePreview,
-    RestoredPhaseRequest, RestoredStandardScopeReview, assess_restored_installation_binding,
-    installation_binding, plan_restored_migrations, restored_inventory_sha256,
-    review_restored_history_candidate, review_standard_scope_migrations,
+    RestoredPhaseRequest, RestoredStandardScopeReview, RestoredTargetModule,
+    assess_restored_installation_binding, installation_binding, plan_restored_migrations,
+    restored_inventory_sha256, review_restored_history_candidate, review_standard_scope_migrations,
     review_standard_scope_request,
 };
 #[cfg(feature = "scope-execution")]
@@ -112,6 +112,8 @@ pub enum ExecutionError {
     RestoredRequestJson(#[from] serde_json::Error),
     #[error("restored migration history is not admissible: {0}")]
     InvalidRestoredHistory(&'static str),
+    #[error("migration contributors outside reviewed target membership: {0:?}")]
+    UnregisteredTargetContributors(Vec<String>),
     #[error("migration plan must be nonempty with distinct, nonempty identities")]
     InvalidPlan,
     #[error(

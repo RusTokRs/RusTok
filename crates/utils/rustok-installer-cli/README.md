@@ -657,3 +657,40 @@ after the CLI exits. This is not confirmation of a public or multi-node
 deployment, Windows, update, or rollback. Digital Case passed the same
 stock path separately, with its own exact signed composition and live
 18-module catalog.
+
+### Bind a reviewed archive history to the signed target
+
+To join the offline history candidate to the selected signed release in the
+same read-only operation, append all four options to `inspect-backup-target`:
+
+```sh
+rustok-cli install inspect-backup-target \
+  --event-delivery outbox --target-inventory-sha256 <inventory-sha256> \
+  --base-distribution-receipt <signed-target-receipt.json> \
+  --base-distribution-public-key <trusted-public-key-base64> \
+  --history-candidate history-candidate.json \
+  --archive-sha256 <selected-archive-sha256> \
+  --target-manifest-sha256 <selected-manifest-sha256> \
+  --acknowledge <candidate-acknowledgement-sha256>
+```
+
+The candidate from `rustok-backup-archive preview-restored-history` includes
+the complete observed target registry (slug, version, always-on
+classification), including modules with no migrations. The CLI compares it
+with the actual registry bound by the signed host composition, then checks
+the exact history and canonical migration inventory against that same signed
+receipt. A named exclusion cannot mask a registered module; a migration
+contributor not accounted for in the selected membership is refused with
+its name. All four history options are required together. Output binds the
+existing signed release evidence and the exact candidate review with all
+authority flags false.
+
+The raw target manifest SHA-256 is a separately selected byte identity, not
+the signed host composition hash. The candidate checksum is not a signature;
+this check does not authenticate archive origin, prove target source/build
+provenance independently, verify current operator policy, or grant import,
+migration or serving authority. Use the actual isolated receipt afterward.
+Core's current migration composition includes Flex schema sources even
+when the native Flex module is not registered; do not bypass that
+inconsistency using partial restore. Targeted Installer CLI and Backup
+Roundtrip evidence is pending.

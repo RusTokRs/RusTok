@@ -2,7 +2,7 @@
 
 use bytes::Bytes;
 use rustok_storage::{ObjectKey, ObjectScope, ObjectZone};
-use sea_orm::{ConnectionTrait, DatabaseConnection, Statement};
+use sea_orm::{ConnectionTrait, DatabaseConnection, DatabaseTransaction, Statement};
 use uuid::Uuid;
 
 use super::constants::*;
@@ -254,10 +254,30 @@ where
         )
         .map_err(|error| ArtifactDataError::Storage(error.to_string()))?
         .to_string();
-        reserve_private_object_key(&self.db, scope, &stored_path).await?;
+        // Recheck the exact open session and chunk idempotency under the
+        // current effect/namespace fence before committing the allocation.
+        let (transaction, guard) =
+            begin_artifact_data_effect(&self.db, scope, self.effect_fence.as_ref()).await?;
+        let backend =
+            SupportedBackend::new(transaction.get_database_backend()).map_err(storage_error)?;
+        ensure_active_object_namespace(&transaction, scope, backend).await?;
+        if lock_open_upload_chunk_on(&transaction, scope, &chunk, &digest_sha256, backend).await? {
+            commit_artifact_data_effect(transaction, guard).await?;
+            return Ok(());
+        }
+        check_upload_chunk_quota_on(&transaction, scope, &chunk, quota, backend).await?;
+        reserve_private_object_key_on(
+            &transaction,
+            scope.tenant_id,
+            scope.data_owner_id,
+            scope.namespace_instance_id,
+            &stored_path,
+        )
+        .await?;
+        commit_artifact_data_effect(transaction, guard).await?;
 
-        // Stage bytes before opening the owner transaction. A remote object
-        // store must never hold the namespace, installation or RBAC SQL locks.
+        // Stage bytes only after the durable admission commits. A remote
+        // object store must never hold namespace, installation or RBAC locks.
         let mut options = self.storage.put_options("application/octet-stream");
         options.mode = object_store::PutMode::Create;
         self.storage
@@ -288,128 +308,10 @@ where
             let backend =
                 SupportedBackend::new(transaction.get_database_backend()).map_err(storage_error)?;
             ensure_active_object_namespace(&transaction, scope, backend).await?;
-            let active = transaction
-                .execute_raw(Statement::from_sql_and_values(
-                    backend.db_backend(),
-                    format!(
-                        "UPDATE module_artifact_data_object_upload_sessions
-                         SET updated_at = updated_at
-                         WHERE tenant_id = {} AND data_owner_id = {} AND namespace_instance_id = {}
-                         AND policy_revision = {} AND session_id = {} AND status = 'open'
-                         AND expires_at > {}",
-                        backend.placeholder(1),
-                        backend.placeholder(2),
-                        backend.placeholder(3),
-                        backend.placeholder(4),
-                        backend.placeholder(5),
-                        backend.now_sql(),
-                    ),
-                    vec![
-                        backend.uuid_value(scope.tenant_id),
-                        backend.uuid_value(scope.data_owner_id),
-                        backend.uuid_value(scope.namespace_instance_id),
-                        revision_value(scope.policy_revision)?,
-                        backend.uuid_value(chunk.session_id),
-                    ],
-                ))
-                .await
-                .map_err(storage_error)?;
-            if active.rows_affected() != 1 {
-                return Err(ArtifactDataError::NamespacePurged);
+            if lock_open_upload_chunk_on(&transaction, scope, &chunk, &digest_sha256, backend).await? {
+                return Ok(false);
             }
-            if let Some(row) = transaction
-                .query_one_raw(Statement::from_sql_and_values(
-                    backend.db_backend(),
-                    format!(
-                        "SELECT size_bytes, digest_sha256
-                         FROM module_artifact_data_object_upload_chunks
-                         WHERE tenant_id = {} AND session_id = {} AND sequence = {}",
-                        backend.placeholder(1),
-                        backend.placeholder(2),
-                        backend.placeholder(3),
-                    ),
-                    vec![
-                        backend.uuid_value(scope.tenant_id),
-                        backend.uuid_value(chunk.session_id),
-                        revision_value(chunk.sequence)?,
-                    ],
-                ))
-                .await
-                .map_err(storage_error)?
-            {
-                let size: i64 = row.try_get("", "size_bytes").map_err(storage_error)?;
-                let digest: String = row.try_get("", "digest_sha256").map_err(storage_error)?;
-                if u64::try_from(size).ok() == Some(chunk.data.len() as u64)
-                    && digest == digest_sha256
-                {
-                    return Ok(false);
-                }
-                return Err(ArtifactDataError::IdempotencyConflict);
-            }
-            let row = transaction
-                .query_one_raw(Statement::from_sql_and_values(
-                    backend.db_backend(),
-                    format!(
-                        "SELECT COALESCE(SUM(size_bytes), 0) AS total_size
-                         FROM module_artifact_data_object_upload_chunks
-                         WHERE tenant_id = {} AND session_id = {}",
-                        backend.placeholder(1),
-                        backend.placeholder(2),
-                    ),
-                    vec![
-                        backend.uuid_value(scope.tenant_id),
-                        backend.uuid_value(chunk.session_id),
-                    ],
-                ))
-                .await
-                .map_err(storage_error)?
-                .ok_or_else(|| {
-                    ArtifactDataError::Storage("chunk total was not computed".to_string())
-                })?;
-            let total_size: i64 = row.try_get("", "total_size").map_err(storage_error)?;
-            let total_size =
-                u64::try_from(total_size).map_err(|_| ArtifactDataError::ObjectIntegrity)?;
-            if total_size
-                .checked_add(chunk.data.len() as u64)
-                .filter(|size| *size <= MAX_ARTIFACT_OBJECT_BYTES)
-                .is_none()
-            {
-                return Err(ArtifactDataError::InvalidObject);
-            }
-            let row = transaction
-                .query_one_raw(Statement::from_sql_and_values(
-                    backend.db_backend(),
-                    format!(
-                        "SELECT COALESCE(SUM(chunk.size_bytes), 0) AS total_size
-                         FROM module_artifact_data_object_upload_chunks chunk
-                         INNER JOIN module_artifact_data_object_upload_sessions session
-                           ON session.tenant_id = chunk.tenant_id AND session.session_id = chunk.session_id
-                         WHERE session.tenant_id = {} AND session.data_owner_id = {}
-                           AND session.namespace_instance_id = {}
-                           AND session.status IN ('open', 'completing')",
-                        backend.placeholder(1),
-                        backend.placeholder(2),
-                        backend.placeholder(3),
-                    ),
-                    namespace_values(scope, backend)?,
-                ))
-                .await
-                .map_err(storage_error)?
-                .ok_or_else(|| {
-                    ArtifactDataError::Storage("upload staging usage was not computed".to_string())
-                })?;
-            let staging_bytes =
-                nonnegative_usage(row.try_get("", "total_size").map_err(storage_error)?)?;
-            let projected_staging_bytes = staging_bytes
-                .checked_add(chunk.data.len() as u64)
-                .ok_or_else(|| {
-                    ArtifactDataError::Storage("staging byte quota overflow".to_string())
-                })?;
-            enforce_quota(
-                "staging_bytes",
-                quota.max_staging_bytes,
-                projected_staging_bytes,
-            )?;
+            check_upload_chunk_quota_on(&transaction, scope, &chunk, quota, backend).await?;
             let stored_size = chunk.data.len() as u64;
             let inserted = transaction
                 .execute_raw(Statement::from_sql_and_values(
@@ -707,6 +609,153 @@ fn validate_upload_chunk_request(
     {
         return Err(ArtifactDataError::InvalidObject);
     }
+    Ok(())
+}
+
+/// Lock the exact open session and compare any previously published chunk.
+/// The namespace is already locked by the caller. A matching replay does not
+/// dispatch another provider PUT or allocate another permanent key.
+async fn lock_open_upload_chunk_on(
+    transaction: &DatabaseTransaction,
+    scope: &ArtifactDataScope,
+    chunk: &ArtifactDataObjectUploadChunk,
+    digest_sha256: &str,
+    backend: SupportedBackend,
+) -> Result<bool, ArtifactDataError> {
+    let active = transaction
+        .execute_raw(Statement::from_sql_and_values(
+            backend.db_backend(),
+            format!(
+                "UPDATE module_artifact_data_object_upload_sessions
+                 SET updated_at = updated_at
+                 WHERE tenant_id = {} AND data_owner_id = {} AND namespace_instance_id = {}
+                 AND policy_revision = {} AND session_id = {} AND status = 'open'
+                 AND expires_at > {}",
+                backend.placeholder(1),
+                backend.placeholder(2),
+                backend.placeholder(3),
+                backend.placeholder(4),
+                backend.placeholder(5),
+                backend.now_sql(),
+            ),
+            vec![
+                backend.uuid_value(scope.tenant_id),
+                backend.uuid_value(scope.data_owner_id),
+                backend.uuid_value(scope.namespace_instance_id),
+                revision_value(scope.policy_revision)?,
+                backend.uuid_value(chunk.session_id),
+            ],
+        ))
+        .await
+        .map_err(storage_error)?;
+    if active.rows_affected() != 1 {
+        return Err(ArtifactDataError::NamespacePurged);
+    }
+    if let Some(row) = transaction
+        .query_one_raw(Statement::from_sql_and_values(
+            backend.db_backend(),
+            format!(
+                "SELECT size_bytes, digest_sha256, storage_key
+                 FROM module_artifact_data_object_upload_chunks
+                 WHERE tenant_id = {} AND session_id = {} AND sequence = {}",
+                backend.placeholder(1),
+                backend.placeholder(2),
+                backend.placeholder(3),
+            ),
+            vec![
+                backend.uuid_value(scope.tenant_id),
+                backend.uuid_value(chunk.session_id),
+                revision_value(chunk.sequence)?,
+            ],
+        ))
+        .await
+        .map_err(storage_error)?
+    {
+        let size: i64 = row.try_get("", "size_bytes").map_err(storage_error)?;
+        let digest: String = row.try_get("", "digest_sha256").map_err(storage_error)?;
+        if u64::try_from(size).ok() != Some(chunk.data.len() as u64) || digest != digest_sha256 {
+            return Err(ArtifactDataError::IdempotencyConflict);
+        }
+        let key: String = row.try_get("", "storage_key").map_err(storage_error)?;
+        if !matches!(
+            private_object_key_state(transaction, scope.tenant_id, scope.data_owner_id,
+                scope.namespace_instance_id, &key).await?,
+            Some((state, false)) if state == "published"
+        ) {
+            return Err(ArtifactDataError::ObjectIntegrity);
+        }
+        return Ok(true);
+    }
+    Ok(false)
+}
+
+/// Validate bounded session and namespace staging quotas before dispatch and
+/// again under the publication transaction, since concurrent work may win.
+async fn check_upload_chunk_quota_on(
+    transaction: &DatabaseTransaction,
+    scope: &ArtifactDataScope,
+    chunk: &ArtifactDataObjectUploadChunk,
+    quota: ArtifactDataQuota,
+    backend: SupportedBackend,
+) -> Result<(), ArtifactDataError> {
+    let row = transaction
+        .query_one_raw(Statement::from_sql_and_values(
+            backend.db_backend(),
+            format!(
+                "SELECT CAST(COALESCE(SUM(size_bytes), 0) AS BIGINT) AS total_size
+                 FROM module_artifact_data_object_upload_chunks
+                 WHERE tenant_id = {} AND session_id = {}",
+                backend.placeholder(1),
+                backend.placeholder(2),
+            ),
+            vec![
+                backend.uuid_value(scope.tenant_id),
+                backend.uuid_value(chunk.session_id),
+            ],
+        ))
+        .await
+        .map_err(storage_error)?
+        .ok_or_else(|| ArtifactDataError::Storage("chunk total was not computed".to_string()))?;
+    let total_size: i64 = row.try_get("", "total_size").map_err(storage_error)?;
+    let total_size = u64::try_from(total_size).map_err(|_| ArtifactDataError::ObjectIntegrity)?;
+    if total_size
+        .checked_add(chunk.data.len() as u64)
+        .filter(|size| *size <= MAX_ARTIFACT_OBJECT_BYTES)
+        .is_none()
+    {
+        return Err(ArtifactDataError::InvalidObject);
+    }
+    let row = transaction
+        .query_one_raw(Statement::from_sql_and_values(
+            backend.db_backend(),
+            format!(
+                "SELECT CAST(COALESCE(SUM(chunk.size_bytes), 0) AS BIGINT) AS total_size
+                 FROM module_artifact_data_object_upload_chunks chunk
+                 INNER JOIN module_artifact_data_object_upload_sessions session
+                   ON session.tenant_id = chunk.tenant_id AND session.session_id = chunk.session_id
+                 WHERE session.tenant_id = {} AND session.data_owner_id = {}
+                   AND session.namespace_instance_id = {}
+                   AND session.status IN ('open', 'completing')",
+                backend.placeholder(1),
+                backend.placeholder(2),
+                backend.placeholder(3),
+            ),
+            namespace_values(scope, backend)?,
+        ))
+        .await
+        .map_err(storage_error)?
+        .ok_or_else(|| {
+            ArtifactDataError::Storage("upload staging usage was not computed".to_string())
+        })?;
+    let staging_bytes = nonnegative_usage(row.try_get("", "total_size").map_err(storage_error)?)?;
+    let projected_staging_bytes = staging_bytes
+        .checked_add(chunk.data.len() as u64)
+        .ok_or_else(|| ArtifactDataError::Storage("staging byte quota overflow".to_string()))?;
+    enforce_quota(
+        "staging_bytes",
+        quota.max_staging_bytes,
+        projected_staging_bytes,
+    )?;
     Ok(())
 }
 

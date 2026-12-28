@@ -195,8 +195,13 @@ and makes injected clock/ID/event-writer infrastructure request-dependent.
   remaining tenant intent, no nonterminal or claimed exact-tenant queue
   rows and no unresolved overlapping transition or journal claim. Queue
   admission is fenced through commit against the exclusive lifecycle
-  admission rows. These checks do not prove external process/traffic
-  quiescence or replace independent hold/continuity policy.
+  admission rows. Data purge additionally denies unclosed physical-key
+  reservations in the exact namespace. Direct object/chunk allocation and
+  replay are checked under current execution and namespace fences before
+  provider dispatch; quota/revision checks repeat at publication. Ambiguous
+  reservations require independent reconciliation. These checks do not prove
+  external process/traffic/provider quiescence or replace independent
+  hold/continuity policy.
 - `ModuleControlPlane::queue_drain(authorizer)` owns a bounded,
   transaction-authorized tenant/installation batch. The required
   `ArtifactQueueDrainAuthorizer` also checks authority at commit; the

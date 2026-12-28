@@ -2525,6 +2525,39 @@ signed-composition mismatch and mTLS qualification/heartbeat **2/2 PASS**
 The test invokes real owner import only on disposable databases; there is
 no new writer, actual production deployment, migration or readiness claim.
 
+### Fresh-install admission through the existing installer executor
+
+The existing CLI and server HTTP adapters now use the same install-apply
+executor to authenticate the independent signed bootstrap receipt before
+any target mutation, and again after the separately verified preparation
+before the first layout/database write. The existing single import remains
+the only writer. Its acknowledgement must match the signed plan before the
+remaining schema is applied. After that schema, the actual static
+distribution owner resolves the current imported binding (exact signed
+receipt digest, admitting instance, complete immutable role/bundle
+coordinates); the existing preflight receipt records this descriptive
+binding. Before submitting the existing rollout, the executor re-reads the
+same owner through the same port. A missing, expired, replaced or different
+receipt prevents seed/rollout at the corresponding boundary; mutations that
+have already occurred require recovery rather than a success or clean
+restart. Already admitted owner-ledger plans have no bootstrap import or
+readback; their existing separate admission/rollout checks remain unchanged.
+
+Target verification covers the installer state machine (including no target
+mutation on missing key, invalid/expired signature or expiry during staging,
+no remaining schema after a missing import acknowledgement, and refusal of
+missing/changed readback) and the PostgreSQL owner adapter's real signed
+receipt import/readback across schema completion. Actual scoped executor
+**14/14 PASS** (3.19s,
+`77e71220b4d4243cdc61042b3639523edc78fd00e7a66f3eb0fa956a2a6bd302`);
+actual PostgreSQL 17.12 signed base-distribution owner test **1/1 PASS**
+(7.48s, `8347a4faf2653a8a7e5798b3fb14e2d7044a048312b4dac68fdcdb02eebb5712`).
+The latter applied actual owner and remaining Core migrations, confirmed
+the exact binding before/after schema and refused unimported acknowledgement,
+wrong actor, wrong receipt digest, missing key and missing acknowledgement.
+Build transcript `b1885f5a5691e63de56f191d63a49541b9bba15f95c7de978a90a0ea8f1a34ec`.
+No new deployment writer, production KMS or live serving activation is claimed.
+
 ### Flex donor profile (opt-in, conformity gate)
 
 The generated owner integration guide now points to the

@@ -6,6 +6,7 @@
 - **Zero Host Leakage:** SeaORM entities, migration execution, and database schema mappings remain strictly contained within this crate. Neither `apps/server` nor `rustok-installer-cli` maintain private installer database models.
 - **Contract Fulfillment:** Implements neutral ports defined by `rustok-installer`:
   - `InstallDatabasePort`, `InstallSchemaPort`, `InstallBootstrapPort`, `InstallPersistencePort`, `InstallSeedPort`, `InstallAdminPort`, `InstallVerificationPort`, `InstallDeploymentPort`.
+  - The bootstrap readback uses the existing static-distribution owner, its database clock and instance actor, checking the exact signed receipt digest against the import acknowledgement and full current plan binding before seed and rollout. No second import or lifecycle writer is added.
 - **Migration composition:** Explicitly enables the `rustok-migrations`
   `composition` feature required by its owner-schema and remaining-schema ports.
 - **Atomic Bootstrap & Provisioning:** Unifies user creation and RBAC assignment in single-transaction primitives (`AuthUserBootstrapDbWriter`, `RbacRoleAssignmentDbWriter`) to prevent orphaned administrator identities upon role binding failures.
@@ -26,6 +27,12 @@
   `sha256:<canonical export SHA-256>`. `BackupTargetReview` is a diagnostic
   projection with execution and serving authorization false; its signed
   data-contract digest is a declaration, not a verified data contract.
+  Optional `BackupTargetHistoryInput` binds the separately selected
+  archive/manifest/acknowledgement and bounded candidate file to that same
+  actual linked registry and canonical inventory. The complete module
+  roster and exact exclusions are checked by the migration owner; none of
+  the execution/restore/serving flags can be true. The trusted host must
+  supply its actual registry, never an archive or caller-supplied roster.
   Neither function connects to a database or creates an admission receipt.
 - `InstallerPersistenceService`: SeaORM-backed persistence manager for installer jobs, sessions, and step receipts.
   - `new(db: DatabaseConnection) -> Self`
