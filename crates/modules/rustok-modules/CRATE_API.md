@@ -177,9 +177,15 @@ and makes injected clock/ID/event-writer infrastructure request-dependent.
   reservations in the exact namespace. Direct object/chunk allocation and
   replay are checked under current execution and namespace fences before
   provider dispatch; quota/revision checks repeat at publication. Ambiguous
-  reservations require independent reconciliation. These checks do not prove
-  external process/traffic/provider quiescence or replace independent
-  hold/continuity policy.
+  reservations require independent reconciliation. `ModuleControlPlane::
+  artifact_data_direct_write_reconciliation(storage, authorizer)` provides
+  the host-only `reconcile_absent` operation. It accepts an exact existing
+  direct allocation and independently verified terminal evidence, observes
+  absence outside the owner transaction, then rechecks authority/identity
+  and commits one immutable receipt plus one-way abandonment. It never
+  deletes bytes or accepts restore/migration keys, and has no default host
+  verifier. These checks do not prove external process/traffic/provider
+  quiescence or replace independent hold/continuity policy.
 - `ModuleControlPlane::queue_drain(authorizer)` owns a bounded,
   transaction-authorized tenant/installation batch. The required
   `ArtifactQueueDrainAuthorizer` also checks authority at commit; the

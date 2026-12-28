@@ -1,5 +1,5 @@
 //! Modules-owner collection completion evidence, not a storage CRUD facade.
-//! The caller must already hold its exact durable deletion authority.
+//! The caller must already hold the exact owner authority for the observation.
 //! Absence is an observation, not proof of writer quiescence or physical reclamation.
 
 use object_store::{ObjectMeta, ObjectStoreExt, path::Path};
@@ -19,7 +19,7 @@ fn require_absent(observation: object_store::Result<ObjectMeta>) -> object_store
         Ok(_) => Err(object_store::Error::Generic {
             store: "ModulesCollection",
             source: Box::new(std::io::Error::other(
-                "object remains visible after collection delete",
+                "object remains visible during absence observation",
             )),
         }),
     }

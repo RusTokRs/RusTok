@@ -2664,8 +2664,21 @@ backend preflight.
   PostgreSQL 17.12, real object/chunk owner operations (selected migrations
   and the later allocation-column fixture) exercise both lock-wait orders,
   including the pre-dispatch reservation commit and restricted visibility.
-  An unknown outcome retains its reservation and blocks data purge pending
-  independent reconciliation; no terminal provider proof is manufactured. Exact receipt replay remains independent of mutable eligibility.
+  An unknown outcome retains its reservation and blocks data purge until
+  the host-only direct-write absence reconciliation (migration 000364)
+  authenticates exact terminal evidence and current policy twice, with an
+  external HEAD absence observation between the owner transactions. It
+  records the immutable receipt and one-way abandonment atomically.
+  SQLite runtime evidence uses the full migration chain and real file
+  storage: visible bytes are retained, unauthorized settlement rolls back,
+  exact receipts replay after purge, and a second unresolved key continues
+  to deny purge. The PostgreSQL 17.12 direct owner/physical ledger migration
+  fixture proves concurrent exact replay, a publisher winning the namespace
+  lock, cross-tenant reference rejection and filtered visibility denial.
+  Four existing snapshot/restore cleanup regressions and the distinct
+  settings/data purge-to-restore integration remain green.
+  No DELETE, inferred provider quiescence or default host verifier is
+  introduced; visible provider bytes need separately authorized cleanup. Exact receipt replay remains independent of mutable eligibility.
   These are database-owner facts only: they do not prove external
   traffic/job/process/write quiescence, storage/provider containment,
   recovery continuity or current independent retention/hold authorization.
