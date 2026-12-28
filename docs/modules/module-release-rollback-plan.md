@@ -2652,7 +2652,20 @@ backend preflight.
   drain releases the event blocker. PostgreSQL 17.12 exercises durable
   intent, unresolved checkpoint, journal and restricted visibility denial,
   plus two-connection queue/retirement serialization with unrelated work
-  unaffected. Exact receipt replay remains independent of mutable eligibility.
+  unaffected. Data-only purge additionally denies a reserved, non-abandoned
+  physical key for the exact namespace under its row fence. Direct object
+  and chunk allocation share that fence through authorized pre-dispatch
+  commit; exact replay and known stale/quota-denied commands allocate no
+  fresh key. The normal publication transaction rechecks quota and revision,
+  with provider I/O outside SQL locks. Migration 000363 bounds the unresolved
+  lookup by namespace. SQLite owner tests prove denied allocation has no key,
+  exact replay allocates no extra key, unresolved direct writing prevents only
+  the affected namespace's purge, and post-purge recovery still works. On
+  PostgreSQL 17.12, real object/chunk owner operations (selected migrations
+  and the later allocation-column fixture) exercise both lock-wait orders,
+  including the pre-dispatch reservation commit and restricted visibility.
+  An unknown outcome retains its reservation and blocks data purge pending
+  independent reconciliation; no terminal provider proof is manufactured. Exact receipt replay remains independent of mutable eligibility.
   These are database-owner facts only: they do not prove external
   traffic/job/process/write quiescence, storage/provider containment,
   recovery continuity or current independent retention/hold authorization.

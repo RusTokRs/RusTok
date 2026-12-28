@@ -2931,8 +2931,24 @@ or cross-owner authorization semantics.
   the existing platform/tenant slug and exclusive admission fences.
   Complete visibility is mandatory; an expired lease is not terminal.
   Local PostgreSQL 17.12 lock-wait/visibility/transition witness and SQLite
-  separate-purge/queue-drain regression pass. External traffic/job/process/write
-  containment, owner-keyed storage, continuity, recovery, and independent
+  separate-purge/queue-drain regression pass. Data purge further rejects
+  unresolved physical-key reservations in the exact locked namespace.
+  Direct object/chunk writes commit authority, namespace eligibility, key
+  allocation and replay/quota/revision preflight before provider dispatch;
+  publication independently rechecks these facts. Migration 000363 indexes
+  the reserved/non-abandoned scope. Targeted local evidence: the full SQLite
+  owner migration chain and real file storage deny exact unresolved data purge
+  without blocking a separate namespace, reject pre-dispatch authority drift,
+  and leave allocation count unchanged on exact replay/known conflict. Real
+  PostgreSQL 17.12 with selected data/hold/allocation/index migrations and
+  the later allocation-column fixture runs object/chunk writes and both
+  namespace lock-wait orders using independent sessions: a late writer cannot
+  allocate, and a writer admitted first makes its durable reservation visible
+  before publication. Restricted visibility denies. Unknown outcomes remain
+  blocked pending independent direct-write reconciliation, not inferred from
+  compensation.
+  External traffic/job/process/write containment, owner-keyed storage,
+  continuity, recovery, and independent
   operational hold policy remain open. Snapshot/restore now use real durable
   copy reservations and verified
   bytes; source snapshot holds serialize with collection admission/resume,

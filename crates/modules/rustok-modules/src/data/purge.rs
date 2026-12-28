@@ -154,6 +154,9 @@ where
         {
             return Err(ArtifactDataError::PurgePrecondition);
         }
+        if has_unsettled_private_object_keys(&transaction, scope).await? {
+            return Err(ArtifactDataError::PurgePrecondition);
+        }
         self.authorizer
             .authorize_purge_on(
                 &transaction,
@@ -610,6 +613,17 @@ impl ArtifactDataPurgePreviewService {
                 records_to_purge: 0,
                 can_purge: false,
                 reason: "Artifact data namespace is already purged.".to_string(),
+            });
+        }
+        if has_unsettled_private_object_keys(&transaction, scope).await? {
+            transaction.commit().await.map_err(storage_error)?;
+            return Ok(ArtifactDataPurgePreview {
+                installation_id,
+                namespace_revision,
+                records_to_purge: 0,
+                can_purge: false,
+                reason: "Artifact data namespace has unresolved physical write reservations."
+                    .to_owned(),
             });
         }
         let records_to_purge =

@@ -180,13 +180,6 @@ where
             )
             .await?;
 
-        if let Some(existing) = self
-            .find_object_operation(scope, &upload, &requested)
-            .await?
-        {
-            return Ok(existing);
-        }
-
         let generated_key = ObjectKey::chronological(
             "module-artifact-data",
             ObjectZone::Objects,
@@ -201,7 +194,12 @@ where
         )
         .map_err(|error| ArtifactDataError::Storage(error.to_string()))?
         .to_string();
-        reserve_private_object_key(&self.db, scope, &generated_key).await?;
+        if let Some(existing) = self
+            .prepare_object_write(scope, &upload, &requested, &generated_key)
+            .await?
+        {
+            return Ok(existing);
+        }
         // A physical key is an immutable byte identity. Even an unlikely
         // generated-key collision must not overwrite an existing object.
         let mut options = self.storage.put_options(&requested.content_type);
@@ -449,11 +447,12 @@ impl<A> SeaOrmArtifactDataObjectBroker<A>
 where
     A: ArtifactDataAuthorizer,
 {
-    async fn find_object_operation(
+    async fn prepare_object_write(
         &self,
         scope: &ArtifactDataScope,
         upload: &ArtifactDataObjectUpload,
         requested: &ArtifactDataObject,
+        storage_key: &str,
     ) -> Result<Option<ArtifactDataObject>, ArtifactDataError> {
         let (transaction, guard) =
             begin_artifact_data_effect(&self.db, scope, self.effect_fence.as_ref()).await?;
@@ -463,11 +462,32 @@ where
         let operation =
             find_artifact_data_object_operation(&transaction, scope, upload.idempotency_key)
                 .await?;
+        if let Some((stored, expected_revision)) = operation {
+            validate_object_operation(&stored, upload, requested, expected_revision)?;
+            commit_artifact_data_effect(transaction, guard).await?;
+            return Ok(Some(stored.object));
+        }
+        let current = find_artifact_data_object(&transaction, scope, &requested.name).await?;
+        check_new_object_write_on(
+            &transaction,
+            scope,
+            upload,
+            requested,
+            self.quota.validate()?,
+            current.as_ref(),
+        )
+        .await?;
+        // Admission and durable key allocation must commit together under
+        // the same execution and namespace fences, before provider I/O.
+        reserve_private_object_key_on(
+            &transaction,
+            scope.tenant_id,
+            scope.data_owner_id,
+            scope.namespace_instance_id,
+            storage_key,
+        )
+        .await?;
         commit_artifact_data_effect(transaction, guard).await?;
-        let Some((stored, expected_revision)) = operation else {
-            return Ok(None);
-        };
-        validate_object_operation(&stored, upload, requested, expected_revision)?;
-        Ok(Some(stored.object))
+        Ok(None)
     }
 }

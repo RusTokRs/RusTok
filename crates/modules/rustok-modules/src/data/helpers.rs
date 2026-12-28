@@ -87,22 +87,48 @@ pub(crate) async fn reserve_private_object_key_on<C: ConnectionTrait>(
     Ok(())
 }
 
-pub(crate) async fn reserve_private_object_key(
-    db: &DatabaseConnection,
+/// Database-observable precondition for namespace destruction. A reserved
+/// identity without terminal evidence might still start or complete a provider
+/// PUT. Neither an empty live-object catalog nor age proves that it stopped.
+/// Apply calls this with the namespace locked; ordinary object/chunk writers
+/// retain that same lock through their pre-dispatch allocation commit.
+pub(crate) async fn has_unsettled_private_object_keys(
+    transaction: &DatabaseTransaction,
     scope: &ArtifactDataScope,
-    storage_key: &str,
-) -> Result<(), ArtifactDataError> {
-    let transaction = db.begin().await.map_err(storage_error)?;
-    configure_tenant_scope(&transaction, scope.tenant_id).await?;
-    reserve_private_object_key_on(
-        &transaction,
-        scope.tenant_id,
-        scope.data_owner_id,
-        scope.namespace_instance_id,
-        storage_key,
-    )
-    .await?;
-    transaction.commit().await.map_err(storage_error)
+) -> Result<bool, ArtifactDataError> {
+    let backend =
+        SupportedBackend::new(transaction.get_database_backend()).map_err(storage_error)?;
+    // Do not infer absence from a filtered owner view. The relation reference
+    // retains its AccessShareLock against policy DDL until transaction end.
+    if backend == SupportedBackend::Postgres {
+        let row = transaction.query_one_raw(Statement::from_string(
+            backend.db_backend(),
+            "SELECT row_security_active('module_artifact_data_physical_keys'::regclass) AS enforced
+             FROM (SELECT count(*) FROM module_artifact_data_physical_keys WHERE FALSE) locked".to_owned(),
+        )).await.map_err(storage_error)?.ok_or_else(|| storage_error("physical key visibility was not resolved"))?;
+        if row.try_get::<bool>("", "enforced").map_err(storage_error)? {
+            return Err(storage_error(
+                "complete physical key visibility is required",
+            ));
+        }
+    }
+    Ok(transaction
+        .query_one_raw(Statement::from_sql_and_values(
+            backend.db_backend(),
+            format!(
+                "SELECT 1 AS present FROM module_artifact_data_physical_keys
+             WHERE tenant_id = {} AND data_owner_id = {} AND namespace_instance_id = {}
+               AND state = 'reserved' AND abandoned_at IS NULL
+             LIMIT 1",
+                backend.placeholder(1),
+                backend.placeholder(2),
+                backend.placeholder(3),
+            ),
+            namespace_values(scope, backend)?,
+        ))
+        .await
+        .map_err(storage_error)?
+        .is_some())
 }
 
 /// Publication evidence becomes visible atomically with the live metadata.
