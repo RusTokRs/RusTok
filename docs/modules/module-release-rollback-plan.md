@@ -2618,7 +2618,10 @@ backend preflight.
   Production protection is not verified. The plaintext-tag cipher and
   permissive settings authorizer were deleted. Mutations require a
   host-composed owner service, return unavailable without it, and previews
-  disable apply readiness. Real encryption/KMS, owner-backed retention and
+  disable apply readiness. The
+  [Vault Transit implementation](../../crates/modules/rustok-modules/docs/README.md#vault-transit-settings-recovery)
+  has real local encryption/rotation and owner lifecycle evidence, but
+  production KMS provisioning/composition, owner-backed retention and
   secret-handle policy, and hold/fence adapters must be composed and verified
   before this item is complete.
 - [ ] Complete production terminal-fence evidence for either purge: no

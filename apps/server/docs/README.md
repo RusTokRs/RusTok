@@ -1281,7 +1281,9 @@ traffic/job/write or atomic revocation fences. The server settings recovery
 plaintext-tag cipher and permissive policy were deleted. Settings mutations
 require a host-composed owner service from `GraphqlRuntimeInputs` and return
 unavailable without it; previews disable apply readiness. The owner supports
-shared policy/encryption ports, but actual encryption/KMS, secret-handle,
+shared policy/encryption ports. The Modules owner provides an explicit
+[Vault Transit cipher](../../../crates/modules/rustok-modules/docs/README.md#vault-transit-settings-recovery),
+not a default host service; production KMS/IAM provisioning, secret-handle,
 retention, hold, and terminal-fence composition remain missing. Persisted RBAC
 relation reading and current tenant-policy evaluation are owned by `rustok-rbac`;
 the server retains cache integration, authenticated adapters, and telemetry.

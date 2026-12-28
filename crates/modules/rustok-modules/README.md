@@ -211,6 +211,15 @@ digests and cannot change the active composition or an existing intake record.
 
 ## Known Limitations / Pending Implementation
 
+- Dynamic settings recovery has an explicit
+  `VaultSettingsRecoveryCipher` implementation of the existing cipher port
+  (derived non-exportable AES-256-GCM, exact deployment/key and full recovery
+  context, TLS-only bounded calls and fresh mounted credential resolution).
+  Creation authenticates the exact decrypted bytes before publishing a durable
+  point. The production host still must supply independent retention,
+  secret-continuity, hold, and terminal work/traffic/write authorization and
+  compose both ports. The server does not enable destructive operations merely
+  because a KMS adapter exists. See the [settings recovery guide](docs/README.md#vault-transit-settings-recovery).
 - The Modules owner now resolves reviewed dependencies through
   `ModuleControlPlane::review_artifact_dependencies` against a consistent
   snapshot of the exact installation scope. Only active, registered and

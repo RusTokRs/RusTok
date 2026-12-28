@@ -420,6 +420,7 @@ pub use artifact_settings_recovery::{
     ArtifactSettingsRecoveryRetentionUpdateResult, ArtifactSettingsRecoveryRewrapRequest,
     ArtifactSettingsRecoveryRewrapResult, ArtifactSettingsRestoreRequest,
     ArtifactSettingsRestoreResult, SeaOrmArtifactSettingsRecoveryService,
+    VaultSettingsRecoveryCipher,
 };
 pub use authoring::{
     MODULE_AUTHORING_BUILD_MAX_ARCHIVE_BYTES, MODULE_AUTHORING_BUILD_MAX_SOURCE_BYTES,

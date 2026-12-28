@@ -2940,8 +2940,21 @@ or cross-owner authorization semantics.
   These are owner-port contracts, not verified server protection. The
   plaintext-tag cipher and permissive settings policy were removed; mutations
   require a host-composed owner service, and missing composition returns
-  unavailable with apply readiness disabled. Real encryption/KMS, policy,
-  secret-handle, hold, and production-fence adapters remain required.
+  unavailable with apply readiness disabled. The explicit
+  `VaultSettingsRecoveryCipher` now implements the existing port via a
+  deployment-pinned HTTPS Vault Transit derived AES-256-GCM key; exact
+  context and authority/version binding, current credential resolution,
+  bounded response, and no plaintext fallback. Creation verifies the
+  exact decrypted value before persisting recovery evidence. The
+  [local fixture](../../crates/modules/rustok-modules/docs/README.md#vault-transit-settings-recovery)
+  passed on 2026-12-28 with TLS Vault 1.20.4 and real SQLite owner
+  migration/transaction/outbox paths: exact context substitution denials,
+  wrong value before recovery-point persistence, changed mounted credential,
+  two key versions, authenticated rewrap, separate tombstoned purge,
+  fresh-instance restore/bind and terminal collection. The 26 focused Rust
+  regressions plus two real Vault fixture tests and two runner smoke tests
+  passed on the 404d7e82-based change. Production host composition, KMS/IAM provisioning, policy, secret-handle, hold, and
+  terminal traffic/job/write-fence adapters remain required.
   Recovery retention has its own revision-CAS receipt and may only extend
   expiry or add holds; the host KMS port rewraps authenticated ciphertext under the current
   approved key; collection records durable `ready`/`collecting`/`collected`

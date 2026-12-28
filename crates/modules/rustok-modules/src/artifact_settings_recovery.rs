@@ -6,6 +6,9 @@
 //! service never receives a KMS key or a secret value resolver: the host owns
 //! that boundary through [`ArtifactSettingsRecoveryCipher`].
 
+mod vault;
+pub use vault::VaultSettingsRecoveryCipher;
+
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use sea_orm::{
@@ -728,6 +731,11 @@ where
         let canonical_settings = canonical_settings_bytes(&source.settings)?;
         let ciphertext = self.cipher.encrypt(&context, &canonical_settings).await?;
         validate_ciphertext(&ciphertext)?;
+        // A structurally valid KMS return is not a proven recovery copy.
+        // Authenticate and compare the exact value before making it durable.
+        if self.cipher.decrypt(&context, &ciphertext).await? != canonical_settings {
+            return Err(ArtifactSettingsRecoveryError::CiphertextIntegrity);
+        }
 
         let transaction = self.db.begin().await.map_err(storage_error)?;
         configure_tenant_scope(&transaction, request.tenant_id)
@@ -3841,6 +3849,37 @@ mod tests {
         }
     }
 
+    struct WrongPlaintextCipher;
+
+    #[async_trait]
+    impl ArtifactSettingsRecoveryCipher for WrongPlaintextCipher {
+        async fn encrypt(
+            &self,
+            context: &ArtifactSettingsRecoveryCipherContext,
+            _: &[u8],
+        ) -> Result<ArtifactSettingsRecoveryCiphertext, ArtifactSettingsRecoveryError> {
+            ContextBoundCipher
+                .encrypt(context, br#"{"theme":"wrong"}"#)
+                .await
+        }
+
+        async fn decrypt(
+            &self,
+            context: &ArtifactSettingsRecoveryCipherContext,
+            ciphertext: &ArtifactSettingsRecoveryCiphertext,
+        ) -> Result<Vec<u8>, ArtifactSettingsRecoveryError> {
+            ContextBoundCipher.decrypt(context, ciphertext).await
+        }
+
+        async fn rewrap(
+            &self,
+            context: &ArtifactSettingsRecoveryCipherContext,
+            ciphertext: &ArtifactSettingsRecoveryCiphertext,
+        ) -> Result<ArtifactSettingsRecoveryCiphertext, ArtifactSettingsRecoveryError> {
+            ContextBoundCipher.rewrap(context, ciphertext).await
+        }
+    }
+
     fn context_tag(
         context: &ArtifactSettingsRecoveryCipherContext,
         settings: &[u8],
@@ -3853,6 +3892,33 @@ mod tests {
 
     #[tokio::test]
     async fn recovery_purge_and_restore_are_tombstoned_idempotent_and_outboxed() {
+        verify_recovery_purge_restore(
+            Arc::new(ContextBoundCipher),
+            std::future::ready(()),
+            "test-kms-key-2026-08",
+            "test-kms-key-2026-09",
+        )
+        .await;
+    }
+
+    #[tokio::test]
+    #[ignore = "requires isolated TLS Vault Transit fixture"]
+    async fn live_vault_owner_recovery_purge_and_restore() {
+        verify_recovery_purge_restore(
+            Arc::new(vault::tests::fixture_cipher("owner", "owner-token")),
+            vault::tests::rotate_fixture_key("owner"),
+            ":v1",
+            ":v2",
+        )
+        .await;
+    }
+
+    async fn verify_recovery_purge_restore(
+        cipher: Arc<dyn ArtifactSettingsRecoveryCipher>,
+        rotate: impl std::future::Future<Output = ()>,
+        prior_key_suffix: &str,
+        next_key_suffix: &str,
+    ) {
         let database = Database::connect("sqlite::memory:")
             .await
             .expect("sqlite database");
@@ -3930,7 +3996,7 @@ mod tests {
         > = SeaOrmArtifactSettingsRecoveryService::with_shared_ports(
             database.clone(),
             Arc::new(AllowRecoveryAuthorizer),
-            Arc::new(ContextBoundCipher),
+            cipher,
         );
         let recovery_request = ArtifactSettingsRecoveryPointCreateRequest {
             tenant_id,
@@ -3940,6 +4006,28 @@ mod tests {
             context: command_context(tenant_id, actor_id),
             reason: "retain settings before purge".to_string(),
         };
+        // An authenticated but wrong value cannot become a durable recovery
+        // point even when encryption policy and DB identity checks permit it.
+        let wrong_cipher = SeaOrmArtifactSettingsRecoveryService::new(
+            database.clone(),
+            AllowRecoveryAuthorizer,
+            WrongPlaintextCipher,
+        );
+        assert_eq!(
+            wrong_cipher
+                .create_recovery_point(recovery_request.clone())
+                .await,
+            Err(ArtifactSettingsRecoveryError::CiphertextIntegrity)
+        );
+        for table in [
+            "module_artifact_settings_recovery_points",
+            "module_artifact_settings_recovery_operations",
+        ] {
+            assert_eq!(
+                count_rows(&database, table, "tenant_id", tenant_id).await,
+                0
+            );
+        }
         let recovery = service
             .create_recovery_point(recovery_request.clone())
             .await
@@ -3957,6 +4045,23 @@ mod tests {
                 .expect("replay recovery point"),
             recovery
         );
+
+        let persisted_ciphertext = database
+            .query_one_raw(Statement::from_sql_and_values(
+                DbBackend::Sqlite,
+                "SELECT ciphertext FROM module_artifact_settings_recovery_points WHERE recovery_point_id = ?1".to_owned(),
+                vec![recovery.recovery_point_id.to_string().into()],
+            ))
+            .await.unwrap().unwrap()
+            .try_get::<Vec<u8>>("", "ciphertext").unwrap();
+        if prior_key_suffix == ":v1" {
+            assert!(persisted_ciphertext.starts_with(b"vault:v1:"));
+            assert!(
+                !persisted_ciphertext
+                    .windows(16)
+                    .any(|bytes| bytes == br#"{"theme":"dark"}"#)
+            );
+        }
 
         let retention_request = ArtifactSettingsRecoveryRetentionUpdateRequest {
             tenant_id,
@@ -3982,6 +4087,7 @@ mod tests {
             retained
         );
 
+        rotate.await;
         let rewrap_request = ArtifactSettingsRecoveryRewrapRequest {
             tenant_id,
             recovery_point_id: recovery.recovery_point_id,
@@ -3992,8 +4098,10 @@ mod tests {
             .rewrap(rewrap_request.clone())
             .await
             .expect("rewrap recovery ciphertext");
-        assert_eq!(rewrapped.previous_key_version, "test-kms-key-2026-08");
-        assert_eq!(rewrapped.key_version, "test-kms-key-2026-09");
+        assert_eq!(rewrapped.previous_key_version, recovery.key_version);
+        assert!(rewrapped.previous_key_version.ends_with(prior_key_suffix));
+        assert!(rewrapped.key_version.ends_with(next_key_suffix));
+        assert_ne!(rewrapped.key_version, rewrapped.previous_key_version);
         assert_eq!(
             service
                 .rewrap(rewrap_request)
