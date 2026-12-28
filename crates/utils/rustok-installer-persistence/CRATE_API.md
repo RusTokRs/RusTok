@@ -29,7 +29,8 @@
   Optional `BackupTargetHistoryInput` binds the separately selected
   archive/manifest/acknowledgement and bounded candidate file to that same
   actual linked registry and canonical inventory. The complete module
-  roster and exact exclusions are checked by the migration owner; none of
+  roster, explicit shared-schema contributors and exact exclusions are checked
+  by the migration owner against its linked inventory; none of
   the execution/restore/serving flags can be true. The trusted host must
   supply its actual registry, never an archive or caller-supplied roster.
   Neither function connects to a database or creates an admission receipt.

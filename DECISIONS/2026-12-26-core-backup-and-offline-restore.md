@@ -102,6 +102,32 @@ versions nor complete membership authorizes restoration, exclusion or
 migration. Continue to use the independently verified offline archive and
 target evidence for actual full/partial recovery admission.
 
+#### Registered modules and shared schema contributors
+
+Runtime registration and executable data ownership are separate facts.
+The [pilot composition](../docs/modules/module-presets-plan.md#reduced-server-cargo-dependency-inventory)
+already selects Flex's attached schema and historical migrations in Core
+without selecting standalone Flex. The migration owner explicitly declares
+such a shared schema contributor in its canonical exported inventory;
+the signed target inventory digest binds that declaration. An absent
+registry entry alone does not prove a contributor is intentionally
+schema-only. Keep the exact registered module roster and the distinct
+schema-only contributor roster; neither activates the standalone module.
+
+When a historical archive records an applied contributor without a runtime
+registration, only an explicit declaration in the reviewed target inventory
+can account for that contributor, with the exact retained owner, migration
+identity, local source fingerprint and canonical prerequisites. Historical
+exports without the declaration do not fabricate it; the newer target
+must account for the original history. Reject any other unregistered
+contributor, unknown owner, missing applied history or named exclusion of
+a retained shared schema. Do not add phantom runtime modules, discard the
+schema, or promote Flex to mandatory standalone Core. Signing the target
+roster and inventory remains independent of archive/source provenance and
+current restore authority. The separate case of removing a previously
+registered optional runtime while retaining its schema requires an explicit
+admitted policy; do not treat it as the ordinary schema-only path.
+
 The ordinary path is forward restore onto a fresh compatible target. Newer
 module versions are expected to support the retained published migration
 history: admit the missing modules, restore the source data to an isolated

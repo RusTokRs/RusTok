@@ -44,8 +44,8 @@ pub use recovery::{
     RestoredInstallationBindingReview, RestoredMigrationPlan, RestoredPhasePreview,
     RestoredPhaseRequest, RestoredStandardScopeReview, RestoredTargetModule,
     assess_restored_installation_binding, installation_binding, plan_restored_migrations,
-    restored_inventory_sha256, review_restored_history_candidate, review_standard_scope_migrations,
-    review_standard_scope_request,
+    resolve_schema_only_contributors, restored_inventory_sha256, review_restored_history_candidate,
+    review_standard_scope_migrations, review_standard_scope_request,
 };
 #[cfg(feature = "scope-execution")]
 pub use scope_authorization::{

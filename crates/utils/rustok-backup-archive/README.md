@@ -1098,3 +1098,19 @@ agree with the target declaration. Use
 to compare that roster and canonical migration chain with the actual
 compiled distribution and independently signed target receipt. This remains
 read-only evidence, not an import or serving permit.
+
+### Shared schema without a standalone module
+
+The target export can explicitly declare a contributor whose schema is part
+of the installation even when the standalone runtime is absent. Core's
+Flex attached/historical schema is such a case. The source archive retains
+its exact applied contributor history; a historical export without the new
+marker can be compared to a newer target only when that target explicitly
+accounts for the owner and all applied identities and source fingerprints
+match. The reviewed report separates the actual registered module roster,
+source and target shared-schema contributors, and named optional exclusions.
+The linked migration owner independently re-derives the shared-schema list
+from the signed target inventory; any unexplained contributor or attempt to
+exclude retained shared schema fails. No module is installed or enabled by
+this diagnostic. Removing a previously registered optional runtime while
+retaining its schema remains a separate admission policy.

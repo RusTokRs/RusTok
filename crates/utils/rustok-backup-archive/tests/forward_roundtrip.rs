@@ -144,7 +144,7 @@ fn target_inventory(
     interleaved: bool,
     exclude_business: bool,
 ) -> MigrationInventory {
-    target_inventory_with_platform(newer, fail, interleaved, exclude_business, vec![])
+    target_inventory_with_platform(newer, fail, interleaved, exclude_business, vec![], false)
 }
 
 fn target_inventory_with_platform(
@@ -153,6 +153,7 @@ fn target_inventory_with_platform(
     interleaved: bool,
     exclude_business: bool,
     platform: Vec<Box<dyn MigrationTrait>>,
+    shared_business_schema: bool,
 ) -> MigrationInventory {
     let base = FixtureOwner {
         names: if newer {
@@ -172,10 +173,11 @@ fn target_inventory_with_platform(
     };
     let mut modules = vec![ModuleMigrationSource::from_source("fixture_base", &base)];
     if !exclude_business {
-        modules.push(ModuleMigrationSource::from_source(
-            "business_plus",
-            &business,
-        ));
+        modules.push(if shared_business_schema {
+            ModuleMigrationSource::shared_schema("business_plus", &business)
+        } else {
+            ModuleMigrationSource::from_source("business_plus", &business)
+        });
     }
     if newer {
         modules.push(ModuleMigrationSource::from_source("fixture_extra", &extra));
@@ -450,6 +452,59 @@ async fn older_archive_forward_migrates_on_newer_composition() {
     );
     let captured = rustok_backup_archive::verify(fs::File::open(&archive).unwrap()).unwrap();
     assert_eq!(captured.migration_journal.entries.len(), 2);
+    // A legacy source whose shared schema has a data owner and real journal
+    // history, but no standalone runtime module or explicit export marker.
+    // Capture it independently before adding the later row.
+    let schema_staging = root.path().join("schema-only-source");
+    fs::create_dir_all(schema_staging.join("objects")).unwrap();
+    fs::copy(
+        staging.join("objects/00000000"),
+        schema_staging.join("objects/00000000"),
+    )
+    .unwrap();
+    fs::copy(
+        staging.join("capture.json"),
+        schema_staging.join("capture.json"),
+    )
+    .unwrap();
+    fs::write(
+        schema_staging.join("modules.toml"),
+        "schema=2\n[modules]\nfixture_base={crate='rustok-fixture-base',required=true}\n",
+    )
+    .unwrap();
+    stage_identity_inventory(&schema_staging, false, true, inventory(false, false, false));
+    let schema_archive = root.path().join("legacy-shared-schema.tar");
+    success(
+        invoke(
+            SOURCE,
+            "forward_backup",
+            "forward_source",
+            &[
+                "capture",
+                "--writers-drained",
+                path(&schema_staging),
+                path(&schema_archive),
+            ],
+        ),
+        "capture source with shared schema but no standalone module",
+    );
+    let schema_manifest =
+        rustok_backup_archive::verify(fs::File::open(&schema_archive).unwrap()).unwrap();
+    assert_eq!(
+        schema_manifest.migration_journal,
+        captured.migration_journal
+    );
+    assert!(
+        schema_manifest
+            .identity_evidence
+            .as_ref()
+            .unwrap()
+            .applied_migrations
+            .as_ref()
+            .unwrap()
+            .schema_only_contributors
+            .is_empty()
+    );
     sql(
         SOURCE,
         "forward_backup",
@@ -1309,6 +1364,7 @@ async fn older_archive_forward_migrates_on_newer_composition() {
                 name: SCOPE_TARGET,
                 fail: false,
             })],
+            false,
         )
     };
     let scoped_evidence = root.path().join("scope-target");
@@ -1987,6 +2043,7 @@ async fn older_archive_forward_migrates_on_newer_composition() {
             name: SCOPE_TARGET,
             fail: false,
         })],
+        false,
     );
     let mut failing = StepRunner::connect_authorized_standard_scope(
         &scope_url,
@@ -3376,8 +3433,285 @@ async fn older_archive_forward_migrates_on_newer_composition() {
         "2"
     );
 
+    // Reinstall on a newer composition in which the same data owner is
+    // explicitly shared schema-only, not a missing runtime or exclusion.
+    let shared_inventory =
+        || target_inventory_with_platform(true, false, true, false, vec![], true);
+    assert_eq!(
+        shared_inventory().entries(),
+        inventory(true, false, true).entries()
+    );
+    assert_ne!(
+        rustok_migrations::execution::restored_inventory_sha256(&shared_inventory()).unwrap(),
+        rustok_migrations::execution::restored_inventory_sha256(&inventory(true, false, true))
+            .unwrap()
+    );
+    let shared_evidence = root.path().join("shared-schema-target");
+    let shared_plan = stage_identity_inventory(&shared_evidence, true, true, shared_inventory());
+    let unknown_evidence = root.path().join("unknown-schema-target");
+    let unknown_plan =
+        stage_identity_inventory(&unknown_evidence, true, true, inventory(true, false, true));
+    let schema_sha = digest(&fs::read(&schema_archive).unwrap());
+    let schema_target_sha = digest(&fs::read(&partial_target).unwrap());
+    let before_schema = count();
+    let history_args = |plan: &Path, dir: &Path| {
+        invoke(
+            TARGET,
+            "forward_restore",
+            "nonexistent_preimport_database",
+            &[
+                "preview-restored-history",
+                "--full",
+                "--archive-sha256",
+                &schema_sha,
+                path(&schema_archive),
+                path(&partial_target),
+                path(plan),
+                path(dir),
+            ],
+        )
+    };
+    assert!(
+        !history_args(&unknown_plan, &unknown_evidence)
+            .status
+            .success()
+    );
+    let shared_identity: Value = serde_json::from_str(&success(
+        invoke(
+            TARGET,
+            "forward_restore",
+            "nonexistent_preimport_database",
+            &[
+                "preview-restore",
+                path(&schema_archive),
+                path(&partial_target),
+                path(&shared_plan),
+                path(&shared_evidence),
+            ],
+        ),
+        "compare shared schema and registered module identities",
+    ))
+    .unwrap();
+    assert_eq!(
+        shared_identity["identity_preview"]["source_schema_only_contributors"],
+        json!(["business_plus"])
+    );
+    assert_eq!(
+        shared_identity["identity_preview"]["target_schema_only_contributors"],
+        json!(["business_plus"])
+    );
+    assert_eq!(
+        shared_identity["identity_preview"]["source_migration_owners_without_registry"],
+        json!([])
+    );
+    assert_eq!(
+        shared_identity["identity_preview"]["target_migration_owners_without_registry"],
+        json!([])
+    );
+    let shared_candidate = RestoredHistoryCandidate::read(
+        success(
+            history_args(&shared_plan, &shared_evidence),
+            "review shared schema before import",
+        )
+        .as_bytes(),
+    )
+    .unwrap();
+    assert_eq!(
+        shared_candidate.request.source_schema_only_contributors,
+        ["business_plus"]
+    );
+    assert_eq!(
+        shared_candidate.request.target_schema_only_contributors,
+        ["business_plus"]
+    );
+    assert!(shared_candidate.request.excluded_modules.is_empty());
+    assert_eq!(
+        shared_candidate
+            .request
+            .target_modules
+            .iter()
+            .map(|m| m.slug.as_str())
+            .collect::<Vec<_>>(),
+        ["fixture_base", "fixture_extra"]
+    );
+    let shared_review = review_restored_history_candidate(
+        &shared_inventory(),
+        &shared_candidate,
+        &schema_sha,
+        &schema_target_sha,
+        &shared_candidate.acknowledgement_sha256,
+    )
+    .unwrap();
+    assert_eq!(
+        shared_review.target_schema_only_contributors,
+        ["business_plus"]
+    );
+    assert!(shared_review.migration_plan.retained_excluded.is_empty());
+    assert_eq!(
+        shared_review.migration_plan.pending,
+        [EARLY_EXTRA, BACKFILL]
+    );
+    assert!(
+        !shared_review.restore_authorized
+            && !shared_review.execution_authorized
+            && !shared_review.serving_authorized
+    );
+    let mut forged = shared_candidate.request.clone();
+    forged.target_schema_only_contributors.clear();
+    let forged = RestoredHistoryCandidate::new(forged).unwrap();
+    assert!(
+        review_restored_history_candidate(
+            &shared_inventory(),
+            &forged,
+            &schema_sha,
+            &schema_target_sha,
+            &forged.acknowledgement_sha256
+        )
+        .is_err()
+    );
+    assert_eq!(count(), before_schema);
+    let shared_preview: Value = serde_json::from_str(&success(
+        invoke(
+            TARGET,
+            "forward_restore",
+            "postgres",
+            &[
+                "preview-full-restore",
+                path(&schema_archive),
+                path(&partial_target),
+            ],
+        ),
+        "preview full shared-schema restore",
+    ))
+    .unwrap();
+    let shared_ack = shared_preview["acknowledgement_sha256"].as_str().unwrap();
+    assert_eq!(
+        shared_ack,
+        shared_candidate.request.import_acknowledgement_sha256
+    );
+    let shared_receipt: Value = serde_json::from_str(&success(
+        invoke(
+            TARGET,
+            "forward_restore",
+            "postgres",
+            &[
+                "restore-db-full",
+                "--isolated-target",
+                "--trusted-archive",
+                "--acknowledge",
+                shared_ack,
+                path(&schema_archive),
+                path(&parent),
+                path(&partial_target),
+            ],
+        ),
+        "import shared-schema archive into new isolated database",
+    ))
+    .unwrap();
+    assert_eq!(count(), before_schema + 1);
+    let shared_db = shared_receipt["database"].as_str().unwrap();
+    let shared_stage = shared_receipt["staging"].as_str().unwrap();
+    let shared_request = RestoredPhasePreview::read(
+        success(
+            invoke(
+                TARGET,
+                "forward_restore",
+                "postgres",
+                &[
+                    "prepare-full-migrations",
+                    path(&schema_archive),
+                    shared_stage,
+                    path(&partial_target),
+                    path(&shared_plan),
+                    path(&shared_evidence),
+                ],
+            ),
+            "bind shared schema to actual isolated phase",
+        )
+        .as_bytes(),
+    )
+    .unwrap();
+    assert_eq!(
+        shared_request.request.phase.captured,
+        shared_candidate.request.captured
+    );
+    assert_eq!(
+        shared_request.request.phase.steps,
+        shared_candidate.request.steps
+    );
+    assert!(shared_request.request.phase.excluded_modules.is_empty());
+    let shared_url = url(TARGET, "forward_restore", shared_db);
+    let mut shared_runner = StepRunner::connect_acknowledged_restored_phase(
+        &shared_url,
+        shared_inventory(),
+        shared_request.clone(),
+        &shared_request.acknowledgement_sha256,
+    )
+    .await
+    .unwrap();
+    for step in [EARLY_EXTRA, BACKFILL] {
+        assert_eq!(
+            shared_runner.apply_next().await.unwrap().as_deref(),
+            Some(step)
+        );
+    }
+    assert!(shared_runner.apply_next().await.unwrap().is_none());
+    shared_runner.close().await.unwrap();
+    let shared_journal: rustok_backup_archive::MigrationJournal = serde_json::from_str(&success(
+        invoke(
+            TARGET,
+            "forward_restore",
+            shared_db,
+            &["observe-migration-journal"],
+        ),
+        "observe shared-schema restore journal",
+    ))
+    .unwrap();
+    assert_eq!(shared_journal.entries.len(), 4);
+    for row in &schema_manifest.migration_journal.entries {
+        assert!(shared_journal.entries.contains(row));
+    }
+    assert_eq!(
+        sql(
+            TARGET,
+            "forward_restore",
+            shared_db,
+            "SELECT note FROM business_notes"
+        ),
+        "retain custom owner"
+    );
+    assert_eq!(
+        sql(
+            TARGET,
+            "forward_restore",
+            shared_db,
+            "SELECT normalized_label FROM recovery_records"
+        ),
+        "historical"
+    );
+    let shared_storage = success(
+        invoke(
+            TARGET,
+            "forward_restore",
+            "postgres",
+            &[
+                "restore-local-storage",
+                path(&schema_archive),
+                path(&parent),
+            ],
+        ),
+        "restore shared-schema object",
+    );
+    assert_eq!(
+        fs::read(PathBuf::from(shared_storage.trim()).join("restore/file.bin")).unwrap(),
+        object
+    );
+
     let mut evidence = json!({
         "scope": "disposable-canonical-migrator-forward-restore-fixture",
+        "shared_schema_forward_restore": true,
+        "shared_schema_unexplained_contributor_refused": true,
+        "shared_schema_historical_rows_and_objects_preserved": true,
         "source_applied": 2,
         "target_applied": 4,
         "new_steps": 2,

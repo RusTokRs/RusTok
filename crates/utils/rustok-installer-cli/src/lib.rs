@@ -2318,8 +2318,8 @@ mod tests {
 
         // Actual compiler-selected registry and migration inventory. This
         // exercises the new combined read boundary, not a fabricated release
-        // or an alternate migration plan. The Core inventory currently has
-        // schema contributors that are not registered native owners (Flex).
+        // or an alternate migration plan. Shared Flex schema is explicitly
+        // declared in Core even when the standalone module is not registered.
         use rustok_migrations::{
             InstallationSchema, MigrationOwner,
             execution::{
@@ -2348,12 +2348,24 @@ mod tests {
                 always_on: registry.is_core(module.slug()),
             })
             .collect();
+        let schema_only_contributors: Vec<_> = inventory
+            .schema_only_contributors()
+            .iter()
+            .filter(|slug| !registry.contains(slug))
+            .cloned()
+            .collect();
+        assert_eq!(inventory.schema_only_contributors(), ["flex"]);
+        if !registry.contains("flex") {
+            assert_eq!(schema_only_contributors, ["flex"]);
+        }
         let candidate = RestoredHistoryCandidate::new(RestoredHistoryRequest {
             archive_sha256: "a".repeat(64),
             target_manifest_sha256: "b".repeat(64),
             import_acknowledgement_sha256: "c".repeat(64),
             target_inventory_sha256: actual.clone(),
             target_modules,
+            source_schema_only_contributors: schema_only_contributors.clone(),
+            target_schema_only_contributors: schema_only_contributors.clone(),
             captured,
             excluded_modules: vec![],
             steps: vec![],
@@ -2373,60 +2385,86 @@ mod tests {
             selected
         };
         let selected = history_args(&candidate);
-        let missing_contributors = inventory
-            .entries()
-            .iter()
-            .filter_map(|entry| match &entry.owner {
-                MigrationOwner::Module { slug } if !registry.contains(slug) => Some(slug.as_str()),
-                _ => None,
-            })
-            .collect::<std::collections::BTreeSet<_>>();
-        let result = provider
+        let verified = provider
             .execute(CommandRequest::new(
                 "install",
                 "inspect-backup-target",
                 selected.clone(),
                 false,
             ))
-            .await;
-        if missing_contributors.is_empty() {
-            let verified = result.unwrap();
-            assert_eq!(
-                verified.data["history"]["target_modules"],
-                serde_json::json!(candidate.request.target_modules)
-            );
-            assert_eq!(
-                verified.data["history"]["acknowledgement_sha256"],
-                candidate.acknowledgement_sha256
-            );
-            assert_eq!(
-                verified.data["history"]["migration_plan"]["pending"],
-                serde_json::json!([])
-            );
-            for key in [
-                "execution_authorized",
-                "restore_authorized",
-                "serving_authorized",
-            ] {
-                assert_eq!(verified.data[key], false);
-                assert_eq!(verified.data["history"][key], false);
-            }
-        } else {
-            // Do not downgrade an actual undeclared contributor into a
-            // successful restore review just because its signed digest matches.
-            if !registry.contains("flex") {
-                assert!(
-                    missing_contributors.contains("flex"),
-                    "{missing_contributors:?}"
-                );
-            }
+            .await
+            .unwrap();
+        assert_eq!(
+            verified.data["history"]["target_modules"],
+            serde_json::json!(candidate.request.target_modules)
+        );
+        assert_eq!(
+            verified.data["history"]["target_schema_only_contributors"],
+            serde_json::json!(schema_only_contributors)
+        );
+        assert_eq!(
+            verified.data["history"]["source_schema_only_contributors"],
+            serde_json::json!(schema_only_contributors)
+        );
+        assert_eq!(
+            verified.data["history"]["acknowledgement_sha256"],
+            candidate.acknowledgement_sha256
+        );
+        assert_eq!(
+            verified.data["history"]["migration_plan"]["pending"],
+            serde_json::json!([])
+        );
+        for key in [
+            "execution_authorized",
+            "restore_authorized",
+            "serving_authorized",
+        ] {
+            assert_eq!(verified.data[key], false);
+            assert_eq!(verified.data["history"][key], false);
+        }
+        // Rehashing a candidate cannot withdraw the linked shared schema
+        // declaration or invent another unregistered contributor.
+        if !schema_only_contributors.is_empty() {
+            let mut omitted_schema = candidate.request.clone();
+            omitted_schema.target_schema_only_contributors.clear();
+            let omitted_schema = RestoredHistoryCandidate::new(omitted_schema).unwrap();
             assert!(
-                result
+                provider
+                    .execute(CommandRequest::new(
+                        "install",
+                        "inspect-backup-target",
+                        history_args(&omitted_schema),
+                        false,
+                    ))
+                    .await
                     .unwrap_err()
                     .to_string()
-                    .contains("migration contributors outside reviewed target membership")
+                    .contains("schema-only contributors differ")
             );
+            let mut excluded_schema = candidate.request.clone();
+            excluded_schema.excluded_modules = schema_only_contributors.clone();
+            assert!(RestoredHistoryCandidate::new(excluded_schema).is_err());
         }
+        let mut invented_schema = candidate.request.clone();
+        invented_schema
+            .target_schema_only_contributors
+            .push("unregistered_fixture".to_owned());
+        let invented_schema = RestoredHistoryCandidate::new(invented_schema).unwrap();
+        assert!(
+            provider
+                .execute(CommandRequest::new(
+                    "install",
+                    "inspect-backup-target",
+                    history_args(&invented_schema),
+                    false,
+                ))
+                .await
+                .unwrap_err()
+                .to_string()
+                .contains("schema-only contributors differ")
+        );
+        // Restore original private candidate before the remaining selector checks.
+        let selected = history_args(&candidate);
         let mut wrong_archive = selected.clone();
         wrong_archive["options"]["archive_sha256"] = serde_json::json!("d".repeat(64));
         assert!(
