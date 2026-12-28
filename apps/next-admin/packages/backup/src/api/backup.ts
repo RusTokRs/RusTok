@@ -544,3 +544,188 @@ export async function cancelManualCapture(
   if (status.state !== 'CANCELLED') throw new Error('unavailable');
   return status;
 }
+
+export type VersionRelation =
+  'NOT_COMPARABLE' | 'UNKNOWN_SOURCE' | 'EQUAL' | 'DIFFERENT';
+export interface RestoreModuleReview {
+  slug: string;
+  sourceAlwaysOn: boolean | null;
+  sourceDefaultEnabled: boolean | null;
+  sourceDeclaredVersion: string | null;
+  sourceRegistryVersion: string | null;
+  targetAlwaysOn: boolean | null;
+  targetRegistryVersion: string | null;
+  versionRelation: VersionRelation;
+}
+export interface RestoreReview {
+  archiveSha256: string;
+  sourceCompositionSha256: string;
+  migrationJournalSha256: string;
+  migrationCount: number;
+  modules: RestoreModuleReview[];
+  membershipComplete: boolean;
+  migrationCompatibilityVerified: false;
+  restoreAuthorized: false;
+}
+export const RESTORE_REVIEW_QUERY = `
+query BackupRestoreReview($archiveSha256: String!) {
+  backupRestoreReview(archiveSha256: $archiveSha256) {
+    archiveSha256
+    sourceCompositionSha256
+    migrationJournalSha256
+    migrationCount
+    membershipComplete
+    migrationCompatibilityVerified
+    restoreAuthorized
+    modules {
+      slug
+      sourceAlwaysOn
+      sourceDefaultEnabled
+      sourceDeclaredVersion
+      sourceRegistryVersion
+      targetAlwaysOn
+      targetRegistryVersion
+      versionRelation
+    }
+  }
+}
+`;
+
+function digest(value: unknown): value is string {
+  return (
+    typeof value === 'string' &&
+    value.length === 64 &&
+    /^[0-9a-f]{64}$/.test(value)
+  );
+}
+function nullableBoolean(value: unknown): boolean {
+  return value === null || typeof value === 'boolean';
+}
+function nullableVersion(value: unknown, declared = false): boolean {
+  return (
+    value === null ||
+    (typeof value === 'string' &&
+      value.length > 0 &&
+      value.length <= 128 &&
+      !(declared ? /[^a-zA-Z0-9.+_=^~<>*, -]/ : /[^a-zA-Z0-9.+_-]/).test(value))
+  );
+}
+function expectedRelation(row: RestoreModuleReview): VersionRelation {
+  if (row.sourceAlwaysOn === null || row.targetRegistryVersion === null)
+    return 'NOT_COMPARABLE';
+  if (row.sourceRegistryVersion === null) return 'UNKNOWN_SOURCE';
+  return row.sourceRegistryVersion === row.targetRegistryVersion
+    ? 'EQUAL'
+    : 'DIFFERENT';
+}
+
+function onlyWireFields(value: object, fields: string[]): boolean {
+  return Object.keys(value).every(
+    (key) =>
+      fields.includes(key) ||
+      (key === '__typename' &&
+        typeof (value as Record<string, unknown>)[key] === 'string')
+  );
+}
+
+// Mirrors the portable owner's diagnostic validation, including explicit nulls.
+export function validateRestoreReview(
+  value: RestoreReview | null | undefined,
+  sha: string
+): RestoreReview {
+  if (
+    !value ||
+    !onlyWireFields(value, [
+      'archiveSha256',
+      'sourceCompositionSha256',
+      'migrationJournalSha256',
+      'migrationCount',
+      'modules',
+      'membershipComplete',
+      'migrationCompatibilityVerified',
+      'restoreAuthorized'
+    ]) ||
+    !digest(sha) ||
+    value.archiveSha256 !== sha ||
+    !digest(value.sourceCompositionSha256) ||
+    !digest(value.migrationJournalSha256) ||
+    !Number.isInteger(value.migrationCount) ||
+    value.migrationCount < 1 ||
+    value.migrationCount > 4096 ||
+    value.migrationCompatibilityVerified !== false ||
+    value.restoreAuthorized !== false ||
+    !Array.isArray(value.modules) ||
+    value.modules.length > 512 ||
+    !value.modules.every(
+      (row, index) =>
+        !!row &&
+        onlyWireFields(row, [
+          'slug',
+          'sourceAlwaysOn',
+          'sourceDefaultEnabled',
+          'sourceDeclaredVersion',
+          'sourceRegistryVersion',
+          'targetAlwaysOn',
+          'targetRegistryVersion',
+          'versionRelation'
+        ]) &&
+        typeof row.slug === 'string' &&
+        /^[a-z0-9](?:[a-z0-9_]{0,46}[a-z0-9])?$/.test(row.slug) &&
+        !/[^a-z0-9_]/.test(row.slug) &&
+        (index === 0 || value.modules[index - 1].slug < row.slug) &&
+        nullableBoolean(row.sourceAlwaysOn) &&
+        nullableBoolean(row.sourceDefaultEnabled) &&
+        nullableBoolean(row.targetAlwaysOn) &&
+        nullableVersion(row.sourceDeclaredVersion, true) &&
+        nullableVersion(row.sourceRegistryVersion) &&
+        nullableVersion(row.targetRegistryVersion) &&
+        (row.sourceAlwaysOn !== null || row.targetAlwaysOn !== null) &&
+        (row.sourceAlwaysOn !== null ||
+          (row.sourceDefaultEnabled === null &&
+            row.sourceDeclaredVersion === null &&
+            row.sourceRegistryVersion === null)) &&
+        (row.sourceAlwaysOn !== true || row.sourceDefaultEnabled === true) &&
+        (row.targetAlwaysOn !== null) ===
+          (row.targetRegistryVersion !== null) &&
+        row.versionRelation === expectedRelation(row)
+    )
+  )
+    throw new Error('unavailable');
+  const source = value.modules.filter((row) => row.sourceAlwaysOn !== null);
+  const target = value.modules.filter((row) => row.targetAlwaysOn !== null);
+  if (
+    source.length < 1 ||
+    source.length > 256 ||
+    target.length < 1 ||
+    target.length > 256 ||
+    !target.some(
+      (row) => row.slug === 'backup' && row.targetAlwaysOn === true
+    ) ||
+    value.membershipComplete !==
+      source.every((row) => row.targetAlwaysOn !== null)
+  )
+    throw new Error('unavailable');
+  return value;
+}
+export async function getRestoreReview(
+  scope: Scope,
+  archiveSha256: string
+): Promise<RestoreReview> {
+  if (!digest(archiveSha256)) throw new Error('invalid');
+  try {
+    const result = await graphqlRequest<
+      { archiveSha256: string },
+      { backupRestoreReview: RestoreReview }
+    >(RESTORE_REVIEW_QUERY, { archiveSha256 }, undefined, scope.tenantSlug, {
+      tenantId: scope.tenantId,
+      expectedSessionId: scope.expectedSessionId
+    });
+    return validateRestoreReview(result.backupRestoreReview, archiveSha256);
+  } catch (error) {
+    if (error instanceof GraphqlError) {
+      if (error.code === 'CONFLICT') throw new Error('passport-required');
+      if (error.code === 'NOT_FOUND') throw new Error('not-found');
+    }
+    return scheduleError(error);
+  }
+}

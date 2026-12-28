@@ -26,7 +26,7 @@ const connect = (request) => {
   const exports = {};
   compileFunction(
     compiled +
-      '\nObject.assign(exports, { OVERVIEW_QUERY, getOverview, getScheduleSettings, changeSchedule, getManualSettings, requestManualCapture, getManualStatus, cancelManualCapture, validManualId });',
+      '\nObject.assign(exports, { OVERVIEW_QUERY, getOverview, getScheduleSettings, changeSchedule, getManualSettings, requestManualCapture, getManualStatus, cancelManualCapture, validManualId, getRestoreReview });',
     ['graphqlRequest', 'GraphqlError', 'exports']
   )(request, GraphqlError, exports);
   return exports;
@@ -418,4 +418,114 @@ test('manual capture model retains uncertain identity and only unlocks terminal 
     message: 'unavailable'
   });
   assert.equal(exports.canSubmitManual(exports.editManual(view, '')), true);
+});
+
+test('restore review is read only, exact, and rejects contradictory or incomplete data', async () => {
+  const sha = 'a'.repeat(64);
+  const row = {
+    slug: 'backup',
+    sourceAlwaysOn: true,
+    sourceDefaultEnabled: true,
+    sourceDeclaredVersion: '^0.1',
+    sourceRegistryVersion: null,
+    targetAlwaysOn: true,
+    targetRegistryVersion: '0.2.0',
+    versionRelation: 'UNKNOWN_SOURCE'
+  };
+  const optional = {
+    slug: 'business_plus',
+    sourceAlwaysOn: false,
+    sourceDefaultEnabled: true,
+    sourceDeclaredVersion: null,
+    sourceRegistryVersion: '0.1.0',
+    targetAlwaysOn: null,
+    targetRegistryVersion: null,
+    versionRelation: 'NOT_COMPARABLE'
+  };
+  const extra = {
+    slug: 'extra',
+    sourceAlwaysOn: null,
+    sourceDefaultEnabled: null,
+    sourceDeclaredVersion: null,
+    sourceRegistryVersion: null,
+    targetAlwaysOn: false,
+    targetRegistryVersion: '0.1.0',
+    versionRelation: 'NOT_COMPARABLE'
+  };
+  const expected = {
+    archiveSha256: sha,
+    sourceCompositionSha256: 'b'.repeat(64),
+    migrationJournalSha256: 'c'.repeat(64),
+    migrationCount: 5,
+    modules: [row, optional, extra],
+    membershipComplete: false,
+    migrationCompatibilityVerified: false,
+    restoreAuthorized: false
+  };
+  const api = connect(async (query, variables, token, tenant, opts) => {
+    assert.equal(
+      query.trim(),
+      readFileSync(
+        new URL(
+          '../../../../../crates/modules/rustok-backup/contracts/graphql/restore-review.graphql',
+          import.meta.url
+        ),
+        'utf8'
+      ).trim()
+    );
+    assert.deepEqual(variables, { archiveSha256: sha });
+    assert.equal(token, undefined);
+    assert.equal(tenant, scope.tenantSlug);
+    assert.deepEqual(opts, {
+      tenantId: scope.tenantId,
+      expectedSessionId: scope.expectedSessionId
+    });
+    return { backupRestoreReview: expected };
+  });
+  assert.deepEqual(await api.getRestoreReview(scope, sha), expected);
+  const malformed = [
+    { ...expected, archiveSha256: 'd'.repeat(64) },
+    { ...expected, restoreAuthorized: true },
+    { ...expected, migrationCompatibilityVerified: true },
+    { ...expected, membershipComplete: true },
+    { ...expected, archiveSha256: sha + '\n' },
+    { ...expected, unexpected: true },
+    {
+      ...expected,
+      modules: [{ ...row, sourceRegistryVersion: undefined }, optional, extra]
+    },
+    {
+      ...expected,
+      modules: [{ ...row, versionRelation: 'EQUAL' }, optional, extra]
+    },
+    { ...expected, modules: [optional, row, extra] }
+  ];
+  for (const backupRestoreReview of malformed) {
+    await assert.rejects(
+      connect(async () => ({ backupRestoreReview })).getRestoreReview(
+        scope,
+        sha
+      ),
+      { message: 'unavailable' }
+    );
+  }
+  for (const [code, message] of [
+    ['PERMISSION_DENIED', 'forbidden'],
+    ['NOT_FOUND', 'not-found'],
+    ['CONFLICT', 'passport-required'],
+    ['INTERNAL_ERROR', 'unavailable']
+  ]) {
+    await assert.rejects(
+      connect(async () => {
+        throw new GraphqlError(code);
+      }).getRestoreReview(scope, sha),
+      { message }
+    );
+  }
+  await assert.rejects(
+    connect(async () =>
+      assert.fail('invalid digest must not dispatch')
+    ).getRestoreReview(scope, 'bad'),
+    { message: 'invalid' }
+  );
 });

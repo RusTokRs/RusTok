@@ -403,3 +403,18 @@ passport/archive, redirect refusal and forged success-response rejection.
 [Roundtrip 52228747667](https://github.com/RusTokRs/RusTok/actions/runs/52228747667) on `8e506f9` passed all 38 exact targeted invocations and scoped formatting, including stock CLI native parity, distinct missing archive/passport errors, redirect and malformed-response refusal without output. [Core 52228747895](https://github.com/RusTokRs/RusTok/actions/runs/52228747895) passed both jobs. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52228747667/artifacts/18024480135).
 Both shared-grid Admin clients and actual signed
 migration/exclusion admission remain open.
+
+Connected Admin review increment: selecting the exact catalog digest opens
+the same read-only module comparison in both shared-grid Admin clients. A
+typed `archive_sha256` route selector restores only the diagnostic selection,
+not privileged results; changing the digest closes the old result, and page
+navigation/refresh closes the review. The native mounted adapter obtains the
+trusted ModuleRegistry from the server-function context only after host Read
+admission; CSR and Next submit the canonical GraphQL document. Results
+distinguish absent always-on/optional, additional registered owners, unknown
+archived versions and actual version differences. Neither client provides a
+restore action based on this diagnostic. Existing targeted browser scenarios
+now check actual host denial/allowed comparison, exact query selection and
+native mounted parity; the existing Next wire test checks contradictory
+responses and typed error mapping. CI pending; migration-chain and explicit
+partial/full restore admission remain subsequent work.

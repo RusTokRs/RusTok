@@ -26,6 +26,10 @@ mod tests {
             .unwrap(),
             Err(BackupReadError::Forbidden)
         );
+        assert_eq!(
+            backup_restore_review_native("a".repeat(64)).await.unwrap(),
+            Err(BackupRestoreReviewError::Forbidden)
+        );
     }
 }
 
@@ -142,4 +146,24 @@ async fn manual_native_refuses_missing_manage_scope() {
         backup_manual_cancel_native(id).await.unwrap(),
         Err(BackupManualCaptureError::Forbidden)
     );
+}
+
+use rustok_backup_ports::{BackupRestoreReview, BackupRestoreReviewError};
+
+#[server(prefix = "/api/fn", endpoint = "backup/restore-review", input = leptos::server_fn::codec::Json, client = rustok_auth_ui::ui::leptos::AuthorizedBrowserClient)]
+pub async fn backup_restore_review_native(
+    archive_sha256: String,
+) -> Result<Result<BackupRestoreReview, BackupRestoreReviewError>, ServerFnError> {
+    use rustok_api::{HostAuthority, current_host_authority};
+    use rustok_backup_ports::BackupRestoreReviewPort;
+    if !current_host_authority().is_some_and(|authority| authority.allows(HostAuthority::Read)) {
+        return Ok(Err(BackupRestoreReviewError::Forbidden));
+    }
+    // The existing mounted server-function router supplies the actual registry.
+    let Some(registry) = leptos::prelude::use_context::<rustok_core::ModuleRegistry>() else {
+        return Ok(Err(BackupRestoreReviewError::Unavailable));
+    };
+    Ok(rustok_backup::BackupRestoreReader::new(registry)
+        .review_restore(archive_sha256)
+        .await)
 }
