@@ -5,21 +5,78 @@ use rustok_api::{AuthPrincipalKind, Permission, has_effective_permission};
 use rustok_modules::{
     ArtifactDataError, ArtifactDataPurgeAuthorizationContext, ArtifactDataPurgeAuthorizer,
     ArtifactDataPurgeRequest, ArtifactSettingsRecoveryAuthorizer, ArtifactSettingsRecoveryCipher,
-    SeaOrmArtifactSettingsRecoveryService,
+    ArtifactSettingsRecoveryCommand, ArtifactSettingsRecoveryError, ArtifactSettingsRecoveryPolicy,
+    ModuleCommandContext, SeaOrmArtifactSettingsRecoveryService,
 };
 use rustok_rbac::graphql::{
     RbacGraphqlRoleWriteError, RbacLockedMutationAuthority, RbacMutationAuthorityHandle,
 };
 use sea_orm::DatabaseTransaction;
+use std::sync::Arc;
 
 use crate::services::rbac_request_scope::{bind_admin_context, permissions_for};
 
 /// Settings recovery requires host-composed policy and authenticated encryption.
 /// Transports never construct a default authorizer or cipher.
 pub type ArtifactSettingsRecoveryRuntime = SeaOrmArtifactSettingsRecoveryService<
-    dyn ArtifactSettingsRecoveryAuthorizer,
+    ServerArtifactSettingsRecoveryAuthorizer,
     dyn ArtifactSettingsRecoveryCipher,
 >;
+
+/// The real direct-session/RBAC authority is independent of the deployment's
+/// settings recovery policy. No policy is fabricated from modules:manage.
+#[derive(Clone)]
+pub struct ServerArtifactSettingsRecoveryAuthorizer {
+    pub authority: RbacMutationAuthorityHandle,
+    pub policy: Arc<dyn ArtifactSettingsRecoveryPolicy>,
+}
+
+fn map_settings_authority_error(error: RbacGraphqlRoleWriteError) -> ArtifactSettingsRecoveryError {
+    match error {
+        RbacGraphqlRoleWriteError::Forbidden(_) | RbacGraphqlRoleWriteError::NotFound(_) => {
+            ArtifactSettingsRecoveryError::PolicyDenied
+        }
+        other => ArtifactSettingsRecoveryError::Storage(other.to_string()),
+    }
+}
+
+#[async_trait]
+impl ArtifactSettingsRecoveryAuthorizer for ServerArtifactSettingsRecoveryAuthorizer {
+    type LockedAuthority = RbacLockedMutationAuthority;
+
+    async fn prepare(&self) -> Result<(), ArtifactSettingsRecoveryError> {
+        self.authority
+            .0
+            .prepare()
+            .await
+            .map_err(map_settings_authority_error)
+    }
+
+    async fn lock_command_on(
+        &self,
+        transaction: &DatabaseTransaction,
+        command: ArtifactSettingsRecoveryCommand<'_>,
+    ) -> Result<Self::LockedAuthority, ArtifactSettingsRecoveryError> {
+        lock_modules_manage_on(&self.authority, transaction, command.context())
+            .await
+            .map_err(map_settings_authority_error)
+    }
+
+    async fn ensure_command_on(
+        &self,
+        transaction: &DatabaseTransaction,
+        command: ArtifactSettingsRecoveryCommand<'_>,
+        authority: &Self::LockedAuthority,
+    ) -> Result<(), ArtifactSettingsRecoveryError> {
+        ensure_modules_manage_on(&self.authority, transaction, command.context(), authority)
+            .await
+            .map_err(map_settings_authority_error)
+    }
+
+    fn policy(&self) -> &dyn ArtifactSettingsRecoveryPolicy {
+        self.policy.as_ref()
+    }
+}
 
 /// Host authorization for artifact structured data purge.
 #[derive(Clone)]
@@ -32,6 +89,55 @@ fn map_authority_error(error: RbacGraphqlRoleWriteError) -> ArtifactDataError {
         }
         other => ArtifactDataError::Storage(other.to_string()),
     }
+}
+
+async fn lock_modules_manage_on(
+    handle: &RbacMutationAuthorityHandle,
+    transaction: &DatabaseTransaction,
+    context: &ModuleCommandContext,
+) -> Result<RbacLockedMutationAuthority, RbacGraphqlRoleWriteError> {
+    let tenant_id = context
+        .tenant_id
+        .ok_or_else(|| RbacGraphqlRoleWriteError::Forbidden("Missing tenant authority".into()))?;
+    let authority = handle
+        .0
+        .lock(
+            transaction,
+            tenant_id,
+            context.actor_id,
+            None,
+            &[Permission::MODULES_MANAGE],
+        )
+        .await?;
+    if !has_effective_permission(&authority.permissions, &Permission::MODULES_MANAGE) {
+        return Err(RbacGraphqlRoleWriteError::Forbidden(
+            "Modules manage authority denied".into(),
+        ));
+    }
+    Ok(authority)
+}
+
+async fn ensure_modules_manage_on(
+    handle: &RbacMutationAuthorityHandle,
+    transaction: &DatabaseTransaction,
+    context: &ModuleCommandContext,
+    authority: &RbacLockedMutationAuthority,
+) -> Result<(), RbacGraphqlRoleWriteError> {
+    handle.0.ensure_deadline(transaction, authority).await?;
+    let denied = || RbacGraphqlRoleWriteError::Forbidden("Modules manage authority denied".into());
+    let tenant_id = context.tenant_id.ok_or_else(denied)?;
+    bind_admin_context(
+        tenant_id,
+        context.actor_id,
+        AuthPrincipalKind::DirectUser,
+        None,
+    )
+    .map_err(|_| denied())?;
+    let admitted = permissions_for(&tenant_id, &context.actor_id).ok_or_else(denied)?;
+    if !has_effective_permission(&admitted, &Permission::MODULES_MANAGE) {
+        return Err(denied());
+    }
+    Ok(())
 }
 
 #[async_trait]
@@ -47,26 +153,9 @@ impl ArtifactDataPurgeAuthorizer for ServerArtifactDataPurgeAuthorizer {
         transaction: &DatabaseTransaction,
         request: &ArtifactDataPurgeRequest,
     ) -> Result<Self::LockedAuthority, ArtifactDataError> {
-        let tenant_id = request
-            .context
-            .tenant_id
-            .ok_or(ArtifactDataError::PolicyDenied)?;
-        let authority = self
-            .0
-            .0
-            .lock(
-                transaction,
-                tenant_id,
-                request.context.actor_id,
-                None,
-                &[Permission::MODULES_MANAGE],
-            )
+        lock_modules_manage_on(&self.0, transaction, &request.context)
             .await
-            .map_err(map_authority_error)?;
-        if !has_effective_permission(&authority.permissions, &Permission::MODULES_MANAGE) {
-            return Err(ArtifactDataError::PolicyDenied);
-        }
-        Ok(authority)
+            .map_err(map_authority_error)
     }
 
     async fn authorize_purge_on(
@@ -97,29 +186,8 @@ impl ArtifactDataPurgeAuthorizer for ServerArtifactDataPurgeAuthorizer {
         request: &ArtifactDataPurgeRequest,
         authority: &Self::LockedAuthority,
     ) -> Result<(), ArtifactDataError> {
-        self.0
-            .0
-            .ensure_deadline(transaction, authority)
+        ensure_modules_manage_on(&self.0, transaction, &request.context, authority)
             .await
-            .map_err(map_authority_error)?;
-        let tenant_id = request
-            .context
-            .tenant_id
-            .ok_or(ArtifactDataError::PolicyDenied)?;
-        // A request scope invalidated during the owner work cannot release
-        // a receipt or commit destructive state.
-        bind_admin_context(
-            tenant_id,
-            request.context.actor_id,
-            AuthPrincipalKind::DirectUser,
-            None,
-        )
-        .map_err(|_| ArtifactDataError::PolicyDenied)?;
-        let admitted = permissions_for(&tenant_id, &request.context.actor_id)
-            .ok_or(ArtifactDataError::PolicyDenied)?;
-        if !has_effective_permission(&admitted, &Permission::MODULES_MANAGE) {
-            return Err(ArtifactDataError::PolicyDenied);
-        }
-        Ok(())
+            .map_err(map_authority_error)
     }
 }

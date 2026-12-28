@@ -2953,8 +2953,33 @@ or cross-owner authorization semantics.
   two key versions, authenticated rewrap, separate tombstoned purge,
   fresh-instance restore/bind and terminal collection. The 26 focused Rust
   regressions plus two real Vault fixture tests and two runner smoke tests
-  passed on the 404d7e82-based change. Production host composition, KMS/IAM provisioning, policy, secret-handle, hold, and
-  terminal traffic/job/write-fence adapters remain required.
+  passed on the 404d7e82-based change. Current settings recovery commands
+  now use separate transaction-bound actor and operation policy ports,
+  acquired before receipt access and rechecked at every commit. KMS calls
+  run between two authorized transactions, then locked facts and the exact
+  policy are revalidated. The server adapter shares the existing direct
+  session/RBAC authorization path with data purge; it requires an independent
+  non-default settings policy. PostgreSQL takes the platform/tenant slug
+  fences before installation rows and uses a native boolean retirement
+  predicate. Collection checks its exact retained candidate under lock and
+  reauthorizes a resumed terminal transaction without replacing the original
+  collection command identity. On 2026-12-28, the final owner changes passed
+  26 scoped Rust regressions, the separate data/settings purge integration,
+  two TLS Vault 1.20.4 tests, the PostgreSQL 17.12 migrated recovery/fence
+  scenario, and two Python fixture tests (32 total). PostgreSQL used separate
+  sessions to prove a blocked authority read observes a committed revocation
+  and denies purge without a tombstone/receipt. All seven operations denied
+  an injected final authority failure and retried through the same owner;
+  settings collection preserved original audit context across a denied
+  terminal commit and a newly authorized resume. A changed protected
+  retention proposal and changed purge policy after preflight denied
+  before mutation; divergent stored slug/descriptor failed closed.
+  Core server check without default features passed. The PostgreSQL test
+  exercises the actual recovery/admission/uninstall/activation-fence
+  migrations, not full production registry/RBAC or fleet deployment.
+  Production policy/retention/secret-handle/hold,
+  terminal traffic/job/write-fence adapters, KMS/IAM provisioning and host
+  composition remain required.
   Recovery retention has its own revision-CAS receipt and may only extend
   expiry or add holds; the host KMS port rewraps authenticated ciphertext under the current
   approved key; collection records durable `ready`/`collecting`/`collected`

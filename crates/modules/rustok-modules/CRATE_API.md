@@ -145,6 +145,13 @@ and makes injected clock/ID/event-writer infrastructure request-dependent.
   `OciArtifactReference` carry immutable artifact identity and release lineage.
 - `ModuleInstaller`, `ArtifactRuntime`, `ArtifactCommandBindingRequest`, and
   `ArtifactHttpBindingRequest` admit and dispatch exact installed artifacts.
+- `ArtifactSettingsRecoveryAuthorizer` supplies current transaction-bound
+  credential authority for an exact `ArtifactSettingsRecoveryCommand`.
+  `ArtifactSettingsRecoveryPolicy` independently checks operation privilege,
+  locked recovery/source facts and collection policy on the same transaction;
+  both must revalidate deadlines before commit, including receipt replay.
+  KMS work is outside the transaction; fresh authority and exact retention
+  evidence are required afterward. No default policy is installed.
 - `VaultSettingsRecoveryCipher::new` implements the existing
   `ArtifactSettingsRecoveryCipher` port with a deployment-pinned HTTPS Vault
   origin, exclusive CA bundle, exact Transit key name and stable deployment

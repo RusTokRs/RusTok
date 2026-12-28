@@ -968,6 +968,10 @@ try {
     serverDataPurgeHost.indexOf("async fn lock_purge_authority_on("),
     serverDataPurgeHost.indexOf("async fn authorize_purge_on("),
   ).replace(/\s+/g, " ");
+  const sharedHostAuthorityLock = serverDataPurgeHost.slice(
+    serverDataPurgeHost.indexOf("async fn lock_modules_manage_on("),
+    serverDataPurgeHost.indexOf("async fn ensure_modules_manage_on("),
+  ).replace(/\s+/g, " ");
   if (
     !artifactDataOwner.includes("transaction: &DatabaseTransaction,") ||
     authorityLock < 0 || lifecycleLock < authorityLock || replayAfterLock < lifecycleLock ||
@@ -977,11 +981,35 @@ try {
     purgeBody.includes("pre_authorization") ||
     purgeBody.includes(".authorize_purge(&request") ||
     !hostAuthorityLock.includes("transaction: &DatabaseTransaction,") ||
-    !hostAuthorityLock.includes(".lock( transaction, tenant_id, request.context.actor_id, None, &[Permission::MODULES_MANAGE],") ||
+    !hostAuthorityLock.includes("lock_modules_manage_on(&self.0, transaction, &request.context)") ||
+    !sharedHostAuthorityLock.includes(".lock( transaction, tenant_id, context.actor_id, None, &[Permission::MODULES_MANAGE],") ||
+    !serverDataPurgeHost.includes("lock_modules_manage_on(&self.authority, transaction, command.context())") ||
+    !serverDataPurgeHost.includes("ensure_modules_manage_on(&self.authority, transaction, command.context(), authority)") ||
+    !serverDataPurgeHost.includes("ensure_modules_manage_on(&self.0, transaction, &request.context, authority)") ||
     !serverDataPurgeHost.includes(".ensure_deadline(transaction, authority)") ||
     serverDataPurgeHost.includes("&self.db")
   ) {
     fail("data purge must replay after lifecycle serialization before mutable target reads, and current host policy must use the same write transaction before deletion; production revocation and operational fences require separate evidence");
+  }
+
+  const settingsBegin = artifactSettingsRecoveryOwner.slice(
+    artifactSettingsRecoveryOwner.indexOf("async fn begin_authorized("),
+    artifactSettingsRecoveryOwner.indexOf("async fn commit_authorized("),
+  ).replace(/\s+/g, " ");
+  const settingsCommit = artifactSettingsRecoveryOwner.slice(
+    artifactSettingsRecoveryOwner.indexOf("async fn commit_authorized("),
+    artifactSettingsRecoveryOwner.indexOf("pub async fn create_recovery_point("),
+  ).replace(/\s+/g, " ");
+  if (
+    !settingsBegin.includes("begin_fenced_transaction(&self.db)") ||
+    !settingsBegin.includes(".lock_command_on(&transaction, command)") ||
+    !settingsBegin.includes(".authorize_command_on(&transaction, command)") ||
+    !settingsCommit.includes(".ensure_command_on(&transaction, command)") ||
+    !settingsCommit.includes(".ensure_command_on(&transaction, command, authority)") ||
+    !settingsCommit.includes("transaction.commit()") ||
+    !artifactSettingsRecoveryOwner.includes("FOR UPDATE OF installation, admission")
+  ) {
+    fail("settings recovery must use transaction-bound independent command policy and credential authority before receipt replay and commit");
   }
 
   const purgeRequest = artifactDataOwner.match(
