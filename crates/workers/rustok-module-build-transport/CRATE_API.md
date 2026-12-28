@@ -187,3 +187,12 @@ source/toolchain/target and signed composition against the sealed independent
 native grant; re-observes the prepared target offline; and returns only the
 existing receipt digest if both signature/time and grant remain valid. It
 never imports the receipt or grants the installer authority.
+
+`verify-imported-bootstrap-install` additionally reads the actual existing
+target owner ledger through `RUSTOK_NATIVE_INSTALL_TARGET_DATABASE_URL`
+(provisioned independently of the builder/owner connection). It requires
+the exact signed receipt already imported by the existing installer under
+the target instance UUID, and verifies the current release and full stored
+preparation/admission before and after the actual offline probe; then
+rechecks the live native grant and receipt. It returns the existing static
+distribution binding only, not authority or an activation.

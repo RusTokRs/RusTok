@@ -75,7 +75,7 @@ async fn create_topic_with_revision_and_two_public_replies(
 ) -> Uuid {
     let category = CategoryService::new(db.clone())
         .create(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             author.clone(),
             CreateCategoryInput {
                 locale: "en".into(),

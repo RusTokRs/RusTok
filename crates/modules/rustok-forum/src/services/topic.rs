@@ -2088,7 +2088,7 @@ impl TopicService {
         super::category_lifecycle::ensure_category_tree_target_is_active_in_tx(
             self.taxonomy_port.as_ref(),
             &txn,
-            tenant_id,
+            crate::services::storage_scope(tenant_id)?,
             input.category_id,
         )
         .await?;

@@ -2,7 +2,9 @@ use rustok_api::StorageScope;
 use std::collections::HashMap;
 
 use chrono::Utc;
-use sea_orm::{ActiveValue::Set, ColumnTrait, EntityTrait, QueryFilter, TransactionTrait};
+use sea_orm::{
+    ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, TransactionTrait,
+};
 use tracing::instrument;
 use uuid::Uuid;
 
@@ -238,6 +240,15 @@ impl SubscriptionService {
         category_ids: &[Uuid],
         user_id: Option<Uuid>,
     ) -> ForumResult<HashMap<Uuid, bool>> {
+        Self::category_subscription_flags_on(&self.db, storage, category_ids, user_id).await
+    }
+
+    pub(in crate::services) async fn category_subscription_flags_on(
+        conn: &impl ConnectionTrait,
+        storage: StorageScope,
+        category_ids: &[Uuid],
+        user_id: Option<Uuid>,
+    ) -> ForumResult<HashMap<Uuid, bool>> {
         let Some(user_id) = user_id else {
             return Ok(HashMap::new());
         };
@@ -248,7 +259,7 @@ impl SubscriptionService {
             .rows::<forum_category_subscription::Entity>()
             .filter(forum_category_subscription::Column::UserId.eq(user_id))
             .filter(forum_category_subscription::Column::CategoryId.is_in(category_ids.to_vec()))
-            .all(&self.db)
+            .all(conn)
             .await?
             .into_iter()
             .map(|subscription| {

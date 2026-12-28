@@ -615,7 +615,7 @@ mod tests {
         let bus = event_bus(db);
         let category = CategoryService::new(db.clone())
             .create(
-                tenant_id,
+                crate::services::storage_scope(tenant_id).expect("fixture storage"),
                 security.clone(),
                 CreateCategoryInput {
                     locale: "en".to_string(),

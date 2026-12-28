@@ -215,3 +215,35 @@ pub async fn manual_cancel(
     .await?;
     decode_manual_status(result, id, vault)
 }
+
+use rustok_backup_ports::{
+    BackupRestoreReview, BackupRestoreReviewError, graphql::decode_restore_review,
+};
+const RESTORE_REVIEW: &str = include_str!("../../../contracts/graphql/restore-review.graphql");
+
+pub async fn restore_review(
+    digest: String,
+    token: Option<String>,
+    tenant: Option<String>,
+    locale: Option<String>,
+) -> Result<BackupRestoreReview, BackupRestoreReviewError> {
+    let response: Value = rustok_graphql::execute_with_metadata(
+        &rustok_graphql::graphql_url(),
+        rustok_graphql::GraphqlRequest::new(RESTORE_REVIEW, Some(json!({"archiveSha256":digest.as_str()}))),
+        token, tenant, locale
+    ).await.map_err(|error| match error.extensions.as_ref().and_then(|extensions| extensions.code.as_deref()) {
+        Some("PERMISSION_DENIED" | "UNAUTHENTICATED" | "UNAUTHORIZED") => BackupRestoreReviewError::Forbidden,
+        Some("BAD_USER_INPUT") => BackupRestoreReviewError::InvalidRequest,
+        Some("NOT_FOUND") => BackupRestoreReviewError::NotFound,
+        Some("CONFLICT") => BackupRestoreReviewError::PassportRequired,
+        _ if matches!(&error.error, rustok_graphql::GraphqlHttpError::Unauthorized) || matches!(&error.error, rustok_graphql::GraphqlHttpError::Http(status) if status.starts_with("403")) => BackupRestoreReviewError::Forbidden,
+        _ => BackupRestoreReviewError::Unavailable,
+    })?;
+    decode_restore_review(
+        response
+            .get("backupRestoreReview")
+            .cloned()
+            .ok_or(BackupRestoreReviewError::Unavailable)?,
+        &digest,
+    )
+}

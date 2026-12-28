@@ -97,7 +97,7 @@ async fn create_category(
 ) -> rustok_forum::CategoryResponse {
     CategoryService::new(db.clone())
         .create(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             security,
             CreateCategoryInput {
                 locale: "en".into(),

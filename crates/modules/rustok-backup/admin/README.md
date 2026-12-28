@@ -47,3 +47,15 @@ controls the published digest and refresh of the shared catalog. The native
 server functions and direct CSR GraphQL use the same typed owner. Status
 refresh is explicit; no worker liveness is inferred. Targeted owner, native,
 portable and real browser acceptance are pending.
+
+The archive digest in the existing catalog grid opens a read-only Restore
+review. The typed `archive_sha256` URL selection is independent of the
+catalog cursor and is cleared on explicit close/navigation/refresh. The
+module comparison uses the shared DataGrid, archived requirement and observed
+registry versions, and distinguishes absent always-on/optional, registered
+and additional target modules. The mounted native function obtains the trusted
+host registry from the existing server context after host Read admission;
+CSR uses the canonical owner GraphQL document and portable decoder. Missing
+archive/passport, denial and unavailability are distinct. Registry comparison
+does not prove tenant activation, migration compatibility or restore authority.
+No archive is opened or restored by the page. Targeted CI evidence pending.

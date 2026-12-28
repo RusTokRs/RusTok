@@ -81,6 +81,11 @@ lookup and Forum's active-category check. GraphQL accepts
 storefronts apply the current audience and channel checks before disclosing
 the canonical path or redirect.
 
+Category create and update bind Forum writes, Taxonomy copy and redirects, and
+projection invalidation to the admitted `StorageScope`. The owner builds the
+response inside that transaction. GraphQL accepts `input` for create and
+`id` and `input` for update. REST and Starter import use the same owner.
+
 ### FORUM-21Q reply-branch fork owner
 
 The [fork owner contract](../contracts/forum-topic-fork-owner.json) preserves

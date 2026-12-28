@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useState } from 'react';
+import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { useTranslations } from '@rustok/next-fluent/client';
 import { useAdminQuery } from '@/shared/hooks/use-admin-query';
 import { useDashboardSessionScope } from '@/shared/hooks/use-dashboard-session-scope';
@@ -14,6 +15,7 @@ import {
 import { DataTableCursorPagination } from '@/widgets/data-table/data-table-pagination';
 import { getOverview } from '../api/backup';
 import { BackupTable } from './backup-table';
+import { RestoreReviewPanel } from './restore-review-panel';
 import { ScheduleEditor } from './schedule-editor';
 import { ManualCapturePanel } from './manual-capture-panel';
 
@@ -25,8 +27,26 @@ export function BackupPage() {
   return <Catalog key={scope.key} scope={graphqlScope} />;
 }
 
+const ARCHIVE_QUERY_KEY = 'archive_sha256' as const;
+
 function Catalog({ scope }: { scope: Parameters<typeof getOverview>[0] }) {
   const t = useTranslations('backup');
+  const router = useRouter();
+  const pathname = usePathname();
+  const searchParams = useSearchParams();
+  const selected = searchParams.get(ARCHIVE_QUERY_KEY);
+  const setSelected = (digest: string | null) => {
+    if (selected === digest) return;
+    const query = new URLSearchParams(searchParams.toString());
+    if (digest) query.set(ARCHIVE_QUERY_KEY, digest);
+    else query.delete(ARCHIVE_QUERY_KEY);
+    const next = query.toString();
+    router.replace(next ? pathname + '?' + next : pathname, { scroll: false });
+  };
+  const refreshCatalog = () => {
+    setSelected(null);
+    reload();
+  };
   const [history, setHistory] = useState<(string | null)[]>([null]);
   const after = history[history.length - 1] ?? null;
   const load = useCallback(() => getOverview(scope, after), [scope, after]);
@@ -44,7 +64,7 @@ function Catalog({ scope }: { scope: Parameters<typeof getOverview>[0] }) {
         <Button
           onClick={() => {
             setHistory([null]);
-            reload();
+            refreshCatalog();
           }}
         >
           {t('refresh')}
@@ -89,29 +109,44 @@ function Catalog({ scope }: { scope: Parameters<typeof getOverview>[0] }) {
               </dl>
             </CardContent>
           </Card>
-          <BackupTable records={overview.records} />
+          <p className='text-muted-foreground text-sm'>{t('review-open')}</p>
+          <BackupTable records={overview.records} onReview={setSelected} />
           <DataTableCursorPagination
             onPrevious={
               history.length > 1
-                ? () => setHistory(history.slice(0, -1))
+                ? () => {
+                    setSelected(null);
+                    setHistory(history.slice(0, -1));
+                  }
                 : undefined
             }
             onNext={
               overview.nextAfter
-                ? () => setHistory([...history, overview.nextAfter])
+                ? () => {
+                    setSelected(null);
+                    setHistory([...history, overview.nextAfter]);
+                  }
                 : undefined
             }
           />
+          {selected && (
+            <RestoreReviewPanel
+              key={selected}
+              scope={scope}
+              digest={selected}
+              onClose={() => setSelected(null)}
+            />
+          )}
         </>
       )}
       <ManualCapturePanel
         scope={scope}
         onPublished={() => {
           setHistory([null]);
-          reload();
+          refreshCatalog();
         }}
       />
-      <ScheduleEditor scope={scope} onChanged={reload} />
+      <ScheduleEditor scope={scope} onChanged={refreshCatalog} />
     </section>
   );
 }

@@ -5,16 +5,29 @@ import {
   DataTableStatic,
   type DataTableStaticColumn
 } from '@/widgets/data-table/data-table-static';
+import { Button } from '@/shared/ui/shadcn/button';
 import type { ArchiveSummary } from '../api/backup';
 
-export function BackupTable({ records }: { records: ArchiveSummary[] }) {
+export function BackupTable({
+  records,
+  onReview
+}: {
+  records: ArchiveSummary[];
+  onReview: (digest: string) => void;
+}) {
   const t = useTranslations('backup');
   const columns: DataTableStaticColumn<ArchiveSummary>[] = [
     {
       id: 'digest',
       header: t('digest'),
       cell: (row) => (
-        <span className='font-mono break-all'>{row.archiveSha256}</span>
+        <Button
+          variant='outline'
+          className='h-auto font-mono break-all whitespace-normal'
+          onClick={() => onReview(row.archiveSha256)}
+        >
+          {row.archiveSha256}
+        </Button>
       )
     },
     {

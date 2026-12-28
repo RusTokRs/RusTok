@@ -2620,8 +2620,13 @@ backend preflight.
   host-composed owner service, return unavailable without it, and previews
   disable apply readiness. The
   [Vault Transit implementation](../../crates/modules/rustok-modules/docs/README.md#vault-transit-settings-recovery)
-  has real local encryption/rotation and owner lifecycle evidence, but
-  production KMS provisioning/composition, owner-backed retention and
+  has real local encryption/rotation and owner lifecycle evidence. The
+  owner now acquires current credential and operation-specific policy
+  authority on every transaction before receipts, checks deadlines at commit,
+  and reauthorizes exact owner facts after external KMS work. The host's
+  direct-session/RBAC adapter requires an independently supplied settings
+  policy rather than inferring destructive permission from modules:manage.
+  Production KMS provisioning/composition, owner-backed retention and
   secret-handle policy, and hold/fence adapters must be composed and verified
   before this item is complete.
 - [ ] Complete production terminal-fence evidence for either purge: no

@@ -274,6 +274,7 @@ fn public_channel_slug(ctx: &Context<'_>) -> Option<String> {
 mod tests {
     use super::*;
     use crate::ForumTopicRouteDescriptor;
+    use uuid::Uuid;
 
     fn descriptor() -> ForumTopicRouteDescriptor {
         ForumTopicRouteDescriptor {

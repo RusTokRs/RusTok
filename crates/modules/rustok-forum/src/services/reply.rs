@@ -925,7 +925,7 @@ impl ReplyService {
             // unreviewed content that stays `Approved`.
             let category = super::category::CategoryService::find_category_for_update_in_tx(
                 &txn,
-                tenant_id,
+                super::storage_scope(tenant_id)?,
                 locked_topic.category_id,
             )
             .await?;

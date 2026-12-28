@@ -12,14 +12,17 @@ workspace = true
 [features]
 default = []
 csr = ["leptos/csr", "rustok-auth-ui/csr", "rustok-grid-leptos/csr", "rustok-ui-leptos/csr"]
-hydrate = ["leptos/hydrate", "rustok-auth-ui/hydrate", "rustok-grid-leptos/hydrate", "rustok-ui-leptos/hydrate"]
-ssr = ["leptos/ssr", "rustok-auth-ui/ssr", "rustok-grid-leptos/ssr", "rustok-ui-leptos/ssr", "dep:rustok-backup"]
+hydrate = ["leptos/hydrate", "leptos-ui-routing/hydrate", "rustok-auth-ui/hydrate", "rustok-grid-leptos/hydrate", "rustok-ui-leptos/hydrate"]
+ssr = ["leptos/ssr", "leptos-ui-routing/ssr", "rustok-auth-ui/ssr", "rustok-grid-leptos/ssr", "rustok-ui-leptos/ssr", "dep:rustok-backup", "dep:rustok-api", "dep:rustok-core"]
 
 [dependencies]
 chrono.workspace = true
 uuid.workspace = true
 leptos.workspace = true
+leptos-ui-routing.workspace = true
 rustok-auth-ui = { workspace = true, default-features = false }
+rustok-api = { workspace = true, optional = true }
+rustok-core = { workspace = true, optional = true }
 rustok-backup = { workspace = true, optional = true, features = ["operator-control"] }
 rustok-backup-ports.workspace = true
 rustok-graphql.workspace = true

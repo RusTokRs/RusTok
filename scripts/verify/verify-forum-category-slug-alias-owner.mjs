@@ -14,6 +14,9 @@ const paths = {
   route: "crates/modules/rustok-forum/src/services/category_route.rs",
   retiredAlias: "crates/modules/rustok-forum/src/services/category_route_alias.rs",
   owner: "crates/modules/rustok-forum/src/services/category_owner.rs",
+  writer: "crates/modules/rustok-forum/src/services/category.rs",
+  graphql: "crates/modules/rustok-forum/src/graphql/mutation.rs",
+  contract: "crates/modules/rustok-forum/contracts/forum-category-slug-alias-owner.json",
   forumPort: "crates/modules/rustok-forum/src/ports/taxonomy.rs",
   forumSync: "crates/modules/rustok-forum/src/services/category_taxonomy_sync.rs",
   taxonomyLookup: "crates/modules/rustok-taxonomy/src/module_term_lookup.rs",
@@ -99,10 +102,41 @@ for (const marker of [
 }
 
 for (const marker of [
-  /port\.sync_category_copy_in_tx\(\s*txn,\s*tenant_id,/,
+  /port\.sync_category_copy_in_tx\(\s*txn,\s*storage\.for_adapter\(\),/,
   "ForumTaxonomySyncCategoryInput {",
 ]) {
   requireText(source.forumSync, marker, paths.forumSync);
+}
+const writer = source.writer.split("impl CategoryProjectionOwnerService {")[1] ?? "";
+const graphql = source.graphql.split("async fn create_forum_category(")[1]
+  ?.split("async fn delete_forum_category(")[0] ?? "";
+for (const marker of [
+  "storage: StorageScope",
+  "begin_storage_write(&self.db)",
+  ".insert_legacy_on::<forum_category::Entity>",
+  ".filter(storage.predicate::<forum_category::Entity>())",
+  /upsert_category_topic_policy_in_tx\(\s*&txn,\s*storage,/,
+  /taxonomy_sync::sync_category_copy_in_tx\(\s*&\*self\.port,\s*&txn,\s*storage,/,
+]) {
+  requireText(writer, marker, paths.writer);
+}
+for (const command of ["create", "update"]) {
+  const body = writer.split(`async fn ${command}_with_topic_policy(`)[1]?.split("Ok(response)")[0] ?? "";
+  const projection = body.indexOf(".project_command_response(");
+  const commit = body.indexOf("txn.commit()");
+  if (projection < 0 || commit <= projection) {
+    failures.push(`${paths.writer}: ${command} must project the committed response inside the transaction`);
+  }
+}
+forbidText(writer, "tenant_id", paths.writer);
+requireText(graphql, "StorageScope::graphql(ctx, None)?", paths.graphql);
+forbidText(graphql, "tenant_id", paths.graphql);
+const contract = JSON.parse(source.contract);
+if (contract.write_composition?.storage_binding !== "StorageScope" ||
+    contract.write_composition?.response_projected_before_commit !== true ||
+    contract.write_composition?.graphql_arguments?.createForumCategory?.join(",") !== "input" ||
+    contract.write_composition?.graphql_arguments?.updateForumCategory?.join(",") !== "id,input") {
+  failures.push(`${paths.contract}: category write arguments or storage binding drift`);
 }
 for (const marker of [
   "pub trait ForumTaxonomyPort",

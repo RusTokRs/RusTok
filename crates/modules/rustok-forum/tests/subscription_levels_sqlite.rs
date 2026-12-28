@@ -84,7 +84,7 @@ async fn subscription_levels_policy_auto_subscribe_and_events_are_consistent() {
 
     let category = category_service
         .create(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             admin.clone(),
             CreateCategoryInput {
                 locale: "en".into(),
@@ -365,7 +365,7 @@ async fn blind_clear_of_deleted_topic_preserves_explicit_normal_after_restore() 
     let admin = SecurityContext::new(UserRole::Admin, Some(author_id));
     let category = CategoryService::new(db.clone())
         .create(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             admin.clone(),
             CreateCategoryInput {
                 locale: "en".into(),

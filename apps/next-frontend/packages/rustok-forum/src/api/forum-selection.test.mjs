@@ -177,12 +177,13 @@ test('the category route reads the owner decision in the current request scope',
     if (request.variables.slug === 'unavailable') return { error: true };
     return { data: { forumStorefrontCategoryRoute: request.variables.slug === 'old-name' ? decision : null } };
   });
-  const scope = { tenantId: 'tenant', tenantSlug: 'shop', token: 'signed', locale: 'ru' };
+  const scope = { tenantSlug: 'shop', token: 'signed', locale: 'ru' };
   assert.deepEqual(await load({ ...scope, slug: 'old-name' }), decision);
   assert.equal(await load({ ...scope, slug: 'hidden' }), null);
   await assert.rejects(load({ ...scope, slug: 'unavailable' }), /forum category route/);
-  assert.deepEqual(calls[0].variables, { tenantId: 'tenant', locale: 'ru', slug: 'old-name' });
+  assert.deepEqual(calls[0].variables, { locale: 'ru', slug: 'old-name' });
   assert.equal(calls[0].token, 'signed');
   assert.equal(calls[0].tenant, 'shop');
-  assert.match(calls[0].query, /forumStorefrontCategoryRoute\(tenantId: \$tenantId, locale: \$locale, slug: \$slug\)/);
+  assert.match(calls[0].query, /forumStorefrontCategoryRoute\(locale: \$locale, slug: \$slug\)/);
+  assert.doesNotMatch(calls[0].query, /tenantId/);
 });

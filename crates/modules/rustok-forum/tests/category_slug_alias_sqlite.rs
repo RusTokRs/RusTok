@@ -60,7 +60,7 @@ async fn create_category(
 ) -> Result<Uuid, ForumError> {
     Ok(CategoryService::new(db.clone())
         .create(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             security,
             CreateCategoryInput {
                 locale: locale.to_string(),
@@ -118,7 +118,7 @@ async fn explicit_and_name_derived_slug_changes_record_redirects_atomically() ->
 
     let explicit = service
         .update(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             category_id,
             security.clone(),
             update_input(None, Some("community")),
@@ -141,7 +141,7 @@ async fn explicit_and_name_derived_slug_changes_record_redirects_atomically() ->
 
     let derived = service
         .update(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             category_id,
             security.clone(),
             update_input(Some("Support Center"), None),
@@ -159,7 +159,7 @@ async fn explicit_and_name_derived_slug_changes_record_redirects_atomically() ->
 
     service
         .update(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             category_id,
             security,
             update_input(Some("Support Center"), None),
@@ -180,7 +180,7 @@ async fn historical_route_keys_cannot_be_reclaimed_inside_one_tenant() -> TestRe
     let service = CategoryService::new(db.clone());
     service
         .update(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             category_id,
             security.clone(),
             update_input(None, Some("community")),
@@ -245,13 +245,13 @@ async fn archived_category_hides_current_and_historical_routes() -> TestResult<(
     let service = CategoryService::new(db.clone());
     service
         .update(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             category_id,
             security.clone(),
             update_input(None, Some("community")),
         )
         .await?;
-    service.delete(tenant_id, category_id, security).await?;
+    service.delete(storage, category_id, security).await?;
 
     let routes = ForumCategoryRouteService::new(db);
     assert!(matches!(
@@ -275,7 +275,7 @@ async fn alias_rows_are_append_only_and_guard_direct_route_reuse() -> TestResult
         create_category(&db, tenant_id, security.clone(), "en", "General", "general").await?;
     CategoryService::new(db.clone())
         .update(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             category_id,
             security,
             update_input(None, Some("community")),

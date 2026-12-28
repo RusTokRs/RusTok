@@ -84,7 +84,7 @@ async fn initially_non_public_topic_descriptor_requires_recipient_capability_and
 
     let category = CategoryService::new(db.clone())
         .create(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             admin.clone(),
             CreateCategoryInput {
                 locale: "en".into(),

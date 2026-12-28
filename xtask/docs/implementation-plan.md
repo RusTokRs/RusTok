@@ -2492,6 +2492,39 @@ creation. The positive test uses local signed fixture bytes, verifies the
 existing signature contract, and does not import the distribution ledger
 or validate real migration/recovery evidence. Targeted checks only.
 
+### Readback from the existing imported bootstrap ledger
+
+The explicit trusted `verify-imported-bootstrap-install` action additionally
+connects to the independently provisioned target owner database. It requires
+the existing installer to have imported the exact signed first-install
+receipt under the instance UUID actor. The static bootstrap owner reuses its
+current release binding resolver and exact immutable import-replay
+comparison of build, release, admission, actor and stored receipt digest;
+it verifies the independent receipt signature/time and resolves the actual
+existing `ModuleStaticDistributionInstallBinding`. The native owner reads
+the binding before and after a fresh offline probe, compares the observations
+and checks the live target-bound installation grant again. An unimported
+receipt or newly signed different receipt with coincident IDs and artifact
+digests is not evidence of installation. No new ledger, record import,
+migration/seed, rollout, application-health or activation is performed by
+this read-only handoff. The existing installer still independently
+authorizes and executes those transitions.
+
+Focused verification, 2026-12-28: actual local signed fixture with the
+existing bootstrap owner writer and real static-distribution migrations,
+SQLite and disposable PostgreSQL 17.12 **2/2 PASS**, log SHA-256
+`1de7953d63bda69d4f49e2c6ce46c9650dbf6d0af187b1fd6da24c426eae5d7f` and
+`30469123241900fa5bf633bb752d3c4cebf0a83b9eba12b27f028a3dd9978474`.
+Both refuse signed-but-unimported evidence, import through the existing
+owner under the instance UUID, resolve exactly the normal owner binding,
+refuse a foreign actor and a differently signed receipt with identical
+native artifact coordinates, and observe no serving activation. Actual
+signed-composition mismatch and mTLS qualification/heartbeat **2/2 PASS**
+(`a42e48df677e3cc02722fe2d947bbf1871ce215ccddde553acf5766ff8580d17`,
+`427cd6cecfcc87ed5a13bc13dff691a15d7200f252aea5968e9158156352c7c6`).
+The test invokes real owner import only on disposable databases; there is
+no new writer, actual production deployment, migration or readiness claim.
+
 ### Flex donor profile (opt-in, conformity gate)
 
 The generated owner integration guide now points to the

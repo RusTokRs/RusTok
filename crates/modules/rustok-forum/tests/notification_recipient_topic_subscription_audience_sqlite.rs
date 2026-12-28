@@ -128,7 +128,7 @@ async fn topic_subscription_audience_filters_exact_recipients_before_cursor_prog
 
     let category = CategoryService::new(db.clone())
         .create(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             admin.clone(),
             CreateCategoryInput {
                 locale: "en".into(),

@@ -4,7 +4,8 @@
 use super::*;
 use crate::native_candidate_lease::{database_time_ms, recorded_lease};
 use crate::{
-    ModuleStaticDistributionBootstrapReceipt, ModuleStaticDistributionBuildEvidence,
+    ModuleControlPlane, ModuleStaticDistributionBootstrapReceipt,
+    ModuleStaticDistributionBuildEvidence, ModuleStaticDistributionInstallBinding,
     NativeServerFile, NativeServerPublicationVerifier, OciArtifactReference,
     verify_native_server_inventory,
 };
@@ -390,6 +391,49 @@ impl<
         receipt
             .digest()
             .map_err(|_| NativeServerPublicationError::VerificationRejected)
+    }
+
+    /// Read the existing target owner's imported bootstrap and verify the
+    /// native preparation against that exact current record. The target DB
+    /// connection is independently selected by deployment, not the worker.
+    /// The returned existing binding is descriptive; no rollout or database
+    /// migration is authorized by this cross-owner observation.
+    pub async fn verify_imported_bootstrap_handoff(
+        &self,
+        selection: &NativeReleaseInstallSelection,
+        instance_root: &Path,
+        receipt: &ModuleStaticDistributionBootstrapReceipt,
+        trusted_public_key: &str,
+        target_db: &DatabaseConnection,
+    ) -> Result<ModuleStaticDistributionInstallBinding, NativeServerPublicationError> {
+        self.check_bootstrap_receipt(selection, receipt, trusted_public_key)
+            .await?;
+        let target = ModuleControlPlane::new(target_db.clone())
+            .static_distribution_bootstrap(trusted_public_key.to_owned());
+        let resolve = || async {
+            tokio::time::timeout(
+                Duration::from_secs(5),
+                target
+                    .resolve_imported_install_binding(receipt, selection.binding.request.target_id),
+            )
+            .await
+            .map_err(|_| NativeServerPublicationError::VerificationUnavailable)?
+            .map_err(|error| match error {
+                crate::ModuleStaticDistributionReleaseError::Store(_) => {
+                    NativeServerPublicationError::VerificationUnavailable
+                }
+                _ => NativeServerPublicationError::VerificationRejected,
+            })
+        };
+        // A merely signed but unimported receipt must not enter the probe.
+        let binding = resolve().await?;
+        Box::pin(self.probe_prepared_roles(selection, instance_root)).await?;
+        if resolve().await? != binding {
+            return Err(NativeServerPublicationError::VerificationRejected);
+        }
+        self.check_bootstrap_receipt(selection, receipt, trusted_public_key)
+            .await?;
+        Ok(binding)
     }
 
     async fn check_bootstrap_receipt(

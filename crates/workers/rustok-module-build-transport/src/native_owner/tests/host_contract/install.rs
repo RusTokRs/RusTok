@@ -601,6 +601,116 @@ pub(super) async fn check_install(
                 .await,
                 Err(NativeServerPublicationError::Unauthorized)
             ));
+            // Exercise the actual existing bootstrap writer, not a synthetic
+            // distribution ID. On this disposable owner DB the static
+            // distribution ledger is fresh; the native intake ledger remains
+            // separate. Both SQLite and PostgreSQL run the real migrations.
+            db.execute_unprepared(
+                "CREATE TABLE registry_module_releases (id TEXT PRIMARY KEY); CREATE TABLE registry_publish_requests (id TEXT PRIMARY KEY)",
+            ).await.unwrap();
+            let manager = sea_orm_migration::SchemaManager::new(db);
+            for migration in rustok_modules::migrations::migrations() {
+                if ["000034", "000035"]
+                    .contains(&migration.name().split('_').nth(1).unwrap_or_default())
+                {
+                    migration.up(&manager).await.unwrap();
+                }
+            }
+            let target_owner = ModuleControlPlane::new(db.clone())
+                .static_distribution_bootstrap(public_key.clone());
+            assert!(matches!(
+                Box::pin(restarted.verify_imported_bootstrap_handoff(
+                    &reselected,
+                    fresh_layout.root(),
+                    &bootstrap,
+                    &public_key,
+                    db,
+                ))
+                .await,
+                Err(NativeServerPublicationError::VerificationRejected)
+            ));
+            let context = ModuleCommandContext {
+                actor_id: local_grant.request.target_id,
+                tenant_id: None,
+                trace_id: "fixture-existing-installer-bootstrap".into(),
+                correlation_id: Uuid::new_v4(),
+                idempotency_key: Uuid::new_v4(),
+            };
+            let imported = target_owner
+                .import(
+                    rustok_modules::ModuleStaticDistributionBootstrapImportCommand {
+                        receipt: bootstrap.clone(),
+                        context,
+                    },
+                )
+                .await
+                .unwrap();
+            assert!(imported.created);
+            assert_eq!(imported.receipt_digest, bootstrap.digest().unwrap());
+            let existing_binding = rustok_modules::resolve_static_distribution_install_binding(
+                db,
+                bootstrap.payload.distribution_release_id,
+            )
+            .await
+            .unwrap();
+            let verified_binding = Box::pin(restarted.verify_imported_bootstrap_handoff(
+                &reselected,
+                fresh_layout.root(),
+                &bootstrap,
+                &public_key,
+                db,
+            ))
+            .await
+            .unwrap();
+            assert_eq!(verified_binding, existing_binding);
+            assert_eq!(
+                verified_binding.preparation_id,
+                bootstrap.payload.preparation_id
+            );
+            assert_eq!(
+                verified_binding.bundle_root_digest,
+                evidence.bundle_root_digest
+            );
+            assert_eq!(verified_binding.roles, evidence.roles);
+            assert!(
+                target_owner
+                    .resolve_imported_install_binding(&bootstrap, Uuid::new_v4())
+                    .await
+                    .is_err()
+            );
+
+            // The same IDs and native artifact facts do not prove the target
+            // imported those independently signed receipt bytes.
+            let mut replacement = bootstrap.clone();
+            replacement.payload.migration_plan_digest =
+                sha2_local::digest(b"different fixture migration");
+            sign(&mut replacement);
+            assert!(
+                target_owner
+                    .resolve_imported_install_binding(&replacement, local_grant.request.target_id)
+                    .await
+                    .is_err()
+            );
+            assert!(matches!(
+                Box::pin(restarted.verify_imported_bootstrap_handoff(
+                    &reselected,
+                    fresh_layout.root(),
+                    &replacement,
+                    &public_key,
+                    db,
+                ))
+                .await,
+                Err(NativeServerPublicationError::VerificationRejected)
+            ));
+            // The readback never activates serving or creates a second ledger
+            // record. The existing installer remains the sole import writer.
+            let state = db.query_one_raw(Statement::from_string(
+                db.get_database_backend(),
+                "SELECT count(*) AS active FROM module_static_distribution_release_state WHERE state_id='current' AND active_release_id IS NOT NULL",
+            )).await.unwrap().unwrap();
+            let active: i64 = state.try_get("", "active").unwrap();
+            assert_eq!(active, 0);
+
             // The probe takes two seconds; an otherwise valid receipt that
             // expires during it cannot yield even descriptive handoff success.
             let mut expiring = bootstrap.clone();

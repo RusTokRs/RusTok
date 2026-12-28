@@ -28,7 +28,17 @@ async fn fixture() -> (DatabaseConnection, TestTaxonomy, forum_topic::Model) {
             .unwrap();
         };
     }
-    table!(forum_category_lifecycle);
+    let mut lifecycle_table = schema.create_table_from_entity(forum_category_lifecycle::Entity);
+    lifecycle_table.col(
+        sea_orm::sea_query::ColumnDef::new(sea_orm::sea_query::Alias::new(
+            rustok_api::bound_table::PARTITION,
+        ))
+        .uuid()
+        .not_null(),
+    );
+    db.execute_raw(DatabaseBackend::Sqlite.build(&lifecycle_table))
+        .await
+        .unwrap();
     table!(forum_category_policy);
     table!(forum_topic_channel_access);
     table!(forum_reply);
@@ -84,15 +94,18 @@ async fn fixture() -> (DatabaseConnection, TestTaxonomy, forum_topic::Model) {
 }
 
 async fn archive_parent(txn: &sea_orm::DatabaseTransaction, port: &TestTaxonomy) {
-    forum_category_lifecycle::ActiveModel {
-        category_id: Set(port.parent),
-        tenant_id: Set(port.tenant),
-        archived_at: Set(chrono::Utc::now().into()),
-        updated_at: Set(chrono::Utc::now().into()),
-    }
-    .insert(txn)
-    .await
-    .unwrap();
+    rustok_api::StorageScope::try_from(port.tenant)
+        .unwrap()
+        .insert_on::<forum_category_lifecycle::Entity>(
+            txn,
+            [forum_category_lifecycle::Model {
+                category_id: port.parent,
+                archived_at: chrono::Utc::now().into(),
+                updated_at: chrono::Utc::now().into(),
+            }],
+        )
+        .await
+        .unwrap();
 }
 
 #[tokio::test]
@@ -104,7 +117,7 @@ async fn lifecycle_uses_selected_ancestor_and_uncommitted_state_then_recovers_af
         super::category_lifecycle::ensure_category_tree_target_is_active_in_tx(
             &port,
             &txn,
-            port.tenant,
+            crate::services::storage_scope(port.tenant).unwrap(),
             port.category
         )
         .await,
@@ -114,7 +127,7 @@ async fn lifecycle_uses_selected_ancestor_and_uncommitted_state_then_recovers_af
         super::category_lifecycle::ensure_category_restore_target_is_active_in_tx(
             &port,
             &txn,
-            port.tenant,
+            crate::services::storage_scope(port.tenant).unwrap(),
             port.category
         )
         .await,
@@ -125,7 +138,7 @@ async fn lifecycle_uses_selected_ancestor_and_uncommitted_state_then_recovers_af
     super::category_lifecycle::ensure_category_tree_target_is_active_in_tx(
         &port,
         &txn,
-        port.tenant,
+        crate::services::storage_scope(port.tenant).unwrap(),
         port.category,
     )
     .await
@@ -143,7 +156,7 @@ async fn lifecycle_rejects_incomplete_projection_and_preserves_typed_provider_er
         super::category_lifecycle::ensure_category_tree_target_is_active_in_tx(
             &port,
             &txn,
-            port.tenant,
+            crate::services::storage_scope(port.tenant).unwrap(),
             port.category
         )
         .await,
@@ -157,7 +170,7 @@ async fn lifecycle_rejects_incomplete_projection_and_preserves_typed_provider_er
     let error = super::category_lifecycle::ensure_category_restore_target_is_active_in_tx(
         &port,
         &txn,
-        port.tenant,
+        crate::services::storage_scope(port.tenant).unwrap(),
         port.category,
     )
     .await

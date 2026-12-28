@@ -155,7 +155,7 @@ async fn forum_reindex_atomically_replaces_legacy_routes_with_owner_canonical_ro
             std::sync::Arc::new(rustok_outbox::OutboxTransport::new(test.db.clone())),
         ))
         .create(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             admin.clone(),
             CreateCategoryInput {
                 locale: "en".into(),

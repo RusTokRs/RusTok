@@ -22,7 +22,7 @@ async fn postgres_rejects_self_parent_and_category_cycles() -> TestResult<()> {
 
         let root = service
             .create(
-                tenant_id,
+                rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
                 security.clone(),
                 rustok_forum::CreateCategoryInput {
                     name: "Root".to_string(),
@@ -40,7 +40,7 @@ async fn postgres_rejects_self_parent_and_category_cycles() -> TestResult<()> {
 
         let child = service
             .create(
-                tenant_id,
+                rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
                 security.clone(),
                 rustok_forum::CreateCategoryInput {
                     name: "Child".to_string(),
@@ -58,7 +58,7 @@ async fn postgres_rejects_self_parent_and_category_cycles() -> TestResult<()> {
 
         let grandchild = service
             .create(
-                tenant_id,
+                rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
                 security.clone(),
                 rustok_forum::CreateCategoryInput {
                     name: "Grandchild".to_string(),
@@ -131,7 +131,11 @@ async fn postgres_rejects_self_parent_and_category_cycles() -> TestResult<()> {
             .await?;
 
         service
-            .archive_subtree(tenant_id, root.id, security.clone())
+            .archive_subtree(
+                rustok_api::StorageScope::try_from(tenant_id)?,
+                root.id,
+                security.clone(),
+            )
             .await?;
 
         let move_under_archived_err = service

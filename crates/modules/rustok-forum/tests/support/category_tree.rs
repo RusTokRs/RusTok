@@ -25,7 +25,7 @@ pub async fn exercise_category_tree_read_model(db: &DatabaseConnection) -> TestR
     let root_primary = seed_category(db, tenant_a, None, 0, "Primary", "primary", false).await?;
     service
         .update(
-            tenant_a,
+            rustok_api::StorageScope::try_from(tenant_a).expect("fixture storage"),
             root_primary,
             security.clone(),
             rustok_forum::UpdateCategoryInput {
@@ -132,7 +132,8 @@ pub async fn exercise_category_tree_read_model(db: &DatabaseConnection) -> TestR
     let security_deterministic = SecurityContext::system();
     let deterministic_category = service
         .create(
-            deterministic_fallback_tenant,
+            rustok_api::StorageScope::try_from(deterministic_fallback_tenant)
+                .expect("fixture storage"),
             security_deterministic.clone(),
             rustok_forum::CreateCategoryInput {
                 locale: "de".to_string(),
@@ -150,7 +151,8 @@ pub async fn exercise_category_tree_read_model(db: &DatabaseConnection) -> TestR
         .id;
     service
         .update(
-            deterministic_fallback_tenant,
+            rustok_api::StorageScope::try_from(deterministic_fallback_tenant)
+                .expect("fixture storage"),
             deterministic_category,
             security_deterministic.clone(),
             rustok_forum::UpdateCategoryInput {
@@ -337,7 +339,7 @@ async fn seed_category(
     let security = SecurityContext::system();
     let category = service
         .create(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             security,
             CreateCategoryInput {
                 locale: "en".to_string(),

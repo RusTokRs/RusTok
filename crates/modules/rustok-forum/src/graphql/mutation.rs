@@ -1132,7 +1132,6 @@ impl ForumContentMutation {
     async fn create_forum_category(
         &self,
         ctx: &Context<'_>,
-        tenant_id: Option<Uuid>,
         input: CreateForumCategoryInput,
     ) -> Result<GqlForumCategory> {
         require_module_enabled(ctx, MODULE_SLUG).await?;
@@ -1143,12 +1142,11 @@ impl ForumContentMutation {
             "Permission denied: forum_categories:create required",
         )?;
 
-        let tenant = ctx.data::<TenantContext>()?;
-        let tenant_id = resolve_tenant_scope(tenant, tenant_id)?;
+        let (storage, _) = rustok_api::StorageScope::graphql(ctx, None)?;
         let service = super::forum_graphql_runtime(ctx).category_service(db.clone());
         let category = service
             .create_with_topic_policy(
-                tenant_id,
+                storage,
                 rustok_core::SecurityContext::from_permission_snapshot(
                     Some(auth.user_id),
                     &auth.permissions,
@@ -1174,7 +1172,6 @@ impl ForumContentMutation {
     async fn update_forum_category(
         &self,
         ctx: &Context<'_>,
-        tenant_id: Option<Uuid>,
         id: Uuid,
         input: UpdateForumCategoryInput,
     ) -> Result<GqlForumCategory> {
@@ -1186,12 +1183,11 @@ impl ForumContentMutation {
             "Permission denied: forum_categories:update required",
         )?;
 
-        let tenant = ctx.data::<TenantContext>()?;
-        let tenant_id = resolve_tenant_scope(tenant, tenant_id)?;
+        let (storage, _) = rustok_api::StorageScope::graphql(ctx, None)?;
         let category = super::forum_graphql_runtime(ctx)
             .category_service(db.clone())
             .update_with_topic_policy(
-                tenant_id,
+                storage,
                 id,
                 rustok_core::SecurityContext::from_permission_snapshot(
                     Some(auth.user_id),
@@ -1214,12 +1210,7 @@ impl ForumContentMutation {
         Ok(map_category(category))
     }
 
-    async fn delete_forum_category(
-        &self,
-        ctx: &Context<'_>,
-        tenant_id: Option<Uuid>,
-        id: Uuid,
-    ) -> Result<bool> {
+    async fn delete_forum_category(&self, ctx: &Context<'_>, id: Uuid) -> Result<bool> {
         require_module_enabled(ctx, MODULE_SLUG).await?;
         let db = ctx.data::<DatabaseConnection>()?;
         let auth = require_forum_permission(
@@ -1228,12 +1219,11 @@ impl ForumContentMutation {
             "Permission denied: forum_categories:delete required",
         )?;
 
-        let tenant = ctx.data::<TenantContext>()?;
-        let tenant_id = resolve_tenant_scope(tenant, tenant_id)?;
+        let (storage, _) = rustok_api::StorageScope::graphql(ctx, None)?;
         super::forum_graphql_runtime(ctx)
             .category_service(db.clone())
             .delete(
-                tenant_id,
+                storage,
                 id,
                 rustok_core::SecurityContext::from_permission_snapshot(
                     Some(auth.user_id),

@@ -86,7 +86,7 @@ async fn notification_target_open_uses_exact_recipient_role_for_topics_and_repli
 
     let category = CategoryService::new(db.clone())
         .create(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             admin.clone(),
             CreateCategoryInput {
                 locale: "en".into(),

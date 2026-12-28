@@ -85,7 +85,7 @@ async fn category_and_topic_subscriptions_round_trip_through_read_paths() {
 
     let category = category_service
         .create(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             admin.clone(),
             CreateCategoryInput {
                 locale: "en".to_string(),
@@ -234,7 +234,7 @@ async fn subscriptions_require_authenticated_user_context() {
     let admin = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
     let category = category_service
         .create(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             admin.clone(),
             CreateCategoryInput {
                 locale: "en".to_string(),
@@ -298,7 +298,7 @@ async fn category_subscription_reads_and_writes_do_not_disclose_or_change_hidden
     let viewer = SecurityContext::new(UserRole::Customer, Some(Uuid::new_v4()));
     let category = CategoryService::new(db.clone())
         .create(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             admin.clone(),
             CreateCategoryInput {
                 locale: "en".to_string(),
@@ -408,7 +408,7 @@ async fn topic_subscription_get_hides_denied_and_absent_topics_equally() {
     let viewer = SecurityContext::new(UserRole::Customer, Some(Uuid::new_v4()));
     let category = CategoryService::new(db.clone())
         .create(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             admin.clone(),
             CreateCategoryInput {
                 locale: "en".to_string(),
@@ -570,7 +570,7 @@ async fn graphql_category_subscription_returns_post_write_flag_and_denies_hidden
     let viewer_id = Uuid::new_v4();
     let category = CategoryService::new(db.clone())
         .create(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             admin.clone(),
             CreateCategoryInput {
                 locale: "en".into(),

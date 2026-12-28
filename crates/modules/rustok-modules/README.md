@@ -216,9 +216,12 @@ digests and cannot change the active composition or an existing intake record.
   (derived non-exportable AES-256-GCM, exact deployment/key and full recovery
   context, TLS-only bounded calls and fresh mounted credential resolution).
   Creation authenticates the exact decrypted bytes before publishing a durable
-  point. The production host still must supply independent retention,
-  secret-continuity, hold, and terminal work/traffic/write authorization and
-  compose both ports. The server does not enable destructive operations merely
+  point. Credential and specific-operation policy are now acquired on every
+  owner transaction (including exact receipt replay) and rechecked before
+  commit, with KMS outside owner locks. The server provides the same
+  direct-session/RBAC boundary as structured-data purge. The production host
+  still must supply independent retention, secret-continuity, hold, and
+  terminal work/traffic/write authorization and compose the service. The server does not enable destructive operations merely
   because a KMS adapter exists. See the [settings recovery guide](docs/README.md#vault-transit-settings-recovery).
 - The Modules owner now resolves reviewed dependencies through
   `ModuleControlPlane::review_artifact_dependencies` against a consistent

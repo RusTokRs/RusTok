@@ -1867,10 +1867,50 @@ The plaintext-tag cipher and permissive settings authorizer were deleted.
 Settings mutations now consume a host-composed owner service through
 `GraphqlRuntimeInputs`; absent policy/encryption ports return unavailable, and
 the matching preview cannot indicate apply readiness. The owner accepts shared
-ports without default implementations. The owner now provides an explicit Vault Transit cipher (see below); it is not
-automatically composed. Owner-backed retention/secret-handle/hold/fence
-composition and production KMS/IAM provisioning remain incomplete.
-Owner-port tests alone do not prove production hold safety.
+ports without default implementations. `ArtifactSettingsRecoveryAuthorizer`
+locks the current actor and exact typed command on the owner transaction before
+receipt or lifecycle locks; the independent `ArtifactSettingsRecoveryPolicy`
+checks specific-operation permission even for receipt-only replays. Before
+every commit the owner revalidates policy and credential deadlines without
+taking earlier-ranked locks. The server's explicit
+`ServerArtifactSettingsRecoveryAuthorizer` shares the structured-data purge
+direct-session and RBAC boundary, but does not derive the destructive policy
+from `modules:manage`. Hosts must inject that independent policy.
+
+Creation, purge, restore and rewrap review exact owner evidence on an
+authorized transaction, release it for bounded KMS I/O, and repeat authority
+and exact policy under a new write transaction. Creation reauthorizes the
+same proposed retention and secret-handle digest rather than silently
+substituting new evidence. Retention and continuity bind use one transaction;
+collection rechecks the actual locked candidate and current collection policy
+before the durable collecting intent. Its resumed terminal transaction
+requires live caller authority but preserves the original admitted command
+identity and does not redecide the already-committed collection policy.
+PostgreSQL uses READ COMMITTED and platform-then-tenant slug fences before
+installation/admission locks; retirement is an EXISTS predicate rather than
+a nullable joined row lock. SQLite stale writer upgrades fail closed.
+A current credential or operation-policy denial at commit rolls back the
+effect, audit receipt and outbox together.
+
+The owner also provides an explicit Vault Transit cipher (see below); neither
+the cipher nor the server authorizer is automatically composed. Owner-backed
+retention/secret-handle/hold/fence composition and production KMS/IAM
+provisioning remain incomplete. Local owner-port tests do not establish
+production hold or traffic/job/write safety.
+
+The shared recovery lifecycle now exercises failure just before each of its
+seven owner commits and exact retry, changed retention after encryption,
+changed purge policy after preflight, and interrupted collection replay with
+the original audit identity. Opt into the disposable PostgreSQL test with
+`RUSTOK_MODULES_TEST_DATABASE_URL` and the exact ignored test
+`artifact_settings_recovery::tests::postgres_recovery_authority_fences_and_lifecycle`.
+The 2026-12-28 PostgreSQL 17.12 run used the actual recovery/admission/uninstall
+and activation-fence migrations and separately registered locker/monitor
+connections: a held authority row blocked a fresh purge and the committed
+revocation produced no purge receipt or settings deletion. This fixture
+policy is not the deployment's RBAC/hold policy. The SQLite owner and live
+Vault regression and separate data/settings purge integration were also
+green.
 
 #### Vault Transit settings recovery
 

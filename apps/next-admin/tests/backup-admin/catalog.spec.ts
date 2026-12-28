@@ -115,12 +115,28 @@ async function exercise(page: Page, client: Client) {
     );
   };
 
+  const isReviewRequest = (request: Request) => {
+    if (request.url() !== endpoint || request.method() !== 'POST') return false;
+    const body = request.postDataJSON() as { query?: string } | null;
+    return /^\s*query\s+BackupRestoreReview\s*\(/.test(body?.query ?? '');
+  };
+  let reviewGrant = false;
+
   // This models verified operator ingress only in the CI harness. The actual
   // browser, page, transport, middleware, owner and control database run
   // unchanged. No response is stubbed, and no token is persisted in the client.
   let grant = false;
   let nativeAuth: string | undefined;
   await page.route(endpoint, async (route) => {
+    if (isReviewRequest(route.request())) {
+      const headers = await route.request().allHeaders();
+      await route.continue(
+        reviewGrant
+          ? { headers: { ...headers, 'x-rustok-host-token': data.token } }
+          : {}
+      );
+      return;
+    }
     if (!isCatalogRequest(route.request())) {
       await route.continue();
       return;
@@ -194,6 +210,60 @@ async function exercise(page: Page, client: Client) {
   await observeCatalogRequest(() => previous.click());
   await verifyPage(data.records.slice(0, 25));
 
+  const sha = data.records[0].facts.archive_sha256;
+  const close = workspace.getByRole('button', {
+    name: 'Close review',
+    exact: true
+  });
+  const reviewTable = workspace.getByRole('table', {
+    name: 'Restore review',
+    exact: true
+  });
+  const review = async () => {
+    const [response] = await Promise.all([
+      page.waitForResponse((r) => isReviewRequest(r.request())),
+      workspace.getByRole('button', { name: sha, exact: true }).click()
+    ]);
+    expect(response.request().postDataJSON()?.variables).toEqual({
+      archiveSha256: sha
+    });
+    expect(response.status()).toBe(200);
+    await expect(page).toHaveURL(new RegExp('archive_sha256=' + sha));
+    return response.json();
+  };
+  await review();
+  await expect(
+    workspace.getByText('Host operator authority required.', { exact: true })
+  ).toBeVisible();
+  await expect(reviewTable).toHaveCount(0);
+  await close.click();
+  await expect(page).not.toHaveURL(/archive_sha256=/);
+  reviewGrant = true;
+  const reviewBody = await review();
+  const report = reviewBody.data?.backupRestoreReview;
+  expect(report?.archiveSha256).toBe(sha);
+  expect(report?.membershipComplete).toBe(true);
+  expect(report?.migrationCompatibilityVerified).toBe(false);
+  expect(report?.restoreAuthorized).toBe(false);
+  await expect(
+    workspace.getByText('All archived modules are registered.', { exact: true })
+  ).toBeVisible();
+  await expect(
+    workspace.getByText(
+      'Registration only, not tenant activation. Migration compatibility is not verified; restoration is not authorized.',
+      { exact: true }
+    )
+  ).toBeVisible();
+  await expect(
+    reviewTable.getByRole('cell', { name: 'backup', exact: true })
+  ).toBeVisible();
+  await expect(reviewTable.locator('tbody tr')).toHaveCount(
+    report.modules.length
+  );
+  await close.click();
+  await expect(page).not.toHaveURL(/archive_sha256=/);
+  await expect(reviewTable).toHaveCount(0);
+
   // The same still-authenticated administrator loses the independent
   // ingress credential. A fresh denial must discard previously loaded rows.
   grant = false;
@@ -244,6 +314,28 @@ async function exercise(page: Page, client: Client) {
     expect(body.Ok?.next_after).toBe(data.records[24].facts.archive_sha256);
     expect(body.Ok?.capture_authorized).toBe(false);
     expect(body.Ok?.restore_authorized).toBe(false);
+    const nativeReview = backendOrigin + '/api/fn/backup/restore-review';
+    const deniedReview = await page.request.post(nativeReview, {
+      headers,
+      data: { archive_sha256: sha },
+      maxRedirects: 0
+    });
+    expect(deniedReview.status()).toBe(200);
+    expect(await deniedReview.json()).toEqual({ Err: 'Forbidden' });
+    const allowedReview = await page.request.post(nativeReview, {
+      headers: { ...headers, 'x-rustok-host-token': data.token },
+      data: { archive_sha256: sha },
+      maxRedirects: 0
+    });
+    expect(allowedReview.status()).toBe(200);
+    const nativeReport = (await allowedReview.json()).Ok;
+    expect(nativeReport?.archive_sha256).toBe(sha);
+    expect(nativeReport?.membership_complete).toBe(true);
+    expect(nativeReport?.migration_compatibility_verified).toBe(false);
+    expect(nativeReport?.restore_authorized).toBe(false);
+    expect(
+      nativeReport?.modules.map((row: { slug: string }) => row.slug)
+    ).toEqual(report.modules.map((row: { slug: string }) => row.slug));
   }
 }
 

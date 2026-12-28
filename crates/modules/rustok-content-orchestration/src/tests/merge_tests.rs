@@ -29,7 +29,7 @@ async fn merge_topics_moves_replies_and_updates_category_counters() {
 
     let category_a = CategoryService::new(db.clone())
         .create(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             security.clone(),
             CreateCategoryInput {
                 locale: "en".to_string(),
@@ -48,7 +48,7 @@ async fn merge_topics_moves_replies_and_updates_category_counters() {
 
     let category_b = CategoryService::new(db.clone())
         .create(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             security.clone(),
             CreateCategoryInput {
                 locale: "en".to_string(),

@@ -20,7 +20,7 @@ async fn category_routes_read_taxonomy_after_legacy_route_copy_is_removed() -> T
 
     let category = service
         .create(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             admin(),
             CreateCategoryInput {
                 locale: "en".to_string(),
@@ -38,7 +38,7 @@ async fn category_routes_read_taxonomy_after_legacy_route_copy_is_removed() -> T
 
     service
         .update(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             category.id,
             admin(),
             UpdateCategoryInput {
@@ -55,7 +55,7 @@ async fn category_routes_read_taxonomy_after_legacy_route_copy_is_removed() -> T
         .await?;
     service
         .update(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             category.id,
             admin(),
             UpdateCategoryInput {

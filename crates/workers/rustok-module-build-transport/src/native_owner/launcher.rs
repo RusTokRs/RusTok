@@ -4,11 +4,12 @@ use super::*;
 use oci_distribution::secrets::RegistryAuth;
 use rustok_build_source::CasArchiveStore;
 use rustok_modules::{
-    ModuleControlPlane, ModuleStaticDistributionBootstrapReceipt, NativeOwnerAssignment,
-    NativeOwnerAuthorityRegistry, NativeOwnerGrants, NativeOwnerPeerBinding,
-    NativeReleaseInstallBinding, NativeReleaseInstallGrant, NativeReleaseInstallRegistry,
-    NativeReleaseInstallRequest, NativeReleaseInstallSelection, NativeReleaseInstallService,
-    NativeReleasePreparedTarget, NativeServerPublicationError, OciNativeServerPublicationVerifier,
+    ModuleControlPlane, ModuleStaticDistributionBootstrapReceipt,
+    ModuleStaticDistributionInstallBinding, NativeOwnerAssignment, NativeOwnerAuthorityRegistry,
+    NativeOwnerGrants, NativeOwnerPeerBinding, NativeReleaseInstallBinding,
+    NativeReleaseInstallGrant, NativeReleaseInstallRegistry, NativeReleaseInstallRequest,
+    NativeReleaseInstallSelection, NativeReleaseInstallService, NativeReleasePreparedTarget,
+    NativeServerPublicationError, OciNativeServerPublicationVerifier,
     OciNativeServerSignatureBundleReader,
 };
 use rustok_verification_worker::{
@@ -420,6 +421,46 @@ pub async fn run_native_owner_install_verify_bootstrap(
     instance_root: &Path,
 ) -> Result<String, NativeOwnerHostError> {
     let (service, selection) = prepare_native_owner_install(config).await?;
+    let (receipt, key) = bootstrap_inputs()?;
+    Box::pin(service.verify_bootstrap_handoff(&selection, instance_root, &receipt, &key))
+        .await
+        .map_err(install_error)
+}
+
+/// The actual installer imports the signed first-install receipt. This
+/// explicit host-only action only resolves and checks that current ledger
+/// on the separately provisioned target database.
+pub async fn run_native_owner_install_verify_imported_bootstrap(
+    config: NativeOwnerInstallConfig,
+    instance_root: &Path,
+) -> Result<ModuleStaticDistributionInstallBinding, NativeOwnerHostError> {
+    let (service, selection) = prepare_native_owner_install(config).await?;
+    let (receipt, key) = bootstrap_inputs()?;
+    let url = std::env::var("RUSTOK_NATIVE_INSTALL_TARGET_DATABASE_URL")
+        .map_err(|_| NativeOwnerHostError::Database)?;
+    if !(url.starts_with("postgres://")
+        || url.starts_with("postgresql://")
+        || url.starts_with("sqlite:"))
+    {
+        return Err(NativeOwnerHostError::Database);
+    }
+    let target_db = tokio::time::timeout(Duration::from_secs(5), Database::connect(url))
+        .await
+        .map_err(|_| NativeOwnerHostError::Database)?
+        .map_err(|_| NativeOwnerHostError::Database)?;
+    Box::pin(service.verify_imported_bootstrap_handoff(
+        &selection,
+        instance_root,
+        &receipt,
+        &key,
+        &target_db,
+    ))
+    .await
+    .map_err(install_error)
+}
+
+fn bootstrap_inputs()
+-> Result<(ModuleStaticDistributionBootstrapReceipt, String), NativeOwnerHostError> {
     let path = PathBuf::from(
         std::env::var_os("RUSTOK_INSTALL_BASE_DISTRIBUTION_RECEIPT").ok_or(
             NativeOwnerHostError::Configuration("bootstrap receipt path required"),
@@ -430,9 +471,7 @@ pub async fn run_native_owner_install_verify_bootstrap(
     let bytes = read_file(&path, 256 * 1024, false)?;
     let receipt: ModuleStaticDistributionBootstrapReceipt = serde_json::from_slice(&bytes)
         .map_err(|_| NativeOwnerHostError::Configuration("bootstrap receipt JSON shape"))?;
-    Box::pin(service.verify_bootstrap_handoff(&selection, instance_root, &receipt, &key))
-        .await
-        .map_err(install_error)
+    Ok((receipt, key))
 }
 
 async fn prepare_native_owner_install(

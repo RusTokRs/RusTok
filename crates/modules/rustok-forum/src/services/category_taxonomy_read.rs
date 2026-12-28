@@ -1,10 +1,10 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use rustok_api::{Action, Resource};
+use rustok_api::{Action, Resource, StorageScope};
 use rustok_core::SecurityContext;
 use sea_orm::{
-    ColumnTrait, DatabaseConnection, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder,
+    ColumnTrait, ConnectionTrait, DatabaseConnection, PaginatorTrait, QueryFilter, QueryOrder,
     QuerySelect, Select,
     sea_query::{Query, SelectStatement},
 };
@@ -13,7 +13,7 @@ use uuid::Uuid;
 use crate::dto::{CategoryListItem, CategoryResponse};
 use crate::entities::{forum_category, forum_category_lifecycle};
 use crate::error::{ForumError, ForumResult};
-use crate::ports::taxonomy::{ForumTaxonomyPort, NoopForumTaxonomyPort};
+use crate::ports::taxonomy::{AsForumTaxonomyConnection, ForumTaxonomyPort, NoopForumTaxonomyPort};
 use crate::services::category_owner::CategorySelectedReadAccess;
 use crate::services::rbac::enforce_scope;
 use crate::services::subscription::SubscriptionService;
@@ -68,60 +68,24 @@ impl CategoryTaxonomyReadService {
     ) -> ForumResult<CategoryResponse> {
         enforce_scope(&security, Resource::ForumCategories, access.action())?;
 
-        let category = forum_category::Entity::find_by_id(category_id)
-            .filter(forum_category::Column::TenantId.eq(tenant_id))
+        let storage = crate::services::storage_scope(tenant_id)?;
+        let category = storage
+            .rows::<forum_category::Entity>()
+            .filter(forum_category::Column::Id.eq(category_id))
             .one(&self.db)
             .await?
             .ok_or(ForumError::CategoryNotFound(category_id))?;
 
-        let mut projections = self
-            .port
-            .load_scoped_categories(
-                (&self.db).into(),
-                tenant_id,
-                Some(&[category_id]),
-                locale,
-                fallback_locale,
-            )
-            .await?;
-        let projection = projections
-            .pop()
-            .ok_or_else(|| missing_projection(category_id))?;
-        if !projections.is_empty() || projection.id != category_id {
-            return Err(ForumError::Validation(
-                "Forum category Taxonomy projection returned an inconsistent identity".to_string(),
-            ));
-        }
-
-        let is_subscribed = SubscriptionService::new(self.db.clone())
-            .category_subscription_flags(
-                crate::services::storage_scope(tenant_id)?,
-                &[category_id],
-                security.user_id,
-            )
-            .await?
-            .get(&category_id)
-            .copied()
-            .unwrap_or(false);
-
-        Ok(CategoryResponse {
-            id: category.id,
-            requested_locale: projection.requested_locale.clone(),
-            locale: projection.requested_locale,
-            effective_locale: projection.effective_locale,
-            available_locales: projection.available_locales,
-            name: projection.name,
-            slug: projection.slug,
-            description: projection.description,
-            icon: projection.icon_key,
-            color: projection.color,
-            parent_id: projection.parent_id,
-            position: projection.position,
-            topic_count: category.topic_count,
-            reply_count: category.reply_count,
-            moderated: category.moderated,
-            is_subscribed,
-        })
+        project_selected_category(
+            self.port.as_ref(),
+            &self.db,
+            storage,
+            category,
+            security.user_id,
+            locale,
+            fallback_locale,
+        )
+        .await
     }
 
     pub(in crate::services) async fn list_paginated_with_locale_fallback_and_hidden_categories(
@@ -130,9 +94,12 @@ impl CategoryTaxonomyReadService {
     ) -> ForumResult<(Vec<CategoryListItem>, u64)> {
         enforce_scope(&filter.security, Resource::ForumCategories, Action::List)?;
 
-        let paginator = visible_categories_query(filter.tenant_id, filter.hidden_category_ids)
-            .order_by_asc(forum_category::Column::Id)
-            .paginate(&self.db, filter.per_page.max(1));
+        let paginator = visible_categories_query(
+            crate::services::storage_scope(filter.tenant_id)?,
+            filter.hidden_category_ids,
+        )
+        .order_by_asc(forum_category::Column::Id)
+        .paginate(&self.db, filter.per_page.max(1));
         let total = paginator.num_items().await?;
         let categories = paginator.fetch_page(filter.page.saturating_sub(1)).await?;
         let items = self
@@ -156,7 +123,10 @@ impl CategoryTaxonomyReadService {
         enforce_scope(&filter.security, Resource::ForumCategories, Action::List)?;
         let limit = filter.limit.max(1);
 
-        let mut query = visible_categories_query(filter.tenant_id, filter.hidden_category_ids);
+        let mut query = visible_categories_query(
+            crate::services::storage_scope(filter.tenant_id)?,
+            filter.hidden_category_ids,
+        );
         if let Some(after) = filter.after {
             query = query.filter(forum_category::Column::Id.gt(after));
         }
@@ -256,26 +226,78 @@ impl CategoryTaxonomyReadService {
     }
 }
 
+pub(super) async fn project_selected_category(
+    port: &dyn ForumTaxonomyPort,
+    conn: &(impl ConnectionTrait + AsForumTaxonomyConnection),
+    storage: StorageScope,
+    category: forum_category::Model,
+    user_id: Option<Uuid>,
+    locale: &str,
+    fallback_locale: Option<&str>,
+) -> ForumResult<CategoryResponse> {
+    let category_id = category.id;
+    let mut projections = port
+        .load_scoped_categories(
+            conn.as_forum_taxonomy_connection(),
+            storage.for_adapter(),
+            Some(&[category_id]),
+            locale,
+            fallback_locale,
+        )
+        .await?;
+    let projection = projections
+        .pop()
+        .ok_or_else(|| missing_projection(category_id))?;
+    if !projections.is_empty() || projection.id != category_id {
+        return Err(ForumError::Validation(
+            "Forum category Taxonomy projection returned an inconsistent identity".to_string(),
+        ));
+    }
+    let is_subscribed =
+        SubscriptionService::category_subscription_flags_on(conn, storage, &[category_id], user_id)
+            .await?
+            .get(&category_id)
+            .copied()
+            .unwrap_or(false);
+
+    Ok(CategoryResponse {
+        id: category_id,
+        requested_locale: projection.requested_locale.clone(),
+        locale: projection.requested_locale,
+        effective_locale: projection.effective_locale,
+        available_locales: projection.available_locales,
+        name: projection.name,
+        slug: projection.slug,
+        description: projection.description,
+        icon: projection.icon_key,
+        color: projection.color,
+        parent_id: projection.parent_id,
+        position: projection.position,
+        topic_count: category.topic_count,
+        reply_count: category.reply_count,
+        moderated: category.moderated,
+        is_subscribed,
+    })
+}
+
 fn visible_categories_query(
-    tenant_id: Uuid,
+    storage: StorageScope,
     hidden_category_ids: &[Uuid],
 ) -> Select<forum_category::Entity> {
-    let mut query = forum_category::Entity::find()
-        .filter(forum_category::Column::TenantId.eq(tenant_id))
-        .filter(
-            forum_category::Column::Id.not_in_subquery(archived_category_ids_subquery(tenant_id)),
-        );
+    let mut query = storage.rows::<forum_category::Entity>().filter(
+        forum_category::Column::Id.not_in_subquery(archived_category_ids_subquery(storage)),
+    );
     if !hidden_category_ids.is_empty() {
         query = query.filter(forum_category::Column::Id.is_not_in(hidden_category_ids.to_vec()));
     }
     query
 }
 
-fn archived_category_ids_subquery(tenant_id: Uuid) -> SelectStatement {
+fn archived_category_ids_subquery(storage: StorageScope) -> SelectStatement {
     Query::select()
         .column(forum_category_lifecycle::Column::CategoryId)
         .from(forum_category_lifecycle::Entity)
-        .and_where(forum_category_lifecycle::Column::TenantId.eq(tenant_id))
+        .and_where(storage.predicate::<forum_category_lifecycle::Entity>())
         .to_owned()
 }
 

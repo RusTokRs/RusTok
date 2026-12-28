@@ -3,6 +3,7 @@ use sea_orm::DatabaseConnection;
 use std::{collections::HashMap, sync::Arc};
 use uuid::Uuid;
 
+use rustok_api::StorageScope;
 use rustok_core::SecurityContext;
 use rustok_core::events::TransactionalEventBus;
 use rustok_forum::{
@@ -11,7 +12,7 @@ use rustok_forum::{
     ReplyService, TopicService,
 };
 
-use crate::error::StarterResult;
+use crate::error::{StarterError, StarterResult};
 use crate::model::{ForumCategoryStarter, ForumTopicStarter};
 
 fn collect_tree_categories(nodes: &[CategoryTreeNode], map: &mut HashMap<String, Uuid>) {
@@ -31,6 +32,8 @@ pub async fn import_forum_categories(
     locale: &str,
     taxonomy_port: Arc<dyn ForumTaxonomyPort>,
 ) -> StarterResult<(HashMap<String, Uuid>, usize, usize)> {
+    let storage = StorageScope::try_from(tenant_id)
+        .map_err(|error| StarterError::Validation(error.to_string()))?;
     let cat_service = ForumCategoryService::new(db.clone())
         .with_event_bus(event_bus.clone())
         .with_taxonomy_port(taxonomy_port);
@@ -63,7 +66,7 @@ pub async fn import_forum_categories(
 
         let response = cat_service
             .create(
-                tenant_id,
+                storage,
                 security.clone(),
                 CreateCategoryInput {
                     locale: locale.to_string(),

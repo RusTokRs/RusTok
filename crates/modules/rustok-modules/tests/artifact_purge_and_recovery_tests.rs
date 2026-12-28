@@ -15,10 +15,11 @@ use rustok_modules::{
     ArtifactSettingsPurgeRequest, ArtifactSettingsRecoveryAuthorizationContext,
     ArtifactSettingsRecoveryAuthorizer, ArtifactSettingsRecoveryBindRequest,
     ArtifactSettingsRecoveryCipher, ArtifactSettingsRecoveryCipherContext,
-    ArtifactSettingsRecoveryCiphertext, ArtifactSettingsRecoveryCollectionRequest,
+    ArtifactSettingsRecoveryCiphertext, ArtifactSettingsRecoveryCommand,
     ArtifactSettingsRecoveryError, ArtifactSettingsRecoveryPointCreateRequest,
-    ArtifactSettingsRecoveryRetention, ArtifactSettingsRecoveryRetentionUpdate,
-    ArtifactSettingsRecoveryRetentionUpdateRequest, ArtifactSettingsRecoveryRewrapRequest,
+    ArtifactSettingsRecoveryPolicy, ArtifactSettingsRecoveryRetention,
+    ArtifactSettingsRecoveryRetentionUpdate, ArtifactSettingsRecoveryRetentionUpdateRequest,
+    ArtifactSettingsRecoveryRewrapRequest, ArtifactSettingsRecoverySourceContext,
     ArtifactSettingsRestoreRequest, ModuleArtifactDescriptor, ModuleCommandContext, ModulesModule,
     PostPurgeRecoveryCutoverRequest, PostPurgeRecoveryError, PrepareRecoveryRequest,
     SeaOrmArtifactDataPurgeService, SeaOrmArtifactDataSnapshotService,
@@ -197,12 +198,58 @@ impl ArtifactDataPurgeAuthorizer for PurgeFixturePolicy {
 
 #[async_trait]
 impl ArtifactSettingsRecoveryAuthorizer for TestAuthorizer {
-    async fn authorize_recovery_point(
+    type LockedAuthority = ();
+    async fn prepare(&self) -> Result<(), ArtifactSettingsRecoveryError> {
+        Ok(())
+    }
+    async fn lock_command_on(
         &self,
+        _: &sea_orm::DatabaseTransaction,
+        _: ArtifactSettingsRecoveryCommand<'_>,
+    ) -> Result<(), ArtifactSettingsRecoveryError> {
+        Ok(())
+    }
+    async fn ensure_command_on(
+        &self,
+        _: &sea_orm::DatabaseTransaction,
+        _: ArtifactSettingsRecoveryCommand<'_>,
+        _: &(),
+    ) -> Result<(), ArtifactSettingsRecoveryError> {
+        Ok(())
+    }
+    fn policy(&self) -> &dyn ArtifactSettingsRecoveryPolicy {
+        self
+    }
+}
+
+#[async_trait]
+impl ArtifactSettingsRecoveryPolicy for TestAuthorizer {
+    async fn authorize_command_on(
+        &self,
+        _: &sea_orm::DatabaseTransaction,
+        _: ArtifactSettingsRecoveryCommand<'_>,
+    ) -> Result<(), ArtifactSettingsRecoveryError> {
+        Ok(())
+    }
+    async fn ensure_command_on(
+        &self,
+        _: &sea_orm::DatabaseTransaction,
+        _: ArtifactSettingsRecoveryCommand<'_>,
+    ) -> Result<(), ArtifactSettingsRecoveryError> {
+        Ok(())
+    }
+    async fn authorize_recovery_point_on(
+        &self,
+        _: &sea_orm::DatabaseTransaction,
         request: &ArtifactSettingsRecoveryPointCreateRequest,
+        _: &ArtifactSettingsRecoverySourceContext,
+        proposed: Option<&ArtifactSettingsRecoveryRetention>,
     ) -> Result<ArtifactSettingsRecoveryRetention, ArtifactSettingsRecoveryError> {
         if request.reason.trim().is_empty() {
             return Err(ArtifactSettingsRecoveryError::PolicyDenied);
+        }
+        if let Some(proposed) = proposed {
+            return Ok(proposed.clone());
         }
         Ok(ArtifactSettingsRecoveryRetention {
             policy_snapshot_id: "test-retention-v1".to_string(),
@@ -214,8 +261,9 @@ impl ArtifactSettingsRecoveryAuthorizer for TestAuthorizer {
         })
     }
 
-    async fn authorize_purge(
+    async fn authorize_purge_on(
         &self,
+        _: &sea_orm::DatabaseTransaction,
         request: &ArtifactSettingsPurgeRequest,
         recovery: &ArtifactSettingsRecoveryAuthorizationContext,
     ) -> Result<(), ArtifactSettingsRecoveryError> {
@@ -227,8 +275,9 @@ impl ArtifactSettingsRecoveryAuthorizer for TestAuthorizer {
         Ok(())
     }
 
-    async fn authorize_restore(
+    async fn authorize_restore_on(
         &self,
+        _: &sea_orm::DatabaseTransaction,
         request: &ArtifactSettingsRestoreRequest,
         recovery: &ArtifactSettingsRecoveryAuthorizationContext,
     ) -> Result<(), ArtifactSettingsRecoveryError> {
@@ -240,8 +289,9 @@ impl ArtifactSettingsRecoveryAuthorizer for TestAuthorizer {
         Ok(())
     }
 
-    async fn authorize_retention_update(
+    async fn authorize_retention_update_on(
         &self,
+        _: &sea_orm::DatabaseTransaction,
         request: &ArtifactSettingsRecoveryRetentionUpdateRequest,
         recovery: &ArtifactSettingsRecoveryAuthorizationContext,
     ) -> Result<ArtifactSettingsRecoveryRetentionUpdate, ArtifactSettingsRecoveryError> {
@@ -254,23 +304,18 @@ impl ArtifactSettingsRecoveryAuthorizer for TestAuthorizer {
         })
     }
 
-    async fn authorize_rewrap(
+    async fn authorize_rewrap_on(
         &self,
+        _: &sea_orm::DatabaseTransaction,
         _: &ArtifactSettingsRecoveryRewrapRequest,
         _: &ArtifactSettingsRecoveryAuthorizationContext,
     ) -> Result<(), ArtifactSettingsRecoveryError> {
         Ok(())
     }
 
-    async fn authorize_collection(
+    async fn authorize_bind_on(
         &self,
-        _: &ArtifactSettingsRecoveryCollectionRequest,
-    ) -> Result<(), ArtifactSettingsRecoveryError> {
-        Ok(())
-    }
-
-    async fn authorize_bind(
-        &self,
+        _: &sea_orm::DatabaseTransaction,
         _: &ArtifactSettingsRecoveryBindRequest,
         _: &ArtifactSettingsRecoveryAuthorizationContext,
     ) -> Result<(), ArtifactSettingsRecoveryError> {

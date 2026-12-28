@@ -266,3 +266,22 @@ static-distribution ID is synthesized, and no migration/data contract,
 application health or rollout is asserted by this check. The existing
 installer must still independently verify and import the signed receipt
 under its own target and migration/recovery admission.
+
+After the existing installer has imported that independently signed
+bootstrap receipt in the target owner ledger, verify its actual readback:
+
+```text
+rustok-native-owner-host verify-imported-bootstrap-install --config /etc/rustok/install-check.json --config-digest sha256:<digest> --instance-root /srv/rustok/instance
+```
+
+The same signed receipt/key settings are used, plus the explicitly
+provisioned `RUSTOK_NATIVE_INSTALL_TARGET_DATABASE_URL` (not the native
+publication owner database by default). The command checks the actual
+current admitted bootstrap preparation, release, verification admission,
+exact stored signed receipt digest and the existing installer's instance
+UUID actor, before and after a fresh offline probe. It returns the existing
+owner-resolved `ModuleStaticDistributionInstallBinding` only after another
+grant/signature/time check. An unimported, replaced, foreign or noncurrent
+receipt is denied. The read-only observation cannot import or mutate the
+ledger or authorize migration, recovery, health or serving. The existing
+installer and rollout owners retain those responsibilities.

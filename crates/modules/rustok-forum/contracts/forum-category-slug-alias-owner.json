@@ -9,8 +9,14 @@
   "canonical_plan_status": "planned",
   "owner": "ForumCategoryRouteService",
   "write_composition": {
-    "public_owner": "CategoryService::update",
-    "transactional_owner": "CategoryProjectionOwnerService::update",
+    "public_owner": "CategoryService",
+    "transactional_owner": "CategoryProjectionOwnerService",
+    "storage_binding": "StorageScope",
+    "response_projected_before_commit": true,
+    "graphql_arguments": {
+      "createForumCategory": ["input"],
+      "updateForumCategory": ["id", "input"]
+    },
     "explicit_slug_changes_record_alias": true,
     "name_derived_slug_changes_record_alias": true,
     "unchanged_slug_is_idempotent": true,
@@ -21,29 +27,25 @@
   },
   "route": {
     "canonical_shape": "/{locale}/forum/c/{slug}",
-    "unique_current_key": [
+    "registry_key": [
       "tenant_id",
+      "kind",
+      "scope_type",
+      "scope_value",
       "locale",
-      "slug"
-    ],
-    "unique_historical_key": [
-      "tenant_id",
-      "locale",
-      "slug"
+      "route_key"
     ],
     "hierarchy_embedded_in_path": false,
     "hierarchy_move_changes_route": false,
     "alias_id_returned_by_owner_resolution": true
   },
   "aliases": {
-    "table": "forum_category_route_aliases",
-    "migration": "m20260806_000026_add_forum_category_route_aliases",
+    "storage_owner": "rustok-taxonomy",
+    "table": "taxonomy_term_aliases",
     "append_only": true,
     "disposition": "redirect",
     "target_is_same_category_identity": true,
     "target_slug_recomputed": true,
-    "reason": "Category slug changed",
-    "maximum_reason_length": 500,
     "historical_key_reusable_by_same_category": false,
     "historical_key_reusable_by_other_category": false,
     "tenant_isolated": true,
@@ -59,12 +61,9 @@
     "locale_precedence": [
       "requested",
       "explicit_fallback",
-      "platform_fallback_en",
-      "first_available"
+      "platform_fallback_en"
     ],
     "exact_alias_precedes_fallback_current_route": true,
-    "maximum_combined_candidates": 64,
-    "cross_category_ambiguity": "FORUM_CATEGORY_ROUTE_RESOLUTION_CONFLICT",
     "archived_alias_target": "FORUM_CATEGORY_ROUTE_NOT_FOUND",
     "missing_route": "FORUM_CATEGORY_ROUTE_NOT_FOUND"
   },
@@ -76,7 +75,6 @@
     "archived_category_hidden": true
   },
   "compatibility": {
-    "graphql_schema_changed": false,
     "rest_route_changed": false,
     "storefront_route_mounted": false,
     "topic_route_changed": false,

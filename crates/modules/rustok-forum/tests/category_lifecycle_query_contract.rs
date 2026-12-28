@@ -19,11 +19,13 @@ fn category_pagination_filters_archived_rows_in_sql_without_preloading_ids() {
     let list_source = function_source("list_paginated_with_locale_fallback_and_hidden_categories");
 
     assert!(
-        list_source.contains("not_in_subquery(archived_category_ids_subquery(tenant_id))"),
+        list_source.contains("visible_categories_query(")
+            && function_source("visible_categories_query")
+                .contains("not_in_subquery(archived_category_ids_subquery(storage))"),
         "category pagination must exclude archived rows in the database query"
     );
     assert!(
-        !list_source.contains("forum_category_lifecycle::Entity::find()"),
+        !list_source.contains("forum_category_lifecycle::Entity"),
         "category pagination must not load all lifecycle rows into memory"
     );
     assert!(
@@ -33,6 +35,5 @@ fn category_pagination_filters_archived_rows_in_sql_without_preloading_ids() {
 
     let helper = function_source("archived_category_ids_subquery");
     assert!(helper.contains("forum_category_lifecycle::Column::CategoryId"));
-    assert!(helper.contains("forum_category_lifecycle::Column::TenantId"));
-    assert!(helper.contains(".eq(tenant_id)"));
+    assert!(helper.contains("storage.predicate::<forum_category_lifecycle::Entity>()"));
 }

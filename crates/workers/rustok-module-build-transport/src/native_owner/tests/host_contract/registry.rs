@@ -934,6 +934,7 @@ async fn native_owner_registry_actual_owner_host_process_and_operator_revocation
         "probe-install",
         "prepare-local-install",
         "verify-bootstrap-install",
+        "verify-imported-bootstrap-install",
     ] {
         let denied = tokio::time::timeout(
             Duration::from_secs(10),

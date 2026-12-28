@@ -704,7 +704,7 @@ async fn ensure_category_active_in_tx(
     super::category_lifecycle::ensure_category_tree_target_is_active_in_tx(
         port,
         txn,
-        storage.for_adapter(),
+        storage,
         category_id,
     )
     .await

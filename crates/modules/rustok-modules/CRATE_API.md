@@ -90,7 +90,13 @@ and makes injected clock/ID/event-writer infrastructure request-dependent.
   `verify_bootstrap_handoff` verifies the existing independent signed
   bootstrap receipt under the owner DB clock and compares actual source,
   toolchain, target, signed evidence and composition, rechecks the prepared
-  target with an offline probe, and fences grant and receipt validity again. It creates no
+  target with an offline probe, and fences grant and receipt validity again.
+  `verify_imported_bootstrap_handoff` also reads the exact already imported
+  bootstrap through the existing static owner on the separately provisioned
+  target database, before/after the probe. The owner resolves the current
+  release binding and exact signed receipt digest, source/build/admission
+  facts and installer instance UUID, sharing the existing import replay
+  invariants. No import, rollout or activation occurs in the readback. It creates no
   second journal or lifecycle. No distribution release, rollout or
   activation is performed.
 
@@ -161,6 +167,13 @@ and makes injected clock/ID/event-writer infrastructure request-dependent.
   `OciArtifactReference` carry immutable artifact identity and release lineage.
 - `ModuleInstaller`, `ArtifactRuntime`, `ArtifactCommandBindingRequest`, and
   `ArtifactHttpBindingRequest` admit and dispatch exact installed artifacts.
+- `ArtifactSettingsRecoveryAuthorizer` supplies current transaction-bound
+  credential authority for an exact `ArtifactSettingsRecoveryCommand`.
+  `ArtifactSettingsRecoveryPolicy` independently checks operation privilege,
+  locked recovery/source facts and collection policy on the same transaction;
+  both must revalidate deadlines before commit, including receipt replay.
+  KMS work is outside the transaction; fresh authority and exact retention
+  evidence are required afterward. No default policy is installed.
 - `VaultSettingsRecoveryCipher::new` implements the existing
   `ArtifactSettingsRecoveryCipher` port with a deployment-pinned HTTPS Vault
   origin, exclusive CA bundle, exact Transit key name and stable deployment

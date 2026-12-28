@@ -794,7 +794,7 @@ async fn ensure_category_active_in_tx(
     storage: StorageScope,
     category_id: Uuid,
 ) -> ForumResult<()> {
-    ensure_category_tree_target_is_active_in_tx(port, txn, storage.for_adapter(), category_id).await
+    ensure_category_tree_target_is_active_in_tx(port, txn, storage, category_id).await
 }
 
 async fn transfer_cross_category_reply_counters_in_tx(

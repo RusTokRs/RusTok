@@ -103,14 +103,15 @@ if (failures.length === 0) {
 
   requireMarker(categoryCommandOwner, 'taxonomy_sync::move_category_in_tx', 'Taxonomy-owned Category move');
   requireMarker(categoryCommandOwner, 'taxonomy_sync::reorder_category_siblings_in_tx', 'Taxonomy-owned Category reorder');
-  requireMarker(categoryLifecycle, '.load_category_parents(txn.into(), tenant_id, category_ids)', 'Taxonomy-owned lifecycle hierarchy read');
+  requireMarker(categoryLifecycle, '.load_category_parents(txn.into(), storage.for_adapter(), category_ids)', 'Taxonomy-owned lifecycle hierarchy read');
   requireMarker(categoryLifecycle, 'validate_category_parent_projection', 'bounded lifecycle hierarchy integrity');
   for (const file of [categoryService, categoryOwner, categoryCommandOwner, categoryLifecycle, categoryTaxonomySync, categoryTaxonomyPort]) {
     rejectMarker(file, 'rustok_taxonomy::entities', 'direct Taxonomy persistence access');
     rejectMarker(file, 'rustok_taxonomy::', 'direct Taxonomy owner access instead of the Forum port');
     rejectMarker(file, 'crate::category_presentation', 'retired Forum presentation owner');
   }
-  for (const marker of ['port.sync_category_copy_in_tx(', 'port.lock_category_hierarchy_writer_in_tx(', 'port.shift_category_siblings_for_insert_in_tx(', 'port.move_category_in_tx(', 'port.reorder_category_siblings_in_tx(']) {
+  requireMarker(categoryService, '.lock_category_hierarchy_writer_in_tx(&txn, storage.for_adapter())', 'bound category hierarchy writer lock');
+  for (const marker of ['port.sync_category_copy_in_tx(', 'port.shift_category_siblings_for_insert_in_tx(', 'port.move_category_in_tx(', 'port.reorder_category_siblings_in_tx(']) {
     requireMarker(categoryTaxonomySync, marker, 'transaction-bound Forum port delegation');
   }
   requireMarker(categoryTaxonomyPort, 'pub trait ForumTaxonomyPort', 'Forum-owned canonical port');
