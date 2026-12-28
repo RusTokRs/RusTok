@@ -9,6 +9,7 @@ mod artifact;
 mod artifact_capability_router;
 mod artifact_cas;
 mod artifact_node_reconciliation;
+mod artifact_retirement;
 mod artifact_schema;
 mod artifact_settings;
 mod artifact_settings_recovery;

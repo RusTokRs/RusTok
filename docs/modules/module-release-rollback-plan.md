@@ -2635,8 +2635,27 @@ backend preflight.
   the exact inactive-plus-uninstalled lifecycle precondition in both preview
   and apply; structured-data purge additionally fails closed when an active
   tenant-visible installation selects the same stable owner and namespace instance. This prevents
-  reset-while-installed authority, but it does not yet prove the remaining
-  live traffic/job/write fence sources.
+  reset-while-installed authority. Both separate purge previews and fresh
+  applies now use one owner retirement check: the exact installation has a
+  persisted retired work generation, no remaining tenant lifecycle intent,
+  no nonterminal or claimed event/schedule rows in the affected tenant, and
+  no overlapping unresolved transition or journal claim. Filtered PostgreSQL
+  visibility cannot prove absence. Queue admission/materialization/claim
+  retain shared installation/admission row locks through their commit
+  (nonblocking admission on PostgreSQL, SQLite writer reservation);
+  uninstall and destructive apply hold the exclusive admission and
+  platform/tenant slug fences. A queue admission that won first is visible
+  to later purge, while a late admission after retirement is denied.
+  Expiry of a queue or journal lease alone never establishes terminality.
+  Targeted evidence: SQLite separate settings/data purge rejects missing
+  generation, pending event and expired running schedule rows; bounded
+  drain releases the event blocker. PostgreSQL 17.12 exercises durable
+  intent, unresolved checkpoint, journal and restricted visibility denial,
+  plus two-connection queue/retirement serialization with unrelated work
+  unaffected. Exact receipt replay remains independent of mutable eligibility.
+  These are database-owner facts only: they do not prove external
+  traffic/job/process/write quiescence, storage/provider containment,
+  recovery continuity or current independent retention/hold authorization.
   The structured-data server authorizer now validates owner-derived context
   and reads persisted `modules:manage` grants through the owner write transaction
   without request/cache snapshots. Purge/recovery terminal replay is rechecked

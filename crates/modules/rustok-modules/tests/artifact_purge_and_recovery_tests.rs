@@ -116,6 +116,26 @@ impl ArtifactDataRecoveryAuthorizer for RecoveryFixturePolicy {
 #[derive(Clone)]
 struct TestAuthorizer;
 
+struct QueueDrainFixturePolicy;
+
+#[async_trait]
+impl rustok_modules::ArtifactQueueDrainAuthorizer for QueueDrainFixturePolicy {
+    async fn authorize_drain_on(
+        &self,
+        _: &sea_orm::DatabaseTransaction,
+        _: &rustok_modules::ArtifactQueueDrainRequest,
+    ) -> Result<(), rustok_modules::ArtifactQueueDrainError> {
+        Ok(())
+    }
+    async fn ensure_authority_at_commit(
+        &self,
+        _: &sea_orm::DatabaseTransaction,
+        _: &rustok_modules::ArtifactQueueDrainRequest,
+    ) -> Result<(), rustok_modules::ArtifactQueueDrainError> {
+        Ok(())
+    }
+}
+
 struct PurgeFixturePolicy {
     owner: RecoveryFixturePolicy,
     deny_admission: std::sync::Arc<std::sync::atomic::AtomicBool>,
@@ -751,6 +771,21 @@ async fn test_separate_settings_and_data_purge_lifecycle() {
         .await
         .expect("insert uninstall evidence");
 
+    let no_generation = data_preview_service
+        .preview(tenant_id, installation_id)
+        .await
+        .unwrap();
+    assert!(!no_generation.can_purge);
+    assert!(no_generation.reason.contains("retired work generation"));
+    assert!(matches!(
+        data_purge_service.purge(data_purge_req.clone()).await,
+        Err(ArtifactDataError::PurgePrecondition)
+    ));
+    database.execute_raw(Statement::from_sql_and_values(DbBackend::Sqlite,
+        "INSERT INTO module_artifact_work_generations (installation_id, work_generation, retired, retired_at, updated_at)
+         VALUES (?1, 2, 1, '2026-08-13T00:00:00Z', '2026-08-13T00:00:00Z')",
+        [installation_id.to_string().into()])).await.unwrap();
+
     // A serving successor that retains this exact owner/instance blocks purge,
     // independently of its release version and the retired source installation.
     let conflicting_installation_id = Uuid::new_v4();
@@ -924,6 +959,99 @@ async fn test_separate_settings_and_data_purge_lifecycle() {
         context: command_context(tenant_id, actor_id),
         reason: "test purge".to_string(),
     };
+    // A durable event due in the future and an expired running schedule
+    // still block both destructive commands. A lease deadline is not a
+    // proof of terminal work. Test-only seeds model already admitted work.
+    let event_id = Uuid::new_v4();
+    let schedule_id = Uuid::new_v4();
+    database.execute_raw(Statement::from_sql_and_values(DbBackend::Sqlite,
+        "INSERT INTO module_artifact_event_deliveries
+         (delivery_id,tenant_id,source_event_id,installation_id,binding_id,event_type,schema_version,
+          payload,source_digest,attempt,status,available_at,created_at)
+         VALUES (?1,?2,?3,?4,'event_handler','sample.event',1,'{}',?5,0,'pending','2999-01-01T00:00:00Z','2026-08-13T00:00:00Z')",
+        vec![event_id.to_string().into(), tenant_id.to_string().into(), Uuid::new_v4().to_string().into(),
+            installation_id.to_string().into(), format!("sha256:{}", "a".repeat(64)).into()])).await.unwrap();
+    database.execute_raw(Statement::from_sql_and_values(DbBackend::Sqlite,
+        "INSERT INTO module_artifact_schedule_deliveries
+         (delivery_id,tenant_id,installation_id,binding_id,schedule_digest,scheduled_for,attempt,status,available_at,created_at,claimed_by,claimed_until,claim_token)
+         VALUES (?1,?2,?3,'schedule_handler',?4,'2026-08-13T00:00:00Z',1,'running','2026-08-13T00:00:00Z','2026-08-13T00:00:00Z','old-worker','2026-08-13T00:01:00Z',?5)",
+        vec![schedule_id.to_string().into(), tenant_id.to_string().into(), installation_id.to_string().into(),
+            format!("sha256:{}", "b".repeat(64)).into(), Uuid::new_v4().to_string().into()])).await.unwrap();
+    for service in [false, true] {
+        let (can_purge, reason) = if service {
+            let preview = settings_preview_service
+                .preview(tenant_id, installation_id)
+                .await
+                .unwrap();
+            assert_eq!(
+                preview.recovery_point_id,
+                Some(recovery_pt.recovery_point_id)
+            );
+            (preview.can_purge, preview.reason)
+        } else {
+            let preview = data_preview_service
+                .preview(tenant_id, installation_id)
+                .await
+                .unwrap();
+            (preview.can_purge, preview.reason)
+        };
+        assert!(!can_purge);
+        assert!(reason.contains("event deliveries"));
+    }
+    assert_eq!(
+        recovery_service.purge(purge_req.clone()).await,
+        Err(ArtifactSettingsRecoveryError::PurgePrecondition)
+    );
+    assert_eq!(
+        data_purge_service.purge(data_purge_req.clone()).await,
+        Err(ArtifactDataError::PurgePrecondition)
+    );
+    // Use the real bounded queue drain for pending work. Running work is
+    // intentionally not drained; it must remain a separate terminality gate.
+    let drain =
+        rustok_modules::ArtifactQueueDrainService::new(database.clone(), QueueDrainFixturePolicy);
+    let receipt = drain
+        .drain_incompatible_work(rustok_modules::ArtifactQueueDrainRequest {
+            tenant_id,
+            installation_id,
+            limit: 10,
+            context: command_context(tenant_id, actor_id),
+            reason: "retired fixture event drain".into(),
+        })
+        .await
+        .unwrap();
+    assert_eq!(receipt.drained_events, 1);
+    assert_eq!(receipt.drained_schedules, 0);
+    assert!(
+        settings_preview_service
+            .preview(tenant_id, installation_id)
+            .await
+            .unwrap()
+            .reason
+            .contains("schedule deliveries")
+    );
+    assert_eq!(
+        recovery_service.purge(purge_req.clone()).await,
+        Err(ArtifactSettingsRecoveryError::PurgePrecondition)
+    );
+    assert_eq!(
+        data_purge_service.purge(data_purge_req.clone()).await,
+        Err(ArtifactDataError::PurgePrecondition)
+    );
+    // A controlled fixture settlement of the expired worker; not a claim of
+    // physical termination. Only then does this database prerequisite pass.
+    database.execute_raw(Statement::from_sql_and_values(DbBackend::Sqlite,
+        "UPDATE module_artifact_schedule_deliveries SET status='dead_letter',dead_lettered_at='2026-08-13T01:00:00Z',
+         claimed_by=NULL,claimed_until=NULL,claim_token=NULL WHERE delivery_id=?1",
+        [schedule_id.to_string().into()])).await.unwrap();
+    assert!(
+        settings_preview_service
+            .preview(tenant_id, installation_id)
+            .await
+            .unwrap()
+            .can_purge
+    );
+
     let purge_res = recovery_service
         .purge(purge_req)
         .await

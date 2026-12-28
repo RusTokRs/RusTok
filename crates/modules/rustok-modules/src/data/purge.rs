@@ -58,7 +58,9 @@ where
             .ok_or(ArtifactDataError::PurgePrecondition)?;
 
         self.authorizer.prepare_purge().await?;
-        let transaction = self.db.begin().await.map_err(storage_error)?;
+        let transaction = crate::backend::begin_fenced_transaction(&self.db)
+            .await
+            .map_err(storage_error)?;
         configure_tenant_scope(&transaction, tenant_id).await?;
         // Operator authority is acquired first, on this transaction. Receipt
         // replay bypasses historical target eligibility, never authorization.
@@ -110,6 +112,18 @@ where
         .await?;
         ensure_artifact_data_purge_target_is_retired(&transaction, &locked_target).await?;
         let scope = &locked_target.authorization.scope;
+        if crate::artifact_retirement::artifact_retirement_block(
+            &transaction,
+            tenant_id,
+            request.installation_id,
+            &scope.module_slug,
+        )
+        .await
+        .map_err(storage_error)?
+        .is_some()
+        {
+            return Err(ArtifactDataError::PurgePrecondition);
+        }
 
         let namespace = transaction
             .query_one_raw(Statement::from_sql_and_values(
@@ -493,7 +507,9 @@ impl ArtifactDataPurgePreviewService {
         if tenant_id.is_nil() || installation_id.is_nil() {
             return Err(ArtifactDataError::PurgePrecondition);
         }
-        let transaction = self.db.begin().await.map_err(storage_error)?;
+        let transaction = crate::backend::begin_snapshot_transaction(&self.db)
+            .await
+            .map_err(storage_error)?;
         configure_tenant_scope(&transaction, tenant_id).await?;
         let target =
             load_artifact_data_purge_target(&transaction, tenant_id, installation_id, false)
@@ -520,16 +536,36 @@ impl ArtifactDataPurgePreviewService {
                     namespace_revision: 0,
                     records_to_purge: 0,
                     can_purge: false,
-                    reason: "An active installation with the same artifact slug still exists in this tenant scope."
-                        .to_string(),
+                    reason:
+                        "An active installation still selects this exact tenant data namespace."
+                            .to_string(),
                 });
             }
             return Err(error);
         }
 
+        let scope = &target.authorization.scope;
+        if let Some(block) = crate::artifact_retirement::artifact_retirement_block(
+            &transaction,
+            tenant_id,
+            installation_id,
+            &scope.module_slug,
+        )
+        .await
+        .map_err(storage_error)?
+        {
+            transaction.commit().await.map_err(storage_error)?;
+            return Ok(ArtifactDataPurgePreview {
+                installation_id,
+                namespace_revision: 0,
+                records_to_purge: 0,
+                can_purge: false,
+                reason: block.to_string(),
+            });
+        }
         let backend =
             SupportedBackend::new(transaction.get_database_backend()).map_err(storage_error)?;
-        let scope = &target.authorization.scope;
+
         let namespace = transaction
             .query_one_raw(Statement::from_sql_and_values(
                 backend.db_backend(),

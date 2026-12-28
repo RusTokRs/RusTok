@@ -221,7 +221,12 @@ digests and cannot change the active composition or an existing intake record.
   commit, with KMS outside owner locks. The server provides the same
   direct-session/RBAC boundary as structured-data purge. The production host
   still must supply independent retention, secret-continuity, hold, and
-  terminal work/traffic/write authorization and compose the service. The server does not enable destructive operations merely
+  terminal physical work/traffic/write authorization and compose the service.
+  Both data and settings purge now use the same durable retirement
+  prerequisites: retired generation, no tenant intent, terminal exact-tenant
+  delivery ledgers and no overlapping unresolved transition/journal claim.
+  Admission is fenced through the queue transaction. These are not evidence
+  of external process or traffic termination. The server does not enable destructive operations merely
   because a KMS adapter exists. See the [settings recovery guide](docs/README.md#vault-transit-settings-recovery).
 - The Modules owner now resolves reviewed dependencies through
   `ModuleControlPlane::review_artifact_dependencies` against a consistent

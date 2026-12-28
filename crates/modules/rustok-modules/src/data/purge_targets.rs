@@ -50,30 +50,54 @@ pub(crate) async fn lock_artifact_data_installation_on<C: ConnectionTrait>(
 ) -> Result<(), ArtifactDataError> {
     let backend =
         SupportedBackend::new(connection.get_database_backend()).map_err(storage_error)?;
-    let row = connection
-        .query_one_raw(Statement::from_sql_and_values(
-            backend.db_backend(),
-            format!(
-                "SELECT scope_kind, tenant_id, slug FROM module_artifact_installations
+    let statement = Statement::from_sql_and_values(
+        backend.db_backend(),
+        format!(
+            "SELECT scope_kind, tenant_id, slug FROM module_artifact_installations
              WHERE installation_id = {}
                AND ((scope_kind = 'platform' AND tenant_id IS NULL)
                     OR (scope_kind = 'tenant' AND tenant_id = {}))",
-                backend.placeholder(1),
-                backend.placeholder(2),
-            ),
-            vec![
-                backend.uuid_value(installation_id),
-                backend.uuid_value(tenant_id),
-            ],
-        ))
+            backend.placeholder(1),
+            backend.placeholder(2),
+        ),
+        vec![
+            backend.uuid_value(installation_id),
+            backend.uuid_value(tenant_id),
+        ],
+    );
+    let row = connection
+        .query_one_raw(statement.clone())
         .await
         .map_err(storage_error)?
         .ok_or(ArtifactDataError::PurgePrecondition)?;
     let scope = data_installation_scope_from_row(&row, backend)?;
     let slug: String = row.try_get("", "slug").map_err(storage_error)?;
-    crate::installation::acquire_artifact_activation_lock(connection, &scope, &slug)
+    crate::installation::acquire_artifact_activation_lock(
+        connection,
+        &ModuleInstallationScope::Platform,
+        &slug,
+    )
+    .await
+    .map_err(|error| ArtifactDataError::Storage(error.to_string()))?;
+    if matches!(scope, ModuleInstallationScope::Tenant { .. }) {
+        crate::installation::acquire_artifact_activation_lock(connection, &scope, &slug)
+            .await
+            .map_err(|error| ArtifactDataError::Storage(error.to_string()))?;
+    }
+    let observed = connection
+        .query_one_raw(statement)
         .await
-        .map_err(|error| ArtifactDataError::Storage(error.to_string()))
+        .map_err(storage_error)?
+        .ok_or(ArtifactDataError::PurgePrecondition)?;
+    if data_installation_scope_from_row(&observed, backend)? != scope
+        || observed
+            .try_get::<String>("", "slug")
+            .map_err(storage_error)?
+            != slug
+    {
+        return Err(ArtifactDataError::PurgePrecondition);
+    }
+    Ok(())
 }
 
 pub(crate) async fn query_artifact_data_purge_target<C: ConnectionTrait>(
@@ -127,6 +151,10 @@ pub(crate) async fn query_artifact_data_purge_target<C: ConnectionTrait>(
     descriptor
         .validate()
         .map_err(|_| ArtifactDataError::DataContractUnavailable)?;
+    let stored_slug: String = row.try_get("", "slug").map_err(storage_error)?;
+    if stored_slug != descriptor.slug {
+        return Err(ArtifactDataError::DataContractUnavailable);
+    }
     let contract = descriptor
         .persistence_contract
         .as_ref()

@@ -168,6 +168,13 @@ and makes injected clock/ID/event-writer infrastructure request-dependent.
   policy snapshot, or start a new round with None after reaching the end.
   A cursor grants no authority; the owner checks collection policy and locked
   retention state for each candidate.
+- Separate data/settings purge share one redacted database-retirement
+  prerequisite in preview and fresh apply: retired work generation, no
+  remaining tenant intent, no nonterminal or claimed exact-tenant queue
+  rows and no unresolved overlapping transition or journal claim. Queue
+  admission is fenced through commit against the exclusive lifecycle
+  admission rows. These checks do not prove external process/traffic
+  quiescence or replace independent hold/continuity policy.
 - `ModuleControlPlane::queue_drain(authorizer)` owns a bounded,
   transaction-authorized tenant/installation batch. The required
   `ArtifactQueueDrainAuthorizer` also checks authority at commit; the

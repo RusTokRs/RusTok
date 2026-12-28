@@ -7764,6 +7764,24 @@ adapter: [scaffold registration](../../xtask/src/scaffold/registration_toml.rs).
 - **Detection:** `rg -n 'cipher\.encrypt|cipher\.decrypt|validate_ciphertext' crates/modules/rustok-modules/src/artifact_settings_recovery.rs`; review create-before-insert control flow and the wrong-plaintext regression.
 - **Owner:** [settings recovery](../../crates/modules/rustok-modules/src/artifact_settings_recovery.rs).
 
+### P-ARTIFACT-QUEUE-RETIREMENT-FENCE
+
+- **Category / dimensions:** lifecycle, concurrency, destructive admission.
+  Event and schedule enqueue previously read the shared admitted descriptor
+  without locking its installation/admission rows. An uninstall could retire
+  the work generation after that read and before the enqueue committed.
+  Retain shared exact installation/admission row fences through queue
+  enqueue, claim and materializer commit; re-read after admission. Use
+  PostgreSQL NOWAIT to avoid an inverse wait from a queue claim and a
+  SQLite zero-row writer reservation; do not turn contention into terminal
+  delivery cancellation. Purge requires the exact retired generation,
+  complete queue/intent visibility and no unresolved transition/journal
+  claim under the existing exclusive owner fences. Neither an expired lease
+  nor an empty queue proves a physical worker stopped.
+- **Detection:** `rg -n 'load_admitted_descriptor|FOR SHARE OF installation, admission|artifact_retirement_block' crates/modules/rustok-modules/src`.
+- **Owners:** [delivery admission](../../crates/modules/rustok-modules/src/delivery_descriptor.rs),
+  [retirement prerequisite](../../crates/modules/rustok-modules/src/artifact_retirement.rs).
+
 ### P-MODULE-SETTINGS-COLLECTION-HELD-PREFIX
 
 - **Category / dimensions:** liveness, bounded scanning.
