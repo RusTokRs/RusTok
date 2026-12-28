@@ -75,8 +75,15 @@
   the exact staged monolith, compares its fresh nonce and actual linked
   composition to the signed topology, and settles the child even if the
   preparation expires. The probe has no database credentials or serving
-  authority. It grants only the signed first-rollout command to Modules. A desired row
-  is not a successful install; convergence with exact role health is required.
+  authority. Once the shared executor commits the exact signed instance
+  layout, target confirmation stages the verified monolith through the
+  existing bounded no-replace native deployment cache publisher; identical
+  bytes may be reused, conflicting entries are never repaired. It rechecks
+  target reservation and authority before the first owner write and requires
+  the unchanged cache before authorizing rollout. This only supplies inert
+  bytes: the independent agent claims, materializes and reports Prepared
+  through the Modules owner. A desired or Prepared row is not a successful
+  install; convergence with exact role health is required.
 - `SeaOrmInstallerApplyPorts<'a>`: Standalone installer executor adapter independent of HTTP host state.
   - `new(registry: &'a ModuleRegistry) -> Self`
   - `with_deployment(deployment: InstallerDeployment) -> Self`
@@ -173,3 +180,12 @@ seeding. The seed adapter rejects mismatched identities and passes the
 owner-validated schema to the lifecycle writer so missing defaults are
 normalized transactionally. Unknown schema evidence still fails closed for a
 new enablement; existing immutable receipt replay retains its former behavior.
+
+`observe_backup_composition` takes the actual host-linked composition
+identity, registry and selected event-delivery profile and emits
+`BackupCompositionObservation` with exact data-free archive evidence bytes
+and digests. The offline page snapshot is domain-separated from tenant
+queries. It shares the native roster/owner accounting with
+`inspect_backup_target`, whose signed review now reports the recomputed
+registry digest and schema-only contributor list. Neither is a release or
+source attestation on its own, or permits database access or serving.

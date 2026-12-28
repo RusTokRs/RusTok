@@ -901,6 +901,12 @@ impl CommandProvider for InstallerCommandProvider {
             .with_explicit_target(),
             CommandDescriptor::new(
                 "install",
+                "observe-backup-composition",
+                "Export exact linked registry and migration inventory without database access",
+            )
+            .with_explicit_target(),
+            CommandDescriptor::new(
+                "install",
                 "inspect-backup-target",
                 "Compare a signed target release to the linked recovery migration inventory without database access",
             )
@@ -1016,6 +1022,9 @@ impl CommandProvider for InstallerCommandProvider {
     async fn execute(&self, request: CommandRequest) -> CliCoreResult<CommandOutcome> {
         match (request.namespace.as_str(), request.name.as_str()) {
             ("install", "plan") => return install_plan_command(&request.args),
+            ("install", "observe-backup-composition") => {
+                return backup_target::observe_command(&request.args);
+            }
             ("install", "inspect-backup-target") => {
                 return backup_target::inspect_command(&request.args);
             }
@@ -2329,6 +2338,153 @@ mod tests {
         };
         let inventory = InstallationSchema::Standard.inventory().unwrap();
         let registry = rustok_distribution::build_registry();
+        // Observe the actual linked binary before signing or connecting to
+        // any database. The same bytes can feed the archive owner directly.
+        use sha2::{Digest, Sha256};
+        let observe_args = serde_json::json!({"options":{"event_delivery":"outbox"}});
+        let observed = provider
+            .execute(CommandRequest::new(
+                "install",
+                "observe-backup-composition",
+                observe_args.clone(),
+                false,
+            ))
+            .await
+            .unwrap();
+        let repeat = provider
+            .execute(CommandRequest::new(
+                "install",
+                "observe-backup-composition",
+                observe_args,
+                false,
+            ))
+            .await
+            .unwrap();
+        assert_eq!(observed.data, repeat.data);
+        let result = &observed.data;
+        assert_eq!(
+            result["composition_revision"],
+            outcome.data["composition_revision"]
+        );
+        assert_eq!(result["composition_hash"], outcome.data["composition_hash"]);
+        assert_eq!(result["target_inventory_sha256"], actual);
+        let plan_bytes = result["migration_plan_json"].as_str().unwrap().as_bytes();
+        let registry_bytes = result["module_registry_json"].as_str().unwrap().as_bytes();
+        assert_eq!(
+            plan_bytes,
+            rustok_migrations::execution::restored_inventory_json(&inventory)
+                .unwrap()
+                .as_bytes()
+        );
+        assert_eq!(hex::encode(Sha256::digest(plan_bytes)), actual);
+        assert_eq!(
+            result["module_registry_sha256"],
+            hex::encode(Sha256::digest(registry_bytes))
+        );
+        assert_eq!(
+            result["module_registry_sha256"],
+            outcome.data["module_registry_sha256"]
+        );
+        assert_eq!(
+            result["schema_only_contributors"],
+            outcome.data["schema_only_contributors"]
+        );
+        assert!(
+            rustok_installer_persistence::observe_backup_composition(
+                &rustok_installer::InstallComposition {
+                    revision: result["composition_revision"].as_str().unwrap().to_owned(),
+                    hash: result["composition_hash"].as_str().unwrap().to_owned(),
+                },
+                &rustok_core::ModuleRegistry::new(),
+                InstallEventDelivery::Outbox,
+            )
+            .is_err()
+        );
+        for key in [
+            "execution_authorized",
+            "restore_authorized",
+            "serving_authorized",
+        ] {
+            assert_eq!(result[key], false);
+        }
+        // Exercise the actual offline archive evidence reader, not a mirror.
+        // The journal here is a fixture of the actual linked inventory, not
+        // evidence of a physical source database or source code fingerprint.
+        let mut journal_rows: Vec<_> = inventory
+            .migrations()
+            .iter()
+            .map(|name| rustok_backup_archive::AppliedMigration {
+                version: name.clone(),
+                applied_at: 1,
+            })
+            .collect();
+        journal_rows.sort_by(|a, b| a.version.cmp(&b.version));
+        let journal = rustok_backup_archive::MigrationJournal::new(journal_rows).unwrap();
+        let evidence_dir = path.with_extension("offline-evidence");
+        std::fs::create_dir(&evidence_dir).unwrap();
+        std::fs::write(evidence_dir.join("module-registry.json"), registry_bytes).unwrap();
+        let observed_plan = evidence_dir.join("migration-plan.json");
+        std::fs::write(&observed_plan, plan_bytes).unwrap();
+        let evidence = rustok_backup_archive::IdentityEvidence::read(
+            &evidence_dir,
+            Some(&observed_plan),
+            &journal,
+        )
+        .unwrap()
+        .unwrap();
+        assert!(evidence.applied_migrations.is_none());
+        let observed_registry = evidence.module_registry.unwrap();
+        assert_eq!(
+            result["module_registry_sha256"],
+            observed_registry.report_sha256
+        );
+        assert_eq!(observed_registry.modules.len(), registry.list().len());
+        for (row, module) in observed_registry.modules.iter().zip(registry.list()) {
+            assert_eq!(row.slug, module.slug());
+            assert_eq!(row.version, module.version().to_string());
+            assert_eq!(row.kind == "core", registry.is_core(module.slug()));
+        }
+        let names =
+            rustok_backup_archive::preview_migration_names(&journal, &observed_plan).unwrap();
+        assert_eq!(names.target_inventory_sha256, actual);
+        assert!(names.target_not_applied.is_empty());
+        assert!(names.applied_missing_from_target.is_empty());
+        assert!(!names.migration_authorized);
+        std::fs::remove_dir_all(&evidence_dir).unwrap();
+        for invalid in [
+            serde_json::json!({"options":{}}),
+            serde_json::json!({"options":{"event_delivery":"unsupported"}}),
+            serde_json::json!({"options":{"event_delivery":"outbox","archive_sha256":"wrong"}}),
+            serde_json::json!({"options":{"event_delivery":"outbox"},"positionals":["foreign"]}),
+        ] {
+            assert!(
+                provider
+                    .execute(CommandRequest::new(
+                        "install",
+                        "observe-backup-composition",
+                        invalid,
+                        false,
+                    ))
+                    .await
+                    .is_err()
+            );
+        }
+        if !InstallationSchema::Iggy.is_compiled() {
+            assert!(
+                provider
+                    .execute(CommandRequest::new(
+                        "install",
+                        "observe-backup-composition",
+                        serde_json::json!({"options":{"event_delivery":"iggy"}}),
+                        false
+                    ))
+                    .await
+                    .is_err()
+            );
+        }
+        assert!(!observed.data.to_string().contains(&public_key));
+        assert!(!observed.data.to_string().contains(&receipt.signature));
+
         let mut captured = inventory
             .entries()
             .iter()

@@ -66,10 +66,17 @@ the schema created by `rustok-migrations`.
   PostgreSQL endpoint and cluster/database identities, staged role digest and
   retained recovery archive digest, and a restore-rehearsal reference. It
   verifies the supplied files, holds a database-local read-only advisory
-  reservation against concurrent Core attempts, checks the empty target again
-  on the migration connection, and submits only one first-install rollout to the
-  Modules owner. It does not create a database, perform a restore, or start a
-  role. Its in-memory preparation gate is not automatic crash recovery.
+  reservation against concurrent Core attempts and checks the empty target
+  again on the migration connection. Once the shared executor has prepared
+  the exact signed instance layout, confirmation uses the existing bounded
+  no-replace native cache publisher to stage the verified monolith (or reuse
+  exact cached bytes) before the first owner schema write. A missing or
+  invalid cache entry after confirmation blocks rollout; it is not repaired
+  after schema writes. The provider submits only one first-install rollout to
+  the Modules owner. The native agent separately claims, materializes and
+  reports its assignment. This provider does not create a database, perform a
+  restore, start a role, or claim health. Its in-memory preparation gate is
+  not automatic crash recovery.
 - Keep SeaORM and database concerns outside the neutral `rustok-installer`
   contracts and outside HTTP hosts.
 
@@ -248,7 +255,9 @@ features. Supply the existing disposable PostgreSQL fixture administrator URL
 (`RUSTOK_PREPARED_CORE_TEST_ADMIN_URL`), PostgreSQL tools directory
 (`RUSTOK_PREPARED_CORE_TEST_PG_BIN`), built artifact controller
 (`RUSTOK_PREPARED_CORE_TEST_CONTROLLER`) and isolated mTLS identities
-(`RUSTOK_INSTALLER_CONTROLLER_TEST_TLS_DIR`).
+(`RUSTOK_INSTALLER_CONTROLLER_TEST_TLS_DIR`). This directory must contain
+the test CA and server identities plus distinct `allowed.*` installer and
+`executor.*` agent client certificates and fingerprints.
 
 ```sh
 cargo test --locked -p rustok-installer-persistence --no-default-features \
@@ -258,9 +267,14 @@ cargo test --locked -p rustok-installer-persistence --no-default-features \
 
 The test copies the supplied monolith into private staging before its
 intentional tampering tests, signs its actual startup identity, verifies the
-same existing provider and checks exactly one owner Preparing assignment for
-the signed image, with no health or serving observation. A supplied binary is
-never overwritten. The process-only shell fixture remains the lightweight test
+same existing provider and checks one owner rollout for the signed image.
+It verifies the installer alone populated the canonical native cache, refuses
+an unprepared layout or conflicting existing cache and refuses missing or
+tampered cache before rollout. The independent native agent then claims that
+same assignment over mTLS, materializes the exact bytes and performs its
+offline startup probe, durably reporting Prepared. Health and serving are
+still unobserved. A supplied binary is never overwritten. The process-only
+shell fixture remains the lightweight test
 when no image is supplied. The separate stock CLI branch is still the managed
 serving pilot, not part of the bounded preparation proof.
 

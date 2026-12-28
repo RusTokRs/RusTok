@@ -530,6 +530,126 @@ impl PreparedCoreDeployment {
         .map_err(|_| error("Core preparation file verification did not complete"))?
     }
 
+    /// Inspect the canonical, already committed instance layout and the exact
+    /// cached bytes consumed by the independent native agent. No layout,
+    /// manifest, materialization receipt or rollout is created here.
+    async fn inspect_monolith_cache(
+        &self,
+        session: &PreparedCoreSession,
+    ) -> Result<(rustok_runtime::InstanceLayout, u64, bool), InstallExecutionError> {
+        self.require_current()?;
+        let placement = session.request.placement.clone();
+        let source = self.files.monolith.clone();
+        let digest = self.payload.artifact_digest.clone();
+        let observed = tokio::task::spawn_blocking(move || {
+            let root = PathBuf::from(&placement.root);
+            if !root.is_absolute() {
+                return Err(error(
+                    "Core cache requires the absolute signed instance root",
+                ));
+            }
+            let layout = rustok_runtime::inspect_instance_layout(&placement.root, &root)
+                .map_err(|_| error("Core cache instance layout is not valid"))?;
+            if layout.placement() != &placement
+                || !std::fs::symlink_metadata(layout.marker()).is_ok_and(|meta| meta.is_file())
+            {
+                return Err(error(
+                    "Core cache requires the exact prepared instance layout",
+                ));
+            }
+            let metadata = std::fs::symlink_metadata(source)
+                .map_err(|_| error("Core staged monolith is unavailable"))?;
+            if !metadata.is_file()
+                || metadata.len() == 0
+                || metadata.len() > rustok_runtime::MAX_DEPLOYMENT_ARTIFACT_BYTES
+            {
+                return Err(error("Core staged monolith length or type is invalid"));
+            }
+            let present =
+                rustok_runtime::verified_native_cache_entry(&layout, &digest, metadata.len())
+                    .map_err(|_| error("Core deployment cache contains an invalid monolith"))?;
+            Ok((layout, metadata.len(), present))
+        })
+        .await
+        .map_err(|_| error("Core deployment cache inspection did not complete"))??;
+        self.require_current()?;
+        Ok(observed)
+    }
+
+    /// The shared executor has already committed the signed instance layout.
+    /// Copy only verified inert bytes into the existing agent cache; do not
+    /// install a role or publish owner evidence. Never replace invalid bytes.
+    async fn prepare_monolith_cache(
+        &self,
+        session: &PreparedCoreSession,
+    ) -> Result<(), InstallExecutionError> {
+        use tokio::io::AsyncReadExt;
+        let (layout, bytes, present) = self.inspect_monolith_cache(session).await?;
+        if present {
+            return Ok(());
+        }
+        let remaining = (self.payload.expires_at - Utc::now())
+            .to_std()
+            .map_err(|_| error("Core preparation expired before cache staging"))?;
+        let transfer = timeout(remaining.min(Duration::from_secs(300)), async {
+            let mut source = tokio::fs::File::open(&self.files.monolith)
+                .await
+                .map_err(|_| error("Core staged monolith could not be opened"))?;
+            let metadata = source
+                .metadata()
+                .await
+                .map_err(|_| error("Core staged monolith metadata is unavailable"))?;
+            if !metadata.is_file() || metadata.len() != bytes {
+                return Err(error("Core staged monolith changed before cache staging"));
+            }
+            let mut stage = rustok_runtime::NativeArtifactStage::begin(
+                &layout,
+                &self.payload.artifact_digest,
+                bytes,
+            )
+            .map_err(|_| error("Core deployment cache staging could not begin"))?;
+            let mut buffer = vec![0u8; 64 * 1024];
+            loop {
+                self.require_current()?;
+                let count = source
+                    .read(&mut buffer)
+                    .await
+                    .map_err(|_| error("Core staged monolith could not be read"))?;
+                if count == 0 {
+                    break;
+                }
+                stage
+                    .append(&buffer[..count])
+                    .await
+                    .map_err(|_| error("Core deployment cache staging failed"))?;
+            }
+            stage
+                .finish()
+                .await
+                .map_err(|_| error("Core deployment cache bytes differ from signed preparation"))
+        })
+        .await
+        .map_err(|_| error("Core deployment cache staging expired or timed out"))??;
+        self.require_current()?;
+        // An expired/cancelled caller may leave only a verified inert entry;
+        // the shared publisher cannot overwrite another file or admit a role.
+        let issued_at = self.payload.issued_at;
+        let expires_at = self.payload.expires_at;
+        tokio::task::spawn_blocking(move || {
+            let now = Utc::now();
+            if now < issued_at || now >= expires_at {
+                return Err(error("Core preparation expired before cache publication"));
+            }
+            transfer
+                .publish()
+                .map_err(|_| error("Core deployment cache publication was refused"))
+        })
+        .await
+        .map_err(|_| error("Core deployment cache publication did not complete"))??;
+        self.require_current()?;
+        Ok(())
+    }
+
     /// The signed topology fixes both the admitted monolith digest and linked
     /// composition. Observe the exact staged image in the shared private
     /// process probe before touching the target and again before rollout.
@@ -672,6 +792,22 @@ impl InstallDeploymentPort<DatabaseConnection> for PreparedCoreDeployment {
             .ok_or_else(|| error("Core preparation session changed before migration"))?;
         self.check_target(&current.lease, true).await?;
         self.require_current()?;
+        // A valid private probe is not proof that the independent agent can
+        // read the selected bytes. Stage only after the exact target and layout
+        // are confirmed; recheck the reservation immediately after the copy.
+        self.prepare_monolith_cache(&prepared).await?;
+        // Copying a large executable may take time; do not let it extend the
+        // earlier file verification or make an archive changed meanwhile valid.
+        self.verify_files().await?;
+        let (_, _, present) = self.inspect_monolith_cache(&prepared).await?;
+        if !present {
+            return Err(error(
+                "Core deployment cache monolith is missing before migration",
+            ));
+        }
+        self.check_target(db, true).await?;
+        self.check_target(&current.lease, true).await?;
+        self.require_current()?;
         current.prepared.confirmed = true;
         Ok(())
     }
@@ -703,6 +839,12 @@ impl InstallDeploymentPort<DatabaseConnection> for PreparedCoreDeployment {
         self.check_target(db, false).await?;
         self.verify_files().await?;
         self.verify_prepared_monolith(&session).await?;
+        let (_, _, present) = self.inspect_monolith_cache(&session).await?;
+        if !present {
+            return Err(error(
+                "Core deployment cache monolith is missing before rollout",
+            ));
+        }
         self.require_current()?;
         let command = bind_install_rollout_command(
             &request,

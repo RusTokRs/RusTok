@@ -2624,6 +2624,47 @@ KMS/OCI deployment. The full stock CLI/native-agent serving pilot remains
 separate. The subsequent main refresh `59332deb79af09937113cffb1c53a9aa70278eea`
 changed only unrelated documentation.
 
+### Prepared Core hands its verified image to the independent native agent
+
+The actual Prepared Core provider now bridges the signed staged artifact and
+the canonical deployment cache consumed by the native role agent, rather
+than relying on a separate fixture/operator copy. After the shared executor
+has committed the exact signed instance layout and confirmed the empty
+PostgreSQL target and its reservation, it checks any existing cache entry
+and otherwise streams the exact source through the existing bounded,
+digest-verified, no-replace `NativeArtifactStage`. The local transfer is
+bounded by preparation expiry and 300 seconds; authority, recovery archive,
+source bytes, cache, connected target and reservation are rechecked before the
+first owner schema mutation. An invalid cache entry is never overwritten.
+Missing or tampered cache after schema completion denies rollout, rather than
+repairing it after the target has changed. This is inert byte publication,
+not a new owner receipt, role materialization or serving authority.
+
+Actual targeted PostgreSQL 17.12 acceptance on fresh main
+`27c25a36d7d09d83785e37cae9db32736a397680`:
+`prepared_core_submits_only_for_the_verified_postgres_target`
+**1/1 PASS** (10.66s, runtime log SHA-256
+`c473b7b0ad1c0d466229655f3f59a9855b07040bd4c239c89e2ee19459822df5`).
+Locked exact-head test build transcript
+`d4fe0c92613afac37236ac3c6658165d9a76549e994e138fa6b56982ac757c53`.
+The real separately built artifact controller SHA-256
+`f88d4c600a1a734b4b49920721064c6d8a30ed53cb7a71d26b702fe3dfa15a13`
+authenticated the installer; the real native gRPC service and
+`NativeRolePreparer` authenticated a distinct executor certificate and denied
+the installer certificate's attempt to claim. Before the first schema write,
+an unprepared layout and conflicting cache were refused and the foreign bytes
+preserved; exact re-confirmation reused the file without a pending entry.
+Missing and tampered cache blocked the initial rollout. The agent then
+claimed the single actual Modules owner assignment, materialized the cache
+bytes, exercised the offline startup challenge, verified its exact local
+journal, and durably reported Prepared once, with the same digest and
+observation revision. The owner retained one rollout, with neither health
+evidence nor observed serving. The new increment used the bounded
+process-only executable fixture (no stock CLI or actual Core serving
+process); the prior real Core binary evidence remains scoped to the
+Preparing acceptance above. Live Core health, convergence, stock CLI/agent
+serving and production admission remain separate.
+
 ### Flex donor profile (opt-in, conformity gate)
 
 The generated owner integration guide now points to the

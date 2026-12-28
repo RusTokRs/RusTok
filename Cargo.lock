@@ -15516,6 +15516,7 @@ dependencies = [
  "hex",
  "rustok-api",
  "rustok-artifact-node-transport",
+ "rustok-backup-archive",
  "rustok-cli-core",
  "rustok-content-orchestration",
  "rustok-core",

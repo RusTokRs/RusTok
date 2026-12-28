@@ -634,9 +634,15 @@ protected JSON file. It contains:
 
 Set the dedicated installer mTLS variables under `RUSTOK_INSTALL_CONTROLLER`:
 `_CLIENT_CERT_PEM`, `_CLIENT_KEY_PEM`, `_SERVER_CA_PEM`, and
-`_SERVER_DOMAIN`. Provisioning must already have staged the exact artifact,
-reserved a clean primary PostgreSQL database, and restore-tested the retained
-backup. Sign the exact normalized plan and topology, the existing numeric
+`_SERVER_DOMAIN`. Provisioning must already have supplied the independently
+verified exact artifact, reserved a clean primary PostgreSQL database, and
+restore-tested the retained backup. The verified source may be outside the
+instance cache. After the shared executor prepares the exact signed instance
+layout, target confirmation publishes the exact bytes using the canonical
+native cache publisher; an already verified cache entry is reused. A conflicting
+entry is never overwritten, and missing or changed bytes before rollout stop
+the attempt. No role or serving authority is granted by staging. Sign the exact
+normalized plan and topology, the existing numeric
 TCP endpoint and catalog identities, and the staged and recovery digests.
 Use authorized credentials that can read `pg_control_system()` on this
 target. Do not use `--create-database`, certificate reuse, or an ambient
@@ -657,6 +663,54 @@ after the CLI exits. This is not confirmation of a public or multi-node
 deployment, Windows, update, or rollback. Digital Case passed the same
 stock path separately, with its own exact signed composition and live
 18-module catalog.
+
+### Observe the linked backup composition offline
+
+On the actual source distribution (while it remains available) and the
+intended target distribution, explicitly select the installation event
+delivery profile. No application database, tenant, server, or signing key
+is required:
+
+```sh
+rustok-cli install observe-backup-composition --event-delivery outbox > composition-observation.out
+```
+
+The diagnostic returns the linked composition revision/hash, exact complete
+native registry (slug, observed version, always-on classification including
+modules without migrations), canonical migration export, both byte hashes,
+and the explicitly accounted shared-schema owners. It refuses an invalid
+profile, an unavailable compiled schema, missing roster or unexplained
+migration contributors. The archive tool accepts both exact JSON strings
+in its existing evidence file formats. For example, in an existing empty
+private evidence directory, extract the strings without re-serializing them:
+
+```sh
+python3 - <<'PY'
+import hashlib, json
+from pathlib import Path
+raw = Path("composition-observation.out").read_text()
+report = json.loads(raw.split("\n", 1)[1])
+for name, field, checksum in (
+    ("module-registry.json", "module_registry_json", "module_registry_sha256"),
+    ("migration-plan.json", "migration_plan_json", "target_inventory_sha256"),
+):
+    data = report[field].encode("utf-8")
+    assert hashlib.sha256(data).hexdigest() == report[checksum]
+    with Path(name).open("xb") as output:
+        output.write(data)
+PY
+```
+
+The registry page snapshot identifies the exact offline compiled membership,
+not tenant lifecycle or an authorized live registry query. The identical
+registry bytes digest is independently recomputed by the signed target
+inspection below. The migration plan uses the same owner byte export as
+`export-migration-plan`; do not reformat it before binding local migration
+sources. Use the reviewed manifest and separately bound
+`migration-source-report.json` for the real archive and full history
+candidate. This observation does not assert installed data, source/build
+provenance, current release authorization, or permission to restore.
+All authority flags are false.
 
 ### Bind a reviewed archive history to the signed target
 

@@ -1131,3 +1131,12 @@ retaining its schema remains a separate admission policy.
 [Roundtrip 52251676681](https://github.com/RusTokRs/RusTok/actions/runs/52251676681) on `f5edd6a` passed all 38 exact targeted invocations and scoped formatting. The historical schema-only fixture verified fresh isolated import and two forward steps, preserved original rows, journal timestamps and object hash, and refused unexplained or forged contributors before database creation. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52251676681/artifacts/18031924272).
 
 [Roundtrip 52307134424](https://github.com/RusTokRs/RusTok/actions/runs/52307134424) on `34c0707` passed all 38 exact targeted invocations and scoped formatting. The disposable PostgreSQL fixture captured the original scope marker through the real fresh StepRunner; archive pre-import review preserved that row and timestamp, deferred the new marker, derived two pending data steps, checked named partial and wrong-mode/forged binding/steps refusal, and matched the later receipt-bound unmarked-to-scoped plan without creating a database during review. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52307134424/artifacts/18055553434).
+
+The actual source and intended target binary can now supply the same
+`module-registry.json` and `migration-plan.json` file contents before the
+application database is available. Use
+[offline linked composition observation](../rustok-installer-cli/README.md#observe-the-linked-backup-composition-offline)
+and compare the hashes; the pages contain only compiled native membership,
+not tenant enablement. The archive reader still needs an independently
+bound local migration source report to review applied source identity.
+No observation alone establishes a stock-to-stock recovery result.

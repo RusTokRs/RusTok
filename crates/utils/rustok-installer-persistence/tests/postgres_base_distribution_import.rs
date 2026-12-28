@@ -813,9 +813,39 @@ exec /bin/sleep 60
             wrong.to_string().contains("not the independently prepared"),
             "{wrong}"
         );
+        let unprepared = deployment
+            .confirm_distribution_target(&target_db, &request, &proof)
+            .await.expect_err("no cache publication in an unprepared layout");
+        assert!(unprepared.to_string().contains("exact prepared instance layout"), "{unprepared}");
+        assert!(!std::path::Path::new(&plan.placement.root).exists());
+        assert_postgres_table_missing(&target_db, "users").await?;
+        let layout = rustok_runtime::InstanceLayout::resolve(plan.placement.clone(), tmp.path())?;
+        rustok_runtime::prepare_instance_layout(&layout)?;
+        let cache = layout.deployment_cache_entry(&preparation.payload.artifact_digest)?;
+        // Reject an existing foreign cache entry without repairing or
+        // overwriting it, even though the original staged file is exact.
+        std::fs::create_dir_all(cache.parent().ok_or("missing cache directory")?)?;
+        std::fs::write(&cache, b"foreign preexisting cache entry")?;
+        let invalid_cache = deployment
+            .confirm_distribution_target(&target_db, &request, &proof)
+            .await.expect_err("foreign cached bytes must be refused");
+        assert!(invalid_cache.to_string().contains("invalid monolith"), "{invalid_cache}");
+        assert_eq!(std::fs::read(&cache)?, b"foreign preexisting cache entry");
+        assert_postgres_table_missing(&target_db, "users").await?;
+        std::fs::remove_file(&cache)?;
         deployment
             .confirm_distribution_target(&target_db, &request, &proof)
             .await?;
+        let bytes = std::fs::metadata(&files.monolith)?.len();
+        assert!(rustok_runtime::verified_native_cache_entry(&layout, &preparation.payload.artifact_digest, bytes)?);
+        // Exact re-confirmation reuses the cache without writing another image.
+        let original = std::fs::metadata(&cache)?;
+        deployment.confirm_distribution_target(&target_db, &request, &proof).await?;
+        assert_eq!(std::fs::metadata(&cache)?.modified()?, original.modified()?);
+        assert!(rustok_runtime::verified_native_cache_entry(&layout, &preparation.payload.artifact_digest, bytes)?);
+        let entries = std::fs::read_dir(cache.parent().ok_or("missing cache parent")?)?
+            .collect::<Result<Vec<_>, _>>()?;
+        assert!(!entries.iter().any(|entry| entry.file_name().to_string_lossy().ends_with(".pending")));
 
         let ports = SeaOrmInstallerPorts;
         ports.apply_owner_schema_for_plan(&target_db, &plan).await?;
@@ -833,6 +863,19 @@ exec /bin/sleep 60
         assert!(changed.to_string().contains("does not match the signed Core preparation"), "{changed}");
         assert!(owner.state().await?.desired_id.is_none());
         std::fs::rename(&saved_monolith, &files.monolith)?;
+        let saved_cache = tmp.path().join("cache-original");
+        std::fs::rename(&cache, &saved_cache)?;
+        let missing_cache = deployment.deploy_distribution(&target_db, deploy.clone()).await
+            .expect_err("an installer cannot submit a rollout without the agent cache");
+        assert!(missing_cache.to_string().contains("cache monolith is missing"), "{missing_cache}");
+        assert!(owner.state().await?.desired_id.is_none());
+        std::fs::write(&cache, b"tampered canonical cache")?;
+        let invalid_cache = deployment.deploy_distribution(&target_db, deploy.clone()).await
+            .expect_err("tampered canonical cache must not submit rollout");
+        assert!(invalid_cache.to_string().contains("invalid monolith"), "{invalid_cache}");
+        assert_eq!(std::fs::read(&cache)?, b"tampered canonical cache");
+        assert!(owner.state().await?.desired_id.is_none());
+        std::fs::rename(&saved_cache, &cache)?;
         let stopped = deployment
             .deploy_distribution(&target_db, deploy.clone())
             .await
@@ -873,6 +916,29 @@ exec /bin/sleep 60
                 .contains("Modules accepted the Core rollout")
         );
         assert_eq!(owner.state().await?.desired_id, Some(id));
+        // Now cross the real native agent transport. It must use the cache
+        // populated by PreparedCoreDeployment, not a fixture-side copy.
+        let agent_fixture = native_handoff::Fixture::from_executable_with_tls(files.monolith.clone(), tls.clone())?;
+        let materialization = rustok_runtime::RoleMaterializationRequest {
+            operation_id: id,
+            role: ModuleStaticDistributionRole::Monolith.as_str().into(),
+            bundle_digest: rollout.bundle_root_digest.clone(),
+            artifact_digest: preparation.payload.artifact_digest.clone(),
+        };
+        let prepared_receipt = agent_fixture.prepare_cached(
+            ModuleControlPlane::new(target_db.clone()).static_distribution_agent(), layout.clone(), materialization,
+        ).await?;
+        let after = owner.get(id).await?;
+        let [assignment] = after.assignments.as_slice() else {
+            return Err("agent must retain exactly one monolith assignment".into());
+        };
+        assert_eq!(assignment.phase, ModuleReconciliationPhase::Prepared);
+        assert_eq!(assignment.observation_revision, prepared_receipt.observation_revision);
+        assert_eq!(assignment.candidate_artifact_digest, preparation.payload.artifact_digest);
+        assert!(assignment.health_evidence.is_none());
+        assert_eq!(owner.state().await?.desired_id, Some(id));
+        assert!(owner.state().await?.observed_id.is_none());
+        writeln!(std::io::stdout().lock(), "PASS: independent native agent prepared exact installer-cached monolith; no health or serving observation")?;
         if let (Some(image), Some(identity)) = (&prepared_image, &prepared_identity) {
             rustok_runtime::verify_native_artifact_digest(image, &preparation.payload.artifact_digest)?;
             assert_eq!(receipt.payload.host_composition_revision, identity.composition_revision);

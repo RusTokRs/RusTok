@@ -172,6 +172,7 @@ tokio.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
+rustok-backup-archive = { path = "../rustok-backup-archive" }
 rustok-migrations = { workspace = true, features = ["composition-base"] }
 base64.workspace = true
 chrono.workspace = true
