@@ -232,10 +232,10 @@ portable port and strict GraphQL decoder reject inconsistent or redirected
 responses. The stock [connected CLI](cli/README.md) now reads this report
 using `backup restore-review --archive-sha256 <sha256>` and the shared strict
 transport. [Roundtrip 52228747667](https://github.com/RusTokRs/RusTok/actions/runs/52228747667) on `8e506f9` passed all 38 exact targeted invocations and scoped formatting, including stock CLI native parity, distinct missing archive/passport errors, redirect and malformed-response refusal without output. [Core 52228747895](https://github.com/RusTokRs/RusTok/actions/runs/52228747895) passed both jobs. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52228747667/artifacts/18024480135).
-Both Admin review displays, independently
-signed target/migration preflight and explicit partial admission remain
-pending. [Roundtrip 52162413945](https://github.com/RusTokRs/RusTok/actions/runs/52162413945) on `93c366a` passed all 38 exact targeted invocations and scoped formatting, including the real operator registry review. The first run's fixture expected the wrong internal error code; the canonical error code assertion was corrected without weakening the refusal. [Core 52161648185](https://github.com/RusTokRs/RusTok/actions/runs/52161648185) passed both jobs, including the actual mounted guard. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52162413945/artifacts/17997865363).
-[Admin regression 52161648212](https://github.com/RusTokRs/RusTok/actions/runs/52161648212) on `e97d3f7` passed both owner jobs and all six existing Chromium catalog, schedule and manual scenarios (1.3 minutes); the new review field has not yet been connected to the clients. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52161648212/artifacts/18000325644). Manual holds and non-destructive retention review are available; no removal is exposed.
+Both Admin review displays and the independent signed target/migration preflight now have targeted evidence. Explicit connected partial admission remains pending.
+[Admin 52249435701](https://github.com/RusTokRs/RusTok/actions/runs/52249435701) on `5ec5363` passed both exact owner jobs (including actual compiled Core SSR registration) and all six real Chromium scenarios (54.5 s). Both existing shared grids displayed the exact ordered archive module comparison; the mounted native review, host permission refusal, URL/cursor selection, schedule and manual request replay/cancellation passed. The independent PostgreSQL assertions verified 26 unchanged archives, two schedule revisions, two manual requests, and no claims or publications. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52249435701/artifacts/18034825253).
+ [Roundtrip 52162413945](https://github.com/RusTokRs/RusTok/actions/runs/52162413945) on `93c366a` passed all 38 exact targeted invocations and scoped formatting, including the real operator registry review. The first run's fixture expected the wrong internal error code; the canonical error code assertion was corrected without weakening the refusal. [Core 52161648185](https://github.com/RusTokRs/RusTok/actions/runs/52161648185) passed both jobs, including the actual mounted guard. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52162413945/artifacts/17997865363).
+[Admin regression 52161648212](https://github.com/RusTokRs/RusTok/actions/runs/52161648212) on `e97d3f7` passed both owner jobs and all six existing Chromium catalog, schedule and manual scenarios (1.3 minutes); at that historical revision the new review field was not connected to the clients. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52161648212/artifacts/18000325644). Manual holds and non-destructive retention review are available; no removal is exposed.
 The optional local vault adapter can bind an exact verified physical copy.
 
 [Run 52013775613](https://github.com/RusTokRs/RusTok/actions/runs/52013775613) on `c6999da2` passed all 21 targeted invocations and scoped formatting. The real historical archive and a valid distinct padded archive registered in the independent PostgreSQL 16 catalog. Wrong digest and truncated archive were refused before registration; exact retry, conflicting facts, bounded pagination, direct UPDATE/DELETE/TRUNCATE refusal, reconnect, and stock CLI list/lookup passed. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52013775613/artifacts/17937003583).
@@ -442,17 +442,19 @@ and exact published worker status. [Redacted evidence](https://github.com/RusTok
 
 ## Known limitations / pending implementation
 
-The CLI/connected Admin module comparison is implemented; actual browser
-review acceptance remains pending. The offline full/named-partial pre-import
+The CLI/connected Admin module comparison is implemented and verified in the
+embedded CSR and external Next browser profile. The offline full/named-partial pre-import
 history review has targeted physical PostgreSQL evidence. Signed target
 history inspection now compares the exact declared roster to the real
 native registry and canonical signed migration inventory without database
-access (targeted CI pending). The target migration inventory now explicitly
+access (targeted CI passed). The target migration inventory now explicitly
 declares shared-schema contributors such as Flex in Core; its separately
 reviewed schema-only roster is not phantom runtime membership. The
 historical contributor history still needs exact target/source evidence.
 Unexplained contributors and named exclusions of retained shared schema
 are refused.
+[Roundtrip 52251676681](https://github.com/RusTokRs/RusTok/actions/runs/52251676681) on `f5edd6a` passed all 38 exact targeted invocations and scoped formatting. The historical schema-only fixture verified fresh isolated import and two forward steps, preserved original rows, journal timestamps and object hash, and refused unexplained or forged contributors before database creation. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52251676681/artifacts/18031924272).
+[Installer CLI 52251676752](https://github.com/RusTokRs/RusTok/actions/runs/52251676752) on `f5edd6a` passed all 16 exact invocations, including the actual linked Core signed history review with Flex schema-only, contradictory roster and named exclusion refusal, stock base inspection/status dispatch against disposable PostgreSQL, and scoped formatting. The combined review was exercised by the linked owner test, not a standalone stock combined-command invocation.
 Connected signed owner admission and changed Standard binding pre-import
 remain pending.
 

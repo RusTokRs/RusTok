@@ -113,12 +113,14 @@ independent control-schema health diagnostic are verified. The
 records targeted evidence for scheduled/manual capture, physical verified
 archive publication and isolated restore, connected CLI and both Admin
 catalog/schedule/manual actions. Both Admins use the existing RusTok grid/table
-components. Module review is source-wired; browser review evidence is pending.
-The offline pre-import full/partial migration review has targeted evidence;
-the signed target/complete registered roster comparison is source-wired.
-The canonical target inventory now explicitly separates the shared Flex
-schema contributor in Core from standalone runtime registration; targeted
-verification remains pending.
+components. Both module review displays passed six targeted real Chromium
+scenarios together with the catalog, schedule and manual actions.
+The offline pre-import full/partial migration review and the signed
+target/complete registered roster comparison passed targeted verification.
+The canonical target inventory separates the shared Flex schema contributor
+in Core from standalone runtime registration; signed linked Core and physical
+isolated historical archive verification passed. See the owner plan for
+exact CI revisions and outcomes.
 Current operator restore admission, retention execution, full recovery
 verification and explicitly authorized cutover remain open. Do not wait for
 broader e-commerce expansion or claim update rollback as data restoration.

@@ -695,5 +695,7 @@ registration. The canonical migration export explicitly declares this
 schema-only contributor, bound by the signed target inventory digest. The
 actual review compares its exact distinct roster; a registered module
 cannot be hidden as schema-only and an unexplained contributor or named
-schema exclusion fails. Targeted Installer CLI and Backup Roundtrip
-evidence is pending.
+schema exclusion fails.
+
+[Installer CLI 52251676752](https://github.com/RusTokRs/RusTok/actions/runs/52251676752) on `f5edd6a` passed all 16 exact invocations, including the actual linked Core signed history review with Flex schema-only, contradictory roster and named exclusion refusal, stock base inspection/status dispatch against disposable PostgreSQL, and scoped formatting. The combined review was exercised by the linked owner test, not a standalone stock combined-command invocation.
+[Roundtrip 52251676681](https://github.com/RusTokRs/RusTok/actions/runs/52251676681) on `f5edd6a` passed all 38 exact targeted invocations and scoped formatting. The historical schema-only fixture verified fresh isolated import and two forward steps, preserved original rows, journal timestamps and object hash, and refused unexplained or forged contributors before database creation. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52251676681/artifacts/18031924272).
