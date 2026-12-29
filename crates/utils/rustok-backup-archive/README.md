@@ -277,7 +277,8 @@ a proposed target composition.
 - `migration-plan.json`: exact exported migration-owner inventory from
   `export-migration-plan`.
 - `migration-source-report.json`: the matching canonical report from
-  [`xtask migrations bind-inventory`](../../../xtask/README.md#migration-consolidation-commands),
+  [`xtask migrations bind-inventory`](../../../xtask/README.md#migration-consolidation-commands)
+  or [`bind-observed-inventory`](../../../xtask/README.md#bind-one-observed-standard-backup-composition),
   including the exported inventory hash, per-step declaration and local
   source input digest. Both files are required when the source report is
   supplied. The archive tool checks exact inventory and declaration binding,
@@ -1139,7 +1140,21 @@ application database is available. Use
 and compare the hashes; the pages contain only compiled native membership,
 not tenant enablement. The archive reader still needs an independently
 bound local migration source report to review applied source identity.
-No observation alone establishes a stock-to-stock recovery result.
+For a freshly built Standard CLI, the
+[local source binder](../../../xtask/README.md#bind-one-observed-standard-backup-composition)
+now produces the ordered `migration-source-report.json` from the selected
+binary, its Cargo dep-info and exact Git source. Its nested `observation`
+contains the corresponding exact plan and registry bytes; do not reserialize
+either string. It requires complete unique local source-link coverage and
+reports historical compiler reads and transitive build-input verification
+as unverified. The [focused stock acceptance entrypoint](../../../scripts/verify/verify-backup-stock-composition.sh)
+builds the real selected CLIs and migrators together, then runs the exact
+ignored `stock_core_archive_imports_and_reviews_on_digital_case` integration
+test against two independent fixture PostgreSQL 16 clusters. It requires a
+fresh Core journal, real archive data and file restoration, and matching
+read-only Digital Case pre-import and receipt-bound reviews. Dedicated
+targeted CI is pending; no local report alone establishes a physical recovery
+result, and this fixture does not issue a signed migration or serving permit.
 
 [Installer CLI 52372034585](https://github.com/RusTokRs/RusTok/actions/runs/52372034585) on `27c25a3` passed all 16 exact targeted invocations and scoped formatting, including actual linked Core offline observation, deterministic exact registry/plan bytes and hashes, real archive reader and migration-name preview, signed target parity, empty registry and unsupported-option refusal, explicit-target descriptor, and stock signed base CLI dispatch. The observed journal is a fixture, not a physical stock capture; standalone observer and combined-command subprocess evidence remain separate.
 [Roundtrip 52372034691](https://github.com/RusTokRs/RusTok/actions/runs/52372034691) on `27c25a3` passed all 38 exact targeted invocations and scoped formatting, including actual isolated PostgreSQL and Local Storage forward/retry/partial regressions and stock migration exporter/review. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52372034691/artifacts/18085060075).

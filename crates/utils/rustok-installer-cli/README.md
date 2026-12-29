@@ -704,6 +704,9 @@ sources. Use the reviewed manifest and separately bound
 `migration-source-report.json` for the real archive and full history
 candidate. This observation does not assert installed data, source/build
 provenance, current release authorization, or permission to restore.
+The [local Standard source binder](../../../xtask/README.md#bind-one-observed-standard-backup-composition)
+runs this observer on a selected freshly built CLI and attaches checked
+Git source evidence, without claiming a signed or historical build attestation.
 All authority flags are false.
 
 ### Bind a reviewed archive history to the signed target

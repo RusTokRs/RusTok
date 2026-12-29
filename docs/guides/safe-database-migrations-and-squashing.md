@@ -287,6 +287,10 @@ workspace path list to the same build identity as the exporter and inventory.
 `bind-inventory` can verify that retained list and reject declarations for
 files absent from the selected compiler observation. This recheck uses files
 from the completed run and needs no PostgreSQL replay.
+The separate [observed Standard backup source binder](../../xtask/README.md#bind-one-observed-standard-backup-composition)
+collects local source evidence from one freshly built CLI and its adjacent
+dep-info without requiring a consolidation replay. It does not provide
+fresh-install equivalence or replace any consolidation admission gate.
 The `registry-inputs` command also reuses that build evidence to check the
 selected crates.io cache archives against the committed `Cargo.lock` and
 the extracted files against those archives. It records the cache bytes

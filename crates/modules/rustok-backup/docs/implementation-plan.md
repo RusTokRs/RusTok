@@ -565,6 +565,30 @@ from two actual stock distributions. Targeted CI passed.
 
 [Installer CLI 52372034585](https://github.com/RusTokRs/RusTok/actions/runs/52372034585) on `27c25a3` passed all 16 exact targeted invocations and scoped formatting, including actual linked Core offline observation, deterministic exact registry/plan bytes and hashes, real archive reader and migration-name preview, signed target parity, empty registry and unsupported-option refusal, explicit-target descriptor, and stock signed base CLI dispatch. The observed journal is a fixture, not a physical stock capture; standalone observer and combined-command subprocess evidence remain separate.
 [Roundtrip 52372034691](https://github.com/RusTokRs/RusTok/actions/runs/52372034691) on `27c25a3` passed all 38 exact targeted invocations and scoped formatting, including actual isolated PostgreSQL and Local Storage forward/retry/partial regressions and stock migration exporter/review. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52372034691/artifacts/18085060075).
-Repository Rules 52372034679 passed; global formatting 52372034717 reported only concurrent Forum/Distribution paths. Separately bind
-local migration source evidence from each stock build and capture the
-physical source; then run the combined stock target preflight.
+Repository Rules 52372034679 passed; global formatting 52372034717 reported only concurrent Forum/Distribution paths.
+
+Local source binding increment: `xtask migrations bind-observed-inventory`
+runs the selected Standard CLI offline, validates the registry/inventory
+bytes, observes the adjacent Cargo dep-info and checks the exact Git checkout
+before and after fingerprinting, comparing the compiler-observed tracked
+files byte-for-byte and by mode with Git. Every migration requires a unique
+observed local Rust source and checked links. The feature-derived Standard marker
+implementation is isolated from unrelated composition sources; its name,
+execution and order are unchanged. The report is compatible with the
+archive's existing local-source reader, retains the exact observation
+strings, and has no restore/serving authority or historical compiler-read
+attestation. Consolidation equivalence and signature gates are unchanged.
+The focused stock acceptance script and ignored archive integration test
+now prepare fresh independently compiled Core and Digital Case CLIs and
+migrators, validate the actual migration journal against the Core inventory,
+capture a tenant row and permanent object, review the target before import,
+restore the original data and file to the independent fixture cluster and
+repeat the receipt-bound review through the actual Digital Case migrator.
+They require the original journal timestamps, exclusion of post-capture
+changes, a retained source marker, a deferred target marker, matching
+pending data steps and no serving/migration authority. The dedicated
+[CI entrypoint](../../../../scripts/verify/verify-backup-stock-composition.sh)
+is implemented but has not yet been scheduled or executed. Existing
+Roundtrip regressions also compile the new ignored stock test. Signed
+target execution, independent recovery verification and connected serving
+admission remain subsequent gates.

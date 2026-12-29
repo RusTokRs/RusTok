@@ -12,11 +12,13 @@ use std::{
 mod discovery;
 mod inventory;
 mod local_links;
+mod observed;
 mod registry;
 
 pub(super) use discovery::{compiler_sources, discover};
 pub(super) use discovery::{normalize as normalize_dep_path, parse_dep_info};
 pub(super) use inventory::bind_inventory;
+pub(super) use observed::bind_observed_inventory;
 pub(super) use registry::{
     ExternalPackage, RegistryVerification, registry_inputs, verify_registry_cache,
 };
