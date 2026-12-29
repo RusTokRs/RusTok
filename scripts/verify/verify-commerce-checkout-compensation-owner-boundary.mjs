@@ -18,7 +18,9 @@ const retained = read('crates/modules/rustok-commerce/src/services/checkout_comp
 const mounted = `${facade}\n${retained}`;
 const order = read('crates/modules/rustok-order/ports/src/checkout.rs');
 const orderNative = read('crates/modules/rustok-order/src/checkout_compensation.rs');
-const payment = read('crates/modules/rustok-payment/src/checkout_compensation.rs');
+const payment = read('crates/modules/rustok-payment/ports/src/checkout_compensation.rs');
+const paymentNative = read('crates/modules/rustok-payment/src/checkout_compensation.rs');
+requireText(paymentNative, 'impl CheckoutPaymentCompensationPort for InProcessCheckoutPaymentCompensationPort', 'native selected Payment implementation');
 const inventory = read('crates/modules/rustok-inventory/ports/src/lib.rs');
 
 requireText(
@@ -37,7 +39,7 @@ forbidText(
 
 for (const marker of [
   'include!("checkout_compensation_owner_ports.rs");',
-  'use super::rustok_payment_shim as rustok_payment;',
+  'mod payment_compensation_boundary {',
   'use super::rustok_order_shim as rustok_order;',
   'use super::rustok_inventory_shim as rustok_inventory;',
   'wrap_checkout_payment_compensation_port(',

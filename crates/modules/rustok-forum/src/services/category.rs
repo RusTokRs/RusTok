@@ -173,7 +173,8 @@ impl CategoryService {
         txn: &DatabaseTransaction,
         storage: StorageScope,
     ) -> ForumResult<Vec<forum_category::Model>> {
-        let categories = storage.rows::<forum_category::Entity>()
+        let categories = storage
+            .rows::<forum_category::Entity>()
             .order_by_asc(forum_category::Column::Id)
             .limit(MAX_FORUM_CATEGORY_TREE_NODES + 1)
             .all(txn)

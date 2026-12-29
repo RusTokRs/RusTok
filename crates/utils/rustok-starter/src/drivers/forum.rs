@@ -44,7 +44,7 @@ pub async fn import_forum_categories(
     // Load existing categories through the canonical CategoryService tree
     let existing_tree = cat_service
         .tree(
-            tenant_id,
+            storage,
             security.clone(),
             CategoryTreeQuery {
                 locale: Some(locale.to_string()),

@@ -86,6 +86,12 @@ projection invalidation to the admitted `StorageScope`. The owner builds the
 response inside that transaction. GraphQL accepts `input` for create and
 `id` and `input` for update. REST and Starter import use the same owner.
 
+Category archive, delete and restore use the same admitted binding for the
+subtree, lifecycle rows and invalidation. GraphQL accepts `categoryId` for
+archive and restore and `id` for delete. Archived routes and redirects become
+visible again after restore. A repeated archive or restore preserves the
+current state without publishing a new invalidation.
+
 ### FORUM-21Q reply-branch fork owner
 
 The [fork owner contract](../contracts/forum-topic-fork-owner.json) preserves

@@ -1,5 +1,5 @@
 use rustok_api::{PLATFORM_FALLBACK_LOCALE, PortActor, PortContext, PortError, PortErrorKind};
-use rustok_cart::PreparedCartCheckoutSnapshot;
+use rustok_cart_ports::PreparedCartCheckoutSnapshot;
 use rustok_core::events::TransactionalEventBus;
 use rustok_inventory_ports::{
     InventoryIdentityReservationReleaseRequest, InventoryIdentityReservationRequest,

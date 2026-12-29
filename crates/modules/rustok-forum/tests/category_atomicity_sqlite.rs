@@ -192,9 +192,7 @@ END
     )
     .await?;
 
-    let failed_archive = service
-        .delete(storage, category.id, admin_security())
-        .await;
+    let failed_archive = service.delete(storage, category.id, admin_security()).await;
     assert!(
         failed_archive.is_err(),
         "forced lifecycle failure must make category deletion/archive fail"
@@ -210,7 +208,8 @@ END
         "normal category deletion must preserve translations"
     );
     assert!(
-        storage.rows::<forum_category_lifecycle::Entity>()
+        storage
+            .rows::<forum_category_lifecycle::Entity>()
             .filter(forum_category_lifecycle::Column::CategoryId.eq(category.id))
             .one(&db)
             .await?
@@ -224,7 +223,8 @@ END
         .delete(storage, category.id, admin_security())
         .await?;
     assert!(
-        storage.rows::<forum_category_lifecycle::Entity>()
+        storage
+            .rows::<forum_category_lifecycle::Entity>()
             .filter(forum_category_lifecycle::Column::CategoryId.eq(category.id))
             .one(&db)
             .await?

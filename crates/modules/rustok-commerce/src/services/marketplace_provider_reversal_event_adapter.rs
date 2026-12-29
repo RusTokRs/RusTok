@@ -8,10 +8,16 @@ use rust_decimal::Decimal;
 use rustok_marketplace_balance_ports::{
     MarketplaceLedgerReversalKind, MarketplaceLedgerReversalLineInput,
 };
-use rustok_payment::{
-    PROVIDER_EVENT_PROCESSED, PaymentProviderEventApplyError, PaymentProviderEventContext,
-    PaymentProviderEventJournal, PaymentProviderEventSnapshot,
-    PaymentProviderProcessedEventObserver, PaymentProviderWebhookResult, PaymentService,
+use rustok_payment_ports::{
+    PAYMENT_REVERSAL_CHARGEBACK_COMPLETED as CHARGEBACK_COMPLETED_EVENT,
+    PAYMENT_REVERSAL_EVENT_PAGE_LIMIT as MAX_ADAPT_ITEMS,
+    PAYMENT_REVERSAL_REFUND_COMPLETED as REFUND_COMPLETED_EVENT, PaymentAdminReadPort,
+    PaymentCollectionStatusKind, PaymentProviderEventApplyError, PaymentProviderEventContext,
+    PaymentProviderEventReadPort, PaymentProviderEventSnapshot,
+    PaymentProviderProcessedEventObserver, PaymentProviderWebhookResult,
+    ProcessedPaymentReversalPageRequest, RefundStatusKind, is_payment_reversal_event_type,
+    validate_payment_provider_observation, validate_processed_payment_reversal_event,
+    validate_processed_payment_reversal_page,
 };
 use sea_orm::{ColumnTrait, Condition, DatabaseConnection, EntityTrait, QueryFilter, QuerySelect};
 use serde::{Deserialize, Serialize};
@@ -23,10 +29,6 @@ use super::{
     IngestMarketplaceReversalEvent, MarketplaceReversalEventInboxError,
     MarketplaceReversalEventInboxService,
 };
-
-const REFUND_COMPLETED_EVENT: &str = "refund.completed";
-const CHARGEBACK_COMPLETED_EVENT: &str = "chargeback.completed";
-const MAX_ADAPT_ITEMS: u64 = 200;
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct MarketplaceProviderReversalAdaptReport {
@@ -50,8 +52,8 @@ pub enum MarketplaceProviderReversalEventAdapterError {
     Ineligible(String),
     #[error("payment provider event normalized reversal facts are invalid: {0}")]
     Validation(String),
-    #[error(transparent)]
-    Payment(#[from] rustok_payment::PaymentError),
+    #[error("marketplace reversal selected Payment read failed (retryable={retryable})")]
+    PaymentOwnerRead { retryable: bool },
     #[error(transparent)]
     Inbox(#[from] MarketplaceReversalEventInboxError),
     #[error(transparent)]
@@ -61,12 +63,12 @@ pub enum MarketplaceProviderReversalEventAdapterError {
 impl MarketplaceProviderReversalEventAdapterError {
     pub fn retryable(&self) -> bool {
         match self {
-            Self::Payment(rustok_payment::PaymentError::Database(_))
-            | Self::Database(_)
+            Self::Database(_)
             | Self::Inbox(MarketplaceReversalEventInboxError::Database(_))
             | Self::Inbox(MarketplaceReversalEventInboxError::Busy(_)) => true,
             Self::Inbox(error) => error.retryable(),
-            Self::Ineligible(_) | Self::Validation(_) | Self::Payment(_) => false,
+            Self::PaymentOwnerRead { retryable } => *retryable,
+            Self::Ineligible(_) | Self::Validation(_) => false,
         }
     }
 
@@ -74,10 +76,13 @@ impl MarketplaceProviderReversalEventAdapterError {
         match self {
             Self::Ineligible(_) => "marketplace_reversal_adapter.ineligible".to_string(),
             Self::Validation(_) => "marketplace_reversal_adapter.validation".to_string(),
-            Self::Payment(rustok_payment::PaymentError::Database(_)) | Self::Database(_) => {
-                "marketplace_reversal_adapter.storage_unavailable".to_string()
+            Self::Database(_) => "marketplace_reversal_adapter.storage_unavailable".to_string(),
+            Self::PaymentOwnerRead { retryable: true } => {
+                "marketplace_reversal_adapter.payment_owner_unavailable".to_string()
             }
-            Self::Payment(_) => "marketplace_reversal_adapter.payment_conflict".to_string(),
+            Self::PaymentOwnerRead { retryable: false } => {
+                "marketplace_reversal_adapter.payment_owner_conflict".to_string()
+            }
             Self::Inbox(error) => error.code(),
         }
     }
@@ -87,8 +92,7 @@ pub type MarketplaceProviderReversalEventAdapterResult<T> =
     Result<T, MarketplaceProviderReversalEventAdapterError>;
 
 pub struct MarketplaceProviderReversalEventAdapter {
-    db: DatabaseConnection,
-    payment_service: PaymentService,
+    payment_read: Option<Arc<dyn PaymentAdminReadPort>>,
     inbox: MarketplaceReversalEventInboxService,
 }
 
@@ -96,11 +100,11 @@ impl MarketplaceProviderReversalEventAdapter {
     pub fn new(
         db: DatabaseConnection,
         financial_port: Arc<dyn rustok_marketplace_ports::MarketplaceFinancialCommandPort>,
+        payment_read: Option<Arc<dyn PaymentAdminReadPort>>,
     ) -> Self {
         Self {
-            payment_service: PaymentService::new(db.clone()),
+            payment_read,
             inbox: MarketplaceReversalEventInboxService::new(db.clone(), financial_port),
-            db,
         }
     }
 
@@ -126,14 +130,11 @@ impl MarketplaceProviderReversalEventAdapter {
         if !is_supported_event(event_type) {
             return Ok(None);
         }
-        if !event.signature_verified || event.status != PROVIDER_EVENT_PROCESSED {
-            return Err(MarketplaceProviderReversalEventAdapterError::Ineligible(
-                format!(
-                    "provider event {} must be signature verified and processed, status={}",
-                    event.id, event.status
-                ),
-            ));
-        }
+        validate_processed_payment_reversal_event(event).map_err(|_| {
+            MarketplaceProviderReversalEventAdapterError::Ineligible(
+                "Payment event is not a verified processed reversal".to_string(),
+            )
+        })?;
         let metadata = event.event_metadata.clone().ok_or_else(|| {
             MarketplaceProviderReversalEventAdapterError::Validation(format!(
                 "provider event {} has no normalized metadata",
@@ -165,38 +166,6 @@ impl MarketplaceProviderReversalEventAdapter {
         .map(Some)
     }
 
-    pub async fn adapt_pending(
-        &self,
-        limit: u64,
-    ) -> MarketplaceProviderReversalEventAdapterResult<MarketplaceProviderReversalAdaptReport> {
-        tracing::debug!(
-            limit = limit,
-            "MarketplaceProviderReversalEventAdapter::adapt_pending entry"
-        );
-        let candidates = select_pending_reversal_candidates(&self.db, limit, false).await?;
-        let mut report = MarketplaceProviderReversalAdaptReport {
-            selected: candidates.len(),
-            ..Default::default()
-        };
-        for event in candidates {
-            match self.ingest_provider_event(&event).await {
-                Ok(Some(_)) => report.adapted += 1,
-                Ok(None) => report.ignored += 1,
-                Err(error) => {
-                    report.failed += 1;
-                    report
-                        .failures
-                        .push(MarketplaceProviderReversalAdaptFailure {
-                            provider_event_id: event.id,
-                            retryable: error.retryable(),
-                            message: error.to_string(),
-                        });
-                }
-            }
-        }
-        Ok(report)
-    }
-
     async fn ingest_normalized(
         &self,
         context: PaymentProviderEventContext,
@@ -209,6 +178,11 @@ impl MarketplaceProviderReversalEventAdapter {
                 format!("unsupported normalized event `{}`", event.event_type),
             ));
         }
+        validate_payment_provider_observation(&context, &event).map_err(|_| {
+            MarketplaceProviderReversalEventAdapterError::Validation(
+                "normalized provider event does not match owner callback identity".to_string(),
+            )
+        })?;
         let metadata = event.metadata.as_object().ok_or_else(|| {
             MarketplaceProviderReversalEventAdapterError::Validation(
                 "normalized provider event metadata must be an object".to_string(),
@@ -218,14 +192,30 @@ impl MarketplaceProviderReversalEventAdapter {
         let amount = parse_decimal(metadata, "amount")?;
         let normalized_currency = parse_currency_map(metadata, "currency_code")?;
 
+        let read_context = super::marketplace_payment_read::payment_read_context(
+            context.tenant_id,
+            format!("marketplace-reversal:{}", context.event_id),
+            context.event_id,
+            None,
+            None,
+        );
+        let read_failure = |error: rustok_api::PortError| {
+            MarketplaceProviderReversalEventAdapterError::PaymentOwnerRead {
+                retryable: error.retryable,
+            }
+        };
         let (kind, source_id, collection_id) = match event.event_type.as_str() {
             REFUND_COMPLETED_EVENT => {
                 let refund_id = parse_uuid_map(metadata, "refund_id")?;
-                let refund = self
-                    .payment_service
-                    .get_refund(context.tenant_id, refund_id)
-                    .await?;
-                if refund.status != "refunded"
+                let refund = super::marketplace_payment_read::read_refund(
+                    self.payment_read.as_deref(),
+                    read_context.clone(),
+                    context.tenant_id,
+                    refund_id,
+                )
+                .await
+                .map_err(read_failure)?;
+                if refund.status_kind() != RefundStatusKind::Refunded
                     || refund.amount != amount
                     || !refund
                         .currency_code
@@ -267,21 +257,21 @@ impl MarketplaceProviderReversalEventAdapter {
             }
         };
 
-        let collection = self
-            .payment_service
-            .get_collection(context.tenant_id, collection_id)
-            .await?;
+        let collection = super::marketplace_payment_read::read_collection(
+            self.payment_read.as_deref(),
+            read_context,
+            context.tenant_id,
+            collection_id,
+        )
+        .await
+        .map_err(read_failure)?;
         let order_id = collection.order_id.ok_or_else(|| {
             MarketplaceProviderReversalEventAdapterError::Validation(format!(
                 "payment collection {} has no order identity",
                 collection.id
             ))
         })?;
-        if collection
-            .provider_id
-            .as_deref()
-            .is_some_and(|provider| provider != context.provider_id.as_str())
-        {
+        if collection.provider_id.as_deref() != Some(context.provider_id.as_str()) {
             return Err(MarketplaceProviderReversalEventAdapterError::Validation(
                 format!(
                     "provider event {} belongs to another payment provider",
@@ -304,8 +294,23 @@ impl MarketplaceProviderReversalEventAdapter {
                 ),
             ));
         }
+        if kind == MarketplaceLedgerReversalKind::Refund
+            && !collection.refunds.iter().any(|refund| {
+                refund.id == source_id
+                    && refund.status_kind() == RefundStatusKind::Refunded
+                    && refund.amount == amount
+                    && refund
+                        .currency_code
+                        .eq_ignore_ascii_case(&normalized_currency)
+            })
+        {
+            return Err(MarketplaceProviderReversalEventAdapterError::Validation(
+                "selected collection does not attest the completed refund".into(),
+            ));
+        }
         if kind == MarketplaceLedgerReversalKind::Chargeback
-            && (collection.status != "captured" || amount > collection.captured_amount)
+            && (collection.status_kind() != PaymentCollectionStatusKind::Captured
+                || amount > collection.captured_amount)
         {
             return Err(MarketplaceProviderReversalEventAdapterError::Validation(
                 format!(
@@ -362,7 +367,9 @@ impl PaymentProviderProcessedEventObserver for MarketplaceProviderReversalEventA
             .map_err(|error| {
                 PaymentProviderEventApplyError::new(
                     error.code(),
-                    error.to_string(),
+                    super::marketplace_provider_reversal_backfill::safe_reversal_adapter_message(
+                        &error,
+                    ),
                     error.retryable(),
                 )
             })
@@ -379,7 +386,7 @@ struct NormalizedMarketplaceReversalFacts {
     lines: Vec<MarketplaceLedgerReversalLineInput>,
 }
 
-fn has_marketplace_reversal(metadata: &Value) -> bool {
+pub(super) fn has_marketplace_reversal(metadata: &Value) -> bool {
     metadata.as_object().is_some_and(|object| {
         object.contains_key("marketplace_reversal")
             || object
@@ -449,30 +456,37 @@ fn parse_reversal_facts(
 
 pub(super) async fn select_pending_reversal_candidates(
     db: &DatabaseConnection,
+    selected_reader: Option<&dyn PaymentProviderEventReadPort>,
     limit: u64,
-    exclude_blocked_failures: bool,
 ) -> MarketplaceProviderReversalEventAdapterResult<Vec<PaymentProviderEventSnapshot>> {
     let target = limit.clamp(1, MAX_ADAPT_ITEMS) as usize;
-    let journal = PaymentProviderEventJournal::new(db.clone());
+    let reader = selected_reader.ok_or(
+        MarketplaceProviderReversalEventAdapterError::PaymentOwnerRead { retryable: true },
+    )?;
     let mut cursor = None;
     let mut selected = Vec::with_capacity(target);
     let now = Utc::now().fixed_offset();
 
     while selected.len() < target {
-        let batch = journal
-            .list_processed_events_by_types(
-                &[REFUND_COMPLETED_EVENT, CHARGEBACK_COMPLETED_EVENT],
-                cursor,
-                MAX_ADAPT_ITEMS,
-            )
-            .await?;
+        let request = ProcessedPaymentReversalPageRequest {
+            after: cursor,
+            limit: MAX_ADAPT_ITEMS,
+        };
+        let batch = reader
+            .list_processed_reversal_page(request.clone())
+            .await
+            .map_err(
+                |error| MarketplaceProviderReversalEventAdapterError::PaymentOwnerRead {
+                    retryable: error.retryable,
+                },
+            )?;
+        cursor = validate_processed_payment_reversal_page(&request, &batch).map_err(|_| {
+            MarketplaceProviderReversalEventAdapterError::PaymentOwnerRead { retryable: false }
+        })?;
         if batch.is_empty() {
             break;
         }
         let batch_len = batch.len() as u64;
-        cursor = batch
-            .last()
-            .and_then(|event| event.processed_at.map(|ts| (ts, event.id)));
 
         let matching: Vec<PaymentProviderEventSnapshot> = batch
             .into_iter()
@@ -502,7 +516,7 @@ pub(super) async fn select_pending_reversal_candidates(
                     .into_iter()
                     .collect();
 
-            let blocked_failures: HashSet<(Uuid, Uuid)> = if exclude_blocked_failures {
+            let blocked_failures: HashSet<(Uuid, Uuid)> = {
                 let blocked_condition = Condition::any()
                     .add(
                         crate::entities::marketplace_reversal_adaptation_failure::Column::Status
@@ -534,8 +548,6 @@ pub(super) async fn select_pending_reversal_candidates(
                     .await?
                     .into_iter()
                     .collect()
-            } else {
-                HashSet::new()
             };
 
             for event in matching {
@@ -559,10 +571,7 @@ pub(super) async fn select_pending_reversal_candidates(
 }
 
 fn is_supported_event(event_type: &str) -> bool {
-    matches!(
-        event_type,
-        REFUND_COMPLETED_EVENT | CHARGEBACK_COMPLETED_EVENT
-    )
+    is_payment_reversal_event_type(event_type)
 }
 
 fn reversal_line_total(
@@ -678,5 +687,106 @@ mod tests {
             Value::String(Uuid::new_v4().to_string()),
         );
         assert!(parse_uuid_map(&valid_map, "reversal_id").is_ok());
+    }
+
+    struct PagedEventReader {
+        calls: std::sync::Mutex<Vec<ProcessedPaymentReversalPageRequest>>,
+        pages: std::sync::Mutex<std::collections::VecDeque<Vec<PaymentProviderEventSnapshot>>>,
+    }
+
+    #[async_trait]
+    impl PaymentProviderEventReadPort for PagedEventReader {
+        async fn find_processed_reversal_event(
+            &self,
+            _: rustok_api::PortContext,
+            _: Uuid,
+        ) -> Result<Option<PaymentProviderEventSnapshot>, rustok_api::PortError> {
+            unreachable!("worker scan cannot use point lookup")
+        }
+        async fn list_processed_reversal_page(
+            &self,
+            request: ProcessedPaymentReversalPageRequest,
+        ) -> Result<Vec<PaymentProviderEventSnapshot>, rustok_api::PortError> {
+            self.calls.lock().unwrap().push(request);
+            Ok(self.pages.lock().unwrap().pop_front().unwrap())
+        }
+    }
+
+    fn event_row(id: u128, tenant: Uuid, marketplace: bool) -> PaymentProviderEventSnapshot {
+        PaymentProviderEventSnapshot {
+            id: Uuid::from_u128(id),
+            tenant_id: tenant,
+            provider_id: "manual".into(),
+            delivery_id: format!("delivery-{id}"),
+            idempotency_key: format!("replay-{id}"),
+            signature_verified: true,
+            status: rustok_payment_ports::PROVIDER_EVENT_PROCESSED.into(),
+            event_type: Some(REFUND_COMPLETED_EVENT.into()),
+            external_reference: None,
+            event_metadata: Some(if marketplace {
+                serde_json::json!({"marketplace_reversal": {}})
+            } else {
+                serde_json::json!({})
+            }),
+            processed_at: Some(DateTime::parse_from_rfc3339("2026-12-01T00:00:00Z").unwrap()),
+        }
+    }
+
+    #[tokio::test]
+    async fn selected_worker_advances_full_filtered_page_and_rejects_bad_proof() {
+        use sea_orm::{ConnectionTrait, DatabaseBackend, Schema};
+        let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
+        let backend = DatabaseBackend::Sqlite;
+        let schema = Schema::new(backend);
+        db.execute_raw(backend.build(
+            &schema.create_table_from_entity(
+                crate::entities::marketplace_reversal_event_inbox::Entity,
+            ),
+        ))
+        .await
+        .unwrap();
+        db.execute_raw(backend.build(&schema.create_table_from_entity(
+            crate::entities::marketplace_reversal_adaptation_failure::Entity,
+        )))
+        .await
+        .unwrap();
+        let tenant = Uuid::new_v4();
+        let first: Vec<_> = (1..=MAX_ADAPT_ITEMS)
+            .map(|id| event_row(id as u128, tenant, false))
+            .collect();
+        let expected_cursor = (
+            first.last().unwrap().processed_at.unwrap(),
+            first.last().unwrap().id,
+        );
+        let second = event_row(MAX_ADAPT_ITEMS as u128 + 1, tenant, true);
+        let reader = PagedEventReader {
+            calls: Default::default(),
+            pages: std::sync::Mutex::new([first, vec![second.clone()]].into()),
+        };
+        assert_eq!(
+            select_pending_reversal_candidates(&db, Some(&reader), 1)
+                .await
+                .unwrap(),
+            vec![second.clone()]
+        );
+        let calls = reader.calls.lock().unwrap();
+        assert_eq!(calls.len(), 2);
+        assert_eq!(calls[1].after, Some(expected_cursor));
+        drop(calls);
+        let malformed = PagedEventReader {
+            calls: Default::default(),
+            pages: std::sync::Mutex::new([vec![second.clone(), second]].into()),
+        };
+        let disconnected = DatabaseConnection::default();
+        assert!(matches!(
+            select_pending_reversal_candidates(&disconnected, Some(&malformed), 1).await,
+            Err(
+                MarketplaceProviderReversalEventAdapterError::PaymentOwnerRead { retryable: false }
+            )
+        ));
+        assert!(matches!(
+            select_pending_reversal_candidates(&disconnected, None, 1).await,
+            Err(MarketplaceProviderReversalEventAdapterError::PaymentOwnerRead { retryable: true })
+        ));
     }
 }

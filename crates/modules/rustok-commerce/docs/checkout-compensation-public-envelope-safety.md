@@ -66,6 +66,12 @@ leaves `CheckoutCompensationError::Boundary` and
 The broader ecommerce correlation-safe mapper and non-`PortError` public-envelope
 task remains open.
 
+The subsequent public-contract cut retired the native Commerce Payment
+orchestration/error type and moved Payment/Order compensation to selected
+owner ports. This original review's open native-error items are historical;
+the current selected boundary and its regressions are recorded in the module
+implementation plan.
+
 ## Evidence
 
 - `crates/modules/rustok-commerce/contracts/evidence/checkout-compensation-public-envelope-safety-source-review.json`

@@ -397,37 +397,128 @@ impl CatalogService {
                 ),
                 None => None,
             };
+            let publication = if brand_id.is_none()
+                && axis_selection.is_empty()
+                && publication_days::eligible(&list_query)
+            {
+                configure_catalog_read_sql(&tx, sql_deadline).await?;
+                publication_days::locate(
+                    &tx,
+                    tenant_id,
+                    public_channel_slug,
+                    list_query.sort_direction,
+                    offset,
+                    per_page,
+                )
+                .await?
+            } else {
+                None
+            };
             let total = if let Some(prices) = &price_snapshot {
                 query = query.filter(storefront_price_membership(prices));
                 prices.len() as u64
+            } else if let Some(window) = &publication {
+                window.total()?
             } else {
                 configure_catalog_read_sql(&tx, sql_deadline).await?;
                 query.clone().count(&tx).await?
             };
-            let query = match (list_query.sort_by, list_query.sort_direction) {
-                (StorefrontProductSortBy::PublishedAt, StorefrontProductSortDirection::Asc) => {
-                    query
-                        .order_by_asc(entities::product::Column::PublishedAt)
-                        .order_by_asc(entities::product::Column::CreatedAt)
-                        .order_by_asc(entities::product::Column::Id)
+            // Count and rows share a snapshot. Read from the nearer end, reversing
+            // every sort key (including the unique ID) and only the returned page.
+            let products = if offset >= total {
+                Vec::new()
+            } else {
+                let remaining = total - offset;
+                let per_page = per_page.min(remaining);
+                let from_end = remaining - per_page;
+                let mut continuation = None;
+                let (offset, reverse) = if let Some(window) = publication {
+                    let seek = window.seek(
+                        tx.get_database_backend(),
+                        list_query.sort_direction,
+                        offset,
+                        per_page,
+                    )?;
+                    if seek.skip <= from_end {
+                        if let Some((first, boundary)) = seek.continuation {
+                            continuation = Some((first, query.clone().filter(boundary)));
+                        }
+                        query = query.filter(seek.boundary);
+                        (seek.skip, seek.reverse)
+                    } else {
+                        (from_end, true)
+                    }
+                } else {
+                    (offset.min(from_end), from_end < offset)
+                };
+                let ordered = |query: sea_orm::Select<entities::product::Entity>, reverse| {
+                    let direction = match (list_query.sort_direction, reverse) {
+                        (direction, false) => direction,
+                        (StorefrontProductSortDirection::Asc, true) => {
+                            StorefrontProductSortDirection::Desc
+                        }
+                        (StorefrontProductSortDirection::Desc, true) => {
+                            StorefrontProductSortDirection::Asc
+                        }
+                    };
+                    match (list_query.sort_by, direction) {
+                        (
+                            StorefrontProductSortBy::PublishedAt,
+                            StorefrontProductSortDirection::Asc,
+                        ) => query
+                            .order_by_asc(entities::product::Column::PublishedAt)
+                            .order_by_asc(entities::product::Column::CreatedAt)
+                            .order_by_asc(entities::product::Column::Id),
+                        (
+                            StorefrontProductSortBy::PublishedAt,
+                            StorefrontProductSortDirection::Desc,
+                        ) => query
+                            .order_by_desc(entities::product::Column::PublishedAt)
+                            .order_by_desc(entities::product::Column::CreatedAt)
+                            .order_by_desc(entities::product::Column::Id),
+                        (
+                            StorefrontProductSortBy::CreatedAt,
+                            StorefrontProductSortDirection::Asc,
+                        ) => query
+                            .order_by_asc(entities::product::Column::CreatedAt)
+                            .order_by_asc(entities::product::Column::PublishedAt)
+                            .order_by_asc(entities::product::Column::Id),
+                        (
+                            StorefrontProductSortBy::CreatedAt,
+                            StorefrontProductSortDirection::Desc,
+                        ) => query
+                            .order_by_desc(entities::product::Column::CreatedAt)
+                            .order_by_desc(entities::product::Column::PublishedAt)
+                            .order_by_desc(entities::product::Column::Id),
+                    }
+                };
+                let first = continuation.as_ref().map_or(per_page, |(n, _)| *n);
+                configure_catalog_read_sql(&tx, sql_deadline).await?;
+                let mut products = ordered(query, reverse)
+                    .offset(offset)
+                    .limit(first)
+                    .all(&tx)
+                    .await?;
+                if reverse {
+                    products.reverse();
                 }
-                (StorefrontProductSortBy::PublishedAt, StorefrontProductSortDirection::Desc) => {
-                    query
-                        .order_by_desc(entities::product::Column::PublishedAt)
-                        .order_by_desc(entities::product::Column::CreatedAt)
-                        .order_by_desc(entities::product::Column::Id)
+                if let Some((_, next)) = continuation {
+                    configure_catalog_read_sql(&tx, sql_deadline).await?;
+                    products.extend(
+                        ordered(next, false)
+                            .limit(per_page - first)
+                            .all(&tx)
+                            .await?,
+                    );
                 }
-                (StorefrontProductSortBy::CreatedAt, StorefrontProductSortDirection::Asc) => query
-                    .order_by_asc(entities::product::Column::CreatedAt)
-                    .order_by_asc(entities::product::Column::PublishedAt)
-                    .order_by_asc(entities::product::Column::Id),
-                (StorefrontProductSortBy::CreatedAt, StorefrontProductSortDirection::Desc) => query
-                    .order_by_desc(entities::product::Column::CreatedAt)
-                    .order_by_desc(entities::product::Column::PublishedAt)
-                    .order_by_desc(entities::product::Column::Id),
+                if products.len() as u64 != per_page {
+                    return Err(sea_orm::DbErr::Custom(
+                        "Catalog page does not match its snapshot total".into(),
+                    )
+                    .into());
+                }
+                products
             };
-            configure_catalog_read_sql(&tx, sql_deadline).await?;
-            let products = query.offset(offset).limit(per_page).all(&tx).await?;
             let product_ids = products
                 .iter()
                 .map(|product| product.id)

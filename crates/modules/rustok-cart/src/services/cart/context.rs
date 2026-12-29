@@ -1,169 +1,26 @@
 //! One Cart-owned transaction for context and prepared unit prices. Pricing is observed by
 //! Commerce beforehand; tax/shipping recalculation retains its existing transactional boundary.
 
-use std::collections::{BTreeMap, BTreeSet};
-
+use crate::pricing_context_guard::CartPricingLockedProof;
 use chrono::Utc;
 use sea_orm::{ActiveModelTrait, ConnectionTrait, Set, TransactionTrait};
-use validator::Validate;
 
+use super::CartService;
 use super::helpers::*;
 use super::pricing::{PricingCoverage, apply_pricing_updates};
-use super::{CartService, DeliveryGroupKey, DeliveryGroupSnapshot};
 use crate::{
-    CartContextPricing, CartContextUpdateRequest, CartError, CartPricingScope, CartResponse,
-    CartResult, MAX_PRICED_CART_LINES, UpdateCartContextInput, entities,
+    CartContextPricing, CartContextUpdateRequest, CartError, CartResponse, CartResult,
+    UpdateCartContextInput, entities,
 };
 
-pub(super) fn normalize_context_input(
-    mut input: UpdateCartContextInput,
-) -> CartResult<UpdateCartContextInput> {
-    input
-        .validate()
-        .map_err(|error| CartError::Validation(error.to_string()))?;
-    if input.region_id.is_some_and(|id| id.is_nil())
-        || input
-            .selected_shipping_option_id
-            .is_some_and(|id| id.is_nil())
-    {
-        return Err(CartError::Validation(
-            "Context UUIDs must not be nil".into(),
-        ));
-    }
-    input.email = input
-        .email
-        .map(|value| value.trim().to_string())
-        .filter(|value| !value.is_empty());
-    input.country_code = input
-        .country_code
-        .as_deref()
-        .map(normalize_country_code)
-        .transpose()?;
-    input.locale_code = input
-        .locale_code
-        .as_deref()
-        .map(normalize_locale_code)
-        .transpose()?;
-    if let Some(selections) = input.shipping_selections.as_mut() {
-        if selections.len() > MAX_PRICED_CART_LINES {
-            return Err(CartError::Validation(
-                "Shipping context exceeds the bounded Cart group count".into(),
-            ));
-        }
-        let mut groups = BTreeSet::new();
-        for selection in selections {
-            selection
-                .validate()
-                .map_err(|error| CartError::Validation(error.to_string()))?;
-            if selection.shipping_profile_slug.trim().is_empty()
-                || selection
-                    .selected_shipping_option_id
-                    .is_some_and(|id| id.is_nil())
-            {
-                return Err(CartError::Validation(
-                    "Shipping context contains an invalid profile or option".into(),
-                ));
-            }
-            selection.shipping_profile_slug =
-                normalize_shipping_profile_slug(Some(&selection.shipping_profile_slug));
-            selection.seller_id = normalize_seller_id(selection.seller_id.as_deref());
-            if !groups.insert((
-                selection.shipping_profile_slug.clone(),
-                selection.seller_id.clone(),
-            )) {
-                return Err(CartError::Validation(
-                    "Shipping context contains a duplicate delivery group".into(),
-                ));
-            }
-        }
-    }
-    Ok(input)
-}
-
-impl CartResponse {
-    /// Hypothetical owner-normalized quote input only. Old money/totals are deliberately not
-    /// recomputed here; this projection is never an acknowledgement or a live Cart response.
-    pub fn project_context(&self, input: &UpdateCartContextInput) -> CartResult<Self> {
-        let input = normalize_context_input(input.clone())?;
-        if self.line_items.len() > MAX_PRICED_CART_LINES
-            || self.delivery_groups.len() > MAX_PRICED_CART_LINES
-        {
-            return Err(CartError::Validation(
-                "Cart context projection exceeds 1024 observed lines/groups".into(),
-            ));
-        }
-        let mut target = self.clone();
-        target.email = input.email.clone();
-        target.region_id = input.region_id;
-        target.country_code = input.country_code.clone();
-        target.locale_code = input.locale_code.clone();
-        target.selected_shipping_option_id = input.selected_shipping_option_id;
-        let mut available = BTreeSet::new();
-        let mut existing = BTreeMap::new();
-        for group in &self.delivery_groups {
-            let key = DeliveryGroupKey {
-                shipping_profile_slug: normalize_shipping_profile_slug(Some(
-                    &group.shipping_profile_slug,
-                )),
-                seller_id: normalize_seller_id(group.seller_id.as_deref()),
-                seller_scope: None,
-            };
-            available.insert(DeliveryGroupSnapshot { key: key.clone() });
-            existing.insert(key, group.selected_shipping_option_id);
-        }
-        let desired = resolve_shipping_selection_patch(
-            &available,
-            existing,
-            self.selected_shipping_option_id,
-            &input,
-        )?;
-        for group in &mut target.delivery_groups {
-            let key = DeliveryGroupKey {
-                shipping_profile_slug: normalize_shipping_profile_slug(Some(
-                    &group.shipping_profile_slug,
-                )),
-                seller_id: normalize_seller_id(group.seller_id.as_deref()),
-                seller_scope: None,
-            };
-            group.selected_shipping_option_id = desired.get(&key).copied().flatten();
-            // Old availability belongs to the original context, not this hypothetical target.
-            group.available_shipping_options.clear();
-        }
-        target.selected_shipping_option_id = match target.delivery_groups.len() {
-            0 if target.line_items.is_empty() => input.selected_shipping_option_id,
-            1 => target
-                .delivery_groups
-                .first()
-                .and_then(|group| group.selected_shipping_option_id),
-            _ => None,
-        };
-        Ok(target)
-    }
-    /// Read-only comparison for orchestration after atomic checkout preparation. It does not
-    /// authorize a write or acknowledge a command; locked snapshots must only be recovered/read.
-    pub fn context_is_current(&self, input: &UpdateCartContextInput) -> CartResult<bool> {
-        let target = self.project_context(input)?;
-        Ok(self.email == target.email
-            && self.region_id == target.region_id
-            && self.country_code == target.country_code
-            && self.locale_code == target.locale_code
-            && self.selected_shipping_option_id == target.selected_shipping_option_id
-            && self
-                .delivery_groups
-                .iter()
-                .zip(&target.delivery_groups)
-                .all(|(old, new)| {
-                    old.selected_shipping_option_id == new.selected_shipping_option_id
-                }))
-    }
-}
+pub(super) use rustok_cart_ports::normalize_context_input;
 
 pub(super) fn ensure_preserved_price_basis(
     cart: &entities::cart::Model,
     input: &UpdateCartContextInput,
     has_lines: bool,
 ) -> CartResult<()> {
-    let current = CartPricingScope::from_model(cart);
+    let current = crate::pricing_context_guard::pricing_scope_from_model(cart);
     let target = current.clone().with_input(input);
     if has_lines && !current.same_price_basis(&target) {
         return Err(CartError::PricingContextChanged);
@@ -215,7 +72,8 @@ impl CartService {
                 )?;
             }
             CartContextPricing::Reprice(plan) => {
-                let target = CartPricingScope::from_model(&cart).with_input(&input);
+                let target = crate::pricing_context_guard::pricing_scope_from_model(&cart)
+                    .with_input(&input);
                 if plan.scope != target {
                     return Err(CartError::PricingContextChanged);
                 }

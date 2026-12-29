@@ -836,24 +836,40 @@ async fn selected_payment_scope_and_void_refusal_do_not_fall_back_to_native_paym
 }
 
 #[tokio::test]
-async fn cancellation_adopts_the_existing_refund_from_the_previous_payment_path() {
+async fn cancellation_adopts_existing_selected_owner_refund_receipt() {
     let (db, tenant, actor) = setup().await;
     let order = create_order(&db, tenant, actor).await;
     let collection = create_collection(&db, tenant, &order, true).await;
-    // The old payment path finished its provider call but the order never closed.
-    let earlier = rustok_commerce::PaymentOrchestrationService::new(db.clone())
-        .create_refund_idempotent(
-            tenant,
-            collection.id,
-            format!("order_cancellation:{}:refund", collection.id),
-            rustok_payment::dto::CreateRefundInput {
-                amount: collection.captured_amount,
-                reason: Some("customer asked".into()),
-                metadata: serde_json::json!({"order_cancellation": {"order_id": order.id}}),
+    // The selected Payment owner completed its provider call before Order closed.
+    let creation_key = format!("order_cancellation:{}:refund", collection.id);
+    let earlier = embedded_payment_commands(&db)
+        .refund_command_port()
+        .create_refund(
+            context(tenant, actor, &creation_key),
+            rustok_payment_ports::CreateAdminRefundRequest {
+                collection_id: collection.id,
+                creation_key,
+                input: rustok_payment_ports::CreateRefundInput {
+                    amount: collection.captured_amount,
+                    reason: Some("customer asked".into()),
+                    metadata: serde_json::json!({"order_cancellation": {"order_id": order.id}}),
+                },
             },
         )
         .await
         .unwrap();
+    let provider_key = format!("payment_refund:{}", earlier.id);
+    let provider_journal = rustok_payment::PaymentProviderOperationJournal::new(db.clone());
+    let original_receipt = provider_journal
+        .find_by_key(tenant, "manual", &provider_key)
+        .await
+        .unwrap()
+        .expect("the selected Payment owner committed its provider receipt");
+    assert_eq!(
+        original_receipt.status,
+        rustok_payment::PROVIDER_OPERATION_COMMITTED
+    );
+    assert!(original_receipt.provider_completed_at.is_some());
     let cancelled = embedded_orchestrator(&db)
         .cancel(
             context(tenant, actor, "retry-existing-refund"),
@@ -868,14 +884,18 @@ async fn cancellation_adopts_the_existing_refund_from_the_previous_payment_path(
         .unwrap();
     assert_eq!(after.refunds.len(), 1);
     assert_eq!(after.refunds[0].id, earlier.id);
-    let provider_key = format!("payment_refund:{}", earlier.id);
-    let provider_journal = rustok_payment::PaymentProviderOperationJournal::new(db);
     let saved = provider_journal
         .find_by_key(tenant, "manual", &provider_key)
         .await
         .unwrap()
         .expect("same provider journal identity");
     assert_eq!(saved.idempotency_key, provider_key);
+    assert_eq!(saved.id, original_receipt.id);
+    assert_eq!(saved.provider_result, original_receipt.provider_result);
+    assert_eq!(
+        saved.provider_completed_at,
+        original_receipt.provider_completed_at
+    );
 }
 
 #[path = "support/product_reference.rs"]

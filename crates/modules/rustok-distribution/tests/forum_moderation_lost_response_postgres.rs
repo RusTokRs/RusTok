@@ -205,7 +205,7 @@ async fn exercise_native_category_binding(database: &TestDatabase) -> TestResult
 
     let reordered = categories
         .reorder_siblings(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             admin.clone(),
             ReorderCategorySiblingsInput {
                 parent_id: Some(root.id),
@@ -223,7 +223,7 @@ async fn exercise_native_category_binding(database: &TestDatabase) -> TestResult
     );
     let moved = categories
         .move_category(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             second.id,
             admin.clone(),
             MoveCategoryInput {

@@ -239,6 +239,8 @@ mod composition {
         "m20261203_000051_create_product_index_refresh_causes",
         #[cfg(feature = "catalog-schema")]
         "m20261214_000055_add_variant_image_attachment",
+        #[cfg(feature = "catalog-schema")]
+        "m20261228_000056_create_product_publication_days",
     ];
 
     /// Returns whether a named migration is part of the portable SQLite unit-test schema.
@@ -1414,6 +1416,7 @@ mod composition {
                 "m20261202_000050_enforce_product_channel_visibility",
                 "m20261203_000051_create_product_index_refresh_causes",
                 "m20261214_000055_add_variant_image_attachment",
+                "m20261228_000056_create_product_publication_days",
             ] {
                 assert!(
                     !sqlite_names.contains(migration_name),

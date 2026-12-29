@@ -250,3 +250,171 @@ All reports remain evidence only. JSONB is already selected by
 `DECISIONS/2026-07-24-index-storage-layout.md`; production persistence must
 implement that accepted envelope rather than importing benchmark DDL or evidence
 shadow relations into runtime migrations.
+
+## Blog HTTP comparison
+
+Use Node 24 on a separate load host. The
+[Laravel Rust reference](https://laravel.com/blog/laravel-rust-benchmark)
+reports 1,774 successful RPS in a complete error-free ten-second window.
+It used k6, MySQL, a 4 GiB app, a 4 GiB database and a separate 2-vCPU
+8 GiB generator. This test compares the workload shape. The authenticated
+RusToK Blog API includes tenant resolution, RBAC, cursor pagination and
+localized projections. The generator, storage, payload and cache paths differ.
+
+Use an isolated release deployment with Blog enabled, Redis active and
+normal platform caches retained. Provision 200 visible published posts
+by 10 authors in one tenant and locale. Freeze writes during the run.
+Use a test deployment with enough API quota for the offered load.
+Production security mode forbids disabling rate limits. Never change live
+traffic settings for this test.
+
+Set BENCH_URL to the stand's HTTPS origin (HTTP only on loopback).
+Inject BENCH_TOKEN with blog_posts:list and blog_posts:read for all
+fixture authors. Optionally set TENANT_SLUG and a separate CACHE_TOKEN
+with settings:read for cache diagnostics. Otherwise the reader needs that
+permission too. Ensure both sessions outlive the run.
+
+```sh
+node --test ops/benches/blog-http.test.mjs
+node ops/benches/blog-http.mjs smoke
+node ops/benches/blog-http.mjs steady > steady.json
+node ops/benches/blog-http.mjs ramp > ramp.json
+```
+
+Smoke offers 5 RPS for 10 seconds, steady offers 50 for 60 seconds and
+ramp increases linearly from 1 to 2,000 over 20 minutes. Each group of
+five requests rotates through four list pages and one detail. Preflight
+walks all ten pages of 20 and reads one detail, so these are warmed runs.
+GraphQL cacheHealth must report healthy Redis before, every 30 seconds
+during load and after drain. A failed probe or HTTP 401, 403 or 429
+aborts the comparison. Health alone cannot prove cache hits.
+
+JSON windows count completions including body validation. Latencies are
+nearest-rank milliseconds for successful requests. Tail completions
+after the measurement period are separate. A scheduled arrival over
+50 ms late or at the 512 outstanding request cap counts as dropped.
+Errors and drops exclude a window from peak and cause nonzero exit.
+Check all windows before interpreting peak. Record commit, hardware,
+database, payload sizes, CPU, RSS, SQL counts and cache hit/miss deltas
+from stand telemetry alongside each report. Repeat runs on the same
+hardware before drawing conclusions about relative speed.
+
+The generator also requires a null GraphQL redisError and an aggregate
+/health/ready status of ok at every probe. HTTP 200 with degraded status
+is rejected even if another dependency caused it. Redis connectivity
+alone cannot establish that generation recovery finished. These probes
+sample health and do not count toward Blog throughput.
+
+Only a complete 120-window ramp without generator drops and with at
+least one qualifying window emits a non-null reference. The signed
+difference_percent compares peak successful RPS with the published
+Laravel Rust peak. A positive number means more completions per second
+in that window. Other windows can still have failures. This comparison
+cannot isolate framework overhead or establish sustained capacity.
+The test suite checks all 1,200,600 scheduled arrivals mathematically
+and uses simulated HTTP responses for the smoke run.
+
+## Storefront catalog with 100 million visible products
+
+Use the same isolated host, credentials and cache checks as above with a
+storefront reader and a fixed tenant, locale and channel. Provision a real
+catalog with translations, prices, media and variant inventory separately. Freeze writes.
+The [Product SQL fixture](../../crates/modules/rustok-product/docs/README.md)
+is disposable and cannot populate this HTTP deployment.
+
+```sh
+BENCH_WORKLOAD=catalog-100m node ops/benches/blog-http.mjs smoke
+BENCH_WORKLOAD=catalog-100m node ops/benches/blog-http.mjs steady > catalog-steady.json
+BENCH_WORKLOAD=catalog-100m node ops/benches/blog-http.mjs ramp > catalog-ramp.json
+```
+
+Start with smoke. Deep pages and exact totals can be expensive even at
+5 RPS. Each five-request group reads pages 1, 2, 1041667 and 2083334
+at 48 items per page, then one product from the 160 sampled IDs.
+The last page must hold 16 products. This is a repeated hot sample over
+a large catalog. It does not simulate uniform random browsing. Preflight
+and load reject GraphQL errors, wrong totals and inconsistent page IDs.
+Each sampled card must include a title, handle, image URL and nonnegative
+decimal price with a three-letter uppercase currency. Details must expose
+a translation, image and at least one variant with quantity and stock state.
+Zero price and zero stock are valid. The query probes price filter availability
+(including a nullable policy result) without applying a price range.
+Each window reports successful counts and p50/p95/p99 milliseconds separately
+for each page and detail under `operations`. Redis health does not prove cache hits.
+A five-second request timeout applies. The blog reference is always null
+for this workload. A Laravel Rust comparison needs a matching storefront
+implementation, dataset, resource budget, cache policy and request mix.
+
+## In-process SQLite catalog check
+
+This separate check calls Product's
+`CatalogService::list_published_products_with_locale_fallback`. It can
+run without a network listener. Use Python 3 with SQLite 3.41 or newer
+for fixture creation (the SQL uses `unhex`). Reserve space for the
+fixture, Rust build and operating system on an isolated test volume.
+The generator refuses to overwrite a file and stops below 5 GiB free.
+A failed load may leave a partial file. Use a fresh path for another run.
+
+From the repository root, first use 1000 rows to validate the build and
+database driver. Repeat with 1000000 for a multi-day check or 100000000 for scale, using a fresh filename each time.
+
+```sh
+export RUSTOK_CATALOG_ROWS=1000
+mkdir -p target
+export RUSTOK_CATALOG_FIXTURE="$PWD/target/catalog-$RUSTOK_CATALOG_ROWS.sqlite"
+python3 ops/benches/seed_catalog.py "$RUSTOK_CATALOG_FIXTURE" --rows "$RUSTOK_CATALOG_ROWS" &&
+cargo test --locked -p rustok-product --test catalog_scale_sqlite published_catalog_pages -- --ignored --exact --nocapture
+```
+
+For the 1M fixture, repeat with a separate filename and append
+`--cross-midnight` to the generator command. This aligns page 10417 with
+a UTC boundary (33 newer and 15 older records). On 2026-12-29, 20 alternating
+runs per build checked all returned IDs in the Rust service. Median times
+for that page fell from 106.38 to 3.89 ms (p95 from 139.84 to 4.80 ms).
+With default alignment the same page stayed within one day and median time
+went from 34.98 to 35.87 ms (p95 from 43.12 to 40.72 ms). These are local
+SQLite test builds on a shared host. They do not measure PostgreSQL or HTTP.
+
+The Python generator inserts batches of up to 100,000 physical rows for a
+single tenant, with ascending 16-byte IDs, distinct Unix timestamps,
+active status and global channel visibility. A compact WITHOUT ROWID
+table and a fixture-specific index on publication time, creation time and
+ID support deterministic ordering. This is a reduced read fixture, not a
+migration of the production schema. The Rust test opens it read-only on
+one connection. It creates empty temporary translation, image and tag
+tables from the Product entities. Pricing is unbound. Responses therefore
+use the untranslated title fallback. The event bus is the test implementation.
+
+Regenerate older day-only fixtures before running this build.
+After loading, the generator groups actual unrestricted rows by UTC hour, rolls them up by day and stores both granularities in
+`product_publication_days` in a separate transaction, checks the total and
+freezes the fixture against inserts, updates and deletes. It reports this
+cost separately. The offline builder is valid only for this synthetic
+dataset. PostgreSQL maintains the [same logical summary](../../crates/modules/rustok-product/docs/README.md#storefront-publication-days)
+on writes. To reproduce the older full-count baseline on SQLite use the
+previous generator without the publication-day table.
+
+Each measurement includes the service's exact total, page query
+and result assembly. It verifies the total, page size, every returned ID
+in display order and the next-page flag. The five observations cover the
+first page, middle, last, one beyond the end and first page again.
+They are sequential calls without an HTTP server, Redis or an application
+response cache. SQLite and OS caches are not cleared. No throughput,
+percentile, production readiness or framework comparison follows from
+this check. Remove only the generated fixture after retaining the log.
+
+To check a different operation on the same fixture, keep the same two
+environment variables and run the following command after the page test.
+
+```sh
+cargo test --locked -p rustok-product --test catalog_scale_sqlite known_product_cards -- --ignored --exact --nocapture
+```
+
+This calls `ProductCatalogReadPort::load_storefront_product_card_details`
+1,000 times sequentially. Each call supplies 48 known IDs spread across
+the catalog, channel web, a system actor and a five-second port deadline.
+The check verifies visibility, ID order and absent image and price details.
+The 100M fixture visits 48,000 distinct IDs. The initial row-count check
+is outside the timing loop. Durations cover the port call only. The
+reported percentiles use nearest rank and whole microseconds. This does
+not load full product detail pages or measure random concurrent traffic.

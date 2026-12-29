@@ -10,13 +10,14 @@
 - **Commerce Orchestration Services**:
   - `StoreContextService`: Resolves store locale, default region, and currency context across channel and tenant boundaries.
   - `ShippingProfileService`: Shipping methods, rates, delivery profiles, and zone mapping.
-  - `StagedCheckoutService`: Journaled checkout with identity reservations, immutable order plans, order creation and payment stages. `CheckoutService` is the direct availability-check flow, not a durable reservation guarantee.
-  - `PaymentOrchestrationService` & `PostOrderOrchestrationService`: Order payment settlement, post-order actions, and return/refund orchestration.
+  - `StagedCheckoutService`: Journaled checkout with identity reservations, immutable order plans, order creation and payment stages.
+  - Selected Payment collection/refund commands and Order post-order commands: payment settlement, post-order actions and return/refund orchestration use defining portable ports.
   - `OrderCancellationOrchestrator`: Compensating inventory releases and payment voids upon order cancellation.
   - `CheckoutCompensationSweepService`: Background sweeping of dangling checkout reservations and timed-out payment holds.
 - **Event Listeners**:
   - `PaidOrderCreateLabelHandler`: Automatic fulfillment shipping label creation upon paid order events.
   - (Feature `marketplace-financial`) `MarketplacePaidOrderFinancialHandler`: Ingests paid order events into marketplace ledger allocation.
+  - (Feature `marketplace-financial`) The selected portable Payment observer handles live callbacks; the single `MarketplaceProviderReversalBackfillService` and operator retry use the independently selected processed-event read port. The native Payment journal and runtime are not Commerce production dependencies.
 
 ## Domain Collaborations
 
@@ -34,8 +35,8 @@
 ## Primary public types and functions
 
 - `pub struct CommerceModule`
-- `pub struct StoreContextService`, `pub struct ShippingProfileService`, `pub struct CheckoutService`
-- `pub struct PaymentOrchestrationService`, `pub struct PostOrderOrchestrationService`
+- `pub struct StoreContextService`, `pub struct ShippingProfileService`, `pub struct StagedCheckoutService`
+- `pub struct OrderCancellationOrchestrator`, `pub struct ReturnCompletionOrchestrationService`
 - `pub struct graphql::CommerceQuery`, `pub struct graphql::CommerceMutation`
 - `pub fn controllers::routes() -> Routes`
 - `pub async fn read_storefront_cart_line_quote(...)`: shared Cart-to-Pricing orchestration

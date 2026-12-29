@@ -3,10 +3,10 @@ use rustok_api::{
     PLATFORM_FALLBACK_LOCALE, PortContext, PortError, PortErrorKind, normalize_locale_tag,
 };
 use rustok_cart::{
-    CartMarketplaceLineSnapshot, CartResponse, ListMarketplaceCartLineSnapshotsRequest,
-    MarketplaceCartSnapshotReadPort, PreparedCartCheckoutSnapshot,
+    ListMarketplaceCartLineSnapshotsRequest, MarketplaceCartSnapshotReadPort,
     in_process_marketplace_cart_snapshot_read_port,
 };
+use rustok_cart_ports::{CartMarketplaceLineSnapshot, CartResponse, PreparedCartCheckoutSnapshot};
 use rustok_fulfillment_ports::{ReadShippingOptionProjectionRequest, ShippingOptionReadPort};
 use rustok_inventory_ports::{InventoryAvailabilityRequest, InventoryReservationPort};
 use rustok_product_ports::{
@@ -290,10 +290,10 @@ impl CheckoutPlanBuilder {
                         product_id: item.product_id,
                         variant_id: item.variant_id,
                         fulfillment_requirement: match item.fulfillment_requirement {
-                            rustok_cart::CartLineFulfillmentRequirement::Digital => {
+                            rustok_cart_ports::CartLineFulfillmentRequirement::Digital => {
                                 rustok_order_ports::OrderLineFulfillmentRequirement::Digital
                             }
-                            rustok_cart::CartLineFulfillmentRequirement::Physical => {
+                            rustok_cart_ports::CartLineFulfillmentRequirement::Physical => {
                                 rustok_order_ports::OrderLineFulfillmentRequirement::Physical
                             }
                         },

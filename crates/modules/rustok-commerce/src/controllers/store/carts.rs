@@ -419,7 +419,7 @@ pub async fn add_cart_line_item(
         &existing,
         !existing.delivery_groups.is_empty()
             || command.input.fulfillment_requirement
-                == rustok_cart::CartLineFulfillmentRequirement::Physical,
+                == rustok_cart_ports::CartLineFulfillmentRequirement::Physical,
     )
     .await?;
     let cart = workflow

@@ -4,8 +4,8 @@ use std::sync::Arc;
 use rustok_api::{Action, Resource, StorageScope};
 use rustok_core::SecurityContext;
 use sea_orm::{
-    ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait, PaginatorTrait, QueryFilter,
-    QueryOrder, QuerySelect, Select,
+    ColumnTrait, ConnectionTrait, DatabaseConnection, PaginatorTrait, QueryFilter, QueryOrder,
+    QuerySelect, Select,
     sea_query::{Query, SelectStatement},
 };
 use uuid::Uuid;
@@ -24,7 +24,7 @@ pub(in crate::services) struct CategoryTaxonomyReadService {
 }
 
 pub(in crate::services) struct CategoryTaxonomyListFilter<'a> {
-    pub tenant_id: Uuid,
+    pub storage: StorageScope,
     pub security: SecurityContext,
     pub locale: &'a str,
     pub page: u64,
@@ -35,7 +35,7 @@ pub(in crate::services) struct CategoryTaxonomyListFilter<'a> {
 
 /// Keyset form of [`CategoryTaxonomyListFilter`]: rows with `id > after`, ordered by `id`.
 pub(in crate::services) struct CategoryTaxonomyKeysetFilter<'a> {
-    pub tenant_id: Uuid,
+    pub storage: StorageScope,
     pub security: SecurityContext,
     pub locale: &'a str,
     pub after: Option<Uuid>,
@@ -59,7 +59,7 @@ impl CategoryTaxonomyReadService {
 
     pub(in crate::services) async fn get_selected_with_access(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         security: SecurityContext,
         category_id: Uuid,
         locale: &str,
@@ -68,7 +68,6 @@ impl CategoryTaxonomyReadService {
     ) -> ForumResult<CategoryResponse> {
         enforce_scope(&security, Resource::ForumCategories, access.action())?;
 
-        let storage = crate::services::storage_scope(tenant_id)?;
         let category = storage
             .rows::<forum_category::Entity>()
             .filter(forum_category::Column::Id.eq(category_id))
@@ -94,14 +93,17 @@ impl CategoryTaxonomyReadService {
     ) -> ForumResult<(Vec<CategoryListItem>, u64)> {
         enforce_scope(&filter.security, Resource::ForumCategories, Action::List)?;
 
-        let paginator = visible_categories_query(super::storage_scope(filter.tenant_id)?, filter.hidden_category_ids)
-            .order_by_asc(forum_category::Column::Id)
-            .paginate(&self.db, filter.per_page.max(1));
+        let paginator = visible_categories_query(
+            filter.storage,
+            filter.hidden_category_ids,
+        )
+        .order_by_asc(forum_category::Column::Id)
+        .paginate(&self.db, filter.per_page.max(1));
         let total = paginator.num_items().await?;
         let categories = paginator.fetch_page(filter.page.saturating_sub(1)).await?;
         let items = self
             .category_list_items(
-                filter.tenant_id,
+                filter.storage,
                 filter.security.user_id,
                 filter.locale,
                 filter.fallback_locale,
@@ -120,7 +122,10 @@ impl CategoryTaxonomyReadService {
         enforce_scope(&filter.security, Resource::ForumCategories, Action::List)?;
         let limit = filter.limit.max(1);
 
-        let mut query = visible_categories_query(super::storage_scope(filter.tenant_id)?, filter.hidden_category_ids);
+        let mut query = visible_categories_query(
+            filter.storage,
+            filter.hidden_category_ids,
+        );
         if let Some(after) = filter.after {
             query = query.filter(forum_category::Column::Id.gt(after));
         }
@@ -138,7 +143,7 @@ impl CategoryTaxonomyReadService {
         };
         let items = self
             .category_list_items(
-                filter.tenant_id,
+                filter.storage,
                 filter.security.user_id,
                 filter.locale,
                 filter.fallback_locale,
@@ -152,7 +157,7 @@ impl CategoryTaxonomyReadService {
     /// viewer's subscription flags. Shared by the offset and keyset lists.
     async fn category_list_items(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         user_id: Option<Uuid>,
         locale: &str,
         fallback_locale: Option<&str>,
@@ -170,7 +175,7 @@ impl CategoryTaxonomyReadService {
             .port
             .load_scoped_categories(
                 (&self.db).into(),
-                tenant_id,
+                storage.for_adapter(),
                 Some(&category_ids),
                 locale,
                 fallback_locale,
@@ -183,7 +188,7 @@ impl CategoryTaxonomyReadService {
 
         let subscription_flags = SubscriptionService::new(self.db.clone())
             .category_subscription_flags(
-                crate::services::storage_scope(tenant_id)?,
+                storage,
                 &category_ids,
                 user_id,
             )
@@ -278,10 +283,9 @@ fn visible_categories_query(
     storage: StorageScope,
     hidden_category_ids: &[Uuid],
 ) -> Select<forum_category::Entity> {
-    let mut query = storage.rows::<forum_category::Entity>()
-        .filter(
-            forum_category::Column::Id.not_in_subquery(archived_category_ids_subquery(storage)),
-        );
+    let mut query = storage.rows::<forum_category::Entity>().filter(
+        forum_category::Column::Id.not_in_subquery(archived_category_ids_subquery(storage)),
+    );
     if !hidden_category_ids.is_empty() {
         query = query.filter(forum_category::Column::Id.is_not_in(hidden_category_ids.to_vec()));
     }

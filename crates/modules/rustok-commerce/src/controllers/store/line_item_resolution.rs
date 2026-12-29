@@ -441,10 +441,10 @@ pub(crate) async fn resolve_store_line_item_input(
             variant_id: Some(variant.id),
             fulfillment_requirement: match fulfillment_requirement {
                 ProductFulfillmentRequirement::Digital => {
-                    rustok_cart::CartLineFulfillmentRequirement::Digital
+                    rustok_cart_ports::CartLineFulfillmentRequirement::Digital
                 }
                 ProductFulfillmentRequirement::Physical => {
-                    rustok_cart::CartLineFulfillmentRequirement::Physical
+                    rustok_cart_ports::CartLineFulfillmentRequirement::Physical
                 }
             },
             shipping_profile_slug,

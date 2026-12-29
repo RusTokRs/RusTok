@@ -4,6 +4,18 @@
 
 `atomic_checkout_port`, `checkout_snapshot`, `dto`, `entities`, `error`, `guest_access`, `guest_access_http`, `marketplace_snapshot`, `migrations`, `module`, `ports`, `services`.
 
+## Portable projection and pricing DTOs
+
+`rustok-cart-ports` defines the Cart response, line/adjustment/tax/delivery
+and marketplace DTOs, lifecycle/status vocabulary, checkout snapshot and
+pricing observation/types. The native Cart module reexports the same types
+for owner code and fixtures. Hypothetical context projection, normalization
+and shipping-selection patch are defined once in the portable package and
+the native transaction consumes that same proof. A hypothetical projection
+does not recalculate money, acknowledge a write or substitute for the
+locked native Cart mutation. No storage or native runtime dependency is
+present in the contract package.
+
 ## Platform Capability Bindings
 
 - **Optional Module Registration**: Exposes `CartModule` implementing `RusToKModule` (slug `"cart"`) and `MigrationSource`, with native module dependencies `tax`, `region`, and `fulfillment`.

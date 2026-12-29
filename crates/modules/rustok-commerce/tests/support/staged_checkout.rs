@@ -20,6 +20,7 @@ pub struct StagedCheckoutFixture {
     product: Arc<dyn ProductCatalogReadPort>,
     inventory: InventoryCheckoutPorts,
     channel: Option<Arc<dyn rustok_channel_ports::ActiveChannelSelectionPort>>,
+    payment_execution: Arc<dyn rustok_payment_ports::CheckoutPaymentExecutionPort>,
 }
 impl StagedCheckoutFixture {
     pub fn new(
@@ -31,12 +32,17 @@ impl StagedCheckoutFixture {
         let channel = Some(rustok_channel::ports::in_process_active_selection_port(
             db.clone(),
         ));
+        let payment_execution = rustok_payment::in_process_checkout_payment_execution_port(
+            db.clone(),
+            rustok_commerce::checkout_execution_admission_port(db.clone()),
+        );
         Self {
             db,
             events,
             product,
             inventory,
             channel,
+            payment_execution,
         }
     }
 
@@ -45,6 +51,14 @@ impl StagedCheckoutFixture {
         channel: Option<Arc<dyn rustok_channel_ports::ActiveChannelSelectionPort>>,
     ) -> Self {
         self.channel = channel;
+        self
+    }
+
+    pub fn with_payment_execution_port(
+        mut self,
+        port: Arc<dyn rustok_payment_ports::CheckoutPaymentExecutionPort>,
+    ) -> Self {
+        self.payment_execution = port;
         self
     }
 
@@ -104,6 +118,8 @@ impl StagedCheckoutFixture {
                 self.events.clone(),
                 None,
             ),
+            self.payment_execution.clone(),
+            Some(rustok_payment::in_process_checkout_payment_admission_fence_port()),
         )
         .with_stored_channel_admission(self.channel.clone());
         let staged = StagedCheckoutService::new(
@@ -122,6 +138,7 @@ impl StagedCheckoutFixture {
                 self.events.clone(),
             )),
             Some(rustok_payment::in_process_checkout_payment_compensation_port(self.db.clone())),
+            Some(rustok_payment::in_process_checkout_payment_admission_fence_port()),
         );
         RecoveringStagedCheckoutService::new(staged, compensation)
             .complete_checkout(tenant_id, actor_id, key, input)

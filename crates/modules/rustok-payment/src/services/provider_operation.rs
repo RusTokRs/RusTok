@@ -3,8 +3,8 @@ use std::sync::Arc;
 use chrono::{DateTime, FixedOffset, Utc};
 use rustok_api::PortError;
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait, QueryFilter,
-    QueryOrder, QuerySelect, Set, sea_query::Expr,
+    ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, QueryOrder, Set,
+    sea_query::Expr,
 };
 use serde_json::Value;
 use uuid::Uuid;
@@ -346,14 +346,14 @@ impl PaymentProviderOperationJournal {
             CheckoutAdmissionDecision::Unfenced => self.claim_without_fence(tenant_id, id).await,
             CheckoutAdmissionDecision::Admitted {
                 epoch,
-                adopt_legacy,
+                adopt_unobserved_epoch,
             } => {
                 self.claim_extending(
                     tenant_id,
                     id,
                     operation.operation.as_str(),
                     epoch,
-                    adopt_legacy,
+                    adopt_unobserved_epoch,
                 )
                 .await
             }
@@ -409,7 +409,7 @@ impl PaymentProviderOperationJournal {
     /// stored generation still matches the observed one and its status is still
     /// claimable. A park that moves the checkout into the settling set stamps the
     /// new generation on the cart's non-terminal operations
-    /// ([`Self::stamp_admission_epoch_for_cart`]) before it publishes the new
+    /// (the selected local Payment admission fence) before it publishes the new
     /// admission, so a claim that loses that race fails this filter instead of
     /// executing under a generation the checkout has already left.
     async fn claim_extending(
@@ -418,7 +418,7 @@ impl PaymentProviderOperationJournal {
         id: Uuid,
         operation: &str,
         epoch: i64,
-        adopt_legacy: bool,
+        adopt_unobserved_epoch: bool,
     ) -> PaymentResult<Option<provider_operation::Model>> {
         let update = provider_operation::Entity::update_many()
             .col_expr(
@@ -447,8 +447,8 @@ impl PaymentProviderOperationJournal {
                 provider_operation::Column::Status
                     .is_in([PROVIDER_OPERATION_PENDING, PROVIDER_OPERATION_ERROR]),
             );
-        let update = if adopt_legacy {
-            // `0` is the pre-contract generation: it is adopted into the
+        let update = if adopt_unobserved_epoch {
+            // `0` means no observed generation: it is adopted into the
             // observed one, but only while the level is `open` (decided above).
             update.filter(provider_operation::Column::AdmissionEpoch.is_in([0, epoch]))
         } else {
@@ -477,65 +477,6 @@ impl PaymentProviderOperationJournal {
             .await?;
         }
         Ok(None)
-    }
-
-    /// Stamps an admission generation on the non-terminal operations of every
-    /// payment collection a cart owns.
-    ///
-    /// The checkout journal calls this inside its own transaction whenever an
-    /// admission level change is published: bumping the generation on operations
-    /// that have not started executing invalidates the claims that were decided
-    /// under the previous generation instead of letting them race the park.
-    /// Operations already `executing` keep their generation — their invocation
-    /// was admitted before the park — and the conditional claim write of a racing
-    /// caller fails on the generation filter.
-    ///
-    /// The scope is the cart, not the single collection the journal happens to
-    /// have bound: at most one collection per cart is active
-    /// (`ux_payment_collections_active_cart`) and the checkout journal admits one
-    /// live checkout per cart, so the cart is the smallest scope that is
-    /// guaranteed to hold every provider operation this checkout may still claim
-    /// through — independently of the binding write the commerce payment stage
-    /// performs only once it reaches `payment_authorized`.
-    pub async fn stamp_admission_epoch_for_cart<C>(
-        &self,
-        db: &C,
-        tenant_id: Uuid,
-        cart_id: Uuid,
-        epoch: i64,
-    ) -> PaymentResult<u64>
-    where
-        C: ConnectionTrait,
-    {
-        let collection_ids: Vec<Uuid> = payment_collection::Entity::find()
-            .select_only()
-            .column(payment_collection::Column::Id)
-            .filter(payment_collection::Column::TenantId.eq(tenant_id))
-            .filter(payment_collection::Column::CartId.eq(cart_id))
-            .into_tuple::<Uuid>()
-            .all(db)
-            .await?;
-        if collection_ids.is_empty() {
-            return Ok(0);
-        }
-        let update = provider_operation::Entity::update_many()
-            .col_expr(
-                provider_operation::Column::AdmissionEpoch,
-                Expr::value(epoch),
-            )
-            .col_expr(
-                provider_operation::Column::UpdatedAt,
-                Expr::current_timestamp(),
-            )
-            .filter(provider_operation::Column::TenantId.eq(tenant_id))
-            .filter(provider_operation::Column::PaymentCollectionId.is_in(collection_ids))
-            .filter(
-                provider_operation::Column::Status
-                    .is_in([PROVIDER_OPERATION_PENDING, PROVIDER_OPERATION_ERROR]),
-            )
-            .exec(db)
-            .await?;
-        Ok(update.rows_affected)
     }
 
     /// Admission of the checkout operation a payment collection is linked to.
@@ -568,17 +509,35 @@ impl PaymentProviderOperationJournal {
         let Some(port) = self.admission_port.as_ref() else {
             return CheckoutAdmissionLinkState::Unavailable;
         };
+        let request = rustok_payment_ports::ReadCheckoutExecutionAdmissionRequest {
+            checkout_operation_id,
+        };
+        let context = rustok_api::PortContext::new(
+            tenant_id.to_string(),
+            rustok_api::PortActor::service("rustok-payment.checkout-admission"),
+            rustok_api::PLATFORM_FALLBACK_LOCALE,
+            format!("payment:checkout:{checkout_operation_id}:admission"),
+        )
+        .with_causation_id(checkout_operation_id.to_string())
+        .with_deadline(std::time::Duration::from_secs(3));
         match port
-            .read_checkout_execution_admission(tenant_id, checkout_operation_id)
+            .read_checkout_execution_admission(context, request)
             .await
         {
-            Ok(None) => CheckoutAdmissionLinkState::Unavailable,
-            Ok(Some(record)) => CheckoutAdmissionLinkState::Resolved(record),
+            Ok(Some(record))
+                if rustok_payment_ports::validate_checkout_execution_admission_record(
+                    tenant_id, &request, &record,
+                )
+                .is_ok() =>
+            {
+                CheckoutAdmissionLinkState::Resolved(record)
+            }
+            Ok(_) => CheckoutAdmissionLinkState::Unavailable,
             Err(error) => {
                 tracing::warn!(
                     tenant_id_length = tenant_id.to_string().chars().count(),
                     port_error_kind = ?error.kind,
-                    port_error_code = error.code.as_str(),
+                    port_error_code_length = error.code.chars().count(),
                     owner = "rustok_payment",
                     "checkout admission read failed; treating the admission as unavailable"
                 );

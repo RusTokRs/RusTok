@@ -325,16 +325,14 @@ pub(crate) fn ensure_no_unused_promotion_amount(value: Option<&str>, field: &str
 
 pub(crate) fn map_cart_promotion_preview(
     scope: GqlAdminCartPromotionScope,
-    preview: rustok_cart::services::cart::CartPromotionPreview,
+    preview: rustok_cart_ports::CartPromotionPreview,
 ) -> GqlCartPromotionPreview {
     GqlCartPromotionPreview {
         kind: match preview.kind {
-            rustok_cart::services::cart::CartPromotionKind::PercentageDiscount => {
+            rustok_cart_ports::CartPromotionKind::PercentageDiscount => {
                 "percentage_discount".to_string()
             }
-            rustok_cart::services::cart::CartPromotionKind::FixedDiscount => {
-                "fixed_discount".to_string()
-            }
+            rustok_cart_ports::CartPromotionKind::FixedDiscount => "fixed_discount".to_string(),
         },
         scope: match scope {
             GqlAdminCartPromotionScope::Cart => "cart".to_string(),
@@ -751,11 +749,11 @@ pub(crate) fn storefront_cart_pricing_update(
     line_item_id: Uuid,
     quantity: i32,
     resolved_price: &rustok_pricing::ResolvedPrice,
-) -> rustok_cart::services::cart::CartLineItemPricingUpdate {
+) -> rustok_cart_ports::CartLineItemPricingUpdate {
     let (base_unit_price, pricing_adjustment) =
         storefront_cart_pricing_snapshot(quantity, resolved_price);
 
-    rustok_cart::services::cart::CartLineItemPricingUpdate {
+    rustok_cart_ports::CartLineItemPricingUpdate {
         line_item_id,
         quantity,
         unit_price: base_unit_price,
@@ -768,7 +766,7 @@ pub(crate) fn storefront_cart_pricing_snapshot(
     resolved_price: &rustok_pricing::ResolvedPrice,
 ) -> (
     Decimal,
-    Option<rustok_cart::services::cart::CartPricingAdjustmentUpdate>,
+    Option<rustok_cart_ports::CartPricingAdjustmentUpdate>,
 ) {
     let base_unit_price = resolved_price
         .compare_at_amount
@@ -820,7 +818,7 @@ pub(crate) fn storefront_cart_pricing_snapshot(
             metadata.insert("channel_slug".to_string(), Value::from(channel_slug));
         }
 
-        Some(rustok_cart::services::cart::CartPricingAdjustmentUpdate {
+        Some(rustok_cart_ports::CartPricingAdjustmentUpdate {
             source_id: resolved_price.price_list_id.map(|value| value.to_string()),
             amount: (base_unit_price - resolved_price.amount) * Decimal::from(quantity),
             metadata: Value::Object(metadata),

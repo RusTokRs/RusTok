@@ -52,10 +52,6 @@ const compensationErrors = read(
 const reservationErrors = read(
   "crates/modules/rustok-commerce/src/services/checkout_inventory_reservation_journal.rs",
 );
-const paymentErrors = read("crates/modules/rustok-payment/src/error.rs");
-const paymentOrchestration = read(
-  "crates/modules/rustok-commerce/src/services/payment_orchestration.rs",
-);
 const failures = [];
 
 const requireText = (content, value, label) => {
@@ -356,7 +352,6 @@ for (const [value, label] of [
 ]) requireText(controllerImports, value, label);
 
 for (const [value, label] of [
-  ["use rustok_payment::error::PaymentError;", "typed payment error import"],
   ["use sea_orm::DbErr;", "typed sweep database import"],
   ["CheckoutCompensationError,", "typed compensation error import"],
   ["CheckoutInventoryReservationError,", "typed reservation error import"],
@@ -599,9 +594,9 @@ const operationVariants = enumVariants(
   "CheckoutOperationError",
   "checkout operation error enum",
 );
-if (operationVariants.length !== 7) {
+if (operationVariants.length !== 8) {
   failures.push(
-    `checkout operation error enum: expected 7 variants, found ${operationVariants.length}`,
+    `checkout operation error enum: expected 8 variants, found ${operationVariants.length}`,
   );
 }
 requireEveryVariant(
@@ -612,6 +607,8 @@ requireEveryVariant(
   "checkout operation policy",
 );
 forbidText(operationPolicy, "        _ =>", "wildcard in the checkout operation policy");
+requireText(operationPolicy, "CheckoutOperationError::PaymentAdmissionFence { retryable }", "typed Payment fence failure");
+requireText(operationPolicy, '"checkout_payment_admission_fence_unverified"', "bounded Payment fence code");
 
 for (const [value, label] of [
   ["StatusCode::NOT_FOUND", "operation not-found status"],
@@ -744,15 +741,10 @@ for (const [value, label] of [
     "if let CheckoutInventoryReservationError::NotFound(id) = error { context.reservation_id = Some(*id);",
     "reservation identity projection",
   ],
-  ["fn adopt_payment_error_identity(", "payment identity adoption helper"],
-  ["PaymentError::PaymentCollectionNotFound(id) => context.payment_collection_id = Some(*id)",
-   "payment collection identity projection"],
-  ["PaymentError::PaymentNotFound(id) => context.payment_id = Some(*id)",
-   "payment identity projection"],
-  ["PaymentError::RefundNotFound(id) => context.refund_id = Some(*id)",
-   "refund identity projection"],
 ]) requireTextNormalized(identityAdoption, value, label);
 forbidText(controller, "fn adopt_order_error_identity(", "retired native Order diagnostic identity");
+forbidText(controller, "fn adopt_payment_error_identity(", "retired native Payment diagnostic identity");
+forbidText(controller, "rustok_payment::", "checkout controller cannot import native Payment");
 
 // --- Reconciliation policy and mapper -----------------------------------------------------------
 

@@ -12906,6 +12906,7 @@ dependencies = [
  "axum",
  "base64 0.23.1",
  "hex",
+ "rust_decimal",
  "rustok-ui-i18n",
  "schemars 1.2.3",
  "sea-orm",
@@ -13862,9 +13863,15 @@ name = "rustok-cart-ports"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "chrono",
+ "rust_decimal",
  "rustok-api",
  "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "utoipa",
  "uuid",
+ "validator",
 ]
 
 [[package]]
@@ -16714,7 +16721,6 @@ dependencies = [
  "rustok-core",
  "rustok-graphql",
  "rustok-order",
- "rustok-payment",
  "rustok-ui-core",
  "rustok-ui-i18n",
  "rustok-ui-transport",
@@ -17079,8 +17085,10 @@ dependencies = [
  "chrono",
  "rust_decimal",
  "rustok-api",
+ "rustok-events",
  "serde",
  "serde_json",
+ "thiserror 2.0.21",
  "utoipa",
  "uuid",
  "validator",

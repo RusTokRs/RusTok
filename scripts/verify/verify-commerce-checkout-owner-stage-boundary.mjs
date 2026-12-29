@@ -54,7 +54,7 @@ const pipeline = read(
 const orderContract = read("crates/modules/rustok-order/ports/src/checkout.rs");
 const orderCompletionOwner = read("crates/modules/rustok-order/src/ports.rs");
 const orderRecoveryOwner = read("crates/modules/rustok-order/src/checkout_order_recovery.rs");
-const paymentOwner = read("crates/modules/rustok-payment/src/checkout_execution/types.rs");
+const paymentOwner = read("crates/modules/rustok-payment/ports/src/checkout_execution.rs");
 const paymentPolicy = read(
   "crates/modules/rustok-payment/src/checkout_execution/validation_errors.rs",
 );
@@ -134,8 +134,8 @@ for (const [value, label] of [
 }
 
 for (const [value, label] of [
-  ["SanitizingCheckoutPaymentExecutionPort", "payment-stage owner adapter"],
-  ["mod payment_execution_port", "payment-stage owner port module"],
+  ["payment_execution_boundary::sanitize_owner_error", "selected owner error mapping"],
+  ["payment_port: Arc<dyn CheckoutPaymentExecutionPort>", "selected Payment port"],
 ]) {
   requireText(paymentStageFacade, value, label);
 }

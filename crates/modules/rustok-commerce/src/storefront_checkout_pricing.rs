@@ -3,6 +3,8 @@ use rust_decimal::Decimal;
 use rustok_api::{PortContext, PortError, PortErrorKind, normalize_locale_tag};
 use rustok_cart::{
     AtomicCartCheckoutPricingResolver, CartCheckoutLineItemPricingUpdate, CartCheckoutPricingPlan,
+};
+use rustok_cart_ports::{
     CartPricingAdjustmentUpdate, CartResponse, PrepareCartCheckoutSnapshotRequest,
 };
 use rustok_pricing_ports::{
@@ -135,7 +137,7 @@ pub async fn prepare_storefront_cart_context(
     pricing: &dyn PricingReadPort,
     context: PortContext,
     cart: &CartResponse,
-    input: rustok_cart::UpdateCartContextInput,
+    input: rustok_cart_ports::UpdateCartContextInput,
 ) -> Result<rustok_cart::CartContextUpdateRequest, PortError> {
     prepare_storefront_cart_context_with_selected_pricing(Some(pricing), context, cart, input).await
 }
@@ -144,11 +146,12 @@ pub(crate) async fn prepare_storefront_cart_context_with_selected_pricing(
     pricing: Option<&dyn PricingReadPort>,
     context: PortContext,
     cart: &CartResponse,
-    input: rustok_cart::UpdateCartContextInput,
+    input: rustok_cart_ports::UpdateCartContextInput,
 ) -> Result<rustok_cart::CartContextUpdateRequest, PortError> {
-    use rustok_cart::{
-        CartContextPricing, CartContextPricingPlan, CartLineItemPricingUpdate,
-        CartPricingContextGuard, CartPricingScope, CartStatus,
+    use rustok_cart::CartPricingContextGuard;
+    use rustok_cart_ports::{
+        CartContextPricing, CartContextPricingPlan, CartLineItemPricingUpdate, CartPricingScope,
+        CartStatus,
     };
     use rustok_pricing_ports::{
         MAX_PRICE_RESOLUTION_VARIANTS, PriceResolutionContext, ResolveProductPricesRequest,
@@ -668,12 +671,12 @@ mod tests {
             created_at: now,
             updated_at: now,
             completed_at: None,
-            line_items: vec![rustok_cart::CartLineItemResponse {
+            line_items: vec![rustok_cart_ports::CartLineItemResponse {
                 id: line_id,
                 cart_id,
                 product_id: Some(Uuid::from_u128(3)),
                 variant_id: Some(Uuid::from_u128(4)),
-                fulfillment_requirement: rustok_cart::CartLineFulfillmentRequirement::Digital,
+                fulfillment_requirement: rustok_cart_ports::CartLineFulfillmentRequirement::Digital,
                 shipping_profile_slug: None,
                 seller_id: None,
                 seller_scope: None,

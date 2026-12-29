@@ -297,6 +297,21 @@ mod tests {
     use super::*;
 
     #[test]
+    fn refund_creation_requires_an_explicit_bounded_identity() {
+        assert_eq!(
+            normalize_creation_key("  order_return:return-1:refund  ".into()).unwrap(),
+            "order_return:return-1:refund"
+        );
+        assert_eq!(
+            normalize_creation_key("order_change:change-1:difference_refund".into()).unwrap(),
+            "order_change:change-1:difference_refund"
+        );
+        assert!(normalize_creation_key(String::new()).is_err());
+        assert!(normalize_creation_key("   ".into()).is_err());
+        assert!(normalize_creation_key("x".repeat(MAX_CREATION_KEY_LENGTH + 1)).is_err());
+    }
+
+    #[test]
     fn refund_hash_rejects_oversized_or_deep_metadata() {
         let oversized = serde_json::json!({"note": "x".repeat(
             crate::services::payment::MAX_PAYMENT_METADATA_BYTES,

@@ -197,7 +197,10 @@ async fn category_list_exposes_requested_effective_and_available_locales() {
         .await
         .unwrap();
     assert!(replay.changed_category_ids.is_empty());
-    let alias = routes.resolve(storage, "en", "general", None).await.unwrap();
+    let alias = routes
+        .resolve(storage, "en", "general", None)
+        .await
+        .unwrap();
     assert_eq!(alias.disposition, ForumCategoryRouteDisposition::Redirect);
     assert_eq!(alias.canonical.path, "/en/forum/c/help-center");
 }

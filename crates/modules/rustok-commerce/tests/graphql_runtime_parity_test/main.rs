@@ -692,6 +692,11 @@ fn build_schema_with_checkout_lifecycle(
         .unwrap();
 
     let host = rustok_api::HostRuntimeContext::new(db.clone())
+        .with_shared_value(rustok_payment::in_process_checkout_payment_admission_fence_port())
+        .with_shared_value(rustok_payment::in_process_checkout_payment_execution_port(
+            db.clone(),
+            rustok_commerce::checkout_execution_admission_port(db.clone()),
+        ))
         .with_shared_value(rustok_payment::in_process_payment_collection_port(
             db.clone(),
         ))

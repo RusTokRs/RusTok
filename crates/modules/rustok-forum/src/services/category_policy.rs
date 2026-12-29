@@ -3,13 +3,12 @@ use tracing::instrument;
 
 use chrono::Utc;
 use sea_orm::{
-    ColumnTrait, ConnectionTrait, DatabaseConnection, DatabaseTransaction, EntityTrait,
-    QueryFilter, TransactionTrait,
+    ColumnTrait, ConnectionTrait, DatabaseConnection, DatabaseTransaction, QueryFilter,
     sea_query::{Alias, OnConflict, Query},
 };
 use uuid::Uuid;
 
-use rustok_api::{Action, Resource, StorageScope, bound_table::PARTITION};
+use rustok_api::{Action, Resource, StorageScope, bound_table::{PARTITION, begin_storage_write}};
 use rustok_core::SecurityContext;
 
 use crate::dto::{CategoryTopicPolicyResponse, UpdateCategoryTopicPolicyInput};
@@ -28,14 +27,14 @@ impl CategoryTopicPolicyService {
 
     pub(super) async fn get(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         category_id: Uuid,
         security: SecurityContext,
     ) -> ForumResult<CategoryTopicPolicyResponse> {
         enforce_scope(&security, Resource::ForumCategories, Action::Read)?;
-        ensure_category_exists(&self.db, tenant_id, category_id).await?;
-        let policy = forum_category_policy::Entity::find_by_id(category_id)
-            .filter(forum_category_policy::Column::TenantId.eq(tenant_id))
+        ensure_category_exists(&self.db, storage, category_id).await?;
+        let policy = storage.rows::<forum_category_policy::Entity>()
+            .filter(forum_category_policy::Column::CategoryId.eq(category_id))
             .one(&self.db)
             .await?;
         Ok(CategoryTopicPolicyResponse {
@@ -47,17 +46,16 @@ impl CategoryTopicPolicyService {
     #[instrument(skip_all)]
     pub(super) async fn set(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         category_id: Uuid,
         security: SecurityContext,
         input: UpdateCategoryTopicPolicyInput,
     ) -> ForumResult<CategoryTopicPolicyResponse> {
         enforce_scope(&security, Resource::ForumCategories, Action::Manage)?;
-        let txn = self.db.begin().await?;
+        let txn = begin_storage_write(&self.db).await?;
         // Match composite updates: take the tree scope before the parent row
         // and the database policy guard's advisory lock.
-        super::category_audience::lock_category_tree_in_tx(&txn, tenant_id).await?;
-        let storage = super::storage_scope(tenant_id)?;
+        super::category_audience::lock_category_tree_in_tx(&txn, storage.for_adapter()).await?;
         super::category::CategoryService::find_category_for_update_in_tx(
             &txn,
             storage,
@@ -75,14 +73,13 @@ impl CategoryTopicPolicyService {
 
     pub(crate) async fn flags_for_categories(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         category_ids: &[Uuid],
     ) -> ForumResult<HashMap<Uuid, bool>> {
         if category_ids.is_empty() {
             return Ok(HashMap::new());
         }
-        let policies = forum_category_policy::Entity::find()
-            .filter(forum_category_policy::Column::TenantId.eq(tenant_id))
+        let policies = storage.rows::<forum_category_policy::Entity>()
             .filter(forum_category_policy::Column::CategoryId.is_in(category_ids.to_vec()))
             .all(&self.db)
             .await?;
@@ -130,11 +127,11 @@ pub(super) async fn upsert_category_topic_policy_in_tx(
 
 async fn ensure_category_exists(
     db: &DatabaseConnection,
-    tenant_id: Uuid,
+    storage: StorageScope,
     category_id: Uuid,
 ) -> ForumResult<()> {
-    let exists = forum_category::Entity::find_by_id(category_id)
-        .filter(forum_category::Column::TenantId.eq(tenant_id))
+    let exists = storage.rows::<forum_category::Entity>()
+        .filter(forum_category::Column::Id.eq(category_id))
         .one(db)
         .await?;
     if exists.is_none() {

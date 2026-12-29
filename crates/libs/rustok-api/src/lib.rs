@@ -55,6 +55,7 @@ pub mod module_policy;
 pub mod module_registry_contract;
 pub mod module_transition;
 pub mod module_work;
+pub mod money;
 pub mod patch;
 pub mod permissions;
 pub mod platform_build;

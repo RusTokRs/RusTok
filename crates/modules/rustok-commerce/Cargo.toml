@@ -46,7 +46,6 @@ server = [
     "dep:rustok-tax-ports",
     "dep:rustok-pricing-ports",
     "dep:rustok-order-ports",
-    "dep:rustok-payment",
     "dep:rustok-payment-ports",
     "dep:axum",
     "dep:rust_decimal",
@@ -102,7 +101,6 @@ rustok-tax-ports = { workspace = true, optional = true }
 rustok-pricing-ports = { workspace = true, optional = true }
 rustok-inventory-ports = { workspace = true, optional = true }
 rustok-order-ports = { workspace = true, optional = true }
-rustok-payment = { workspace = true, optional = true }
 rustok-payment-ports = { workspace = true, optional = true }
 rustok-marketplace-ports = { workspace = true, optional = true }
 rustok-marketplace-allocation-ports = { workspace = true, optional = true }
@@ -132,6 +130,7 @@ uuid = { workspace = true, optional = true }
 validator = { workspace = true, optional = true }
 
 [dev-dependencies]
+rustok-payment = { workspace = true, features = ["server"] }
 rustok-order = { workspace = true, features = ["server"] }
 rustok-fulfillment.workspace = true
 rustok-inventory.workspace = true

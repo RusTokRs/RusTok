@@ -18,32 +18,7 @@ use super::{
 const DEFAULT_WEBHOOK_LEASE_SECONDS: i64 = 30;
 const DEFAULT_WEBHOOK_MAX_ATTEMPTS: i32 = 10;
 
-#[derive(Clone, Debug)]
-pub struct PaymentProviderEventContext {
-    pub event_id: Uuid,
-    pub tenant_id: Uuid,
-    pub provider_id: String,
-    pub delivery_id: String,
-    pub idempotency_key: String,
-}
-
-#[derive(Clone, Debug, Error)]
-#[error("{code}: {message}")]
-pub struct PaymentProviderEventApplyError {
-    pub code: String,
-    pub message: String,
-    pub retryable: bool,
-}
-
-impl PaymentProviderEventApplyError {
-    pub fn new(code: impl Into<String>, message: impl Into<String>, retryable: bool) -> Self {
-        Self {
-            code: code.into(),
-            message: message.into(),
-            retryable,
-        }
-    }
-}
+pub use rustok_payment_ports::{PaymentProviderEventApplyError, PaymentProviderEventContext};
 
 #[async_trait]
 pub trait PaymentProviderEventApplier: Send + Sync {

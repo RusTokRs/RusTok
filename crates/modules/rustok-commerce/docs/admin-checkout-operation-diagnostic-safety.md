@@ -169,6 +169,12 @@ policies, and both owner identity adopters (`adopt_payment_error_identity`,
 `verify-commerce-admin-checkout-operation-error-context.mjs` now derives the required arms from the
 owner enums, so a variant added later fails the verifier instead of the build.
 
+The historical native identity adopters and their domain-specific error arms
+were subsequently retired when compensation became a selected public-port
+workflow. Current diagnostics carry the established checkout/request identity
+and bounded owner errors; the controller imports neither native Payment nor
+native Order. The current guard prohibits reconstructing those error mappers.
+
 ## Evidence
 
 - `crates/modules/rustok-commerce/contracts/evidence/admin-checkout-operation-diagnostic-safety-source-review.json`

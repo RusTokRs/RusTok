@@ -273,11 +273,10 @@ pub async fn select_storefront_shipping_option(
 ///
 /// The legacy runtime remains available only as an internal compatibility
 /// submodule for its non-checkout helpers. Checkout completion itself always
-/// enters the durable staged owner-port pipeline with an explicit provider
-/// registry and caller-supplied idempotency identity.
+/// enters the durable staged owner-port pipeline with explicitly selected owner
+/// capabilities and caller-supplied idempotency identity.
 pub async fn complete_storefront_checkout(
     runtime: &StorefrontCheckoutRuntime,
-    payment_provider_registry: rustok_payment::providers::PaymentProviderRegistry,
     tenant: &rustok_api::TenantContext,
     request_context: &rustok_api::RequestContext,
     auth: rustok_api::OptionalAuthContext,
@@ -289,7 +288,6 @@ pub async fn complete_storefront_checkout(
 > {
     crate::services::storefront_staged_checkout_runtime::complete_storefront_checkout(
         runtime,
-        payment_provider_registry,
         tenant,
         request_context,
         auth,

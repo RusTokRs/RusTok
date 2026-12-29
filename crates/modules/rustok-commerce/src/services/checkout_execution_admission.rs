@@ -1,15 +1,15 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use rustok_api::{PortError, PortErrorKind};
-use rustok_payment::{
+use rustok_api::{PortCallPolicy, PortContext, PortError, PortErrorKind};
+use rustok_payment_ports::{
     CheckoutExecutionAdmissionPort, CheckoutExecutionAdmissionRecord, ProviderExecutionAdmission,
+    ReadCheckoutExecutionAdmissionRequest,
 };
 use sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter};
 use uuid::Uuid;
 
 use crate::entities::checkout_operation;
-use crate::services::checkout_operation::CheckoutExecutionAdmission;
 
 /// Commerce implementation of the payment-side checkout admission port.
 ///
@@ -39,10 +39,21 @@ pub fn checkout_execution_admission_port(
 impl CheckoutExecutionAdmissionPort for CheckoutExecutionAdmissionReader {
     async fn read_checkout_execution_admission(
         &self,
-        tenant_id: Uuid,
-        checkout_operation_id: Uuid,
+        context: PortContext,
+        request: ReadCheckoutExecutionAdmissionRequest,
     ) -> Result<Option<CheckoutExecutionAdmissionRecord>, PortError> {
-        if tenant_id.is_nil() || checkout_operation_id.is_nil() {
+        context.require_policy(PortCallPolicy::read())?;
+        let tenant_id = Uuid::parse_str(&context.tenant_id).map_err(|_| {
+            PortError::validation(
+                "commerce.checkout_admission_identity_invalid",
+                "checkout admission requires a valid tenant",
+            )
+        })?;
+        let checkout_operation_id = request.checkout_operation_id;
+        if tenant_id.is_nil()
+            || checkout_operation_id.is_nil()
+            || context.causation_id.as_deref() != Some(checkout_operation_id.to_string().as_str())
+        {
             return Err(PortError::validation(
                 "commerce.checkout_admission_identity_invalid",
                 "checkout admission read requires non-nil tenant and operation identifiers",
@@ -65,31 +76,22 @@ impl CheckoutExecutionAdmissionPort for CheckoutExecutionAdmissionReader {
             // see: the claim gate fails closed on extending effects.
             return Ok(None);
         };
-        let admission = CheckoutExecutionAdmission::parse(row.execution_admission.as_str())
+        let admission = ProviderExecutionAdmission::parse(row.execution_admission.as_str())
             .ok_or_else(|| {
                 PortError::invariant_violation(
                     "commerce.checkout_admission_unknown_level",
                     "checkout operation carries an admission level outside the bounded vocabulary",
                 )
             })?;
-        Ok(Some(CheckoutExecutionAdmissionRecord {
-            admission: admission.into_payment_admission(),
+        let record = CheckoutExecutionAdmissionRecord {
+            tenant_id: row.tenant_id,
+            checkout_operation_id: row.id,
+            admission,
             admission_epoch: row.admission_epoch,
-        }))
-    }
-}
-
-impl CheckoutExecutionAdmission {
-    /// Maps the journal's level onto the payment-side vocabulary.
-    ///
-    /// Both enums are bounded by the same `rustok-events` labels, so the claim
-    /// gate and the journal can never disagree about what `open`, `settling` or
-    /// `closed` mean.
-    pub const fn into_payment_admission(self) -> ProviderExecutionAdmission {
-        match self {
-            Self::Open => ProviderExecutionAdmission::Open,
-            Self::Settling => ProviderExecutionAdmission::Settling,
-            Self::Closed => ProviderExecutionAdmission::Closed,
-        }
+        };
+        rustok_payment_ports::validate_checkout_execution_admission_record(
+            tenant_id, &request, &record,
+        )?;
+        Ok(Some(record))
     }
 }

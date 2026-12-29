@@ -13,6 +13,7 @@ mod image_translation;
 mod image_translation_changes;
 mod image_translation_progress;
 mod projection;
+mod publication_days;
 mod queries;
 pub(crate) use queries::{catalog_page_offset, product_title_search_condition};
 mod storefront_attributes;

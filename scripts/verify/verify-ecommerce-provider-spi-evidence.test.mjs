@@ -332,8 +332,8 @@ const createFixtureRoot = ({
     'crates/modules/rustok-commerce/src/services/checkout_payment_stages.rs',
     'crates/modules/rustok-commerce/src/services/checkout_fulfillment_stages.rs',
     'crates/modules/rustok-payment/src/checkout_execution/capture_provider.rs',
-    'crates/modules/rustok-commerce/src/services/payment_orchestration.rs',
-    'crates/modules/rustok-commerce/src/services/journaled_payment_provider.rs',
+    'crates/modules/rustok-payment/src/admin_collection_command.rs',
+    'crates/modules/rustok-payment/src/admin_refund_command.rs',
   ]) {
     write(sourcePath, readFileSync(join(process.cwd(), ...sourcePath.split('/')), 'utf8'));
   }
@@ -351,6 +351,18 @@ test('verifyEcommerceProviderSpiEvidence accepts matching payment hash-audit evi
   assert.doesNotThrow(() => {
     verifyEcommerceProviderSpiEvidence({ root: createFixtureRoot(), modules: [moduleSlug] });
   });
+});
+
+test('Payment provider SPI evidence rejects a missing owner refund execution marker', () => {
+  const root = createFixtureRoot();
+  const sourcePath = new URL('crates/modules/rustok-payment/src/admin_refund_command.rs', root);
+  try {
+    const source = readFileSync(sourcePath, 'utf8');
+    writeFileSync(sourcePath, source.replace('.execute_refund(', '.removed_refund_execution('));
+    expectVerifierError(root, 'Payment owner command lacks guarded post-order execution marker .execute_refund(');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test('Payment provider SPI evidence rejects retired and duplicate contract identities', () => {

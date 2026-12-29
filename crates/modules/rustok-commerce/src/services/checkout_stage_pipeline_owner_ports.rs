@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
-use rustok_cart::{CartCheckoutPort, PreparedCartCheckoutSnapshot};
+use rustok_cart::CartCheckoutPort;
+use rustok_cart_ports::PreparedCartCheckoutSnapshot;
 use rustok_core::events::TransactionalEventBus;
 use rustok_inventory_ports::InventoryReservationIdentityPort;
 #[cfg(feature = "marketplace-financial")]
@@ -9,7 +10,7 @@ use rustok_marketplace_allocation_ports::MarketplaceAllocationCommandPort;
 use rustok_marketplace_balance_ports::MarketplaceLedgerCommandPort;
 #[cfg(feature = "marketplace-financial")]
 use rustok_marketplace_commission_ports::MarketplaceCommissionCommandPort;
-use rustok_payment::providers::PaymentProviderRegistry;
+use rustok_payment_ports::CheckoutPaymentExecutionPort;
 use thiserror::Error;
 use uuid::Uuid;
 
@@ -89,6 +90,7 @@ pub struct CheckoutStagePipeline {
     #[cfg(feature = "marketplace-financial")]
     db: sea_orm::DatabaseConnection,
     operation_journal: CheckoutOperationJournal,
+    payment_admission_fence: Option<crate::CheckoutPaymentAdmissionFence>,
     order_stage: CheckoutOrderStageExecutor,
     #[cfg(feature = "marketplace-financial")]
     marketplace_allocation_stage: Option<CheckoutMarketplaceAllocationStage>,
@@ -113,11 +115,14 @@ impl CheckoutStagePipeline {
         settlement: Arc<dyn rustok_order_ports::CheckoutOrderPaymentSettlementPort>,
         order_projection: Arc<dyn rustok_order_ports::CheckoutOrderProjectionReadPort>,
         lifecycle: rustok_order_ports::CheckoutOrderLifecycleBinding,
+        payment_execution: Arc<dyn CheckoutPaymentExecutionPort>,
+        payment_admission_fence: Option<crate::CheckoutPaymentAdmissionFence>,
     ) -> Self {
         Self {
             #[cfg(feature = "marketplace-financial")]
             db: db.clone(),
-            operation_journal: CheckoutOperationJournal::new(db.clone(), event_bus.clone()),
+            operation_journal: CheckoutOperationJournal::new(db.clone(), event_bus.clone())
+                .with_payment_admission_fence(payment_admission_fence.clone()),
             order_stage: CheckoutOrderStageExecutor::new(
                 db.clone(),
                 event_bus.clone(),
@@ -134,15 +139,31 @@ impl CheckoutStagePipeline {
                 CheckoutMarketplaceEconomicsCheckpointJournal::new(db.clone()),
             #[cfg(feature = "marketplace-financial")]
             marketplace_financial_stage: None,
-            payment_stage: CheckoutPaymentStageExecutor::new(db.clone(), event_bus.clone()),
+            payment_stage: CheckoutPaymentStageExecutor::new(
+                db.clone(),
+                event_bus.clone(),
+                payment_execution,
+            ),
             fulfillment_stage: CheckoutFulfillmentStageExecutor::new(
                 db.clone(),
                 event_bus.clone(),
                 fulfillment_port,
                 Some(settlement),
             ),
-            finalization: CheckoutFinalizationExecutor::new(db, event_bus, cart_checkout_port),
+            finalization: CheckoutFinalizationExecutor::new(
+                db,
+                event_bus,
+                cart_checkout_port,
+                payment_admission_fence.clone(),
+            ),
+            payment_admission_fence,
         }
+    }
+
+    pub(crate) fn selected_payment_admission_fence(
+        &self,
+    ) -> Option<crate::CheckoutPaymentAdmissionFence> {
+        self.payment_admission_fence.clone()
     }
 
     #[cfg(feature = "marketplace-financial")]
@@ -184,16 +205,6 @@ impl CheckoutStagePipeline {
         owner: Option<Arc<dyn rustok_channel_ports::ActiveChannelSelectionPort>>,
     ) -> Self {
         self.order_stage = self.order_stage.with_stored_channel_admission(owner);
-        self
-    }
-
-    pub fn with_payment_provider_registry(
-        mut self,
-        payment_provider_registry: PaymentProviderRegistry,
-    ) -> Self {
-        self.payment_stage = self
-            .payment_stage
-            .with_provider_registry(payment_provider_registry);
         self
     }
 

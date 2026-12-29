@@ -79,6 +79,7 @@ mod m20261208_000052_order_product_translation_change_commits;
 mod m20261208_000053_order_product_child_translation_change_commits;
 mod m20261208_000054_order_product_schema_translation_change_commits;
 mod m20261214_000055_add_variant_image_attachment;
+mod m20261228_000056_create_product_publication_days;
 
 use rustok_core::MigrationDependencyDescriptor;
 use sea_orm_migration::MigrationTrait;
@@ -168,11 +169,19 @@ pub fn migrations() -> Vec<Box<dyn MigrationTrait>> {
         Box::new(m20261208_000053_order_product_child_translation_change_commits::Migration),
         Box::new(m20261208_000054_order_product_schema_translation_change_commits::Migration),
         Box::new(m20261214_000055_add_variant_image_attachment::Migration),
+        Box::new(m20261228_000056_create_product_publication_days::Migration),
     ]
 }
 
 pub fn migration_dependencies() -> Vec<MigrationDependencyDescriptor> {
     vec![
+        MigrationDependencyDescriptor::new(
+            "m20261228_000056_create_product_publication_days",
+            vec![
+                "m20261214_000055_add_variant_image_attachment",
+                "m20261202_000050_enforce_product_channel_visibility",
+            ],
+        ),
         MigrationDependencyDescriptor::new(
             "m20261214_000055_add_variant_image_attachment",
             vec!["m20261208_000054_order_product_schema_translation_change_commits"],
@@ -327,6 +336,7 @@ impl rustok_core::MigrationSource for ProductMigrationSource {
 
     fn migration_safety_metadata(&self) -> Vec<rustok_core::MigrationSafetyMetadata> {
         [
+            "m20261228_000056_create_product_publication_days",
             "m20261109_000040_fix_index_graph_update_trigger",
             "m20261116_000041_move_product_attached_localized_values",
             "m20261202_000050_enforce_product_channel_visibility",

@@ -9,8 +9,7 @@ pub(super) async fn ensure_category_tree_target_is_active_in_tx(
     storage: StorageScope,
     category_id: Uuid,
 ) -> ForumResult<()> {
-    let categories =
-        super::category::CategoryService::load_categories_in_tx(txn, storage).await?;
+    let categories = super::category::CategoryService::load_categories_in_tx(txn, storage).await?;
     let category_ids = categories
         .iter()
         .map(|category| category.id)
@@ -18,7 +17,8 @@ pub(super) async fn ensure_category_tree_target_is_active_in_tx(
     let parent_by_id = load_category_parents_in_tx(port, txn, storage, &category_ids).await?;
     validate_parent_map(&parent_by_id)?;
 
-    let lifecycle_rows = storage.rows::<forum_category_lifecycle::Entity>()
+    let lifecycle_rows = storage
+        .rows::<forum_category_lifecycle::Entity>()
         .all(txn)
         .await?;
     let lifecycle_by_category = lifecycle_rows
@@ -162,9 +162,7 @@ fn validate_parent_map(parent_by_id: &HashMap<Uuid, Option<Uuid>>) -> ForumResul
 use std::collections::{HashMap, HashSet};
 
 use chrono::Utc;
-use sea_orm::{
-    ColumnTrait, DatabaseConnection, DatabaseTransaction, EntityTrait, QueryFilter,
-};
+use sea_orm::{ColumnTrait, DatabaseConnection, DatabaseTransaction, EntityTrait, QueryFilter};
 use uuid::Uuid;
 
 use rustok_api::{Action, Resource, StorageScope, bound_table::begin_storage_write};
@@ -265,7 +263,8 @@ impl CategoryLifecycleProjectionOwnerService {
             load_category_parents_in_tx(&*self.port, &txn, storage, &category_ids).await?;
         validate_parent_map(&parent_by_id)?;
 
-        let lifecycle_rows = storage.rows::<forum_category_lifecycle::Entity>()
+        let lifecycle_rows = storage
+            .rows::<forum_category_lifecycle::Entity>()
             .all(&txn)
             .await?;
         let lifecycle_by_category = lifecycle_rows

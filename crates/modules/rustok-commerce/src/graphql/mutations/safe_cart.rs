@@ -618,8 +618,8 @@ pub(crate) use pricing_read_owner_boundary::contextual_pricing_read_port;
 mod rustok_cart_shim {
     pub(crate) use super::cart_storefront_owner_boundary::contextual_cart_storefront_port;
     pub use ::rustok_cart::{
-        CartLineFulfillmentRequirement, CartPricingContextGuard, CartStorefrontCreateRequest,
-        CartStorefrontReadRequest, CartStorefrontRemoveLineItemRequest,
+        CartPricingContextGuard, CartStorefrontCreateRequest, CartStorefrontReadRequest,
+        CartStorefrontRemoveLineItemRequest,
     };
 }
 

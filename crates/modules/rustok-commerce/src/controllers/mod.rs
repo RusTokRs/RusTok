@@ -16,6 +16,7 @@ use rustok_cart::CartStorefrontPort;
 use rustok_core::events::TransactionalEventBus;
 #[cfg(test)]
 use rustok_fulfillment::providers::FulfillmentProviderRegistry;
+#[cfg(test)]
 use rustok_payment::providers::PaymentProviderRegistry;
 use sea_orm::DatabaseConnection;
 
@@ -45,12 +46,14 @@ pub struct CommerceHttpRuntime {
         Option<std::sync::Arc<dyn rustok_order_ports::CheckoutOrderPaymentSettlementPort>>,
     order_compensation_port:
         Option<std::sync::Arc<dyn rustok_order_ports::CheckoutOrderCompensationPort>>,
+    payment_admission_fence: Option<crate::CheckoutPaymentAdmissionFence>,
     payment_compensation_port:
-        Option<std::sync::Arc<dyn rustok_payment::CheckoutPaymentCompensationPort>>,
+        Option<std::sync::Arc<dyn rustok_payment_ports::CheckoutPaymentCompensationPort>>,
+    payment_execution_port:
+        Option<std::sync::Arc<dyn rustok_payment_ports::CheckoutPaymentExecutionPort>>,
     stored_channel_admission:
         Option<std::sync::Arc<dyn rustok_channel_ports::ActiveChannelSelectionPort>>,
     event_bus: TransactionalEventBus,
-    payment_provider_registry: PaymentProviderRegistry,
     #[cfg(test)]
     fulfillment_provider_registry: FulfillmentProviderRegistry,
     shipping_option_read_runtime: crate::graphql_runtime::CommerceShippingOptionReadRuntime,
@@ -267,6 +270,8 @@ impl CommerceHttpRuntime {
                 crate::services::checkout_inventory_order_cancellation::checkout_inventory_compensation_effect(inventory_cancellation),
                 None,
             )),
+            payment_admission_fence: Some(rustok_payment::in_process_checkout_payment_admission_fence_port()),
+            payment_execution_port: Some(std::sync::Arc::new(rustok_payment::InProcessCheckoutPaymentExecutionPort::with_provider_registry(db.clone(), payment_provider_registry.clone(), checkout_execution_admission_port(db.clone())))),
             payment_compensation_port: Some(std::sync::Arc::new(
                 rustok_payment::InProcessCheckoutPaymentCompensationPort::with_provider_registry(
                     db.clone(),
@@ -284,7 +289,6 @@ Some(rustok_region::in_process_region_read_port(db.clone())),
             ),
             db,
             event_bus,
-            payment_provider_registry,
             #[cfg(test)]
             fulfillment_provider_registry,
             shipping_option_read_runtime,
@@ -345,7 +349,7 @@ Some(rustok_region::in_process_region_read_port(db.clone())),
 
     fn selected_payment_compensation_port(
         &self,
-    ) -> Option<std::sync::Arc<dyn rustok_payment::CheckoutPaymentCompensationPort>> {
+    ) -> Option<std::sync::Arc<dyn rustok_payment_ports::CheckoutPaymentCompensationPort>> {
         self.payment_compensation_port.clone()
     }
 
@@ -370,10 +374,6 @@ Some(rustok_region::in_process_region_read_port(db.clone())),
 
     fn event_bus(&self) -> TransactionalEventBus {
         self.event_bus.clone()
-    }
-
-    fn payment_provider_registry(&self) -> PaymentProviderRegistry {
-        self.payment_provider_registry.clone()
     }
 
     fn cart_storefront_port(&self) -> std::sync::Arc<dyn CartStorefrontPort> {
@@ -587,9 +587,7 @@ impl CommerceHttpRuntime {
         let event_bus = runtime.shared_get::<TransactionalEventBus>().ok_or(
             CommerceControllerError::MissingHostDependency("TransactionalEventBus"),
         )?;
-        let payment_provider_registry = runtime.shared_get::<PaymentProviderRegistry>().ok_or(
-            CommerceControllerError::MissingHostDependency("PaymentProviderRegistry"),
-        )?;
+
         let cart_storefront_port = runtime
             .shared_get::<std::sync::Arc<dyn CartStorefrontPort>>()
             .ok_or(CommerceControllerError::MissingHostDependency(
@@ -699,16 +697,18 @@ impl CommerceHttpRuntime {
             order_compensation_port: crate::graphql_runtime::selected_order_compensation_from_host(
                 runtime,
             ),
-            payment_compensation_port: runtime
-                .shared_get::<std::sync::Arc<dyn rustok_payment::CheckoutPaymentCompensationPort>>(
-                ),
+            payment_admission_fence:
+                crate::graphql_runtime::selected_checkout_payment_admission_fence_from_host(runtime),
+            payment_execution_port:
+                crate::graphql_runtime::selected_checkout_payment_execution_from_host(runtime),
+            payment_compensation_port:
+                crate::graphql_runtime::selected_checkout_payment_compensation_from_host(runtime),
             storefront_languages: crate::graphql_runtime::storefront_languages_from_host(runtime),
             region_read_port: crate::graphql_runtime::selected_region_read_from_host(runtime),
             pricing_read_port: crate::graphql_runtime::selected_pricing_read_from_host(runtime),
             stored_channel_admission:
                 crate::storefront_channel::selected_channel_admission_from_host(runtime),
             event_bus,
-            payment_provider_registry,
             #[cfg(test)]
             fulfillment_provider_registry,
             shipping_option_read_runtime,

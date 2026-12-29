@@ -10,8 +10,10 @@ use rustok_order_ports::{
     CheckoutOrderProjectionReadPort, OrderResponse, ReadCheckoutOrderProjectionRequest,
     validate_checkout_order_projection_response,
 };
-use rustok_payment::{PaymentError, PaymentService};
-use rustok_payment_ports::PaymentCollectionResponse;
+use rustok_payment_ports::{
+    CheckoutPaymentIdentity, PaymentAdminReadPort, PaymentCollectionResponse,
+    PaymentCollectionStatusKind, validate_checkout_payment_response,
+};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, DatabaseConnection, EntityTrait, QueryFilter,
     QueryOrder, QuerySelect, Set,
@@ -101,8 +103,8 @@ pub enum MarketplacePaidEventInboxError {
     Plan(#[from] CheckoutOrderPlanError),
     #[error("marketplace paid-event selected Order read failed (retryable={retryable})")]
     OrderOwnerRead { retryable: bool },
-    #[error(transparent)]
-    Payment(#[from] PaymentError),
+    #[error("marketplace paid-event selected Payment read failed (retryable={retryable})")]
+    PaymentOwnerRead { retryable: bool },
     #[error(transparent)]
     Financial(#[from] CheckoutMarketplaceFinancialError),
 }
@@ -112,12 +114,10 @@ impl MarketplacePaidEventInboxError {
         match self {
             Self::NotReady(_) | Self::Busy(_) | Self::Database(_) => true,
             Self::Operation(CheckoutOperationError::Database(_))
-            | Self::Plan(CheckoutOrderPlanError::Database(_))
-            | Self::Payment(PaymentError::Database(_)) => true,
+            | Self::Plan(CheckoutOrderPlanError::Database(_)) => true,
             Self::Operation(CheckoutOperationError::NotFound(_))
-            | Self::Plan(CheckoutOrderPlanError::NotFound(_))
-            | Self::Payment(PaymentError::PaymentCollectionNotFound(_)) => true,
-            Self::OrderOwnerRead { retryable } => *retryable,
+            | Self::Plan(CheckoutOrderPlanError::NotFound(_)) => true,
+            Self::OrderOwnerRead { retryable } | Self::PaymentOwnerRead { retryable } => *retryable,
             Self::Financial(error) => error.retryable(),
             _ => false,
         }
@@ -131,8 +131,7 @@ impl MarketplacePaidEventInboxError {
             Self::Busy(_) => "marketplace_paid_event.busy".to_string(),
             Self::Database(_)
             | Self::Operation(CheckoutOperationError::Database(_))
-            | Self::Plan(CheckoutOrderPlanError::Database(_))
-            | Self::Payment(PaymentError::Database(_)) => {
+            | Self::Plan(CheckoutOrderPlanError::Database(_)) => {
                 "marketplace_paid_event.storage_unavailable".to_string()
             }
             Self::OrderOwnerRead { retryable: true } => {
@@ -140,6 +139,12 @@ impl MarketplacePaidEventInboxError {
             }
             Self::OrderOwnerRead { retryable: false } => {
                 "marketplace_paid_event.order_owner_conflict".to_string()
+            }
+            Self::PaymentOwnerRead { retryable: true } => {
+                "marketplace_paid_event.payment_owner_unavailable".to_string()
+            }
+            Self::PaymentOwnerRead { retryable: false } => {
+                "marketplace_paid_event.payment_owner_conflict".to_string()
             }
             Self::Financial(error) => error.code(),
             _ => "marketplace_paid_event.authoritative_state_conflict".to_string(),
@@ -497,7 +502,7 @@ pub struct MarketplacePaidEventInboxService {
     operation_journal: CheckoutOperationJournal,
     plan_journal: CheckoutOrderPlanJournal,
     order_projection: Option<Arc<dyn CheckoutOrderProjectionReadPort>>,
-    payment_service: PaymentService,
+    payment_read: Option<Arc<dyn PaymentAdminReadPort>>,
     financial_stage: CheckoutMarketplaceFinancialStage,
 }
 
@@ -507,15 +512,34 @@ impl MarketplacePaidEventInboxService {
         event_bus: TransactionalEventBus,
         ledger_port: Arc<dyn MarketplaceLedgerCommandPort>,
         order_projection: Option<Arc<dyn CheckoutOrderProjectionReadPort>>,
+        payment_read: Option<Arc<dyn PaymentAdminReadPort>>,
     ) -> Self {
         Self {
             journal: MarketplacePaidEventInboxJournal::new(db.clone()),
             operation_journal: CheckoutOperationJournal::new(db.clone(), event_bus.clone()),
             plan_journal: CheckoutOrderPlanJournal::new(db.clone()),
             order_projection,
-            payment_service: PaymentService::new(db.clone()),
+            payment_read,
             financial_stage: CheckoutMarketplaceFinancialStage::new(db, ledger_port),
         }
+    }
+
+    pub(super) async fn read_selected_payment(
+        &self,
+        context: PortContext,
+        tenant_id: Uuid,
+        collection_id: Uuid,
+    ) -> MarketplacePaidEventInboxResult<PaymentCollectionResponse> {
+        super::marketplace_payment_read::read_collection(
+            self.payment_read.as_deref(),
+            context,
+            tenant_id,
+            collection_id,
+        )
+        .await
+        .map_err(|error| MarketplacePaidEventInboxError::PaymentOwnerRead {
+            retryable: error.retryable || error.kind == PortErrorKind::NotFound,
+        })
     }
 
     pub async fn ingest_and_process(
@@ -682,8 +706,17 @@ impl MarketplacePaidEventInboxService {
         )
         .await?;
         let payment = self
-            .payment_service
-            .get_collection(tenant_id, event.payment_collection_id)
+            .read_selected_payment(
+                super::marketplace_payment_read::payment_read_context(
+                    tenant_id,
+                    format!("marketplace-paid-event:{}", event.id),
+                    event.checkout_operation_id,
+                    Some(plan.payload.context.locale.as_str()),
+                    plan.payload.channel_slug.as_deref(),
+                ),
+                tenant_id,
+                event.payment_collection_id,
+            )
             .await?;
         validate_authoritative_state(event, &operation, &plan, &order, &payment)?;
 
@@ -839,7 +872,15 @@ fn validate_authoritative_state(
         .get("checkout")
         .and_then(|value| value.get("operation_id"))
         .and_then(Value::as_str);
-    let payment_checkout = payment.metadata.get("checkout");
+    let identity = CheckoutPaymentIdentity {
+        checkout_operation_id: event.checkout_operation_id,
+        cart_id: operation.cart_id,
+        order_id: event.order_id,
+        customer_id: order.customer_id,
+        currency_code: order.currency_code.clone(),
+        amount: order.total_amount,
+        order_plan_hash: plan.plan_hash.clone(),
+    };
     let order_snapshot_hash = order
         .metadata
         .pointer("/checkout/snapshot_hash")
@@ -852,23 +893,20 @@ fn validate_authoritative_state(
         || order_operation_id != Some(operation_id.as_str())
         || operation.snapshot_hash.as_deref() != Some(plan.snapshot_hash.as_str())
         || order_snapshot_hash != Some(plan.snapshot_hash.as_str())
-        || payment.tenant_id != event.tenant_id
-        || payment.id != event.payment_collection_id
-        || payment.order_id != Some(event.order_id)
-        || payment.status != "captured"
+        || validate_checkout_payment_response(
+            event.tenant_id,
+            &identity,
+            Some(event.payment_collection_id),
+            payment,
+        )
+        .is_err()
+        || payment.status_kind() != PaymentCollectionStatusKind::Captured
+        || payment.captured_amount != identity.amount
         || payment.captured_at.map(|value| value.fixed_offset()) != Some(event.captured_at)
         || !payment
             .currency_code
             .eq_ignore_ascii_case(event.currency_code.as_str())
         || payment.captured_amount != event.captured_amount
-        || payment_checkout
-            .and_then(|value| value.get("operation_id"))
-            .and_then(Value::as_str)
-            != Some(operation_id.as_str())
-        || payment_checkout
-            .and_then(|value| value.get("order_plan_hash"))
-            .and_then(Value::as_str)
-            != Some(plan.plan_hash.as_str())
     {
         return Err(MarketplacePaidEventInboxError::Conflict(format!(
             "paid event {} does not match authoritative checkout, order, plan, or payment state",

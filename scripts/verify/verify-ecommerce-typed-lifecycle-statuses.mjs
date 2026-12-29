@@ -16,7 +16,7 @@ const forbidText = (source, value, label) => {
 };
 
 const cartSettlement = read('crates/modules/rustok-cart/src/services/cart/checkout.rs');
-const cart = read('crates/modules/rustok-cart/src/dto/status.rs');
+const cart = read('crates/modules/rustok-cart/ports/src/dto/status.rs');
 const cartLib = read('crates/modules/rustok-cart/src/lib.rs');
 const cartAtomic = read('crates/modules/rustok-cart/src/atomic_checkout_port.rs');
 const storefrontStore = read('crates/modules/rustok-commerce/src/controllers/store/mod.rs');
@@ -51,7 +51,7 @@ for (const retired of [
     failures.push(`${retired}: retired source must not return`);
   }
 }
-const fulfillment = read('crates/modules/rustok-fulfillment/src/status.rs');
+const fulfillment = read('crates/modules/rustok-fulfillment/ports/src/lifecycle_status.rs');
 const fulfillmentTypedExecution = read(
   'crates/modules/rustok-fulfillment/src/checkout_execution_typed.rs',
 );
@@ -83,23 +83,23 @@ requireText(
 );
 requireText(
   paymentStage,
-  'struct SanitizingCheckoutPaymentExecutionPort',
+  'payment_execution_boundary::sanitize_owner_error',
   'mounted payment-stage typed owner adapter',
 );
 
 for (const [source, value, label] of [
   [cart, 'pub enum CartStatus', 'canonical cart status enum'],
-  [storefrontStore, 'use rustok_cart::{CartStatus, CartStorefrontPort, CartStorefrontRepriceRequest};', 'storefront typed cart status import'],
+  [storefrontStore, 'use rustok_cart_ports::CartStatus;', 'storefront typed cart status import'],
   [storefrontStore, 'let status = cart.lifecycle_status().map_err', 'storefront cart lifecycle accessor'],
   [storefrontStore, 'if status == CartStatus::Completed', 'storefront completed status check'],
-  [cart, 'pub fn lifecycle_status(&self) -> CartResult<CartStatus>', 'cart typed accessor'],
+  [cart, 'pub fn lifecycle_status(&self) -> CartContractResult<CartStatus>', 'cart typed accessor'],
   [cart, 'pub const fn can_begin_checkout(self) -> bool', 'cart begin predicate'],
   [cart, 'pub const fn can_complete_checkout(self) -> bool', 'cart completion predicate'],
   [cart, 'CartStatus::parse(self.status.as_str()).ok_or_else', 'cart unknown fail-closed mapping'],
   [cartAtomic, 'let status = cart_status(&cart)?;', 'atomic cart typed result'],
   [cartAtomic, 'let current_status = cart_status(&current)?;', 'atomic cart typed admission'],
   [cartAtomic, 'CartStatus::parse(from.as_str())', 'atomic transition race parse'],
-  [cartAtomic, 'cart.lifecycle_status().map_err(cart_error_to_port_error)', 'atomic cart typed helper'],
+  [cartAtomic, 'cart.lifecycle_status()', 'atomic cart typed helper'],
   [order, 'pub enum OrderStatusKind', 'order status enum'],
   [order, 'pub enum OrderChangeStatusKind', 'order change status enum'],
   [order, 'pub enum OrderReturnStatusKind', 'order return status enum'],

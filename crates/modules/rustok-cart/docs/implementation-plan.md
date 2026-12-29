@@ -2,6 +2,38 @@
 
 Last reviewed: 2026-08-01
 
+## Cart defining portable DTO and hypothetical context cut
+
+Existing Cart wire DTOs, typed status/fulfillment requirements, marketplace
+line shapes, prepared-checkout snapshot, pricing updates, scope and complete
+pricing plan now live in the existing `rustok-cart-ports` package. Owner
+runtime reexports the same definitions rather than maintaining copies.
+The pure context normalization, delivery-group identity and selection patch
+are moved together, so Commerce's hypothetical quote and native Cart's
+locked context transaction share the same semantics. The projection never
+recalculates saved money or acknowledges a write; explicit selection clear,
+group matching, overlap refusal and bounded validation remain intact.
+Unknown lifecycle status fails closed with a portable validation error, mapped
+at the native boundary. Commerce production callers import the defining DTOs.
+Native Cart read/write traits, pricing guard locked validation, host runtime
+composition and borrowed transaction participants are distinct remaining cuts.
+Locked declaration counts remain 71 owners / 44 ports / 97 public import pairs /
+9 owner-root pairs; Cart root is not yet removed.
+
+Verification: 713 distinct scoped Rust cases passed (two ignored), including
+35 native Cart unit cases, 69 Cart integration cases, six portable DTO/context
+tests, 419 Commerce unit cases, 37 checkout, 55 selected transport and 92
+GraphQL parity cases. All 17 Cart source mutations and focused atomic
+context, priced-write, GraphQL/pricing and fulfillment-requirement guards
+passed. Strict Cart FBA, declaration table, dependency architecture and
+remediation gate passed (the latter evaluated the moved tests in a temporary
+Git index without altering the working index). Marketplace-financial server
+production library check passed. The broad lifecycle source verifier still
+has five unrelated obsolete Fulfillment admin command markers; Cart markers
+pass. No new PostgreSQL/deployment acceptance is claimed.
+
+
+
 ## Atomic context Pricing adoption (2026-10-31)
 
 Ordinary bounded continuation on the same assigned branch/base, not audit execution or a

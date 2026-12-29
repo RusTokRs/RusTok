@@ -71,7 +71,7 @@ async fn sqlite_rejects_self_parent_and_category_cycles() -> TestResult<()> {
 
     let self_parent_err = service
         .move_category(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             root.id,
             security.clone(),
             rustok_forum::MoveCategoryInput {
@@ -87,7 +87,7 @@ async fn sqlite_rejects_self_parent_and_category_cycles() -> TestResult<()> {
 
     let cycle_err = service
         .move_category(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             root.id,
             security.clone(),
             rustok_forum::MoveCategoryInput {
@@ -103,7 +103,7 @@ async fn sqlite_rejects_self_parent_and_category_cycles() -> TestResult<()> {
 
     service
         .move_category(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             grandchild.id,
             security.clone(),
             rustok_forum::MoveCategoryInput {
@@ -115,7 +115,7 @@ async fn sqlite_rejects_self_parent_and_category_cycles() -> TestResult<()> {
 
     service
         .move_category(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             grandchild.id,
             security.clone(),
             rustok_forum::MoveCategoryInput {
@@ -126,12 +126,16 @@ async fn sqlite_rejects_self_parent_and_category_cycles() -> TestResult<()> {
         .await?;
 
     service
-        .archive_subtree(rustok_api::StorageScope::try_from(tenant_id)?, root.id, security.clone())
+        .archive_subtree(
+            rustok_api::StorageScope::try_from(tenant_id)?,
+            root.id,
+            security.clone(),
+        )
         .await?;
 
     let move_under_archived_err = service
         .move_category(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             grandchild.id,
             security.clone(),
             rustok_forum::MoveCategoryInput {

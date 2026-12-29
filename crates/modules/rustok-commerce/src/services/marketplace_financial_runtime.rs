@@ -8,7 +8,9 @@ use rustok_marketplace_ports::{
     MarketplaceFinancialCommandPort, MarketplaceFinancialProviderRuntime,
 };
 use rustok_order_ports::CheckoutOrderProjectionReadPort;
-use rustok_payment::PaymentProviderEventObservers;
+use rustok_payment_ports::{
+    PaymentAdminReadPort, PaymentProviderEventObservers, PaymentProviderEventReadPort,
+};
 use sea_orm::DatabaseConnection;
 
 use super::{
@@ -22,6 +24,8 @@ use super::{
 #[derive(Clone)]
 pub struct MarketplaceFinancialRuntime {
     order_projection: Option<Arc<dyn CheckoutOrderProjectionReadPort>>,
+    payment_read: Option<Arc<dyn PaymentAdminReadPort>>,
+    payment_event_read: Option<Arc<dyn PaymentProviderEventReadPort>>,
     ledger_port: Arc<dyn MarketplaceLedgerCommandPort>,
     ledger_runtime: Option<MarketplaceLedgerRuntime>,
     financial_provider: MarketplaceFinancialProviderRuntime,
@@ -36,6 +40,8 @@ impl MarketplaceFinancialRuntime {
     ) -> Self {
         Self {
             order_projection: None,
+            payment_read: None,
+            payment_event_read: None,
             ledger_port,
             ledger_runtime: None,
             financial_provider,
@@ -61,6 +67,8 @@ impl MarketplaceFinancialRuntime {
     ) -> Self {
         Self {
             order_projection: None,
+            payment_read: None,
+            payment_event_read: None,
             ledger_port: ledger,
             ledger_runtime: None,
             financial_provider,
@@ -105,6 +113,9 @@ impl MarketplaceFinancialRuntime {
 
     #[cfg(test)]
     pub fn in_process(db: DatabaseConnection, event_bus: TransactionalEventBus) -> Self {
+        let payment_read = rustok_payment::in_process_payment_admin_read_port(db.clone());
+        let payment_event_read =
+            rustok_payment::in_process_payment_provider_event_read_port(db.clone());
         let order_projection = rustok_order::in_process_checkout_order_projection_read_port(
             db.clone(),
             event_bus,
@@ -128,6 +139,8 @@ impl MarketplaceFinancialRuntime {
         );
         Self::from_selected_ports(allocation.command_port(), commission, ledger, financial)
             .with_order_projection(Some(order_projection))
+            .with_payment_read(Some(payment_read))
+            .with_payment_event_read(Some(payment_event_read))
     }
 
     pub fn with_order_projection(
@@ -136,6 +149,30 @@ impl MarketplaceFinancialRuntime {
     ) -> Self {
         self.order_projection = projection;
         self
+    }
+
+    pub fn with_payment_read(
+        mut self,
+        payment_read: Option<Arc<dyn PaymentAdminReadPort>>,
+    ) -> Self {
+        self.payment_read = payment_read;
+        self
+    }
+
+    pub fn selected_payment_read(&self) -> Option<Arc<dyn PaymentAdminReadPort>> {
+        self.payment_read.clone()
+    }
+
+    pub fn with_payment_event_read(
+        mut self,
+        reader: Option<Arc<dyn PaymentProviderEventReadPort>>,
+    ) -> Self {
+        self.payment_event_read = reader;
+        self
+    }
+
+    pub fn selected_payment_event_read(&self) -> Option<Arc<dyn PaymentProviderEventReadPort>> {
+        self.payment_event_read.clone()
     }
 
     pub fn ledger_port(&self) -> Arc<dyn MarketplaceLedgerCommandPort> {
@@ -160,6 +197,7 @@ impl MarketplaceFinancialRuntime {
             event_bus,
             self.ledger_port(),
             self.order_projection.clone(),
+            self.payment_read.clone(),
         )
     }
 
@@ -174,14 +212,23 @@ impl MarketplaceFinancialRuntime {
         &self,
         db: DatabaseConnection,
     ) -> MarketplaceProviderReversalEventAdapter {
-        MarketplaceProviderReversalEventAdapter::new(db, self.financial_port())
+        MarketplaceProviderReversalEventAdapter::new(
+            db,
+            self.financial_port(),
+            self.payment_read.clone(),
+        )
     }
 
     pub fn provider_reversal_backfill(
         &self,
         db: DatabaseConnection,
     ) -> MarketplaceProviderReversalBackfillService {
-        MarketplaceProviderReversalBackfillService::new(db, self.financial_port())
+        MarketplaceProviderReversalBackfillService::new(
+            db,
+            self.financial_port(),
+            self.payment_read.clone(),
+            self.payment_event_read.clone(),
+        )
     }
 
     pub fn payment_provider_event_observers(
@@ -202,6 +249,7 @@ impl MarketplaceFinancialRuntime {
             event_bus,
             self.ledger_port(),
             self.order_projection.clone(),
+            self.payment_read.clone(),
         )
     }
 
@@ -209,6 +257,11 @@ impl MarketplaceFinancialRuntime {
         &self,
         db: DatabaseConnection,
     ) -> MarketplaceReversalOperatorService {
-        MarketplaceReversalOperatorService::new(db, self.financial_port())
+        MarketplaceReversalOperatorService::new(
+            db,
+            self.financial_port(),
+            self.payment_read.clone(),
+            self.payment_event_read.clone(),
+        )
     }
 }

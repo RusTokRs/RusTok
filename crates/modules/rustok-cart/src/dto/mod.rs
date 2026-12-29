@@ -1,7 +1,2 @@
-mod cart;
-mod marketplace;
-mod status;
-
-pub use cart::*;
-pub use marketplace::*;
-pub use status::*;
+//! Canonical wire DTOs are defined in Cart ports.
+pub use rustok_cart_ports::dto::*;

@@ -67,7 +67,7 @@ requireAll(
     "pub async fn expand_visible_subtrees",
     "enforce_scope(&security, Resource::ForumCategories, Action::List)?",
     ".limit(MAX_FORUM_CATEGORY_TREE_NODES + 1)",
-    "forum_category_lifecycle::Entity::find()",
+    ".rows::<forum_category_lifecycle::Entity>()",
     "hidden_category_ids_for_viewer",
     "normalize_requested_category_ids(category_ids)?",
     "category_ids.len() > MAX_FORUM_SEARCH_CATEGORY_ROOTS",

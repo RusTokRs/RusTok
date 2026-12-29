@@ -96,7 +96,7 @@ impl ForumExportTargetPlanner {
         if !request.category_ids.is_empty() {
             let facts = categories
                 .available_locales_for_categories(
-                    request.tenant_id,
+                    crate::services::storage_scope(request.tenant_id)?,
                     security.clone(),
                     &request.category_ids,
                 )

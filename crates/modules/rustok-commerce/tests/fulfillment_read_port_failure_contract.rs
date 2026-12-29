@@ -369,6 +369,8 @@ fn host_runtime_without_product_runtime(
         event_bus.clone(),
     );
     host.with_shared_value(payment_provider_registry.clone())
+        .with_shared_value(rustok_payment::in_process_checkout_payment_admission_fence_port())
+        .with_shared_value(Arc::new(rustok_payment::InProcessCheckoutPaymentExecutionPort::with_provider_registry(db.clone(),payment_provider_registry.clone(), rustok_commerce::checkout_execution_admission_port(db.clone()))) as Arc<dyn rustok_payment_ports::CheckoutPaymentExecutionPort>)
         .with_shared_value(Some(pricing))
         .with_shared_value(Some(inventory.availability_port()))
         .with_shared_value(cart.storefront_port(db.clone()))
@@ -549,7 +551,7 @@ async fn commerce_graphql_requires_host_selected_cart_port() {
 }
 
 #[tokio::test]
-async fn commerce_http_requires_host_selected_payment_registry() {
+async fn commerce_http_does_not_require_native_payment_provider_registry() {
     use rustok_commerce::controllers::{CommerceControllerError, axum_router};
 
     let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
@@ -557,7 +559,7 @@ async fn commerce_http_requires_host_selected_payment_registry() {
     assert!(matches!(
         axum_router(&host),
         Err(CommerceControllerError::MissingHostDependency(
-            "PaymentProviderRegistry"
+            "CartStorefrontPort"
         ))
     ));
 }

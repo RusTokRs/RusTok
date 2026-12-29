@@ -466,6 +466,75 @@ fn select_marketplace_checkout_order_projection(
         })
 }
 
+#[cfg(feature = "commerce-marketplace-financial")]
+fn select_marketplace_payment_admin_read(
+    ctx: &ServerRuntimeContext,
+    registry: &ModuleRegistry,
+    extensions: &ModuleRuntimeExtensions,
+) -> Option<crate::services::commerce_provider_runtime::SelectedPaymentAdminRead> {
+    use crate::services::commerce_provider_runtime::{
+        SelectedPaymentAdminRead, select_payment_admin_read,
+    };
+    use rustok_commerce::graphql_runtime::CommercePaymentReadRuntime;
+    use rustok_payment_ports::{PaymentAdminReadRuntime, PaymentCommerceBinding};
+    type Read = SelectedPaymentAdminRead;
+    let enabled = registry.contains("commerce")
+        && registry.contains("payment")
+        && !ctx.settings().runtime.is_registry_only();
+    let local = extensions
+        .get::<Option<Read>>()
+        .cloned()
+        .or_else(|| {
+            extensions
+                .get::<PaymentCommerceBinding>()
+                .and_then(|binding| binding.admin_read())
+                .map(Some)
+        })
+        .or_else(|| extensions.get::<Read>().cloned().map(Some))
+        .or_else(|| {
+            extensions
+                .get::<PaymentAdminReadRuntime>()
+                .map(|runtime| runtime.selected_read_port())
+        })
+        .or_else(|| {
+            extensions
+                .get::<CommercePaymentReadRuntime>()
+                .map(|runtime| runtime.selected_admin_read_port())
+        });
+    select_payment_admin_read(ctx, enabled, local)
+}
+
+#[cfg(feature = "commerce-marketplace-financial")]
+fn select_marketplace_payment_event_read(
+    ctx: &ServerRuntimeContext,
+    registry: &ModuleRegistry,
+    extensions: &ModuleRuntimeExtensions,
+) -> Option<crate::services::commerce_provider_runtime::SelectedPaymentEventRead> {
+    use crate::services::commerce_provider_runtime::{
+        SelectedPaymentEventRead, select_payment_event_read,
+    };
+    use rustok_payment_ports::PaymentCommerceBinding;
+    let enabled = registry.contains("commerce")
+        && registry.contains("payment")
+        && !ctx.settings().runtime.is_registry_only();
+    let local = extensions
+        .get::<Option<SelectedPaymentEventRead>>()
+        .cloned()
+        .or_else(|| {
+            extensions
+                .get::<PaymentCommerceBinding>()
+                .and_then(|binding| binding.provider_event_read())
+                .map(Some)
+        })
+        .or_else(|| {
+            extensions
+                .get::<SelectedPaymentEventRead>()
+                .cloned()
+                .map(Some)
+        });
+    select_payment_event_read(ctx, enabled, local)
+}
+
 fn enrich_runtime_extensions_after_event_start(
     ctx: &ServerRuntimeContext,
     registry: &ModuleRegistry,
@@ -525,9 +594,19 @@ fn enrich_runtime_extensions_after_event_start(
         let projection =
             select_marketplace_checkout_order_projection(ctx, registry, &enriched, order_runtime);
         enriched.insert(projection.clone());
+        let payment_read = select_marketplace_payment_admin_read(ctx, registry, &enriched);
+        // Publish the exact optional selection for HTTP/GraphQL, paid event
+        // listeners, refund/chargeback observers and recovery workers.
+        ctx.shared_insert(payment_read.clone());
+        enriched.insert(payment_read.clone());
+        let payment_event_read = select_marketplace_payment_event_read(ctx, registry, &enriched);
+        ctx.shared_insert(payment_event_read.clone());
+        enriched.insert(payment_event_read.clone());
         let financial_runtime =
             crate::services::commerce_provider_runtime::ensure_marketplace_financial_runtime(ctx)
-                .with_order_projection(projection);
+                .with_order_projection(projection)
+                .with_payment_read(payment_read)
+                .with_payment_event_read(payment_event_read);
         ctx.shared_insert(financial_runtime.clone());
         enriched.insert(financial_runtime.clone());
 
@@ -1931,7 +2010,7 @@ pub(super) fn materialize_prepared_runtime_extensions_with_host_providers(
         #[cfg(feature = "mod-payment")]
         {
             let observers = runtime_ctx
-                .shared_get::<rustok_payment::PaymentProviderEventObservers>()
+                .shared_get::<rustok_payment_ports::PaymentProviderEventObservers>()
                 .unwrap_or_else(|| {
                     let observers = financial_runtime.payment_provider_event_observers(db.clone());
                     runtime_ctx.shared_insert(observers.clone());
@@ -3370,7 +3449,7 @@ mod tests {
         #[cfg(feature = "commerce-marketplace-financial")]
         assert!(extensions.contains::<rustok_commerce::MarketplaceFinancialRuntime>());
         #[cfg(all(feature = "commerce-marketplace-financial", feature = "mod-payment"))]
-        assert!(extensions.contains::<rustok_payment::PaymentProviderEventObservers>());
+        assert!(extensions.contains::<rustok_payment_ports::PaymentProviderEventObservers>());
     }
 }
 
@@ -3594,6 +3673,70 @@ mod lifecycle_tests {
                 order_runtime
             )
             .is_none()
+        );
+    }
+
+    #[cfg(feature = "commerce-marketplace-financial")]
+    #[test]
+    fn marketplace_payment_read_selection_shares_exact_binding_and_withdrawal() {
+        use crate::services::commerce_provider_runtime::SelectedPaymentAdminRead;
+        use rustok_payment_ports::PaymentCommerceBinding;
+        let ctx = ServerRuntimeContext::new(
+            sea_orm::DatabaseConnection::default(),
+            RustokSettings::default(),
+        );
+        let registry = ModuleRegistry::new()
+            .register(rustok_commerce::CommerceModule)
+            .register(rustok_payment::PaymentModule);
+        let port: SelectedPaymentAdminRead =
+            rustok_payment::in_process_payment_admin_read_port(ctx.db_clone());
+        let mut extensions = ModuleRuntimeExtensions::default();
+        assert!(select_marketplace_payment_admin_read(&ctx, &registry, &extensions).is_some());
+        let mut binding = PaymentCommerceBinding::default();
+        binding.register_admin_read(port.clone()).unwrap();
+        extensions.insert(binding);
+        assert!(Arc::ptr_eq(
+            &port,
+            &select_marketplace_payment_admin_read(&ctx, &registry, &extensions).unwrap()
+        ));
+        ctx.shared_insert(port.clone());
+        extensions.insert(None::<SelectedPaymentAdminRead>);
+        assert!(select_marketplace_payment_admin_read(&ctx, &registry, &extensions).is_none());
+        assert!(
+            select_marketplace_payment_admin_read(&ctx, &ModuleRegistry::new(), &extensions)
+                .is_none()
+        );
+    }
+
+    #[cfg(feature = "commerce-marketplace-financial")]
+    #[test]
+    fn marketplace_event_read_selection_shares_exact_binding_and_withdrawal() {
+        use crate::services::commerce_provider_runtime::SelectedPaymentEventRead;
+        use rustok_payment_ports::PaymentCommerceBinding;
+        let ctx = ServerRuntimeContext::new(
+            sea_orm::DatabaseConnection::default(),
+            RustokSettings::default(),
+        );
+        let registry = ModuleRegistry::new()
+            .register(rustok_commerce::CommerceModule)
+            .register(rustok_payment::PaymentModule);
+        let selected = rustok_payment::in_process_payment_provider_event_read_port(ctx.db_clone());
+        let mut extensions = ModuleRuntimeExtensions::default();
+        let mut binding = PaymentCommerceBinding::default();
+        binding
+            .register_provider_event_read(selected.clone())
+            .unwrap();
+        extensions.insert(binding);
+        assert!(Arc::ptr_eq(
+            &selected,
+            &select_marketplace_payment_event_read(&ctx, &registry, &extensions).unwrap()
+        ));
+        ctx.shared_insert(selected);
+        extensions.insert(None::<SelectedPaymentEventRead>);
+        assert!(select_marketplace_payment_event_read(&ctx, &registry, &extensions).is_none());
+        assert!(
+            select_marketplace_payment_event_read(&ctx, &ModuleRegistry::new(), &extensions)
+                .is_none()
         );
     }
 

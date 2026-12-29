@@ -546,7 +546,7 @@ async fn load_category_summary(
     let category = optional_category(
         service
             .get_with_locale_fallback(
-                tenant_id,
+                crate::services::storage_scope(tenant_id)?,
                 SecurityContext::system(),
                 item.id,
                 locale,
@@ -576,7 +576,7 @@ async fn load_category_sitemap_candidate(
     let category = optional_category(
         service
             .get_with_locale_fallback(
-                tenant_id,
+                crate::services::storage_scope(tenant_id)?,
                 SecurityContext::system(),
                 item.id,
                 default_locale,

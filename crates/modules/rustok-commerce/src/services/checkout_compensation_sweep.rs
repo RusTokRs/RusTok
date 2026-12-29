@@ -57,7 +57,8 @@ impl CheckoutCompensationSweepService {
         event_bus: TransactionalEventBus,
         reservation_port: Arc<dyn InventoryReservationIdentityPort>,
         order_compensation_port: Arc<dyn rustok_order_ports::CheckoutOrderCompensationPort>,
-        payment_compensation_port: Arc<dyn rustok_payment::CheckoutPaymentCompensationPort>,
+        payment_compensation_port: Arc<dyn rustok_payment_ports::CheckoutPaymentCompensationPort>,
+        payment_admission_fence: Option<crate::CheckoutPaymentAdmissionFence>,
     ) -> Self {
         Self {
             compensation: CheckoutCompensationService::new(
@@ -66,8 +67,10 @@ impl CheckoutCompensationSweepService {
                 reservation_port,
                 Some(order_compensation_port),
                 Some(payment_compensation_port),
+                payment_admission_fence.clone(),
             ),
-            journal: CheckoutOperationJournal::new(db.clone(), event_bus),
+            journal: CheckoutOperationJournal::new(db.clone(), event_bus)
+                .with_payment_admission_fence(payment_admission_fence),
             db,
         }
     }
@@ -191,6 +194,7 @@ fn operation_error_kind(error: &CheckoutOperationError) -> &'static str {
         CheckoutOperationError::Conflict(_) => "conflict",
         CheckoutOperationError::CartOwnerRead { .. } => "cart_owner_read",
         CheckoutOperationError::OrderOwnerRead { .. } => "order_owner_read",
+        CheckoutOperationError::PaymentAdmissionFence { .. } => "payment_admission_fence",
         CheckoutOperationError::Database(_) => "database",
         CheckoutOperationError::Event(_) => "event",
     }

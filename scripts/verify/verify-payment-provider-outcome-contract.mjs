@@ -40,7 +40,7 @@ const errorPath = "crates/modules/rustok-payment/src/error.rs";
 const registrySourcePath = "crates/modules/rustok-payment/src/providers.rs";
 const journalPath = "crates/modules/rustok-payment/src/services/provider_operation.rs";
 const orchestrationPath =
-  "crates/modules/rustok-commerce/src/services/journaled_payment_provider.rs";
+  "crates/modules/rustok-payment/src/admin_collection_command.rs";
 const refundReconciliationPath =
   "crates/modules/rustok-payment/src/admin_refund_command.rs";
 const stripePath = "crates/modules/rustok-payment/src/stripe_provider.rs";
@@ -112,12 +112,18 @@ for (const marker of [
   requireMarker(integrationTest, marker, `${integrationTestPath}: missing ${marker}`);
 }
 for (const marker of [
-  "source.requires_provider_reconciliation()",
+  "error.requires_provider_reconciliation()",
   "mark_reconciliation_required",
   "ProviderOutcomeUnknown",
   "unresolved_reconciliation_does_not_reexecute_provider",
 ]) {
   requireMarker(orchestration, marker, `${orchestrationPath}: missing ${marker}`);
+}
+for (const marker of [
+  "error.requires_provider_reconciliation()", "mark_reconciliation_required",
+  "PaymentError::ProviderOutcomeUnknown",
+]) {
+  requireMarker(refundReconciliation, marker, `${refundReconciliationPath}: missing ${marker}`);
 }
 requireMarker(
   refundReconciliation,

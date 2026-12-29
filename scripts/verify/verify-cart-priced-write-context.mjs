@@ -16,7 +16,7 @@ export const sourcePaths = [
   "crates/modules/rustok-cart/src/ports.rs",
   "crates/modules/rustok-cart/src/services/cart.rs",
   "crates/modules/rustok-cart/src/services/cart/pricing.rs",
-  "crates/modules/rustok-cart/src/services/cart/types.rs",
+  "crates/modules/rustok-cart/ports/src/pricing.rs",
   "crates/modules/rustok-commerce/src/storefront_cart_runtime.rs",
   "crates/modules/rustok-commerce/src/storefront_checkout_pricing.rs",
   "crates/modules/rustok-commerce/src/controllers/store/carts.rs",
@@ -210,8 +210,8 @@ export function verifyCartPricedWriteContext({ root = repository } = {}) {
   forbid(access, "Self::capture", "no precondition rebasing");
   forbid(access, "self.line_items =", "no content rebasing");
   forbid(access, "self.cart_updated_at =", "no update-witness rebasing");
+  require(types, "MAX_PRICED_CART_LINES: usize = 1024", "portable observation bound");
   for (const marker of [
-    "MAX_PRICED_CART_LINES: usize = 1024",
     "cart_id: Uuid",
     "tenant_id: Uuid",
     "quantity: i32",

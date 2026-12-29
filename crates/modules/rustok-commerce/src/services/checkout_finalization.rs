@@ -1,8 +1,6 @@
 use rustok_api::{PortActor, PortContext, PortError};
-use rustok_cart::{
-    CartCheckoutLifecycleRequest, CartCheckoutPort, CartCheckoutSnapshotRequest, CartResponse,
-    CartStatus,
-};
+use rustok_cart::{CartCheckoutLifecycleRequest, CartCheckoutPort, CartCheckoutSnapshotRequest};
+use rustok_cart_ports::{CartResponse, CartStatus};
 use rustok_core::events::TransactionalEventBus;
 use rustok_order_ports::OrderStatusKind;
 use rustok_payment_ports::PaymentCollectionStatusKind;
@@ -54,10 +52,12 @@ impl CheckoutFinalizationExecutor {
         db: sea_orm::DatabaseConnection,
         event_bus: TransactionalEventBus,
         cart_checkout_port: Arc<dyn CartCheckoutPort>,
+        payment_admission_fence: Option<crate::CheckoutPaymentAdmissionFence>,
     ) -> Self {
         Self {
             cart_checkout_port,
-            operation_journal: CheckoutOperationJournal::new(db, event_bus),
+            operation_journal: CheckoutOperationJournal::new(db, event_bus)
+                .with_payment_admission_fence(payment_admission_fence),
             lease_seconds: DEFAULT_CHECKOUT_LEASE_SECONDS,
             port_deadline: Duration::from_secs(CART_PORT_DEADLINE_SECONDS),
         }

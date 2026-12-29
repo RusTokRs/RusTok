@@ -107,7 +107,7 @@ async fn forum_category_writes_keep_taxonomy_category_mirror_current() -> TestRe
 
     service
         .move_category(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             support.id,
             admin(),
             MoveCategoryInput {
@@ -123,7 +123,7 @@ async fn forum_category_writes_keep_taxonomy_category_mirror_current() -> TestRe
 
     service
         .reorder_siblings(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             admin(),
             ReorderCategorySiblingsInput {
                 parent_id: Some(root.id),

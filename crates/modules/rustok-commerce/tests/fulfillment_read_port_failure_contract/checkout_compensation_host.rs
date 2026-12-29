@@ -397,6 +397,9 @@ async fn build_fixture_on_db(
             fixture.db.clone(),
             support::outbox_event_bus(&fixture.db),
         )
+        .with_payment_admission_fence(Some(
+            rustok_payment::in_process_checkout_payment_admission_fence_port(),
+        ))
         .mark_compensation_required(
             tenant,
             id,
@@ -490,6 +493,26 @@ async fn mounted_checkout_compensation_uses_selected_payment_and_never_retries_l
         calls: Mutex::new(Vec::new()),
     });
     let host = host.with_shared_value::<Arc<dyn CheckoutPaymentCompensationPort>>(payment.clone());
+    let no_fence = host
+        .clone()
+        .with_shared_value(None::<rustok_commerce::CheckoutPaymentAdmissionFence>);
+    let (status, body) = compensate_request(fixture.router(&no_fence), &fixture.single).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
+    assert_eq!(body["code"], "checkout_payment_admission_fence_unverified");
+    assert!(payment.calls.lock().unwrap().is_empty());
+    assert!(order.0.lock().unwrap().is_empty());
+    assert_eq!(fixture.operation().await.status, fixture.operation.status);
+    let withheld = host
+        .clone()
+        .with_shared_value(None::<Arc<dyn CheckoutPaymentCompensationPort>>);
+    assert_owner_missing(
+        &fixture,
+        &withheld,
+        "checkout_payment_compensation_unavailable",
+    )
+    .await;
+    assert!(payment.calls.lock().unwrap().is_empty());
+
     let (status, body) = compensate_request(fixture.router(&host), &fixture.single).await;
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
     assert_eq!(body["code"], "checkout_compensation_pending", "{body}");
@@ -1126,7 +1149,10 @@ async fn assert_operator_retry_after_exhaustion(fixture: CompensationFixture) {
         .await
         .unwrap();
     let events = support::outbox_event_bus(db);
-    let journal = CheckoutOperationJournal::new(db.clone(), events.clone());
+    let journal = CheckoutOperationJournal::new(db.clone(), events.clone())
+        .with_payment_admission_fence(Some(
+            rustok_payment::in_process_checkout_payment_admission_fence_port(),
+        ));
     let host = fixture
         .host
         .clone()
@@ -1307,6 +1333,9 @@ async fn assert_concurrent_operator_retry_replays(fixture: CompensationFixture) 
     .await
     .unwrap();
     CheckoutOperationJournal::new(db.clone(), support::outbox_event_bus(db))
+        .with_payment_admission_fence(Some(
+            rustok_payment::in_process_checkout_payment_admission_fence_port(),
+        ))
         .park_exhausted_compensation(tenant, id, "provider unavailable")
         .await
         .unwrap();
@@ -1444,7 +1473,10 @@ async fn assert_operator_retry_rejects_a_newer_park(fixture: CompensationFixture
     .update(db)
     .await
     .unwrap();
-    let journal = CheckoutOperationJournal::new(db.clone(), support::outbox_event_bus(db));
+    let journal = CheckoutOperationJournal::new(db.clone(), support::outbox_event_bus(db))
+        .with_payment_admission_fence(Some(
+            rustok_payment::in_process_checkout_payment_admission_fence_port(),
+        ));
     let old = journal
         .park_exhausted_compensation(tenant, id, "previous failure")
         .await
@@ -1552,6 +1584,9 @@ async fn assert_local_closure_uses_current_park(
     .await
     .unwrap();
     let old = CheckoutOperationJournal::new(db.clone(), support::outbox_event_bus(db))
+        .with_payment_admission_fence(Some(
+            rustok_payment::in_process_checkout_payment_admission_fence_port(),
+        ))
         .park_exhausted_compensation(tenant, id, "previous failure")
         .await
         .unwrap();
@@ -1794,6 +1829,9 @@ async fn assert_unverified_write_off_is_refused(fixture: CompensationFixture) {
     .unwrap();
     assert!(queue_for(&fixture, tenant).await.is_empty());
     let parked = CheckoutOperationJournal::new(db.clone(), support::outbox_event_bus(db))
+        .with_payment_admission_fence(Some(
+            rustok_payment::in_process_checkout_payment_admission_fence_port(),
+        ))
         .park_exhausted_compensation(tenant, id, "provider unavailable")
         .await
         .unwrap();
@@ -2675,6 +2713,9 @@ async fn assert_superseded_attempt_cannot_cancel_order(db: DatabaseConnection, w
     };
     expire().await;
     let replacement = CheckoutOperationJournal::new(db.clone(), events)
+        .with_payment_admission_fence(Some(
+            rustok_payment::in_process_checkout_payment_admission_fence_port(),
+        ))
         .claim_compensation(tenant, id, "replacement-checkout-worker", 60)
         .await
         .unwrap()

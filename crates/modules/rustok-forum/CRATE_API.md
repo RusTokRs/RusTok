@@ -82,8 +82,9 @@ See [the decision](../../../DECISIONS/2026-10-17-forum-topic-feed-selection.md).
 - `CategoryService::tree(tenant_id, security, CategoryTreeQuery) -> CategoryTreeResponse`
 - `CategoryService::move_category(tenant_id, category_id, security, MoveCategoryInput) -> MoveCategoryResponse`
 - `CategoryService::reorder_siblings(tenant_id, security, ReorderCategorySiblingsInput) -> ReorderCategorySiblingsResponse`
-- `CategoryService::archive_subtree(tenant_id, category_id, security) -> CategorySubtreeLifecycleResponse`
-- `CategoryService::restore_subtree(tenant_id, category_id, security) -> CategorySubtreeLifecycleResponse`
+- `CategoryService::archive_subtree(storage, category_id, security) -> CategorySubtreeLifecycleResponse`
+- `CategoryService::restore_subtree(storage, category_id, security) -> CategorySubtreeLifecycleResponse`
+- `CategoryService::delete(storage, category_id, security) -> ()` archives the subtree with delete permission.
 - `CategoryService::topic_policy(tenant_id, category_id, security) -> CategoryTopicPolicyResponse`
 - `CategoryService::set_topic_policy(tenant_id, category_id, security, UpdateCategoryTopicPolicyInput) -> CategoryTopicPolicyResponse`
 - `CategoryService::create_with_topic_policy(tenant_id, security, CreateCategoryInput, Option<bool>) -> CategoryResponse` — commits category metadata, its Taxonomy projection and an optional initial `allows_topics` value in one transaction; an explicit policy requires `forum_categories:manage`.
@@ -153,12 +154,11 @@ See [the decision](../../../DECISIONS/2026-10-17-forum-topic-feed-selection.md).
 - PostgreSQL and SQLite reject category writes whose resulting zero-based depth would exceed 16, including internal direct writes that bypass owner services.
 - Generic `CategoryService::update` rejects `position`; placement changes must use `move_category` or `reorder_siblings`.
 ### Category subtree lifecycle
-- Added: `CategorySubtreeLifecycleResponse`.
-- Absence of a lifecycle row means active, preserving existing categories without backfill.
-- `archive_subtree` writes descendants before ancestors; `restore_subtree` removes ancestor lifecycle rows before descendants under the same tenant category-tree lock.
-- REST entry points: `POST /api/forum/categories/{id}/archive-subtree` and `POST /api/forum/categories/{id}/restore-subtree`.
-- GraphQL entry points: `archiveForumCategorySubtree` and `restoreForumCategorySubtree`.
-- Existing topics are preserved. Archived categories reject new topic placement and active children; a subtree cannot be partially restored beneath an archived ancestor.
+- A category is active when its lifecycle row is absent. The service uses the admitted `StorageScope` to read and write these rows, lock the category tree, and publish projection invalidation in the same transaction.
+- Archive writes descendants first. Restore removes ancestor markers first. Repeating an already applied operation returns no changed categories and emits no invalidation.
+- REST accepts a category ID through `POST /api/forum/categories/{id}/archive-subtree`, `POST /api/forum/categories/{id}/restore-subtree`, or `DELETE /api/forum/categories/{id}`.
+- GraphQL accepts `archiveForumCategorySubtree(categoryId)`, `restoreForumCategorySubtree(categoryId)`, and `deleteForumCategory(id)`.
+- Archiving preserves topics and Taxonomy aliases. Canonical routes and redirects are hidden during archival and available again after restoration. Archived categories reject new topic placement and active children, and restoring a subtree requires active ancestors.
 ### Category topic policy
 - Added: `UpdateCategoryTopicPolicyInput` and `CategoryTopicPolicyResponse`.
 - Absence of a stored row means `allows_topics = true`, preserving behavior for existing categories.

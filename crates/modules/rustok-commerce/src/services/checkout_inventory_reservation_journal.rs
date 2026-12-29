@@ -11,9 +11,7 @@ use uuid::Uuid;
 
 use crate::entities::{checkout_inventory_reservation, checkout_operation};
 
-use super::checkout_operation::{
-    CheckoutExecutionAdmission, CheckoutOperationStage, CheckoutOperationStatus,
-};
+use super::checkout_operation::{CheckoutOperationStage, CheckoutOperationStatus};
 
 const MAX_EXTERNAL_ID_LENGTH: usize = 191;
 const MAX_ERROR_CODE_LENGTH: usize = 100;
@@ -630,7 +628,8 @@ fn require_plan_lease(
 ) -> CheckoutInventoryReservationResult<()> {
     if operation.status != CheckoutOperationStatus::Executing.as_str()
         || operation.stage != CheckoutOperationStage::CartLocked.as_str()
-        || operation.execution_admission != CheckoutExecutionAdmission::Open.as_str()
+        || operation.execution_admission
+            != rustok_payment_ports::ProviderExecutionAdmission::Open.as_str()
         || operation.lease_owner.as_deref() != Some(lease_owner)
         || !operation
             .lease_expires_at

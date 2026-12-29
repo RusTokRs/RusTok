@@ -443,7 +443,8 @@ async fn prepare_bound_cart(
 }
 
 fn cart_status(cart: &CartResponse) -> Result<CartStatus, PortError> {
-    cart.lifecycle_status().map_err(cart_error_to_port_error)
+    cart.lifecycle_status()
+        .map_err(|error| cart_error_to_port_error(error.into()))
 }
 
 fn snapshot_port_context(

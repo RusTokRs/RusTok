@@ -289,7 +289,6 @@ async fn storefront_order_complete_checkout_native(
             StorefrontCheckoutCompletionCommand, StorefrontCheckoutRuntime,
         };
         use rustok_core::events::TransactionalEventBus;
-        use rustok_payment::providers::PaymentProviderRegistry;
 
         let runtime_ctx = expect_context::<HostRuntimeContext>();
         let event_bus = runtime_ctx
@@ -302,9 +301,7 @@ async fn storefront_order_complete_checkout_native(
                 );
                 ServerFnError::new("Checkout service is temporarily unavailable")
             })?;
-        let payment_provider_registry = runtime_ctx
-            .shared_get::<PaymentProviderRegistry>()
-            .unwrap_or_else(PaymentProviderRegistry::with_manual_provider);
+
         let runtime =
             StorefrontCheckoutRuntime::from_host_shipping_option_reader(&runtime_ctx, event_bus)
                 .with_host_customer_read_port(&runtime_ctx)
@@ -337,7 +334,6 @@ async fn storefront_order_complete_checkout_native(
 
         let completion = storefront_staged_checkout_runtime::complete_storefront_checkout(
             &runtime,
-            payment_provider_registry,
             &tenant,
             &request_context,
             auth,

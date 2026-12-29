@@ -137,7 +137,7 @@ impl ForumOwnerExportReader {
                 ForumExportReadTargetKind::Category => {
                     let response = categories
                         .get_with_locale_fallback(
-                            batch.tenant_id,
+                            crate::services::storage_scope(batch.tenant_id)?,
                             security.clone(),
                             target.id,
                             &target.locale,

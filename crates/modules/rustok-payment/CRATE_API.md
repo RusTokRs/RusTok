@@ -5,7 +5,45 @@ The defining package exposes the selected portable read and command carriers,
 request/response DTOs and proof helpers. Native engine factories and
 embedded persistence remain outside the contract crate.
 
+### Marketplace Payment and normalized event read
+
+Marketplace paid/reversal financial paths consume the existing selected
+`PaymentAdminReadPort` with shared exact projection proof. The portable
+`PaymentProviderEventSnapshot` contains only normalized event facts and
+existing typed status vocabulary. The normalized webhook result,
+callback context, apply error and observer carrier are defined in the
+same ports package. Payment still owns native domain application and
+journal storage; its observer is dispatched before the processed
+checkpoint, not after it. The independent selected
+`PaymentProviderEventReadPort` supplies exact tenant/event lookup and bounded
+signature-verified processed reversal worker pages; shared proof rejects
+foreign scope or non-increasing cursors. The native factory lives only in
+Payment; Commerce's production graph uses ports only.
+
+### Selected checkout admission and journal fence
+
+- `CheckoutExecutionAdmissionPort`, `ProviderExecutionAdmission` and the scope-bound
+  record are defined in `rustok-payment-ports`. The native Payment claim gate
+  refuses absent, unverified or non-positive admission before extending a charge.
+- `CheckoutPaymentAdmissionFencePort<T>` is a local borrowed-transaction
+  participant. The host composes `in_process_checkout_payment_admission_fence_port`;
+  the checkout writer verifies the receipt and commits the admission event only
+  with the Payment generation stamp.
+
+### Selected Commerce checkout capabilities
+
+- `CheckoutPaymentExecutionPort` and `CheckoutPaymentCompensationPort` are defined in `rustok-payment-ports`.
+- Both are independently selected by the host. The native factories preserve the provider journal and checkout admission; completed checkout recovery uses the same selected execution reader.
+- Commerce first-binds a collection only from the selected authorization response at PaymentReady → PaymentAuthorized, using the portable response proof and its saved immutable plan. No native tenant-only collection existence lookup remains. Reassertion of an already bound collection uses its saved identity and CAS.
+
 ### Selected Commerce command capabilities
+
+Commerce no longer contains a parallel Payment orchestration or provider
+operation journal executor. The defining owner command capabilities below own
+provider calls, receipt recovery and idempotency. Order cancellation adopts
+the existing refund receipt through the selected refund command, using the
+same creation key and provider-operation key.
+
 
 - `PaymentCollectionRuntime`: create/reuse and status via `PaymentCollectionPort`.
 - `PaymentAdminCollectionCommandRuntime`: authorize/capture/cancel via the owner command port.

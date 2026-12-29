@@ -1,5 +1,5 @@
 use chrono::Utc;
-use rustok_cart::CartMarketplaceLineSnapshot;
+use rustok_cart_ports::CartMarketplaceLineSnapshot;
 use rustok_order_ports::{CreateOrderInput, OrderLineFulfillmentRequirement};
 use sea_orm::{ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, Set};
 use serde::{Deserialize, Serialize};

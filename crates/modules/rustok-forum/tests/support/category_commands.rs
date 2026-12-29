@@ -22,7 +22,7 @@ pub async fn exercise_category_commands(db: &DatabaseConnection) -> TestResult<(
 
     let reordered = service
         .reorder_siblings(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             security.clone(),
             ReorderCategorySiblingsInput {
                 parent_id: None,
@@ -41,7 +41,7 @@ pub async fn exercise_category_commands(db: &DatabaseConnection) -> TestResult<(
 
     let moved = service
         .move_category(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             root_b,
             security.clone(),
             MoveCategoryInput {
@@ -60,7 +60,7 @@ pub async fn exercise_category_commands(db: &DatabaseConnection) -> TestResult<(
     assert_validation_contains(
         service
             .move_category(
-                tenant_id,
+                rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
                 root_a,
                 security.clone(),
                 MoveCategoryInput {
@@ -74,7 +74,7 @@ pub async fn exercise_category_commands(db: &DatabaseConnection) -> TestResult<(
     assert_validation_contains(
         service
             .move_category(
-                tenant_id,
+                rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
                 root_c,
                 security.clone(),
                 MoveCategoryInput {
@@ -88,7 +88,7 @@ pub async fn exercise_category_commands(db: &DatabaseConnection) -> TestResult<(
     assert_validation_contains(
         service
             .reorder_siblings(
-                tenant_id,
+                rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
                 security.clone(),
                 ReorderCategorySiblingsInput {
                     parent_id: Some(root_a),

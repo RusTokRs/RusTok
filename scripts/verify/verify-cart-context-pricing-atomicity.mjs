@@ -17,7 +17,8 @@ export const sourceFiles = {
   owner: "crates/modules/rustok-cart/src/owner_ports.rs",
   guarded: "crates/modules/rustok-cart/src/guarded_ports.rs",
   context: "crates/modules/rustok-cart/src/services/cart/context.rs",
-  types: "crates/modules/rustok-cart/src/services/cart/types.rs",
+  types: "crates/modules/rustok-cart/ports/src/pricing.rs",
+  projection: "crates/modules/rustok-cart/ports/src/context_projection.rs",
   pricing: "crates/modules/rustok-cart/src/services/cart/pricing.rs",
   guard: "crates/modules/rustok-cart/src/pricing_context_guard.rs",
   helpers: "crates/modules/rustok-cart/src/services/cart/helpers.rs",
@@ -96,7 +97,7 @@ export function verifyCartContextPricingAtomicity({ root = repository } = {}) {
     "pub enum CartContextPricing",
     "Preserve",
     "Reprice(CartContextPricingPlan)",
-    "pub scope: crate::CartPricingScope",
+    "pub scope: CartPricingScope",
     "pub updates: Vec<CartLineItemPricingUpdate>",
   ])
     require(sources.types, marker, "explicit complete price plan");
@@ -142,7 +143,7 @@ export function verifyCartContextPricingAtomicity({ root = repository } = {}) {
     "for line in lines",
     "validate all coverage/quantities before any line write",
   );
-  const basis = body(sources.guard, "same_price_basis");
+  const basis = body(sources.types, "same_price_basis");
   for (const field of [
     "currency_code",
     "region_id",
@@ -157,17 +158,17 @@ export function verifyCartContextPricingAtomicity({ root = repository } = {}) {
     "country belongs to current tax/shipping, not an invented Pricing selector",
   );
   require(body(
-    sources.context,
+    sources.projection,
     "normalize_context_input",
   ), "selection.validate()", "bounded nested input validation");
-  const projection = body(sources.context, "project_context");
+  const projection = body(sources.projection, "project_context");
   require(projection, "resolve_shipping_selection_patch(", "owner-normalized hypothetical shipping context");
   forbid(
     projection,
     ".update(",
     "projection is not an acknowledgement or write",
   );
-  const shipping = body(sources.helpers, "resolve_shipping_selection_patch");
+  const shipping = body(sources.projection, "resolve_shipping_selection_patch");
   require(shipping, "selected_keys.insert(key.clone())", "reject overlapping resolved groups");
   for (const old of [
     ".or(cart.selected_shipping_option_id)",

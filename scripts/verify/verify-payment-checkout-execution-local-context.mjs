@@ -18,7 +18,7 @@ const portImpl = read('crates/modules/rustok-payment/src/checkout_execution/port
 const validationErrors = read(
   'crates/modules/rustok-payment/src/checkout_execution/validation_errors.rs',
 );
-const types = read('crates/modules/rustok-payment/src/checkout_execution/types.rs');
+const types = read('crates/modules/rustok-payment/ports/src/checkout_execution.rs');
 const prepareAuthorize = read(
   'crates/modules/rustok-payment/src/checkout_execution/prepare_authorize.rs',
 );
@@ -64,11 +64,11 @@ const requireCount = (content, value, expected, label) => {
 };
 
 for (const marker of [
-  'include!("checkout_execution/types.rs");',
-  'include!("checkout_execution/diagnostic_safety.rs");',
-  'include!("checkout_execution/port_impl.rs");',
-  'include!("checkout_execution/validation_errors.rs");',
-]) requireText(checkoutExecution, marker, 'execution include topology');
+  'mod types;',
+  'mod diagnostic_safety;',
+  'mod port_impl;',
+  'mod validation_errors;',
+]) requireText(checkoutExecution, marker, 'execution module topology');
 
 for (const marker of [
   'async fn prepare_checkout_collection(',
@@ -97,10 +97,10 @@ requireCount(
 );
 
 for (const marker of [
-  'self.prepare(&context, owner_operation, tenant_id, request).await',
+  '.prepare(&context, owner_operation, tenant_id, request)',
   '.authorize(&context, owner_operation, tenant_id, request)',
-  'self.capture(&context, owner_operation, tenant_id, request).await',
-  'self.read(&context, owner_operation, tenant_id, request).await',
+  '.capture(&context, owner_operation, tenant_id, request)',
+  '.read(context, owner_operation, tenant_id, request)',
   'validate_identity(&request.identity)?;',
   '.get_collection(tenant_id, request.collection_id)',
   'validate_collection(&collection, tenant_id, &request.identity)?;',

@@ -3,8 +3,9 @@ use std::sync::Arc;
 use rustok_api::PortError;
 
 use crate::{
+    CheckoutPaymentCompensationPort, CheckoutPaymentExecutionPort,
     PaymentAdminCollectionCommandPort, PaymentAdminReadPort, PaymentAdminRefundCommandPort,
-    PaymentCartReadPort, PaymentCollectionPort, PaymentOrderReadPort,
+    PaymentCartReadPort, PaymentCollectionPort, PaymentOrderReadPort, PaymentProviderEventReadPort,
 };
 
 /// Explicit, process-level native bindings for Payment owner operations used by Commerce.
@@ -12,14 +13,40 @@ use crate::{
 #[derive(Clone, Default)]
 pub struct PaymentCommerceBinding {
     collection: Option<Arc<dyn PaymentCollectionPort>>,
+    checkout_execution: Option<Arc<dyn CheckoutPaymentExecutionPort>>,
+    checkout_compensation: Option<Arc<dyn CheckoutPaymentCompensationPort>>,
     cart_read: Option<Arc<dyn PaymentCartReadPort>>,
     admin_read: Option<Arc<dyn PaymentAdminReadPort>>,
+    provider_event_read: Option<Arc<dyn PaymentProviderEventReadPort>>,
     order_read: Option<Arc<dyn PaymentOrderReadPort>>,
     admin_collection_commands: Option<Arc<dyn PaymentAdminCollectionCommandPort>>,
     admin_refund_commands: Option<Arc<dyn PaymentAdminRefundCommandPort>>,
 }
 
 impl PaymentCommerceBinding {
+    pub fn register_checkout_execution(
+        &mut self,
+        port: Arc<dyn CheckoutPaymentExecutionPort>,
+    ) -> Result<(), PortError> {
+        register(&mut self.checkout_execution, port, "checkout_execution")
+    }
+    pub fn checkout_execution(&self) -> Option<Arc<dyn CheckoutPaymentExecutionPort>> {
+        self.checkout_execution.clone()
+    }
+    pub fn register_checkout_compensation(
+        &mut self,
+        port: Arc<dyn CheckoutPaymentCompensationPort>,
+    ) -> Result<(), PortError> {
+        register(
+            &mut self.checkout_compensation,
+            port,
+            "checkout_compensation",
+        )
+    }
+    pub fn checkout_compensation(&self) -> Option<Arc<dyn CheckoutPaymentCompensationPort>> {
+        self.checkout_compensation.clone()
+    }
+
     pub fn register_collection(
         &mut self,
         port: Arc<dyn PaymentCollectionPort>,
@@ -51,6 +78,17 @@ impl PaymentCommerceBinding {
 
     pub fn admin_read(&self) -> Option<Arc<dyn PaymentAdminReadPort>> {
         self.admin_read.clone()
+    }
+
+    pub fn register_provider_event_read(
+        &mut self,
+        port: Arc<dyn PaymentProviderEventReadPort>,
+    ) -> Result<(), PortError> {
+        register(&mut self.provider_event_read, port, "provider_event_read")
+    }
+
+    pub fn provider_event_read(&self) -> Option<Arc<dyn PaymentProviderEventReadPort>> {
+        self.provider_event_read.clone()
     }
 
     pub fn register_order_read(

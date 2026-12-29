@@ -6,9 +6,8 @@ use std::sync::{
 use std::time::Duration;
 
 use super::*;
-use rustok_cart::{
-    CartContextPricing, CartPricingContextGuard, CartPricingScope, UpdateCartContextInput,
-};
+use rustok_cart::CartPricingContextGuard;
+use rustok_cart_ports::{CartContextPricing, CartPricingScope, UpdateCartContextInput};
 use rustok_pricing as pricing;
 
 #[derive(Clone, Copy)]
@@ -462,7 +461,7 @@ async fn absent_selected_pricing_allows_empty_context_but_refuses_populated_cart
 fn wildcard_shipping_selection_cannot_overlap_a_resolved_seller_group() {
     let (_, mut cart, _) = super::tests::cart_fixture();
     cart.line_items[0].fulfillment_requirement =
-        rustok_cart::CartLineFulfillmentRequirement::Physical;
+        rustok_cart_ports::CartLineFulfillmentRequirement::Physical;
     cart.line_items[0].shipping_profile_slug = Some("default".into());
     cart.line_items[0].seller_id = Some("seller-a".into());
     add_line(&mut cart, 10, 44, 3, 3);
@@ -470,7 +469,7 @@ fn wildcard_shipping_selection_cannot_overlap_a_resolved_seller_group() {
     cart.delivery_groups = cart
         .line_items
         .iter()
-        .map(|line| rustok_cart::CartDeliveryGroupResponse {
+        .map(|line| rustok_cart_ports::CartDeliveryGroupResponse {
             shipping_profile_slug: "default".into(),
             seller_id: line.seller_id.clone(),
             seller_scope: None,
@@ -481,13 +480,13 @@ fn wildcard_shipping_selection_cannot_overlap_a_resolved_seller_group() {
         .collect();
     let mut input = target_input(&cart);
     input.shipping_selections = Some(vec![
-        rustok_cart::CartShippingSelectionInput {
+        rustok_cart_ports::CartShippingSelectionInput {
             shipping_profile_slug: "default".into(),
             seller_id: None,
             seller_scope: None,
             selected_shipping_option_id: None,
         },
-        rustok_cart::CartShippingSelectionInput {
+        rustok_cart_ports::CartShippingSelectionInput {
             shipping_profile_slug: "DEFAULT".into(),
             seller_id: Some(" seller-b ".into()),
             seller_scope: None,

@@ -227,7 +227,7 @@ async fn require_buyer_modules(
 pub(crate) async fn resolve_cart_channel(
     db: &DatabaseConnection,
     context: &PortContext,
-    cart: &rustok_cart::CartResponse,
+    cart: &rustok_cart_ports::CartResponse,
 ) -> Result<Option<String>, PortError> {
     let owner = rustok_channel::ports::in_process_active_selection_port(db.clone());
     resolve_cart_channel_with_port(Some(owner.as_ref()), context, cart).await
@@ -236,7 +236,7 @@ pub(crate) async fn resolve_cart_channel(
 pub(crate) async fn resolve_cart_channel_with_port(
     owner: Option<&dyn ActiveChannelSelectionPort>,
     context: &PortContext,
-    cart: &rustok_cart::CartResponse,
+    cart: &rustok_cart_ports::CartResponse,
 ) -> Result<Option<String>, PortError> {
     context.require_policy(rustok_api::PortCallPolicy::read())?;
     if cart.id.is_nil()

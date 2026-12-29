@@ -11,11 +11,10 @@ use uuid::Uuid;
 use crate::entities::provider_event;
 use crate::error::{PaymentError, PaymentResult};
 
-pub const PROVIDER_EVENT_RECEIVED: &str = "received";
-pub const PROVIDER_EVENT_PROCESSING: &str = "processing";
-pub const PROVIDER_EVENT_FAILED: &str = "failed";
-pub const PROVIDER_EVENT_PROCESSED: &str = "processed";
-pub const PROVIDER_EVENT_DEAD_LETTER: &str = "dead_letter";
+pub use rustok_payment_ports::{
+    PROVIDER_EVENT_DEAD_LETTER, PROVIDER_EVENT_FAILED, PROVIDER_EVENT_PROCESSED,
+    PROVIDER_EVENT_PROCESSING, PROVIDER_EVENT_RECEIVED, PaymentProviderEventSnapshot,
+};
 
 const MAX_PROVIDER_ID_LENGTH: usize = 100;
 const MAX_EVENT_KEY_LENGTH: usize = 191;
@@ -76,21 +75,6 @@ pub struct FailProviderEvent {
     pub error_message: String,
     pub retryable: bool,
     pub max_attempts: i32,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct PaymentProviderEventSnapshot {
-    pub id: Uuid,
-    pub tenant_id: Uuid,
-    pub provider_id: String,
-    pub delivery_id: String,
-    pub idempotency_key: String,
-    pub signature_verified: bool,
-    pub status: String,
-    pub event_type: Option<String>,
-    pub external_reference: Option<String>,
-    pub event_metadata: Option<Value>,
-    pub processed_at: Option<DateTime<FixedOffset>>,
 }
 
 impl From<provider_event::Model> for PaymentProviderEventSnapshot {
@@ -317,6 +301,7 @@ impl PaymentProviderEventJournal {
         }
         let mut query = provider_event::Entity::find()
             .filter(provider_event::Column::Status.eq(PROVIDER_EVENT_PROCESSED))
+            .filter(provider_event::Column::SignatureVerified.eq(true))
             .filter(provider_event::Column::EventType.is_in(event_types.iter().copied()))
             .filter(provider_event::Column::ProcessedAt.is_not_null());
         if let Some((after_processed_at, after_id)) = after {

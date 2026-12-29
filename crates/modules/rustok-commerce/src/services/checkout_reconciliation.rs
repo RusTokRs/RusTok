@@ -281,9 +281,11 @@ impl CheckoutReconciliationService {
         payment_read_port: Arc<dyn PaymentAdminReadPort>,
         refund_command_port: Arc<dyn PaymentAdminRefundCommandPort>,
         collection_command_port: Arc<dyn PaymentAdminCollectionCommandPort>,
+        payment_admission_fence: Option<crate::CheckoutPaymentAdmissionFence>,
     ) -> Self {
         Self {
-            operation_journal: CheckoutOperationJournal::new(db.clone(), event_bus),
+            operation_journal: CheckoutOperationJournal::new(db.clone(), event_bus)
+                .with_payment_admission_fence(payment_admission_fence),
             db,
             payment_read_port,
             refund_command_port,
@@ -346,6 +348,8 @@ impl CheckoutReconciliationService {
         if let Some(outcome) = self.replay_action(&request, &request_hash).await? {
             return Ok(outcome);
         }
+
+        self.operation_journal.require_payment_admission_fence()?;
 
         let operation = self
             .operation_journal

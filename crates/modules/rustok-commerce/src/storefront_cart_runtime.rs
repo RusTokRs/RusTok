@@ -7,10 +7,10 @@ use std::sync::Arc;
 
 use rustok_api::{HostRuntimeContext, PortContext, PortError};
 use rustok_cart::{
-    AddCartLineItemInput, CartLineFulfillmentRequirement, CartPricingContextGuard, CartResponse,
-    CartStorefrontAddLineItemRequest, CartStorefrontLineItemPricingRequest, CartStorefrontPort,
-    CartStorefrontReadRequest,
+    CartPricingContextGuard, CartStorefrontAddLineItemRequest,
+    CartStorefrontLineItemPricingRequest, CartStorefrontPort, CartStorefrontReadRequest,
 };
+use rustok_cart_ports::{AddCartLineItemInput, CartLineFulfillmentRequirement, CartResponse};
 use rustok_inventory_ports::{InventoryAvailabilityRequest, InventoryReservationPort};
 use rustok_pricing_ports::{PriceResolutionContext, PricingReadPort, ResolveProductPriceRequest};
 use rustok_product_ports::{
@@ -534,7 +534,7 @@ fn require_active_cart(cart: &CartResponse) -> Result<(), PortError> {
             "commerce.cart_lifecycle_invalid",
             "Cart lifecycle is invalid",
         )
-    })? != rustok_cart::CartStatus::Active
+    })? != rustok_cart_ports::CartStatus::Active
     {
         return Err(PortError::conflict(
             "commerce.cart_inactive",

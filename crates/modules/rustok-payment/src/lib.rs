@@ -14,6 +14,8 @@ mod admin_read;
 mod admin_refund_command;
 #[cfg(feature = "runtime")]
 mod cart_read;
+#[cfg(feature = "runtime")]
+mod checkout_admission_fence;
 #[path = "checkout_compensation_api.rs"]
 #[cfg(feature = "runtime")]
 pub mod checkout_compensation;
@@ -49,9 +51,13 @@ pub mod openapi;
 mod order_read;
 #[cfg(feature = "runtime")]
 pub mod ports;
+#[cfg(feature = "runtime")]
+mod provider_event_read;
 #[cfg(feature = "server")]
 #[cfg(feature = "runtime")]
 pub mod provider_event_recovery_controller;
+#[cfg(feature = "runtime")]
+pub use provider_event_read::in_process_payment_provider_event_read_port;
 #[cfg(feature = "runtime")]
 pub mod providers;
 #[cfg(feature = "runtime")]
@@ -88,6 +94,8 @@ pub use cart_read::{
     InProcessPaymentCartReadPort, PaymentCartReadPort, ReusablePaymentCollectionByCartRequest,
     in_process_payment_cart_read_port,
 };
+#[cfg(feature = "runtime")]
+pub use checkout_admission_fence::in_process_checkout_payment_admission_fence_port;
 #[cfg(feature = "runtime")]
 pub use checkout_compensation::{
     CheckoutPaymentCompensationPort, CheckoutPaymentCompensationRequest,

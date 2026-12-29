@@ -5,7 +5,8 @@ mod pricing;
 mod promotions;
 pub mod types;
 
-pub use types::{
+pub use crate::pricing_context_guard::CartPricingLockedProof;
+use types::{
     CartContextPricing, CartContextPricingPlan, CartLineItemPricingUpdate,
     CartPricingAdjustmentUpdate, CartPromotionKind, CartPromotionPreview, DeliveryGroupKey,
     DeliveryGroupSnapshot,

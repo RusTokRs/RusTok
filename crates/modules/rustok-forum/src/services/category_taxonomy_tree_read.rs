@@ -1,9 +1,9 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use rustok_api::PLATFORM_FALLBACK_LOCALE;
+use rustok_api::{PLATFORM_FALLBACK_LOCALE, StorageScope};
 use rustok_api::locale::normalize_locale_code;
-use sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, QuerySelect};
+use sea_orm::{ColumnTrait, DatabaseConnection, QueryFilter, QuerySelect};
 use uuid::Uuid;
 
 use crate::dto::{
@@ -55,7 +55,7 @@ impl CategoryTaxonomyTreeReadService {
 
     pub(super) async fn read_with_hidden_categories(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         query: CategoryTreeQuery,
         hidden_category_ids: &[Uuid],
         user_id: Option<Uuid>,
@@ -68,8 +68,7 @@ impl CategoryTaxonomyTreeReadService {
             .map(normalize_locale)
             .transpose()?;
 
-        let mut categories = forum_category::Entity::find()
-            .filter(forum_category::Column::TenantId.eq(tenant_id))
+        let mut categories = storage.rows::<forum_category::Entity>()
             .limit(MAX_FORUM_CATEGORY_TREE_NODES + 1)
             .all(&self.db)
             .await?;
@@ -92,7 +91,7 @@ impl CategoryTaxonomyTreeReadService {
             .collect::<Vec<_>>();
         let canonical = self
             .load_bound_categories(
-                tenant_id,
+                storage,
                 &category_ids,
                 &requested_locale,
                 fallback_locale.as_deref(),
@@ -109,15 +108,15 @@ impl CategoryTaxonomyTreeReadService {
 
         let subscriptions = SubscriptionService::new(self.db.clone())
             .category_subscription_flags(
-                crate::services::storage_scope(tenant_id)?,
+                storage,
                 &category_ids,
                 user_id,
             )
             .await?;
         let topic_policy_flags = CategoryTopicPolicyService::new(self.db.clone())
-            .flags_for_categories(tenant_id, &category_ids)
+            .flags_for_categories(storage, &category_ids)
             .await?;
-        let lifecycle_by_category = super::storage_scope(tenant_id)?
+        let lifecycle_by_category = storage
             .rows::<forum_category_lifecycle::Entity>()
             .filter(forum_category_lifecycle::Column::CategoryId.is_in(category_ids.clone()))
             .all(&self.db)
@@ -230,7 +229,7 @@ impl CategoryTaxonomyTreeReadService {
 
     async fn load_bound_categories(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         forum_category_ids: &[Uuid],
         locale: &str,
         fallback_locale: Option<&str>,
@@ -241,7 +240,7 @@ impl CategoryTaxonomyTreeReadService {
             .port
             .load_scoped_categories(
                 (&self.db).into(),
-                tenant_id,
+                storage.for_adapter(),
                 Some(&unique_forum_vec),
                 locale,
                 fallback_locale,

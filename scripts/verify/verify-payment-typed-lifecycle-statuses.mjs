@@ -7,9 +7,9 @@ const read = (path) => readFileSync(new URL(path, root), 'utf8');
 const dto = read('crates/modules/rustok-payment/ports/src/dto.rs');
 const service = read('crates/modules/rustok-payment/src/services/payment.rs');
 const refundCreation = read('crates/modules/rustok-payment/src/services/refund_creation.rs');
-const execution = read('crates/modules/rustok-payment/src/checkout_execution.rs');
+const execution = ['checkout_execution.rs', 'checkout_execution/prepare_authorize.rs', 'checkout_execution/capture_provider.rs'].map(file => read('crates/modules/rustok-payment/src/' + file)).join('\n');
 const compensation = read('crates/modules/rustok-payment/src/checkout_compensation.rs');
-const orchestration = read('crates/modules/rustok-commerce/src/services/payment_orchestration.rs');
+const orchestration = ['admin_collection_command.rs', 'admin_refund_command.rs'].map(file => read('crates/modules/rustok-payment/src/' + file)).join('\n');
 const webhookLifecycle = read(
   'crates/modules/rustok-payment/src/services/provider_event_lifecycle.rs',
 );
@@ -67,8 +67,8 @@ for (const [value, label] of [
   ['match collection.status_kind()', 'execution typed dispatch'],
   ['PaymentCollectionStatusKind::Cancelled', 'execution cancelled classification'],
   ['PaymentCollectionStatusKind::Unknown', 'execution unknown reconciliation'],
-  ['payment collection lifecycle is unknown before authorization', 'authorize unknown outcome'],
-  ['payment collection lifecycle is unknown before capture', 'capture unknown outcome'],
+  ['UnknownCollectionLifecycleBeforeAuthorization', 'authorize unknown outcome'],
+  ['UnknownCollectionLifecycleBeforeCapture', 'capture unknown outcome'],
 ]) {
   requireText(execution, value, label);
 }

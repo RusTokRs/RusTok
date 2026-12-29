@@ -406,7 +406,7 @@ async fn product_schema_translation_cursors_preserve_late_commits_in_every_strea
 }
 
 #[tokio::test]
-#[ignore = "requires PostgreSQL admin access and seeds up to one million products"]
+#[ignore = "requires PostgreSQL admin access and seeds 1M products by default, 100M on explicit opt-in"]
 async fn storefront_queries_use_indexes_at_representative_scales() {
     if let Err(error) = run_storefront_query_plan_checks().await {
         panic!("Product storefront PostgreSQL query-plan checks failed: {error}");
@@ -511,6 +511,11 @@ async fn channel_visibility_migration_rejects_invalid_writes_and_preserves_histo
             })
             .ok_or("Product channel visibility migration must be registered")?;
         let manager = SchemaManager::new(&db);
+        let days = ProductMigrator::migrations()
+            .into_iter()
+            .find(|step| step.name() == "m20261228_000056_create_product_publication_days")
+            .ok_or("Missing publication summary migration")?;
+        days.down(&manager).await?;
         migration.down(&manager).await?;
 
         let tenant_id = Uuid::from_u128(1);
@@ -537,7 +542,66 @@ async fn channel_visibility_migration_rejects_invalid_writes_and_preserves_histo
         assert!(decode_product_visibility(&historical).is_err());
 
         migration.up(&manager).await?;
-        assert_channel_visibility_storage(&db, product_id, &historical).await
+        db.execute_unprepared(
+            "UPDATE products SET status='active', published_at=to_timestamp(86401);
+             INSERT INTO products (id, tenant_id, status, published_at, metadata)
+             SELECT md5(i::text)::uuid, '00000000-0000-0000-0000-000000000001'::uuid,
+                    'active', to_timestamp(172801), '{}'::jsonb FROM generate_series(1,2) i",
+        )
+        .await?;
+        days.up(&manager).await?;
+        let service =
+            CatalogService::new(db.clone(), rustok_test_utils::mock_non_durable_event_bus());
+        let read = |channel| {
+            service
+                .list_published_products_with_locale_fallback(tenant_id, "en", None, channel, 1, 48)
+        };
+        assert_eq!(read(None).await?.total, 2);
+        assert_eq!(read(Some("web")).await?.total, 2);
+        assert_channel_visibility_storage(&db, product_id, &historical).await?;
+        assert_eq!(read(Some("web")).await?.total, 3);
+        assert_eq!(read(Some("mobile")).await?.total, 2);
+        let page = service
+            .list_published_products_with_locale_fallback(tenant_id, "en", None, Some("web"), 2, 2)
+            .await?;
+        assert_eq!(page.items[0].id, product_id);
+        let tx = db.begin().await?;
+        tx.execute_unprepared("UPDATE products SET status='archived'")
+            .await?;
+        assert!(
+            tx.query_one_raw(Statement::from_string(
+                DbBackend::Postgres,
+                "SELECT 1 FROM product_publication_days"
+            ))
+            .await?
+            .is_none()
+        );
+        tx.rollback().await?;
+        assert_eq!(read(Some("web")).await?.total, 3);
+        db.execute_unprepared(
+            "UPDATE products SET published_at=to_timestamp(259201), metadata='{}'::jsonb;
+             DELETE FROM products WHERE id=md5('1')::uuid",
+        )
+        .await?;
+        let remaining = read(None).await?;
+        assert_eq!(remaining.total, 2);
+        assert_eq!(remaining.items.len(), 2);
+        // Moving a product within its day must change hours despite a zero daily delta.
+        db.execute_unprepared(
+            "UPDATE products SET published_at=to_timestamp(262801) WHERE id=md5('2')::uuid",
+        )
+        .await?;
+        let counters = db
+            .query_one_raw(Statement::from_string(
+                DbBackend::Postgres,
+                "SELECT count(*) AS buckets FROM product_publication_days
+             WHERE (span_seconds=86400 AND day_start=259200 AND items=2)
+                OR (span_seconds=3600 AND day_start IN (259200,262800) AND items=1)",
+            ))
+            .await?
+            .ok_or("Missing publication counts")?;
+        assert_eq!(counters.try_get::<i64>("", "buckets")?, 3);
+        Ok(())
     })
     .await
     .expect("Product channel visibility migration checks");
@@ -674,7 +738,12 @@ async fn assert_channel_visibility_storage(
 
 async fn run_storefront_query_plan_checks() -> Result<(), Box<dyn std::error::Error + Send + Sync>>
 {
-    with_product_postgres_databases(["rustok_product_plans"], |[fixture]| async move {
+    let large = match std::env::var("RUSTOK_PRODUCT_PLAN_SCALE") {
+        Err(std::env::VarError::NotPresent) => false,
+        Ok(value) if value == "100m" => true,
+        _ => return Err("unset RUSTOK_PRODUCT_PLAN_SCALE or set it to 100m".into()),
+    };
+    with_product_postgres_databases(["rustok_product_plans"], move |[fixture]| async move {
         let db = fixture.connection();
         db.execute_unprepared(
             r#"
@@ -686,8 +755,17 @@ FROM generate_series(1, 10) AS tenant_number;
         .await?;
 
         let mut previous_rows = 0;
-        for total_rows in [10_000, 100_000, 1_000_000] {
-            seed_products(&db, previous_rows + 1, total_rows).await?;
+        let scales: &[i32] = if large {
+            &[1_000_000, 10_000_000, 100_000_000]
+        } else {
+            &[10_000, 100_000, 1_000_000]
+        };
+        for &total_rows in scales {
+            while previous_rows < total_rows {
+                let end = (previous_rows + 100_000).min(total_rows);
+                seed_products(&db, previous_rows + 1, end, large).await?;
+                previous_rows = end;
+            }
             db.execute_unprepared("ANALYZE products").await?;
 
             let page_plan = explain_storefront_page(&db).await?;
@@ -697,19 +775,21 @@ FROM generate_series(1, 10) AS tenant_number;
             let page_plan_text = page_plan.to_string();
             let count_plan_text = count_plan.to_string();
 
-            if !page_plan_text.contains("idx_products_storefront_published") {
+            let uses_publication_index = |plan: &str| {
+                plan.contains("idx_products_storefront_published")
+                    || plan.contains("idx_products_publication_seek")
+            };
+            if !uses_publication_index(&page_plan_text) {
                 return Err(format!(
                     "storefront page plan at {total_rows} rows did not use \
-                     idx_products_storefront_published: {page_plan_text}"
+                     a publication index: {page_plan_text}"
                 )
                 .into());
             }
-            if total_rows >= 100_000
-                && !count_plan_text.contains("idx_products_storefront_published")
-            {
+            if !large && total_rows >= 100_000 && !uses_publication_index(&count_plan_text) {
                 return Err(format!(
                     "storefront count plan at {total_rows} rows did not use \
-                     idx_products_storefront_published: {count_plan_text}"
+                     a publication index: {count_plan_text}"
                 )
                 .into());
             }
@@ -721,7 +801,13 @@ FROM generate_series(1, 10) AS tenant_number;
                      count_ms={count_ms:.3}"
                 );
             }
-            previous_rows = total_rows;
+            if large {
+                // A low-selectivity count may legitimately use a parallel scan.
+                #[allow(clippy::print_stdout)]
+                {
+                    println!("single_store rows={total_rows} page={page_plan} count={count_plan}");
+                }
+            }
         }
         Ok(())
     })
@@ -883,8 +969,9 @@ async fn seed_products(
     db: &DatabaseConnection,
     first_row: i32,
     last_row: i32,
+    single_store: bool,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    db.execute_raw(Statement::from_string(
+    let inserted = db.execute_raw(Statement::from_string(
         DbBackend::Postgres,
         format!(
             r#"
@@ -899,16 +986,17 @@ INSERT INTO products (
 )
 SELECT
     md5('product-plan-product-' || item::text)::uuid,
-    md5('product-plan-tenant-' || ((item % 10) + 1)::text)::uuid,
+    md5('product-plan-tenant-' || (CASE WHEN {single_store} THEN 1 ELSE (item % 10) + 1 END)::text)::uuid,
     (
         CASE
+            WHEN {single_store} THEN 'active'
             WHEN item % 13 = 0 THEN 'draft'
             WHEN item % 17 = 0 THEN 'archived'
             ELSE 'active'
         END
     )::product_status_enum,
     CASE
-        WHEN item % 7 = 0 THEN
+        WHEN NOT {single_store} AND item % 7 = 0 THEN
             '{{"channel_visibility":{{"allowed_channel_slugs":["wholesale"]}}}}'::jsonb
         ELSE '{{}}'::jsonb
     END,
@@ -920,6 +1008,9 @@ FROM generate_series({first_row}, {last_row}) AS item
         ),
     ))
     .await?;
+    if inserted.rows_affected() != u64::try_from(last_row - first_row + 1)? {
+        return Err("incomplete product fixture batch".into());
+    }
     Ok(())
 }
 
@@ -940,7 +1031,7 @@ WHERE tenant_id = md5('product-plan-tenant-1')::uuid
       products.metadata #> '{channel_visibility,allowed_channel_slugs}',
       '[]'::jsonb
   ) = '[]'::jsonb
-ORDER BY published_at DESC, created_at DESC
+ORDER BY published_at DESC, created_at DESC, id DESC
 LIMIT 48
 "#,
     )

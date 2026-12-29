@@ -145,8 +145,11 @@ for (const [source, label, markers] of [
   ]],
   [categoryLifecycle, categoryLifecyclePath, [
     "archive_subtree_for_delete",
+    "begin_storage_write(&self.db)",
+    ".insert_on::<forum_category_lifecycle::Entity>(",
+    ".filter(storage.predicate::<forum_category_lifecycle::Entity>())",
     "restore_subtree",
-    "if !changed.is_empty()",
+    "if !changed_category_ids.is_empty()",
     "publish_forum_projection_scope_on_postgres_in_tx",
   ]],
   [categoryVisibility, categoryVisibilityPath, [

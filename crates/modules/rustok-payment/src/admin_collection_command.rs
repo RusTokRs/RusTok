@@ -1148,6 +1148,113 @@ mod tests {
     use super::*;
     use rustok_api::{PortActor, PortContext};
 
+    fn collection(status: &str) -> PaymentCollectionResponse {
+        let now = chrono::Utc::now();
+        PaymentCollectionResponse {
+            id: Uuid::new_v4(),
+            tenant_id: Uuid::new_v4(),
+            cart_id: Some(Uuid::new_v4()),
+            order_id: None,
+            customer_id: None,
+            status: status.to_string(),
+            currency_code: "USD".to_string(),
+            amount: Decimal::new(100, 0),
+            authorized_amount: Decimal::ZERO,
+            captured_amount: Decimal::ZERO,
+            refunded_amount: Decimal::ZERO,
+            provider_id: None,
+            cancellation_reason: None,
+            metadata: serde_json::json!({}),
+            created_at: now,
+            updated_at: now,
+            authorized_at: None,
+            captured_at: None,
+            cancelled_at: None,
+            payments: Vec::new(),
+            refunds: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn pending_collection_without_provider_state_skips_external_cancel() {
+        assert!(!should_cancel_provider(&collection("pending")));
+    }
+
+    #[test]
+    fn authorized_or_provider_bound_collection_requires_external_cancel() {
+        let authorized = collection("authorized");
+        assert!(should_cancel_provider(&authorized));
+
+        let mut provider_bound = collection("pending");
+        provider_bound.provider_id = Some("stripe".to_string());
+        assert!(should_cancel_provider(&provider_bound));
+
+        let mut amount_bound = collection("pending");
+        amount_bound.authorized_amount = Decimal::new(25, 0);
+        assert!(should_cancel_provider(&amount_bound));
+    }
+
+    #[test]
+    fn unknown_collection_status_does_not_imply_provider_cancel() {
+        assert!(!should_cancel_provider(&collection("provider_custom")));
+    }
+
+    #[test]
+    fn executable_amount_prefers_captured_then_authorized_then_collection() {
+        let mut value = collection("pending");
+        assert_eq!(executable_payment_amount(&value), Decimal::new(100, 0));
+
+        value.authorized_amount = Decimal::new(80, 0);
+        assert_eq!(executable_payment_amount(&value), Decimal::new(80, 0));
+
+        value.captured_amount = Decimal::new(60, 0);
+        assert_eq!(executable_payment_amount(&value), Decimal::new(60, 0));
+    }
+
+    #[test]
+    fn inserts_owner_provider_identity_without_overwriting_conflicts() {
+        let mut metadata = serde_json::json!({});
+        insert_metadata_string(&mut metadata, "provider_payment_id", "pi_123".to_string()).unwrap();
+        assert_eq!(
+            metadata.get("provider_payment_id").and_then(Value::as_str),
+            Some("pi_123")
+        );
+        assert!(
+            insert_metadata_string(&mut metadata, "provider_payment_id", "pi_other".to_string(),)
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn unresolved_reconciliation_does_not_reexecute_provider() {
+        let now = chrono::Utc::now();
+        let operation = crate::entities::provider_operation::Model {
+            id: Uuid::new_v4(),
+            tenant_id: Uuid::new_v4(),
+            payment_collection_id: Uuid::new_v4(),
+            refund_id: None,
+            operation: "capture".to_string(),
+            provider_id: "stripe".to_string(),
+            idempotency_key: "capture-1".to_string(),
+            status: PROVIDER_OPERATION_RECONCILIATION_REQUIRED.to_string(),
+            request_payload: serde_json::json!({}),
+            provider_reference: None,
+            provider_result: None,
+            error_message: Some("unknown outcome".to_string()),
+            created_at: now.into(),
+            updated_at: now.into(),
+            provider_completed_at: None,
+            committed_at: None,
+            admission_epoch: 1,
+            admission_refusal_code: None,
+            admission_refused_at: None,
+        };
+        assert!(matches!(
+            persisted_provider_result(&operation),
+            Err(PaymentError::ProviderOutcomeUnknown { .. })
+        ));
+    }
+
     #[test]
     fn parse_admin_collection_tenant_id_accepts_valid_and_rejects_nil_or_invalid() {
         let valid_tenant = Uuid::new_v4();

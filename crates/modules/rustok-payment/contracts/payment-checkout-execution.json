@@ -39,11 +39,55 @@
     "provider result is durably checkpointed before local collection mutation",
     "local mutation failure after provider success requires reconciliation",
     "commerce receives normalized PaymentCollectionResponse only",
-    "raw storage and provider errors never cross the port"
+    "raw storage and provider errors never cross the port",
+    "host selection is authoritative; explicit absence cannot construct another native adapter",
+    "consumer verifies exact tenant, checkout identity, and immutable collection identity before any later effect or checkpoint"
   ],
-  "source": "crates/modules/rustok-payment/src/checkout_execution.rs",
+  "source": "crates/modules/rustok-payment/ports/src/checkout_execution.rs",
   "verification": {
     "guard": "scripts/verify/verify-commerce-checkout-owner-stage-boundary.mjs",
     "runtime_evidence": "not_executed"
+  },
+  "owner_implementation_source": "crates/modules/rustok-payment/src/checkout_execution.rs",
+  "defining_package": "rustok-payment-ports",
+  "checkout_admission": {
+    "defining_package": "rustok-payment-ports",
+    "reader": "CheckoutExecutionAdmissionPort",
+    "reader_request": "ReadCheckoutExecutionAdmissionRequest",
+    "reader_response": "CheckoutExecutionAdmissionRecord",
+    "record_scope": [
+      "tenant_id",
+      "checkout_operation_id",
+      "admission",
+      "admission_epoch"
+    ],
+    "authority": "selected Commerce owner",
+    "explicit_withdrawal": "extending effects refused; unwinding effects never consult admission",
+    "generation_zero": "unobserved, claim adoption only for a proven positive open generation",
+    "local_fence": "CheckoutPaymentAdmissionFencePort<T>",
+    "fence_request": "StampCheckoutPaymentAdmissionRequest",
+    "fence_response": "StampedCheckoutPaymentAdmission",
+    "fence_scope": [
+      "tenant_id",
+      "checkout_operation_id",
+      "cart_id",
+      "admission_epoch"
+    ],
+    "transaction": "borrowed checkout writer transaction; no separate commit",
+    "receipt_verification": "exact scope before checkout admission Outbox publication"
+  },
+  "checkout_collection_binding": {
+    "authority": "selected authorize_checkout_collection response",
+    "transition": "payment_ready -> payment_authorized",
+    "requires": [
+      "exact portable response proof",
+      "saved Order and Cart",
+      "snapshot-bound immutable order plan",
+      "fully authorized amount",
+      "empty binding cell and matching execution lease/stage"
+    ],
+    "reassertion": "exact saved collection id only",
+    "unverified_effect": "manual reconciliation; no capture or automatic unwind",
+    "native_lookup": false
   }
 }

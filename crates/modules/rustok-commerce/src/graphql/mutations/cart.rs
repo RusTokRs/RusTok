@@ -177,7 +177,7 @@ impl CommerceCartMutation {
                 tenant.default_locale.as_str(),
                 !cart.delivery_groups.is_empty()
                     || command.input.fulfillment_requirement
-                        == rustok_cart::CartLineFulfillmentRequirement::Physical,
+                        == rustok_cart_ports::CartLineFulfillmentRequirement::Physical,
             )
             .await?;
         let updated = runtime

@@ -1201,7 +1201,7 @@ export async function updateAdminCategory(
 export async function moveAdminCategory(
   categoryId: string,
   input: { parentId?: string | null; position: number },
-  opts: GqlOpts = {}
+  opts: Pick<GqlOpts, 'expectedSessionId'> = {}
 ): Promise<void> {
   const mutation = `
     mutation MoveForumCategory($categoryId: UUID!, $input: MoveForumCategoryInput!) {
@@ -1214,7 +1214,7 @@ export async function moveAdminCategory(
   await graphqlRequest<
     {
       categoryId: string;
-      input: { parent_id: string | null; position: number };
+      input: { parentId: string | null; position: number };
     },
     { moveForumCategory: { moved: { id: string } } }
   >(
@@ -1222,47 +1222,47 @@ export async function moveAdminCategory(
     {
       categoryId,
       input: {
-        parent_id: input.parentId ?? null,
+        parentId: input.parentId ?? null,
         position: input.position
       }
     },
     undefined,
-    opts.tenantSlug,
-    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId }
+    undefined,
+    { expectedSessionId: opts.expectedSessionId }
   );
 }
 
 export async function setAdminCategoryTopicPolicy(
   categoryId: string,
   allowsTopics: boolean,
-  opts: GqlOpts = {}
+  opts: Pick<GqlOpts, 'expectedSessionId'> = {}
 ): Promise<void> {
   const mutation = `
     mutation SetForumCategoryTopicPolicy($categoryId: UUID!, $input: UpdateForumCategoryTopicPolicyInput!) {
       setForumCategoryTopicPolicy(categoryId: $categoryId, input: $input) {
-        category_id
-        allows_topics
+        categoryId
+        allowsTopics
       }
     }
   `;
 
   await graphqlRequest<
-    { categoryId: string; input: { allows_topics: boolean } },
+    { categoryId: string; input: { allowsTopics: boolean } },
     {
       setForumCategoryTopicPolicy: {
-        category_id: string;
-        allows_topics: boolean;
+        categoryId: string;
+        allowsTopics: boolean;
       };
     }
   >(
     mutation,
     {
       categoryId,
-      input: { allows_topics: allowsTopics }
+      input: { allowsTopics: allowsTopics }
     },
     undefined,
-    opts.tenantSlug,
-    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId }
+    undefined,
+    { expectedSessionId: opts.expectedSessionId }
   );
 }
 

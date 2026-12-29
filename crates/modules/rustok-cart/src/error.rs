@@ -33,3 +33,14 @@ pub enum CartError {
         retryable: bool,
     },
 }
+
+impl From<rustok_cart_ports::CartContractError> for CartError {
+    fn from(error: rustok_cart_ports::CartContractError) -> Self {
+        match error {
+            rustok_cart_ports::CartContractError::Validation(message) => Self::Validation(message),
+            rustok_cart_ports::CartContractError::PricingContextChanged => {
+                Self::PricingContextChanged
+            }
+        }
+    }
+}

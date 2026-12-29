@@ -188,6 +188,17 @@ test('verifyEcommerceFbaRegistries reads a published contract and its owner impl
   }), { message: /must enforce PortCallPolicy::read\(\)/ });
 });
 
+test('published portable split modules export their actual defining traits', () => {
+  const root = createPublishedPortsFixture();
+  const owner = new URL('crates/modules/rustok-pricing/ports/src/', root);
+  const source = readFileSync(new URL('ports.rs', owner), 'utf8');
+  writeFileSync(new URL('collection.rs', owner), source);
+  writeFileSync(new URL('lib.rs', owner), 'mod collection;\npub use collection::*;\n');
+  assert.doesNotThrow(() => verifyEcommerceFbaRegistries({ root, modules: [moduleSlug] }));
+  writeFileSync(new URL('lib.rs', owner), 'mod collection;\n');
+  assert.throws(() => verifyEcommerceFbaRegistries({ root, modules: [moduleSlug] }),
+    { message: /ports\/src lacks trait PricingReadPort/ });
+});
 test('verifyEcommerceFbaRegistries rejects fallback-smoke drift', () => {
   const root = createFixtureRoot({
     mutateRegistry(registry) {
@@ -453,6 +464,23 @@ test('verifyEcommerceFbaRegistries rejects commerce provider SPI consumer metada
   );
 });
 
+test('provider default follows an exact imported portable owner constant', () => {
+  const root = createProviderSpiFixtureRoot();
+  const owner = new URL('crates/modules/rustok-pricing/ports/src/', root);
+  mkdirSync(owner, { recursive: true });
+  writeFileSync(new URL('lib.rs', owner), 'mod constants;\npub use constants::*;\n');
+  const constants = new URL('constants.rs', owner);
+  writeFileSync(constants, 'pub const MANUAL_PRICING_PROVIDER_ID: &str = "manual";\n');
+  const imported = compliantProviderSource.replace(
+    'pub const MANUAL_PROVIDER_ID: &str = "manual";',
+    'pub use rustok_pricing_ports::MANUAL_PRICING_PROVIDER_ID;\nfn default_id() -> String { MANUAL_PRICING_PROVIDER_ID.to_string() }',
+  );
+  writeProviderSpiFixtureFiles(root, imported);
+  const verify = () => verifyEcommerceFbaRegistries({ root, modules: [moduleSlug] });
+  assert.doesNotThrow(verify);
+  writeFileSync(constants, 'pub const MANUAL_PRICING_PROVIDER_ID: &str = "wrong";\n');
+  assert.throws(verify, { message: /provider SPI source lacks default provider id manual/ });
+});
 test('verifyEcommerceFbaRegistries rejects provider SPI default provider id drift', () => {
   expectProviderSpiFailure({
     providerSource: 'pub const STRIPE_PROVIDER_ID: &str = "stripe";\npub struct PricingProviderCapabilities { pub authorize: bool }\npub struct PricingProviderOperationRequest { pub idempotency_key: Option<String> }\npub trait PricingProvider: Send + Sync { fn descriptor(&self); async fn authorize(&self, request: PricingProviderOperationRequest); }\n',

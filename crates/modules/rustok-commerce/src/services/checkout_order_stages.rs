@@ -2,7 +2,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use rustok_api::{PortActor, PortContext, PortError};
-use rustok_cart::PreparedCartCheckoutSnapshot;
+use rustok_cart_ports::PreparedCartCheckoutSnapshot;
 use rustok_core::events::TransactionalEventBus;
 use rustok_inventory_ports::InventoryReservationIdentityPort;
 use rustok_order_ports::OrderResponse;

@@ -68,7 +68,7 @@ test("dropping the normalized target scope check is detected", () => {
 });
 test("resurrecting old shipping after explicit scalar clear is detected", () => {
   mutate(
-    "helpers",
+    "projection",
     "let option_id = input.selected_shipping_option_id;",
     "let option_id = input.selected_shipping_option_id.or(current_selected_shipping_option_id);",
   );

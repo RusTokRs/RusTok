@@ -1,7 +1,8 @@
 use std::{sync::Arc, time::Duration};
 
 use rustok_api::{PLATFORM_FALLBACK_LOCALE, PortActor, PortContext, PortError, PortErrorKind};
-use rustok_cart::{CartService, CartStatus};
+use rustok_cart::CartService;
+use rustok_cart_ports::CartStatus;
 use rustok_core::events::TransactionalEventBus;
 use rustok_inventory::{
     InventoryIdentityReservationReleaseRequest, InventoryIdentityReservationRetirement,
@@ -10,8 +11,8 @@ use rustok_inventory::{
 use rustok_order::{
     CheckoutOrderCompensationPort, CheckoutOrderCompensationRequest, OrderStatusKind,
 };
-use rustok_payment::{CheckoutPaymentCompensationPort, CheckoutPaymentCompensationRequest};
 use rustok_payment_ports::PaymentCollectionStatusKind;
+use rustok_payment_ports::{CheckoutPaymentCompensationPort, CheckoutPaymentCompensationRequest};
 use sea_orm::{DatabaseConnection, TransactionTrait};
 use serde_json::json;
 use thiserror::Error;
@@ -85,10 +86,12 @@ impl CheckoutCompensationService {
         reservation_port: Arc<dyn InventoryReservationIdentityPort>,
         order_compensation_port: Option<Arc<dyn CheckoutOrderCompensationPort>>,
         payment_compensation_port: Option<Arc<dyn CheckoutPaymentCompensationPort>>,
+        payment_admission_fence: Option<crate::CheckoutPaymentAdmissionFence>,
     ) -> Self {
         Self {
             owner_db: db.clone(),
-            operation_journal: CheckoutOperationJournal::new(db.clone(), event_bus.clone()),
+            operation_journal: CheckoutOperationJournal::new(db.clone(), event_bus.clone())
+                .with_payment_admission_fence(payment_admission_fence),
             reservation_journal: CheckoutInventoryReservationJournal::new(db.clone()),
             reservation_port,
             order_compensation_port,
@@ -145,6 +148,13 @@ impl CheckoutCompensationService {
                 retryable: true,
             });
         };
+        if let Err(error) = self.operation_journal.require_payment_admission_fence() {
+            let current = self.operation_journal.get(tenant_id, operation_id).await?;
+            if current.status == CheckoutOperationStatus::Compensated.as_str() {
+                return Ok(current);
+            }
+            return Err(error.into());
+        }
         let lease_owner = lease_owner.into();
         tracing::debug!(
             tenant_id = %tenant_id,

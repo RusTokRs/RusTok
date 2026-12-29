@@ -1,7 +1,6 @@
 use async_trait::async_trait;
 use rust_decimal::Decimal;
 use rustok_api::{PortCallPolicy, PortContext, PortError, PortErrorKind};
-use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
@@ -9,7 +8,7 @@ use std::sync::Arc;
 use uuid::Uuid;
 use validator::Validate;
 
-use crate::dto::{CartDeliveryGroupResponse, CartResponse, UpdateCartContextInput};
+use crate::dto::{CartResponse, UpdateCartContextInput};
 use crate::{CartError, CartService, CartStatus};
 
 const CART_CHECKOUT_OWNER: &str = "rustok_cart";
@@ -336,36 +335,9 @@ fn log_cart_checkout_service_error(
     }
 }
 
-/// Immutable, transport-neutral checkout snapshot owned by the cart module.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct PreparedCartCheckoutSnapshot {
-    pub cart: CartResponse,
-    pub shipping_address: Option<Value>,
-    pub billing_address: Option<Value>,
-    pub subtotal: Decimal,
-    pub discount_total: Decimal,
-    pub tax_total: Decimal,
-    pub total: Decimal,
-    pub snapshot_hash: String,
-    pub projection_hash: String,
-    pub status: String,
-    pub locked: bool,
-    pub delivery_groups: Vec<CartDeliveryGroupResponse>,
-    pub tax_context: Option<Value>,
-    pub updated_at: chrono::DateTime<chrono::FixedOffset>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct PrepareCartCheckoutSnapshotRequest {
-    pub cart_id: Uuid,
-    pub input: UpdateCartContextInput,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct CompleteCartCheckoutRequest {
-    pub cart_id: Uuid,
-    pub order_id: Uuid,
-}
+pub use rustok_cart_ports::{
+    CompleteCartCheckoutRequest, PrepareCartCheckoutSnapshotRequest, PreparedCartCheckoutSnapshot,
+};
 
 /// Stable owner-side checkout contract consumed by orchestration modules.
 #[async_trait]
