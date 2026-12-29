@@ -254,7 +254,10 @@ if (lateStart < 0 || lateEnd <= lateStart) {
     'after: first.next_cursor',
     'slow_id.to_string()',
     '"position:2"',
-    'assert_change_cursor_replay(&provider',
+    'let expected = [first.changes[0].clone(), second.changes[0].clone()];',
+  ], files.test);
+  requireMarkers(normalizeWhitespace(late), [
+    'assert_change_cursor_replay_exact( &provider, read_context(tenant_id, "taxonomy-cursor-replay"), &expected, ) .await?',
   ], files.test);
   forbidMarkers(late, ['create_postgres_database', 'drop_postgres_database_if_exists', 'tokio::spawn('], files.test);
   const fast = late.indexOf('fast_id.to_string()');

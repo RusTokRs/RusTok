@@ -316,17 +316,17 @@ async fn merge_rolls_back_target_when_selected_post_write_policy_fails() {
         bus(&db),
         rustok_api::StorageScope::try_from(port.tenant).expect("fixture storage"),
     )
-        .with_taxonomy_port(Arc::new(port.clone()))
-        .merge_topic(
-            target.id,
-            manager(),
-            super::topic_merge::MergeForumTopicInput {
-                operation_id: Uuid::new_v4(),
-                source_topic_id: source.id,
-                reason: "provider rollback".into(),
-            },
-        )
-        .await;
+    .with_taxonomy_port(Arc::new(port.clone()))
+    .merge_topic(
+        target.id,
+        manager(),
+        super::topic_merge::MergeForumTopicInput {
+            operation_id: Uuid::new_v4(),
+            source_topic_id: source.id,
+            reason: "provider rollback".into(),
+        },
+    )
+    .await;
     assert!(
         matches!(
             result,

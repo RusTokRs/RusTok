@@ -92,13 +92,8 @@ pub fn snapshot_native_role_for_probe(
     request: &RoleMaterializationRequest,
 ) -> Result<NativeRoleProbeSnapshot, RoleMaterializationError> {
     use super::{
-        ARTIFACT_FILE, RoleMaterializationReceipt, copy_and_verify, io_error, validate_request,
-        verify_journal_receipt, verify_native_artifact_digest,
-    };
-    #[cfg(target_os = "linux")]
-    use std::{
-        fs::{self, Permissions},
-        os::unix::fs::PermissionsExt,
+        ARTIFACT_FILE, RoleMaterializationReceipt, io_error, validate_request,
+        verify_journal_receipt,
     };
 
     validate_request(request)?;
@@ -123,24 +118,68 @@ pub fn snapshot_native_role_for_probe(
     )?;
     let artifact = role_path.join(ARTIFACT_FILE);
     crate::layout::reject_managed_links(layout.root(), &artifact)?;
-    verify_native_artifact_digest(&artifact, &request.artifact_digest)?;
-
     let work = layout.work();
     crate::layout::reject_managed_links(layout.root(), &work)?;
+    snapshot_verified_file(&artifact, &work, request)
+}
+
+/// Before a fresh installer creates its target layout, a separately trusted
+/// supervisor can select an exact staged executable by digest. Use the same
+/// private executable snapshot and owned process verifier as materialized
+/// roles, without manufacturing a role journal or touching the target root.
+/// The caller must independently authenticate the request and keep its
+/// authority current. This does not authorize launch or serving.
+#[cfg(any(target_os = "linux", windows))]
+pub fn snapshot_staged_native_role_for_probe(
+    artifact: &std::path::Path,
+    request: &RoleMaterializationRequest,
+) -> Result<NativeRoleProbeSnapshot, RoleMaterializationError> {
+    super::validate_request(request)?;
+    if !artifact.is_absolute() {
+        return Err(RoleMaterializationError::InvalidRequest);
+    }
+    let temporary = std::env::temp_dir();
+    let work =
+        std::fs::canonicalize(&temporary).map_err(|source| super::io_error(&temporary, source))?;
+    snapshot_verified_file(artifact, &work, request)
+}
+
+#[cfg(not(any(target_os = "linux", windows)))]
+pub fn snapshot_staged_native_role_for_probe(
+    _artifact: &std::path::Path,
+    _request: &RoleMaterializationRequest,
+) -> Result<NativeRoleProbeSnapshot, RoleMaterializationError> {
+    Err(RoleMaterializationError::ProbeSnapshotUnsupported)
+}
+
+#[cfg(any(target_os = "linux", windows))]
+fn snapshot_verified_file(
+    artifact: &std::path::Path,
+    work: &std::path::Path,
+    request: &RoleMaterializationRequest,
+) -> Result<NativeRoleProbeSnapshot, RoleMaterializationError> {
+    use super::{copy_and_verify, io_error, verify_native_artifact_digest};
+    #[cfg(target_os = "linux")]
+    use std::{
+        fs::{self, Permissions},
+        os::unix::fs::PermissionsExt,
+    };
+
+    verify_native_artifact_digest(artifact, &request.artifact_digest)?;
     #[cfg(target_os = "linux")]
     let directory = tempfile::Builder::new()
         .prefix("native-probe-")
         .permissions(Permissions::from_mode(0o700))
-        .tempdir_in(&work)
-        .map_err(|error| io_error(&work, error))?;
+        .tempdir_in(work)
+        .map_err(|error| io_error(work, error))?;
     #[cfg(windows)]
     let directory =
-        windows::PrivateDirectory::create(&work).map_err(|error| io_error(&work, error))?;
+        windows::PrivateDirectory::create(work).map_err(|error| io_error(work, error))?;
     let executable = directory
         .path()
         .join(format!("rustok-server{}", std::env::consts::EXE_SUFFIX));
 
-    copy_and_verify(&artifact, &executable, &request.artifact_digest)?;
+    copy_and_verify(artifact, &executable, &request.artifact_digest)?;
     #[cfg(target_os = "linux")]
     fs::set_permissions(&executable, Permissions::from_mode(0o500))
         .map_err(|error| io_error(&executable, error))?;
@@ -298,6 +337,41 @@ mod process_tests {
         materialize_role(&layout, request.clone()).unwrap();
         let snapshot = snapshot_native_role_for_probe(&layout, &request).unwrap();
         (dir, snapshot)
+    }
+
+    #[tokio::test]
+    async fn staged_probe_uses_private_exact_image_without_instance_layout() {
+        let dir = tempfile::tempdir().unwrap();
+        let artifact = dir.path().join("staged-executable");
+        let script = br#"#!/bin/sh
+printf '{"nonce":"%s","composition_revision":"rustok-distribution@fixture","composition_hash":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}' "$2"
+"#;
+        fs::write(&artifact, script).unwrap();
+        let request = RoleMaterializationRequest {
+            operation_id: Uuid::new_v4(),
+            role: "monolith".into(),
+            bundle_digest: format!("sha256:{}", "a".repeat(64)),
+            artifact_digest: format!("sha256:{}", hex::encode(Sha256::digest(script))),
+        };
+        let image = snapshot_staged_native_role_for_probe(&artifact, &request).unwrap();
+        let work = image.working_directory().to_owned();
+        assert_ne!(work, dir.path());
+        assert_eq!(image.artifact_digest(), request.artifact_digest);
+        // Replacing the source after snapshotting cannot select a new child.
+        fs::write(&artifact, b"tampered").unwrap();
+        let mut probe = NativeStartupProbe::start(image).await.unwrap();
+        assert_eq!(
+            probe.observe().await.unwrap().composition_revision,
+            "rustok-distribution@fixture"
+        );
+        probe.settle().await.unwrap();
+        assert!(!work.exists());
+        assert!(snapshot_staged_native_role_for_probe(&artifact, &request).is_err());
+        fs::write(&artifact, script).unwrap();
+        let link = dir.path().join("linked");
+        std::os::unix::fs::symlink(&artifact, &link).unwrap();
+        assert!(snapshot_staged_native_role_for_probe(&link, &request).is_err());
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 2);
     }
 
     #[tokio::test]

@@ -117,7 +117,7 @@ impl CategoryTaxonomyTreeReadService {
         let topic_policy_flags = CategoryTopicPolicyService::new(self.db.clone())
             .flags_for_categories(tenant_id, &category_ids)
             .await?;
-        let lifecycle_by_category = super::storage_scope(tenant_id)?
+        let lifecycle_by_category = crate::services::storage_scope(tenant_id)?
             .rows::<forum_category_lifecycle::Entity>()
             .filter(forum_category_lifecycle::Column::CategoryId.is_in(category_ids.clone()))
             .all(&self.db)

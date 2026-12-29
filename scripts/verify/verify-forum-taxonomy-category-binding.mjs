@@ -103,7 +103,7 @@ if (failures.length === 0) {
 
   requireMarker(categoryCommandOwner, 'taxonomy_sync::move_category_in_tx', 'Taxonomy-owned Category move');
   requireMarker(categoryCommandOwner, 'taxonomy_sync::reorder_category_siblings_in_tx', 'Taxonomy-owned Category reorder');
-  requireMarker(categoryLifecycle, '.load_category_parents(txn.into(), tenant_id, category_ids)', 'Taxonomy-owned lifecycle hierarchy read');
+  requireMarker(categoryLifecycle, '.load_category_parents(txn.into(), storage.for_adapter(), category_ids)', 'Taxonomy-owned lifecycle hierarchy read');
   requireMarker(categoryLifecycle, 'validate_category_parent_projection', 'bounded lifecycle hierarchy integrity');
   for (const file of [categoryService, categoryOwner, categoryCommandOwner, categoryLifecycle, categoryTaxonomySync, categoryTaxonomyPort]) {
     rejectMarker(file, 'rustok_taxonomy::entities', 'direct Taxonomy persistence access');

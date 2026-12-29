@@ -3,8 +3,10 @@
 use rustok_module_build_transport::native_owner::launcher::{
     NativeOwnerAuthorizationConfig, NativeOwnerHostConfig, NativeOwnerInstallConfig,
     run_native_owner_authorization, run_native_owner_install_materialize,
-    run_native_owner_install_preflight, run_native_owner_install_probe,
-    run_native_owner_install_stage, serve_native_owner_host,
+    run_native_owner_install_preflight, run_native_owner_install_prepare_local,
+    run_native_owner_install_probe, run_native_owner_install_stage,
+    run_native_owner_install_verify_bootstrap, run_native_owner_install_verify_imported_bootstrap,
+    serve_native_owner_host,
 };
 use std::{ffi::OsStr, path::PathBuf};
 
@@ -12,7 +14,7 @@ use std::{ffi::OsStr, path::PathBuf};
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = std::env::args_os().skip(1);
     let action = args.next().ok_or(
-        "expected serve, authorize, prepare-install, stage-install, materialize-install or probe-install",
+        "expected serve, authorize, prepare-install, stage-install, materialize-install, probe-install, prepare-local-install, verify-bootstrap-install or verify-imported-bootstrap-install",
     )?;
     if args.next().as_deref() != Some(OsStr::new("--config")) {
         return Err("expected --config".into());
@@ -29,6 +31,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let root = if action == "stage-install"
         || action == "materialize-install"
         || action == "probe-install"
+        || action == "prepare-local-install"
+        || action == "verify-bootstrap-install"
+        || action == "verify-imported-bootstrap-install"
     {
         if args.next().as_deref() != Some(OsStr::new("--instance-root")) {
             return Err("expected --instance-root".into());
@@ -60,6 +65,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         if action == "materialize-install" {
             let receipts = run_native_owner_install_materialize(config, &root).await?;
             println!("{}", serde_json::to_string(&receipts)?);
+        } else if action == "prepare-local-install" {
+            let prepared = run_native_owner_install_prepare_local(config, &root).await?;
+            println!("{}", serde_json::to_string(&prepared)?);
+        } else if action == "verify-bootstrap-install" {
+            let digest = run_native_owner_install_verify_bootstrap(config, &root).await?;
+            println!("{}", serde_json::to_string(&digest)?);
+        } else if action == "verify-imported-bootstrap-install" {
+            let binding = run_native_owner_install_verify_imported_bootstrap(config, &root).await?;
+            println!("{}", serde_json::to_string(&binding)?);
         } else if action == "probe-install" {
             let response = run_native_owner_install_probe(config, &root).await?;
             println!("{}", serde_json::to_string(&response)?);
@@ -69,7 +83,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     } else {
         return Err(
-            "expected serve, authorize, prepare-install, stage-install, materialize-install or probe-install"
+            "expected serve, authorize, prepare-install, stage-install, materialize-install, probe-install, prepare-local-install, verify-bootstrap-install or verify-imported-bootstrap-install"
                 .into(),
         );
     }

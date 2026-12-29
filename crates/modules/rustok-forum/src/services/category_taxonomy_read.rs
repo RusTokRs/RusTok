@@ -4,8 +4,8 @@ use std::sync::Arc;
 use rustok_api::{Action, Resource, StorageScope};
 use rustok_core::SecurityContext;
 use sea_orm::{
-    ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait, PaginatorTrait, QueryFilter,
-    QueryOrder, QuerySelect, Select,
+    ColumnTrait, ConnectionTrait, DatabaseConnection, PaginatorTrait, QueryFilter, QueryOrder,
+    QuerySelect, Select,
     sea_query::{Query, SelectStatement},
 };
 use uuid::Uuid;
@@ -94,9 +94,12 @@ impl CategoryTaxonomyReadService {
     ) -> ForumResult<(Vec<CategoryListItem>, u64)> {
         enforce_scope(&filter.security, Resource::ForumCategories, Action::List)?;
 
-        let paginator = visible_categories_query(super::storage_scope(filter.tenant_id)?, filter.hidden_category_ids)
-            .order_by_asc(forum_category::Column::Id)
-            .paginate(&self.db, filter.per_page.max(1));
+        let paginator = visible_categories_query(
+            crate::services::storage_scope(filter.tenant_id)?,
+            filter.hidden_category_ids,
+        )
+        .order_by_asc(forum_category::Column::Id)
+        .paginate(&self.db, filter.per_page.max(1));
         let total = paginator.num_items().await?;
         let categories = paginator.fetch_page(filter.page.saturating_sub(1)).await?;
         let items = self
@@ -120,7 +123,10 @@ impl CategoryTaxonomyReadService {
         enforce_scope(&filter.security, Resource::ForumCategories, Action::List)?;
         let limit = filter.limit.max(1);
 
-        let mut query = visible_categories_query(super::storage_scope(filter.tenant_id)?, filter.hidden_category_ids);
+        let mut query = visible_categories_query(
+            crate::services::storage_scope(filter.tenant_id)?,
+            filter.hidden_category_ids,
+        );
         if let Some(after) = filter.after {
             query = query.filter(forum_category::Column::Id.gt(after));
         }
@@ -278,10 +284,9 @@ fn visible_categories_query(
     storage: StorageScope,
     hidden_category_ids: &[Uuid],
 ) -> Select<forum_category::Entity> {
-    let mut query = storage.rows::<forum_category::Entity>()
-        .filter(
-            forum_category::Column::Id.not_in_subquery(archived_category_ids_subquery(storage)),
-        );
+    let mut query = storage.rows::<forum_category::Entity>().filter(
+        forum_category::Column::Id.not_in_subquery(archived_category_ids_subquery(storage)),
+    );
     if !hidden_category_ids.is_empty() {
         query = query.filter(forum_category::Column::Id.is_not_in(hidden_category_ids.to_vec()));
     }

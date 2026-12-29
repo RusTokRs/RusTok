@@ -178,3 +178,199 @@ fn test_settings_guard_from_observing_checkpoint() {
     );
     assert!(no_guard.is_none());
 }
+
+#[tokio::test]
+async fn sqlite_direct_write_rollback_preserves_permanent_allocations_and_evidence() {
+    let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
+    exercise_direct_write_rollback(db).await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires disposable RUSTOK_MODULES_TEST_DATABASE_URL with CREATE DATABASE privileges"]
+async fn postgres_direct_write_rollback_preserves_permanent_allocations_and_evidence() {
+    use rustok_test_utils::{
+        postgres_fixture::with_postgres_database, unique_postgres_database_name,
+    };
+    let url = std::env::var("RUSTOK_MODULES_TEST_DATABASE_URL").unwrap();
+    let name = unique_postgres_database_name("direct_write_rollback");
+    with_postgres_database(&url, &name, |fixture| async move {
+        exercise_direct_write_rollback(fixture.connection()).await
+    })
+    .await
+    .unwrap();
+}
+
+async fn exercise_direct_write_rollback(
+    db: sea_orm::DatabaseConnection,
+) -> Result<(), sea_orm::DbErr> {
+    use sea_orm::{ConnectionTrait, DbBackend, IsolationLevel, Statement, TransactionTrait};
+    use sea_orm_migration::SchemaManager;
+
+    let backend = db.get_database_backend();
+    let postgres = backend == DbBackend::Postgres;
+    let (id, time) = if postgres {
+        ("UUID", "TIMESTAMPTZ")
+    } else {
+        ("TEXT", "TEXT")
+    };
+    let migration = |suffix: &str| {
+        rustok_modules::migrations::migrations()
+            .into_iter()
+            .find(|m| m.name().ends_with(suffix))
+            .expect("actual migration in owner inventory")
+    };
+    // Use the actual permanent allocation ledger and preceding restore-only
+    // guard. Fixture only the referenced projection columns, as in the
+    // direct reconciliation migration's focused owner tests.
+    let tx = db.begin().await?;
+    migration("000229_reserve_private_object_keys")
+        .up(&SchemaManager::new(&tx))
+        .await?;
+    tx.commit().await?;
+    db.execute_unprepared(&format!(
+        "ALTER TABLE module_artifact_data_physical_keys ADD COLUMN retired_at {time};
+         CREATE TABLE module_artifact_data_namespaces (tenant_id {id},data_owner_id {id},namespace_instance_id {id});
+         CREATE TABLE module_artifact_data_objects (tenant_id {id},storage_key TEXT);
+         CREATE TABLE module_artifact_data_object_operations (tenant_id {id},storage_key TEXT);
+         CREATE TABLE module_artifact_data_object_upload_chunks (tenant_id {id},storage_key TEXT);
+         CREATE TABLE module_artifact_data_object_gc_candidates (tenant_id {id},storage_key TEXT);
+         CREATE TABLE module_artifact_data_snapshot_objects (tenant_id {id},source_storage_key TEXT,snapshot_storage_key TEXT);
+         CREATE TABLE module_artifact_data_snapshot_copy_intents (tenant_id {id},data_owner_id {id},namespace_instance_id {id},intent_id {id},snapshot_id {id},operation_id {id},operation_kind TEXT,operation_request_digest TEXT,status TEXT,source_storage_key TEXT,target_storage_key TEXT);
+         CREATE TABLE module_artifact_data_snapshot_holds (tenant_id {id},snapshot_id {id},holder_kind TEXT,holder_id {id},data_owner_id {id},namespace_instance_id {id},request_digest TEXT,drain_cancel_id {id},released_at {time});
+         CREATE TABLE module_artifact_data_snapshot_put_effects (tenant_id {id},intent_id {id},returned_at {time},reconciled_at {time});
+         CREATE TABLE module_artifact_data_object_copy_operations (tenant_id {id},source_storage_key TEXT,target_storage_key TEXT);
+         CREATE TABLE module_artifact_data_restore_delete_effects (storage_key TEXT);
+         CREATE TABLE module_artifact_data_restore_version_attempts (storage_key TEXT)"
+    )).await?;
+    let tx = db.begin().await?;
+    migration("000310_abandoned_restore_keys")
+        .up(&SchemaManager::new(&tx))
+        .await?;
+    tx.commit().await?;
+
+    let tenant = Uuid::new_v4();
+    let owner = Uuid::new_v4();
+    let instance = Uuid::new_v4();
+    let direct = format!(
+        "module-artifact-data/objects/tenants/{tenant}/owners/{owner}/instances/{instance}/fixture.object"
+    );
+    let restore_a = "restore-before-rollback";
+    let restore_b = "restore-after-rollback";
+    db.execute_unprepared(&format!(
+        "INSERT INTO module_artifact_data_namespaces VALUES('{tenant}','{owner}','{instance}');
+         INSERT INTO module_artifact_data_physical_keys (storage_key,tenant_id,data_owner_id,namespace_instance_id,state)
+         VALUES ('{direct}','{tenant}','{owner}','{instance}','reserved'),
+                ('{restore_a}','{tenant}','{owner}','{instance}','reserved'),
+                ('{restore_b}','{tenant}','{owner}','{instance}','reserved')"
+    )).await?;
+    // The existing restore-only guard must still allow a valid drained restore
+    // reservation and must never allow that abandoned identity to publish.
+    for key in [restore_a, restore_b] {
+        let snapshot = Uuid::new_v4();
+        let op = Uuid::new_v4();
+        let intent = Uuid::new_v4();
+        let drain = Uuid::new_v4();
+        db.execute_unprepared(&format!(
+            "INSERT INTO module_artifact_data_snapshot_holds
+             VALUES ('{tenant}','{snapshot}','restore','{op}','{owner}','{instance}','request','{drain}',NULL);
+             INSERT INTO module_artifact_data_snapshot_copy_intents
+             VALUES ('{tenant}','{owner}','{instance}','{intent}','{snapshot}','{op}','restore','request','intent','source-{key}','{key}')"
+        )).await?;
+    }
+    db.execute_unprepared(&format!(
+        "UPDATE module_artifact_data_physical_keys SET abandoned_at=CURRENT_TIMESTAMP WHERE storage_key='{restore_a}'"
+    )).await?;
+
+    let latest = migration("000364_direct_write_reconciliation");
+    let tx = db.begin().await?;
+    latest.up(&SchemaManager::new(&tx)).await?;
+    tx.commit().await?;
+    if postgres {
+        // A stale repeatable-read snapshot cannot prove global absence.
+        let stale = db
+            .begin_with_config(Some(IsolationLevel::RepeatableRead), None)
+            .await?;
+        assert!(latest.down(&SchemaManager::new(&stale)).await.is_err());
+        stale.rollback().await?;
+        // A concurrent writer prevents acquiring the rollback fence.
+        let writer = db.begin().await?;
+        writer.execute_unprepared(
+            "LOCK TABLE module_artifact_data_direct_write_reconciliations IN ROW EXCLUSIVE MODE",
+        ).await?;
+        let contender = db.begin().await?;
+        assert!(latest.down(&SchemaManager::new(&contender)).await.is_err());
+        contender.rollback().await?;
+        writer.rollback().await?;
+    }
+    let tx = db.begin().await?;
+    latest.down(&SchemaManager::new(&tx)).await?;
+    tx.commit().await?;
+    assert!(
+        !SchemaManager::new(&db)
+            .has_table("module_artifact_data_direct_write_reconciliations")
+            .await?
+    );
+    // No direct reconciliation history means the new schema can be removed,
+    // but normal permanent keys and both generations of restore work remain.
+    db.execute_unprepared(&format!(
+        "UPDATE module_artifact_data_physical_keys SET abandoned_at=CURRENT_TIMESTAMP WHERE storage_key='{restore_b}'"
+    )).await?;
+    for key in [restore_a, restore_b] {
+        assert!(db.execute_unprepared(&format!(
+            "UPDATE module_artifact_data_physical_keys SET state='published' WHERE storage_key='{key}'"
+        )).await.is_err());
+    }
+    assert!(db.execute_unprepared(&format!(
+        "UPDATE module_artifact_data_physical_keys SET abandoned_at=CURRENT_TIMESTAMP WHERE storage_key='{direct}'"
+    )).await.is_err());
+    let row = db.query_one_raw(Statement::from_string(backend,
+        "SELECT COUNT(*) AS n FROM module_artifact_data_physical_keys WHERE state='reserved' AND abandoned_at IS NOT NULL"
+    )).await?.unwrap();
+    assert_eq!(row.try_get::<i64>("", "n")?, 2);
+
+    let tx = db.begin().await?;
+    latest.up(&SchemaManager::new(&tx)).await?;
+    tx.commit().await?;
+    let evidence = Uuid::new_v4();
+    let attestor = Uuid::new_v4();
+    let digest = format!("sha256:{}", "a".repeat(64));
+    let tx = db.begin().await?;
+    tx.execute_unprepared(&format!(
+        "INSERT INTO module_artifact_data_direct_write_reconciliations
+         VALUES ('{direct}','{tenant}','{owner}','{instance}','{evidence}','{digest}','{attestor}','never_dispatched',CURRENT_TIMESTAMP);
+         UPDATE module_artifact_data_physical_keys SET abandoned_at=(SELECT recorded_at FROM module_artifact_data_direct_write_reconciliations WHERE storage_key='{direct}') WHERE storage_key='{direct}'"
+    )).await?;
+    tx.commit().await?;
+    let tx = db.begin().await?;
+    let denied = latest
+        .down(&SchemaManager::new(&tx))
+        .await
+        .expect_err("immutable evidence prevents rollback");
+    assert!(
+        denied.to_string().contains("cannot be reopened safely"),
+        "{denied}"
+    );
+    tx.rollback().await?;
+    assert!(
+        SchemaManager::new(&db)
+            .has_table("module_artifact_data_direct_write_reconciliations")
+            .await?
+    );
+    let row = db
+        .query_one_raw(Statement::from_string(
+            backend,
+            "SELECT COUNT(*) AS n FROM module_artifact_data_direct_write_reconciliations",
+        ))
+        .await?
+        .unwrap();
+    assert_eq!(row.try_get::<i64>("", "n")?, 1);
+    assert!(db.execute_unprepared(&format!(
+        "UPDATE module_artifact_data_physical_keys SET state='published' WHERE storage_key='{direct}'"
+    )).await.is_err());
+    assert!(
+        db.execute_unprepared("DELETE FROM module_artifact_data_direct_write_reconciliations")
+            .await
+            .is_err()
+    );
+    Ok(())
+}

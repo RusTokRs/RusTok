@@ -35,7 +35,7 @@ pub use startup_probe::NativeStartupProbeError;
 
 pub use startup_probe::{
     NATIVE_STARTUP_PROBE_COMMAND, NativeRoleProbeSnapshot, NativeStartupProbeResponse,
-    snapshot_native_role_for_probe,
+    snapshot_native_role_for_probe, snapshot_staged_native_role_for_probe,
 };
 
 /// Exact local work accepted from an owner-issued role assignment.

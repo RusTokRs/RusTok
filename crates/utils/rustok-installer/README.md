@@ -66,8 +66,11 @@ bootstrap logic.
   current admitted `rustok-modules` ledger. HTTP and CLI hosts now verify the
   bounded Ed25519 signature, signer-key digest, validity interval, immutable
   bundle identity, and executable-composition match of a fresh-bootstrap
-  receipt before mutation. The shared executor creates the minimal owner
-  schema, imports that receipt transactionally into the sole empty owner ledger,
+  receipt before mutation. The shared executor revalidates that receipt after
+  target confirmation, immediately before the first owner schema write; expiry
+  after layout/database preparation requires recovery without writing schema.
+  It then creates the minimal owner schema, imports that receipt transactionally
+  into the sole empty owner ledger,
   and only then applies the remaining canonical migrations.
 - Under the accepted target, `rustok-build` constructs/validates the role plan,
   `rustok-static-distribution-worker` alone executes/publishes the complete

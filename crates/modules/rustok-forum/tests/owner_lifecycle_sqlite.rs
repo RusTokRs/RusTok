@@ -281,17 +281,17 @@ async fn owner_topic_restore_rejects_merged_source_topic() {
         event_bus(db.clone()),
         rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
     )
-        .merge_topic(
-            target_topic_id,
-            admin.clone(),
-            MergeForumTopicInput {
-                operation_id,
-                source_topic_id,
-                reason: "Duplicate topic".to_string(),
-            },
-        )
-        .await
-        .expect("source topic should merge into target");
+    .merge_topic(
+        target_topic_id,
+        admin.clone(),
+        MergeForumTopicInput {
+            operation_id,
+            source_topic_id,
+            reason: "Duplicate topic".to_string(),
+        },
+    )
+    .await
+    .expect("source topic should merge into target");
 
     assert_eq!(topic_status(&db, source_topic_id).await, "archived");
     assert!(!topic_deleted(&db, source_topic_id).await);
@@ -799,18 +799,18 @@ async fn reply_relocation_rejects_tombstones_before_mutation() {
             event_bus(db.clone()),
             StorageScope::try_from(tenant_id).expect("fixture storage"),
         )
-            .move_reply_range(
-                source,
-                admin.clone(),
-                MoveForumReplyRangeInput {
-                    operation_id: Uuid::new_v4(),
-                    target_topic_id: target,
-                    start_position: position,
-                    end_position: position,
-                    reason: "Move tombstone".into(),
-                }
-            )
-            .await,
+        .move_reply_range(
+            source,
+            admin.clone(),
+            MoveForumReplyRangeInput {
+                operation_id: Uuid::new_v4(),
+                target_topic_id: target,
+                start_position: position,
+                end_position: position,
+                reason: "Move tombstone".into(),
+            }
+        )
+        .await,
         Err(ForumError::ReplyDeleted)
     ));
     assert!(matches!(
@@ -819,16 +819,16 @@ async fn reply_relocation_rejects_tombstones_before_mutation() {
             event_bus(db.clone()),
             rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
         )
-            .merge_topic(
-                target,
-                admin.clone(),
-                MergeForumTopicInput {
-                    operation_id: Uuid::new_v4(),
-                    source_topic_id: source,
-                    reason: "Merge with tombstone".into(),
-                }
-            )
-            .await,
+        .merge_topic(
+            target,
+            admin.clone(),
+            MergeForumTopicInput {
+                operation_id: Uuid::new_v4(),
+                source_topic_id: source,
+                reason: "Merge with tombstone".into(),
+            }
+        )
+        .await,
         Err(ForumError::ReplyDeleted)
     ));
     assert_eq!(topic_status(&db, source).await, "open");

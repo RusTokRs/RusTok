@@ -159,7 +159,10 @@ The nested request must exactly match the operator grant. The host config
 is the existing reviewed OCI/Cosign trust configuration; this action needs
 only the trusted DB and read-only registry access, no listener or signing
 key. It re-verifies the admitted artifact, full executable inventory and
-all signed evidence, then checks the live grant again. The JSON it prints
+all signed evidence under the existing live independent-grant monitor and
+conservative database-clock deadline, then checks the grant again. A stalled
+preflight does not wait for an unresponsive registry after withdrawal or
+expiry, and no sealed selection escapes. The JSON it prints
 is a descriptive binding, not a credential or an installed/active release.
 
 On a prepared target, explicitly stage the admitted bytes (not start or
@@ -173,8 +176,10 @@ This reuses the same pinned request and preflight. The existing committed
 instance marker must match the independently reviewed target UUID. The owner
 streams the exact signed server and optional Iggy blob from the digest-pinned
 registry reference into private bounded downloads, rejects substitutions and
-length mismatches, and rechecks grant/serving base before publishing any new
-verified cache entries. The runtime's existing deployment cache is the only
+length mismatches, monitors the live grant and conservative database-clock
+expiry during the transfer, and rechecks grant/serving base before publishing
+any new verified cache entries. Withdrawal aborts a stalled transfer without
+requiring the registry to respond. The runtime's existing deployment cache is the only
 output namespace; replay verifies existing bytes and never overwrites an
 unexpected entry. The binding printed on success is still descriptive.
 No role rollout, serving activation, executable launch, or migration is
@@ -217,3 +222,66 @@ cannot yield successful evidence. The probe does not open the application
 database, migrate, seed, bind serving listeners, activate roles or grant a
 rollout. Running an independently reviewed binary as the operator is not a
 sandbox; use the dedicated operations account and its protected instance root.
+
+To perform the complete local preparation with one independently reviewed
+selection, rather than re-run registry preflight for each individual step:
+
+```text
+rustok-native-owner-host prepare-local-install --config /etc/rustok/install-check.json --config-digest sha256:<digest> --instance-root /srv/rustok/instance
+```
+
+This uses the same exact target, pinned configuration and independent
+operator grant. It stages every signed executable, materializes only the
+reviewed roles, then runs the same bounded offline challenge. Only successful
+completion of all three stages prints the binding, existing role receipts,
+exact distribution evidence and fresh process-only observation together. A failed operation can leave inert
+digest-addressed cache entries and role journals; replay the same request and
+target to reuse them, not a different installation ID. There is no new state
+machine, migration/seed, application-readiness claim or serving activation.
+
+For the independent bootstrap supervisor, the returned
+`distribution_evidence` is the existing static-distribution evidence shape.
+It uses the exact signed bundle OCI manifest digest and executable role
+digests; the local prepared bundle namespace remains the distinct payload
+digest. The single native signed build-evidence artifact contains both SBOM
+and provenance and is referenced in both existing fields (no synthetic
+separate evidence objects). The supervisor, not the worker, fills and signs
+the remaining existing bootstrap receipt (including migration/data review).
+
+Before handing that independently signed receipt to the existing installer,
+check it against the exact admitted and locally prepared native target:
+
+```text
+rustok-native-owner-host verify-bootstrap-install --config /etc/rustok/install-check.json --config-digest sha256:<digest> --instance-root /srv/rustok/instance
+```
+
+Provision the existing installer trust settings
+`RUSTOK_INSTALL_BASE_DISTRIBUTION_RECEIPT` (absolute signed receipt path) and
+`RUSTOK_INSTALL_BASE_DISTRIBUTION_PUBLIC_KEY` (independent supervisor key)
+outside worker input. The owner verifies the existing signature, validity
+using its DB clock, exact actual native references/source/composition, and
+prepared target with a fresh offline probe. It prints only the existing
+receipt digest after a final grant/time check. No receipt is imported, no
+static-distribution ID is synthesized, and no migration/data contract,
+application health or rollout is asserted by this check. The existing
+installer must still independently verify and import the signed receipt
+under its own target and migration/recovery admission.
+
+After the existing installer has imported that independently signed
+bootstrap receipt in the target owner ledger, verify its actual readback:
+
+```text
+rustok-native-owner-host verify-imported-bootstrap-install --config /etc/rustok/install-check.json --config-digest sha256:<digest> --instance-root /srv/rustok/instance
+```
+
+The same signed receipt/key settings are used, plus the explicitly
+provisioned `RUSTOK_NATIVE_INSTALL_TARGET_DATABASE_URL` (not the native
+publication owner database by default). The command checks the actual
+current admitted bootstrap preparation, release, verification admission,
+exact stored signed receipt digest and the existing installer's instance
+UUID actor, before and after a fresh offline probe. It returns the existing
+owner-resolved `ModuleStaticDistributionInstallBinding` only after another
+grant/signature/time check. An unimported, replaced, foreign or noncurrent
+receipt is denied. The read-only observation cannot import or mutate the
+ledger or authorize migration, recovery, health or serving. The existing
+installer and rollout owners retain those responsibilities.

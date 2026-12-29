@@ -634,9 +634,15 @@ protected JSON file. It contains:
 
 Set the dedicated installer mTLS variables under `RUSTOK_INSTALL_CONTROLLER`:
 `_CLIENT_CERT_PEM`, `_CLIENT_KEY_PEM`, `_SERVER_CA_PEM`, and
-`_SERVER_DOMAIN`. Provisioning must already have staged the exact artifact,
-reserved a clean primary PostgreSQL database, and restore-tested the retained
-backup. Sign the exact normalized plan and topology, the existing numeric
+`_SERVER_DOMAIN`. Provisioning must already have supplied the independently
+verified exact artifact, reserved a clean primary PostgreSQL database, and
+restore-tested the retained backup. The verified source may be outside the
+instance cache. After the shared executor prepares the exact signed instance
+layout, target confirmation publishes the exact bytes using the canonical
+native cache publisher; an already verified cache entry is reused. A conflicting
+entry is never overwritten, and missing or changed bytes before rollout stop
+the attempt. No role or serving authority is granted by staging. Sign the exact
+normalized plan and topology, the existing numeric
 TCP endpoint and catalog identities, and the staged and recovery digests.
 Use authorized credentials that can read `pg_control_system()` on this
 target. Do not use `--create-database`, certificate reuse, or an ambient

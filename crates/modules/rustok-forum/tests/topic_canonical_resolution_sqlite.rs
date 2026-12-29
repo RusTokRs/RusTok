@@ -177,16 +177,16 @@ async fn merged_topic_ids_resolve_to_one_visible_canonical_target() -> TestResul
         event_bus.clone(),
         rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
     )
-        .merge_topic(
-            topic_b,
-            admin.clone(),
-            MergeForumTopicInput {
-                operation_id: operation_ab,
-                source_topic_id: topic_a,
-                reason: "Collapse the first duplicate topic".to_string(),
-            },
-        )
-        .await?;
+    .merge_topic(
+        topic_b,
+        admin.clone(),
+        MergeForumTopicInput {
+            operation_id: operation_ab,
+            source_topic_id: topic_a,
+            reason: "Collapse the first duplicate topic".to_string(),
+        },
+    )
+    .await?;
 
     let operation_bc = Uuid::new_v4();
     ForumTopicMergeService::new(
@@ -194,16 +194,16 @@ async fn merged_topic_ids_resolve_to_one_visible_canonical_target() -> TestResul
         event_bus.clone(),
         rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
     )
-        .merge_topic(
-            topic_c,
-            admin.clone(),
-            MergeForumTopicInput {
-                operation_id: operation_bc,
-                source_topic_id: topic_b,
-                reason: "Collapse the intermediate duplicate topic".to_string(),
-            },
-        )
-        .await?;
+    .merge_topic(
+        topic_c,
+        admin.clone(),
+        MergeForumTopicInput {
+            operation_id: operation_bc,
+            source_topic_id: topic_b,
+            reason: "Collapse the intermediate duplicate topic".to_string(),
+        },
+    )
+    .await?;
 
     let service = TopicService::new(db.clone(), event_bus)
         .with_settings_providers(posting_cooldown::zero_cooldown_providers());

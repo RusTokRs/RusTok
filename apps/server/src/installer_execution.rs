@@ -163,6 +163,26 @@ impl InstallBootstrapPort<DatabaseConnection> for ServerInstallerPorts {
         )
         .await
     }
+
+    async fn verify_imported_base_distribution(
+        &self,
+        runtime: &DatabaseConnection,
+        plan: &InstallPlan,
+        public_key_base64: Option<&str>,
+        imported: Option<&rustok_modules::ModuleStaticDistributionBootstrapImportReceipt>,
+    ) -> std::result::Result<
+        Option<rustok_modules::ModuleStaticDistributionInstallBinding>,
+        InstallExecutionError,
+    > {
+        InstallBootstrapPort::verify_imported_base_distribution(
+            &SeaOrmInstallerPorts,
+            runtime,
+            plan,
+            public_key_base64,
+            imported,
+        )
+        .await
+    }
 }
 
 #[async_trait::async_trait]

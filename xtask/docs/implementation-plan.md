@@ -2154,9 +2154,13 @@ does not require a builder to keep a lease live after completed admission.
 Source and all four signed OCI subjects (server, build evidence, test
 evidence, complete-role bundle) are independently verified, including full
 ordered executable layer hashes, role selection, dependency policy and
-exact canonical payload. It reacquires the target-bound grant and stored
-coordinates after external I/O to refuse revoked, expired or changed
-inputs. Only the sealed selection is a proof; `check_current` fences each
+exact canonical payload. The same owner-clock deadline and bounded live
+grant monitor used by the later transfer and process-only checks now cover
+source and signed-evidence preflight itself, before a sealed selection exists.
+No owner transaction is held across external I/O, and a stalled verifier
+cannot delay withdrawal or expiry. The owner reacquires the target-bound
+grant and stored coordinates after external I/O to refuse revoked, expired
+or changed inputs. Only the sealed selection is a proof; `check_current` fences each
 later consumer action. A JSON description cannot reconstruct the proof.
 
 The trusted host binary uses the existing operator `authorize` entry point
@@ -2269,8 +2273,12 @@ committed instance marker matching the target UUID. For each signed inventory
 file it checks the independent grant and serving base, reuses only a rehashed
 exact cache entry or streams the pinned OCI blob into a private non-executable
 pending file. Length, size limit and SHA-256 must match; no new cache entry is
-published until all downloads verify. The owner rechecks authority before each
-publication and before returning. Atomic no-replace publication converges on
+published until all downloads verify. Every live transfer is now bounded by
+the independently approved database-clock deadline and the same bounded
+grant-withdrawal monitor used by the offline process probe. An unresponsive
+registry cannot continue a download after the owner detects withdrawal or
+expiry; the private staging guard drops without publishing. The owner
+rechecks authority before each publication and before returning. Atomic no-replace publication converges on
 an exact existing cache entry, rejects unexpected bytes/links, and never
 replaces them. On interruption, unfinished private bytes are not cache hits.
 The existing node-local role materializer remains the only role staging path.
@@ -2397,6 +2405,307 @@ Shared node-agent adapter targeted startup-probe cases **3/3 PASS**,
 with the separately built actual Core binary case explicitly ignored (not
 a pass), log SHA-256 `cccdacaaaea56df9ffc5fbad9e5ad12d1ad8c57a3da404d68b15ab482811d365`. Both consumers use the same
 owned-child runner. Total nine executed targeted cases, zero failures.
+
+### Complete local native release preparation
+
+The explicit trusted `prepare-local-install` action takes the same pinned
+operator configuration and exact existing instance marker. It obtains one
+sealed independently reviewed selection and composes the current cache stage,
+role materializer and offline probe, in that order. The sole descriptive
+aggregate returns the binding, existing role receipts and fresh process-only
+observation only after every selected role, companion and journal has been
+verified again and the live grant checked after child settlement. The
+operation adds neither a second journal nor another release format. Failed
+or interrupted preparation returns no aggregate, and exact replay converges
+on the existing inert immutable cache and journals with a fresh probe nonce.
+Unsupported probe platforms refuse before local writes. This is an actual
+local preparation entrypoint, not migration/seed, application health,
+distribution rollout or serving activation; those remain separate gates.
+
+Focused verification, 2026-12-28: actual signed local fixture and independent
+owner with SQLite and disposable PostgreSQL 17.12 **2/2 PASS**, log SHA-256
+`a4dcc00bd4ed4941f64987d767cc568ea73ef8603efce3e92bce0e436ef6f6ab` and
+`43320089bcf70c56f21a3253d6b95e578a08169148397490697f667b2c603251`.
+Both started from a clean exact target, refused second-layer substitution
+without publishing either cache or creating roles, prepared the signed role
+set, and repeated after re-verification using the same operation journals
+and fresh child nonce. Foreign/revoked grant refused; serving composition
+unchanged. Actual separately signed inconsistent composition **1/1 PASS**
+(`49793254b8edb524506a8280f7f04da6cc2dd05f457e5cfee40d66d95ca2df07`):
+valid cache and role copies cannot yield an aggregate after incorrect
+process composition. Actual built owner CLI with checksum-pinned real
+Cosign 3.0.2 **1/1 PASS**
+(`4486c5c857a0fc29dbf12ef31a88448e182b6ec68f1aaade4f9a35629322dabb`):
+`prepare-local-install` without independent grant refused before any role or
+cache write; binary SHA-256
+`443440eb476787bdbebfcecb25375e578ca392bddf1c019d53bf12df81cebfe7`.
+Positive chain uses the actual owner, runtime materializer and local signed
+fixture executable. Production registry/KMS, live application health and
+serving activation are not demonstrated. Targeted tests only; a direct
+PostgreSQL test binary initially omitted the repository's 8 MiB
+`RUST_MIN_STACK`, then passed on a fresh database with the configured value.
+
+### Native preparation to existing signed bootstrap handoff
+
+The current `prepare-local-install` aggregate projects actual reverified
+bundle and role coordinates into the existing
+`ModuleStaticDistributionBuildEvidence` schema. Its root uses the immutable
+OCI bundle manifest digest (as the static publisher does), distinct from
+the native local payload digest and executable digests. Both existing SBOM
+and provenance field pairs refer to the one signed combined build-evidence
+artifact; no fictitious standalone references are made. The independent
+supervisor may use that evidence to construct its existing signed bootstrap
+receipt, with its own distribution IDs, promotion items and migration/data
+review. The native owner does not construct or sign those facts.
+
+The explicit trusted `verify-bootstrap-install` action consumes the existing
+installer receipt path and independently provisioned public key. It checks
+the actual existing bootstrap signature and DB-clock validity, exact
+reference/role set, source, toolchain, target and signed host composition
+against the already independently admitted native selection. It re-observes
+the prepared target with the existing offline probe and fences both the
+receipt and live installation grant again. It returns only the existing
+receipt digest; neither the bootstrap ledger nor the serving state is
+mutated. Migration and data identity are still owned and verified by the
+existing installer/supervisor. No production deployment or readiness is
+claimed.
+
+Focused verification, 2026-12-28: real native owner and existing independent
+Ed25519-signed bootstrap receipt on SQLite and disposable PostgreSQL 17.12
+**2/2 PASS**, log SHA-256
+`7f50ed2eeafa0d24622c5a56483b6ccd3c2b13d8b99dd21c76ae547579b66886` and
+`a2ba828a5a5afed3ebf627342be9d2217e027dcc0a2f633026cd0e5642dfec48`.
+Both verify the actual prepared exact target and independently signed
+receipt, deny valid signatures on substituted payload root, evidence and
+host composition, wrong signer/target, and expiry during the offline
+probe. The local cryptographic fixture now signs OCI-shaped manifests
+that bind and rehash their exact payload layers: receipt root and payload
+digests are distinct. Actual separate mismatch/qualification heartbeat
+**2/2 PASS**
+(`54748bc25f3b16927f0234d147f62bbab1099f203ff5a1bf501aafb165c9c94c`,
+`23cf062184b7681f94221fc026087a7f097f673745fbfd39cdaf4fa9252541d8`).
+Actual built owner CLI with pinned real Cosign 3.0.2 **1/1 PASS**
+(`e952534962143892117935bad205fcb83715c3f6cfe9b3ca05d33c5775598c14`),
+binary SHA-256 `f50317bf03f13a8ee35f86422f1eab61870061edcbe84e1147dfe15a8afae1f3`:
+the new command refuses absent independent grant without cache/role
+creation. The positive test uses local signed fixture bytes, verifies the
+existing signature contract, and does not import the distribution ledger
+or validate real migration/recovery evidence. Targeted checks only.
+
+### Readback from the existing imported bootstrap ledger
+
+The explicit trusted `verify-imported-bootstrap-install` action additionally
+connects to the independently provisioned target owner database. It requires
+the existing installer to have imported the exact signed first-install
+receipt under the instance UUID actor. The static bootstrap owner reuses its
+current release binding resolver and exact immutable import-replay
+comparison of build, release, admission, actor and stored receipt digest;
+it verifies the independent receipt signature/time and resolves the actual
+existing `ModuleStaticDistributionInstallBinding`. The native owner reads
+the binding before and after a fresh offline probe, compares the observations
+and checks the live target-bound installation grant again. An unimported
+receipt or newly signed different receipt with coincident IDs and artifact
+digests is not evidence of installation. No new ledger, record import,
+migration/seed, rollout, application-health or activation is performed by
+this read-only handoff. The existing installer still independently
+authorizes and executes those transitions.
+
+Focused verification, 2026-12-28: actual local signed fixture with the
+existing bootstrap owner writer and real static-distribution migrations,
+SQLite and disposable PostgreSQL 17.12 **2/2 PASS**, log SHA-256
+`1de7953d63bda69d4f49e2c6ce46c9650dbf6d0af187b1fd6da24c426eae5d7f` and
+`30469123241900fa5bf633bb752d3c4cebf0a83b9eba12b27f028a3dd9978474`.
+Both refuse signed-but-unimported evidence, import through the existing
+owner under the instance UUID, resolve exactly the normal owner binding,
+refuse a foreign actor and a differently signed receipt with identical
+native artifact coordinates, and observe no serving activation. Actual
+signed-composition mismatch and mTLS qualification/heartbeat **2/2 PASS**
+(`a42e48df677e3cc02722fe2d947bbf1871ce215ccddde553acf5766ff8580d17`,
+`427cd6cecfcc87ed5a13bc13dff691a15d7200f252aea5968e9158156352c7c6`).
+The test invokes real owner import only on disposable databases; there is
+no new writer, actual production deployment, migration or readiness claim.
+
+### Fresh-install admission through the existing installer executor
+
+The existing CLI and server HTTP adapters now use the same install-apply
+executor to authenticate the independent signed bootstrap receipt before
+any target mutation, and again after the separately verified preparation
+before the first layout/database write. The existing single import remains
+the only writer. Its acknowledgement must match the signed plan before the
+remaining schema is applied. After that schema, the actual static
+distribution owner resolves the current imported binding (exact signed
+receipt digest, admitting instance, complete immutable role/bundle
+coordinates); the existing preflight receipt records this descriptive
+binding. Before submitting the existing rollout, the executor re-reads the
+same owner through the same port. A missing, expired, replaced or different
+receipt prevents seed/rollout at the corresponding boundary; mutations that
+have already occurred require recovery rather than a success or clean
+restart. Already admitted owner-ledger plans have no bootstrap import or
+readback; their existing separate admission/rollout checks remain unchanged.
+
+Target verification covers the installer state machine (including no target
+mutation on missing key, invalid/expired signature or expiry during staging,
+no remaining schema after a missing import acknowledgement, and refusal of
+missing/changed readback) and the PostgreSQL owner adapter's real signed
+receipt import/readback across schema completion. Actual scoped executor
+**14/14 PASS** (3.19s,
+`77e71220b4d4243cdc61042b3639523edc78fd00e7a66f3eb0fa956a2a6bd302`);
+actual PostgreSQL 17.12 signed base-distribution owner test **1/1 PASS**
+(7.48s, `8347a4faf2653a8a7e5798b3fb14e2d7044a048312b4dac68fdcdb02eebb5712`).
+The latter applied actual owner and remaining Core migrations, confirmed
+the exact binding before/after schema and refused unimported acknowledgement,
+wrong actor, wrong receipt digest, missing key and missing acknowledgement.
+Build transcript `b1885f5a5691e63de56f191d63a49541b9bba15f95c7de978a90a0ea8f1a34ec`.
+No new deployment writer, production KMS or live serving activation is claimed.
+
+### Prepared Core's actual native image before schema and rollout
+
+The existing signed Core preparation provider now runs the exact staged
+monolith in the shared runtime's isolated, credential-free startup probe
+before target reservation and again before rollout. The pre-layout snapshot
+uses the same private digest-verified image creation and owned process
+supervisor as materialized roles, without inventing a materialization
+journal or deployment state before the instance layout exists. The signed
+topology fixes expected linked composition, and the actual child must return
+the fresh challenge and exact identity. The independent preparation expiry
+bounds observation and child settlement precedes acceptance; confirmation
+before owner schema rehashes the staged monolith and retained recovery
+archive, as does rollout. Actual scoped prepared Core PostgreSQL 17.12
+profile **1/1 PASS** (9.65s,
+`e3fd36116c3dc6ed2d8231668369d2f63b79a1b477e441e6ed107db24009c81a`),
+using the built real mTLS artifact controller (SHA-256
+`5d031b71b65a6cf67b1d90f390f9fd629beb0bf76b5c682c0f059737513f3330`),
+real dump/restore rehearsal and a process-only signed executable fixture.
+A separately signed contradictory composition was refused; an actual
+hung child was killed and reaped after supervisor expiry, no instance
+layout or owner schema was created, tampered bytes were refused before
+migration and rollout, independent DB target denial and exclusive
+reservation held, and the actual owner submitted only one Preparing
+rollout with no observed serving. Shared native runtime tests **2/2 PASS**
+(0.11s, `6a11816e65c2274083bb74214c1ec730b43ab5126cd210a0e8b0b122e216aae1`)
+including source replacement after private snapshot, symlink refusal,
+exact challenge and confirmed cancellation. This is not a production Core
+executable or readiness claim.
+
+The bounded Prepared Core case now also accepts the genuine linked monolith
+through the existing `RUSTOK_NATIVE_STARTUP_PROBE_TEST_BINARY` selector,
+without selecting the stock CLI/serving pilot. It copies the image to private
+staging before deliberate tampering; the original artifact remains unchanged.
+The existing PostgreSQL owner must retain one Preparing monolith assignment
+with precisely that artifact digest, no health evidence and no observed
+serving. This is the same provider and owner path, not a second deployment
+writer.
+
+Actual Linux x86_64 Core development build from locked source on base
+`34c0707a2447a2590c549d9efc3a89d9b57a2918`, with
+`modules.browser-smoke.toml` (SHA-256
+`cc3f6ffc86308f9f620410939a8a497ccdbf96417f9e223450f26e45e3e81590`),
+`cargo build --locked -p rustok-server --bin rustok-server
+--no-default-features --features redis-cache,mod-translation`:
+386 MiB ELF SHA-256
+`8ae082b6db1ffc8357cbb66f9425444121be6cc48d8ae7f7f0d8c5b631e5fd87`;
+locked build transcript
+`d9567ab80a3c9985cb45ea2318d068a5c180633eabc0188be725f04b71ac62b8`.
+Actual credential-free nonce probe returned `rustok-distribution@0.1.0`
+and composition SHA-256
+`fe4ea9affe216d375b05ef8464eab2b84a70e8651ed662a88f3671edf9138c7c`.
+The exact Prepared Core PostgreSQL 17.12 case ran against this image and an
+independently built mTLS controller (SHA-256
+`f88d4c600a1a734b4b49920721064c6d8a30ed53cb7a71d26b702fe3dfa15a13`),
+**1/1 PASS** (31.99s, runtime log SHA-256
+`99ce47cf8c36cee73e292cd59d5153ce0f51d8ad14974b6fb63efdb36f37db69`).
+This includes the actual native identity at both preparation and rollout,
+wrong signed composition and target rejection, expiry settlement, recovery
+archive rehearsal, tamper rejection, exclusive reservation, exact assignment
+digest and no second rollout. The original Core file hash was rechecked
+after the run. Only Preparing is proven: this is not an optimized release
+artifact, production admission, actual serving activation or a production
+KMS/OCI deployment. The full stock CLI/native-agent serving pilot remains
+separate. The subsequent main refresh `59332deb79af09937113cffb1c53a9aa70278eea`
+changed only unrelated documentation.
+
+### Prepared Core hands its verified image to the independent native agent
+
+The actual Prepared Core provider now bridges the signed staged artifact and
+the canonical deployment cache consumed by the native role agent, rather
+than relying on a separate fixture/operator copy. After the shared executor
+has committed the exact signed instance layout and confirmed the empty
+PostgreSQL target and its reservation, it checks any existing cache entry
+and otherwise streams the exact source through the existing bounded,
+digest-verified, no-replace `NativeArtifactStage`. The local transfer is
+bounded by preparation expiry and 300 seconds; authority, recovery archive,
+source bytes, cache, connected target and reservation are rechecked before the
+first owner schema mutation. An invalid cache entry is never overwritten.
+Missing or tampered cache after schema completion denies rollout, rather than
+repairing it after the target has changed. This is inert byte publication,
+not a new owner receipt, role materialization or serving authority.
+
+Actual targeted PostgreSQL 17.12 acceptance on fresh main
+`27c25a36d7d09d83785e37cae9db32736a397680`:
+`prepared_core_submits_only_for_the_verified_postgres_target`
+**1/1 PASS** (10.66s, runtime log SHA-256
+`c473b7b0ad1c0d466229655f3f59a9855b07040bd4c239c89e2ee19459822df5`).
+Locked exact-head test build transcript
+`d4fe0c92613afac37236ac3c6658165d9a76549e994e138fa6b56982ac757c53`.
+The real separately built artifact controller SHA-256
+`f88d4c600a1a734b4b49920721064c6d8a30ed53cb7a71d26b702fe3dfa15a13`
+authenticated the installer; the real native gRPC service and
+`NativeRolePreparer` authenticated a distinct executor certificate and denied
+the installer certificate's attempt to claim. Before the first schema write,
+an unprepared layout and conflicting cache were refused and the foreign bytes
+preserved; exact re-confirmation reused the file without a pending entry.
+Missing and tampered cache blocked the initial rollout. The agent then
+claimed the single actual Modules owner assignment, materialized the cache
+bytes, exercised the offline startup challenge, verified its exact local
+journal, and durably reported Prepared once, with the same digest and
+observation revision. The owner retained one rollout, with neither health
+evidence nor observed serving. The new increment used the bounded
+process-only executable fixture (no stock CLI or actual Core serving
+process); the prior real Core binary evidence remains scoped to the
+Preparing acceptance above. Live Core health, convergence, stock CLI/agent
+serving and production admission remain separate.
+
+### First-install authority cannot outlive either independently signed grant
+
+The Prepared Core provider authenticates the signed operations-tool release at
+construction in addition to the existing exact-file and mTLS checks at the
+public deployment entry points. It uses the intersection of the supervisor
+preparation and tool release validity intervals for staged probes, bounded
+cache transfer and no-replace publication, target reservation/confirmation,
+and the Modules owner's transaction-clock first-install authorization. Once
+the owner accepts a rollout, subsequent agent reconciliation remains the
+separate owner-managed lifecycle, not a new installer authority.
+The shared installer also re-authenticates the signed base receipt after
+target confirmation and before owner schema creation; if it expired while
+confirming the prepared layout/database, return recovery-required without
+writing schema/session or importing a release.
+
+Actual targeted verification on fresh main
+`5bbb6316736a0769f7199bae75f654432359947b`:
+- `signed_bootstrap_authority_and_exact_owner_evidence_are_mandatory`
+  **1/1 PASS** (6.29s, nine cases including expiry during confirmation;
+  SHA-256 transcript
+  `af916a375fe9ca7d79e334990fa24617336dc70a44ae254e3bea75a7b6ffb564`).
+- `prepared_core_submits_only_for_the_verified_postgres_target`
+  **1/1 PASS** (27.65s, PostgreSQL 17.12,
+  SHA-256 transcript
+  `18c96b4c1773fce9cb97dd558336e11fe5d9bebd0b60da530eed58376423ff91`).
+  The actual separate mTLS controller executable
+  `a7fa31f9f14fae49f271ec2393e2bc684d3c6ca8a4f682dff37360051b74b6b1`
+  authenticated both independently signed release identities. Extending the
+  release expiry without signing was refused. The two independently expired
+  authority scenarios both settled the running private process before schema
+  or layout; the second supervisor remained valid after the operations
+  release expired. The regular path still produced one exact durable
+  Prepared assignment over mTLS, without health or serving evidence.
+- Scoped locked combined build of the two exact test targets and actual
+  controller binary passed (initial transcript
+  `59e165e0a4297e637fec395cb440cf813ff019685ff28067be4fac26d6c93abd`,
+  final transcript
+  `0897e3e26ecb2f717a4f0d9fe1d9c1e2e492d0ad10355e8a54d0dea60cfd2531`);
+  scoped formatting, locked metadata, staged diff and architecture guard
+  passed. The bounded process-only fixture is not real Core serving or
+  production admission; workspace-wide checks were left to CI.
 
 ### Flex donor profile (opt-in, conformity gate)
 

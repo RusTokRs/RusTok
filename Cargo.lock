@@ -15066,6 +15066,7 @@ dependencies = [
  "rustok-channel-ports",
  "rustok-content-richtext",
  "rustok-core",
+ "rustok-distribution",
  "rustok-events",
  "rustok-media",
  "rustok-media-ports",
@@ -16319,6 +16320,7 @@ name = "rustok-module-build-transport"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "base64 0.23.1",
  "bytes",
  "ed25519-dalek",
  "futures-util",

@@ -91,3 +91,8 @@ settings or instance placement. A database-free runtime remains database-free.
   exact private `NativeRoleProbeSnapshot`. The caller supervises live
   authorization during `observe` and calls `settle` before accepting a
   bounded, nonce-matched response. This is not a health/readiness receipt.
+  `snapshot_native_role_for_probe` requires the exact materialized role and
+  journal; `snapshot_staged_native_role_for_probe` is the trusted first-install
+  pre-layout entry point for an independently authenticated exact staged
+  executable. Both reuse the same private copy-and-verify implementation;
+  neither selects authority or creates deployment state.

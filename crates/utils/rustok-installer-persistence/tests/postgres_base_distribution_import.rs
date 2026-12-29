@@ -148,11 +148,10 @@ async fn prepared_core_submits_only_for_the_verified_postgres_target()
         Err(std::env::VarError::NotPresent) => None,
         Err(error) => return Err(error.into()),
     };
+    let native_image =
+        std::env::var_os("RUSTOK_NATIVE_STARTUP_PROBE_TEST_BINARY").map(PathBuf::from);
     let stock = if stock_cli.is_some() {
-        let core = PathBuf::from(
-            std::env::var_os("RUSTOK_NATIVE_STARTUP_PROBE_TEST_BINARY")
-                .ok_or("Core server binary missing")?,
-        );
+        let core = native_image.clone().ok_or("Core server binary missing")?;
         let agent = PathBuf::from(
             std::env::var_os("RUSTOK_NATIVE_FIRST_INSTALL_AGENT_BINARY")
                 .ok_or("Core agent binary missing")?,
@@ -160,6 +159,14 @@ async fn prepared_core_submits_only_for_the_verified_postgres_target()
         let fixture = native_handoff::Fixture::from_executable(core.clone())?;
         let identity = probe_composition(&core).await?;
         Some((core, agent, fixture, identity))
+    } else {
+        None
+    };
+    // The same image selector supports a bounded prepared-only acceptance.
+    // Supplying it without a stock CLI never launches the serving/agent path.
+    // Observe the selected executable without modifying the caller's artifact.
+    let prepared_image = if stock.is_none() {
+        native_image.map(|image| image.canonicalize()).transpose()?
     } else {
         None
     };
@@ -219,8 +226,22 @@ async fn prepared_core_submits_only_for_the_verified_postgres_target()
         }
         if stock.is_none() {
             std::fs::write(&agent, "agent identity fixture")?;
-            std::fs::write(&monolith, "staged artifact fixture, not a serving executable")?;
+            if let Some(image) = &prepared_image {
+                std::fs::copy(image, &monolith)?;
+            } else {
+                // A real test process implements only the bounded startup
+                // challenge. It never serves or connects to PostgreSQL.
+                std::fs::write(&monolith, br#"#!/bin/sh
+test "$1" = native-startup-probe || exit 1
+printf '{"nonce":"%s","composition_revision":"rustok-distribution@prepared-core-fixture","composition_hash":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}' "$2"
+"#)?;
+            }
         }
+        let prepared_identity = if prepared_image.is_some() {
+            Some(probe_composition(&monolith).await?)
+        } else {
+            None
+        };
         let operations = OperationsToolReleasePayload {
             contract: OPERATIONS_TOOL_RELEASE_CONTRACT.into(),
             release_id: Uuid::new_v4(),
@@ -289,12 +310,16 @@ async fn prepared_core_submits_only_for_the_verified_postgres_target()
         .await?;
         let artifact_digest = match &stock {
             Some((_, _, fixture, _)) => fixture.digest.clone(),
-            None => hash(&std::fs::read(&monolith)?),
+            None => native_handoff::executable_digest(&monolith)?,
         };
         let (binding, base_key) = if let Some((_, _, _, identity)) = &stock {
             signed_base_distribution_for(artifact_digest.clone(), &identity.composition_revision, &identity.composition_hash)?
+        } else if let Some(identity) = &prepared_identity {
+            signed_base_distribution_for(artifact_digest.clone(), &identity.composition_revision, &identity.composition_hash)?
         } else {
-            signed_base_distribution(artifact_digest.clone())?
+            signed_base_distribution_for(
+                artifact_digest.clone(), "rustok-distribution@prepared-core-fixture", &"a".repeat(64),
+            )?
         };
         let receipt = binding
             .bootstrap_receipt
@@ -658,6 +683,161 @@ async fn prepared_core_submits_only_for_the_verified_postgres_target()
                 StdDuration::from_millis(350),
             )
         };
+        // Independently sign a different composition over the same genuine
+        // executable digest, then show that the actual probe refuses it
+        // before the existing database reservation or any owner schema.
+        let (wrong_binding, _) = signed_base_distribution_for(
+            preparation.payload.artifact_digest.clone(),
+            "rustok-distribution@prepared-core-fixture", &"b".repeat(64),
+        )?;
+        let mut wrong_plan = plan.clone();
+        wrong_plan.topology = wrong_plan.topology
+            .bind_composition("rustok-distribution@prepared-core-fixture".into(), "b".repeat(64))
+            .bind_distribution(wrong_binding.clone());
+        let wrong_request = InstallDistributionPreparationRequest {
+            topology: wrong_plan.topology.clone(),
+            plan_checksum: rustok_installer::checksum_json(&rustok_installer::redact_install_plan(&wrong_plan))?,
+            ..request.clone()
+        };
+        let wrong_payload = CoreInstallPreparationPayload {
+            topology_checksum: rustok_installer::checksum_json(&wrong_request.topology)?,
+            plan_checksum: wrong_request.plan_checksum.clone(),
+            distribution_release_id: wrong_binding.distribution_release_id,
+            ..preparation.payload.clone()
+        };
+        let wrong_preparation = CoreInstallPreparation {
+            signature: signed(&serde_json::to_value(&wrong_payload)?)?,
+            payload: wrong_payload,
+        };
+        let wrong_deployment = InstallerDeployment::prepared_core(
+            wrong_preparation, &STANDARD.encode(public_key), files.clone(), tools.clone(),
+            client.clone(), StdDuration::from_millis(350),
+        )?;
+        let wrong_composition = wrong_deployment.verify_distribution_preparation(&wrong_request, &db_url)
+            .await.expect_err("signed topology cannot substitute another linked composition");
+        assert!(wrong_composition.to_string().contains("native composition differs"), "{wrong_composition}");
+        assert_postgres_table_missing(&target_db, "users").await?;
+        assert!(!std::path::Path::new(&plan.placement.root).exists());
+
+        // Expiry while the independently signed child is actually alive
+        // forces settlement without entering the target or creating layout.
+        let hanging_image = tmp.path().join("hanging-probe");
+        let hanging_pid = tmp.path().join("hanging-probe.pid");
+        std::fs::write(&hanging_image, format!(r#"#!/bin/sh
+printf '%s' "$$" > '{}'
+exec /bin/sleep 60
+"#, hanging_pid.display()))?;
+        let hanging_digest = hash(&std::fs::read(&hanging_image)?);
+        let (hanging_binding, _) = signed_base_distribution_for(
+            hanging_digest.clone(), &receipt.payload.host_composition_revision, &receipt.payload.host_composition_hash,
+        )?;
+        let mut hanging_plan = plan.clone();
+        hanging_plan.topology = hanging_plan.topology.bind_distribution(hanging_binding.clone());
+        let hanging_request = InstallDistributionPreparationRequest {
+            topology: hanging_plan.topology.clone(),
+            plan_checksum: rustok_installer::checksum_json(&rustok_installer::redact_install_plan(&hanging_plan))?,
+            ..request.clone()
+        };
+        let hanging_payload = CoreInstallPreparationPayload {
+            topology_checksum: rustok_installer::checksum_json(&hanging_request.topology)?,
+            plan_checksum: hanging_request.plan_checksum.clone(),
+            distribution_release_id: hanging_binding.distribution_release_id,
+            artifact_digest: hanging_digest,
+            expires_at: Utc::now() + Duration::seconds(3),
+            ..preparation.payload.clone()
+        };
+        let hanging_preparation = CoreInstallPreparation {
+            signature: signed(&serde_json::to_value(&hanging_payload)?)?,
+            payload: hanging_payload.clone(),
+        };
+        let hanging = InstallerDeployment::prepared_core(
+            hanging_preparation, &STANDARD.encode(public_key),
+            PreparedCoreFiles { monolith: hanging_image.clone(), recovery_backup: files.recovery_backup.clone() },
+            tools.clone(), client.clone(), StdDuration::from_millis(350),
+        )?;
+        let expired = hanging.verify_distribution_preparation(&hanging_request, &db_url)
+            .await.expect_err("signed authority expiry must cancel and settle child");
+        assert!(expired.to_string().contains("expired during the native probe"), "{expired}");
+        let pid = std::fs::read_to_string(&hanging_pid)?;
+        assert!(pid.parse::<u32>().is_ok());
+        assert!(!std::path::Path::new(&format!("/proc/{pid}")).exists(), "expired child still alive");
+        assert_postgres_table_missing(&target_db, "users").await?;
+        assert!(!std::path::Path::new(&plan.placement.root).exists());
+
+        // A second real controller has a deliberately shorter, independently
+        // signed operations release. The supervisor preparation remains valid
+        // long after that release expires. The child must still be settled.
+        std::fs::remove_file(&hanging_pid)?;
+        let short_operations = OperationsToolReleasePayload {
+            release_id: Uuid::new_v4(),
+            issued_at: Utc::now() - Duration::seconds(1),
+            expires_at: Utc::now() + Duration::seconds(12),
+            ..tools.release.payload.clone()
+        };
+        let short_release = OperationsToolRelease {
+            signature: signed(&serde_json::to_value(&short_operations)?)?,
+            payload: short_operations,
+        };
+        let short_identity = serde_json::json!({
+            "release": &short_release,
+            "trusted_signer_public_key": STANDARD.encode(public_key),
+            "allowed_certificate_fingerprints": [fingerprint.trim()],
+        });
+        let short_listener = TcpListener::bind("127.0.0.1:0")?;
+        let short_address = short_listener.local_addr()?.to_string();
+        drop(short_listener);
+        controller_command
+            .env("RUSTOK_ARTIFACT_NODE_CONTROLLER_INSTALLER_IDENTITY_JSON", short_identity.to_string())
+            .env("RUSTOK_ARTIFACT_NODE_CONTROLLER_LISTEN_ADDR", &short_address);
+        let short_process = source_fixture.spawn_child(&mut controller_command)?;
+        let short_client = GrpcInstallerController::new(format!("https://{short_address}"), &tls_config)?;
+        timeout(StdDuration::from_secs(5), async {
+            while short_client.verify_identity(&short_release.payload).await.is_err() {
+                sleep(StdDuration::from_millis(100)).await;
+            }
+        }).await?;
+        let short_tools = InstallerOperationsTools {
+            release: short_release,
+            ..tools.clone()
+        };
+        let longer_payload = CoreInstallPreparationPayload {
+            operations_release_id: short_tools.release.payload.release_id,
+            expires_at: preparation.payload.expires_at,
+            ..hanging_payload
+        };
+        let longer_preparation = CoreInstallPreparation {
+            signature: signed(&serde_json::to_value(&longer_payload)?)?,
+            payload: longer_payload,
+        };
+        let earlier_deadline = short_tools.release.payload.expires_at;
+        let mut untrusted_tools = short_tools.clone();
+        untrusted_tools.release.payload.expires_at = preparation.payload.expires_at;
+        let bad_release = InstallerDeployment::prepared_core(
+            longer_preparation.clone(), &STANDARD.encode(public_key),
+            PreparedCoreFiles { monolith: hanging_image.clone(), recovery_backup: files.recovery_backup.clone() },
+            untrusted_tools, short_client.clone(), StdDuration::from_millis(350),
+        );
+        assert!(matches!(bad_release, Err(err) if err.to_string().contains("not trusted or current")));
+        let short_deployment = InstallerDeployment::prepared_core(
+            longer_preparation.clone(), &STANDARD.encode(public_key),
+            PreparedCoreFiles { monolith: hanging_image, recovery_backup: files.recovery_backup.clone() },
+            short_tools.clone(), short_client.clone(), StdDuration::from_millis(350),
+        )?;
+        let stopped = timeout(
+            StdDuration::from_secs(16),
+            short_deployment.verify_distribution_preparation(&hanging_request, &db_url),
+        ).await?.expect_err("operations release expiry must settle the signed child even with a current supervisor");
+        assert!(stopped.to_string().contains("expired during the native probe"), "{stopped}");
+        assert!(Utc::now() >= earlier_deadline);
+        assert!(longer_preparation.verify_trusted_signature(&STANDARD.encode(public_key)).is_ok());
+        let pid = std::fs::read_to_string(&hanging_pid)?;
+        assert!(pid.parse::<u32>().is_ok());
+        assert!(!std::path::Path::new(&format!("/proc/{pid}")).exists(), "operations-expired child still alive");
+        assert!(short_client.verify_identity(&short_tools.release.payload).await.is_err());
+        assert_postgres_table_missing(&target_db, "users").await?;
+        assert!(!std::path::Path::new(&plan.placement.root).exists());
+        short_process.terminate().await?;
+
         let deployment = new_deployment()?;
         let wrong = deployment
             .verify_distribution_preparation(&request, &restore_url)
@@ -688,6 +868,17 @@ async fn prepared_core_submits_only_for_the_verified_postgres_target()
                 .contains("already holds the Core target reservation"),
             "{busy}"
         );
+        // Preserve the private staged image by moving it, never truncate the
+        // supplied executable or retain an entire native binary in memory.
+        let saved_monolith = tmp.path().join("core-staged-original");
+        std::fs::rename(&files.monolith, &saved_monolith)?;
+        std::fs::write(&files.monolith, b"changed after private startup probe")?;
+        let changed = deployment.confirm_distribution_target(&target_db, &request, &proof)
+            .await.expect_err("changed staged bytes must not reach the first migration");
+        assert!(changed.to_string().contains("does not match the signed Core preparation"), "{changed}");
+        assert_postgres_table_missing(&target_db, "users").await?;
+        std::fs::rename(&saved_monolith, &files.monolith)?;
+
         let wrong = deployment
             .confirm_distribution_target(&wrong_db, &request, &proof)
             .await
@@ -696,9 +887,39 @@ async fn prepared_core_submits_only_for_the_verified_postgres_target()
             wrong.to_string().contains("not the independently prepared"),
             "{wrong}"
         );
+        let unprepared = deployment
+            .confirm_distribution_target(&target_db, &request, &proof)
+            .await.expect_err("no cache publication in an unprepared layout");
+        assert!(unprepared.to_string().contains("exact prepared instance layout"), "{unprepared}");
+        assert!(!std::path::Path::new(&plan.placement.root).exists());
+        assert_postgres_table_missing(&target_db, "users").await?;
+        let layout = rustok_runtime::InstanceLayout::resolve(plan.placement.clone(), tmp.path())?;
+        rustok_runtime::prepare_instance_layout(&layout)?;
+        let cache = layout.deployment_cache_entry(&preparation.payload.artifact_digest)?;
+        // Reject an existing foreign cache entry without repairing or
+        // overwriting it, even though the original staged file is exact.
+        std::fs::create_dir_all(cache.parent().ok_or("missing cache directory")?)?;
+        std::fs::write(&cache, b"foreign preexisting cache entry")?;
+        let invalid_cache = deployment
+            .confirm_distribution_target(&target_db, &request, &proof)
+            .await.expect_err("foreign cached bytes must be refused");
+        assert!(invalid_cache.to_string().contains("invalid monolith"), "{invalid_cache}");
+        assert_eq!(std::fs::read(&cache)?, b"foreign preexisting cache entry");
+        assert_postgres_table_missing(&target_db, "users").await?;
+        std::fs::remove_file(&cache)?;
         deployment
             .confirm_distribution_target(&target_db, &request, &proof)
             .await?;
+        let bytes = std::fs::metadata(&files.monolith)?.len();
+        assert!(rustok_runtime::verified_native_cache_entry(&layout, &preparation.payload.artifact_digest, bytes)?);
+        // Exact re-confirmation reuses the cache without writing another image.
+        let original = std::fs::metadata(&cache)?;
+        deployment.confirm_distribution_target(&target_db, &request, &proof).await?;
+        assert_eq!(std::fs::metadata(&cache)?.modified()?, original.modified()?);
+        assert!(rustok_runtime::verified_native_cache_entry(&layout, &preparation.payload.artifact_digest, bytes)?);
+        let entries = std::fs::read_dir(cache.parent().ok_or("missing cache parent")?)?
+            .collect::<Result<Vec<_>, _>>()?;
+        assert!(!entries.iter().any(|entry| entry.file_name().to_string_lossy().ends_with(".pending")));
 
         let ports = SeaOrmInstallerPorts;
         ports.apply_owner_schema_for_plan(&target_db, &plan).await?;
@@ -707,6 +928,28 @@ async fn prepared_core_submits_only_for_the_verified_postgres_target()
             .await?;
         ports.apply_remaining_schema(&target_db).await?;
         let deploy = distribution_deployment_request(&plan, &request, proof, Uuid::new_v4())?;
+        let owner = ModuleControlPlane::new(target_db.clone())
+            .static_distribution_rollout(FixtureAuthority(actor), MonolithFixtureTopology);
+        std::fs::rename(&files.monolith, &saved_monolith)?;
+        std::fs::write(&files.monolith, b"changed before rollout")?;
+        let changed = deployment.deploy_distribution(&target_db, deploy.clone()).await
+            .expect_err("changed staged bytes must not submit rollout");
+        assert!(changed.to_string().contains("does not match the signed Core preparation"), "{changed}");
+        assert!(owner.state().await?.desired_id.is_none());
+        std::fs::rename(&saved_monolith, &files.monolith)?;
+        let saved_cache = tmp.path().join("cache-original");
+        std::fs::rename(&cache, &saved_cache)?;
+        let missing_cache = deployment.deploy_distribution(&target_db, deploy.clone()).await
+            .expect_err("an installer cannot submit a rollout without the agent cache");
+        assert!(missing_cache.to_string().contains("cache monolith is missing"), "{missing_cache}");
+        assert!(owner.state().await?.desired_id.is_none());
+        std::fs::write(&cache, b"tampered canonical cache")?;
+        let invalid_cache = deployment.deploy_distribution(&target_db, deploy.clone()).await
+            .expect_err("tampered canonical cache must not submit rollout");
+        assert!(invalid_cache.to_string().contains("invalid monolith"), "{invalid_cache}");
+        assert_eq!(std::fs::read(&cache)?, b"tampered canonical cache");
+        assert!(owner.state().await?.desired_id.is_none());
+        std::fs::rename(&saved_cache, &cache)?;
         let stopped = deployment
             .deploy_distribution(&target_db, deploy.clone())
             .await
@@ -717,8 +960,6 @@ async fn prepared_core_submits_only_for_the_verified_postgres_target()
                 .contains("Modules accepted the Core rollout"),
             "{stopped}"
         );
-        let owner = ModuleControlPlane::new(target_db.clone())
-            .static_distribution_rollout(FixtureAuthority(actor), MonolithFixtureTopology);
         let state = owner.state().await?;
         let id = state
             .desired_id
@@ -733,6 +974,12 @@ async fn prepared_core_submits_only_for_the_verified_postgres_target()
             ModuleStaticDistributionRolloutStatus::Preparing
         );
         assert!(state.observed_id.is_none());
+        let [assignment] = rollout.assignments.as_slice() else {
+            return Err("prepared Core must have exactly one monolith assignment".into());
+        };
+        assert_eq!(assignment.role, ModuleStaticDistributionRole::Monolith);
+        assert_eq!(assignment.candidate_artifact_digest, preparation.payload.artifact_digest);
+        assert!(assignment.health_evidence.is_none());
         let stopped = deployment
             .deploy_distribution(&target_db, deploy)
             .await
@@ -743,6 +990,37 @@ async fn prepared_core_submits_only_for_the_verified_postgres_target()
                 .contains("Modules accepted the Core rollout")
         );
         assert_eq!(owner.state().await?.desired_id, Some(id));
+        // Now cross the real native agent transport. It must use the cache
+        // populated by PreparedCoreDeployment, not a fixture-side copy.
+        let agent_fixture = native_handoff::Fixture::from_executable_with_tls(files.monolith.clone(), tls.clone())?;
+        let materialization = rustok_runtime::RoleMaterializationRequest {
+            operation_id: id,
+            role: ModuleStaticDistributionRole::Monolith.as_str().into(),
+            bundle_digest: rollout.bundle_root_digest.clone(),
+            artifact_digest: preparation.payload.artifact_digest.clone(),
+        };
+        let prepared_receipt = agent_fixture.prepare_cached(
+            ModuleControlPlane::new(target_db.clone()).static_distribution_agent(), layout.clone(), materialization,
+        ).await?;
+        let after = owner.get(id).await?;
+        let [assignment] = after.assignments.as_slice() else {
+            return Err("agent must retain exactly one monolith assignment".into());
+        };
+        assert_eq!(assignment.phase, ModuleReconciliationPhase::Prepared);
+        assert_eq!(assignment.observation_revision, prepared_receipt.observation_revision);
+        assert_eq!(assignment.candidate_artifact_digest, preparation.payload.artifact_digest);
+        assert!(assignment.health_evidence.is_none());
+        assert_eq!(owner.state().await?.desired_id, Some(id));
+        assert!(owner.state().await?.observed_id.is_none());
+        writeln!(std::io::stdout().lock(), "PASS: independent native agent prepared exact installer-cached monolith; no health or serving observation")?;
+        if let (Some(image), Some(identity)) = (&prepared_image, &prepared_identity) {
+            rustok_runtime::verify_native_artifact_digest(image, &preparation.payload.artifact_digest)?;
+            assert_eq!(receipt.payload.host_composition_revision, identity.composition_revision);
+            assert_eq!(receipt.payload.host_composition_hash, identity.composition_hash);
+            writeln!(std::io::stdout().lock(),
+                "PASS: prepared monolith {} {} {} bound to one Preparing rollout; no serving observation",
+                preparation.payload.artifact_digest, identity.composition_revision, identity.composition_hash)?;
+        }
 
         process.terminate().await?;
         Ok::<(), Box<dyn Error + Send + Sync>>(())
@@ -1105,6 +1383,19 @@ async fn verify_signed_base_distribution(
         ports.apply_owner_schema(&db).await?;
         assert_postgres_table_missing(&db, "users").await?;
 
+        // A structurally exact acknowledgement and a valid independent
+        // signature are not proof that the owner actually imported them.
+        let unimported = rustok_modules::ModuleStaticDistributionBootstrapImportReceipt {
+            preparation_id: binding.preparation_id,
+            distribution_release_id: release_id,
+            release_revision: 1,
+            receipt_digest: digest.clone(),
+            created: true,
+        };
+        assert!(ports.verify_imported_base_distribution(
+            &db, &plan, Some(&public_key), Some(&unimported),
+        ).await.is_err());
+
         let mut tampered = plan.clone();
         tampered
             .topology
@@ -1147,9 +1438,60 @@ async fn verify_signed_base_distribution(
                 "owner returned a different binding from the signed base distribution".into(),
             );
         }
+        assert_eq!(
+            ports
+                .verify_imported_base_distribution(&db, &plan, Some(&public_key), Some(&imported))
+                .await?,
+            Some(before.clone()),
+        );
+        assert!(
+            ports
+                .verify_imported_base_distribution(&db, &plan, None, Some(&imported))
+                .await
+                .is_err()
+        );
+        assert!(
+            ports
+                .verify_imported_base_distribution(&db, &plan, Some(&public_key), None)
+                .await
+                .is_err()
+        );
+        let mut wrong_import = imported.clone();
+        wrong_import.receipt_digest = test_digest('f');
+        assert!(
+            ports
+                .verify_imported_base_distribution(
+                    &db,
+                    &plan,
+                    Some(&public_key),
+                    Some(&wrong_import)
+                )
+                .await
+                .is_err()
+        );
+        let mut wrong_instance = plan.clone();
+        wrong_instance.placement.instance_id = Uuid::new_v4();
+        assert!(
+            ports
+                .verify_imported_base_distribution(
+                    &db,
+                    &wrong_instance,
+                    Some(&public_key),
+                    Some(&imported)
+                )
+                .await
+                .is_err()
+        );
         assert_postgres_table_missing(&db, "users").await?;
 
         ports.apply_remaining_schema(&db).await?;
+        // Same durable binding across the actual owner migration sequence.
+        assert_eq!(
+            ports
+                .verify_imported_base_distribution(&db, &plan, Some(&public_key), Some(&imported))
+                .await?,
+            Some(before.clone()),
+        );
         let journal: Vec<_> = Migrator::get_migration_models(&db)
             .await?
             .into_iter()

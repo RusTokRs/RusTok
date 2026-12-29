@@ -344,6 +344,412 @@ pub(super) async fn check_install(
         assert_eq!(work_entries(&work), work_before);
     }
 
+    // The complete local owner action starts from a fresh target and a
+    // distinct independent grant. It emits one aggregate only after the
+    // actual cache, role journals and process observation all agree.
+    #[cfg(target_os = "linux")]
+    {
+        let mut local_grant = grant.clone();
+        local_grant.request.context.idempotency_key = Uuid::new_v4();
+        local_grant.request.target_id = Uuid::new_v4();
+        assert!(registry.approve(local_grant.clone()).await.unwrap());
+        let fresh_layout = layout_for(local_grant.request.target_id);
+        let local_service = make_service();
+        let local_selection = local_service
+            .prepare(local_grant.request.clone())
+            .await
+            .unwrap();
+        let fresh_cache = fresh_layout.deployment_cache_entry(&file.digest).unwrap();
+        let fresh_iggy = fresh_layout.deployment_cache_entry(&iggy.digest).unwrap();
+        let bundle = fresh_layout
+            .platform_bundle(&admitted.payload_digest)
+            .unwrap();
+        assert!(!fresh_cache.exists() && !fresh_iggy.exists() && !bundle.exists());
+        assert!(matches!(
+            Box::pin(local_service.prepare_local_target(&local_selection, foreign.root())).await,
+            Err(NativeServerPublicationError::Unauthorized)
+        ));
+
+        // Failed second-layer transfer cannot publish either cache entry or
+        // advance to role creation; aggregate success is impossible.
+        let original = verifier.replace_iggy_file(b"substituted companion".to_vec());
+        assert!(
+            Box::pin(local_service.prepare_local_target(&local_selection, fresh_layout.root()))
+                .await
+                .is_err()
+        );
+        assert!(!fresh_cache.exists() && !fresh_iggy.exists() && !bundle.exists());
+        verifier.replace_iggy_file(original);
+
+        let work_before = work_entries(&fresh_layout.work());
+        let prepared =
+            Box::pin(local_service.prepare_local_target(&local_selection, fresh_layout.root()))
+                .await;
+        if _expected_composition_match {
+            let prepared = prepared.unwrap();
+            assert_eq!(&prepared.binding, local_selection.binding());
+            assert_eq!(prepared.roles.len(), roles.len());
+            assert!(
+                prepared
+                    .startup_probe
+                    .matches_challenge(prepared.startup_probe.nonce)
+            );
+            assert_eq!(prepared.startup_probe.composition_hash, "a".repeat(64));
+            for (receipt, role) in prepared.roles.iter().zip(roles) {
+                assert_eq!(
+                    receipt.operation_id,
+                    local_grant.request.context.idempotency_key
+                );
+                assert_eq!(receipt.role, role.role.as_str());
+                assert_eq!(receipt.bundle_digest, admitted.payload_digest);
+                assert_eq!(receipt.artifact_digest, role.artifact_digest);
+                assert!(!receipt.resumed);
+            }
+            // An explicit restart re-verifies the exact admission and grant,
+            // then reuses the very same local journal, without a new bundle
+            // or operation, and observes a fresh process nonce.
+            let restarted = make_service();
+            let reselected = restarted
+                .prepare(local_grant.request.clone())
+                .await
+                .unwrap();
+            let replay = Box::pin(restarted.prepare_local_target(&reselected, fresh_layout.root()))
+                .await
+                .unwrap();
+            assert_eq!(replay.binding, prepared.binding);
+            assert_ne!(replay.startup_probe.nonce, prepared.startup_probe.nonce);
+            assert_eq!(
+                replay.startup_probe.composition_hash,
+                prepared.startup_probe.composition_hash
+            );
+            assert_eq!(replay.roles.len(), prepared.roles.len());
+            for (replayed, previous) in replay.roles.iter().zip(&prepared.roles) {
+                assert!(replayed.resumed);
+                let mut expected = previous.clone();
+                expected.resumed = true;
+                assert_eq!(*replayed, expected);
+            }
+            // The existing static-distribution contract has a distinct root
+            // identity: actual OCI manifest digest, not the native local
+            // payload namespace or executable digest.
+            let evidence = &prepared.distribution_evidence;
+            assert_eq!(
+                evidence.bundle_reference,
+                admitted.bundle.artifact.canonical()
+            );
+            assert_eq!(evidence.bundle_root_digest, admitted.bundle.artifact.digest);
+            assert_ne!(evidence.bundle_root_digest, admitted.payload_digest);
+            assert_ne!(evidence.bundle_root_digest, file.digest);
+            assert_eq!(evidence.roles, *roles);
+            assert_eq!(
+                evidence.role_set_digest,
+                admitted.bundle_payload.selected_roles.role_set_digest
+            );
+            assert_eq!(
+                evidence.sbom_reference,
+                admitted.bundle_payload.build_evidence.artifact.canonical()
+            );
+            assert_eq!(
+                evidence.sbom_digest,
+                admitted.bundle_payload.build_evidence.artifact.digest
+            );
+            assert_eq!(evidence.provenance_reference, evidence.sbom_reference);
+            assert_eq!(evidence.provenance_digest, evidence.sbom_digest);
+            assert_eq!(
+                evidence.signature_reference,
+                admitted.bundle.signature.canonical()
+            );
+            assert_eq!(
+                evidence.test_evidence_reference,
+                admitted.bundle_payload.test_evidence.artifact.canonical()
+            );
+            assert_eq!(replay.distribution_evidence, *evidence);
+
+            // Use the existing independently signed first-install bootstrap
+            // receipt shape, not a new release ID or unsigned install token.
+            // This fixture attests synthetic migration/data inputs; the
+            // handoff only matches native release evidence, not DB readiness.
+            use base64::{Engine, engine::general_purpose::STANDARD};
+            use ed25519_dalek::{Signer, SigningKey};
+            use rustok_modules::{
+                MODULE_STATIC_DISTRIBUTION_BOOTSTRAP_RECEIPT_CONTRACT,
+                ModuleStaticDistributionBootstrapPreparation,
+                ModuleStaticDistributionBootstrapReceipt,
+                ModuleStaticDistributionBootstrapReceiptPayload,
+                ModuleStaticDistributionReleaseAdmission,
+                module_static_distribution_composition_digest,
+            };
+            let supervisor = SigningKey::from_bytes(&[91; 32]);
+            let public_key = STANDARD.encode(supervisor.verifying_key().to_bytes());
+            let sign = |receipt: &mut ModuleStaticDistributionBootstrapReceipt| {
+                let bytes =
+                    rustok_api::manifest_hash::canonical_json_bytes(&receipt.payload).unwrap();
+                receipt.signature = STANDARD.encode(supervisor.sign(&bytes).to_bytes());
+            };
+            let identity = &admitted.bundle_payload.publication.inventory.identity;
+            let platform_source_digest = identity.binding.platform_source_digest.clone();
+            let platform_source_reference = format!("cas://{platform_source_digest}");
+            let items = Vec::new();
+            let composition_digest = module_static_distribution_composition_digest(
+                &platform_source_reference,
+                &platform_source_digest,
+                &identity.toolchain_digest,
+                &identity.target,
+                &items,
+            )
+            .unwrap();
+            let now: sea_orm::prelude::DateTimeUtc = SystemTime::now().into();
+            let mut bootstrap = ModuleStaticDistributionBootstrapReceipt {
+                payload: ModuleStaticDistributionBootstrapReceiptPayload {
+                    contract: MODULE_STATIC_DISTRIBUTION_BOOTSTRAP_RECEIPT_CONTRACT.into(),
+                    preparation_id: Uuid::new_v4(),
+                    distribution_release_id: Uuid::new_v4(),
+                    host_composition_revision: prepared.startup_probe.composition_revision.clone(),
+                    host_composition_hash: prepared.startup_probe.composition_hash.clone(),
+                    preparation: ModuleStaticDistributionBootstrapPreparation {
+                        composition_revision: 1,
+                        composition_digest,
+                        platform_source_reference,
+                        platform_source_digest,
+                        toolchain_digest: identity.toolchain_digest.clone(),
+                        build_target: identity.target.clone(),
+                        items,
+                        evidence: evidence.clone(),
+                        admission: ModuleStaticDistributionReleaseAdmission {
+                            verifier_identity: admitted.bundle_payload.reviewer_identity.clone(),
+                            policy_revision: admitted
+                                .bundle_payload
+                                .release_policy_revision
+                                .clone(),
+                            evidence_reference: evidence.bundle_reference.clone(),
+                            evidence_digest: evidence.bundle_root_digest.clone(),
+                            signature_verified: true,
+                            provenance_verified: true,
+                            sbom_verified: true,
+                            test_evidence_verified: true,
+                            dependency_policy_verified: true,
+                        },
+                    },
+                    migration_plan_digest: sha2_local::digest(b"fixture migration plan"),
+                    data_contract_digest: sha2_local::digest(b"fixture data contract"),
+                    signer_key_digest: sha2_local::digest(&supervisor.verifying_key().to_bytes()),
+                    issued_at: now - Duration::from_secs(1),
+                    expires_at: now + Duration::from_secs(30),
+                },
+                signature: String::new(),
+            };
+            sign(&mut bootstrap);
+            assert_eq!(
+                Box::pin(restarted.verify_bootstrap_handoff(
+                    &reselected,
+                    fresh_layout.root(),
+                    &bootstrap,
+                    &public_key
+                ))
+                .await
+                .unwrap(),
+                bootstrap.digest().unwrap()
+            );
+            // Independent valid signatures cannot substitute native payload,
+            // combined evidence documents, or the actual Core identity.
+            let mut wrong_root = bootstrap.clone();
+            wrong_root.payload.preparation.evidence.bundle_root_digest =
+                admitted.payload_digest.clone();
+            let mut wrong_evidence = bootstrap.clone();
+            wrong_evidence.payload.preparation.evidence.sbom_reference =
+                admitted.bundle_payload.test_evidence.artifact.canonical();
+            wrong_evidence.payload.preparation.evidence.sbom_digest = admitted
+                .bundle_payload
+                .test_evidence
+                .artifact
+                .digest
+                .clone();
+            let mut wrong_host = bootstrap.clone();
+            wrong_host.payload.host_composition_hash = "b".repeat(64);
+            for mut wrong in [wrong_root, wrong_evidence, wrong_host] {
+                sign(&mut wrong);
+                assert!(matches!(
+                    Box::pin(restarted.verify_bootstrap_handoff(
+                        &reselected,
+                        fresh_layout.root(),
+                        &wrong,
+                        &public_key
+                    ))
+                    .await,
+                    Err(NativeServerPublicationError::VerificationRejected)
+                ));
+            }
+            let foreign_key =
+                STANDARD.encode(SigningKey::from_bytes(&[92; 32]).verifying_key().to_bytes());
+            assert!(matches!(
+                Box::pin(restarted.verify_bootstrap_handoff(
+                    &reselected,
+                    fresh_layout.root(),
+                    &bootstrap,
+                    &foreign_key
+                ))
+                .await,
+                Err(NativeServerPublicationError::VerificationRejected)
+            ));
+            assert!(matches!(
+                Box::pin(restarted.verify_bootstrap_handoff(
+                    &reselected,
+                    foreign.root(),
+                    &bootstrap,
+                    &public_key
+                ))
+                .await,
+                Err(NativeServerPublicationError::Unauthorized)
+            ));
+            // Exercise the actual existing bootstrap writer, not a synthetic
+            // distribution ID. On this disposable owner DB the static
+            // distribution ledger is fresh; the native intake ledger remains
+            // separate. Both SQLite and PostgreSQL run the real migrations.
+            db.execute_unprepared(
+                "CREATE TABLE registry_module_releases (id TEXT PRIMARY KEY); CREATE TABLE registry_publish_requests (id TEXT PRIMARY KEY)",
+            ).await.unwrap();
+            let manager = sea_orm_migration::SchemaManager::new(db);
+            for migration in rustok_modules::migrations::migrations() {
+                if ["000034", "000035"]
+                    .contains(&migration.name().split('_').nth(1).unwrap_or_default())
+                {
+                    migration.up(&manager).await.unwrap();
+                }
+            }
+            let target_owner = ModuleControlPlane::new(db.clone())
+                .static_distribution_bootstrap(public_key.clone());
+            assert!(matches!(
+                Box::pin(restarted.verify_imported_bootstrap_handoff(
+                    &reselected,
+                    fresh_layout.root(),
+                    &bootstrap,
+                    &public_key,
+                    db,
+                ))
+                .await,
+                Err(NativeServerPublicationError::VerificationRejected)
+            ));
+            let context = ModuleCommandContext {
+                actor_id: local_grant.request.target_id,
+                tenant_id: None,
+                trace_id: "fixture-existing-installer-bootstrap".into(),
+                correlation_id: Uuid::new_v4(),
+                idempotency_key: Uuid::new_v4(),
+            };
+            let imported = target_owner
+                .import(
+                    rustok_modules::ModuleStaticDistributionBootstrapImportCommand {
+                        receipt: bootstrap.clone(),
+                        context,
+                    },
+                )
+                .await
+                .unwrap();
+            assert!(imported.created);
+            assert_eq!(imported.receipt_digest, bootstrap.digest().unwrap());
+            let existing_binding = rustok_modules::resolve_static_distribution_install_binding(
+                db,
+                bootstrap.payload.distribution_release_id,
+            )
+            .await
+            .unwrap();
+            let verified_binding = Box::pin(restarted.verify_imported_bootstrap_handoff(
+                &reselected,
+                fresh_layout.root(),
+                &bootstrap,
+                &public_key,
+                db,
+            ))
+            .await
+            .unwrap();
+            assert_eq!(verified_binding, existing_binding);
+            assert_eq!(
+                verified_binding.preparation_id,
+                bootstrap.payload.preparation_id
+            );
+            assert_eq!(
+                verified_binding.bundle_root_digest,
+                evidence.bundle_root_digest
+            );
+            assert_eq!(verified_binding.roles, evidence.roles);
+            assert!(
+                target_owner
+                    .resolve_imported_install_binding(&bootstrap, Uuid::new_v4())
+                    .await
+                    .is_err()
+            );
+
+            // The same IDs and native artifact facts do not prove the target
+            // imported those independently signed receipt bytes.
+            let mut replacement = bootstrap.clone();
+            replacement.payload.migration_plan_digest =
+                sha2_local::digest(b"different fixture migration");
+            sign(&mut replacement);
+            assert!(
+                target_owner
+                    .resolve_imported_install_binding(&replacement, local_grant.request.target_id)
+                    .await
+                    .is_err()
+            );
+            assert!(matches!(
+                Box::pin(restarted.verify_imported_bootstrap_handoff(
+                    &reselected,
+                    fresh_layout.root(),
+                    &replacement,
+                    &public_key,
+                    db,
+                ))
+                .await,
+                Err(NativeServerPublicationError::VerificationRejected)
+            ));
+            // The readback never activates serving or creates a second ledger
+            // record. The existing installer remains the sole import writer.
+            let state = db.query_one_raw(Statement::from_string(
+                db.get_database_backend(),
+                "SELECT count(*) AS active FROM module_static_distribution_release_state WHERE state_id='current' AND active_release_id IS NOT NULL",
+            )).await.unwrap().unwrap();
+            let active: i64 = state.try_get("", "active").unwrap();
+            assert_eq!(active, 0);
+
+            // The probe takes two seconds; an otherwise valid receipt that
+            // expires during it cannot yield even descriptive handoff success.
+            let mut expiring = bootstrap.clone();
+            expiring.payload.expires_at = sea_orm::prelude::DateTimeUtc::from(SystemTime::now())
+                + Duration::from_millis(1200);
+            sign(&mut expiring);
+            assert!(matches!(
+                Box::pin(restarted.verify_bootstrap_handoff(
+                    &reselected,
+                    fresh_layout.root(),
+                    &expiring,
+                    &public_key
+                ))
+                .await,
+                Err(NativeServerPublicationError::VerificationRejected)
+            ));
+        } else {
+            assert!(matches!(
+                prepared,
+                Err(NativeServerPublicationError::VerificationRejected)
+            ));
+        }
+        assert!(verified_native_cache_entry(&fresh_layout, &file.digest, file.bytes).unwrap());
+        assert!(verified_native_cache_entry(&fresh_layout, &iggy.digest, iggy.bytes).unwrap());
+        assert!(
+            !fresh_layout
+                .platform_role(&admitted.payload_digest, "monolith")
+                .unwrap()
+                .exists()
+        );
+        assert_eq!(work_entries(&fresh_layout.work()), work_before);
+        registry.revoke(local_grant).await.unwrap();
+        assert!(matches!(
+            Box::pin(local_service.prepare_local_target(&local_selection, fresh_layout.root()))
+                .await,
+            Err(NativeServerPublicationError::Unauthorized)
+        ));
+    }
+
     // A distinct target grant is revoked while its download is in flight.
     let mut stage_grant = grant.clone();
     stage_grant.request.context.idempotency_key = Uuid::new_v4();
@@ -366,9 +772,11 @@ pub(super) async fn check_install(
         .await
         .unwrap();
     registry.revoke(stage_grant).await.unwrap();
-    verifier.resume.notify_one();
     assert!(matches!(
-        pending_stage.await.unwrap(),
+        tokio::time::timeout(Duration::from_secs(5), pending_stage)
+            .await
+            .expect("withdrawal must cancel the stalled stream without registry cooperation")
+            .unwrap(),
         Err(NativeServerPublicationError::Unauthorized)
     ));
     assert!(!stage_cache.exists());
@@ -378,9 +786,81 @@ pub(super) async fn check_install(
             .count(),
         0
     );
+    // Expiry must also cancel an in-flight, permanently stalled stream.
+    // Use a fresh grant, not a modified or re-enabled prior approval.
+    let mut expiring_grant = grant.clone();
+    expiring_grant.request.context.idempotency_key = Uuid::new_v4();
+    expiring_grant.request.target_id = Uuid::new_v4();
+    expiring_grant.expires_at_ms = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as i64
+        + 5_000;
+    assert!(registry.approve(expiring_grant.clone()).await.unwrap());
+    let expiry_layout = layout_for(expiring_grant.request.target_id);
+    let expiry_cache = expiry_layout.deployment_cache_entry(&file.digest).unwrap();
+    let expiry_service = make_service();
+    let expiry_selection = expiry_service
+        .prepare(expiring_grant.request.clone())
+        .await
+        .unwrap();
+    verifier.stall.store(true, Ordering::SeqCst);
+    let pending_expiry = tokio::spawn(async move {
+        expiry_service
+            .stage_executables(&expiry_selection, expiry_layout.root())
+            .await
+    });
+    tokio::time::timeout(Duration::from_secs(3), verifier.entered.notified())
+        .await
+        .expect("transfer must begin while the grant is live");
+    assert!(matches!(
+        tokio::time::timeout(Duration::from_secs(7), pending_expiry)
+            .await
+            .expect("database-clock expiry must cancel the stalled transfer")
+            .unwrap(),
+        Err(NativeServerPublicationError::Unauthorized)
+    ));
+    assert!(!expiry_cache.exists());
+    assert_eq!(
+        std::fs::read_dir(expiry_cache.parent().unwrap())
+            .unwrap()
+            .count(),
+        0
+    );
+    registry.revoke(expiring_grant).await.unwrap();
+
     let restarted = make_service();
     let replay = restarted.prepare(request.clone()).await.unwrap();
     assert_eq!(replay.binding(), selection.binding());
+
+    // No sealed installation selection can be returned by a permanently
+    // stalled signed-document verifier after the reviewed grant expires.
+    let mut preflight_expiry = grant.clone();
+    preflight_expiry.request.context.idempotency_key = Uuid::new_v4();
+    preflight_expiry.request.target_id = Uuid::new_v4();
+    preflight_expiry.expires_at_ms = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as i64
+        + 5_000;
+    assert!(registry.approve(preflight_expiry.clone()).await.unwrap());
+    let preflight_service = make_service();
+    verifier.stall.store(true, Ordering::SeqCst);
+    let pending_preflight = tokio::spawn({
+        let request = preflight_expiry.request.clone();
+        async move { preflight_service.prepare(request).await }
+    });
+    tokio::time::timeout(Duration::from_secs(3), verifier.entered.notified())
+        .await
+        .expect("signed verification must begin while the grant is live");
+    assert!(matches!(
+        tokio::time::timeout(Duration::from_secs(7), pending_preflight)
+            .await
+            .expect("database-clock expiry must cancel stalled preflight")
+            .unwrap(),
+        Err(NativeServerPublicationError::Unauthorized)
+    ));
+    registry.revoke(preflight_expiry).await.unwrap();
 
     // A revoked installation grant must invalidate in-flight verification
     // without holding a DB lock across the external verifier boundary.
@@ -393,8 +873,10 @@ pub(super) async fn check_install(
         .await
         .unwrap();
     registry.revoke(grant.clone()).await.unwrap();
-    verifier.resume.notify_one();
-    let result = pending.await.unwrap();
+    let result = tokio::time::timeout(Duration::from_secs(5), pending)
+        .await
+        .expect("withdrawal must cancel preflight without verifier cooperation")
+        .unwrap();
     assert!(matches!(
         result,
         Err(NativeServerPublicationError::Unauthorized)
@@ -455,7 +937,7 @@ pub(super) async fn check_install(
         .unwrap()
         .try_get("", "count")
         .unwrap();
-    assert_eq!(count, if cfg!(target_os = "linux") { 3 } else { 2 });
+    assert_eq!(count, if cfg!(target_os = "linux") { 6 } else { 4 });
     let remaining: i64 = db
         .query_one_raw(Statement::from_string(
             db.get_database_backend(),

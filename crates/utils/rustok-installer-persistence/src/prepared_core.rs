@@ -7,10 +7,10 @@ use chrono::{DateTime, Utc};
 use ed25519_dalek::{Signature, VerifyingKey};
 use rustok_artifact_node_transport::GrpcInstallerController;
 use rustok_installer::{
-    InstallDeploymentPort, InstallDistributionBinding, InstallDistributionDeployment,
-    InstallDistributionDeploymentRequest, InstallDistributionPreparation,
-    InstallDistributionPreparationRequest, InstallExecutionError, InstallRole, InstallTopologyMode,
-    InstancePlacement,
+    InstallComposition, InstallDeploymentPort, InstallDistributionBinding,
+    InstallDistributionDeployment, InstallDistributionDeploymentRequest,
+    InstallDistributionPreparation, InstallDistributionPreparationRequest, InstallExecutionError,
+    InstallRole, InstallTopologyMode, InstancePlacement,
 };
 use rustok_modules::{
     ModuleCommandContext, ModuleControlPlane, ModuleStaticDistributionAssignment,
@@ -22,7 +22,7 @@ use rustok_modules::{
     ModuleStaticDistributionRolloutStatus, ModuleStaticDistributionTopologyResolveError,
     ModuleStaticDistributionTopologyResolver, ModuleStaticDistributionTopologySnapshot,
     ModuleStaticNativeLaunchAuthorizationCommand, ModuleStaticNativeLaunchPlan,
-    module_static_distribution_topology_digest,
+    VerifiedOperationsToolRelease, module_static_distribution_topology_digest,
 };
 use sea_orm::{
     AccessMode, ConnectOptions, ConnectionTrait, Database, DatabaseBackend, DatabaseConnection,
@@ -365,11 +365,12 @@ impl InstallerDeployment {
         controller: GrpcInstallerController,
         rollout_timeout: Duration,
     ) -> Result<Self, InstallExecutionError> {
+        let operations = tools.verify_release(Utc::now())?;
         let provider = PreparedCoreDeployment::new(
             preparation,
             supervisor_public_key,
             files,
-            tools.release.payload.release_id,
+            &operations,
             rollout_timeout,
         )?;
         Ok(Self::new(Arc::new(provider), tools, controller))
@@ -380,6 +381,10 @@ struct PreparedCoreDeployment {
     payload: CoreInstallPreparationPayload,
     evidence_digest: String,
     files: PreparedCoreFiles,
+    // Both independently authenticated documents must remain current until
+    // the owner has durably accepted the first-install rollout.
+    authority_issued_at: DateTime<Utc>,
+    authority_expires_at: DateTime<Utc>,
     rollout_timeout: Duration,
     session: Mutex<Option<LeasedCoreSession>>,
 }
@@ -405,13 +410,14 @@ impl PreparedCoreDeployment {
         preparation: CoreInstallPreparation,
         key: &str,
         files: PreparedCoreFiles,
-        operations_release_id: Uuid,
+        operations: &VerifiedOperationsToolRelease,
         rollout_timeout: Duration,
     ) -> Result<Self, InstallExecutionError> {
         let evidence_digest = preparation.verify_trusted_signature(key)?;
         let payload = preparation.payload;
-        if operations_release_id.is_nil()
-            || payload.operations_release_id != operations_release_id
+        let operations = operations.payload();
+        if operations.release_id.is_nil()
+            || payload.operations_release_id != operations.release_id
             || !files.monolith.is_absolute()
             || !files.recovery_backup.is_absolute()
             || rollout_timeout.is_zero()
@@ -421,10 +427,20 @@ impl PreparedCoreDeployment {
                 "Core preparation identity, paths, policy, or validity is invalid",
             ));
         }
+        let authority_issued_at = payload.issued_at.max(operations.issued_at);
+        let authority_expires_at = payload.expires_at.min(operations.expires_at);
+        let now = Utc::now();
+        if now < authority_issued_at || now >= authority_expires_at {
+            return Err(error(
+                "Core preparation and operations-tool authority are not current",
+            ));
+        }
         Ok(Self {
             payload,
             evidence_digest,
             files,
+            authority_issued_at,
+            authority_expires_at,
             rollout_timeout,
             session: Mutex::new(None),
         })
@@ -432,8 +448,10 @@ impl PreparedCoreDeployment {
 
     fn require_current(&self) -> Result<(), InstallExecutionError> {
         let now = Utc::now();
-        if self.payload.issued_at > now || self.payload.expires_at <= now {
-            return Err(error("Core preparation evidence is not current"));
+        if self.authority_issued_at > now || self.authority_expires_at <= now {
+            return Err(error(
+                "Core preparation or operations-tool authority is not current",
+            ));
         }
         Ok(())
     }
@@ -530,6 +548,158 @@ impl PreparedCoreDeployment {
         .map_err(|_| error("Core preparation file verification did not complete"))?
     }
 
+    /// Inspect the canonical, already committed instance layout and the exact
+    /// cached bytes consumed by the independent native agent. No layout,
+    /// manifest, materialization receipt or rollout is created here.
+    async fn inspect_monolith_cache(
+        &self,
+        session: &PreparedCoreSession,
+    ) -> Result<(rustok_runtime::InstanceLayout, u64, bool), InstallExecutionError> {
+        self.require_current()?;
+        let placement = session.request.placement.clone();
+        let source = self.files.monolith.clone();
+        let digest = self.payload.artifact_digest.clone();
+        let observed = tokio::task::spawn_blocking(move || {
+            let root = PathBuf::from(&placement.root);
+            if !root.is_absolute() {
+                return Err(error(
+                    "Core cache requires the absolute signed instance root",
+                ));
+            }
+            let layout = rustok_runtime::inspect_instance_layout(&placement.root, &root)
+                .map_err(|_| error("Core cache instance layout is not valid"))?;
+            if layout.placement() != &placement
+                || !std::fs::symlink_metadata(layout.marker()).is_ok_and(|meta| meta.is_file())
+            {
+                return Err(error(
+                    "Core cache requires the exact prepared instance layout",
+                ));
+            }
+            let metadata = std::fs::symlink_metadata(source)
+                .map_err(|_| error("Core staged monolith is unavailable"))?;
+            if !metadata.is_file()
+                || metadata.len() == 0
+                || metadata.len() > rustok_runtime::MAX_DEPLOYMENT_ARTIFACT_BYTES
+            {
+                return Err(error("Core staged monolith length or type is invalid"));
+            }
+            let present =
+                rustok_runtime::verified_native_cache_entry(&layout, &digest, metadata.len())
+                    .map_err(|_| error("Core deployment cache contains an invalid monolith"))?;
+            Ok((layout, metadata.len(), present))
+        })
+        .await
+        .map_err(|_| error("Core deployment cache inspection did not complete"))??;
+        self.require_current()?;
+        Ok(observed)
+    }
+
+    /// The shared executor has already committed the signed instance layout.
+    /// Copy only verified inert bytes into the existing agent cache; do not
+    /// install a role or publish owner evidence. Never replace invalid bytes.
+    async fn prepare_monolith_cache(
+        &self,
+        session: &PreparedCoreSession,
+    ) -> Result<(), InstallExecutionError> {
+        use tokio::io::AsyncReadExt;
+        let (layout, bytes, present) = self.inspect_monolith_cache(session).await?;
+        if present {
+            return Ok(());
+        }
+        let remaining = (self.authority_expires_at - Utc::now())
+            .to_std()
+            .map_err(|_| {
+                error("Core preparation or operations-tool authority expired before cache staging")
+            })?;
+        let transfer = timeout(remaining.min(Duration::from_secs(300)), async {
+            let mut source = tokio::fs::File::open(&self.files.monolith)
+                .await
+                .map_err(|_| error("Core staged monolith could not be opened"))?;
+            let metadata = source
+                .metadata()
+                .await
+                .map_err(|_| error("Core staged monolith metadata is unavailable"))?;
+            if !metadata.is_file() || metadata.len() != bytes {
+                return Err(error("Core staged monolith changed before cache staging"));
+            }
+            let mut stage = rustok_runtime::NativeArtifactStage::begin(
+                &layout,
+                &self.payload.artifact_digest,
+                bytes,
+            )
+            .map_err(|_| error("Core deployment cache staging could not begin"))?;
+            let mut buffer = vec![0u8; 64 * 1024];
+            loop {
+                self.require_current()?;
+                let count = source
+                    .read(&mut buffer)
+                    .await
+                    .map_err(|_| error("Core staged monolith could not be read"))?;
+                if count == 0 {
+                    break;
+                }
+                stage
+                    .append(&buffer[..count])
+                    .await
+                    .map_err(|_| error("Core deployment cache staging failed"))?;
+            }
+            stage
+                .finish()
+                .await
+                .map_err(|_| error("Core deployment cache bytes differ from signed preparation"))
+        })
+        .await
+        .map_err(|_| error("Core deployment cache staging expired or timed out"))??;
+        self.require_current()?;
+        // An expired/cancelled caller may leave only a verified inert entry;
+        // the shared publisher cannot overwrite another file or admit a role.
+        let issued_at = self.authority_issued_at;
+        let expires_at = self.authority_expires_at;
+        tokio::task::spawn_blocking(move || {
+            let now = Utc::now();
+            if now < issued_at || now >= expires_at {
+                return Err(error("Core preparation or operations-tool authority expired before cache publication"));
+            }
+            transfer
+                .publish()
+                .map_err(|_| error("Core deployment cache publication was refused"))
+        })
+        .await
+        .map_err(|_| error("Core deployment cache publication did not complete"))??;
+        self.require_current()?;
+        Ok(())
+    }
+
+    /// The signed topology fixes both the admitted monolith digest and linked
+    /// composition. Observe the exact staged image in the shared private
+    /// process probe before touching the target and again before rollout.
+    async fn verify_prepared_monolith(
+        &self,
+        session: &PreparedCoreSession,
+    ) -> Result<(), InstallExecutionError> {
+        self.require_current()?;
+        let composition = session
+            .request
+            .topology
+            .composition
+            .as_ref()
+            .ok_or_else(|| error("Core preparation has no signed composition"))?;
+        let request = rustok_runtime::RoleMaterializationRequest {
+            operation_id: self.payload.preparation_id,
+            role: ModuleStaticDistributionRole::Monolith.as_str().to_owned(),
+            bundle_digest: session.binding.bundle_root_digest.clone(),
+            artifact_digest: self.payload.artifact_digest.clone(),
+        };
+        verify_staged_core_probe(
+            self.files.monolith.clone(),
+            request,
+            composition,
+            self.authority_expires_at,
+        )
+        .await?;
+        self.require_current()
+    }
+
     async fn check_target(
         &self,
         db: &impl ConnectionTrait,
@@ -558,6 +728,7 @@ impl InstallDeploymentPort<DatabaseConnection> for PreparedCoreDeployment {
         let prepared = self.prepare_session(request)?;
         self.verify_files().await?;
         self.payload.target.require_endpoint(database_url)?;
+        self.verify_prepared_monolith(&prepared).await?;
         let mut options = ConnectOptions::new(database_url.to_owned());
         options
             .sqlx_logging(false)
@@ -577,6 +748,7 @@ impl InstallDeploymentPort<DatabaseConnection> for PreparedCoreDeployment {
                 ));
             }
             self.check_target(&stored.lease, true).await?;
+            self.require_current()?;
             return Ok(stored.prepared.evidence.clone());
         }
         let lease = timeout(
@@ -629,6 +801,10 @@ impl InstallDeploymentPort<DatabaseConnection> for PreparedCoreDeployment {
                 "Core preparation evidence belongs to another installer attempt",
             ));
         }
+        // The earlier probe used a private exact image. Refuse changed
+        // staged bytes or recovery evidence before the first owner write.
+        self.verify_files().await?;
+        self.require_current()?;
         self.check_target(db, true).await?;
         let mut state = self.session.lock().await;
         let current = state
@@ -636,6 +812,23 @@ impl InstallDeploymentPort<DatabaseConnection> for PreparedCoreDeployment {
             .filter(|x| &x.prepared.request == request && &x.prepared.evidence == evidence)
             .ok_or_else(|| error("Core preparation session changed before migration"))?;
         self.check_target(&current.lease, true).await?;
+        self.require_current()?;
+        // A valid private probe is not proof that the independent agent can
+        // read the selected bytes. Stage only after the exact target and layout
+        // are confirmed; recheck the reservation immediately after the copy.
+        self.prepare_monolith_cache(&prepared).await?;
+        // Copying a large executable may take time; do not let it extend the
+        // earlier file verification or make an archive changed meanwhile valid.
+        self.verify_files().await?;
+        let (_, _, present) = self.inspect_monolith_cache(&prepared).await?;
+        if !present {
+            return Err(error(
+                "Core deployment cache monolith is missing before migration",
+            ));
+        }
+        self.check_target(db, true).await?;
+        self.check_target(&current.lease, true).await?;
+        self.require_current()?;
         current.prepared.confirmed = true;
         Ok(())
     }
@@ -666,6 +859,13 @@ impl InstallDeploymentPort<DatabaseConnection> for PreparedCoreDeployment {
         }
         self.check_target(db, false).await?;
         self.verify_files().await?;
+        self.verify_prepared_monolith(&session).await?;
+        let (_, _, present) = self.inspect_monolith_cache(&session).await?;
+        if !present {
+            return Err(error(
+                "Core deployment cache monolith is missing before rollout",
+            ));
+        }
         self.require_current()?;
         let command = bind_install_rollout_command(
             &request,
@@ -690,8 +890,8 @@ impl InstallDeploymentPort<DatabaseConnection> for PreparedCoreDeployment {
         let owner = ModuleControlPlane::new(db.clone()).static_distribution_rollout(
             PreparedCoreAuthority {
                 command: command.clone(),
-                issued_at: self.payload.issued_at,
-                expires_at: self.payload.expires_at,
+                issued_at: self.authority_issued_at,
+                expires_at: self.authority_expires_at,
             },
             PreparedCoreTopology {
                 release_id: self.payload.distribution_release_id,
@@ -730,6 +930,87 @@ impl InstallDeploymentPort<DatabaseConnection> for PreparedCoreDeployment {
         .await
         .map_err(|_| rollout_deadline_error(last_verified_status))?
     }
+}
+
+/// One process-only observation under the earlier expiry of the authenticated
+/// supervisor preparation and operations-tool release. It is not readiness, a release admission or a second writer.
+#[cfg(any(target_os = "linux", windows))]
+async fn verify_staged_core_probe(
+    artifact: PathBuf,
+    request: rustok_runtime::RoleMaterializationRequest,
+    composition: &InstallComposition,
+    expires_at: DateTime<Utc>,
+) -> Result<(), InstallExecutionError> {
+    use rustok_runtime::{NativeStartupProbe, snapshot_staged_native_role_for_probe};
+    let started = tokio::time::Instant::now();
+    let remaining = (expires_at - Utc::now()).to_std().map_err(|_| {
+        error("Core preparation or operations-tool authority expired before the native probe")
+    })?;
+    let deadline = started
+        .checked_add(remaining)
+        .ok_or_else(|| error("Core preparation native probe deadline is invalid"))?;
+    // This only creates a private temporary image; it never creates the
+    // installation root, opens its database, or forwards caller credentials.
+    let snapshot = tokio::task::spawn_blocking(move || {
+        snapshot_staged_native_role_for_probe(&artifact, &request)
+    })
+    .await
+    .map_err(|_| error("Core staged native image verification did not complete"))?
+    .map_err(|_| error("Core staged native image differs from signed preparation"))?;
+    if tokio::time::Instant::now() >= deadline || Utc::now() >= expires_at {
+        return Err(error(
+            "Core preparation or operations-tool authority expired before the native probe",
+        ));
+    }
+    let mut probe = NativeStartupProbe::start(snapshot)
+        .await
+        .map_err(|_| error("Core staged native probe could not start"))?;
+    let expired = async {
+        loop {
+            if Utc::now() >= expires_at {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+    };
+    let observed = tokio::select! {
+        biased;
+        _ = tokio::time::sleep_until(deadline) => Err(error("Core preparation or operations-tool authority expired during the native probe")),
+        _ = expired => Err(error("Core preparation or operations-tool authority expired during the native probe")),
+        result = probe.observe() => result.map_err(|_| error("Core staged native probe failed")),
+    };
+    // Observation can time out or be cancelled at expiry; the same owned
+    // child must always be settled before accepting or refusing its result.
+    probe
+        .settle()
+        .await
+        .map_err(|_| error("Core native probe termination was not confirmed"))?;
+    let response = observed?;
+    if tokio::time::Instant::now() >= deadline || Utc::now() >= expires_at {
+        return Err(error(
+            "Core preparation or operations-tool authority expired during the native probe",
+        ));
+    }
+    if response.composition_revision != composition.revision
+        || response.composition_hash != composition.hash
+    {
+        return Err(error(
+            "Core staged native composition differs from signed topology",
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(not(any(target_os = "linux", windows)))]
+async fn verify_staged_core_probe(
+    _artifact: PathBuf,
+    _request: rustok_runtime::RoleMaterializationRequest,
+    _composition: &InstallComposition,
+    _expires_at: DateTime<Utc>,
+) -> Result<(), InstallExecutionError> {
+    Err(error(
+        "Core staged native probe is unsupported on this host",
+    ))
 }
 
 fn rollout_deadline_error(

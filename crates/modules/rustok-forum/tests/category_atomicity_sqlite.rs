@@ -17,7 +17,9 @@ type TestResult<T> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
 #[tokio::test]
 async fn sqlite_category_writes_are_atomic_with_translations() -> TestResult<()> {
     let db = setup_sqlite().await?;
-    let service = CategoryService::new(db.clone());
+    let service = CategoryService::new(db.clone()).with_taxonomy_port(
+        rustok_distribution::in_process_forum_taxonomy_port(db.clone()),
+    );
     let tenant_id = Uuid::new_v4();
     let storage = rustok_api::StorageScope::try_from(tenant_id)?;
 
@@ -192,9 +194,7 @@ END
     )
     .await?;
 
-    let failed_archive = service
-        .delete(storage, category.id, admin_security())
-        .await;
+    let failed_archive = service.delete(storage, category.id, admin_security()).await;
     assert!(
         failed_archive.is_err(),
         "forced lifecycle failure must make category deletion/archive fail"
@@ -210,7 +210,8 @@ END
         "normal category deletion must preserve translations"
     );
     assert!(
-        storage.rows::<forum_category_lifecycle::Entity>()
+        storage
+            .rows::<forum_category_lifecycle::Entity>()
             .filter(forum_category_lifecycle::Column::CategoryId.eq(category.id))
             .one(&db)
             .await?
@@ -224,7 +225,8 @@ END
         .delete(storage, category.id, admin_security())
         .await?;
     assert!(
-        storage.rows::<forum_category_lifecycle::Entity>()
+        storage
+            .rows::<forum_category_lifecycle::Entity>()
             .filter(forum_category_lifecycle::Column::CategoryId.eq(category.id))
             .one(&db)
             .await?
@@ -240,7 +242,9 @@ END
 async fn sqlite_category_topic_policy_is_atomic_with_category_create_and_update() -> TestResult<()>
 {
     let db = setup_sqlite().await?;
-    let service = CategoryService::new(db.clone());
+    let service = CategoryService::new(db.clone()).with_taxonomy_port(
+        rustok_distribution::in_process_forum_taxonomy_port(db.clone()),
+    );
     let tenant_id = Uuid::new_v4();
 
     execute(

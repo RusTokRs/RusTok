@@ -4,7 +4,7 @@ use tracing::instrument;
 use sea_orm::{DatabaseConnection, DatabaseTransaction};
 use uuid::Uuid;
 
-use rustok_api::{Action, Resource};
+use rustok_api::{Action, Resource, StorageScope};
 use rustok_core::SecurityContext;
 
 use crate::dto::{

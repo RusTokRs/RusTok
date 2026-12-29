@@ -18,7 +18,9 @@ type TestResult<T> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
 async fn forum_category_tree_and_mutation_responses_use_taxonomy_canonical_data() -> TestResult<()>
 {
     let db = setup().await?;
-    let service = CategoryService::new(db.clone());
+    let service = CategoryService::new(db.clone()).with_taxonomy_port(
+        rustok_distribution::in_process_forum_taxonomy_port(db.clone()),
+    );
     let tenant_id = Uuid::new_v4();
 
     let root = service

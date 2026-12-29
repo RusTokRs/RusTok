@@ -142,14 +142,18 @@ The host-only operator `authorize` command supports `approve_install` and
 `prepare-install` executable action uses the same strict verifier and
 `NativeReleaseInstallService`; it rechecks the actual immutable native
 admission and current grant after verifying all evidence and layer bytes.
-The worker wire protocol exposes no installation grant or installation
+The same live grant monitor and database-clock deadline bound all preflight
+source/signature/evidence reads before a sealed selection exists. Withdrawal
+or expiry aborts verification even if the external reader stalls. The worker wire protocol exposes no installation grant or installation
 operation. Output is a read-only binding, not an activation or install receipt.
 
 `stage-install` composes the same independently sealed preflight with
 `NativeReleaseInstallService::stage_executables`, on an explicit existing
 instance root. Only the exact target UUID marker is accepted. It fetches the
 signed executable layers and installs inert verified cache entries with no
-role, lifecycle, or process mutation. The printed binding is not a grant.
+role, lifecycle, or process mutation. A stalled registry transfer is cancelled
+when the current independent grant is withdrawn or expires; the private
+staging guard drops without publishing. The printed binding is not a grant.
 
 `materialize-install` consumes the exact already staged inventory and emits the
 existing runtime role preparation receipts. The operator's pinned request,
@@ -163,3 +167,32 @@ target. It re-verifies every prepared role and companion, launches only the
 shared offline startup challenge with the current independent grant, matches
 the response against the signed test composition, and explicitly settles the
 child. It returns process-only evidence, never health or a rollout admission.
+
+`prepare-local-install` uses the same pinned preflight once, stages the
+complete signed inventory, materializes exactly the selected roles and then
+performs the offline probe. The aggregate `NativeReleasePreparedTarget`
+reports the binding, existing role receipts, exact distribution evidence
+and fresh process-only response
+for that one reviewed target; it is not accepted as an authorization input.
+A failed stage returns no aggregate. Cleared/private probe state and inert
+cache/journal replay follow the individual stages; no migration, seed,
+rollout, health or serving activation is performed.
+
+`verify-bootstrap-install` reads the existing signed first-install receipt
+and independently provisioned public key from
+`RUSTOK_INSTALL_BASE_DISTRIBUTION_RECEIPT` and
+`RUSTOK_INSTALL_BASE_DISTRIBUTION_PUBLIC_KEY`. It matches the actual immutable
+OCI bundle, combined signed build evidence, test reference, selected roles,
+source/toolchain/target and signed composition against the sealed independent
+native grant; re-observes the prepared target offline; and returns only the
+existing receipt digest if both signature/time and grant remain valid. It
+never imports the receipt or grants the installer authority.
+
+`verify-imported-bootstrap-install` additionally reads the actual existing
+target owner ledger through `RUSTOK_NATIVE_INSTALL_TARGET_DATABASE_URL`
+(provisioned independently of the builder/owner connection). It requires
+the exact signed receipt already imported by the existing installer under
+the target instance UUID, and verifies the current release and full stored
+preparation/admission before and after the actual offline probe; then
+rechecks the live native grant and receipt. It returns the existing static
+distribution binding only, not authority or an activation.

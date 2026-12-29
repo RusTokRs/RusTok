@@ -220,16 +220,16 @@ async fn historical_merge_audience_reconciliation_moves_source_only_layer_and_is
         event_bus.clone(),
         rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
     )
-        .merge_topic(
-            target_topic_id,
-            admin.clone(),
-            MergeForumTopicInput {
-                operation_id: merge_operation_id,
-                source_topic_id,
-                reason: "Create a pre-FORUM-21G historical merge receipt".to_string(),
-            },
-        )
-        .await?;
+    .merge_topic(
+        target_topic_id,
+        admin.clone(),
+        MergeForumTopicInput {
+            operation_id: merge_operation_id,
+            source_topic_id,
+            reason: "Create a pre-FORUM-21G historical merge receipt".to_string(),
+        },
+    )
+    .await?;
     apply_forum_21g(&db, forum_21g_migration).await?;
 
     let stale_owner_write = ForumTopicAudiencePolicyService::new(db.clone())
@@ -430,16 +430,16 @@ async fn historical_merge_audience_reconciliation_rejects_different_dual_layers_
         event_bus.clone(),
         rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
     )
-        .merge_topic(
-            target_topic_id,
-            admin.clone(),
-            MergeForumTopicInput {
-                operation_id: merge_operation_id,
-                source_topic_id,
-                reason: "Create a conflicting pre-FORUM-21G historical merge".to_string(),
-            },
-        )
-        .await?;
+    .merge_topic(
+        target_topic_id,
+        admin.clone(),
+        MergeForumTopicInput {
+            operation_id: merge_operation_id,
+            source_topic_id,
+            reason: "Create a conflicting pre-FORUM-21G historical merge".to_string(),
+        },
+    )
+    .await?;
     apply_forum_21g(&db, forum_21g_migration).await?;
 
     let baseline_projection_ids = projection_root_ids(&db, tenant_id).await?;
@@ -539,16 +539,16 @@ async fn topic_merge_rejects_incompatible_source_audience_before_commit() -> Tes
         event_bus,
         rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
     )
-        .merge_topic(
-            target_topic_id,
-            admin.clone(),
-            MergeForumTopicInput {
-                operation_id: merge_operation_id,
-                source_topic_id,
-                reason: "This merge must roll back before commit".to_string(),
-            },
-        )
-        .await;
+    .merge_topic(
+        target_topic_id,
+        admin.clone(),
+        MergeForumTopicInput {
+            operation_id: merge_operation_id,
+            source_topic_id,
+            reason: "This merge must roll back before commit".to_string(),
+        },
+    )
+    .await;
     assert!(matches!(
         result,
         Err(ForumError::TopicMergeAudiencePolicyConflict(_))

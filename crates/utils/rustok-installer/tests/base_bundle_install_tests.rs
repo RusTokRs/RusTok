@@ -1,5 +1,5 @@
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use async_trait::async_trait;
 use rustok_installer::{
@@ -23,6 +23,14 @@ struct TestPorts {
     mismatched_preparation: bool,
     mismatched_runtime_target: bool,
     owner_schema_applied: AtomicBool,
+    remaining_schema_applied: AtomicBool,
+    readbacks: AtomicUsize,
+    fail_at_readback: usize,
+    provide_signed_import: bool,
+    provide_signed_readback: bool,
+    mismatch_readback_at: usize,
+    await_bootstrap_expiry: bool,
+    await_bootstrap_expiry_at_confirmation: bool,
     pub states: Mutex<Vec<InstallState>>,
     pub receipts: Mutex<Vec<InstallReceipt>>,
     pub fail_at_bootstrap: Mutex<bool>,
@@ -62,6 +70,7 @@ impl InstallSchemaPort<()> for TestPorts {
     }
 
     async fn apply_remaining_schema(&self, _runtime: &()) -> Result<(), InstallExecutionError> {
+        self.remaining_schema_applied.store(true, Ordering::Relaxed);
         Ok(())
     }
 }
@@ -71,7 +80,7 @@ impl InstallBootstrapPort<()> for TestPorts {
     async fn import_base_distribution(
         &self,
         _runtime: &(),
-        _plan: &InstallPlan,
+        plan: &InstallPlan,
         _public_key_base64: Option<&str>,
     ) -> Result<
         Option<rustok_modules::ModuleStaticDistributionBootstrapImportReceipt>,
@@ -80,6 +89,61 @@ impl InstallBootstrapPort<()> for TestPorts {
         if *self.fail_at_bootstrap.lock().unwrap() {
             return Err(InstallExecutionError::new(
                 "simulated bootstrap import failure",
+            ));
+        }
+        if self.provide_signed_import {
+            let receipt = plan
+                .topology
+                .distribution
+                .as_ref()
+                .unwrap()
+                .bootstrap_receipt
+                .as_deref()
+                .unwrap();
+            return Ok(Some(
+                rustok_modules::ModuleStaticDistributionBootstrapImportReceipt {
+                    preparation_id: receipt.payload.preparation_id,
+                    distribution_release_id: receipt.payload.distribution_release_id,
+                    release_revision: 1,
+                    receipt_digest: receipt.digest().unwrap(),
+                    created: true,
+                },
+            ));
+        }
+        Ok(None)
+    }
+
+    async fn verify_imported_base_distribution(
+        &self,
+        _runtime: &(),
+        plan: &InstallPlan,
+        _public_key_base64: Option<&str>,
+        imported: Option<&rustok_modules::ModuleStaticDistributionBootstrapImportReceipt>,
+    ) -> Result<Option<rustok_modules::ModuleStaticDistributionInstallBinding>, InstallExecutionError>
+    {
+        assert!(self.remaining_schema_applied.load(Ordering::Relaxed));
+        assert_eq!(imported.is_some(), self.provide_signed_import);
+        let readback = self.readbacks.fetch_add(1, Ordering::Relaxed) + 1;
+        if self.fail_at_readback == readback {
+            return Err(InstallExecutionError::new(
+                "simulated owner readback refusal",
+            ));
+        }
+        if self.provide_signed_readback {
+            let binding = plan.topology.distribution.as_ref().unwrap();
+            return Ok(Some(
+                rustok_modules::ModuleStaticDistributionInstallBinding {
+                    preparation_id: binding.preparation_id,
+                    distribution_release_id: if self.mismatch_readback_at == readback {
+                        Uuid::new_v4()
+                    } else {
+                        binding.distribution_release_id
+                    },
+                    bundle_reference: binding.bundle_reference.clone(),
+                    bundle_root_digest: binding.bundle_root_digest.clone(),
+                    role_set_digest: binding.role_set_digest.clone(),
+                    roles: binding.roles.clone(),
+                },
             ));
         }
         Ok(None)
@@ -178,6 +242,7 @@ impl InstallSeedPort<()> for TestPorts {
         _runtime: &(),
         plan: &InstallPlan,
     ) -> Result<InstallSeedOutcome, InstallExecutionError> {
+        assert_eq!(self.readbacks.load(Ordering::Relaxed), 1);
         if *self.fail_at_seed.lock().unwrap() {
             return Err(InstallExecutionError::new("simulated seed error"));
         }
@@ -260,6 +325,21 @@ impl InstallVerificationPort<()> for TestPorts {
     }
 }
 
+async fn wait_for_bootstrap_expiry(request: &InstallDistributionPreparationRequest) {
+    let deadline = request
+        .topology
+        .distribution
+        .as_ref()
+        .unwrap()
+        .bootstrap_receipt
+        .as_deref()
+        .unwrap()
+        .payload
+        .expires_at;
+    let remaining = (deadline - chrono::Utc::now()).to_std().unwrap_or_default();
+    tokio::time::sleep(remaining + std::time::Duration::from_millis(100)).await;
+}
+
 #[async_trait]
 impl InstallDeploymentPort<()> for TestPorts {
     fn supports_distribution_deployment(&self) -> bool {
@@ -273,6 +353,9 @@ impl InstallDeploymentPort<()> for TestPorts {
     ) -> Result<InstallDistributionPreparation, InstallExecutionError> {
         assert!(!self.database_prepared.load(Ordering::Relaxed));
         self.preparation_verified.store(true, Ordering::Relaxed);
+        if self.await_bootstrap_expiry {
+            wait_for_bootstrap_expiry(request).await;
+        }
         Ok(InstallDistributionPreparation {
             request_checksum: if self.mismatched_preparation {
                 "different-plan".into()
@@ -297,6 +380,9 @@ impl InstallDeploymentPort<()> for TestPorts {
                 "prepared database identity changed",
             ));
         }
+        if self.await_bootstrap_expiry_at_confirmation {
+            wait_for_bootstrap_expiry(request).await;
+        }
         Ok(())
     }
 
@@ -305,6 +391,7 @@ impl InstallDeploymentPort<()> for TestPorts {
         _runtime: &(),
         request: InstallDistributionDeploymentRequest,
     ) -> Result<InstallDistributionDeployment, InstallExecutionError> {
+        assert_eq!(self.readbacks.load(Ordering::Relaxed), 2);
         assert_eq!(
             request.preparation.staging_reference,
             "controller:all-roles-staged"
@@ -721,6 +808,266 @@ async fn bootstrap_failure_after_owner_schema_requires_recovery() {
     assert!(ports.receipts.lock().unwrap().is_empty());
 
     cleanup_temp_dir(&temp);
+}
+
+#[tokio::test]
+async fn signed_bootstrap_authority_and_exact_owner_evidence_are_mandatory() {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    use chrono::{Duration, Utc};
+    use ed25519_dalek::{Signer, SigningKey};
+    use rustok_modules::{
+        MODULE_STATIC_DISTRIBUTION_BOOTSTRAP_RECEIPT_CONTRACT,
+        ModuleStaticDistributionBootstrapPreparation, ModuleStaticDistributionBootstrapReceipt,
+        ModuleStaticDistributionBootstrapReceiptPayload, ModuleStaticDistributionBuildEvidence,
+        ModuleStaticDistributionReleaseAdmission, module_static_distribution_composition_digest,
+    };
+    use sha2::{Digest, Sha256};
+    let digest = |c: char| format!("sha256:{}", c.to_string().repeat(64));
+    let signer = SigningKey::from_bytes(&[7; 32]);
+    let key = STANDARD.encode(signer.verifying_key().to_bytes());
+    for failure in 0..9 {
+        let now = Utc::now();
+        let root = std::env::temp_dir().join(format!("rustok-invalid-signed-{}", Uuid::new_v4()));
+        let ports = TestPorts {
+            provide_signed_import: failure >= 4,
+            provide_signed_readback: failure >= 5,
+            mismatch_readback_at: if failure == 5 { 2 } else { 0 },
+            await_bootstrap_expiry: failure == 7,
+            await_bootstrap_expiry_at_confirmation: failure == 8,
+            ..TestPorts::default()
+        };
+        let mut plan = sample_plan(&root);
+        let composition = plan.topology.composition.clone().unwrap();
+        let binding = plan.topology.distribution.as_mut().unwrap();
+        let platform_source_digest = digest('1');
+        let platform_source_reference = format!("cas://{platform_source_digest}");
+        let toolchain_digest = digest('3');
+        let build_target = "x86_64-unknown-linux-gnu".to_owned();
+        let items = Vec::new();
+        let payload = ModuleStaticDistributionBootstrapReceiptPayload {
+            contract: MODULE_STATIC_DISTRIBUTION_BOOTSTRAP_RECEIPT_CONTRACT.into(),
+            preparation_id: binding.preparation_id,
+            distribution_release_id: binding.distribution_release_id,
+            host_composition_revision: composition.revision,
+            host_composition_hash: composition.hash,
+            preparation: ModuleStaticDistributionBootstrapPreparation {
+                composition_revision: 1,
+                composition_digest: module_static_distribution_composition_digest(
+                    &platform_source_reference,
+                    &platform_source_digest,
+                    &toolchain_digest,
+                    &build_target,
+                    &items,
+                )
+                .unwrap(),
+                platform_source_reference,
+                platform_source_digest,
+                toolchain_digest,
+                build_target,
+                items,
+                evidence: ModuleStaticDistributionBuildEvidence {
+                    bundle_reference: binding.bundle_reference.clone(),
+                    bundle_root_digest: binding.bundle_root_digest.clone(),
+                    role_set_digest: binding.role_set_digest.clone(),
+                    roles: binding.roles.clone(),
+                    sbom_reference: "oci://base/sbom".into(),
+                    sbom_digest: digest('4'),
+                    provenance_reference: "oci://base/provenance".into(),
+                    provenance_digest: digest('5'),
+                    signature_reference: "oci://base/signature".into(),
+                    signature_digest: digest('6'),
+                    test_evidence_reference: "oci://base/tests".into(),
+                    test_evidence_digest: digest('7'),
+                },
+                admission: ModuleStaticDistributionReleaseAdmission {
+                    verifier_identity: "fixture-signer".into(),
+                    policy_revision: "fixture-policy".into(),
+                    evidence_reference: "oci://base/admission".into(),
+                    evidence_digest: digest('8'),
+                    signature_verified: true,
+                    provenance_verified: true,
+                    sbom_verified: true,
+                    test_evidence_verified: true,
+                    dependency_policy_verified: true,
+                },
+            },
+            migration_plan_digest: digest('d'),
+            data_contract_digest: digest('e'),
+            signer_key_digest: format!(
+                "sha256:{}",
+                hex::encode(Sha256::digest(signer.verifying_key().to_bytes()))
+            ),
+            issued_at: now - Duration::hours(2),
+            expires_at: match failure {
+                2 => now - Duration::hours(1),
+                7 | 8 => now + Duration::seconds(3),
+                _ => now + Duration::hours(1),
+            },
+        };
+        let signature = STANDARD.encode(
+            signer
+                .sign(&rustok_api::manifest_hash::canonical_json_bytes(&payload).unwrap())
+                .to_bytes(),
+        );
+        let mut receipt = ModuleStaticDistributionBootstrapReceipt { payload, signature };
+        if failure != 2 {
+            receipt.verify(&key, now).unwrap();
+        }
+        if failure == 1 {
+            receipt.payload.data_contract_digest = digest('f');
+        }
+        binding.bootstrap_receipt = Some(Box::new(receipt));
+        let result = execute_install_apply(
+            &ports,
+            plan,
+            InstallApplyOptions {
+                bootstrap_public_key_base64: (failure != 0).then(|| key.clone()),
+                ..InstallApplyOptions::default()
+            },
+        )
+        .await;
+        if failure == 6 {
+            result.expect("exact signed import and both matching owner readbacks must converge");
+            assert_eq!(ports.readbacks.load(Ordering::Relaxed), 2);
+            let receipts = ports.receipts.lock().unwrap();
+            let preflight = receipts
+                .iter()
+                .find(|receipt| receipt.step == InstallStep::Preflight)
+                .unwrap();
+            assert_eq!(
+                preflight.diagnostics["base_distribution_binding"]["distribution_release_id"],
+                Uuid::from_u128(2).to_string()
+            );
+            assert!(
+                receipts
+                    .iter()
+                    .any(|receipt| receipt.step == InstallStep::Deploy)
+            );
+            drop(receipts);
+            cleanup_temp_dir(&root);
+            continue;
+        }
+        let error = result.unwrap_err();
+        if failure < 3 || failure == 7 {
+            assert!(
+                error.to_string().contains("signed base distribution"),
+                "{error}"
+            );
+            assert!(!error.requires_recovery());
+            assert_eq!(
+                ports.preparation_verified.load(Ordering::Relaxed),
+                failure == 7
+            );
+            assert!(!ports.database_prepared.load(Ordering::Relaxed));
+            assert!(!root.exists());
+        } else if failure == 8 {
+            assert!(
+                error.to_string().contains("signed base distribution"),
+                "{error}"
+            );
+            assert!(error.requires_recovery());
+            assert!(ports.preparation_verified.load(Ordering::Relaxed));
+            assert!(ports.database_prepared.load(Ordering::Relaxed));
+            assert!(root.exists());
+            assert!(!ports.owner_schema_applied.load(Ordering::Relaxed));
+            assert!(!ports.remaining_schema_applied.load(Ordering::Relaxed));
+            assert!(ports.states.lock().unwrap().is_empty());
+            assert!(ports.receipts.lock().unwrap().is_empty());
+            assert_eq!(ports.readbacks.load(Ordering::Relaxed), 0);
+        } else {
+            assert!(error.requires_recovery(), "case {failure}: {error}");
+            assert_eq!(
+                ports.states.lock().unwrap().last(),
+                Some(&InstallState::RecoveryRequired)
+            );
+            assert!(
+                !ports
+                    .receipts
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .any(|receipt| receipt.step == InstallStep::Deploy)
+            );
+            match failure {
+                3 => {
+                    assert!(
+                        error.to_string().contains("no import acknowledgement"),
+                        "{error}"
+                    );
+                    assert!(!ports.remaining_schema_applied.load(Ordering::Relaxed));
+                    assert_eq!(ports.readbacks.load(Ordering::Relaxed), 0);
+                }
+                4 => {
+                    assert!(
+                        error.to_string().contains("current owner binding"),
+                        "{error}"
+                    );
+                    assert_eq!(ports.readbacks.load(Ordering::Relaxed), 1);
+                    assert!(ports.receipts.lock().unwrap().is_empty());
+                }
+                5 => {
+                    assert!(
+                        error.to_string().contains("current owner binding"),
+                        "{error}"
+                    );
+                    assert_eq!(ports.readbacks.load(Ordering::Relaxed), 2);
+                    assert!(
+                        ports
+                            .states
+                            .lock()
+                            .unwrap()
+                            .contains(&InstallState::AdminProvisioned)
+                    );
+                }
+                _ => unreachable!(),
+            }
+            cleanup_temp_dir(&root);
+        }
+    }
+}
+
+#[tokio::test]
+async fn owner_readback_refusal_prevents_seed_or_rollout_and_requires_recovery() {
+    for fail_at_readback in [1, 2] {
+        let temp = std::env::temp_dir().join(format!("rustok-readback-{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&temp).unwrap();
+        let ports = TestPorts {
+            fail_at_readback,
+            ..TestPorts::default()
+        };
+        let error =
+            execute_install_apply(&ports, sample_plan(&temp), InstallApplyOptions::default())
+                .await
+                .unwrap_err();
+        assert!(error.requires_recovery());
+        assert!(
+            error
+                .to_string()
+                .contains("simulated owner readback refusal")
+        );
+        assert_eq!(ports.readbacks.load(Ordering::Relaxed), fail_at_readback);
+        let states = ports.states.lock().unwrap();
+        assert_eq!(states.last(), Some(&InstallState::RecoveryRequired));
+        let receipts = ports.receipts.lock().unwrap();
+        assert!(
+            !receipts
+                .iter()
+                .any(|receipt| receipt.step == InstallStep::Deploy)
+        );
+        if fail_at_readback == 1 {
+            assert!(
+                receipts.is_empty(),
+                "preflight must not succeed before actual readback"
+            );
+            assert!(!states.contains(&InstallState::SeedApplied));
+        } else {
+            assert!(states.contains(&InstallState::AdminProvisioned));
+            assert!(!states.contains(&InstallState::Verified));
+        }
+        drop(receipts);
+        drop(states);
+        cleanup_temp_dir(&temp);
+    }
 }
 
 #[tokio::test]

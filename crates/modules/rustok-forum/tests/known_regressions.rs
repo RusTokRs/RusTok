@@ -389,7 +389,11 @@ FOR EACH ROW EXECUTE FUNCTION forum_test_reject_category_archive();
         .await?;
 
         let result = service
-            .delete(rustok_api::StorageScope::try_from(tenant_id)?, category.id, admin_security())
+            .delete(
+                rustok_api::StorageScope::try_from(tenant_id)?,
+                category.id,
+                admin_security(),
+            )
             .await;
         if result.is_ok() {
             return Err(test_error(

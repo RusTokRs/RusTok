@@ -691,17 +691,17 @@ impl ForumAudienceFactsPort for RacingFactsPort {
                     self.event_bus.clone(),
                     rustok_api::StorageScope::try_from(request.tenant_id).expect("fixture storage"),
                 )
-                    .merge_topic(
-                        target,
-                        self.admin.clone(),
-                        MergeForumTopicInput {
-                            operation_id: Uuid::new_v4(),
-                            source_topic_id: self.topic_id,
-                            reason: "Concurrent merge during exact admission".into(),
-                        },
-                    )
-                    .await
-                    .expect("merge during admission");
+                .merge_topic(
+                    target,
+                    self.admin.clone(),
+                    MergeForumTopicInput {
+                        operation_id: Uuid::new_v4(),
+                        source_topic_id: self.topic_id,
+                        reason: "Concurrent merge during exact admission".into(),
+                    },
+                )
+                .await
+                .expect("merge during admission");
                 ForumTopicAudiencePolicyService::new(self.db.clone())
                     .set(
                         request.tenant_id,

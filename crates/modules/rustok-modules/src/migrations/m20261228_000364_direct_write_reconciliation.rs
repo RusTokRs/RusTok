@@ -182,8 +182,89 @@ impl MigrationTrait for Migration {
                  CREATE TRIGGER module_direct_write_reconciliation_guard BEFORE INSERT OR UPDATE OR DELETE
                    ON module_artifact_data_direct_write_reconciliations FOR EACH ROW EXECUTE FUNCTION module_direct_write_reconciliation_guard();
                  CREATE TRIGGER module_direct_write_reconciliation_truncate_guard BEFORE TRUNCATE
-                   ON module_artifact_data_direct_write_reconciliations FOR EACH STATEMENT EXECUTE FUNCTION module_direct_write_reconciliation_guard();
-                 CREATE OR REPLACE FUNCTION module_artifact_data_physical_key_guard()
+                   ON module_artifact_data_direct_write_reconciliations FOR EACH STATEMENT EXECUTE FUNCTION module_direct_write_reconciliation_guard();"
+            )).await?;
+        } else {
+            db.execute_unprepared(&format!(
+                "CREATE TRIGGER module_direct_write_reconciliation_insert BEFORE INSERT
+                   ON module_artifact_data_direct_write_reconciliations WHEN NOT ({insert_ok})
+                   BEGIN SELECT RAISE(ABORT,'Direct write reconciliation is not eligible'); END;
+                 CREATE TRIGGER module_direct_write_reconciliation_update BEFORE UPDATE
+                   ON module_artifact_data_direct_write_reconciliations
+                   BEGIN SELECT RAISE(ABORT,'Direct write reconciliation is immutable'); END;
+                 CREATE TRIGGER module_direct_write_reconciliation_delete BEFORE DELETE
+                   ON module_artifact_data_direct_write_reconciliations
+                   BEGIN SELECT RAISE(ABORT,'Direct write reconciliation is immutable'); END;"
+            ))
+            .await?;
+        }
+        let eligible = match backend {
+            SupportedBackend::Postgres => format!(
+                "CASE WHEN ({RESTORE_ELIGIBLE}) THEN TRUE ELSE (({}) AND ({direct_eligible})) END",
+                complete_visibility_sql()
+            ),
+            SupportedBackend::Sqlite => format!("({RESTORE_ELIGIBLE}) OR ({direct_eligible})"),
+        };
+        replace_physical_guard(manager, backend, &eligible).await
+    }
+
+    async fn down(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        use sea_orm::{DbBackend, Statement};
+        let db = manager.get_connection();
+        let backend = SupportedBackend::new(manager.get_database_backend())?;
+        if backend == SupportedBackend::Postgres {
+            // Same lock order as the writer and up migration. Exclusive
+            // locks prevent concurrent receipt insertion or policy change
+            // between the global emptiness check and removing the journal.
+            db.execute_unprepared(
+                "LOCK TABLE module_artifact_data_physical_keys, module_artifact_data_direct_write_reconciliations IN ACCESS EXCLUSIVE MODE NOWAIT"
+            ).await?;
+            let row = db.query_one_raw(Statement::from_string(DbBackend::Postgres,
+                "SELECT NOT row_security_active('module_artifact_data_direct_write_reconciliations'::regclass) AND current_setting('transaction_isolation')='read committed' AS visible"
+            )).await?.ok_or_else(|| DbErr::Migration("Direct write rollback visibility is unknown".into()))?;
+            if !row.try_get::<bool>("", "visible")? {
+                return Err(DbErr::Migration(
+                    "Direct write rollback requires current, complete reconciliation visibility"
+                        .into(),
+                ));
+            }
+        }
+        // The migration runs transactionally. SQLite serializes the write
+        // upgrade; a competing committed writer invalidates the read snapshot.
+        let row = db.query_one_raw(Statement::from_string(
+            backend.db_backend(),
+            "SELECT EXISTS (SELECT 1 FROM module_artifact_data_direct_write_reconciliations) AS occupied"
+        )).await?.ok_or_else(|| DbErr::Migration("Direct write rollback occupancy is unknown".into()))?;
+        if row.try_get::<bool>("", "occupied")? {
+            return Err(DbErr::Migration(
+                "Direct write reconciliation and abandoned identities cannot be reopened safely"
+                    .into(),
+            ));
+        }
+        // Restore the prior guard before removing a relation it references.
+        // Never delete or reset physical allocations, including prior restore
+        // abandonments. This is reversible only before any direct receipt.
+        replace_physical_guard(manager, backend, RESTORE_ELIGIBLE).await?;
+        db.execute_unprepared("DROP TABLE module_artifact_data_direct_write_reconciliations")
+            .await?;
+        if backend == SupportedBackend::Postgres {
+            db.execute_unprepared("DROP FUNCTION module_direct_write_reconciliation_guard()")
+                .await?;
+        }
+        Ok(())
+    }
+}
+
+async fn replace_physical_guard(
+    manager: &SchemaManager<'_>,
+    backend: SupportedBackend,
+    eligible: &str,
+) -> Result<(), DbErr> {
+    let db = manager.get_connection();
+    match backend {
+        SupportedBackend::Postgres => {
+            db.execute_unprepared(&format!(
+                "CREATE OR REPLACE FUNCTION module_artifact_data_physical_key_guard()
                  RETURNS TRIGGER LANGUAGE plpgsql VOLATILE AS $$ BEGIN
                    IF TG_OP='INSERT' THEN
                      IF NEW.state='reserved' AND NEW.retired_at IS NULL AND NEW.abandoned_at IS NULL THEN RETURN NEW; END IF;
@@ -197,26 +278,17 @@ impl MigrationTrait for Migration {
                          THEN RETURN NEW;
                        ELSIF OLD.state='reserved' AND NEW.state='reserved' AND NEW.abandoned_at IS NOT NULL
                          AND NEW.retired_at IS NULL AND current_setting('transaction_isolation')='read committed'
-                         AND (CASE WHEN ({RESTORE_ELIGIBLE}) THEN TRUE
-                              ELSE (({visibility}) AND ({direct_eligible})) END) THEN RETURN NEW;
+                         AND ({eligible}) THEN RETURN NEW;
                        END IF;
                      END IF;
                    END IF;
                    RAISE EXCEPTION 'Physical object allocation is permanent' USING ERRCODE='23514';
                  END $$"
             )).await?;
-        } else {
+        }
+        SupportedBackend::Sqlite => {
             db.execute_unprepared(&format!(
-                "CREATE TRIGGER module_direct_write_reconciliation_insert BEFORE INSERT
-                   ON module_artifact_data_direct_write_reconciliations WHEN NOT ({insert_ok})
-                   BEGIN SELECT RAISE(ABORT,'Direct write reconciliation is not eligible'); END;
-                 CREATE TRIGGER module_direct_write_reconciliation_update BEFORE UPDATE
-                   ON module_artifact_data_direct_write_reconciliations
-                   BEGIN SELECT RAISE(ABORT,'Direct write reconciliation is immutable'); END;
-                 CREATE TRIGGER module_direct_write_reconciliation_delete BEFORE DELETE
-                   ON module_artifact_data_direct_write_reconciliations
-                   BEGIN SELECT RAISE(ABORT,'Direct write reconciliation is immutable'); END;
-                 DROP TRIGGER module_artifact_data_physical_key_update_guard;
+                "DROP TRIGGER module_artifact_data_physical_key_update_guard;
                  CREATE TRIGGER module_artifact_data_physical_key_update_guard BEFORE UPDATE ON module_artifact_data_physical_keys
                  WHEN NEW.storage_key IS NOT OLD.storage_key OR NEW.tenant_id IS NOT OLD.tenant_id
                    OR NEW.data_owner_id IS NOT OLD.data_owner_id OR NEW.namespace_instance_id IS NOT OLD.namespace_instance_id
@@ -226,16 +298,10 @@ impl MigrationTrait for Migration {
                         (OLD.state='reserved' AND NEW.state='published' AND NEW.retired_at IS NULL)
                         OR (OLD.state='published' AND NEW.state='published' AND NEW.retired_at IS NOT NULL)))
                      OR (OLD.state='reserved' AND NEW.state='reserved' AND NEW.retired_at IS NULL
-                        AND NEW.abandoned_at IS NOT NULL AND (({RESTORE_ELIGIBLE}) OR ({direct_eligible}))))
+                        AND NEW.abandoned_at IS NOT NULL AND ({eligible})))
                  BEGIN SELECT RAISE(ABORT,'Physical object allocation is permanent'); END"
             )).await?;
         }
-        Ok(())
     }
-
-    async fn down(&self, _: &SchemaManager) -> Result<(), DbErr> {
-        Err(DbErr::Migration(
-            "Direct write reconciliation and abandoned identities cannot be reopened safely".into(),
-        ))
-    }
+    Ok(())
 }

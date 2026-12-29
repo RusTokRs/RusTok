@@ -1210,11 +1210,7 @@ impl ForumContentMutation {
         Ok(map_category(category))
     }
 
-    async fn delete_forum_category(
-        &self,
-        ctx: &Context<'_>,
-        id: Uuid,
-    ) -> Result<bool> {
+    async fn delete_forum_category(&self, ctx: &Context<'_>, id: Uuid) -> Result<bool> {
         require_module_enabled(ctx, MODULE_SLUG).await?;
         let db = ctx.data::<DatabaseConnection>()?;
         let auth = require_forum_permission(

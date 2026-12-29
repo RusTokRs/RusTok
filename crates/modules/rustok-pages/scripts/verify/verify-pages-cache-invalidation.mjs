@@ -231,7 +231,7 @@ for (const marker of [
   requireMarker(enrichment, marker, "server runtime extension enrichment");
 }
 const enrichmentCall = dispatcher.indexOf(
-  "let extensions = enrich_runtime_extensions_after_event_start(ctx, extensions)",
+  "let extensions = enrich_runtime_extensions_after_event_start(ctx, registry, extensions)",
 );
 const dispatcherBuild = dispatcher.indexOf(
   "build_module_event_dispatcher(registry, bus, db, extensions.as_ref())",

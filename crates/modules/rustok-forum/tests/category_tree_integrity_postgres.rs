@@ -131,7 +131,11 @@ async fn postgres_rejects_self_parent_and_category_cycles() -> TestResult<()> {
             .await?;
 
         service
-            .archive_subtree(rustok_api::StorageScope::try_from(tenant_id)?, root.id, security.clone())
+            .archive_subtree(
+                rustok_api::StorageScope::try_from(tenant_id)?,
+                root.id,
+                security.clone(),
+            )
             .await?;
 
         let move_under_archived_err = service

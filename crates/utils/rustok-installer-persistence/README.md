@@ -66,10 +66,21 @@ the schema created by `rustok-migrations`.
   PostgreSQL endpoint and cluster/database identities, staged role digest and
   retained recovery archive digest, and a restore-rehearsal reference. It
   verifies the supplied files, holds a database-local read-only advisory
-  reservation against concurrent Core attempts, checks the empty target again
-  on the migration connection, and submits only one first-install rollout to the
-  Modules owner. It does not create a database, perform a restore, or start a
-  role. Its in-memory preparation gate is not automatic crash recovery.
+  reservation against concurrent Core attempts and checks the empty target
+  again on the migration connection. Once the shared executor has prepared
+  the exact signed instance layout, confirmation uses the existing bounded
+  no-replace native cache publisher to stage the verified monolith (or reuse
+  exact cached bytes) before the first owner schema write. The authenticated
+  operations release and supervisor preparation form one effective authority
+  window (later issuance, earlier expiry); private startup probes, the cache
+  transfer/publication and the owner transaction enforce it. An expired
+  operations release cannot be extended by longer-lived supervisor evidence.
+  A missing or invalid cache entry after confirmation blocks rollout; it is not repaired
+  after schema writes. The provider submits only one first-install rollout to
+  the Modules owner. The native agent separately claims, materializes and
+  reports its assignment. This provider does not create a database, perform a
+  restore, start a role, or claim health. Its in-memory preparation gate is
+  not automatic crash recovery.
 - Keep SeaORM and database concerns outside the neutral `rustok-installer`
   contracts and outside HTTP hosts.
 
@@ -239,6 +250,40 @@ before it can release the fixture's database retention obligation. The
 externally supplied managed Core pilot remains borrowed, not destroyed.
 The scoped Test utilities workflow compiles the fixture without running
 the heavy native/TLS/backup/restore scenarios.
+
+For the bounded prepared-only Core acceptance, provide an actual independently
+built Core `rustok-server` as `RUSTOK_NATIVE_STARTUP_PROBE_TEST_BINARY` without
+`RUSTOK_STOCK_INSTALL_CLI_BINARY`. Select `modules.browser-smoke.toml` and
+the exact pilot Core features (`redis-cache,mod-translation`), without default
+features. Supply the existing disposable PostgreSQL fixture administrator URL
+(`RUSTOK_PREPARED_CORE_TEST_ADMIN_URL`), PostgreSQL tools directory
+(`RUSTOK_PREPARED_CORE_TEST_PG_BIN`), built artifact controller
+(`RUSTOK_PREPARED_CORE_TEST_CONTROLLER`) and isolated mTLS identities
+(`RUSTOK_INSTALLER_CONTROLLER_TEST_TLS_DIR`). This directory must contain
+the test CA and server identities plus distinct `allowed.*` installer and
+`executor.*` agent client certificates and fingerprints.
+
+```sh
+cargo test --locked -p rustok-installer-persistence --no-default-features \
+  --test postgres_base_distribution_import \
+  prepared_core_submits_only_for_the_verified_postgres_target -- --ignored --exact --nocapture
+```
+
+The test copies the supplied monolith into private staging before its
+intentional tampering tests, signs its actual startup identity, verifies the
+same existing provider and checks one owner rollout for the signed image.
+It independently expires the supervisor preparation and the operations release
+while the exact private child is alive, confirms termination before any
+database schema or instance layout, and verifies the supervisor remains valid
+in the latter case. It verifies the installer alone populated the canonical native cache, refuses
+an unprepared layout or conflicting existing cache and refuses missing or
+tampered cache before rollout. The independent native agent then claims that
+same assignment over mTLS, materializes the exact bytes and performs its
+offline startup probe, durably reporting Prepared. Health and serving are
+still unobserved. A supplied binary is never overwritten. The process-only
+shell fixture remains the lightweight test
+when no image is supplied. The separate stock CLI branch is still the managed
+serving pilot, not part of the bounded preparation proof.
 
 ## Fixed installation identity
 
