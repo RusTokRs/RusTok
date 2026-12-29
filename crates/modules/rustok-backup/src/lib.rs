@@ -530,12 +530,14 @@ impl RecoveryLedger {
             // between this check and the insertion.
             tx.execute_unprepared("LOCK TABLE backup_control.operations IN ROW EXCLUSIVE MODE").await?;
             require_recovery_claims(&tx).await?;
-            if phase == RecoveryPhase::Reviewed {
+            let newly_reserved = if phase == RecoveryPhase::Reviewed {
                 tx.execute_raw(stmt("INSERT INTO backup_control.operations(operation_id,actor_id,reviewed_request_sha256,archive_sha256,target_release_receipt_digest,target_database,target_system_identifier,target_database_oid) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT DO NOTHING", [
                     binding.operation_id.into(), binding.actor_id.into(), binding.reviewed_request_sha256.clone().into(), binding.archive_sha256.clone().into(),
                     binding.target_release_receipt_digest.clone().into(), binding.target_database.clone().into(), binding.target_identity.system_identifier.clone().into(), i64::from(binding.target_identity.database_oid).into(),
-                ])).await?;
-            }
+                ])).await?.rows_affected() == 1
+            } else {
+                false
+            };
             let current = load_binding(&tx, binding.operation_id, true).await?.ok_or(
                 if phase == RecoveryPhase::Reviewed {
                     // Unique physical target already belongs to a different
@@ -546,18 +548,31 @@ impl RecoveryLedger {
                 }
             )?;
             if current != *binding { return Err(LedgerError::Conflict); }
+            // The operation row is locked. Validate the entire existing
+            // history before even an exact retry, not only the immediate
+            // predecessor. An empty existing claim is not a fresh claim.
+            let events = load_recovery_events(&tx, &current, newly_reserved).await?;
+            let index = usize::from(phase.ordinal() as u16) - 1;
             if let Some(digest) = predecessor {
-                let previous = load_event(&tx, binding.operation_id, phase.ordinal()-1).await?.ok_or(LedgerError::Prerequisite)?;
+                let previous = index.checked_sub(1).and_then(|prior| events.get(prior)).ok_or(LedgerError::Prerequisite)?;
                 if previous.evidence_sha256 != digest { return Err(LedgerError::Conflict); }
             }
-            if let Some(existing) = load_event(&tx, binding.operation_id, phase.ordinal()).await? {
+            if let Some(existing) = events.get(index) {
                 if existing.evidence_sha256 != evidence { return Err(LedgerError::Conflict); }
-                return Ok(existing);
+                return Ok(existing.clone());
             }
             tx.execute_raw(stmt("INSERT INTO backup_control.events(operation_id,phase,evidence_sha256) VALUES ($1,$2,$3)", [
                 binding.operation_id.into(), phase.ordinal().into(), evidence.to_owned().into(),
             ])).await?;
-            load_event(&tx, binding.operation_id, phase.ordinal()).await?.ok_or(LedgerError::Missing)
+            let persisted = load_recovery_events(&tx, &current, false).await?;
+            let added = persisted.get(index).ok_or(LedgerError::Missing)?;
+            if persisted.len() != events.len() + 1
+                || !persisted.starts_with(&events)
+                || added.evidence_sha256 != evidence
+            {
+                return Err(LedgerError::Conflict);
+            }
+            Ok(added.clone())
         }.await;
         match result {
             Ok(event) => {
@@ -584,30 +599,21 @@ impl RecoveryLedger {
             .await?;
         let result: Result<Option<RecoveryOperation>> = async {
             verify_pin(&tx, &self.pin).await?;
-            tx.execute_unprepared("LOCK TABLE backup_control.operations IN ACCESS SHARE MODE").await?;
+            tx.execute_unprepared("LOCK TABLE backup_control.operations IN ACCESS SHARE MODE")
+                .await?;
             require_recovery_claims(&tx).await?;
             let Some(binding) = load_binding(&tx, operation_id, false).await? else {
                 return Ok(None);
             };
             binding.validate(&self.pin)?;
-            let rows = tx.query_all_raw(stmt("SELECT phase,evidence_sha256,pg_catalog.to_char(recorded_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') AS recorded_at FROM backup_control.events WHERE operation_id=$1 ORDER BY phase", [operation_id.into()])).await?;
-            let events = rows
-                .into_iter()
-                .map(|row| event_from_row(&row))
-                .collect::<Result<Vec<_>>>()?;
-            if events.first().is_none_or(|event| event.evidence_sha256 != binding.reviewed_request_sha256)
-                || events.iter().enumerate().any(|(i, e)| {
-                    usize::from(e.phase.ordinal() as u16) != i + 1 || !valid_sha256(&e.evidence_sha256)
-                })
-            {
-                return Err(LedgerError::Conflict);
-            }
+            let events = load_recovery_events(&tx, &binding, false).await?;
             Ok(Some(RecoveryOperation {
                 binding,
                 events,
                 serving_authorized: false,
             }))
-        }.await;
+        }
+        .await;
         schedule::finish_tx(tx, result).await
     }
 
@@ -653,11 +659,29 @@ fn event_from_row(row: &QueryResult) -> Result<RecoveryEvent> {
     })
 }
 
-async fn load_event(
+/// Read the bounded, contiguous checkpoint history in the caller's
+/// transaction. Only the transaction that just inserted the claim may see
+/// an empty prefix; an existing empty claim requires reconciliation.
+async fn load_recovery_events(
     tx: &DatabaseTransaction,
-    id: Uuid,
-    phase: i16,
-) -> Result<Option<RecoveryEvent>> {
-    tx.query_one_raw(stmt("SELECT phase,evidence_sha256,pg_catalog.to_char(recorded_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') AS recorded_at FROM backup_control.events WHERE operation_id=$1 AND phase=$2", [id.into(), phase.into()]))
-        .await?.map(|row| event_from_row(&row)).transpose()
+    binding: &RecoveryOperationBinding,
+    newly_reserved: bool,
+) -> Result<Vec<RecoveryEvent>> {
+    let rows = tx.query_all_raw(stmt("SELECT phase,evidence_sha256,pg_catalog.to_char(recorded_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') AS recorded_at FROM backup_control.events WHERE operation_id=$1 ORDER BY phase LIMIT 4", [binding.operation_id.into()])).await?;
+    let events = rows
+        .into_iter()
+        .map(|row| event_from_row(&row))
+        .collect::<Result<Vec<_>>>()?;
+    if (events.is_empty() && !newly_reserved)
+        || events
+            .first()
+            .is_some_and(|event| event.evidence_sha256 != binding.reviewed_request_sha256)
+        || events.iter().enumerate().any(|(index, event)| {
+            usize::from(event.phase.ordinal() as u16) != index + 1
+                || !valid_sha256(&event.evidence_sha256)
+        })
+    {
+        return Err(LedgerError::Conflict);
+    }
+    Ok(events)
 }

@@ -153,9 +153,14 @@ system identifier + database OID) for one immutable operation. A different
 operation, archive, actor or changed target label cannot claim the same
 incarnation, including after Verified. A separate recovery must provision a
 new isolated database. The owner locks the immutable operation row before
-appending. Exact retries return the same record; conflicting identities or
-digest changes fail. The ordered status verifies the original Reviewed
-digest against the binding and never returns serving authority.
+appending. Reads, exact retries and all new checkpoints verify the entire
+bounded, contiguous history, including the original Reviewed digest against
+the immutable binding. An existing claim without its Reviewed record or
+with contradictory history is refused, not silently repaired; even a
+matching Migrated digest cannot advance such an operation to Verified.
+Only the transaction that creates the claim can append its first Reviewed
+checkpoint. The owner re-reads the persisted prefix before committing a new
+checkpoint. Status never returns serving authority.
 
 Fresh `init --confirm` includes the exclusive claim constraint. For an
 existing independently provisioned pre-claim control ledger, stop recovery
