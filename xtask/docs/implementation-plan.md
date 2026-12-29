@@ -2665,6 +2665,48 @@ process); the prior real Core binary evidence remains scoped to the
 Preparing acceptance above. Live Core health, convergence, stock CLI/agent
 serving and production admission remain separate.
 
+### First-install authority cannot outlive either independently signed grant
+
+The Prepared Core provider authenticates the signed operations-tool release at
+construction in addition to the existing exact-file and mTLS checks at the
+public deployment entry points. It uses the intersection of the supervisor
+preparation and tool release validity intervals for staged probes, bounded
+cache transfer and no-replace publication, target reservation/confirmation,
+and the Modules owner's transaction-clock first-install authorization. Once
+the owner accepts a rollout, subsequent agent reconciliation remains the
+separate owner-managed lifecycle, not a new installer authority.
+The shared installer also re-authenticates the signed base receipt after
+target confirmation and before owner schema creation; if it expired while
+confirming the prepared layout/database, return recovery-required without
+writing schema/session or importing a release.
+
+Actual targeted verification on fresh main
+`5bbb6316736a0769f7199bae75f654432359947b`:
+- `signed_bootstrap_authority_and_exact_owner_evidence_are_mandatory`
+  **1/1 PASS** (6.29s, nine cases including expiry during confirmation;
+  SHA-256 transcript
+  `af916a375fe9ca7d79e334990fa24617336dc70a44ae254e3bea75a7b6ffb564`).
+- `prepared_core_submits_only_for_the_verified_postgres_target`
+  **1/1 PASS** (27.65s, PostgreSQL 17.12,
+  SHA-256 transcript
+  `18c96b4c1773fce9cb97dd558336e11fe5d9bebd0b60da530eed58376423ff91`).
+  The actual separate mTLS controller executable
+  `a7fa31f9f14fae49f271ec2393e2bc684d3c6ca8a4f682dff37360051b74b6b1`
+  authenticated both independently signed release identities. Extending the
+  release expiry without signing was refused. The two independently expired
+  authority scenarios both settled the running private process before schema
+  or layout; the second supervisor remained valid after the operations
+  release expired. The regular path still produced one exact durable
+  Prepared assignment over mTLS, without health or serving evidence.
+- Scoped locked combined build of the two exact test targets and actual
+  controller binary passed (initial transcript
+  `59e165e0a4297e637fec395cb440cf813ff019685ff28067be4fac26d6c93abd`,
+  final transcript
+  `0897e3e26ecb2f717a4f0d9fe1d9c1e2e492d0ad10355e8a54d0dea60cfd2531`);
+  scoped formatting, locked metadata, staged diff and architecture guard
+  passed. The bounded process-only fixture is not real Core serving or
+  production admission; workspace-wide checks were left to CI.
+
 ### Flex donor profile (opt-in, conformity gate)
 
 The generated owner integration guide now points to the

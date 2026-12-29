@@ -710,6 +710,9 @@ sources. Use the reviewed manifest and separately bound
 `migration-source-report.json` for the real archive and full history
 candidate. This observation does not assert installed data, source/build
 provenance, current release authorization, or permission to restore.
+The [local Standard source binder](../../../xtask/README.md#bind-one-observed-standard-backup-composition)
+runs this observer on a selected freshly built CLI and attaches checked
+Git source evidence, without claiming a signed or historical build attestation.
 All authority flags are false.
 
 ### Bind a reviewed archive history to the signed target
@@ -760,3 +763,5 @@ schema exclusion fails.
 [Roundtrip 52251676681](https://github.com/RusTokRs/RusTok/actions/runs/52251676681) on `f5edd6a` passed all 38 exact targeted invocations and scoped formatting. The historical schema-only fixture verified fresh isolated import and two forward steps, preserved original rows, journal timestamps and object hash, and refused unexplained or forged contributors before database creation. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52251676681/artifacts/18031924272).
 
 [Installer CLI 52307134350](https://github.com/RusTokRs/RusTok/actions/runs/52307134350) on `34c0707` passed all 16 exact targeted invocations, including the separately signed actual linked Core review against a synthetic predecessor marker and an actual pending migration, exact old/deferred markers, rehashed contradiction refusal, stock base inspection/status and scoped formatting. This does not establish stock-to-stock captured source or standalone combined-command execution.
+
+[Installer CLI 52372034585](https://github.com/RusTokRs/RusTok/actions/runs/52372034585) on `27c25a3` passed all 16 exact targeted invocations and scoped formatting, including actual linked Core offline observation, deterministic exact registry/plan bytes and hashes, real archive reader and migration-name preview, signed target parity, empty registry and unsupported-option refusal, explicit-target descriptor, and stock signed base CLI dispatch. The observed journal is a fixture, not a physical stock capture; standalone observer and combined-command subprocess evidence remain separate.

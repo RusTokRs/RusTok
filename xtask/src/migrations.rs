@@ -64,6 +64,7 @@ pub fn run(args: &[String]) -> Result<()> {
         ],
         "source-inputs" => &["--commit", "--inputs", "--compare"],
         "bind-inventory" => &["--plan", "--inputs", "--side", "--dep-info", "--build-root"],
+        "bind-observed-inventory" => &["--commit", "--cli"],
         "discover-source-inputs" => &["--commit", "--inventory", "--dep-info", "--build-root"],
         "registry-inputs" => &["--plan", "--registry-cache", "--side"],
         _ => bail!("unknown migration command {command}"),
@@ -113,6 +114,11 @@ pub fn run(args: &[String]) -> Result<()> {
                 compiler_input,
             )
         }
+        "bind-observed-inventory" => source_inputs::bind_observed_inventory(
+            &root,
+            required("--commit")?,
+            Path::new(required("--cli")?),
+        ),
         "discover-source-inputs" => source_inputs::discover(
             &root,
             required("--commit")?,
@@ -140,6 +146,7 @@ fn help() -> Result<()> {
     println!(
         "cargo xtask migrations bind-inventory --plan FILE --inputs FILE [--side reference|candidate] [--dep-info FILE --build-root DIR]"
     );
+    println!("cargo xtask migrations bind-observed-inventory --commit SHA --cli FILE");
     println!(
         "cargo xtask migrations discover-source-inputs --commit SHA --inventory FILE --dep-info FILE --build-root DIR"
     );

@@ -464,6 +464,10 @@ where
         .confirm_distribution_target(&database.runtime, &preparation_request, &preparation)
         .await
         .map_err(InstallExecutionError::mark_recovery_required)?;
+    // Target confirmation may copy and hash large signed artifacts. A fresh
+    // bootstrap receipt that expired since layout preparation cannot authorize
+    // the first schema write. Layout/database preparation may already exist.
+    verify_fresh_bootstrap().map_err(InstallExecutionError::mark_recovery_required)?;
     ports
         .apply_owner_schema_for_plan(&database.runtime, &plan)
         .await

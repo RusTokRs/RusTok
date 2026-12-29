@@ -73,9 +73,12 @@
   and both files before the first owner write. Before target reservation and
   again before rollout it uses the shared private native startup probe on
   the exact staged monolith, compares its fresh nonce and actual linked
-  composition to the signed topology, and settles the child even if the
-  preparation expires. The probe has no database credentials or serving
-  authority. Once the shared executor commits the exact signed instance
+  composition to the signed topology, and settles the child if either the
+  supervisor preparation or the signed operations-tool release expires.
+  The later issuance and earlier expiry bind all preparation/cache stages and
+  the Modules owner's transaction-clock rollout authorization; accepting a
+  rollout does not itself activate the role. The probe has no database
+  credentials or serving authority. Once the shared executor commits the exact signed instance
   layout, target confirmation stages the verified monolith through the
   existing bounded no-replace native deployment cache publisher; identical
   bytes may be reused, conflicting entries are never repaired. It rechecks

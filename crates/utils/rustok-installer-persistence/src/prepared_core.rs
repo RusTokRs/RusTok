@@ -22,7 +22,7 @@ use rustok_modules::{
     ModuleStaticDistributionRolloutStatus, ModuleStaticDistributionTopologyResolveError,
     ModuleStaticDistributionTopologyResolver, ModuleStaticDistributionTopologySnapshot,
     ModuleStaticNativeLaunchAuthorizationCommand, ModuleStaticNativeLaunchPlan,
-    module_static_distribution_topology_digest,
+    VerifiedOperationsToolRelease, module_static_distribution_topology_digest,
 };
 use sea_orm::{
     AccessMode, ConnectOptions, ConnectionTrait, Database, DatabaseBackend, DatabaseConnection,
@@ -365,11 +365,12 @@ impl InstallerDeployment {
         controller: GrpcInstallerController,
         rollout_timeout: Duration,
     ) -> Result<Self, InstallExecutionError> {
+        let operations = tools.verify_release(Utc::now())?;
         let provider = PreparedCoreDeployment::new(
             preparation,
             supervisor_public_key,
             files,
-            tools.release.payload.release_id,
+            &operations,
             rollout_timeout,
         )?;
         Ok(Self::new(Arc::new(provider), tools, controller))
@@ -380,6 +381,10 @@ struct PreparedCoreDeployment {
     payload: CoreInstallPreparationPayload,
     evidence_digest: String,
     files: PreparedCoreFiles,
+    // Both independently authenticated documents must remain current until
+    // the owner has durably accepted the first-install rollout.
+    authority_issued_at: DateTime<Utc>,
+    authority_expires_at: DateTime<Utc>,
     rollout_timeout: Duration,
     session: Mutex<Option<LeasedCoreSession>>,
 }
@@ -405,13 +410,14 @@ impl PreparedCoreDeployment {
         preparation: CoreInstallPreparation,
         key: &str,
         files: PreparedCoreFiles,
-        operations_release_id: Uuid,
+        operations: &VerifiedOperationsToolRelease,
         rollout_timeout: Duration,
     ) -> Result<Self, InstallExecutionError> {
         let evidence_digest = preparation.verify_trusted_signature(key)?;
         let payload = preparation.payload;
-        if operations_release_id.is_nil()
-            || payload.operations_release_id != operations_release_id
+        let operations = operations.payload();
+        if operations.release_id.is_nil()
+            || payload.operations_release_id != operations.release_id
             || !files.monolith.is_absolute()
             || !files.recovery_backup.is_absolute()
             || rollout_timeout.is_zero()
@@ -421,10 +427,20 @@ impl PreparedCoreDeployment {
                 "Core preparation identity, paths, policy, or validity is invalid",
             ));
         }
+        let authority_issued_at = payload.issued_at.max(operations.issued_at);
+        let authority_expires_at = payload.expires_at.min(operations.expires_at);
+        let now = Utc::now();
+        if now < authority_issued_at || now >= authority_expires_at {
+            return Err(error(
+                "Core preparation and operations-tool authority are not current",
+            ));
+        }
         Ok(Self {
             payload,
             evidence_digest,
             files,
+            authority_issued_at,
+            authority_expires_at,
             rollout_timeout,
             session: Mutex::new(None),
         })
@@ -432,8 +448,10 @@ impl PreparedCoreDeployment {
 
     fn require_current(&self) -> Result<(), InstallExecutionError> {
         let now = Utc::now();
-        if self.payload.issued_at > now || self.payload.expires_at <= now {
-            return Err(error("Core preparation evidence is not current"));
+        if self.authority_issued_at > now || self.authority_expires_at <= now {
+            return Err(error(
+                "Core preparation or operations-tool authority is not current",
+            ));
         }
         Ok(())
     }
@@ -588,9 +606,11 @@ impl PreparedCoreDeployment {
         if present {
             return Ok(());
         }
-        let remaining = (self.payload.expires_at - Utc::now())
+        let remaining = (self.authority_expires_at - Utc::now())
             .to_std()
-            .map_err(|_| error("Core preparation expired before cache staging"))?;
+            .map_err(|_| {
+                error("Core preparation or operations-tool authority expired before cache staging")
+            })?;
         let transfer = timeout(remaining.min(Duration::from_secs(300)), async {
             let mut source = tokio::fs::File::open(&self.files.monolith)
                 .await
@@ -633,12 +653,12 @@ impl PreparedCoreDeployment {
         self.require_current()?;
         // An expired/cancelled caller may leave only a verified inert entry;
         // the shared publisher cannot overwrite another file or admit a role.
-        let issued_at = self.payload.issued_at;
-        let expires_at = self.payload.expires_at;
+        let issued_at = self.authority_issued_at;
+        let expires_at = self.authority_expires_at;
         tokio::task::spawn_blocking(move || {
             let now = Utc::now();
             if now < issued_at || now >= expires_at {
-                return Err(error("Core preparation expired before cache publication"));
+                return Err(error("Core preparation or operations-tool authority expired before cache publication"));
             }
             transfer
                 .publish()
@@ -674,7 +694,7 @@ impl PreparedCoreDeployment {
             self.files.monolith.clone(),
             request,
             composition,
-            self.payload.expires_at,
+            self.authority_expires_at,
         )
         .await?;
         self.require_current()
@@ -728,6 +748,7 @@ impl InstallDeploymentPort<DatabaseConnection> for PreparedCoreDeployment {
                 ));
             }
             self.check_target(&stored.lease, true).await?;
+            self.require_current()?;
             return Ok(stored.prepared.evidence.clone());
         }
         let lease = timeout(
@@ -869,8 +890,8 @@ impl InstallDeploymentPort<DatabaseConnection> for PreparedCoreDeployment {
         let owner = ModuleControlPlane::new(db.clone()).static_distribution_rollout(
             PreparedCoreAuthority {
                 command: command.clone(),
-                issued_at: self.payload.issued_at,
-                expires_at: self.payload.expires_at,
+                issued_at: self.authority_issued_at,
+                expires_at: self.authority_expires_at,
             },
             PreparedCoreTopology {
                 release_id: self.payload.distribution_release_id,
@@ -911,8 +932,8 @@ impl InstallDeploymentPort<DatabaseConnection> for PreparedCoreDeployment {
     }
 }
 
-/// One process-only observation under the already authenticated supervisor
-/// expiry. It is not readiness, a release admission or a second writer.
+/// One process-only observation under the earlier expiry of the authenticated
+/// supervisor preparation and operations-tool release. It is not readiness, a release admission or a second writer.
 #[cfg(any(target_os = "linux", windows))]
 async fn verify_staged_core_probe(
     artifact: PathBuf,
@@ -922,9 +943,9 @@ async fn verify_staged_core_probe(
 ) -> Result<(), InstallExecutionError> {
     use rustok_runtime::{NativeStartupProbe, snapshot_staged_native_role_for_probe};
     let started = tokio::time::Instant::now();
-    let remaining = (expires_at - Utc::now())
-        .to_std()
-        .map_err(|_| error("Core preparation expired before the native probe"))?;
+    let remaining = (expires_at - Utc::now()).to_std().map_err(|_| {
+        error("Core preparation or operations-tool authority expired before the native probe")
+    })?;
     let deadline = started
         .checked_add(remaining)
         .ok_or_else(|| error("Core preparation native probe deadline is invalid"))?;
@@ -937,7 +958,9 @@ async fn verify_staged_core_probe(
     .map_err(|_| error("Core staged native image verification did not complete"))?
     .map_err(|_| error("Core staged native image differs from signed preparation"))?;
     if tokio::time::Instant::now() >= deadline || Utc::now() >= expires_at {
-        return Err(error("Core preparation expired before the native probe"));
+        return Err(error(
+            "Core preparation or operations-tool authority expired before the native probe",
+        ));
     }
     let mut probe = NativeStartupProbe::start(snapshot)
         .await
@@ -952,8 +975,8 @@ async fn verify_staged_core_probe(
     };
     let observed = tokio::select! {
         biased;
-        _ = tokio::time::sleep_until(deadline) => Err(error("Core preparation expired during the native probe")),
-        _ = expired => Err(error("Core preparation expired during the native probe")),
+        _ = tokio::time::sleep_until(deadline) => Err(error("Core preparation or operations-tool authority expired during the native probe")),
+        _ = expired => Err(error("Core preparation or operations-tool authority expired during the native probe")),
         result = probe.observe() => result.map_err(|_| error("Core staged native probe failed")),
     };
     // Observation can time out or be cancelled at expiry; the same owned
@@ -964,7 +987,9 @@ async fn verify_staged_core_probe(
         .map_err(|_| error("Core native probe termination was not confirmed"))?;
     let response = observed?;
     if tokio::time::Instant::now() >= deadline || Utc::now() >= expires_at {
-        return Err(error("Core preparation expired during the native probe"));
+        return Err(error(
+            "Core preparation or operations-tool authority expired during the native probe",
+        ));
     }
     if response.composition_revision != composition.revision
         || response.composition_hash != composition.hash

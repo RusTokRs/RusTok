@@ -5199,3 +5199,450 @@ async fn scheduled_capture_publishes_actual_archive_once() {
         })
     );
 }
+
+/// Real stock CLI source evidence, fresh Core journal and a separately linked
+/// Digital Case reviewer. The import and file restore are physical; executing
+/// the deferred target data migrations still requires a separately signed permit.
+#[test]
+#[ignore = "requires two stock binaries, bound reports and two independent CI-only PostgreSQL clusters"]
+fn stock_core_archive_imports_and_reviews_on_digital_case() {
+    use std::collections::BTreeSet;
+
+    assert_eq!(std::env::var("CI").ok().as_deref(), Some("true"));
+    assert_eq!(
+        std::env::var("RUSTOK_BACKUP_STOCK_CI").ok().as_deref(),
+        Some("1")
+    );
+    let revision = std::env::var("GITHUB_SHA").unwrap();
+    let core_migrator = std::env::var("RUSTOK_BACKUP_STOCK_CORE_MIGRATOR").unwrap();
+    let target_migrator = std::env::var("RUSTOK_BACKUP_STOCK_DIGITAL_MIGRATOR").unwrap();
+    assert_ne!(
+        digest(&fs::read(&core_migrator).unwrap()),
+        digest(&fs::read(&target_migrator).unwrap())
+    );
+    let root = tempfile::tempdir().unwrap();
+    let source = root.path().join("core");
+    let target = root.path().join("digital-case");
+    let stage = |dir: &Path, report_env: &str, manifest: &str| -> Value {
+        fs::create_dir(dir).unwrap();
+        let report_bytes = fs::read(std::env::var(report_env).unwrap()).unwrap();
+        let report: Value = serde_json::from_slice(&report_bytes).unwrap();
+        assert_eq!(report["commit"], revision);
+        assert_eq!(report["evidence_kind"], "observed-standard-cli");
+        assert_eq!(report["historical_compiler_reads_verified"], false);
+        for flag in [
+            "restore_authorized",
+            "execution_authorized",
+            "serving_authorized",
+        ] {
+            assert_eq!(report[flag], false);
+        }
+        let observation = &report["observation"];
+        for (file, field, checksum) in [
+            (
+                "module-registry.json",
+                "module_registry_json",
+                "module_registry_sha256",
+            ),
+            (
+                "migration-plan.json",
+                "migration_plan_json",
+                "target_inventory_sha256",
+            ),
+        ] {
+            let bytes = observation[field].as_str().unwrap().as_bytes();
+            assert_eq!(digest(bytes), observation[checksum]);
+            fs::write(dir.join(file), bytes).unwrap();
+        }
+        assert_eq!(
+            report["inventory_sha256"],
+            observation["target_inventory_sha256"]
+        );
+        let coverage = &report["coverage"];
+        let entries = report["entries"].as_array().unwrap();
+        assert!(!entries.is_empty());
+        for key in [
+            "inventory_steps",
+            "declared_source_steps",
+            "local_link_checked_steps",
+        ] {
+            assert_eq!(coverage[key], entries.len());
+        }
+        assert_eq!(coverage["transitive_build_inputs_verified"], false);
+        fs::write(dir.join("migration-source-report.json"), report_bytes).unwrap();
+        fs::copy(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../..")
+                .join(manifest),
+            dir.join("modules.toml"),
+        )
+        .unwrap();
+        report
+    };
+    let source_report = stage(
+        &source,
+        "RUSTOK_BACKUP_STOCK_CORE_REPORT",
+        "modules.browser-smoke.toml",
+    );
+    let target_report = stage(
+        &target,
+        "RUSTOK_BACKUP_STOCK_DIGITAL_REPORT",
+        "modules.digital-case.toml",
+    );
+    assert_ne!(
+        source_report["executable_sha256"],
+        target_report["executable_sha256"]
+    );
+    let inventory_names = |report: &Value| {
+        let plan: Value = serde_json::from_str(
+            report["observation"]["migration_plan_json"]
+                .as_str()
+                .unwrap(),
+        )
+        .unwrap();
+        plan["migrations"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|name| name.as_str().unwrap().to_owned())
+            .collect::<BTreeSet<_>>()
+    };
+    let source_names = inventory_names(&source_report);
+    let target_names = inventory_names(&target_report);
+    let marker = |names: &BTreeSet<String>| {
+        let markers: Vec<_> = names
+            .iter()
+            .filter(|name| name.starts_with("m20250101_000000_bind_standard_scope_"))
+            .collect();
+        assert_eq!(markers.len(), 1);
+        markers[0].as_str().to_owned()
+    };
+    let source_marker = marker(&source_names);
+    let target_marker = marker(&target_names);
+    assert_ne!(source_marker, target_marker);
+    assert_eq!(
+        source_names
+            .difference(&target_names)
+            .cloned()
+            .collect::<Vec<_>>(),
+        [source_marker.clone()]
+    );
+    let pending: BTreeSet<_> = target_names
+        .difference(&source_names)
+        .filter(|name| name.as_str() != target_marker.as_str())
+        .cloned()
+        .collect();
+    assert!(!pending.is_empty());
+
+    let cluster = |port| {
+        sql(
+            port,
+            "postgres",
+            "postgres",
+            "SELECT system_identifier FROM pg_control_system()",
+        )
+    };
+    assert_ne!(cluster(SOURCE), cluster(TARGET));
+    for port in [SOURCE, TARGET] {
+        assert_eq!(
+            sql(
+                port,
+                "postgres",
+                "postgres",
+                "SELECT current_setting('server_version_num')::integer / 10000"
+            ),
+            "16"
+        );
+    }
+    sql(
+        SOURCE,
+        "postgres",
+        "postgres",
+        "CREATE ROLE stock_backup LOGIN NOSUPERUSER PASSWORD 'backup-fixture-only'",
+    );
+    sql(
+        SOURCE,
+        "postgres",
+        "postgres",
+        "CREATE DATABASE stock_core_source OWNER stock_backup TEMPLATE template0",
+    );
+    sql(
+        TARGET,
+        "postgres",
+        "postgres",
+        "CREATE ROLE stock_restore LOGIN NOSUPERUSER CREATEDB PASSWORD 'backup-fixture-only'",
+    );
+    sql(
+        TARGET,
+        "postgres",
+        "postgres",
+        "GRANT EXECUTE ON FUNCTION pg_catalog.pg_control_system() TO stock_restore",
+    );
+    let source_db = "stock_core_source";
+    success(
+        command(&core_migrator, SOURCE, "stock_backup", source_db)
+            .env("DATABASE_URL", url(SOURCE, "stock_backup", source_db))
+            .arg("up")
+            .output()
+            .unwrap(),
+        "actual stock Core fresh migration",
+    );
+    let journal = |port, user, db| {
+        sql(
+            port,
+            user,
+            db,
+            "SELECT version, applied_at FROM public.seaql_migrations ORDER BY version",
+        )
+    };
+    let captured = journal(SOURCE, "stock_backup", source_db);
+    assert_eq!(
+        captured
+            .lines()
+            .map(|line| line.split_once('|').unwrap().0.to_owned())
+            .collect::<BTreeSet<_>>(),
+        source_names
+    );
+    const TENANT: &str = "2b6b99a4-4b69-4ea0-95c1-82d1d9e98dcb";
+    let object = b"stock core captured object";
+    let object_hash = digest(object);
+    sql(
+        SOURCE,
+        "stock_backup",
+        source_db,
+        &format!(
+            "INSERT INTO tenants(id,name,slug,settings) VALUES ('{TENANT}','stock historical','stock-fixture','{{\"backup_fixture_sha256\":\"{object_hash}\"}}')"
+        ),
+    );
+    fs::create_dir(source.join("objects")).unwrap();
+    fs::write(source.join("objects/00000000"), object).unwrap();
+    fs::write(source.join("capture.json"), serde_json::to_vec(&json!({
+        "postgres_major":16,"objects":[{"store":"media","key":"restore/stock.bin","source_version":null}]
+    })).unwrap()).unwrap();
+    let archive = root.path().join("stock.tar");
+    success(
+        invoke(
+            SOURCE,
+            "stock_backup",
+            source_db,
+            &[
+                "capture",
+                "--writers-drained",
+                path(&source),
+                path(&archive),
+            ],
+        ),
+        "capture physically migrated Core data",
+    );
+    let archive_sha = digest(&fs::read(&archive).unwrap());
+    sql(
+        SOURCE,
+        "stock_backup",
+        source_db,
+        &format!("UPDATE tenants SET name='post-capture' WHERE id='{TENANT}'"),
+    );
+    let manifest = target.join("modules.toml");
+    let manifest_sha = digest(&fs::read(&manifest).unwrap());
+    let plan = target.join("migration-plan.json");
+    let before_count = sql(
+        TARGET,
+        "postgres",
+        "postgres",
+        "SELECT count(*) FROM pg_database WHERE datname LIKE 'rustok_restore_%'",
+    );
+    let candidate_bytes = success(
+        invoke(
+            TARGET,
+            "stock_restore",
+            "nonexistent_preimport_database",
+            &[
+                "preview-restored-history",
+                "--standard-scope-full",
+                "--archive-sha256",
+                &archive_sha,
+                path(&archive),
+                path(&manifest),
+                path(&plan),
+                path(&target),
+            ],
+        ),
+        "pre-import stock scope review from verified archive",
+    );
+    let candidate = RestoredHistoryCandidate::read(candidate_bytes.as_bytes()).unwrap();
+    assert!(candidate.request.excluded_modules.is_empty());
+    assert_eq!(candidate.request.captured.len(), source_names.len());
+    assert_eq!(
+        candidate
+            .request
+            .steps
+            .iter()
+            .cloned()
+            .collect::<BTreeSet<_>>(),
+        pending
+    );
+    let candidate_path = root.path().join("candidate.json");
+    fs::write(&candidate_path, candidate_bytes).unwrap();
+    let linked_review: Value = serde_json::from_str(&success(
+        command(
+            &target_migrator,
+            TARGET,
+            "stock_restore",
+            "nonexistent_preimport_database",
+        )
+        .args([
+            "review-restored-history",
+            "--schema",
+            "standard",
+            "--archive-sha256",
+            &archive_sha,
+            "--target-manifest-sha256",
+            &manifest_sha,
+            "--acknowledge",
+            &candidate.acknowledgement_sha256,
+            path(&candidate_path),
+        ])
+        .output()
+        .unwrap(),
+        "actual Digital Case migration review without a database URL",
+    ))
+    .unwrap();
+    assert_eq!(
+        linked_review["migration_plan"]["pending"],
+        json!(candidate.request.steps)
+    );
+    assert_eq!(
+        linked_review["migration_plan"]["retained_source_binding"]["version"],
+        source_marker
+    );
+    assert_eq!(
+        linked_review["migration_plan"]["deferred_target_binding"],
+        target_marker
+    );
+    assert_eq!(linked_review["execution_authorized"], false);
+    assert_eq!(
+        sql(
+            TARGET,
+            "postgres",
+            "postgres",
+            "SELECT count(*) FROM pg_database WHERE datname LIKE 'rustok_restore_%'"
+        ),
+        before_count
+    );
+
+    let parent = root.path().join("isolated");
+    fs::create_dir(&parent).unwrap();
+    let import: Value = serde_json::from_str(&success(
+        invoke(
+            TARGET,
+            "stock_restore",
+            "postgres",
+            &[
+                "restore-db-full",
+                "--isolated-target",
+                "--trusted-archive",
+                "--acknowledge",
+                &candidate.request.import_acknowledgement_sha256,
+                path(&archive),
+                path(&parent),
+                path(&manifest),
+            ],
+        ),
+        "physical reviewed full stock import",
+    ))
+    .unwrap();
+    assert_eq!(import["outcome"], "isolated_full_database_import");
+    assert_eq!(import["migration_authorized"], false);
+    assert_eq!(import["serving_authorized"], false);
+    let restored_db = import["database"].as_str().unwrap();
+    let stage_dir = PathBuf::from(import["staging"].as_str().unwrap());
+    assert_eq!(journal(TARGET, "stock_restore", restored_db), captured);
+    assert_eq!(
+        sql(
+            TARGET,
+            "stock_restore",
+            restored_db,
+            &format!(
+                "SELECT name || '|' || (settings->>'backup_fixture_sha256') FROM tenants WHERE id='{TENANT}'"
+            )
+        ),
+        format!("stock historical|{object_hash}")
+    );
+    let local = success(
+        invoke(
+            TARGET,
+            "stock_restore",
+            "postgres",
+            &["restore-local-storage", path(&archive), path(&parent)],
+        ),
+        "restore actual stock archive object",
+    );
+    assert_eq!(
+        fs::read(PathBuf::from(local.trim()).join("restore/stock.bin")).unwrap(),
+        object
+    );
+    assert_eq!(
+        sql(
+            SOURCE,
+            "stock_backup",
+            source_db,
+            &format!("SELECT name FROM tenants WHERE id='{TENANT}'")
+        ),
+        "post-capture"
+    );
+    let scope_bytes = success(
+        invoke(
+            TARGET,
+            "stock_restore",
+            "postgres",
+            &[
+                "prepare-standard-scope-review",
+                "--full",
+                path(&archive),
+                path(&stage_dir),
+                path(&manifest),
+                path(&plan),
+                path(&target),
+            ],
+        ),
+        "review independently imported stock journal",
+    );
+    let scope = RestoredPhasePreview::read(scope_bytes.as_bytes()).unwrap();
+    assert_eq!(scope.request.phase.captured, candidate.request.captured);
+    assert_eq!(scope.request.phase.steps, candidate.request.steps);
+    let scope_path = root.path().join("scope.json");
+    fs::write(&scope_path, scope_bytes).unwrap();
+    let receipt_review: Value = serde_json::from_str(&success(
+        command(
+            &target_migrator,
+            TARGET,
+            "stock_restore",
+            "nonexistent_preimport_database",
+        )
+        .args([
+            "review-standard-scope",
+            "--acknowledge",
+            &scope.acknowledgement_sha256,
+            path(&scope_path),
+        ])
+        .output()
+        .unwrap(),
+        "actual Digital Case receipt-bound migration review",
+    ))
+    .unwrap();
+    assert_eq!(
+        receipt_review["migration_plan"],
+        linked_review["migration_plan"]
+    );
+    assert_eq!(receipt_review["execution_authorized"], false);
+    assert_eq!(journal(TARGET, "stock_restore", restored_db), captured);
+    println!(
+        "stock-backup-roundtrip: {}",
+        json!({
+            "scope":"actual-core-to-digital-case-import-and-linked-review",
+            "revision":revision,"captured_migrations":source_names.len(),
+            "pending_migrations":pending.len(),"object_bytes":object.len(),
+            "post_capture_source_data_preserved":true,"captured_journal_preserved":true,
+            "linked_review_matches_receipt":true,"migration_authorized":false,"serving_authorized":false
+        })
+    );
+}

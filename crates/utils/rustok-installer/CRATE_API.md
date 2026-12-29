@@ -77,7 +77,7 @@
 - Required Port Traits:
   - `InstallDatabasePort`: Prepares target DB connection and runtime handle.
   - `InstallSchemaPort<R>`: Reports compile-time delivery capability; applies the plan-selected bootstrap owner schema, then canonical remaining schema. Unsupported delivery fails before layout or database mutation.
-  - `InstallBootstrapPort<R>`: Imports the independently signed base distribution receipt through its sole owner. The shared executor authenticates fresh-target receipts before layout or database mutation, reads back the exact current imported binding after the remaining schema, records the descriptive binding with the preflight receipt, and rechecks it immediately before the rollout. Missing or replaced evidence after schema requires recovery; an already admitted plan has no bootstrap import or readback.
+  - `InstallBootstrapPort<R>`: Imports the independently signed base distribution receipt through its sole owner. The shared executor authenticates fresh-target receipts before layout or database mutation and again after target confirmation before owner schema creation (expiry there requires recovery without schema writes), reads back the exact current imported binding after the remaining schema, records the descriptive binding with the preflight receipt, and rechecks it immediately before the rollout. Missing or replaced evidence after schema requires recovery; an already admitted plan has no bootstrap import or readback.
   - `InstallPersistencePort<R>`: Manages durable sessions, locks, receipts, and state transitions.
   - `InstallSeedPort<R>`: Applies initial seed profile.
   - `InstallAdminPort<R>`: Provisions the super-admin user.

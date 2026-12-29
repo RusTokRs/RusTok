@@ -70,8 +70,12 @@ the schema created by `rustok-migrations`.
   again on the migration connection. Once the shared executor has prepared
   the exact signed instance layout, confirmation uses the existing bounded
   no-replace native cache publisher to stage the verified monolith (or reuse
-  exact cached bytes) before the first owner schema write. A missing or
-  invalid cache entry after confirmation blocks rollout; it is not repaired
+  exact cached bytes) before the first owner schema write. The authenticated
+  operations release and supervisor preparation form one effective authority
+  window (later issuance, earlier expiry); private startup probes, the cache
+  transfer/publication and the owner transaction enforce it. An expired
+  operations release cannot be extended by longer-lived supervisor evidence.
+  A missing or invalid cache entry after confirmation blocks rollout; it is not repaired
   after schema writes. The provider submits only one first-install rollout to
   the Modules owner. The native agent separately claims, materializes and
   reports its assignment. This provider does not create a database, perform a
@@ -268,7 +272,10 @@ cargo test --locked -p rustok-installer-persistence --no-default-features \
 The test copies the supplied monolith into private staging before its
 intentional tampering tests, signs its actual startup identity, verifies the
 same existing provider and checks one owner rollout for the signed image.
-It verifies the installer alone populated the canonical native cache, refuses
+It independently expires the supervisor preparation and the operations release
+while the exact private child is alive, confirms termination before any
+database schema or instance layout, and verifies the supervisor remains valid
+in the latter case. It verifies the installer alone populated the canonical native cache, refuses
 an unprepared layout or conflicting existing cache and refuses missing or
 tampered cache before rollout. The independent native agent then claims that
 same assignment over mTLS, materializes the exact bytes and performs its

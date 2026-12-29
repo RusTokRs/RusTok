@@ -1,7 +1,14 @@
-use super::{check_commit, inventory::read_inventory, local_links, write_report};
-use crate::migrations::{digest, git, read_source, safe_relative, snapshot_git_files};
+use super::{
+    check_commit,
+    inventory::{Export, read_inventory},
+    local_links, write_report,
+};
+use crate::migrations::{
+    SourceSnapshot, digest, git, read_source, safe_relative, snapshot_git_files,
+};
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::Path,
@@ -20,7 +27,7 @@ struct Declaration {
 }
 
 #[derive(Serialize)]
-struct Declarations {
+pub(super) struct Declarations {
     schema_version: u32,
     entries: Vec<Declaration>,
 }
@@ -38,7 +45,15 @@ pub(in crate::migrations) fn compiler_sources(
     bytes: &[u8],
     build_root: &str,
 ) -> Result<(CompilerSources, BTreeSet<String>)> {
-    let (paths, outside) = read_dep_info(bytes, build_root)?;
+    compiler_sources_for(bytes, build_root, "export-migration-plan")
+}
+
+pub(super) fn compiler_sources_for(
+    bytes: &[u8],
+    build_root: &str,
+    binary: &str,
+) -> Result<(CompilerSources, BTreeSet<String>)> {
+    let (paths, outside) = read_dep_info_for(bytes, build_root, binary)?;
     let evidence = CompilerSources {
         dep_info_sha256: digest(bytes),
         workspace_paths_sha256: digest(&serde_json::to_vec(&paths)?),
@@ -58,7 +73,43 @@ pub(in crate::migrations) fn discover(
     check_commit(root, commit)?;
     let inventory = read_inventory(&read_source(&root.join(inventory_path))?)?;
     let dep_info = read_source(&root.join(dep_info_path))?;
-    let (observed, outside) = read_dep_info(&dep_info, build_root)?;
+    let (evidence, observed) = compiler_sources(&dep_info, build_root)?;
+    let (output, _, unresolved, checkable) = collect_declarations(
+        root,
+        commit,
+        &inventory,
+        &observed,
+        evidence.outside_workspace_paths,
+    )?;
+    write_report(&output)?;
+    require_complete(&output, unresolved, checkable)
+}
+
+pub(super) fn discover_observed(
+    root: &Path,
+    commit: &str,
+    inventory: &Export,
+    evidence: &CompilerSources,
+    observed: &BTreeSet<String>,
+) -> Result<(Declarations, SourceSnapshot)> {
+    let (output, snapshot, unresolved, checkable) = collect_declarations(
+        root,
+        commit,
+        inventory,
+        observed,
+        evidence.outside_workspace_paths,
+    )?;
+    require_complete(&output, unresolved, checkable)?;
+    Ok((output, snapshot))
+}
+
+fn collect_declarations(
+    root: &Path,
+    commit: &str,
+    inventory: &Export,
+    observed: &BTreeSet<String>,
+    outside: usize,
+) -> Result<(Declarations, SourceSnapshot, usize, usize)> {
     let tree = git(
         root,
         &["ls-tree", "-rz", "--full-tree", "--name-only", commit],
@@ -71,7 +122,7 @@ pub(in crate::migrations) fn discover(
         .collect();
     let paths = tracked.iter().map(String::as_str).collect();
     let mut blobs = BTreeMap::new();
-    snapshot_git_files(root, commit, None, Some(&paths), |path, bytes| {
+    let snapshot = snapshot_git_files(root, commit, None, Some(&paths), |path, bytes| {
         blobs.insert(path.to_owned(), bytes);
     })?;
     let roots = migration_roots(&blobs)?;
@@ -81,8 +132,13 @@ pub(in crate::migrations) fn discover(
     };
     let mut unresolved = 0;
     let mut checkable = 0;
-    for migration in inventory.migrations {
-        let Some(paths) = roots.get(&migration) else {
+    for (migration, entry) in inventory.migrations.iter().zip(&inventory.entries) {
+        let binding_root = standard_binding_root(migration, entry, &blobs)?;
+        ensure!(
+            binding_root.is_none() || !roots.contains_key(migration),
+            "ambiguous dynamic Standard binding source"
+        );
+        let Some(paths) = roots.get(migration).or(binding_root.as_ref()) else {
             eprintln!("{migration}: no matching Rust name declaration in the compiled source list");
             unresolved += 1;
             continue;
@@ -104,7 +160,7 @@ pub(in crate::migrations) fn discover(
             }
         };
         output.entries.push(Declaration {
-            migration,
+            migration: migration.clone(),
             files,
             entrypoints,
         });
@@ -115,7 +171,10 @@ pub(in crate::migrations) fn discover(
         tracked.len(),
         observed.len() - tracked.len()
     );
-    write_report(&output)?;
+    Ok((output, snapshot, unresolved, checkable))
+}
+
+fn require_complete(output: &Declarations, unresolved: usize, checkable: usize) -> Result<()> {
     ensure!(
         unresolved == 0,
         "some executable migration names lack a unique compiled source"
@@ -127,12 +186,20 @@ pub(in crate::migrations) fn discover(
     Ok(())
 }
 
+#[cfg(test)]
 fn read_dep_info(bytes: &[u8], build_root: &str) -> Result<(BTreeSet<String>, usize)> {
+    read_dep_info_for(bytes, build_root, "export-migration-plan")
+}
+
+fn read_dep_info_for(
+    bytes: &[u8],
+    build_root: &str,
+    binary: &str,
+) -> Result<(BTreeSet<String>, usize)> {
     let (target, dependencies) = parse_dep_info(bytes)?;
     ensure!(
-        target.ends_with("/export-migration-plan")
-            || target.ends_with("/export-migration-plan.exe"),
-        "dep-info must describe the export-migration-plan binary"
+        target.ends_with(&format!("/{binary}")) || target.ends_with(&format!("/{binary}.exe")),
+        "dep-info must describe the {binary} binary"
     );
     let root = normalize(build_root);
     let root = root.trim_end_matches('/');
@@ -221,6 +288,52 @@ fn dep_tokens(value: &str) -> Vec<String> {
         result.push(token);
     }
     result
+}
+
+// The one feature-derived Standard journal marker has no literal name.
+// Restrict its source attribution to the reviewed platform implementation,
+// observed in the selected compiler paths. The actual name comes from the
+// executable inventory, never from guessing which features were enabled.
+fn standard_binding_root(
+    name: &str,
+    declaration: &Value,
+    blobs: &BTreeMap<String, Vec<u8>>,
+) -> Result<Option<BTreeSet<String>>> {
+    const PREFIX: &str = "m20250101_000000_bind_standard_scope_";
+    const SOURCE: &str = "crates/utils/rustok-migrations/src/standard_binding.rs";
+    let Some(suffix) = name.strip_prefix(PREFIX) else {
+        return Ok(None);
+    };
+    ensure!(
+        suffix.len() == 64
+            && suffix
+                .bytes()
+                .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+            && declaration["owner"]["kind"].as_str() == Some("platform"),
+        "invalid scoped Standard migration declaration"
+    );
+    let bytes = blobs
+        .get(SOURCE)
+        .context("compiled Standard binding source is absent")?;
+    let file = syn::parse_file(std::str::from_utf8(bytes)?)?;
+    let prefix_declared = file.items.iter().any(|item| {
+        matches!(item, syn::Item::Const(value)
+            if value.ident == "STANDARD_BINDING_PREFIX"
+            && matches!(value.expr.as_ref(), Expr::Lit(value)
+                if matches!(&value.lit, Lit::Str(text) if text.value() == PREFIX)))
+    });
+    let marker_declared = file.items.iter().any(|item| {
+        matches!(item, syn::Item::Impl(value)
+            if value.trait_.as_ref().and_then(|(path, _)| path.segments.last())
+                .is_some_and(|segment| segment.ident == "MigrationName")
+            && matches!(value.self_ty.as_ref(), syn::Type::Path(ty)
+                if ty.path.is_ident("BindStandardComposition")))
+    });
+    ensure!(
+        prefix_declared && marker_declared,
+        "Standard binding source contract changed"
+    );
+    Ok(Some(BTreeSet::from([SOURCE.to_owned()])))
 }
 
 fn migration_roots(
@@ -331,6 +444,61 @@ mod tests {
             )
             .is_err()
         );
+        Ok(())
+    }
+
+    #[test]
+    fn observes_only_selected_cli_dep_info() -> Result<()> {
+        let cli = b"/target/rustok-cli: /workspace/owner/migration.rs /registry/dependency.rs\n";
+        let (observation, paths) = compiler_sources_for(cli, "/workspace", "rustok-cli")?;
+        assert_eq!(paths, BTreeSet::from(["owner/migration.rs".into()]));
+        assert_eq!(observation.outside_workspace_paths, 1);
+        assert!(compiler_sources(cli, "/workspace").is_err());
+        assert!(
+            compiler_sources_for(
+                b"/target/export-migration-plan: /workspace/owner/migration.rs",
+                "/workspace",
+                "rustok-cli"
+            )
+            .is_err()
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn standard_binding_requires_real_compiled_owner_source() -> Result<()> {
+        let source = "crates/utils/rustok-migrations/src/standard_binding.rs";
+        let bytes = include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../crates/utils/rustok-migrations/src/standard_binding.rs"
+        ));
+        let blobs = BTreeMap::from([(source.to_owned(), bytes.to_vec())]);
+        let marker = format!("m20250101_000000_bind_standard_scope_{}", "a".repeat(64));
+        let platform = serde_json::json!({"owner":{"kind":"platform"}});
+        assert_eq!(
+            standard_binding_root(&marker, &platform, &blobs)?,
+            Some(BTreeSet::from([source.to_owned()]))
+        );
+        assert!(standard_binding_root(&marker, &platform, &BTreeMap::new()).is_err());
+        assert!(
+            standard_binding_root(
+                &marker,
+                &serde_json::json!({"owner":{"kind":"module","slug":"business"}}),
+                &blobs
+            )
+            .is_err()
+        );
+        assert!(
+            standard_binding_root(
+                "m20250101_000000_bind_standard_scope_fake",
+                &platform,
+                &blobs
+            )
+            .is_err()
+        );
+        let false_source = BTreeMap::from([(source.to_owned(), b"// marker".to_vec())]);
+        assert!(standard_binding_root(&marker, &platform, &false_source).is_err());
+        assert!(standard_binding_root("ordinary_migration", &platform, &blobs)?.is_none());
         Ok(())
     }
 

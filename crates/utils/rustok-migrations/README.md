@@ -475,7 +475,14 @@ compiled inventory and scope marker were refused. This is not an
 executed stock cross-scope restore.
 
 The Standard scope-binding marker is a separate installer admission fact
-currently represented in the journal, not a domain migration. A different
+currently represented in the journal, not a domain migration. Its existing
+feature-derived name and fresh-only implementation are kept together in
+`src/standard_binding.rs` so local compiled-source discovery can attribute
+the exact historical marker without including unrelated or disabled
+composition source. The migration name, SQL, ordering and guard are unchanged.
+This pre-release source relocation changes the file-path fingerprint; an
+older manually fingerprinted marker must not be treated as matching merely
+because its name matches. No archived evidence is rewritten. A different
 scope marker or Iggy marker fails this path explicitly. Moving scope
 binding into separately admitted installation composition state, or
 another owner-proven non-destructive rebinding contract, is required before

@@ -127,8 +127,15 @@ marker. The physical pre-import fixture and signed linked Core diagnostic
 passed 54 targeted invocations in total; actual stock-to-stock capture
 remains open. The source/target CLI can now export the exact linked
 registry and migration inventory offline; the signed target review
-recomputes its registry digest. Targeted verification of the observation
-boundary is pending. See the owner plan for exact CI evidence.
+recomputes its registry digest. The actual linked Core provider, real archive
+reader and signed base target passed targeted verification (54 invocations
+in total including recovery regressions). A local Standard source binder
+now collects checked Git source fingerprints from the selected CLI and
+Cargo dep-info, with no authenticated historical-build or restore authority.
+The focused stock acceptance test is prepared for real Core capture,
+isolated data/file import and linked Digital Case migration review; its
+dedicated targeted CI has not yet run. See the owner plan for exact CI
+evidence.
 Current operator restore admission, retention execution, full recovery
 verification and explicitly authorized cutover remain open. Do not wait for
 broader e-commerce expansion or claim update rollback as data restoration.

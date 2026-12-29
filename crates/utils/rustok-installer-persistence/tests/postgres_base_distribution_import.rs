@@ -748,11 +748,11 @@ exec /bin/sleep 60
         };
         let hanging_preparation = CoreInstallPreparation {
             signature: signed(&serde_json::to_value(&hanging_payload)?)?,
-            payload: hanging_payload,
+            payload: hanging_payload.clone(),
         };
         let hanging = InstallerDeployment::prepared_core(
             hanging_preparation, &STANDARD.encode(public_key),
-            PreparedCoreFiles { monolith: hanging_image, recovery_backup: files.recovery_backup.clone() },
+            PreparedCoreFiles { monolith: hanging_image.clone(), recovery_backup: files.recovery_backup.clone() },
             tools.clone(), client.clone(), StdDuration::from_millis(350),
         )?;
         let expired = hanging.verify_distribution_preparation(&hanging_request, &db_url)
@@ -763,6 +763,80 @@ exec /bin/sleep 60
         assert!(!std::path::Path::new(&format!("/proc/{pid}")).exists(), "expired child still alive");
         assert_postgres_table_missing(&target_db, "users").await?;
         assert!(!std::path::Path::new(&plan.placement.root).exists());
+
+        // A second real controller has a deliberately shorter, independently
+        // signed operations release. The supervisor preparation remains valid
+        // long after that release expires. The child must still be settled.
+        std::fs::remove_file(&hanging_pid)?;
+        let short_operations = OperationsToolReleasePayload {
+            release_id: Uuid::new_v4(),
+            issued_at: Utc::now() - Duration::seconds(1),
+            expires_at: Utc::now() + Duration::seconds(12),
+            ..tools.release.payload.clone()
+        };
+        let short_release = OperationsToolRelease {
+            signature: signed(&serde_json::to_value(&short_operations)?)?,
+            payload: short_operations,
+        };
+        let short_identity = serde_json::json!({
+            "release": &short_release,
+            "trusted_signer_public_key": STANDARD.encode(public_key),
+            "allowed_certificate_fingerprints": [fingerprint.trim()],
+        });
+        let short_listener = TcpListener::bind("127.0.0.1:0")?;
+        let short_address = short_listener.local_addr()?.to_string();
+        drop(short_listener);
+        controller_command
+            .env("RUSTOK_ARTIFACT_NODE_CONTROLLER_INSTALLER_IDENTITY_JSON", short_identity.to_string())
+            .env("RUSTOK_ARTIFACT_NODE_CONTROLLER_LISTEN_ADDR", &short_address);
+        let short_process = source_fixture.spawn_child(&mut controller_command)?;
+        let short_client = GrpcInstallerController::new(format!("https://{short_address}"), &tls_config)?;
+        timeout(StdDuration::from_secs(5), async {
+            while short_client.verify_identity(&short_release.payload).await.is_err() {
+                sleep(StdDuration::from_millis(100)).await;
+            }
+        }).await?;
+        let short_tools = InstallerOperationsTools {
+            release: short_release,
+            ..tools.clone()
+        };
+        let longer_payload = CoreInstallPreparationPayload {
+            operations_release_id: short_tools.release.payload.release_id,
+            expires_at: preparation.payload.expires_at,
+            ..hanging_payload
+        };
+        let longer_preparation = CoreInstallPreparation {
+            signature: signed(&serde_json::to_value(&longer_payload)?)?,
+            payload: longer_payload,
+        };
+        let earlier_deadline = short_tools.release.payload.expires_at;
+        let mut untrusted_tools = short_tools.clone();
+        untrusted_tools.release.payload.expires_at = preparation.payload.expires_at;
+        let bad_release = InstallerDeployment::prepared_core(
+            longer_preparation.clone(), &STANDARD.encode(public_key),
+            PreparedCoreFiles { monolith: hanging_image.clone(), recovery_backup: files.recovery_backup.clone() },
+            untrusted_tools, short_client.clone(), StdDuration::from_millis(350),
+        );
+        assert!(matches!(bad_release, Err(err) if err.to_string().contains("not trusted or current")));
+        let short_deployment = InstallerDeployment::prepared_core(
+            longer_preparation.clone(), &STANDARD.encode(public_key),
+            PreparedCoreFiles { monolith: hanging_image, recovery_backup: files.recovery_backup.clone() },
+            short_tools.clone(), short_client.clone(), StdDuration::from_millis(350),
+        )?;
+        let stopped = timeout(
+            StdDuration::from_secs(16),
+            short_deployment.verify_distribution_preparation(&hanging_request, &db_url),
+        ).await?.expect_err("operations release expiry must settle the signed child even with a current supervisor");
+        assert!(stopped.to_string().contains("expired during the native probe"), "{stopped}");
+        assert!(Utc::now() >= earlier_deadline);
+        assert!(longer_preparation.verify_trusted_signature(&STANDARD.encode(public_key)).is_ok());
+        let pid = std::fs::read_to_string(&hanging_pid)?;
+        assert!(pid.parse::<u32>().is_ok());
+        assert!(!std::path::Path::new(&format!("/proc/{pid}")).exists(), "operations-expired child still alive");
+        assert!(short_client.verify_identity(&short_tools.release.payload).await.is_err());
+        assert_postgres_table_missing(&target_db, "users").await?;
+        assert!(!std::path::Path::new(&plan.placement.root).exists());
+        short_process.terminate().await?;
 
         let deployment = new_deployment()?;
         let wrong = deployment

@@ -30,6 +30,7 @@ struct TestPorts {
     provide_signed_readback: bool,
     mismatch_readback_at: usize,
     await_bootstrap_expiry: bool,
+    await_bootstrap_expiry_at_confirmation: bool,
     pub states: Mutex<Vec<InstallState>>,
     pub receipts: Mutex<Vec<InstallReceipt>>,
     pub fail_at_bootstrap: Mutex<bool>,
@@ -324,6 +325,21 @@ impl InstallVerificationPort<()> for TestPorts {
     }
 }
 
+async fn wait_for_bootstrap_expiry(request: &InstallDistributionPreparationRequest) {
+    let deadline = request
+        .topology
+        .distribution
+        .as_ref()
+        .unwrap()
+        .bootstrap_receipt
+        .as_deref()
+        .unwrap()
+        .payload
+        .expires_at;
+    let remaining = (deadline - chrono::Utc::now()).to_std().unwrap_or_default();
+    tokio::time::sleep(remaining + std::time::Duration::from_millis(100)).await;
+}
+
 #[async_trait]
 impl InstallDeploymentPort<()> for TestPorts {
     fn supports_distribution_deployment(&self) -> bool {
@@ -338,18 +354,7 @@ impl InstallDeploymentPort<()> for TestPorts {
         assert!(!self.database_prepared.load(Ordering::Relaxed));
         self.preparation_verified.store(true, Ordering::Relaxed);
         if self.await_bootstrap_expiry {
-            let deadline = request
-                .topology
-                .distribution
-                .as_ref()
-                .unwrap()
-                .bootstrap_receipt
-                .as_deref()
-                .unwrap()
-                .payload
-                .expires_at;
-            let remaining = (deadline - chrono::Utc::now()).to_std().unwrap_or_default();
-            tokio::time::sleep(remaining + std::time::Duration::from_millis(100)).await;
+            wait_for_bootstrap_expiry(request).await;
         }
         Ok(InstallDistributionPreparation {
             request_checksum: if self.mismatched_preparation {
@@ -374,6 +379,9 @@ impl InstallDeploymentPort<()> for TestPorts {
             return Err(InstallExecutionError::new(
                 "prepared database identity changed",
             ));
+        }
+        if self.await_bootstrap_expiry_at_confirmation {
+            wait_for_bootstrap_expiry(request).await;
         }
         Ok(())
     }
@@ -817,7 +825,7 @@ async fn signed_bootstrap_authority_and_exact_owner_evidence_are_mandatory() {
     let digest = |c: char| format!("sha256:{}", c.to_string().repeat(64));
     let signer = SigningKey::from_bytes(&[7; 32]);
     let key = STANDARD.encode(signer.verifying_key().to_bytes());
-    for failure in 0..8 {
+    for failure in 0..9 {
         let now = Utc::now();
         let root = std::env::temp_dir().join(format!("rustok-invalid-signed-{}", Uuid::new_v4()));
         let ports = TestPorts {
@@ -825,6 +833,7 @@ async fn signed_bootstrap_authority_and_exact_owner_evidence_are_mandatory() {
             provide_signed_readback: failure >= 5,
             mismatch_readback_at: if failure == 5 { 2 } else { 0 },
             await_bootstrap_expiry: failure == 7,
+            await_bootstrap_expiry_at_confirmation: failure == 8,
             ..TestPorts::default()
         };
         let mut plan = sample_plan(&root);
@@ -891,7 +900,7 @@ async fn signed_bootstrap_authority_and_exact_owner_evidence_are_mandatory() {
             issued_at: now - Duration::hours(2),
             expires_at: match failure {
                 2 => now - Duration::hours(1),
-                7 => now + Duration::seconds(3),
+                7 | 8 => now + Duration::seconds(3),
                 _ => now + Duration::hours(1),
             },
         };
@@ -951,6 +960,20 @@ async fn signed_bootstrap_authority_and_exact_owner_evidence_are_mandatory() {
             );
             assert!(!ports.database_prepared.load(Ordering::Relaxed));
             assert!(!root.exists());
+        } else if failure == 8 {
+            assert!(
+                error.to_string().contains("signed base distribution"),
+                "{error}"
+            );
+            assert!(error.requires_recovery());
+            assert!(ports.preparation_verified.load(Ordering::Relaxed));
+            assert!(ports.database_prepared.load(Ordering::Relaxed));
+            assert!(root.exists());
+            assert!(!ports.owner_schema_applied.load(Ordering::Relaxed));
+            assert!(!ports.remaining_schema_applied.load(Ordering::Relaxed));
+            assert!(ports.states.lock().unwrap().is_empty());
+            assert!(ports.receipts.lock().unwrap().is_empty());
+            assert_eq!(ports.readbacks.load(Ordering::Relaxed), 0);
         } else {
             assert!(error.requires_recovery(), "case {failure}: {error}");
             assert_eq!(
