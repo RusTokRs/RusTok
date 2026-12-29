@@ -4,6 +4,8 @@
 use super::*;
 use crate::native_candidate_lease::{database_time_ms, recorded_lease};
 use crate::{
+    ModuleControlPlane, ModuleStaticDistributionBootstrapReceipt,
+    ModuleStaticDistributionBuildEvidence, ModuleStaticDistributionInstallBinding,
     NativeServerFile, NativeServerPublicationVerifier, OciArtifactReference,
     verify_native_server_inventory,
 };
@@ -151,6 +153,18 @@ pub struct NativeReleaseInstallBinding {
     pub admission: NativeReleaseAdmissionReceipt,
 }
 
+/// Descriptive result of the complete local target preparation. It combines
+/// existing owner binding, runtime journals and process-only observation;
+/// it is neither an install credential nor a rollout/health receipt.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct NativeReleasePreparedTarget {
+    pub binding: NativeReleaseInstallBinding,
+    pub roles: Vec<RoleMaterializationReceipt>,
+    /// Existing distribution evidence coordinates for independent bootstrap review.
+    pub distribution_evidence: ModuleStaticDistributionBuildEvidence,
+    pub startup_probe: rustok_runtime::NativeStartupProbeResponse,
+}
+
 /// Sealed read-only preflight result. Only the independent owner can create
 /// it after re-verifying all four signed subjects and executable layer bytes.
 pub struct NativeReleaseInstallSelection {
@@ -225,12 +239,24 @@ impl<
         request: NativeReleaseInstallRequest,
     ) -> Result<NativeReleaseInstallSelection, NativeServerPublicationError> {
         request.validate()?;
+        let started = tokio::time::Instant::now();
         let tx = transaction(&self.db).await?;
         let grant = require_grant(&tx, &request).await?;
         let input = read_input(&tx, &grant).await?;
-        tx.commit().await?;
-        verify_source_overlay(&self.source_cas, &input.source).await?;
-        let expected_startup = self.verify_exact(&input, &grant).await?;
+        let deadline = commit_live_deadline(tx, &grant, started).await?;
+        // The owner snapshot is only descriptive until all signed subjects
+        // have been verified. Fence that read-only external work as well as
+        // later installation steps; no transaction remains open during I/O.
+        let verification = async {
+            verify_source_overlay(&self.source_cas, &input.source).await?;
+            self.verify_exact(&input, &grant).await
+        };
+        let expected_startup = tokio::select! {
+            biased;
+            _ = tokio::time::sleep_until(deadline) => return Err(NativeServerPublicationError::Unauthorized),
+            error = self.wait_for_withdrawal(&grant, &input.admission) => return Err(error),
+            result = verification => result?,
+        };
         let selection = NativeReleaseInstallSelection {
             binding: NativeReleaseInstallBinding {
                 request,
@@ -250,7 +276,9 @@ impl<
         &self,
         selection: &NativeReleaseInstallSelection,
     ) -> Result<(), NativeServerPublicationError> {
-        self.current_deadline(selection).await.map(|_| ())
+        self.current_deadline(&selection.grant, &selection.binding.admission)
+            .await
+            .map(|_| ())
     }
 
     /// Bound local execution with the authoritative DB clock. Using the
@@ -258,32 +286,217 @@ impl<
     /// including lock waits and commit latency.
     async fn current_deadline(
         &self,
-        selection: &NativeReleaseInstallSelection,
+        grant: &NativeReleaseInstallGrant,
+        admission: &NativeReleaseAdmissionReceipt,
     ) -> Result<tokio::time::Instant, NativeServerPublicationError> {
         let started = tokio::time::Instant::now();
         let tx = transaction(&self.db).await?;
-        let current = require_grant(&tx, &selection.binding.request).await?;
+        let current = require_grant(&tx, &grant.request).await?;
         let input = read_input(&tx, &current).await?;
-        if current != selection.grant || input.admission != selection.binding.admission {
+        if current != *grant || input.admission != *admission {
+            return Err(NativeServerPublicationError::Unauthorized);
+        }
+        commit_live_deadline(tx, &current, started).await
+    }
+
+    /// A stalled registry or child must not hide withdrawal or let a slow
+    /// owner read extend the independently approved execution window.
+    async fn wait_for_withdrawal(
+        &self,
+        grant: &NativeReleaseInstallGrant,
+        admission: &NativeReleaseAdmissionReceipt,
+    ) -> NativeServerPublicationError {
+        loop {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            match tokio::time::timeout(
+                Duration::from_millis(800),
+                self.current_deadline(grant, admission),
+            )
+            .await
+            {
+                Ok(Ok(_)) => {}
+                Ok(Err(error)) => return error,
+                Err(_) => return NativeServerPublicationError::Unauthorized,
+            }
+        }
+    }
+
+    /// Complete the local preparation in one trusted owner operation. Reuse
+    /// the already verified selection and the sole runtime cache/materializer
+    /// and offline probe, rather than re-authorizing each stage or inventing a
+    /// second lifecycle. Return evidence only after all stages succeed.
+    ///
+    /// A failed or interrupted call may retain inert immutable cache/role
+    /// files and operation journals; exact replay converges through the same
+    /// existing stages. No migration, seed, serving or rollout is authorized.
+    #[cfg(any(target_os = "linux", windows))]
+    pub async fn prepare_local_target(
+        &self,
+        selection: &NativeReleaseInstallSelection,
+        instance_root: &Path,
+    ) -> Result<NativeReleasePreparedTarget, NativeServerPublicationError>
+    where
+        V: NativeReleaseExecutableReader,
+    {
+        let distribution_evidence = distribution_evidence(selection)?;
+        self.stage_executables(selection, instance_root).await?;
+        let roles = self
+            .materialize_selected_roles(selection, instance_root)
+            .await?;
+        // The probe independently revalidates the entire cached inventory,
+        // every materialized role and operation journal before and after the
+        // child, and rechecks the current grant after confirmed settlement.
+        let startup_probe = Box::pin(self.probe_prepared_roles(selection, instance_root)).await?;
+        Ok(NativeReleasePreparedTarget {
+            binding: selection.binding.clone(),
+            roles,
+            distribution_evidence,
+            startup_probe,
+        })
+    }
+
+    #[cfg(not(any(target_os = "linux", windows)))]
+    pub async fn prepare_local_target(
+        &self,
+        _selection: &NativeReleaseInstallSelection,
+        _instance_root: &Path,
+    ) -> Result<NativeReleasePreparedTarget, NativeServerPublicationError>
+    where
+        V: NativeReleaseExecutableReader,
+    {
+        // Refuse before any local mutation where process observation is not
+        // supported, rather than return partially prepared success.
+        Err(NativeServerPublicationError::VerificationUnavailable)
+    }
+
+    /// Verify that an independently signed existing first-install bootstrap
+    /// receipt describes the exact admitted native bundle and prepared target.
+    /// The receipt remains input to the existing installer/ledger; this check
+    /// never imports it, admits a distribution, or authorizes migration/seed.
+    /// The supervisor public key must be provisioned outside candidate input.
+    pub async fn verify_bootstrap_handoff(
+        &self,
+        selection: &NativeReleaseInstallSelection,
+        instance_root: &Path,
+        receipt: &ModuleStaticDistributionBootstrapReceipt,
+        trusted_public_key: &str,
+    ) -> Result<String, NativeServerPublicationError> {
+        // Validate the independent signature, time and actual native evidence
+        // before any target process starts. Revalidate after child settlement.
+        self.check_bootstrap_receipt(selection, receipt, trusted_public_key)
+            .await?;
+        Box::pin(self.probe_prepared_roles(selection, instance_root)).await?;
+        self.check_bootstrap_receipt(selection, receipt, trusted_public_key)
+            .await?;
+        receipt
+            .digest()
+            .map_err(|_| NativeServerPublicationError::VerificationRejected)
+    }
+
+    /// Read the existing target owner's imported bootstrap and verify the
+    /// native preparation against that exact current record. The target DB
+    /// connection is independently selected by deployment, not the worker.
+    /// The returned existing binding is descriptive; no rollout or database
+    /// migration is authorized by this cross-owner observation.
+    pub async fn verify_imported_bootstrap_handoff(
+        &self,
+        selection: &NativeReleaseInstallSelection,
+        instance_root: &Path,
+        receipt: &ModuleStaticDistributionBootstrapReceipt,
+        trusted_public_key: &str,
+        target_db: &DatabaseConnection,
+    ) -> Result<ModuleStaticDistributionInstallBinding, NativeServerPublicationError> {
+        self.check_bootstrap_receipt(selection, receipt, trusted_public_key)
+            .await?;
+        let target = ModuleControlPlane::new(target_db.clone())
+            .static_distribution_bootstrap(trusted_public_key.to_owned());
+        let resolve = || async {
+            tokio::time::timeout(
+                Duration::from_secs(5),
+                target
+                    .resolve_imported_install_binding(receipt, selection.binding.request.target_id),
+            )
+            .await
+            .map_err(|_| NativeServerPublicationError::VerificationUnavailable)?
+            .map_err(|error| match error {
+                crate::ModuleStaticDistributionReleaseError::Store(_) => {
+                    NativeServerPublicationError::VerificationUnavailable
+                }
+                _ => NativeServerPublicationError::VerificationRejected,
+            })
+        };
+        // A merely signed but unimported receipt must not enter the probe.
+        let binding = resolve().await?;
+        Box::pin(self.probe_prepared_roles(selection, instance_root)).await?;
+        if resolve().await? != binding {
+            return Err(NativeServerPublicationError::VerificationRejected);
+        }
+        self.check_bootstrap_receipt(selection, receipt, trusted_public_key)
+            .await?;
+        Ok(binding)
+    }
+
+    async fn check_bootstrap_receipt(
+        &self,
+        selection: &NativeReleaseInstallSelection,
+        receipt: &ModuleStaticDistributionBootstrapReceipt,
+        trusted_public_key: &str,
+    ) -> Result<(), NativeServerPublicationError> {
+        let started = tokio::time::Instant::now();
+        let tx = transaction(&self.db).await?;
+        let grant = require_grant(&tx, &selection.binding.request).await?;
+        let current = read_input(&tx, &grant).await?;
+        if grant != selection.grant || current.admission != selection.binding.admission {
             return Err(NativeServerPublicationError::Unauthorized);
         }
         let backend =
             SupportedBackend::new(tx.get_database_backend()).map_err(sea_orm::DbErr::from)?;
-        let now = database_time_ms(&tx, backend).await?;
-        let remaining = current
-            .expires_at_ms
-            .checked_sub(now)
+        let now = chrono::DateTime::<chrono::Utc>::from_timestamp_millis(
+            database_time_ms(&tx, backend).await?,
+        )
+        .ok_or(NativeServerPublicationError::VerificationUnavailable)?;
+        receipt
+            .verify(trusted_public_key, now)
+            .map_err(|_| NativeServerPublicationError::VerificationRejected)?;
+        let payload = &receipt.payload;
+        let preparation = &payload.preparation;
+        let identity = &selection
+            .binding
+            .admission
+            .bundle_payload
+            .publication
+            .inventory
+            .identity;
+        if preparation.evidence != distribution_evidence(selection)?
+            || preparation.platform_source_digest != identity.binding.platform_source_digest
+            || preparation.toolchain_digest != identity.toolchain_digest
+            || preparation.build_target != identity.target
+            || payload.host_composition_revision != selection.expected_startup.composition_revision
+            || payload.host_composition_hash != selection.expected_startup.composition_hash
+        {
+            return Err(NativeServerPublicationError::VerificationRejected);
+        }
+        // Recheck receipt time on the same DB clock after signature/content
+        // validation, then fence the current grant and transaction commit.
+        let now = chrono::DateTime::<chrono::Utc>::from_timestamp_millis(
+            database_time_ms(&tx, backend).await?,
+        )
+        .ok_or(NativeServerPublicationError::VerificationUnavailable)?;
+        let remaining = payload
+            .expires_at
+            .timestamp_millis()
+            .checked_sub(now.timestamp_millis())
             .and_then(|value| u64::try_from(value).ok())
             .filter(|value| *value > 0)
-            .ok_or(NativeServerPublicationError::Unauthorized)?;
-        let deadline = started
+            .ok_or(NativeServerPublicationError::VerificationRejected)?;
+        let receipt_deadline = started
             .checked_add(Duration::from_millis(remaining))
-            .ok_or(NativeServerPublicationError::Unauthorized)?;
-        tx.commit().await?;
-        if tokio::time::Instant::now() >= deadline {
-            return Err(NativeServerPublicationError::Unauthorized);
+            .ok_or(NativeServerPublicationError::VerificationRejected)?;
+        commit_live_deadline(tx, &grant, started).await?;
+        if tokio::time::Instant::now() >= receipt_deadline {
+            return Err(NativeServerPublicationError::VerificationRejected);
         }
-        Ok(deadline)
+        Ok(())
     }
 
     /// Stage every signed executable (including an optional Iggy companion)
@@ -311,7 +524,10 @@ impl<
             {
                 continue;
             }
-            let stage = tokio::time::timeout(Duration::from_secs(300), async {
+            let deadline = self
+                .current_deadline(&selection.grant, &selection.binding.admission)
+                .await?;
+            let transfer = tokio::time::timeout(Duration::from_secs(300), async {
                 let mut stage = NativeArtifactStage::begin(&layout, &file.digest, file.bytes)
                     .map_err(|_| NativeServerPublicationError::Materialization)?;
                 let mut stream = self
@@ -328,9 +544,16 @@ impl<
                     .finish()
                     .await
                     .map_err(|_| NativeServerPublicationError::Materialization)
-            })
-            .await
-            .map_err(|_| NativeServerPublicationError::VerificationUnavailable)??;
+            });
+            // Dropping a cancelled transfer drops its private staging guard.
+            // Even a registry that never supplies another byte cannot keep
+            // downloading under a withdrawn or expired grant.
+            let stage = tokio::select! {
+                biased;
+                _ = tokio::time::sleep_until(deadline) => return Err(NativeServerPublicationError::Unauthorized),
+                error = self.wait_for_withdrawal(&selection.grant, &selection.binding.admission) => return Err(error),
+                result = transfer => result.map_err(|_| NativeServerPublicationError::VerificationUnavailable)??,
+            };
             verified.push(stage);
         }
         for stage in verified {
@@ -443,7 +666,9 @@ impl<
         if install_layout(selection, instance_root)? != layout {
             return Err(NativeServerPublicationError::Unauthorized);
         }
-        let deadline = self.current_deadline(selection).await?;
+        let deadline = self
+            .current_deadline(&selection.grant, &selection.binding.admission)
+            .await?;
         let mut probe = NativeStartupProbe::start(snapshot)
             .await
             .map_err(|_| NativeServerPublicationError::VerificationRejected)?;
@@ -451,21 +676,7 @@ impl<
         // stalls, expiry or withdrawal still fails closed and settles it.
         let result = {
             let observe = probe.observe();
-            let watch = async {
-                loop {
-                    tokio::time::sleep(Duration::from_millis(200)).await;
-                    match tokio::time::timeout(
-                        Duration::from_millis(800),
-                        self.check_current(selection),
-                    )
-                    .await
-                    {
-                        Ok(Ok(())) => {}
-                        Ok(Err(error)) => break error,
-                        Err(_) => break NativeServerPublicationError::Unauthorized,
-                    }
-                }
-            };
+            let watch = self.wait_for_withdrawal(&selection.grant, &selection.binding.admission);
             tokio::pin!(observe, watch);
             tokio::select! {
                 biased;
@@ -588,6 +799,38 @@ impl<
     }
 }
 
+/// Project only independently reverified coordinates into the existing
+/// distribution contract. Native build evidence contains both SBOM and
+/// provenance in one signed referrer; both existing fields refer to those
+/// same actual immutable bytes, not new synthetic standalone documents.
+/// The distribution bundle root is the OCI manifest digest as in the static
+/// publisher, not the native payload digest used for local preparation.
+fn distribution_evidence(
+    selection: &NativeReleaseInstallSelection,
+) -> Result<ModuleStaticDistributionBuildEvidence, NativeServerPublicationError> {
+    let admission = &selection.binding.admission;
+    let payload = &admission.bundle_payload;
+    let bundle = &admission.command.bundle;
+    let evidence = ModuleStaticDistributionBuildEvidence {
+        bundle_reference: bundle.artifact.canonical(),
+        bundle_root_digest: bundle.artifact.digest.clone(),
+        role_set_digest: payload.selected_roles.role_set_digest.clone(),
+        roles: payload.selected_roles.roles.clone(),
+        sbom_reference: payload.build_evidence.artifact.canonical(),
+        sbom_digest: payload.build_evidence.artifact.digest.clone(),
+        provenance_reference: payload.build_evidence.artifact.canonical(),
+        provenance_digest: payload.build_evidence.artifact.digest.clone(),
+        signature_reference: bundle.signature.canonical(),
+        signature_digest: bundle.signature.digest.clone(),
+        test_evidence_reference: payload.test_evidence.artifact.canonical(),
+        test_evidence_digest: payload.test_evidence.artifact.digest.clone(),
+    };
+    evidence
+        .validate()
+        .map_err(|_| NativeServerPublicationError::VerificationRejected)?;
+    Ok(evidence)
+}
+
 fn selected_role_requests(
     selection: &NativeReleaseInstallSelection,
 ) -> Result<Vec<RoleMaterializationRequest>, NativeServerPublicationError> {
@@ -619,6 +862,32 @@ fn selected_role_requests(
         return Err(NativeServerPublicationError::VerificationRejected);
     }
     Ok(requests)
+}
+
+/// Compute one conservative monotonic deadline from the authoritative DB
+/// clock and the sample taken before owner lock acquisition. A commit that
+/// finishes after the deadline can never authorize external work.
+async fn commit_live_deadline(
+    tx: DatabaseTransaction,
+    grant: &NativeReleaseInstallGrant,
+    started: tokio::time::Instant,
+) -> Result<tokio::time::Instant, NativeServerPublicationError> {
+    let backend = SupportedBackend::new(tx.get_database_backend()).map_err(sea_orm::DbErr::from)?;
+    let now = database_time_ms(&tx, backend).await?;
+    let remaining = grant
+        .expires_at_ms
+        .checked_sub(now)
+        .and_then(|value| u64::try_from(value).ok())
+        .filter(|value| *value > 0)
+        .ok_or(NativeServerPublicationError::Unauthorized)?;
+    let deadline = started
+        .checked_add(Duration::from_millis(remaining))
+        .ok_or(NativeServerPublicationError::Unauthorized)?;
+    tx.commit().await?;
+    if tokio::time::Instant::now() >= deadline {
+        return Err(NativeServerPublicationError::Unauthorized);
+    }
+    Ok(deadline)
 }
 
 async fn transaction(

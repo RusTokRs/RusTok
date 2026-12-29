@@ -19,7 +19,7 @@
 //!   missing admission rows, and corruption are identity errors, not an
 //!   installation-unavailable outcome that could cancel scheduled work.
 
-use sea_orm::{ConnectionTrait, Statement};
+use sea_orm::{ConnectionTrait, DatabaseTransaction, Statement};
 use thiserror::Error;
 use uuid::Uuid;
 
@@ -45,12 +45,45 @@ fn storage_error(error: impl std::fmt::Display) -> LoadAdmittedDescriptorError {
     LoadAdmittedDescriptorError::Storage(error.to_string())
 }
 
-pub(crate) async fn load_admitted_descriptor<C: ConnectionTrait>(
-    connection: &C,
+pub(crate) async fn load_admitted_descriptor(
+    connection: &DatabaseTransaction,
     backend: SupportedBackend,
     tenant_id: Uuid,
     installation_id: Uuid,
 ) -> Result<ModuleArtifactDescriptor, LoadAdmittedDescriptorError> {
+    // Queue enqueue, claim and schedule materialization must retain a
+    // shared admission/installation row fence through their own commit.
+    // Uninstall updates the admission and retires the generation in one
+    // transaction. A read-only eligibility check would allow a late insert
+    // after that retirement committed. Claims already hold a delivery row;
+    // use NOWAIT so they cannot invert the lifecycle writer's lock order.
+    match backend {
+        SupportedBackend::Postgres => {
+            let locked = connection.query_one_raw(Statement::from_sql_and_values(
+                backend.db_backend(),
+                "SELECT 1 AS present FROM module_artifact_installations installation
+                 JOIN module_artifact_admissions admission ON admission.installation_id = installation.installation_id
+                 WHERE installation.installation_id = $1
+                   AND ((installation.scope_kind = 'tenant' AND installation.tenant_id = $2)
+                        OR (installation.scope_kind = 'platform' AND installation.tenant_id IS NULL))
+                 FOR SHARE OF installation, admission NOWAIT",
+                [backend.uuid_value(installation_id), backend.uuid_value(tenant_id)],
+            )).await.map_err(storage_error)?;
+            if locked.is_none() {
+                return Err(LoadAdmittedDescriptorError::InvalidIdentity);
+            }
+        }
+        SupportedBackend::Sqlite => {
+            // Reserve the writer without altering an admission or invoking
+            // row triggers. A stale snapshot cannot upgrade after retirement.
+            connection
+                .execute_unprepared(
+                    "UPDATE module_artifact_admissions SET status = status WHERE FALSE",
+                )
+                .await
+                .map_err(storage_error)?;
+        }
+    }
     let enabled = match backend {
         SupportedBackend::Postgres => "COALESCE(lifecycle.enabled, TRUE)",
         SupportedBackend::Sqlite => "COALESCE(lifecycle.enabled, 1)",

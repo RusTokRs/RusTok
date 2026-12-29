@@ -5,6 +5,7 @@ use crate::{
     transport,
 };
 use leptos::prelude::*;
+use leptos_ui_routing::{use_route_query_value, use_route_query_writer};
 use rustok_auth_ui::ui::leptos::hooks::{use_auth, use_tenant, use_token};
 use rustok_grid_leptos::{DataGrid, GridCursorPagination};
 use rustok_ui_core::UiRouteContext;
@@ -23,6 +24,16 @@ pub fn BackupAdmin() -> impl IntoView {
             let scope = auth.client_scope();
             scope.is_ready().then_some(scope.generation)
         })
+    });
+    let selected = use_route_query_value(core::ARCHIVE_QUERY_KEY);
+    let writer = StoredValue::new(use_route_query_writer());
+    let close_review = move || {
+        if selected.get_untracked().is_some() {
+            writer.with_value(|writer| writer.clear_key(core::ARCHIVE_QUERY_KEY));
+        }
+    };
+    let open_review = Callback::new(move |digest: String| {
+        writer.with_value(|writer| writer.replace_value(core::ARCHIVE_QUERY_KEY, digest));
     });
     let page = RwSignal::new(CatalogPage::default());
     let revision = RwSignal::new(0_u64);
@@ -53,6 +64,7 @@ pub fn BackupAdmin() -> impl IntoView {
                     <p class="text-sm text-muted-foreground">{text("backup-description","Installation-wide registered archives and schedule. Read only.")}</p>
                 </div>
                 <Button on_click=Box::new(move || {
+                    close_review();
                     page.set(CatalogPage::default());
                     revision.update(|n| *n = n.saturating_add(1));
                 })>{text("backup-refresh","Refresh")}</Button>
@@ -70,8 +82,8 @@ pub fn BackupAdmin() -> impl IntoView {
                     Err(error) => view! { <p role="alert" class="text-destructive">{core::error_text(locale.get_value().as_deref(),error)}</p> }.into_any(),
                     Ok(overview) => {
                         let navigation = GridCursorPagination {
-                            on_previous: key.1.has_previous().then(|| Callback::new(move |()| page.update(CatalogPage::previous))),
-                            on_next: overview.next_after.map(|cursor| Callback::new(move |()| page.update(|current| current.next(cursor.clone())))),
+                            on_previous: key.1.has_previous().then(|| Callback::new(move |()| { close_review(); page.update(CatalogPage::previous); })),
+                            on_next: overview.next_after.map(|cursor| Callback::new(move |()| { close_review(); page.update(|current| current.next(cursor.clone())); })),
                         };
                         let schedule_status = match &overview.schedule {
                             None => text("backup-unconfigured","Not configured"),
@@ -93,14 +105,17 @@ pub fn BackupAdmin() -> impl IntoView {
                                     </dl>
                                 </CardContent>
                             </Card>
-                            <ArchiveGrid records=overview.records navigation=navigation locale=locale.get_value() />
+                            <ArchiveGrid records=overview.records navigation=navigation locale=locale.get_value() on_review=open_review />
+                            {move || selected.get().map(|digest| {
+                                view! { <super::restore_review::RestoreReviewPanel digest=digest path=path locale=locale.get_value() on_close=Callback::new(move |()| close_review()) /> }
+                            })}
                         }.into_any()
                     }
                 }
             }}
             </Suspense>
-            <super::manual::ManualCapturePanel scope=scope path=path locale=locale.get_value() on_published=Callback::new(move |()| { page.set(CatalogPage::default()); revision.update(|n| *n = n.saturating_add(1)); }) />
-            <super::schedule::ScheduleEditor scope=scope path=path locale=locale.get_value() on_changed=Callback::new(move |()| revision.update(|n| *n = n.saturating_add(1))) />
+            <super::manual::ManualCapturePanel scope=scope path=path locale=locale.get_value() on_published=Callback::new(move |()| { close_review(); page.set(CatalogPage::default()); revision.update(|n| *n = n.saturating_add(1)); }) />
+            <super::schedule::ScheduleEditor scope=scope path=path locale=locale.get_value() on_changed=Callback::new(move |()| { close_review(); revision.update(|n| *n = n.saturating_add(1)); }) />
         </section>
     }
 }
@@ -110,13 +125,20 @@ fn ArchiveGrid(
     records: Vec<BackupArchiveSummary>,
     navigation: GridCursorPagination,
     locale: Option<String>,
+    on_review: Callback<String>,
 ) -> impl IntoView {
     let columns = core::columns(locale.as_deref());
-    let renderer = Callback::new(|(row, column): (BackupArchiveSummary, String)| {
+    let renderer = Callback::new(move |(row, column): (BackupArchiveSummary, String)| {
+        if column == "digest" {
+            let digest = row.archive_sha256;
+            let action_digest = digest.clone();
+            return view! { <Button class="font-mono whitespace-normal break-all" on_click=Box::new(move || on_review.run(action_digest.clone()))>{digest}</Button> }.into_any();
+        }
         let value = core::cell(row, &column);
         view! { <span class="break-all">{value}</span> }.into_any()
     });
     view! {
+        <p class="text-sm text-muted-foreground">{t(locale.as_deref(),"backup-review-open","Select an archive digest to review its modules.")}</p>
         <DataGrid columns=columns
             data=RwSignal::new(records).into()
             key_fn=|row: &BackupArchiveSummary| row.archive_sha256.clone()
@@ -145,13 +167,27 @@ mod tests {
                 format_version: 3, postgres_major: 16, module_count: 70, object_count: 0
             }).collect();
             let navigation = GridCursorPagination { on_previous: None, on_next: Some(Callback::new(|()| {})) };
-            let html = view! { <ArchiveGrid records=records navigation=navigation locale=Some("ru".to_owned()) /> }.to_html();
+            let html = view! { <ArchiveGrid records=records navigation=navigation locale=Some("ru".to_owned()) on_review=Callback::new(|_: String| {}) /> }.to_html();
             assert_eq!(html.matches("9007199254740993").count(), 25);
             assert!(html.contains("Размер (байт)"));
             assert!(html.contains("Модули"));
             assert!(html.contains("2026-12-27T00:00:00.000000Z"));
-            let empty = view! { <ArchiveGrid records=vec![] navigation=navigation locale=Some("ru".to_owned()) /> }.to_html();
+            let empty = view! { <ArchiveGrid records=vec![] navigation=navigation locale=Some("ru".to_owned()) on_review=Callback::new(|_: String| {}) /> }.to_html();
             assert!(empty.contains("Нет зарегистрированных резервных копий."));
+            let review = super::super::restore_review::review_grid(vec![
+                rustok_backup_ports::BackupRestoreModuleReview {
+                    slug: "business_plus".into(),
+                    source_always_on: Some(false),
+                    source_default_enabled: Some(true),
+                    source_declared_version: Some("0.1.0".into()),
+                    source_registry_version: None,
+                    target_always_on: None,
+                    target_registry_version: None,
+                    version_relation: rustok_backup_ports::BackupRestoreVersionRelation::NotComparable,
+                },
+            ], Some("ru".to_owned())).to_html();
+            assert!(review.contains("business_plus"));
+            assert!(review.contains("Отсутствует необязательный модуль"));
         });
         owner.cleanup();
     }

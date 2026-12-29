@@ -47,3 +47,17 @@ controls the published digest and refresh of the shared catalog. The native
 server functions and direct CSR GraphQL use the same typed owner. Status
 refresh is explicit; no worker liveness is inferred. Targeted owner, native,
 portable and real browser acceptance are pending.
+
+The archive digest in the existing catalog grid opens a read-only Restore
+review. The typed `archive_sha256` URL selection is independent of the
+catalog cursor and is cleared on explicit close/navigation/refresh. The
+module comparison uses the shared DataGrid, archived requirement and observed
+registry versions, and distinguishes absent always-on/optional, registered
+and additional target modules. The mounted native function obtains the trusted
+host registry from the existing server context after host Read admission;
+CSR uses the canonical owner GraphQL document and portable decoder. Missing
+archive/passport, denial and unavailability are distinct. Registry comparison
+does not prove tenant activation, migration compatibility or restore authority.
+No archive is opened or restored by the page.
+
+[Admin 52249435701](https://github.com/RusTokRs/RusTok/actions/runs/52249435701) on `5ec5363` passed both exact owner jobs (including actual compiled Core SSR registration) and all six real Chromium scenarios (54.5 s). Both existing shared grids displayed the exact ordered archive module comparison; the mounted native review, host permission refusal, URL/cursor selection, schedule and manual request replay/cancellation passed. The independent PostgreSQL assertions verified 26 unchanged archives, two schedule revisions, two manual requests, and no claims or publications. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52249435701/artifacts/18034825253).

@@ -475,7 +475,14 @@ compiled inventory and scope marker were refused. This is not an
 executed stock cross-scope restore.
 
 The Standard scope-binding marker is a separate installer admission fact
-currently represented in the journal, not a domain migration. A different
+currently represented in the journal, not a domain migration. Its existing
+feature-derived name and fresh-only implementation are kept together in
+`src/standard_binding.rs` so local compiled-source discovery can attribute
+the exact historical marker without including unrelated or disabled
+composition source. The migration name, SQL, ordering and guard are unchanged.
+This pre-release source relocation changes the file-path fingerprint; an
+older manually fingerprinted marker must not be treated as matching merely
+because its name matches. No archived evidence is rewritten. A different
 scope marker or Iggy marker fails this path explicitly. Moving scope
 binding into separately admitted installation composition state, or
 another owner-proven non-destructive rebinding contract, is required before
@@ -892,3 +899,61 @@ scenario uses the shared exclusive disposable PostgreSQL supervisor and the
 explicit `RUSTOK_MIGRATION_VERIFY_TEST_ADMIN_URL`. It retains the separate
 session-bound StepRunner and advisory writer-lock assertions; the scoped Test
 utilities CI runs that exact owner test without the full composition.
+
+### Review restored history before import
+
+A Backup-generated `RestoredHistoryCandidate` can be reviewed against the
+trusted target executable's actual inventory without opening a database:
+
+```sh
+rustok-migrate review-restored-history --schema standard \
+  --archive-sha256 <selected-archive-sha256> \
+  --target-manifest-sha256 <selected-target-manifest-sha256> \
+  --acknowledge <candidate-acknowledgement-sha256> history-candidate.json
+```
+
+Use `iggy` only when it is the explicitly selected matching schema.
+The command re-derives the inventory digest and the existing canonical
+restored-history plan. It refuses changed source owners, unapplied
+prerequisites of already recorded migrations, omitted owners still selected
+for migration, mismatched steps, contradictory acknowledgement or substituted
+archive/target identity. The diagnostic output distinguishes retained
+excluded history and pending steps; execution, restore and serving flags are
+false. This is not a signed release inspection or source authentication,
+not an isolated database identity or the separate signed Standard scope
+execution operation. The candidate binds the exact observed source and
+target installation declarations. The linked review recomputes them, then
+uses the ordinary plan for unchanged bindings or the existing read-only
+Standard scope planner for the explicitly selected scope candidate.
+Changed Standard review reports retained historical marker and deferred
+target fresh-only marker, never adds either to pending data steps, and
+refuses layout conversion, forged declarations or deferred prerequisites.
+The post-import execution request must still be derived from the actual
+isolated import receipt and checked against the runner.
+
+[Roundtrip 52242961796](https://github.com/RusTokRs/RusTok/actions/runs/52242961796) on `220a5fe` passed all 38 exact targeted invocations and scoped formatting, including the real isolated PostgreSQL forward-roundtrip: full/named partial history review before import, preserved omitted-owner history, selected identity/ordered step/dependency refusal and equality to the later receipt-bound phase. The stock migration binary compiled; this profile exercises the linked planner and archive command, not a separate invocation of the new stock migration CLI subcommand. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52242961796/artifacts/18027939630).
+
+The candidate and linked review now retain the complete observed target
+module roster (slug, actual version and always-on classification) and exact
+named exclusions. A missing migration contributor or a contradictory
+exclusion is refused. The
+[installer's signed target inspection](../rustok-installer-cli/README.md#bind-a-reviewed-archive-history-to-the-signed-target)
+independently checks the complete roster against the actual native registry
+bound by the signed release, including owners that contribute no migrations.
+The migration-only command does not authenticate that registry. A schema
+contributor that is not a registered module must be resolved by the target
+composition/data-ownership contract, not silently treated as a partial
+restore exception.
+
+The export names explicitly permitted shared schema contributors in
+`schema_only_contributors`, included in the canonical signed inventory
+digest. Flex's historical shared schema is such a contributor. This is a
+migration-composition declaration, not a module lifecycle grant. The
+pre-import review derives the exact schema-only roster from the linked
+inventory and complete runtime roster. An unregistered owner not expressly
+declared is refused; a listed contributor absent from the canonical inventory
+is invalid. All retained source contributors still need exact owner,
+migration identity and dependency evidence. Schema-only contributors
+cannot be named optional-runtime exclusions.
+
+[Roundtrip 52307134424](https://github.com/RusTokRs/RusTok/actions/runs/52307134424) on `34c0707` passed all 38 exact targeted invocations and scoped formatting. The disposable PostgreSQL fixture captured the original scope marker through the real fresh StepRunner; archive pre-import review preserved that row and timestamp, deferred the new marker, derived two pending data steps, checked named partial and wrong-mode/forged binding/steps refusal, and matched the later receipt-bound unmarked-to-scoped plan without creating a database during review. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52307134424/artifacts/18055553434).

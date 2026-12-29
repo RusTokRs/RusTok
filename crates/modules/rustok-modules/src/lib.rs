@@ -9,6 +9,7 @@ mod artifact;
 mod artifact_capability_router;
 mod artifact_cas;
 mod artifact_node_reconciliation;
+mod artifact_retirement;
 mod artifact_schema;
 mod artifact_settings;
 mod artifact_settings_recovery;
@@ -114,9 +115,9 @@ pub use native_release_qualification::{
     NativeReleaseBundleVerifier, NativeReleaseEvidenceDocuments, NativeReleaseEvidenceVerifier,
     NativeReleaseExecutableReader, NativeReleaseInstallBinding, NativeReleaseInstallGrant,
     NativeReleaseInstallRegistry, NativeReleaseInstallRequest, NativeReleaseInstallSelection,
-    NativeReleaseInstallService, NativeReleaseQualification, NativeReleaseQualificationAuthority,
-    NativeReleaseQualificationAuthorizer, NativeReleaseQualificationCommand,
-    NativeReleaseQualificationService,
+    NativeReleaseInstallService, NativeReleasePreparedTarget, NativeReleaseQualification,
+    NativeReleaseQualificationAuthority, NativeReleaseQualificationAuthorizer,
+    NativeReleaseQualificationCommand, NativeReleaseQualificationService,
 };
 pub use native_release_test_evidence::{
     MAX_NATIVE_RELEASE_TEST_EVIDENCE_BYTES, MAX_NATIVE_RELEASE_TEST_TRANSCRIPT_BYTES,
@@ -414,11 +415,12 @@ pub use artifact_settings_recovery::{
     ArtifactSettingsRecoveryCiphertext, ArtifactSettingsRecoveryCollectionCandidate,
     ArtifactSettingsRecoveryCollectionCursor, ArtifactSettingsRecoveryCollectionPolicy,
     ArtifactSettingsRecoveryCollectionRequest, ArtifactSettingsRecoveryCollectionResult,
-    ArtifactSettingsRecoveryError, ArtifactSettingsRecoveryPoint,
-    ArtifactSettingsRecoveryPointCreateRequest, ArtifactSettingsRecoveryRetention,
-    ArtifactSettingsRecoveryRetentionUpdate, ArtifactSettingsRecoveryRetentionUpdateRequest,
-    ArtifactSettingsRecoveryRetentionUpdateResult, ArtifactSettingsRecoveryRewrapRequest,
-    ArtifactSettingsRecoveryRewrapResult, ArtifactSettingsRestoreRequest,
+    ArtifactSettingsRecoveryCommand, ArtifactSettingsRecoveryError, ArtifactSettingsRecoveryPoint,
+    ArtifactSettingsRecoveryPointCreateRequest, ArtifactSettingsRecoveryPolicy,
+    ArtifactSettingsRecoveryRetention, ArtifactSettingsRecoveryRetentionUpdate,
+    ArtifactSettingsRecoveryRetentionUpdateRequest, ArtifactSettingsRecoveryRetentionUpdateResult,
+    ArtifactSettingsRecoveryRewrapRequest, ArtifactSettingsRecoveryRewrapResult,
+    ArtifactSettingsRecoverySourceContext, ArtifactSettingsRestoreRequest,
     ArtifactSettingsRestoreResult, SeaOrmArtifactSettingsRecoveryService,
     VaultSettingsRecoveryCipher,
 };
@@ -481,6 +483,11 @@ pub use contracts::{
     ModuleControlPlaneSnapshot, ModuleErrorCode, ModuleSnapshotKind, RevisionedModuleCommand,
 };
 pub use control_plane::{EffectivePolicyService, ModuleControlPlane};
+pub use data::direct_write_reconciliation::{
+    ArtifactDataDirectWriteReconciliationService, DirectWriteDisposition, DirectWriteKind,
+    DirectWriteReconciliationAuthorizer, DirectWriteReconciliationReceipt,
+    DirectWriteReconciliationRequest, DirectWriteReservationIdentity,
+};
 pub use data::{
     ArtifactBindingDataUpgradeHook, ArtifactDataAccess, ArtifactDataAuthorizer,
     ArtifactDataBatchWrite, ArtifactDataBroker, ArtifactDataDeleteRequest,

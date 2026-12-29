@@ -21,7 +21,7 @@ pub use admission::{
 pub use installation::{
     NativeReleaseExecutableReader, NativeReleaseInstallBinding, NativeReleaseInstallGrant,
     NativeReleaseInstallRegistry, NativeReleaseInstallRequest, NativeReleaseInstallSelection,
-    NativeReleaseInstallService,
+    NativeReleaseInstallService, NativeReleasePreparedTarget,
 };
 pub use publication::{NativeReleaseBundlePublication, NativeReleaseBundlePublicationAuthorizer};
 

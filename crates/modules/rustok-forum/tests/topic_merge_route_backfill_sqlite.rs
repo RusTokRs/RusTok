@@ -131,16 +131,16 @@ async fn merge_topic(
         event_bus.clone(),
         rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
     )
-        .merge_topic(
-            target_topic_id,
-            security,
-            MergeForumTopicInput {
-                operation_id: Uuid::new_v4(),
-                source_topic_id,
-                reason: reason.to_string(),
-            },
-        )
-        .await?;
+    .merge_topic(
+        target_topic_id,
+        security,
+        MergeForumTopicInput {
+            operation_id: Uuid::new_v4(),
+            source_topic_id,
+            reason: reason.to_string(),
+        },
+    )
+    .await?;
     Ok(())
 }
 

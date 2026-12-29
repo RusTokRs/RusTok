@@ -27,6 +27,278 @@ pub struct CapturedMigration {
     pub owner: MigrationOwner,
 }
 
+/// Complete observed target registry, including owners without migrations.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RestoredTargetModule {
+    pub slug: String,
+    pub version: String,
+    pub always_on: bool,
+}
+
+/// Exact pre-import history candidate; no database identity or execution
+/// permit exists yet. The archive owner derives it from verified bytes and
+/// reviewed source evidence. It must be checked against the linked inventory.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RestoredHistoryRequest {
+    pub archive_sha256: String,
+    pub target_manifest_sha256: String,
+    pub import_acknowledgement_sha256: String,
+    pub target_inventory_sha256: String,
+    pub installation_binding: RestoredInstallationBindingReview,
+    pub target_modules: Vec<RestoredTargetModule>,
+    pub source_schema_only_contributors: Vec<String>,
+    pub target_schema_only_contributors: Vec<String>,
+    pub captured: Vec<CapturedMigration>,
+    pub excluded_modules: Vec<String>,
+    pub steps: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RestoredHistoryCandidate {
+    pub request: RestoredHistoryRequest,
+    pub acknowledgement_sha256: String,
+    pub execution_authorized: bool,
+    pub restore_authorized: bool,
+    pub serving_authorized: bool,
+}
+
+impl RestoredHistoryCandidate {
+    pub fn new(request: RestoredHistoryRequest) -> Result<Self> {
+        if ![
+            &request.archive_sha256,
+            &request.target_manifest_sha256,
+            &request.import_acknowledgement_sha256,
+            &request.target_inventory_sha256,
+        ]
+        .iter()
+        .all(|value| valid_digest(value))
+            || request.installation_binding.execution_authorized
+            || request.installation_binding.transition
+                == InstallationBindingTransition::UnsupportedLayoutChange
+            || request.captured.is_empty()
+            || request.captured.len().saturating_add(request.steps.len()) > MAX_HISTORY
+            || request.target_modules.is_empty()
+            || request.target_modules.len() > 256
+            || request
+                .target_modules
+                .windows(2)
+                .any(|pair| pair[0].slug >= pair[1].slug)
+            || request.target_modules.iter().any(|module| {
+                !rustok_manifest::is_valid_module_slug(&module.slug)
+                    || module.version.is_empty()
+                    || module.version.len() > 128
+                    || !module.version.bytes().all(|b| {
+                        b.is_ascii_alphanumeric() || matches!(b, b'.' | b'+' | b'-' | b'_')
+                    })
+            })
+            || !canonical_contributor_slugs(&request.source_schema_only_contributors)
+            || !canonical_contributor_slugs(&request.target_schema_only_contributors)
+            || request.target_schema_only_contributors.iter().any(|slug| {
+                request
+                    .target_modules
+                    .iter()
+                    .any(|module| module.slug == *slug)
+            })
+            || request
+                .source_schema_only_contributors
+                .iter()
+                .chain(&request.target_schema_only_contributors)
+                .any(|slug| request.excluded_modules.contains(slug))
+            || request.excluded_modules.len() > 256
+            || request
+                .excluded_modules
+                .windows(2)
+                .any(|pair| pair[0] >= pair[1])
+            || request.excluded_modules.iter().any(|slug| {
+                !rustok_manifest::is_valid_module_slug(slug)
+                    || request
+                        .target_modules
+                        .iter()
+                        .any(|module| module.slug == *slug)
+            })
+        {
+            return Err(invalid("invalid pre-import history candidate"));
+        }
+        let acknowledgement_sha256 = digest(&serde_json::to_vec(&request)?);
+        Ok(Self {
+            request,
+            acknowledgement_sha256,
+            execution_authorized: false,
+            restore_authorized: false,
+            serving_authorized: false,
+        })
+    }
+
+    pub fn read(reader: impl Read) -> Result<Self> {
+        let mut bytes = Vec::new();
+        const LIMIT: u64 = 8 * 1024 * 1024;
+        reader.take(LIMIT + 1).read_to_end(&mut bytes)?;
+        if bytes.len() as u64 > LIMIT {
+            return Err(invalid("pre-import history candidate too large"));
+        }
+        Ok(serde_json::from_slice(&bytes)?)
+    }
+}
+
+fn canonical_contributor_slugs(slugs: &[String]) -> bool {
+    slugs.len() <= 256
+        && slugs.windows(2).all(|pair| pair[0] < pair[1])
+        && slugs
+            .iter()
+            .all(|slug| rustok_manifest::is_valid_module_slug(slug))
+}
+
+/// Derive actual schema-only contributors from the inventory's explicit
+/// permission and complete registered roster. An unexplained absent owner
+/// is never considered a schema-only contributor just because it has DDL.
+pub fn resolve_schema_only_contributors(
+    contributors: &BTreeSet<String>,
+    declared: &[String],
+    registered: &BTreeSet<String>,
+) -> Result<Vec<String>> {
+    if !canonical_contributor_slugs(declared)
+        || contributors.len() > 256
+        || contributors
+            .iter()
+            .any(|slug| !rustok_manifest::is_valid_module_slug(slug))
+        || declared.iter().any(|slug| !contributors.contains(slug))
+    {
+        return Err(invalid("invalid schema-only inventory declaration"));
+    }
+    let absent: Vec<_> = contributors.difference(registered).cloned().collect();
+    let unexplained: Vec<_> = absent
+        .iter()
+        .filter(|slug| !declared.contains(slug))
+        .cloned()
+        .collect();
+    if !unexplained.is_empty() {
+        return Err(ExecutionError::UnregisteredTargetContributors(unexplained));
+    }
+    Ok(absent)
+}
+
+/// A linked target's read-only review is not release/source provenance,
+/// current operator authorization, a database observation, or a restore permit.
+#[derive(Debug, PartialEq, Eq, serde::Serialize)]
+pub struct RestoredHistoryReview {
+    pub acknowledgement_sha256: String,
+    pub archive_sha256: String,
+    pub target_manifest_sha256: String,
+    pub import_acknowledgement_sha256: String,
+    pub target_inventory_sha256: String,
+    pub installation_binding: RestoredInstallationBindingReview,
+    pub target_modules: Vec<RestoredTargetModule>,
+    pub source_schema_only_contributors: Vec<String>,
+    pub target_schema_only_contributors: Vec<String>,
+    pub excluded_modules: Vec<String>,
+    pub migration_plan: RestoredMigrationPlan,
+    pub execution_authorized: bool,
+    pub restore_authorized: bool,
+    pub serving_authorized: bool,
+}
+
+/// Compare the candidate's exact captured owners, history, prerequisites and
+/// pending steps to the actual linked inventory, without a database connection.
+pub fn review_restored_history_candidate(
+    inventory: &MigrationInventory,
+    candidate: &RestoredHistoryCandidate,
+    expected_archive_sha256: &str,
+    expected_target_manifest_sha256: &str,
+    acknowledgement: &str,
+) -> Result<RestoredHistoryReview> {
+    let canonical = RestoredHistoryCandidate::new(candidate.request.clone())?;
+    let request = &candidate.request;
+    if candidate.execution_authorized
+        || candidate.restore_authorized
+        || candidate.serving_authorized
+        || canonical.acknowledgement_sha256 != acknowledgement
+        || candidate.acknowledgement_sha256 != acknowledgement
+        || request.archive_sha256 != expected_archive_sha256
+        || request.target_manifest_sha256 != expected_target_manifest_sha256
+        || restored_inventory_sha256(inventory)? != request.target_inventory_sha256
+    {
+        return Err(invalid(
+            "pre-import candidate differs from selected archive, target or linked inventory",
+        ));
+    }
+    let contributors: BTreeSet<_> = inventory
+        .entries()
+        .iter()
+        .filter_map(|entry| match &entry.owner {
+            MigrationOwner::Module { slug } => Some(slug.clone()),
+            MigrationOwner::Platform => None,
+        })
+        .collect();
+    let target_schema_only = resolve_schema_only_contributors(
+        &contributors,
+        inventory.schema_only_contributors(),
+        &request
+            .target_modules
+            .iter()
+            .map(|module| module.slug.clone())
+            .collect(),
+    )?;
+    if target_schema_only != request.target_schema_only_contributors
+        || request.source_schema_only_contributors.iter().any(|slug| {
+            !inventory.schema_only_contributors().contains(slug)
+                || !request.captured.iter().any(|row| matches!(&row.owner, MigrationOwner::Module {slug: owner} if owner == slug))
+        })
+    {
+        return Err(invalid("reviewed schema-only contributors differ from linked inventory or captured history"));
+    }
+    let binding = assess_restored_installation_binding(
+        request.captured.iter().map(|row| row.version.as_str()),
+        inventory.migrations().iter().map(String::as_str),
+    )?;
+    if binding != request.installation_binding {
+        return Err(invalid(
+            "pre-import installation binding differs from linked inventory or captured history",
+        ));
+    }
+    let migration_plan = match binding.transition {
+        InstallationBindingTransition::SameDeclaration => {
+            plan_restored_migrations(inventory, &request.captured, &request.excluded_modules)?
+        }
+        InstallationBindingTransition::StandardScopeChange => {
+            review_standard_scope_migrations(
+                inventory,
+                &request.captured,
+                &request.excluded_modules,
+            )?
+            .migration_plan
+        }
+        InstallationBindingTransition::UnsupportedLayoutChange => {
+            return Err(invalid(
+                "installation schema layout conversion is unsupported",
+            ));
+        }
+    };
+    if migration_plan.pending != request.steps {
+        return Err(invalid(
+            "pre-import steps differ from exact linked target plan",
+        ));
+    }
+    Ok(RestoredHistoryReview {
+        acknowledgement_sha256: canonical.acknowledgement_sha256,
+        archive_sha256: request.archive_sha256.clone(),
+        target_manifest_sha256: request.target_manifest_sha256.clone(),
+        import_acknowledgement_sha256: request.import_acknowledgement_sha256.clone(),
+        target_inventory_sha256: request.target_inventory_sha256.clone(),
+        installation_binding: binding,
+        target_modules: request.target_modules.clone(),
+        source_schema_only_contributors: request.source_schema_only_contributors.clone(),
+        target_schema_only_contributors: target_schema_only,
+        excluded_modules: request.excluded_modules.clone(),
+        migration_plan,
+        execution_authorized: false,
+        restore_authorized: false,
+        serving_authorized: false,
+    })
+}
+
 /// Untrusted operational restriction. The recovery owner must independently
 /// admit the exact target, archive, source code/schema, and optional exclusions.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -145,9 +417,12 @@ impl RestoredPhasePreview {
 
 /// Exact byte convention of the existing migration export CLI. This compares
 /// declarations/order of the linked inventory, not the executable code digest.
+pub fn restored_inventory_json(inventory: &MigrationInventory) -> Result<String> {
+    Ok(format!("{}\n", serde_json::to_string_pretty(inventory)?))
+}
+
 pub fn restored_inventory_sha256(inventory: &MigrationInventory) -> Result<String> {
-    let bytes = format!("{}\n", serde_json::to_string_pretty(inventory)?);
-    Ok(digest(bytes.as_bytes()))
+    Ok(digest(restored_inventory_json(inventory)?.as_bytes()))
 }
 
 fn invalid(reason: &'static str) -> ExecutionError {
@@ -382,15 +657,15 @@ const IGGY_BINDING: &str = "m20250101_000000_bind_iggy_installation_schema";
 /// A declaration observed in the source journal or target inventory. Absence
 /// of a marker is the historical unmarked Standard *candidate*, not proof
 /// of schema compatibility or of the actual backend.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum DeclaredInstallationBinding {
     Unmarked,
     StandardScoped { marker: String },
     Iggy,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum InstallationBindingTransition {
     SameDeclaration,
@@ -398,7 +673,8 @@ pub enum InstallationBindingTransition {
     UnsupportedLayoutChange,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct RestoredInstallationBindingReview {
     pub source: DeclaredInstallationBinding,
     pub target: DeclaredInstallationBinding,

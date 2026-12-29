@@ -57,13 +57,18 @@ and makes injected clock/ID/event-writer infrastructure request-dependent.
   admission and durable bundle intent, checks the source/serving base and
   historic build lease identity (not a live builder lease), re-verifies the
   exact signed server, executable layers, build/test evidence and complete
-  manifest, then rechecks the independent grant. `check_current` takes only
+  manifest under the live grant and its conservative database-clock deadline,
+  then rechecks the independent grant before yielding a sealed selection.
+  An unresponsive verifier cannot hold preflight open after withdrawal or
+  expiry. `check_current` takes only
   the sealed selection before additional consumer actions. The serializable
   binding is descriptive. `stage_executables` additionally requires the sealed
   selection and an existing root matching the target UUID. It reads exact
   digest-pinned server/companion bytes through `NativeReleaseExecutableReader`,
-  bounds and hashes every download, rechecks the grant before publishing into
-  the existing deployment cache, and revalidates exact cached bytes.
+  bounds and hashes every download, monitors the live independent grant
+  and its database-clock expiry even during a stalled transfer, rechecks
+  authority before publishing into the existing deployment cache, and
+  revalidates exact cached bytes.
   `materialize_selected_roles` then requires the entire verified cache, the
   same exact target and sealed selection; uses the signed payload digest and
   installation UUID as the existing runtime bundle and operation coordinates,
@@ -75,7 +80,24 @@ and makes injected clock/ID/event-writer infrastructure request-dependent.
   challenge under the live independent grant. The fresh nonce and composition
   identity must match the child and the reverified signed test evidence,
   respectively. Authority withdrawal, timeout, missing bytes or unconfirmed
-  child settlement prevents success. No distribution release, rollout or
+  child settlement prevents success. `prepare_local_target` composes those
+  same three stages under a single sealed selection and returns
+  `NativeReleasePreparedTarget` (binding, existing role receipts, exact
+  distribution evidence coordinates, fresh process-only observation) only
+  after all stages succeed. Its distribution root is the signed bundle's
+  OCI manifest digest, not the native local payload namespace; SBOM and
+  provenance refer to the same signed combined build-evidence artifact.
+  `verify_bootstrap_handoff` verifies the existing independent signed
+  bootstrap receipt under the owner DB clock and compares actual source,
+  toolchain, target, signed evidence and composition, rechecks the prepared
+  target with an offline probe, and fences grant and receipt validity again.
+  `verify_imported_bootstrap_handoff` also reads the exact already imported
+  bootstrap through the existing static owner on the separately provisioned
+  target database, before/after the probe. The owner resolves the current
+  release binding and exact signed receipt digest, source/build/admission
+  facts and installer instance UUID, sharing the existing import replay
+  invariants. No import, rollout or activation occurs in the readback. It creates no
+  second journal or lifecycle. No distribution release, rollout or
   activation is performed.
 
 - `NativeServerPublicationService::reserve_publication` persists one exact
@@ -145,6 +167,13 @@ and makes injected clock/ID/event-writer infrastructure request-dependent.
   `OciArtifactReference` carry immutable artifact identity and release lineage.
 - `ModuleInstaller`, `ArtifactRuntime`, `ArtifactCommandBindingRequest`, and
   `ArtifactHttpBindingRequest` admit and dispatch exact installed artifacts.
+- `ArtifactSettingsRecoveryAuthorizer` supplies current transaction-bound
+  credential authority for an exact `ArtifactSettingsRecoveryCommand`.
+  `ArtifactSettingsRecoveryPolicy` independently checks operation privilege,
+  locked recovery/source facts and collection policy on the same transaction;
+  both must revalidate deadlines before commit, including receipt replay.
+  KMS work is outside the transaction; fresh authority and exact retention
+  evidence are required afterward. No default policy is installed.
 - `VaultSettingsRecoveryCipher::new` implements the existing
   `ArtifactSettingsRecoveryCipher` port with a deployment-pinned HTTPS Vault
   origin, exclusive CA bundle, exact Transit key name and stable deployment
@@ -161,6 +190,32 @@ and makes injected clock/ID/event-writer infrastructure request-dependent.
   policy snapshot, or start a new round with None after reaching the end.
   A cursor grants no authority; the owner checks collection policy and locked
   retention state for each candidate.
+- Separate data/settings purge share one redacted database-retirement
+  prerequisite in preview and fresh apply: retired work generation, no
+  remaining tenant intent, no nonterminal or claimed exact-tenant queue
+  rows and no unresolved overlapping transition or journal claim. Queue
+  admission is fenced through commit against the exclusive lifecycle
+  admission rows. Data purge additionally denies unclosed physical-key
+  reservations in the exact namespace. Direct object/chunk allocation and
+  replay are checked under current execution and namespace fences before
+  provider dispatch; quota/revision checks repeat at publication. Ambiguous
+  reservations require independent reconciliation. `ModuleControlPlane::
+  artifact_data_direct_write_reconciliation(storage, authorizer)` provides
+  the host-only `reconcile_absent` operation. It accepts an exact existing
+  direct allocation and independently verified terminal evidence, observes
+  absence outside the owner transaction, then rechecks authority/identity
+  and commits one immutable receipt plus one-way abandonment. Migration
+  000364 can be rolled back only with a globally empty direct receipt ledger
+  under the transactional allocation/receipt fence; it restores the
+  preceding restore-only guard without modifying any physical identity.
+  A recorded direct receipt permanently refuses schema rollback. Targeted
+  SQLite and PostgreSQL 17.12 rollback/reapply tests passed (2/2): existing
+  and newly abandoned restore keys stay terminal, empty direct ledger can
+  roll back, a direct receipt refuses rollback, and PostgreSQL rejects
+  a stale snapshot or concurrent writer. It never deletes bytes or accepts
+  restore/migration keys, and has no default host
+  verifier. These checks do not prove external process/traffic/provider
+  quiescence or replace independent hold/continuity policy.
 - `ModuleControlPlane::queue_drain(authorizer)` owns a bounded,
   transaction-authorized tenant/installation batch. The required
   `ArtifactQueueDrainAuthorizer` also checks authority at commit; the

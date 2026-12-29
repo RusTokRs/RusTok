@@ -45,6 +45,13 @@ pub struct RegistryModule {
 pub struct MigrationSourceEvidence {
     pub report_sha256: String,
     pub inventory_sha256: String,
+    // Old immutable backups lacked this declaration. No exception is
+    // inferred from their omission; the selected target must account for
+    // every unregistered historical contributor separately.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub schema_only_contributors: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub inventory_contributors: Vec<String>,
     pub entries: Vec<MigrationIdentity>,
 }
 
@@ -87,6 +94,8 @@ struct ExportedPlan {
     schema_version: u32,
     migrations: Vec<String>,
     entries: Vec<serde_json::Value>,
+    #[serde(default)]
+    schema_only_contributors: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -261,6 +270,7 @@ impl MigrationSourceEvidence {
             .map(|row| row.version.as_str())
             .collect();
         let mut seen = BTreeSet::new();
+        let mut contributor_slugs = BTreeSet::new();
         let mut entries = Vec::new();
         for ((name, declaration), entry) in
             plan.migrations.iter().zip(&plan.entries).zip(bound.entries)
@@ -312,6 +322,13 @@ impl MigrationSourceEvidence {
                 }
                 None => (None, false),
             };
+            if let MigrationOwner::Module { slug } = &declaration.owner {
+                ensure!(
+                    rustok_manifest::is_valid_module_slug(slug),
+                    "invalid bound migration contributor"
+                );
+                contributor_slugs.insert(slug.clone());
+            }
             if applied.contains(name.as_str()) {
                 entries.push(MigrationIdentity {
                     migration: name.clone(),
@@ -321,10 +338,18 @@ impl MigrationSourceEvidence {
                 });
             }
         }
+        ensure!(
+            plan.schema_only_contributors
+                .iter()
+                .all(|slug| contributor_slugs.contains(slug)),
+            "schema-only declaration has no contributed migration"
+        );
         entries.sort_by(|a, b| a.migration.cmp(&b.migration));
         let evidence = Self {
             report_sha256: digest(report),
             inventory_sha256: plan_digest,
+            schema_only_contributors: plan.schema_only_contributors,
+            inventory_contributors: contributor_slugs.into_iter().collect(),
             entries,
         };
         evidence.validate(journal)?;
@@ -335,7 +360,29 @@ impl MigrationSourceEvidence {
         ensure!(
             valid_digest(&self.report_sha256)
                 && valid_digest(&self.inventory_sha256)
-                && self.entries.len() <= journal.entries.len(),
+                && self.entries.len() <= journal.entries.len()
+                && self.schema_only_contributors.len() <= MAX_MODULES
+                && self
+                    .schema_only_contributors
+                    .windows(2)
+                    .all(|pair| pair[0] < pair[1])
+                && self
+                    .schema_only_contributors
+                    .iter()
+                    .all(|slug| rustok_manifest::is_valid_module_slug(slug))
+                && self.inventory_contributors.len() <= MAX_MODULES
+                && self
+                    .inventory_contributors
+                    .windows(2)
+                    .all(|pair| pair[0] < pair[1])
+                && self
+                    .inventory_contributors
+                    .iter()
+                    .all(|slug| rustok_manifest::is_valid_module_slug(slug))
+                && self
+                    .schema_only_contributors
+                    .iter()
+                    .all(|slug| self.inventory_contributors.contains(slug)),
             "invalid migration source evidence"
         );
         ensure!(
@@ -360,7 +407,9 @@ impl MigrationSourceEvidence {
                     && match &entry.owner {
                         MigrationOwner::Platform => true,
                         MigrationOwner::Module { slug } =>
-                            rustok_manifest::is_valid_module_slug(slug),
+                            rustok_manifest::is_valid_module_slug(slug)
+                                && (self.inventory_contributors.is_empty()
+                                    || self.inventory_contributors.contains(slug)),
                     },
                 "invalid applied migration identity projection"
             );
@@ -426,8 +475,12 @@ pub struct IdentityPreview {
     pub changed_module_versions: Vec<ModuleVersionChange>,
     pub source_registry_extra_modules: Vec<String>,
     pub target_registry_extra_modules: Vec<String>,
+    /// Unexplained absent owners, distinct from contributors explicitly
+    /// accounted for by the selected target's schema declaration.
     pub source_migration_owners_without_registry: Vec<String>,
+    pub source_schema_only_contributors: Vec<String>,
     pub target_migration_owners_without_registry: Vec<String>,
+    pub target_schema_only_contributors: Vec<String>,
     pub migration_owner_changes: Vec<String>,
     pub migration_local_source_changes: Vec<String>,
     pub migrations_without_comparable_source_evidence: Vec<String>,
@@ -487,6 +540,36 @@ pub fn preview_identity(
         .collect();
     let source_migrations = migrations(source);
     let target_migrations = migrations(target);
+    let target_schema_only_declared: BTreeSet<&str> = target
+        .and_then(|e| e.applied_migrations.as_ref())
+        .into_iter()
+        .flat_map(|e| &e.schema_only_contributors)
+        .map(String::as_str)
+        .collect();
+    let source_unregistered: BTreeSet<_> = source_migrations
+        .values()
+        .filter_map(|m| match &m.owner {
+            MigrationOwner::Module { slug } if !source_registry.contains_key(slug) => {
+                Some(slug.as_str())
+            }
+            _ => None,
+        })
+        .collect();
+    let target_unregistered: BTreeSet<_> = target
+        .and_then(|e| e.applied_migrations.as_ref())
+        .into_iter()
+        .flat_map(|e| &e.inventory_contributors)
+        .map(String::as_str)
+        .chain(
+            target_migrations
+                .values()
+                .filter_map(|entry| match &entry.owner {
+                    MigrationOwner::Module { slug } => Some(slug.as_str()),
+                    MigrationOwner::Platform => None,
+                }),
+        )
+        .filter(|slug| !target_registry.contains_key(*slug))
+        .collect();
     let mut report = IdentityPreview {
         missing_source_registry_versions: source_modules
             .iter()
@@ -509,27 +592,22 @@ pub fn preview_identity(
             .filter(|slug| !target_modules.contains(slug.as_str()))
             .cloned()
             .collect(),
-        source_migration_owners_without_registry: source_migrations
-            .values()
-            .filter_map(|m| match &m.owner {
-                MigrationOwner::Module { slug } if !source_registry.contains_key(slug) => {
-                    Some(slug.clone())
-                }
-                _ => None,
-            })
-            .collect::<BTreeSet<_>>()
-            .into_iter()
+        source_migration_owners_without_registry: source_unregistered
+            .difference(&target_schema_only_declared)
+            .map(|s| (*s).to_owned())
             .collect(),
-        target_migration_owners_without_registry: target_migrations
-            .values()
-            .filter_map(|m| match &m.owner {
-                MigrationOwner::Module { slug } if !target_registry.contains_key(slug) => {
-                    Some(slug.clone())
-                }
-                _ => None,
-            })
-            .collect::<BTreeSet<_>>()
-            .into_iter()
+        source_schema_only_contributors: source_unregistered
+            .intersection(&target_schema_only_declared)
+            .map(|s| (*s).to_owned())
+            .collect(),
+        target_migration_owners_without_registry: target_unregistered
+            .difference(&target_schema_only_declared)
+            .map(|s| (*s).to_owned())
+            .collect(),
+        target_schema_only_contributors: target_schema_only_declared
+            .iter()
+            .filter(|slug| !target_registry.contains_key(**slug))
+            .map(|slug| (*slug).to_owned())
             .collect(),
         migration_owner_changes: vec![],
         migration_local_source_changes: vec![],

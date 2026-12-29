@@ -918,7 +918,7 @@ without evidence of a failure is recorded separately below.
 | `P-RBAC-ROLE-LABEL-NAVIGATION` | Admin navigation used inferred role labels instead of the admitted RBAC read policy, hid custom-role operators, and exposed stale labels after permission changes. Consume the owner read admission hint for Next.js and typed effective snapshot for native navigation; keep actual operation admission server-owned, bind BFF observations and commands to expected session lineage, and reject stale/failed observations. The same issue hid generated Next settings links from operators by role even though both settings adapters check `modules:manage`. The generated links now follow module availability in both clients. Detect role-only gates with `rg -n 'access:.*role' xtask/src/scaffold/next_admin apps/next-admin/packages`. Category: authorization UX; dimensions: authority, identity and cross-client parity. | [Owner](../../crates/modules/rustok-rbac/src/graphql/query.rs), [Next host](../../apps/next-admin/src/shared/lib/rbac-read-access.tsx), [Scaffold](../../xtask/src/scaffold/next_admin/register.ts.in) |
 | `P-RBAC-STANDALONE-ROLE-LOCK-ORDER` | Standalone built-in and slug replacement acquired continuity and destination roles in different orders; bootstrap could touch shared permission vocabulary before fencing its role. Reuse the existing UUID-ordered role union after the user fence; explicitly fence the exact system role before reconciliation or linking, with NOWAIT for late contention. Detect `rg -n 'lock_existing_target_role_set_on\\|lock_assignment_role' crates/modules/rustok-rbac/src`. Category: concurrency; dimensions: lock order, parent authority. Regression authored, unrun. | [Owner](../../crates/modules/rustok-rbac/src/role_mutation.rs), [Bootstrap](../../crates/modules/rustok-rbac/src/bootstrap.rs) |
 | `P-RBAC-CONTINUITY-SNAPSHOT-WRITE-FENCE` | A SELECT FOR UPDATE continuity lock serialized callers but did not invalidate an older PostgreSQL REPEATABLE READ snapshot of active administrators. Reserve the existing canonical role with an exact no-op UPDATE before counting, retain the write through the effect and retry the entire transaction on serialization failure. Reserve the UUID-ordered target role union before hierarchy reads. Category: authorization; dimensions: concurrency and state integrity. Detect with `rg -n count_remaining_active_super_admins_on crates/modules/rustok-rbac/src/role_mutation.rs`. PostgreSQL regression authored, unrun. | [Role owner](../../crates/modules/rustok-rbac/src/role_mutation.rs), [ADR](../../DECISIONS/2026-11-27-rbac-role-grant-revision.md) |
-| `P-RBAC-PURGE-RECEIPT-AUTHORITY` | Structured artifact purge checked raw persisted grants after lifecycle locks, and terminal receipt replay bypassed the authorizer. Prepare the shared host credential authority before opening the owner transaction; acquire actor/module/role fences before receipt or activation locks, authorize exact owner facts for new effects, and validate the deadline and scope before every commit. Replay bypasses mutable target eligibility, not current authorization. Detect `rg -n 'lock_purge_authority_on\\|ensure_purge_authority_on' crates/modules/rustok-modules/src/data apps/server/src/services/artifact_purge_recovery_host.rs`. Category: authorization; dimensions: ordering, replay, atomicity. Source regressions authored, unrun. | [Owner](../../crates/modules/rustok-modules/src/data/purge.rs), [Host](../../apps/server/src/services/artifact_purge_recovery_host.rs) |
+| `P-RBAC-PURGE-RECEIPT-AUTHORITY` | Structured artifact purge checked raw persisted grants after lifecycle locks, and terminal receipt replay bypassed the authorizer. Prepare the shared host credential authority before opening the owner transaction; acquire actor/module/role fences before receipt or activation locks, authorize exact owner facts for new effects, and validate the deadline and scope before every commit. Replay bypasses mutable target eligibility, not current authorization. Settings recovery had the same gap across creation, purge, restore, retention, rewrap, bind and collection: use one exact typed command to lock actor and independent operation policy on every owner transaction and recheck both before commit. Release locks for KMS, then reauthorize exact recovery/source facts and the same proposed retention under fresh fences. Detect `rg -n 'lock_purge_authority_on\\|ensure_purge_authority_on\\|begin_authorized\\|commit_authorized' crates/modules/rustok-modules/src/data apps/server/src/services/artifact_purge_recovery_host.rs`. Category: authorization; dimensions: ordering, replay, atomicity. Source regressions authored, unrun. | [Owner](../../crates/modules/rustok-modules/src/data/purge.rs), [Host](../../apps/server/src/services/artifact_purge_recovery_host.rs) |
 | `P-RBAC-DISJOINT-MANAGEMENT-CEILING` | Checking a management OR gate separately against admitted and live grants accepted disjoint alternatives after a role change. Intersect effective grants using the canonical manage wildcard, recheck the valid request scope after lock waits and evaluate the gate on that intersection. The owner independently narrows adapter authority to its request ceiling. Detect `rg -n 'lock_rbac_control_plane\\|restrict_to' apps/server/src/services/auth_admin_mutation_provider.rs crates/modules/rustok-rbac/src/graphql`. Category: authorization; dimensions: temporal authority and branch completeness. Source regressions authored, unrun. | [Host](../../apps/server/src/services/auth_admin_mutation_provider.rs), [Owner](../../crates/modules/rustok-rbac/src/graphql/runtime.rs) |
 | `P-RBAC-MIXED-RELATION-SNAPSHOT` | Reading membership IDs, tenant roles and grants in separate READ COMMITTED statements could combine a revoked membership with a subsequently added grant. Join the exact tenant/user membership and permission graph in one owner SQL statement; require a coherent store read, not a split loader. Detect `rg -n 'load_user_role_ids\\|load_tenant_role_ids\\|load_permissions_for_roles' crates/modules/rustok-rbac apps/server/src`. Category: authorization; dimensions: snapshot integrity and concurrency. Source regressions authored, unrun; cache freshness and commit-time fencing remain separate. | [Owner resolver](../../crates/modules/rustok-rbac/src/services/relation_permission_resolver.rs) |
 | `P-AUTH-INVITE-REVOKE-STALE-AUTHORITY` | Revocation trusted only request-bound users:manage, including terminal retries. Lock the active revoker before the invite, then module policy and ordered actor roles; independently require current effective users:manage without requiring the original issuer or destination role. Keep acceptance/revocation on one ledger fence and publish the event transactionally. Detect with `rg -n 'revoke_user_invite|lock_actor_role_grants_on' apps/server/src crates/modules/rustok-rbac/src`. Category: authority and recovery concurrency. Source regression unrun. | [Admin provider](../../apps/server/src/services/auth_admin_mutation_provider/user_admin.rs), [RBAC fence](../../crates/modules/rustok-rbac/src/role_grant_revision.rs) |
@@ -7792,6 +7792,48 @@ adapter: [scaffold registration](../../xtask/src/scaffold/registration_toml.rs).
   recovery claim. Recheck integrity independently before purge/restore.
 - **Detection:** `rg -n 'cipher\.encrypt|cipher\.decrypt|validate_ciphertext' crates/modules/rustok-modules/src/artifact_settings_recovery.rs`; review create-before-insert control flow and the wrong-plaintext regression.
 - **Owner:** [settings recovery](../../crates/modules/rustok-modules/src/artifact_settings_recovery.rs).
+
+### P-ARTIFACT-QUEUE-RETIREMENT-FENCE
+
+- **Category / dimensions:** lifecycle, concurrency, destructive admission.
+  Event and schedule enqueue previously read the shared admitted descriptor
+  without locking its installation/admission rows. An uninstall could retire
+  the work generation after that read and before the enqueue committed.
+  Retain shared exact installation/admission row fences through queue
+  enqueue, claim and materializer commit; re-read after admission. Use
+  PostgreSQL NOWAIT to avoid an inverse wait from a queue claim and a
+  SQLite zero-row writer reservation; do not turn contention into terminal
+  delivery cancellation. Purge requires the exact retired generation,
+  complete queue/intent visibility and no unresolved transition/journal
+  claim under the existing exclusive owner fences. Neither an expired lease
+  nor an empty queue proves a physical worker stopped.
+- **Detection:** `rg -n 'load_admitted_descriptor|FOR SHARE OF installation, admission|artifact_retirement_block' crates/modules/rustok-modules/src`.
+- **Owners:** [delivery admission](../../crates/modules/rustok-modules/src/delivery_descriptor.rs),
+  [retirement prerequisite](../../crates/modules/rustok-modules/src/artifact_retirement.rs).
+
+### P-ARTIFACT-PRIVATE-WRITE-RESERVATION-FENCE
+
+- **Category / dimensions:** external effects, idempotency, concurrency,
+  destructive admission. Direct object/chunk writes previously allocated a
+  permanent key in a separate transaction after checking execution/session
+  eligibility. Purge or revocation could win the gap before provider I/O,
+  and an exact chunk replay allocated a new unresolved key. Commit the exact
+  physical reservation with current execution and namespace/session authority;
+  check the same quota/revision rules before dispatch and publication.
+  Keep provider I/O outside SQL locks. Data purge reads the reserved,
+  non-abandoned identities with complete visibility under the namespace
+  fence. No timeout or compensation is terminal proof; ambiguous reservations
+  need independent reconciliation. The host-only direct absence command
+  binds the exact reserved non-referenced identity and unique independent
+  evidence, observes provider HEAD outside SQL locks, then reauthorizes and
+  commits receipt/abandonment together. It never deletes visible bytes.
+  Do not reuse the restore-specific abandonment command for direct writes.
+- **Detection:** `rg -n 'prepare_object_write|lock_open_upload_chunk_on|has_unsettled_private_object_keys' crates/modules/rustok-modules/src/data`.
+- **Owners:** [object broker](../../crates/modules/rustok-modules/src/data/objects.rs),
+  [chunk owner](../../crates/modules/rustok-modules/src/data/upload.rs),
+  [allocation ledger](../../crates/modules/rustok-modules/src/data/helpers.rs),
+  [direct reconciliation](../../crates/modules/rustok-modules/src/data/direct_write_reconciliation.rs),
+  [purge owner](../../crates/modules/rustok-modules/src/data/purge.rs).
 
 ### P-MODULE-SETTINGS-COLLECTION-HELD-PREFIX
 

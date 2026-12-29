@@ -5,7 +5,7 @@ use rustok_build::BuildExecutionPlan;
 use serde_json::json;
 use std::collections::HashMap;
 use std::sync::{
-    Mutex,
+    Arc, Mutex,
     atomic::{AtomicBool, Ordering},
 };
 use tokio::sync::Notify;
@@ -20,15 +20,39 @@ pub(super) fn reference(bytes: &[u8]) -> OciArtifactReference {
 #[derive(Clone)]
 pub(super) struct SignedDocument {
     bytes: Vec<u8>,
+    manifest: Option<Vec<u8>>,
     signature: Signature,
 }
 impl SignedDocument {
     pub(super) fn new(bytes: Vec<u8>, key: &SigningKey) -> Self {
         let signature = key.sign(&native_server_signature_payload(&reference(&bytes)).unwrap());
-        Self { bytes, signature }
+        Self {
+            bytes,
+            manifest: None,
+            signature,
+        }
+    }
+    fn new_referrer(bytes: Vec<u8>, server_manifest: &[u8], media: &str, key: &SigningKey) -> Self {
+        // A local OCI-shaped manifest is distinct from the layer it points
+        // to. Sign the real manifest digest and check the exact layer below,
+        // rather than letting a fixture collapse payload and manifest IDs.
+        let manifest = serde_json::to_vec(&json!({
+            "schemaVersion": 2,
+            "mediaType": "application/vnd.oci.image.manifest.v1+json",
+            "artifactType": media,
+            "config": {"mediaType":"application/vnd.oci.empty.v1+json","digest":sha2_local::digest(b"{}"),"size":2},
+            "subject": {"mediaType":"application/vnd.oci.image.manifest.v1+json","digest":sha2_local::digest(server_manifest),"size":server_manifest.len()},
+            "layers": [{"mediaType":media,"digest":sha2_local::digest(&bytes),"size":bytes.len()}],
+        })).unwrap();
+        let signature = key.sign(&native_server_signature_payload(&reference(&manifest)).unwrap());
+        Self {
+            bytes,
+            manifest: Some(manifest),
+            signature,
+        }
     }
     pub(super) fn artifact(&self) -> OciArtifactReference {
-        reference(&self.bytes)
+        reference(self.manifest.as_deref().unwrap_or(&self.bytes))
     }
     pub(super) fn signature_ref(&self) -> OciArtifactReference {
         reference(&self.signature.to_bytes())
@@ -48,6 +72,15 @@ impl SignedDocument {
         {
             return Err(NativeServerPublicationError::VerificationRejected);
         }
+        if let Some(bytes) = &self.manifest {
+            let manifest: serde_json::Value = serde_json::from_slice(bytes)
+                .map_err(|_| NativeServerPublicationError::VerificationRejected)?;
+            if manifest["layers"][0]["digest"] != sha2_local::digest(&self.bytes)
+                || manifest["layers"][0]["size"] != self.bytes.len()
+            {
+                return Err(NativeServerPublicationError::VerificationRejected);
+            }
+        }
         Ok(self.bytes.clone())
     }
 }
@@ -62,7 +95,7 @@ pub(super) struct Verifier {
     server: Mutex<Option<ServerDoc>>,
     docs: Mutex<HashMap<String, SignedDocument>>,
     pub(super) stall: AtomicBool,
-    pub(super) entered: Notify,
+    pub(super) entered: Arc<Notify>,
     pub(super) resume: Notify,
 }
 impl Verifier {
@@ -72,7 +105,7 @@ impl Verifier {
             server: Mutex::new(None),
             docs: Mutex::new(HashMap::new()),
             stall: AtomicBool::new(false),
-            entered: Notify::new(),
+            entered: Arc::new(Notify::new()),
             resume: Notify::new(),
         }
     }
@@ -172,7 +205,22 @@ impl Verifier {
         (command, authority, inventory)
     }
     pub(super) fn sign(&self, bytes: Vec<u8>) -> (OciArtifactReference, OciArtifactReference) {
-        let doc = SignedDocument::new(bytes, &self.key);
+        let value: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        let media = match value["contract"].as_str().unwrap() {
+            "rustok.native-server.build-evidence" => NATIVE_SERVER_BUILD_EVIDENCE_MEDIA_TYPE,
+            "rustok.native-server.release-test-evidence" => NATIVE_RELEASE_TEST_EVIDENCE_MEDIA_TYPE,
+            "rustok.native-server.release-bundle" => NATIVE_RELEASE_BUNDLE_MEDIA_TYPE,
+            _ => panic!("unsupported native signed fixture"),
+        };
+        let doc = {
+            let server = self.server.lock().unwrap();
+            SignedDocument::new_referrer(
+                bytes,
+                &server.as_ref().unwrap().manifest.bytes,
+                media,
+                &self.key,
+            )
+        };
         let artifact = doc.artifact();
         let signature = doc.signature_ref();
         self.docs
@@ -264,16 +312,28 @@ impl NativeReleaseExecutableReader for Verifier {
                 server.iggy.clone().unwrap()
             }
         };
-        if self.stall.swap(false, Ordering::SeqCst) {
-            self.entered.notify_one();
-            self.resume.notified().await;
-        }
+        let stalled = self.stall.swap(false, Ordering::SeqCst);
+        let entered = self.entered.clone();
         // Split the actual fixture bytes to exercise bounded incremental I/O.
+        // When requested, stall forever only after the first chunk has been
+        // consumed. The test cannot accidentally unblock the transfer.
         let chunks = data
             .chunks(4)
             .map(|chunk| Ok(bytes::Bytes::copy_from_slice(chunk)))
             .collect::<Vec<_>>();
-        Ok(futures_util::stream::iter(chunks).boxed())
+        Ok(futures_util::stream::iter(chunks)
+            .enumerate()
+            .then(move |(index, chunk)| {
+                let entered = entered.clone();
+                async move {
+                    if stalled && index == 1 {
+                        entered.notify_one();
+                        std::future::pending::<()>().await;
+                    }
+                    chunk
+                }
+            })
+            .boxed())
     }
 }
 #[async_trait]

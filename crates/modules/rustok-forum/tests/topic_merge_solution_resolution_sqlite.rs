@@ -371,11 +371,7 @@ async fn manager_can_select_source_solution_and_replay_exact_audit() -> TestResu
         Err(ForumError::TopicMergeOperationConflict(id)) if id == operation_id
     ));
     let command_shape_drift = service
-        .merge_topic(
-            fixture.target_topic_id,
-            fixture.admin,
-            input,
-        )
+        .merge_topic(fixture.target_topic_id, fixture.admin, input)
         .await;
     assert!(matches!(
         command_shape_drift,

@@ -147,9 +147,28 @@ identity. The append-only sequence is:
    live journal and schema recheck.
 
 The database enforces operation and phase uniqueness, previous-phase
-existence, and refusal of ordinary update/delete/truncate. The owner
-locks the immutable operation row before appending. Exact retries return
-the same record; conflicting identities or digest changes fail. Renewing an
+existence, and refusal of ordinary update/delete/truncate. Reviewed also
+atomically reserves the physical isolated database incarnation (cluster
+system identifier + database OID) for one immutable operation. A different
+operation, archive, actor or changed target label cannot claim the same
+incarnation, including after Verified. A separate recovery must provision a
+new isolated database. The owner locks the immutable operation row before
+appending. Exact retries return the same record; conflicting identities or
+digest changes fail. The ordered status verifies the original Reviewed
+digest against the binding and never returns serving authority.
+
+Fresh `init --confirm` includes the exclusive claim constraint. For an
+existing independently provisioned pre-claim control ledger, stop recovery
+workers and explicitly run:
+
+    rustok-backup-control init-recovery-claims --confirm
+
+The upgrade holds the operations table while checking and creating the
+unique constraint. It refuses ambiguous historical claims without changing
+or discarding either operation. Wrong or missing constraint definition
+refuses recovery checkpoint writes/status until explicitly reconciled;
+catalog-only diagnosis remains separate. This is not a cutover, release,
+or operator authorization. Targeted CI pending. Renewing an
 execution permit for the same reviewed request does not overwrite review
 history; a different completed receipt or subsequent verification cannot
 replace an earlier checkpoint. Future reapproval needs a separate explicit
@@ -232,10 +251,10 @@ portable port and strict GraphQL decoder reject inconsistent or redirected
 responses. The stock [connected CLI](cli/README.md) now reads this report
 using `backup restore-review --archive-sha256 <sha256>` and the shared strict
 transport. [Roundtrip 52228747667](https://github.com/RusTokRs/RusTok/actions/runs/52228747667) on `8e506f9` passed all 38 exact targeted invocations and scoped formatting, including stock CLI native parity, distinct missing archive/passport errors, redirect and malformed-response refusal without output. [Core 52228747895](https://github.com/RusTokRs/RusTok/actions/runs/52228747895) passed both jobs. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52228747667/artifacts/18024480135).
-Both Admin review displays, independently
-signed target/migration preflight and explicit partial admission remain
-pending. [Roundtrip 52162413945](https://github.com/RusTokRs/RusTok/actions/runs/52162413945) on `93c366a` passed all 38 exact targeted invocations and scoped formatting, including the real operator registry review. The first run's fixture expected the wrong internal error code; the canonical error code assertion was corrected without weakening the refusal. [Core 52161648185](https://github.com/RusTokRs/RusTok/actions/runs/52161648185) passed both jobs, including the actual mounted guard. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52162413945/artifacts/17997865363).
-[Admin regression 52161648212](https://github.com/RusTokRs/RusTok/actions/runs/52161648212) on `e97d3f7` passed both owner jobs and all six existing Chromium catalog, schedule and manual scenarios (1.3 minutes); the new review field has not yet been connected to the clients. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52161648212/artifacts/18000325644). Manual holds and non-destructive retention review are available; no removal is exposed.
+Both Admin review displays and the independent signed target/migration preflight now have targeted evidence. Explicit connected partial admission remains pending.
+[Admin 52249435701](https://github.com/RusTokRs/RusTok/actions/runs/52249435701) on `5ec5363` passed both exact owner jobs (including actual compiled Core SSR registration) and all six real Chromium scenarios (54.5 s). Both existing shared grids displayed the exact ordered archive module comparison; the mounted native review, host permission refusal, URL/cursor selection, schedule and manual request replay/cancellation passed. The independent PostgreSQL assertions verified 26 unchanged archives, two schedule revisions, two manual requests, and no claims or publications. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52249435701/artifacts/18034825253).
+ [Roundtrip 52162413945](https://github.com/RusTokRs/RusTok/actions/runs/52162413945) on `93c366a` passed all 38 exact targeted invocations and scoped formatting, including the real operator registry review. The first run's fixture expected the wrong internal error code; the canonical error code assertion was corrected without weakening the refusal. [Core 52161648185](https://github.com/RusTokRs/RusTok/actions/runs/52161648185) passed both jobs, including the actual mounted guard. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52162413945/artifacts/17997865363).
+[Admin regression 52161648212](https://github.com/RusTokRs/RusTok/actions/runs/52161648212) on `e97d3f7` passed both owner jobs and all six existing Chromium catalog, schedule and manual scenarios (1.3 minutes); at that historical revision the new review field was not connected to the clients. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52161648212/artifacts/18000325644). Manual holds and non-destructive retention review are available; no removal is exposed.
 The optional local vault adapter can bind an exact verified physical copy.
 
 [Run 52013775613](https://github.com/RusTokRs/RusTok/actions/runs/52013775613) on `c6999da2` passed all 21 targeted invocations and scoped formatting. The real historical archive and a valid distinct padded archive registered in the independent PostgreSQL 16 catalog. Wrong digest and truncated archive were refused before registration; exact retry, conflicting facts, bounded pagination, direct UPDATE/DELETE/TRUNCATE refusal, reconnect, and stock CLI list/lookup passed. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52013775613/artifacts/17937003583).
@@ -442,7 +461,45 @@ and exact published worker status. [Redacted evidence](https://github.com/RusTok
 
 ## Known limitations / pending implementation
 
-Hydrated/scriptless standalone browser parity, connected restore review Admin and signed migration preflight, retention/restore actions, full writer fencing coverage and production scheduler deployment,
+The CLI/connected Admin module comparison is implemented and verified in the
+embedded CSR and external Next browser profile. The offline full/named-partial pre-import
+history review has targeted physical PostgreSQL evidence. Signed target
+history inspection now compares the exact declared roster to the real
+native registry and canonical signed migration inventory without database
+access (targeted CI passed). The target migration inventory now explicitly
+declares shared-schema contributors such as Flex in Core; its separately
+reviewed schema-only roster is not phantom runtime membership. The
+historical contributor history still needs exact target/source evidence.
+Unexplained contributors and named exclusions of retained shared schema
+are refused.
+[Roundtrip 52251676681](https://github.com/RusTokRs/RusTok/actions/runs/52251676681) on `f5edd6a` passed all 38 exact targeted invocations and scoped formatting. The historical schema-only fixture verified fresh isolated import and two forward steps, preserved original rows, journal timestamps and object hash, and refused unexplained or forged contributors before database creation. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52251676681/artifacts/18031924272).
+[Installer CLI 52251676752](https://github.com/RusTokRs/RusTok/actions/runs/52251676752) on `f5edd6a` passed all 16 exact invocations, including the actual linked Core signed history review with Flex schema-only, contradictory roster and named exclusion refusal, stock base inspection/status dispatch against disposable PostgreSQL, and scoped formatting. The combined review was exercised by the linked owner test, not a standalone stock combined-command invocation.
+Explicit changed-Standard pre-import diagnostic is now source-wired for
+complete and named partial recovery. It binds the exact observed historical
+and target declarations, preserves the historical marker, defers the new
+fresh-only marker and reuses the linked canonical scope planner without
+database access. Targeted CI passed.
+[Roundtrip 52307134424](https://github.com/RusTokRs/RusTok/actions/runs/52307134424) on `34c0707` passed all 38 exact targeted invocations and scoped formatting. The disposable PostgreSQL fixture captured the original scope marker through the real fresh StepRunner; archive pre-import review preserved that row and timestamp, deferred the new marker, derived two pending data steps, checked named partial and wrong-mode/forged binding/steps refusal, and matched the later receipt-bound unmarked-to-scoped plan without creating a database during review. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52307134424/artifacts/18055553434).
+[Installer CLI 52307134350](https://github.com/RusTokRs/RusTok/actions/runs/52307134350) on `34c0707` passed all 16 exact targeted invocations, including the separately signed actual linked Core review against a synthetic predecessor marker and an actual pending migration, exact old/deferred markers, rehashed contradiction refusal, stock base inspection/status and scoped formatting. This does not establish stock-to-stock captured source or standalone combined-command execution.
+The explicit offline linked composition observer now exports exact registry
+and canonical migration-plan file contents from the actual source or target
+binary, without a tenant or database. Independently signed target inspection
+recomputes the same registry digest. Targeted CI of the actual linked Core
+observer and archive reader passed.
+[Installer CLI 52372034585](https://github.com/RusTokRs/RusTok/actions/runs/52372034585) on `27c25a3` passed all 16 exact targeted invocations and scoped formatting, including actual linked Core offline observation, deterministic exact registry/plan bytes and hashes, real archive reader and migration-name preview, signed target parity, empty registry and unsupported-option refusal, explicit-target descriptor, and stock signed base CLI dispatch. The observed journal is a fixture, not a physical stock capture; standalone observer and combined-command subprocess evidence remain separate.
+[Roundtrip 52372034691](https://github.com/RusTokRs/RusTok/actions/runs/52372034691) on `27c25a3` passed all 38 exact targeted invocations and scoped formatting, including actual isolated PostgreSQL and Local Storage forward/retry/partial regressions and stock migration exporter/review. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52372034691/artifacts/18085060075).
+The [local Standard source binder](../../../xtask/README.md#bind-one-observed-standard-backup-composition)
+now derives checked migration fingerprints from a selected actual CLI,
+its Cargo dep-info and the exact committed source, including the dynamic
+Standard marker. It emits local evidence only. Targeted verification on
+both stock builds and physical stock-to-stock import is prepared in a
+[focused acceptance script](../../../scripts/verify/verify-backup-stock-composition.sh)
+but has not yet run. Signed target execution and standalone combined-command
+execution remain open.
+Connected signed owner admission remains pending.
+
+Hydrated/scriptless standalone browser parity, retention/restore actions,
+full writer fencing coverage and production scheduler deployment,
 remote archive location/retention execution/hold authorization/operation claims, current operator authorization,
 issuer revocation, authenticated endpoint and independent rollback
 protection, external effect reconciliation and explicit cutover remain open.

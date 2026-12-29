@@ -16,7 +16,9 @@ fn graphql_schema_exposes_idempotent_topic_merge_command() {
     .extension(ForumGraphqlErrorExtension)
     .finish();
     let sdl = schema.sdl();
-    assert!(sdl.contains("mergeForumTopic(targetTopicId: UUID!, input: MergeForumTopicGraphqlInput!)"));
+    assert!(
+        sdl.contains("mergeForumTopic(targetTopicId: UUID!, input: MergeForumTopicGraphqlInput!)")
+    );
 
     for marker in [
         "mergeForumTopic",
@@ -64,5 +66,11 @@ fn graphql_merge_adapter_uses_admitted_storage_and_owner_service() {
     assert!(!TOPIC_MERGE_GRAPHQL.contains("ForumTopicMoveService"));
     assert!(!TOPIC_MERGE_GRAPHQL.contains("resolve_canonical_topic"));
     assert!(!TOPIC_MERGE_GRAPHQL.contains("forum_topic_merge_operations"));
-    assert!(!TOPIC_MERGE_GRAPHQL.split("#[cfg(test)]").next().unwrap().contains("tenant_id"));
+    assert!(
+        !TOPIC_MERGE_GRAPHQL
+            .split("#[cfg(test)]")
+            .next()
+            .unwrap()
+            .contains("tenant_id")
+    );
 }

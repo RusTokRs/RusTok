@@ -996,8 +996,8 @@ fn schedule_digest_for_binding(
         .ok_or(ArtifactScheduleDeliveryError::BindingUnavailable)
 }
 
-async fn load_admitted_descriptor<C: ConnectionTrait>(
-    connection: &C,
+async fn load_admitted_descriptor(
+    connection: &sea_orm::DatabaseTransaction,
     backend: SupportedBackend,
     tenant_id: Uuid,
     installation_id: Uuid,
@@ -1367,6 +1367,88 @@ mod lease_clock_tests {
             vec![backend.uuid_value(installation), descriptor.artifact_digest.into()],
         )).await.unwrap();
         (installation, digest)
+    }
+
+    #[tokio::test]
+    #[ignore = "requires disposable RUSTOK_MODULES_TEST_DATABASE_URL with CREATE DATABASE privileges"]
+    async fn postgres_enqueue_fences_retirement_across_queue_commit() {
+        use crate::{
+            ArtifactEventDeliveryConfig, ArtifactEventDeliveryError, ArtifactEventDeliveryRequest,
+            ArtifactEventDeliverySource, SeaOrmArtifactEventDeliveryQueue,
+        };
+        use rustok_test_utils::{
+            postgres_fixture::with_postgres_database, unique_postgres_database_name,
+        };
+        let url = std::env::var("RUSTOK_MODULES_TEST_DATABASE_URL").unwrap();
+        let name = unique_postgres_database_name("delivery_retirement_fence");
+        with_postgres_database(&url, &name, |fixture| async move {
+            let db = fixture.connection();
+            let locker = fixture.connect_single_session().await?;
+            let monitor = fixture.connect_single_session().await?;
+            setup_schedule_schema(&db).await;
+            let tenant = Uuid::new_v4();
+            let (installation, _) = add_schedule_installation(&db, "retirement", ModuleScheduleOverlapPolicy::Queue).await;
+            let (unrelated, _) = add_schedule_installation(&db, "unrelated", ModuleScheduleOverlapPolicy::Queue).await;
+            let schedules = SeaOrmArtifactScheduleDeliveryQueue::new(db.clone(), ArtifactScheduleDeliveryConfig::default()).unwrap();
+            let events = SeaOrmArtifactEventDeliveryQueue::new(db.clone(), ArtifactEventDeliveryConfig::default()).unwrap();
+            let request = ArtifactScheduleDeliveryRequest { tenant_id: tenant, installation_id: installation,
+                binding_id: "schedule_handler".into(), scheduled_for: DateTime::from_timestamp(Utc::now().timestamp(), 0).unwrap() };
+            let enqueue_tx = crate::backend::begin_fenced_transaction(&db).await?;
+            configure_tenant_scope(&enqueue_tx, tenant).await.unwrap();
+            let receipt = schedules.enqueue_in_transaction(&enqueue_tx, SupportedBackend::Postgres, request.clone()).await.unwrap();
+            assert!(receipt.created);
+            // The actual schedule enqueue retained the admission/share fence.
+            // A lifecycle writer must wait rather than retire ahead of it.
+            let writer = tokio::spawn(async move {
+                let tx = locker.begin().await.unwrap();
+                tx.execute_raw(Statement::from_sql_and_values(DbBackend::Postgres,
+                    "UPDATE module_artifact_admissions SET status='inactive' WHERE installation_id=$1",
+                    [installation.into()]
+                )).await.unwrap();
+                // Hold the opposite exclusive row fence until the late
+                // event enqueue has been tested.
+                tx
+            });
+            let mut blocked = false;
+            for _ in 0..100 {
+                let row = monitor.query_one_raw(Statement::from_string(DbBackend::Postgres,
+                    "SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock' AND query LIKE '%UPDATE module_artifact_admissions%') AS blocked".to_owned())).await?.unwrap();
+                if row.try_get::<bool>("","blocked")? { blocked = true; break; }
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            }
+            assert!(blocked, "retirement must wait for a queued write's owner transaction");
+            enqueue_tx.commit().await?;
+            let retired = tokio::time::timeout(std::time::Duration::from_secs(5),writer).await.unwrap().unwrap();
+            let late_event = ArtifactEventDeliveryRequest {
+                tenant_id: tenant, installation_id: installation,
+                binding_id: "event_handler".into(), source: ArtifactEventDeliverySource {
+                    event_id: Uuid::new_v4(), event_type: "sample.event".into(),
+                    schema_version: 1, payload: serde_json::json!({}),
+                },
+            };
+            assert!(matches!(events.enqueue(late_event.clone()).await, Err(ArtifactEventDeliveryError::Storage(_))));
+            // Unrelated installation remains available while this row is fenced.
+            let mut other = request.clone(); other.installation_id = unrelated;
+            assert!(schedules.enqueue(other).await.unwrap().created);
+            retired.execute_raw(Statement::from_sql_and_values(DbBackend::Postgres,
+                "INSERT INTO module_artifact_uninstall_operations VALUES ($1)",
+                [installation.into()])).await?;
+            retired.execute_raw(Statement::from_sql_and_values(DbBackend::Postgres,
+                "INSERT INTO module_artifact_work_generations VALUES ($1,TRUE)",
+                [installation.into()])).await?;
+            retired.commit().await?;
+            assert!(matches!(events.enqueue(late_event).await, Err(ArtifactEventDeliveryError::InstallationUnavailable)));
+            assert!(matches!(schedules.enqueue(request).await, Err(ArtifactScheduleDeliveryError::InstallationUnavailable)));
+            let row = db.query_one_raw(Statement::from_sql_and_values(DbBackend::Postgres,
+                "SELECT COUNT(*) AS pending FROM module_artifact_schedule_deliveries WHERE installation_id=$1 AND status='pending'",
+                [installation.into()])).await?.unwrap();
+            assert_eq!(row.try_get::<i64>("","pending")?,1);
+            let row = db.query_one_raw(Statement::from_sql_and_values(DbBackend::Postgres,
+                "SELECT COUNT(*) AS events FROM module_artifact_event_deliveries WHERE installation_id=$1",
+                [installation.into()])).await?.unwrap();
+            assert_eq!(row.try_get::<i64>("","events")?,0);
+            Ok::<(), sea_orm::DbErr>(())
+        }).await.unwrap();
     }
 
     async fn enqueue_slots(

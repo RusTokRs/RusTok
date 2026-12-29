@@ -216,8 +216,23 @@ pub async fn resolve_static_distribution_install_binding(
     crate::backend::set_platform_scope(&transaction)
         .await
         .map_err(store_error)?;
-    let state = lock_release_state(&transaction).await?;
-    let release = load_release_record(&transaction, distribution_release_id, true).await?;
+    let release = load_current_install_release(&transaction, distribution_release_id).await?;
+    let binding = install_binding_from_release(&release);
+    transaction.commit().await.map_err(store_error)?;
+    Ok(binding)
+}
+
+/// Shared current-release selection for the existing installer and exact
+/// imported-bootstrap readback; callers hold their owner transaction.
+pub(crate) async fn load_current_install_release(
+    transaction: &DatabaseTransaction,
+    distribution_release_id: Uuid,
+) -> Result<ModuleStaticDistributionRelease, ModuleStaticDistributionReleaseError> {
+    if distribution_release_id.is_nil() {
+        return Err(ModuleStaticDistributionReleaseError::InvalidCommand);
+    }
+    let state = lock_release_state(transaction).await?;
+    let release = load_release_record(transaction, distribution_release_id, true).await?;
     let selectable = (release.status == ModuleStaticDistributionReleaseStatus::Admitted
         && release.release_revision == state.revision)
         || (release.status == ModuleStaticDistributionReleaseStatus::Active
@@ -229,16 +244,20 @@ pub async fn resolve_static_distribution_install_binding(
         return Err(ModuleStaticDistributionReleaseError::InstallReleaseNotCurrent);
     }
     release.evidence.validate().map_err(distribution_error)?;
-    let binding = ModuleStaticDistributionInstallBinding {
+    Ok(release)
+}
+
+pub(crate) fn install_binding_from_release(
+    release: &ModuleStaticDistributionRelease,
+) -> ModuleStaticDistributionInstallBinding {
+    ModuleStaticDistributionInstallBinding {
         preparation_id: release.distribution_build_id,
         distribution_release_id: release.distribution_release_id,
-        bundle_reference: release.evidence.bundle_reference,
-        bundle_root_digest: release.evidence.bundle_root_digest,
-        role_set_digest: release.evidence.role_set_digest,
-        roles: release.evidence.roles,
-    };
-    transaction.commit().await.map_err(store_error)?;
-    Ok(binding)
+        bundle_reference: release.evidence.bundle_reference.clone(),
+        bundle_root_digest: release.evidence.bundle_root_digest.clone(),
+        role_set_digest: release.evidence.role_set_digest.clone(),
+        roles: release.evidence.roles.clone(),
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

@@ -1644,6 +1644,48 @@ report can still be used for inventory and Git source binding. Requesting
 compiler-source comparison with an older report fails if its build identity
 lacks the recorded observation.
 
+### Bind one observed Standard backup composition
+
+For backup recovery between different module selections, no consolidation
+or fresh-install equivalence report is needed. Build each intended
+`rustok-cli` selection with Cargo in a clean exact Git checkout, retaining
+its adjacent Cargo binary `.d` file. Bind the actual linked Standard CLI
+before changing the checkout or rebuilding that executable:
+
+```sh
+cargo build --locked -p rustok-cli --no-default-features --bin rustok-cli
+cargo xtask migrations bind-observed-inventory --commit "$(git rev-parse HEAD)" \
+  --cli target/debug/rustok-cli > target/core-source-report.json
+```
+
+Use a separate target directory for another selection (for example
+`--no-default-features --features digital-case`) so it cannot overwrite
+the first evidence. The command runs the explicit offline composition
+observer with an isolated process environment, compares the inventory and
+registry hashes, checks that the adjacent dep-info describes the selected
+binary, discovers a unique local Rust source and checked links for every
+migration, fingerprints exact Git blobs, compares compiler-observed tracked file bytes
+and modes against the checkout, and rechecks clean Git status, selected
+source bytes, executable and dep-info before publishing. Unrelated
+checkout line-ending conversions are not compiled source evidence. The feature-derived
+Standard marker is attributed only to the compiled platform
+`standard_binding.rs` implementation; it is not inferred from a preset.
+Unknown, ambiguous, malformed or unchecked declarations refuse the whole
+report. The original `bind-inventory` consolidation gate is unchanged.
+
+The output includes the same ordered local-source report consumed by the
+[archive reader](../crates/utils/rustok-backup-archive/README.md), with
+`evidence_kind: "observed-standard-cli"`, the executable/dep-info hashes,
+and the exact inventory and registry strings under `observation`. Extract
+the strings byte-for-byte into the archive evidence files. The recorded
+checkout and compiler source list are local endpoint observations,
+not authenticated historical compiler reads or transitive build-input
+verification. The operator must build from the selected clean revision;
+the report is not a signed release, fresh-install equivalence, actual
+database capture or restore authorization. All authority flags are false.
+Iggy and composition changes across event layouts remain outside this
+command. Targeted stock-to-stock CI is pending.
+
 `registry-inputs` reuses the selected build's recorded Cargo resolution and
 verifies package bytes in a supplied Cargo registry cache. It checks the
 committed `Cargo.lock` against the build identity and each selected crates.io
@@ -1737,7 +1779,22 @@ cargo test --locked --offline -p xtask --bin xtask migrations
 cargo test --locked --offline -p xtask --bin xtask migrations -- --include-ignored
 ```
 
-The implemented scope is **fresh-install equivalence**. A matching result keeps
+For the separate backup source-binding increment, run the following exact
+regressions through the focused CI profile (not the full migration group):
+
+```sh
+cargo test --locked -p xtask --bin xtask migrations::source_inputs::discovery::tests::observes_only_selected_cli_dep_info -- --exact
+cargo test --locked -p xtask --bin xtask migrations::source_inputs::discovery::tests::standard_binding_requires_real_compiled_owner_source -- --exact
+cargo test --locked -p xtask --bin xtask migrations::source_inputs::observed::tests::rejects_mismatched_observation_and_authority -- --exact
+cargo test --locked -p xtask --bin xtask migrations::source_inputs::observed::tests::refuses_changed_compiler_observed_source_bytes -- --exact
+```
+
+These are not the actual two-stock-executable acceptance case. Run the
+binder on freshly built Core and Digital Case and compare their retained
+migration owner/source fingerprints before physical recovery. This profile
+has not yet run.
+
+The consolidation scope is **fresh-install equivalence**. A matching result keeps
 `replacement_admission` blocked. Release seals, supported-predecessor fixtures,
 installer/activation and recovery checks are required before replacing history.
 Existing CI append-only admission remains in force. These commands do not

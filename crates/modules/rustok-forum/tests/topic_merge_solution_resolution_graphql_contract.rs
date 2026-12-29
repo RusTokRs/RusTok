@@ -106,7 +106,9 @@ fn ordinary_and_resolved_commands_share_one_private_transaction_owner() {
     }
 
     assert_eq!(
-        TOPIC_MERGE_OWNER.matches("begin_storage_write(&self.db).await?").count(),
+        TOPIC_MERGE_OWNER
+            .matches("begin_storage_write(&self.db).await?")
+            .count(),
         1
     );
     assert_eq!(TOPIC_MERGE_OWNER.matches("txn.commit().await?").count(), 2);

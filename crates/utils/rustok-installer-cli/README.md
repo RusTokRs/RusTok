@@ -634,9 +634,15 @@ protected JSON file. It contains:
 
 Set the dedicated installer mTLS variables under `RUSTOK_INSTALL_CONTROLLER`:
 `_CLIENT_CERT_PEM`, `_CLIENT_KEY_PEM`, `_SERVER_CA_PEM`, and
-`_SERVER_DOMAIN`. Provisioning must already have staged the exact artifact,
-reserved a clean primary PostgreSQL database, and restore-tested the retained
-backup. Sign the exact normalized plan and topology, the existing numeric
+`_SERVER_DOMAIN`. Provisioning must already have supplied the independently
+verified exact artifact, reserved a clean primary PostgreSQL database, and
+restore-tested the retained backup. The verified source may be outside the
+instance cache. After the shared executor prepares the exact signed instance
+layout, target confirmation publishes the exact bytes using the canonical
+native cache publisher; an already verified cache entry is reused. A conflicting
+entry is never overwritten, and missing or changed bytes before rollout stop
+the attempt. No role or serving authority is granted by staging. Sign the exact
+normalized plan and topology, the existing numeric
 TCP endpoint and catalog identities, and the staged and recovery digests.
 Use authorized credentials that can read `pg_control_system()` on this
 target. Do not use `--create-database`, certificate reuse, or an ambient
@@ -657,3 +663,105 @@ after the CLI exits. This is not confirmation of a public or multi-node
 deployment, Windows, update, or rollback. Digital Case passed the same
 stock path separately, with its own exact signed composition and live
 18-module catalog.
+
+### Observe the linked backup composition offline
+
+On the actual source distribution (while it remains available) and the
+intended target distribution, explicitly select the installation event
+delivery profile. No application database, tenant, server, or signing key
+is required:
+
+```sh
+rustok-cli install observe-backup-composition --event-delivery outbox > composition-observation.out
+```
+
+The diagnostic returns the linked composition revision/hash, exact complete
+native registry (slug, observed version, always-on classification including
+modules without migrations), canonical migration export, both byte hashes,
+and the explicitly accounted shared-schema owners. It refuses an invalid
+profile, an unavailable compiled schema, missing roster or unexplained
+migration contributors. The archive tool accepts both exact JSON strings
+in its existing evidence file formats. For example, in an existing empty
+private evidence directory, extract the strings without re-serializing them:
+
+```sh
+python3 - <<'PY'
+import hashlib, json
+from pathlib import Path
+raw = Path("composition-observation.out").read_text()
+report = json.loads(raw.split("\n", 1)[1])
+for name, field, checksum in (
+    ("module-registry.json", "module_registry_json", "module_registry_sha256"),
+    ("migration-plan.json", "migration_plan_json", "target_inventory_sha256"),
+):
+    data = report[field].encode("utf-8")
+    assert hashlib.sha256(data).hexdigest() == report[checksum]
+    with Path(name).open("xb") as output:
+        output.write(data)
+PY
+```
+
+The registry page snapshot identifies the exact offline compiled membership,
+not tenant lifecycle or an authorized live registry query. The identical
+registry bytes digest is independently recomputed by the signed target
+inspection below. The migration plan uses the same owner byte export as
+`export-migration-plan`; do not reformat it before binding local migration
+sources. Use the reviewed manifest and separately bound
+`migration-source-report.json` for the real archive and full history
+candidate. This observation does not assert installed data, source/build
+provenance, current release authorization, or permission to restore.
+The [local Standard source binder](../../../xtask/README.md#bind-one-observed-standard-backup-composition)
+runs this observer on a selected freshly built CLI and attaches checked
+Git source evidence, without claiming a signed or historical build attestation.
+All authority flags are false.
+
+### Bind a reviewed archive history to the signed target
+
+To join the offline history candidate to the selected signed release in the
+same read-only operation, append all four options to `inspect-backup-target`:
+
+```sh
+rustok-cli install inspect-backup-target \
+  --event-delivery outbox --target-inventory-sha256 <inventory-sha256> \
+  --base-distribution-receipt <signed-target-receipt.json> \
+  --base-distribution-public-key <trusted-public-key-base64> \
+  --history-candidate history-candidate.json \
+  --archive-sha256 <selected-archive-sha256> \
+  --target-manifest-sha256 <selected-manifest-sha256> \
+  --acknowledge <candidate-acknowledgement-sha256>
+```
+
+The candidate from `rustok-backup-archive preview-restored-history` includes
+the complete observed target registry (slug, version, always-on
+classification), including modules with no migrations. The CLI compares it
+with the actual registry bound by the signed host composition, then checks
+the exact history and canonical migration inventory against that same signed
+receipt. A named exclusion cannot mask a registered module; a migration
+contributor not accounted for in the selected membership is refused with
+its name. All four history options are required together. Output binds the
+existing signed release evidence and the exact candidate review with all
+authority flags false. A candidate explicitly prepared for changed Standard
+scope goes through the same signed target check and the migration owner's
+read-only scope planner. Both installation declarations are re-derived,
+the retained original and deferred fresh-only markers are reported, and
+only the exact pending data steps are planned. Ordinary restore execution
+still refuses changed binding; Standard/Iggy conversion is unsupported.
+
+The raw target manifest SHA-256 is a separately selected byte identity, not
+the signed host composition hash. The candidate checksum is not a signature;
+this check does not authenticate archive origin, prove target source/build
+provenance independently, verify current operator policy, or grant import,
+migration or serving authority. Use the actual isolated receipt afterward.
+Core intentionally includes the shared Flex schema without standalone Flex
+registration. The canonical migration export explicitly declares this
+schema-only contributor, bound by the signed target inventory digest. The
+actual review compares its exact distinct roster; a registered module
+cannot be hidden as schema-only and an unexplained contributor or named
+schema exclusion fails.
+
+[Installer CLI 52251676752](https://github.com/RusTokRs/RusTok/actions/runs/52251676752) on `f5edd6a` passed all 16 exact invocations, including the actual linked Core signed history review with Flex schema-only, contradictory roster and named exclusion refusal, stock base inspection/status dispatch against disposable PostgreSQL, and scoped formatting. The combined review was exercised by the linked owner test, not a standalone stock combined-command invocation.
+[Roundtrip 52251676681](https://github.com/RusTokRs/RusTok/actions/runs/52251676681) on `f5edd6a` passed all 38 exact targeted invocations and scoped formatting. The historical schema-only fixture verified fresh isolated import and two forward steps, preserved original rows, journal timestamps and object hash, and refused unexplained or forged contributors before database creation. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52251676681/artifacts/18031924272).
+
+[Installer CLI 52307134350](https://github.com/RusTokRs/RusTok/actions/runs/52307134350) on `34c0707` passed all 16 exact targeted invocations, including the separately signed actual linked Core review against a synthetic predecessor marker and an actual pending migration, exact old/deferred markers, rehashed contradiction refusal, stock base inspection/status and scoped formatting. This does not establish stock-to-stock captured source or standalone combined-command execution.
+
+[Installer CLI 52372034585](https://github.com/RusTokRs/RusTok/actions/runs/52372034585) on `27c25a3` passed all 16 exact targeted invocations and scoped formatting, including actual linked Core offline observation, deterministic exact registry/plan bytes and hashes, real archive reader and migration-name preview, signed target parity, empty registry and unsupported-option refusal, explicit-target descriptor, and stock signed base CLI dispatch. The observed journal is a fixture, not a physical stock capture; standalone observer and combined-command subprocess evidence remain separate.

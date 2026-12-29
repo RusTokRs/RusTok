@@ -2920,9 +2920,52 @@ or cross-owner authorization semantics.
   the supplied owner write transaction without request/cache snapshots.
   Terminal replay is rechecked after lifecycle serialization before mutable
   target reads. Lifecycle and collision checks do not establish
-  terminal production traffic/job/write or atomic revocation fences. The full
-  owner-keyed storage, continuity, recovery, and operational hold safety remain
-  open. Snapshot/restore now use real durable copy reservations and verified
+  terminal production traffic/job/write or atomic revocation fences. Both
+  separate purge paths now share a database retirement prerequisite: a
+  durable retired generation, no remaining tenant lifecycle intent, no
+  nonterminal or claimed event/schedule rows for the affected tenant, and
+  no overlapping unresolved transition or journal claim. The queue's
+  exact installation/admission row fence spans enqueue, materialization
+  and claim; later retirement/purge serializes with the same rows. Both
+  previews expose the first redacted blocker, while apply rechecks under
+  the existing platform/tenant slug and exclusive admission fences.
+  Complete visibility is mandatory; an expired lease is not terminal.
+  Local PostgreSQL 17.12 lock-wait/visibility/transition witness and SQLite
+  separate-purge/queue-drain regression pass. Data purge further rejects
+  unresolved physical-key reservations in the exact locked namespace.
+  Direct object/chunk writes commit authority, namespace eligibility, key
+  allocation and replay/quota/revision preflight before provider dispatch;
+  publication independently rechecks these facts. Migration 000363 indexes
+  the reserved/non-abandoned scope. Targeted local evidence: the full SQLite
+  owner migration chain and real file storage deny exact unresolved data purge
+  without blocking a separate namespace, reject pre-dispatch authority drift,
+  and leave allocation count unchanged on exact replay/known conflict. Real
+  PostgreSQL 17.12 with selected data/hold/allocation/index migrations and
+  the later allocation-column fixture runs object/chunk writes and both
+  namespace lock-wait orders using independent sessions: a late writer cannot
+  allocate, and a writer admitted first makes its durable reservation visible
+  before publication. Restricted visibility denies. Unknown outcomes remain
+  blocked until the independently authorized direct-write absence
+  reconciliation accepts exact terminal evidence, performs a provider HEAD
+  outside SQL locks, and atomically records the immutable receipt plus
+  abandonment under refreshed authority. Migration 000364 extends the
+  permanent allocation guard without weakening restore eligibility.
+  Visible bytes, unknown provider response and unresolved references still
+  deny; no DELETE or default production verifier is introduced. Full SQLite
+  owner migrations and real local files verify visible-byte denial, denied
+  second authorization/commit rollback, exact immutable replay, evidence
+  reuse rejection, no cross-scope adoption, and successful qualified purge
+  only after all reservations reconcile. PostgreSQL 17.12 with the actual
+  direct data/allocation/reconciliation migrations and neighboring reference
+  projection fixture verifies independent-session exact replay, publication
+  winning an observed namespace lock wait, cross-tenant reference rejection
+  and restricted visibility. Existing snapshot/restore cleanup and purge-to-
+  restore integrations pass, without invoking the direct reconciliation path
+  for restore keys.
+  External traffic/job/process/write containment, owner-keyed storage,
+  continuity, recovery, and independent
+  operational hold policy remain open. Snapshot/restore now use real durable
+  copy reservations and verified
   bytes; source snapshot holds serialize with collection admission/resume,
   and full target manifest/byte verification seals a non-serving instance.
   The focused SQLite/local-storage runtime test passes 1/1. Authorized
@@ -2953,8 +2996,33 @@ or cross-owner authorization semantics.
   two key versions, authenticated rewrap, separate tombstoned purge,
   fresh-instance restore/bind and terminal collection. The 26 focused Rust
   regressions plus two real Vault fixture tests and two runner smoke tests
-  passed on the 404d7e82-based change. Production host composition, KMS/IAM provisioning, policy, secret-handle, hold, and
-  terminal traffic/job/write-fence adapters remain required.
+  passed on the 404d7e82-based change. Current settings recovery commands
+  now use separate transaction-bound actor and operation policy ports,
+  acquired before receipt access and rechecked at every commit. KMS calls
+  run between two authorized transactions, then locked facts and the exact
+  policy are revalidated. The server adapter shares the existing direct
+  session/RBAC authorization path with data purge; it requires an independent
+  non-default settings policy. PostgreSQL takes the platform/tenant slug
+  fences before installation rows and uses a native boolean retirement
+  predicate. Collection checks its exact retained candidate under lock and
+  reauthorizes a resumed terminal transaction without replacing the original
+  collection command identity. On 2026-12-28, the final owner changes passed
+  26 scoped Rust regressions, the separate data/settings purge integration,
+  two TLS Vault 1.20.4 tests, the PostgreSQL 17.12 migrated recovery/fence
+  scenario, and two Python fixture tests (32 total). PostgreSQL used separate
+  sessions to prove a blocked authority read observes a committed revocation
+  and denies purge without a tombstone/receipt. All seven operations denied
+  an injected final authority failure and retried through the same owner;
+  settings collection preserved original audit context across a denied
+  terminal commit and a newly authorized resume. A changed protected
+  retention proposal and changed purge policy after preflight denied
+  before mutation; divergent stored slug/descriptor failed closed.
+  Core server check without default features passed. The PostgreSQL test
+  exercises the actual recovery/admission/uninstall/activation-fence
+  migrations, not full production registry/RBAC or fleet deployment.
+  Production policy/retention/secret-handle/hold,
+  terminal traffic/job/write-fence adapters, KMS/IAM provisioning and host
+  composition remain required.
   Recovery retention has its own revision-CAS receipt and may only extend
   expiry or add holds; the host KMS port rewraps authenticated ciphertext under the current
   approved key; collection records durable `ready`/`collecting`/`collected`

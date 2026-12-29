@@ -45,6 +45,7 @@ tonic-prost.workspace = true
 prost.workspace = true
 
 [dev-dependencies]
+base64.workspace = true
 bytes = "1.0"
 futures-util.workspace = true
 rustok-runtime.workspace = true

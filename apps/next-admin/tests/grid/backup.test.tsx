@@ -25,7 +25,7 @@ test('Backup grid shows exact catalog metadata and localized empty state', () =>
     new JSDOM(
       renderToStaticMarkup(
         <FluentProvider locale='ru' messages={messages}>
-          <BackupTable records={records} />
+          <BackupTable records={records} onReview={() => {}} />
         </FluentProvider>
       )
     ).window.document;

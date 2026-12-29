@@ -81,6 +81,44 @@ async fn import_base_distribution(
         })
 }
 
+/// Reuse the static distribution owner's exact signed-receipt readback. Do
+/// not accept a cached import acknowledgement, a matching artifact alone,
+/// or an admitted release from another instance after migrations.
+async fn verify_imported_base_distribution(
+    runtime: &DatabaseConnection,
+    plan: &InstallPlan,
+    public_key_base64: Option<&str>,
+    imported: Option<&rustok_modules::ModuleStaticDistributionBootstrapImportReceipt>,
+) -> Result<Option<rustok_modules::ModuleStaticDistributionInstallBinding>, InstallExecutionError> {
+    let distribution = plan.topology.distribution.as_ref().ok_or_else(|| {
+        InstallExecutionError::new("install plan requires an admitted distribution binding")
+    })?;
+    distribution
+        .validate_bootstrap_import(imported)
+        .map_err(InstallExecutionError::new)?;
+    let Some(receipt) = distribution.bootstrap_receipt.as_deref() else {
+        return Ok(None);
+    };
+    let key = public_key_base64.ok_or_else(|| {
+        InstallExecutionError::new("base-distribution readback requires a host-selected public key")
+    })?;
+    let owner =
+        ModuleControlPlane::new(runtime.clone()).static_distribution_bootstrap(key.to_owned());
+    let binding = tokio::time::timeout(
+        Duration::from_secs(5),
+        owner.resolve_imported_install_binding(receipt, plan.placement.instance_id),
+    )
+    .await
+    .map_err(|_| InstallExecutionError::new("base-distribution owner readback timed out"))?
+    .map_err(|error| {
+        InstallExecutionError::new(format!("base-distribution owner readback refused: {error}"))
+    })?;
+    distribution
+        .validate_bootstrap_readback(Some(&binding))
+        .map_err(InstallExecutionError::new)?;
+    Ok(Some(binding))
+}
+
 fn deterministic_bootstrap_idempotency_key(instance_id: Uuid, release_id: Uuid) -> Uuid {
     let mut hasher = Sha256::new();
     hasher.update(b"rustok:installer:bootstrap:");
@@ -236,6 +274,17 @@ impl InstallBootstrapPort<DatabaseConnection> for SeaOrmInstallerApplyPorts<'_> 
         InstallExecutionError,
     > {
         import_base_distribution(runtime, plan, public_key_base64).await
+    }
+
+    async fn verify_imported_base_distribution(
+        &self,
+        runtime: &DatabaseConnection,
+        plan: &InstallPlan,
+        public_key_base64: Option<&str>,
+        imported: Option<&rustok_modules::ModuleStaticDistributionBootstrapImportReceipt>,
+    ) -> Result<Option<rustok_modules::ModuleStaticDistributionInstallBinding>, InstallExecutionError>
+    {
+        verify_imported_base_distribution(runtime, plan, public_key_base64, imported).await
     }
 }
 
@@ -1086,6 +1135,17 @@ impl InstallBootstrapPort<DatabaseConnection> for SeaOrmInstallerPorts {
         InstallExecutionError,
     > {
         import_base_distribution(runtime, plan, public_key_base64).await
+    }
+
+    async fn verify_imported_base_distribution(
+        &self,
+        runtime: &DatabaseConnection,
+        plan: &InstallPlan,
+        public_key_base64: Option<&str>,
+        imported: Option<&rustok_modules::ModuleStaticDistributionBootstrapImportReceipt>,
+    ) -> Result<Option<rustok_modules::ModuleStaticDistributionInstallBinding>, InstallExecutionError>
+    {
+        verify_imported_base_distribution(runtime, plan, public_key_base64, imported).await
     }
 }
 

@@ -1845,7 +1845,66 @@ Transport errors hide storage details and receipt integers are checked.
 The matching preview is an owner read projection, not a GraphQL-side database
 join. The in-progress physical cutover binds serving collisions to the exact
 tenant/owner/instance; an active different owner with the same slug has separate
-bytes. The updated purge integration verifies this storage boundary, terminal
+bytes. Both data and settings purge now additionally call one shared
+retirement prerequisite at preview and under the destructive apply's owner
+transaction. The installation must have an explicit retired work generation
+with its retirement timestamp, no remaining tenant lifecycle intent, no
+nonterminal or claimed event/schedule rows for the affected tenant, no
+unresolved overlapping tenant/platform transition, and no overlapping
+lifecycle journal claim. A filtered PostgreSQL RLS view cannot prove
+absence. Queue enqueue, claim and schedule materialization hold shared
+installation/admission row fences on PostgreSQL until commit; the read
+following those fences observes current READ COMMITTED state. NOWAIT
+prevents inversion with an already held queue row; SQLite reserves its
+writer without mutating the admission row. The destructive owner holds
+platform-then-tenant slug and exclusive admission fences through commit.
+An enqueue admitted first remains visible and must be drained; a competing
+late enqueue fails rather than reviving retired work. No queue age or claim
+deadline is treated as physical work termination. Exact terminal receipt
+replays still bypass mutable target eligibility, not caller authority.
+Data purge additionally inspects the permanent physical-key allocation
+ledger under the namespace lock and refuses any reserved, non-abandoned
+identity in the exact tenant/owner/instance. Migration 000363 indexes this
+scope and predicate. Direct object and upload-chunk admission now reserves
+the key in the current execution/namespace transaction, including the exact
+open session and replay checks, before dispatching create-only provider I/O.
+The identical quota/revision rules run before admission and before
+publication; a known conflict or replay does not create another reservation.
+Chunk replay also checks the exact published, non-retired physical identity.
+PostgreSQL BIGINT quota sums are explicitly cast to checked BIGINT results
+rather than decoded as the provider's NUMERIC aggregate.
+The provider call remains outside SQL locks. A concurrent admitted reservation
+may still produce a provider effect, and any ambiguous or interrupted direct
+write conservatively stays reserved. No timeout, missing object or
+best-effort compensation constitutes terminal evidence. The existing
+restore-abandonment procedure is not authority for ordinary direct writes;
+the host-only direct-write absence reconciliation described below
+performs no provider deletion; independently authorized cleanup of visible
+bytes and deployment evidence remain separate gates.
+Migration 000364 introduces a permanent evidence receipt keyed by the
+existing physical allocation (not a second key catalog). The
+`ArtifactDataDirectWriteReconciliationService::reconcile_absent` command
+reconstructs the exact canonical object/part path, locks the namespace and
+key, demands complete visibility and absence of competing references, and
+requires an explicit host authorizer to authenticate terminal effect,
+storage identity, retention and hold evidence. The authorized preflight
+commits before calling the common provider HEAD absence observation.
+A second owner transaction reacquires current authority and facts, rechecks
+the exact reserved allocation, inserts the immutable globally unique
+evidence receipt and abandons the key with the same recorded timestamp.
+A visible object, unknown HEAD, stale state, changed evidence, revoked
+authority, or foreign/copy key cannot authorize settlement. Exact replay
+requires current authority, returns the original receipt, and dispatches
+no new provider operation. The database preserves the existing restore
+abandonment predicate and separately gates direct abandonment on the exact
+receipt. No guest route, default policy, provider deletion, or version
+reclamation is introduced. Production host verification of external
+quiescence and authorized cleanup of visible bytes remain required.
+
+Other snapshot/migration/external providers and historical writers still
+require their own terminal evidence. The guard is only a database prerequisite
+and must not replace independent work/traffic/write quiescence, retention/hold
+or secret-continuity policy. The updated purge integration verifies this storage boundary, terminal
 replay, and permanent root tombstones. Remaining cutover and recovery gates
 stay open. Dynamic artifact settings
 have a separate owner service for recovery-point creation, purge, and restore.
@@ -1867,10 +1926,50 @@ The plaintext-tag cipher and permissive settings authorizer were deleted.
 Settings mutations now consume a host-composed owner service through
 `GraphqlRuntimeInputs`; absent policy/encryption ports return unavailable, and
 the matching preview cannot indicate apply readiness. The owner accepts shared
-ports without default implementations. The owner now provides an explicit Vault Transit cipher (see below); it is not
-automatically composed. Owner-backed retention/secret-handle/hold/fence
-composition and production KMS/IAM provisioning remain incomplete.
-Owner-port tests alone do not prove production hold safety.
+ports without default implementations. `ArtifactSettingsRecoveryAuthorizer`
+locks the current actor and exact typed command on the owner transaction before
+receipt or lifecycle locks; the independent `ArtifactSettingsRecoveryPolicy`
+checks specific-operation permission even for receipt-only replays. Before
+every commit the owner revalidates policy and credential deadlines without
+taking earlier-ranked locks. The server's explicit
+`ServerArtifactSettingsRecoveryAuthorizer` shares the structured-data purge
+direct-session and RBAC boundary, but does not derive the destructive policy
+from `modules:manage`. Hosts must inject that independent policy.
+
+Creation, purge, restore and rewrap review exact owner evidence on an
+authorized transaction, release it for bounded KMS I/O, and repeat authority
+and exact policy under a new write transaction. Creation reauthorizes the
+same proposed retention and secret-handle digest rather than silently
+substituting new evidence. Retention and continuity bind use one transaction;
+collection rechecks the actual locked candidate and current collection policy
+before the durable collecting intent. Its resumed terminal transaction
+requires live caller authority but preserves the original admitted command
+identity and does not redecide the already-committed collection policy.
+PostgreSQL uses READ COMMITTED and platform-then-tenant slug fences before
+installation/admission locks; retirement is an EXISTS predicate rather than
+a nullable joined row lock. SQLite stale writer upgrades fail closed.
+A current credential or operation-policy denial at commit rolls back the
+effect, audit receipt and outbox together.
+
+The owner also provides an explicit Vault Transit cipher (see below); neither
+the cipher nor the server authorizer is automatically composed. Owner-backed
+retention/secret-handle/hold/fence composition and production KMS/IAM
+provisioning remain incomplete. Local owner-port tests do not establish
+production hold or traffic/job/write safety.
+
+The shared recovery lifecycle now exercises failure just before each of its
+seven owner commits and exact retry, changed retention after encryption,
+changed purge policy after preflight, and interrupted collection replay with
+the original audit identity. Opt into the disposable PostgreSQL test with
+`RUSTOK_MODULES_TEST_DATABASE_URL` and the exact ignored test
+`artifact_settings_recovery::tests::postgres_recovery_authority_fences_and_lifecycle`.
+The 2026-12-28 PostgreSQL 17.12 run used the actual recovery/admission/uninstall
+and activation-fence migrations and separately registered locker/monitor
+connections: a held authority row blocked a fresh purge and the committed
+revocation produced no purge receipt or settings deletion. This fixture
+policy is not the deployment's RBAC/hold policy. The SQLite owner and live
+Vault regression and separate data/settings purge integration were also
+green.
 
 #### Vault Transit settings recovery
 

@@ -47,6 +47,14 @@
 - `MigrationInventoryError`: typed failures for ambiguous identities/owners,
   foreign/absent or duplicate declarations, duplicate edges, missing dependency
   targets, cycles, and invalid order. Construction and export execute no SQL.
+- `execution::RestoredHistoryCandidate` / `RestoredHistoryRequest`: bounded,
+  checksum-bound pre-import candidate without an isolated database identity
+  or authority. `review_restored_history_candidate` checks separately selected
+  archive/manifest identities and the exact linked inventory through
+  `plan_restored_migrations` or the read-only `review_standard_scope_migrations`
+  according to the exact re-derived installation binding declaration, returning
+  `RestoredHistoryReview` with all
+  execution/restore/serving flags false.
 - `execution::StepRunner` (also with `--no-default-features`): owns a single,
   non-reconnecting PostgreSQL session and its migration writer lock.
   `connect(url, migrations)` validates a nonempty unique transactional plan and
@@ -173,3 +181,31 @@ observer:
     - `cargo test -p rustok-migrations --test payment_provider_event_replay_smoke`: 1 passed.
   - Clippy verification: 0 warnings with `-D warnings`.
 
+The pre-import `RestoredHistoryRequest` includes `target_modules`, a
+canonical sorted unique roster of observed slug, exact version and
+always-on classification. The linked `RestoredHistoryReview` retains that
+roster and exact excluded module list. Contradictory exclusions and
+migration contributors absent from the roster refuse the diagnostic. The
+signed Installer review independently compares the roster to its actual
+linked registry; migration-only review cannot authenticate membership.
+
+`ModuleMigrationSource::shared_schema` declares a contributor deliberately
+required independent of standalone runtime registration. Its ordered
+`MigrationInventory::schema_only_contributors()` projection is included in
+the canonical export when nonempty. Historical exports without the field
+declare no exception. `resolve_schema_only_contributors` computes the exact
+absent but explicitly declared contributor roster; all unexplained
+contributors are errors. The history request and review distinguish source
+and target schema-only contributors from registered modules and exclusions.
+This is neither runtime activation nor a signed restore permit.
+
+The pre-import request and review also carry the exact source/target
+`RestoredInstallationBindingReview`. Changed Standard review uses the
+canonical scope planner without a database session, reports retained and
+deferred markers and exact pending data steps. Acknowledgement does not
+permit either marker to execute or replace the receipt-bound signed phase.
+
+`execution::restored_inventory_json` owns the exact canonical rendered
+inventory (pretty JSON with a final newline). The existing exporter,
+`restored_inventory_sha256` and offline linked composition observation
+consume the same byte convention. No executable plan or journal changes.

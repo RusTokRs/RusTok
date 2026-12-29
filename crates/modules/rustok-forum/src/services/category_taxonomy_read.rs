@@ -93,12 +93,9 @@ impl CategoryTaxonomyReadService {
     ) -> ForumResult<(Vec<CategoryListItem>, u64)> {
         enforce_scope(&filter.security, Resource::ForumCategories, Action::List)?;
 
-        let paginator = visible_categories_query(
-            filter.storage,
-            filter.hidden_category_ids,
-        )
-        .order_by_asc(forum_category::Column::Id)
-        .paginate(&self.db, filter.per_page.max(1));
+        let paginator = visible_categories_query(filter.storage, filter.hidden_category_ids)
+            .order_by_asc(forum_category::Column::Id)
+            .paginate(&self.db, filter.per_page.max(1));
         let total = paginator.num_items().await?;
         let categories = paginator.fetch_page(filter.page.saturating_sub(1)).await?;
         let items = self
@@ -122,10 +119,7 @@ impl CategoryTaxonomyReadService {
         enforce_scope(&filter.security, Resource::ForumCategories, Action::List)?;
         let limit = filter.limit.max(1);
 
-        let mut query = visible_categories_query(
-            filter.storage,
-            filter.hidden_category_ids,
-        );
+        let mut query = visible_categories_query(filter.storage, filter.hidden_category_ids);
         if let Some(after) = filter.after {
             query = query.filter(forum_category::Column::Id.gt(after));
         }
@@ -187,11 +181,7 @@ impl CategoryTaxonomyReadService {
             .collect::<HashMap<_, _>>();
 
         let subscription_flags = SubscriptionService::new(self.db.clone())
-            .category_subscription_flags(
-                storage,
-                &category_ids,
-                user_id,
-            )
+            .category_subscription_flags(storage, &category_ids, user_id)
             .await?;
         let mut items = Vec::with_capacity(categories.len());
         for category in categories {

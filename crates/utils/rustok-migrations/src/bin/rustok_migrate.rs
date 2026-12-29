@@ -12,12 +12,13 @@ use rustok_backup::{ControlDatabaseConfig, RecoveryLedger, RecoveryOperationBind
 use rustok_migrations::{
     InstallationSchema,
     execution::{
-        ExecutionPhase, RestoredOwnerCoverageBundle, RestoredPhasePreview,
-        StandardScopeCompletionReceipt, StandardScopeExecutionAuthorization,
+        ExecutionPhase, RestoredHistoryCandidate, RestoredOwnerCoverageBundle,
+        RestoredPhasePreview, StandardScopeCompletionReceipt, StandardScopeExecutionAuthorization,
         StandardScopeSchemaEvidence, StandardScopeVerificationAttestation,
         StandardScopeVerificationContext, StepRunner, observe_standard_scope_schema_reference,
-        review_standard_scope_request, verify_attested_standard_scope_recovery,
-        verify_standard_scope_completion, verify_standard_scope_schema,
+        review_restored_history_candidate, review_standard_scope_request,
+        verify_attested_standard_scope_recovery, verify_standard_scope_completion,
+        verify_standard_scope_schema,
     },
     installation_inventory, pending_installation_migrations,
     verification::APPLIED_STEP_PREFIX,
@@ -25,7 +26,7 @@ use rustok_migrations::{
 use sea_orm_migration::sea_orm::Database;
 
 const PHASE_LIMIT: u64 = 1024 * 1024;
-const USAGE: &str = "usage: rustok-migrate <up [--phase <json-file> | --schema iggy]|status|review-standard-scope --acknowledge <sha256> <request.json>|restore-standard-scope --isolated-target --acknowledge <sha256> --authorization <permit.json> --completion <receipt.json> <request.json>|verify-standard-scope-completion --isolated-target --acknowledge <sha256> --authorization <permit.json> --completion <receipt.json> <request.json>|observe-standard-scope-schema --writers-drained --pg-dump <pg_dump>|verify-standard-scope-schema --isolated-target --writers-drained --acknowledge <sha256> --authorization <permit.json> --completion <receipt.json> --schema-evidence <schema.json> --pg-dump <pg_dump> <request.json>|verify-standard-scope-recovery --isolated-target --writers-drained --acknowledge <sha256> --authorization <permit.json> --completion <receipt.json> --schema-evidence <schema.json> --pg-dump <pg_dump> --coverage <bundle.json> --attestation <verification.json> <request.json>|restore-phase --schema standard|iggy --isolated-target --acknowledge <sha256> <request.json>>";
+const USAGE: &str = "usage: rustok-migrate <up [--phase <json-file> | --schema iggy]|status|review-restored-history --schema standard|iggy --archive-sha256 <sha256> --target-manifest-sha256 <sha256> --acknowledge <sha256> <candidate.json>|review-standard-scope --acknowledge <sha256> <request.json>|restore-standard-scope --isolated-target --acknowledge <sha256> --authorization <permit.json> --completion <receipt.json> <request.json>|verify-standard-scope-completion --isolated-target --acknowledge <sha256> --authorization <permit.json> --completion <receipt.json> <request.json>|observe-standard-scope-schema --writers-drained --pg-dump <pg_dump>|verify-standard-scope-schema --isolated-target --writers-drained --acknowledge <sha256> --authorization <permit.json> --completion <receipt.json> --schema-evidence <schema.json> --pg-dump <pg_dump> <request.json>|verify-standard-scope-recovery --isolated-target --writers-drained --acknowledge <sha256> --authorization <permit.json> --completion <receipt.json> --schema-evidence <schema.json> --pg-dump <pg_dump> --coverage <bundle.json> --attestation <verification.json> <request.json>|restore-phase --schema standard|iggy --isolated-target --acknowledge <sha256> <request.json>>";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Command {
@@ -56,6 +57,13 @@ enum Command {
         evidence: PathBuf,
         pg_dump: PathBuf,
         coverage: Option<(PathBuf, PathBuf)>,
+        path: PathBuf,
+    },
+    ReviewRestoredHistory {
+        schema: InstallationSchema,
+        archive_sha256: String,
+        target_manifest_sha256: String,
+        acknowledgement: String,
         path: PathBuf,
     },
     ReviewStandardScope {
@@ -256,6 +264,50 @@ fn parse_command(arguments: &[String]) -> Result<Command, Box<dyn Error + Send +
                 path: path.into(),
             })
         }
+        [
+            command,
+            schema_flag,
+            schema,
+            archive_flag,
+            archive_sha256,
+            target_flag,
+            target_manifest_sha256,
+            ack_flag,
+            acknowledgement,
+            path,
+        ] if command == "review-restored-history"
+            && schema_flag == "--schema"
+            && archive_flag == "--archive-sha256"
+            && target_flag == "--target-manifest-sha256"
+            && ack_flag == "--acknowledge"
+            && !path.trim().is_empty() =>
+        {
+            let schema = match schema.as_str() {
+                "standard" => InstallationSchema::Standard,
+                "iggy" => InstallationSchema::Iggy,
+                _ => return Err(invalid_input("unknown restored target schema")),
+            };
+            if ![archive_sha256, target_manifest_sha256, acknowledgement]
+                .iter()
+                .all(|value| {
+                    value.len() == 64
+                        && value
+                            .bytes()
+                            .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+                })
+            {
+                return Err(invalid_input(
+                    "pre-import review requires exact lowercase SHA-256 digests",
+                ));
+            }
+            Ok(Command::ReviewRestoredHistory {
+                schema,
+                archive_sha256: archive_sha256.clone(),
+                target_manifest_sha256: target_manifest_sha256.clone(),
+                acknowledgement: acknowledgement.clone(),
+                path: path.into(),
+            })
+        }
         [command, flag, acknowledgement, path]
             if command == "review-standard-scope"
                 && flag == "--acknowledge"
@@ -270,7 +322,7 @@ fn parse_command(arguments: &[String]) -> Result<Command, Box<dyn Error + Send +
         [command] if command == "status" => Ok(Command::Status),
         [] => Err(invalid_input(format!("missing command; {USAGE}"))),
         [command] => Err(invalid_input(format!(
-            "unsupported command {command:?}; only up, status, review-standard-scope, restore-standard-scope, verify-standard-scope-completion, observe-standard-scope-schema, verify-standard-scope-schema, verify-standard-scope-recovery and restore-phase are allowed",
+            "unsupported command {command:?}; only up, status, review-restored-history, review-standard-scope, restore-standard-scope, verify-standard-scope-completion, observe-standard-scope-schema, verify-standard-scope-schema, verify-standard-scope-recovery and restore-phase are allowed",
         ))),
         _ => Err(invalid_input(format!("invalid arguments; {USAGE}"))),
     }
@@ -303,6 +355,26 @@ fn recovery_binding(
 async fn run() -> Result<(), Box<dyn Error + Send + Sync>> {
     let arguments = env::args().skip(1).collect::<Vec<_>>();
     let command = parse_command(&arguments)?;
+    if let Command::ReviewRestoredHistory {
+        schema,
+        archive_sha256,
+        target_manifest_sha256,
+        acknowledgement,
+        path,
+    } = &command
+    {
+        let candidate = RestoredHistoryCandidate::read(File::open(path)?)?;
+        let inventory = schema.inventory()?;
+        let review = review_restored_history_candidate(
+            &inventory,
+            &candidate,
+            archive_sha256,
+            target_manifest_sha256,
+            acknowledgement,
+        )?;
+        println!("{}", serde_json::to_string_pretty(&review)?);
+        return Ok(());
+    }
     if let Command::ReviewStandardScope {
         acknowledgement,
         path,
@@ -531,6 +603,7 @@ async fn run() -> Result<(), Box<dyn Error + Send + Sync>> {
         Command::InitializeIggy => run_up(&database_url, None, inventory).await,
         Command::Status
         | Command::RestorePhase { .. }
+        | Command::ReviewRestoredHistory { .. }
         | Command::ReviewStandardScope { .. }
         | Command::ExecuteStandardScope { .. }
         | Command::VerifyStandardScopeCompletion { .. }
@@ -745,6 +818,38 @@ mod tests {
             .is_err()
         );
         assert!(parse(&["restore-phase", "request.json"]).is_err());
+        let sha = "a".repeat(64);
+        assert!(matches!(
+            parse(&[
+                "review-restored-history",
+                "--schema",
+                "standard",
+                "--archive-sha256",
+                &sha,
+                "--target-manifest-sha256",
+                &sha,
+                "--acknowledge",
+                &sha,
+                "candidate.json"
+            ]),
+            Ok(Command::ReviewRestoredHistory { .. })
+        ));
+        assert!(
+            parse(&[
+                "review-restored-history",
+                "--schema",
+                "standard",
+                "--archive-sha256",
+                &sha,
+                "--target-manifest-sha256",
+                &sha,
+                "--acknowledge",
+                "invalid",
+                "candidate.json"
+            ])
+            .is_err()
+        );
+        assert!(parse(&["review-restored-history", "candidate.json"]).is_err());
     }
 
     #[test]

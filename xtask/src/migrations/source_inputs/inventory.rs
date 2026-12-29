@@ -74,20 +74,20 @@ pub(super) struct CompletedBuild {
 pub(super) struct Export {
     schema_version: u32,
     pub(super) migrations: Vec<String>,
-    entries: Vec<Value>,
+    pub(super) entries: Vec<Value>,
 }
 
 #[derive(Serialize)]
-struct BoundEntry {
+pub(super) struct BoundEntry {
     declaration: Value,
     source: Option<MigrationInputs>,
 }
 
 #[derive(Serialize)]
-struct Coverage {
-    inventory_steps: usize,
-    declared_source_steps: usize,
-    local_link_checked_steps: usize,
+pub(super) struct Coverage {
+    pub(super) inventory_steps: usize,
+    pub(super) declared_source_steps: usize,
+    pub(super) local_link_checked_steps: usize,
     transitive_build_inputs_verified: bool,
 }
 
@@ -323,7 +323,7 @@ pub(super) fn read_inventory(bytes: &[u8]) -> Result<Export> {
     Ok(inventory)
 }
 
-fn bind_entries(
+pub(super) fn bind_entries(
     inventory: Export,
     sources: Vec<MigrationInputs>,
 ) -> Result<(Vec<BoundEntry>, Coverage)> {

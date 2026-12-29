@@ -223,7 +223,13 @@ each new step. A step started in the valid window may finish and commit;
 the original and committed-prefix history are still verified after it.
 An expired permit cannot start more DDL; reconnection with fresh valid
 authority for the exact same reviewed request reconciles the committed
-prefix. The same locked StepRunner executes only the domain data steps,
+prefix. Before data DDL, the execution adapter also records the exact
+Reviewed operation in Backup's independent ledger. Its immutable unique
+physical database claim refuses a different operation on the same cluster
+and database OID, including after verification; renewed authority must
+retain the exact operation binding. A different recovery needs a new
+isolated database. This claim is not operator authority. The same locked
+StepRunner executes only the domain data steps,
 retains the historical marker and never writes the new marker. The ordinary
 runner still refuses changed binding. The terminal result is a private, create-only scope completion receipt
 from the exact locked observed journal, binding the operation, signed
@@ -278,3 +284,12 @@ compatibility require separate evidence.
 Backup can compose an exact recovery execution request without modifying
 history or retaining every old binary. The typed isolated runner is an
 implementation prerequisite for full partial recovery, not a serving outcome.
+
+A pre-import history candidate may explicitly select changed Standard scope
+review; it binds the exact observed source and target declarations and shares
+the archive evidence derivation with the later isolated receipt. The linked
+read-only migration or signed target inspection independently re-derives both
+declarations and invokes the same canonical scope planner without a database
+connection. The original marker remains captured history; the target marker
+is deferred, not pending DDL. No source authentication, current policy,
+import, execution, or serving authority is granted.

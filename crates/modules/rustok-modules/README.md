@@ -216,9 +216,27 @@ digests and cannot change the active composition or an existing intake record.
   (derived non-exportable AES-256-GCM, exact deployment/key and full recovery
   context, TLS-only bounded calls and fresh mounted credential resolution).
   Creation authenticates the exact decrypted bytes before publishing a durable
-  point. The production host still must supply independent retention,
-  secret-continuity, hold, and terminal work/traffic/write authorization and
-  compose both ports. The server does not enable destructive operations merely
+  point. Credential and specific-operation policy are now acquired on every
+  owner transaction (including exact receipt replay) and rechecked before
+  commit, with KMS outside owner locks. The server provides the same
+  direct-session/RBAC boundary as structured-data purge. The production host
+  still must supply independent retention, secret-continuity, hold, and
+  terminal physical work/traffic/write authorization and compose the service.
+  Both data and settings purge now use the same durable retirement
+  prerequisites: retired generation, no tenant intent, terminal exact-tenant
+  delivery ledgers and no overlapping unresolved transition/journal claim.
+  Admission is fenced through the queue transaction. Data purge also refuses
+  unresolved physical-key reservations for the exact tenant/owner/namespace.
+  Direct object/chunk allocation commits under current execution and namespace
+  fences before provider I/O; a published replay allocates no new key. Ambiguous
+  or interrupted direct writes retain their reservations until separately
+  authenticated terminal evidence and observed absence are accepted by the
+  host-only `artifact_data_direct_write_reconciliation` command. Its immutable
+  receipt and abandonment commit atomically under owner locks; it issues no
+  DELETE and no age, compensation or HEAD alone grants authority. The host
+  verifier and independently authorized provider cleanup for visible bytes
+  are not configured by default. Historical writers, snapshot/restore/provider effects and external process or
+  traffic termination remain separate production gates. The server does not enable destructive operations merely
   because a KMS adapter exists. See the [settings recovery guide](docs/README.md#vault-transit-settings-recovery).
 - The Modules owner now resolves reviewed dependencies through
   `ModuleControlPlane::review_artifact_dependencies` against a consistent

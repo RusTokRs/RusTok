@@ -2620,8 +2620,13 @@ backend preflight.
   host-composed owner service, return unavailable without it, and previews
   disable apply readiness. The
   [Vault Transit implementation](../../crates/modules/rustok-modules/docs/README.md#vault-transit-settings-recovery)
-  has real local encryption/rotation and owner lifecycle evidence, but
-  production KMS provisioning/composition, owner-backed retention and
+  has real local encryption/rotation and owner lifecycle evidence. The
+  owner now acquires current credential and operation-specific policy
+  authority on every transaction before receipts, checks deadlines at commit,
+  and reauthorizes exact owner facts after external KMS work. The host's
+  direct-session/RBAC adapter requires an independently supplied settings
+  policy rather than inferring destructive permission from modules:manage.
+  Production KMS provisioning/composition, owner-backed retention and
   secret-handle policy, and hold/fence adapters must be composed and verified
   before this item is complete.
 - [ ] Complete production terminal-fence evidence for either purge: no
@@ -2630,8 +2635,53 @@ backend preflight.
   the exact inactive-plus-uninstalled lifecycle precondition in both preview
   and apply; structured-data purge additionally fails closed when an active
   tenant-visible installation selects the same stable owner and namespace instance. This prevents
-  reset-while-installed authority, but it does not yet prove the remaining
-  live traffic/job/write fence sources.
+  reset-while-installed authority. Both separate purge previews and fresh
+  applies now use one owner retirement check: the exact installation has a
+  persisted retired work generation, no remaining tenant lifecycle intent,
+  no nonterminal or claimed event/schedule rows in the affected tenant, and
+  no overlapping unresolved transition or journal claim. Filtered PostgreSQL
+  visibility cannot prove absence. Queue admission/materialization/claim
+  retain shared installation/admission row locks through their commit
+  (nonblocking admission on PostgreSQL, SQLite writer reservation);
+  uninstall and destructive apply hold the exclusive admission and
+  platform/tenant slug fences. A queue admission that won first is visible
+  to later purge, while a late admission after retirement is denied.
+  Expiry of a queue or journal lease alone never establishes terminality.
+  Targeted evidence: SQLite separate settings/data purge rejects missing
+  generation, pending event and expired running schedule rows; bounded
+  drain releases the event blocker. PostgreSQL 17.12 exercises durable
+  intent, unresolved checkpoint, journal and restricted visibility denial,
+  plus two-connection queue/retirement serialization with unrelated work
+  unaffected. Data-only purge additionally denies a reserved, non-abandoned
+  physical key for the exact namespace under its row fence. Direct object
+  and chunk allocation share that fence through authorized pre-dispatch
+  commit; exact replay and known stale/quota-denied commands allocate no
+  fresh key. The normal publication transaction rechecks quota and revision,
+  with provider I/O outside SQL locks. Migration 000363 bounds the unresolved
+  lookup by namespace. SQLite owner tests prove denied allocation has no key,
+  exact replay allocates no extra key, unresolved direct writing prevents only
+  the affected namespace's purge, and post-purge recovery still works. On
+  PostgreSQL 17.12, real object/chunk owner operations (selected migrations
+  and the later allocation-column fixture) exercise both lock-wait orders,
+  including the pre-dispatch reservation commit and restricted visibility.
+  An unknown outcome retains its reservation and blocks data purge until
+  the host-only direct-write absence reconciliation (migration 000364)
+  authenticates exact terminal evidence and current policy twice, with an
+  external HEAD absence observation between the owner transactions. It
+  records the immutable receipt and one-way abandonment atomically.
+  SQLite runtime evidence uses the full migration chain and real file
+  storage: visible bytes are retained, unauthorized settlement rolls back,
+  exact receipts replay after purge, and a second unresolved key continues
+  to deny purge. The PostgreSQL 17.12 direct owner/physical ledger migration
+  fixture proves concurrent exact replay, a publisher winning the namespace
+  lock, cross-tenant reference rejection and filtered visibility denial.
+  Four existing snapshot/restore cleanup regressions and the distinct
+  settings/data purge-to-restore integration remain green.
+  No DELETE, inferred provider quiescence or default host verifier is
+  introduced; visible provider bytes need separately authorized cleanup. Exact receipt replay remains independent of mutable eligibility.
+  These are database-owner facts only: they do not prove external
+  traffic/job/process/write quiescence, storage/provider containment,
+  recovery continuity or current independent retention/hold authorization.
   The structured-data server authorizer now validates owner-derived context
   and reads persisted `modules:manage` grants through the owner write transaction
   without request/cache snapshots. Purge/recovery terminal replay is rechecked

@@ -8,7 +8,7 @@ pub struct Migration;
 
 // SQL-side minimum conditions only. The owner must independently establish
 // external quiescence and a durable cleanup claim before destructive work.
-const ELIGIBLE: &str = r#"EXISTS (
+pub(super) const ELIGIBLE: &str = r#"EXISTS (
     SELECT 1 FROM module_artifact_data_snapshot_copy_intents i
     JOIN module_artifact_data_snapshot_holds h ON h.tenant_id=i.tenant_id AND h.snapshot_id=i.snapshot_id
        AND h.holder_kind='restore' AND h.holder_id=i.operation_id AND h.data_owner_id=i.data_owner_id

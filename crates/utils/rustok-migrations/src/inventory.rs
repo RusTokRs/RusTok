@@ -46,6 +46,7 @@ pub enum MigrationOwner {
 pub struct ModuleMigrationSource<'a> {
     slug: &'static str,
     source: &'a dyn rustok_core::MigrationSource,
+    schema_only_allowed: bool,
 }
 
 impl<'a> ModuleMigrationSource<'a> {
@@ -55,7 +56,23 @@ impl<'a> ModuleMigrationSource<'a> {
 
     /// Register an owner schema contribution without enabling its runtime.
     pub fn from_source(slug: &'static str, source: &'a dyn rustok_core::MigrationSource) -> Self {
-        Self { slug, source }
+        Self {
+            slug,
+            source,
+            schema_only_allowed: false,
+        }
+    }
+
+    /// This contributor is intentionally required even without its standalone
+    /// native runtime registration (for example, a shared donor schema).
+    /// The declaration is part of the signed inventory, not inferred from
+    /// an absent module or a Cargo features-only dependency.
+    pub fn shared_schema(slug: &'static str, source: &'a dyn rustok_core::MigrationSource) -> Self {
+        Self {
+            slug,
+            source,
+            schema_only_allowed: true,
+        }
     }
 
     pub fn slug(&self) -> &'static str {
@@ -129,6 +146,10 @@ pub struct MigrationInventory {
     schema_version: u32,
     migrations: Vec<String>,
     entries: Vec<MigrationEntry>,
+    /// Explicit contributors allowed without standalone native registration.
+    /// Omission in a historical export denotes no declared exceptions.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    schema_only_contributors: Vec<String>,
     #[serde(skip)]
     executable: Vec<Box<dyn MigrationTrait>>,
 }
@@ -142,6 +163,7 @@ impl MigrationInventory {
         let mut entries = BTreeMap::new();
         let mut dependencies = Vec::new();
         let mut owners = BTreeSet::new();
+        let mut schema_only_contributors = BTreeSet::new();
         append_migrations(platform, MigrationOwner::Platform, &mut all, &mut entries)?;
 
         for module in modules {
@@ -153,7 +175,14 @@ impl MigrationInventory {
             let owner = MigrationOwner::Module {
                 slug: slug.to_owned(),
             };
-            append_migrations(source.migrations(), owner.clone(), &mut all, &mut entries)?;
+            let migrations = source.migrations();
+            if module.schema_only_allowed {
+                if migrations.is_empty() || !rustok_manifest::is_valid_module_slug(slug) {
+                    return Err(MigrationInventoryError::InvalidOwner(slug.to_owned()));
+                }
+                schema_only_contributors.insert(slug.to_owned());
+            }
+            append_migrations(migrations, owner.clone(), &mut all, &mut entries)?;
             let mut declared_dependencies = BTreeSet::new();
             for descriptor in source.migration_dependencies() {
                 let entry = owned_entry(&mut entries, &owner, descriptor.migration, "dependency")?;
@@ -202,6 +231,7 @@ impl MigrationInventory {
             schema_version: 1,
             migrations,
             entries,
+            schema_only_contributors: schema_only_contributors.into_iter().collect(),
             executable: all,
         })
     }
@@ -212,6 +242,10 @@ impl MigrationInventory {
 
     pub fn entries(&self) -> &[MigrationEntry] {
         &self.entries
+    }
+
+    pub fn schema_only_contributors(&self) -> &[String] {
+        &self.schema_only_contributors
     }
 
     pub fn into_migrations(self) -> Vec<Box<dyn MigrationTrait>> {

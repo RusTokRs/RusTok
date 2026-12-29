@@ -14,7 +14,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
     fs::write(
         &output,
-        format!("{}\n", serde_json::to_string_pretty(&plan)?),
+        rustok_migrations::execution::restored_inventory_json(&plan)?,
     )?;
     println!("exported migration plan to {}", output.display());
     Ok(())

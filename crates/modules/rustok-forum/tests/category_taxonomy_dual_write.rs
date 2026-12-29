@@ -19,7 +19,9 @@ type TestResult<T> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
 #[tokio::test]
 async fn forum_category_writes_keep_taxonomy_category_mirror_current() -> TestResult<()> {
     let db = setup().await?;
-    let service = CategoryService::new(db.clone());
+    let service = CategoryService::new(db.clone()).with_taxonomy_port(
+        rustok_distribution::in_process_forum_taxonomy_port(db.clone()),
+    );
     let reader = TaxonomyOwnerCategoryReader::new(db.clone());
     let tenant_id = Uuid::new_v4();
 

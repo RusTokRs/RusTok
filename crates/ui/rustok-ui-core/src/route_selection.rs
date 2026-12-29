@@ -53,6 +53,7 @@ pub enum AdminQueryKey {
     PresetKey,
     SortDesc,
     RunPreview,
+    ArchiveSha256,
 }
 
 impl AdminQueryKey {
@@ -107,6 +108,7 @@ impl AdminQueryKey {
             Self::PresetKey => "preset",
             Self::SortDesc => "sort_desc",
             Self::RunPreview => "run_preview",
+            Self::ArchiveSha256 => "archive_sha256",
         }
     }
 
@@ -161,6 +163,7 @@ impl AdminQueryKey {
             "preset" => Some(Self::PresetKey),
             "sort_desc" => Some(Self::SortDesc),
             "run_preview" => Some(Self::RunPreview),
+            "archive_sha256" => Some(Self::ArchiveSha256),
             _ => None,
         }
     }
@@ -285,9 +288,16 @@ pub const SEARCH_ROUTE_KEYS: &[AdminQueryKey] = &[
     AdminQueryKey::Page,
 ];
 
+const BACKUP_ROUTE_KEYS: &[AdminQueryKey] = &[AdminQueryKey::ArchiveSha256];
+
 const RBAC_ROUTE_KEYS: &[AdminQueryKey] = &[AdminQueryKey::HistoryUserId];
 
 const ROUTE_SCHEMAS: &[AdminRouteQuerySchema] = &[
+    AdminRouteQuerySchema {
+        route_segment: "backup",
+        allowed_keys: BACKUP_ROUTE_KEYS,
+        dependencies: EMPTY_DEPENDENCIES,
+    },
     AdminRouteQuerySchema {
         route_segment: RBAC_ADMIN_ROUTE_SEGMENT,
         allowed_keys: RBAC_ROUTE_KEYS,
@@ -414,6 +424,8 @@ pub fn sanitize_admin_route_query(
             (schema, Some(AdminQueryKey::HistoryUserId))
                 if !schema
                     .is_some_and(|schema| schema.route_segment == RBAC_ADMIN_ROUTE_SEGMENT) => {}
+            (schema, Some(AdminQueryKey::ArchiveSha256))
+                if !schema.is_some_and(|schema| schema.route_segment == "backup") => {}
             (Some(schema), Some(parsed_key)) if !schema.allowed_keys.contains(&parsed_key) => {}
             _ => {
                 sanitized.insert(key.clone(), trimmed.to_string());

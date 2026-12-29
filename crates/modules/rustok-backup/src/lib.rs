@@ -67,6 +67,10 @@ pub enum LedgerError {
     Placement,
     #[error("Backup control database must be empty before explicit initialization")]
     AlreadyInitialized,
+    #[error("Backup recovery target claim schema is already initialized")]
+    RecoveryClaimsAlreadyInitialized,
+    #[error("Backup recovery target claim schema requires explicit initialization")]
+    RecoveryClaimsNotInitialized,
     #[error("Backup catalog is already initialized")]
     CatalogAlreadyInitialized,
     #[error("Backup retention schema is already initialized")]
@@ -81,6 +85,8 @@ pub enum LedgerError {
     Invalid,
     #[error("recovery operation does not exist")]
     Missing,
+    #[error("isolated target database is already claimed by another recovery operation")]
+    RecoveryTargetClaimed,
     #[error("Backup evidence conflicts with the immutable record")]
     Conflict,
     #[error("required previous recovery phase is not recorded")]
@@ -265,6 +271,10 @@ CREATE TRIGGER immutable_backup_event BEFORE UPDATE OR DELETE OR TRUNCATE ON bac
 FOR EACH STATEMENT EXECUTE FUNCTION backup_control.reject_mutation();
 "#;
 
+// One canonical additive claim definition for fresh initialization and
+// explicit upgrades of independently provisioned existing ledgers.
+const RECOVERY_CLAIM_SCHEMA: &str = "ALTER TABLE backup_control.operations ADD CONSTRAINT recovery_target_incarnation_unique UNIQUE (target_system_identifier, target_database_oid)";
+
 fn stmt(sql: &str, values: impl IntoIterator<Item = Value>) -> Statement {
     Statement::from_sql_and_values(DbBackend::Postgres, sql, values)
 }
@@ -289,6 +299,43 @@ async fn verify_pin(connection: &impl ConnectionTrait, pin: &ControlDatabasePin)
     Ok(())
 }
 
+// The exact constraint, rather than just an index name, is part of the
+// independent recovery admission boundary. A same-named partial, invalid,
+// deferrable or differently keyed index is not a physical target claim.
+async fn recovery_claims_ready(connection: &impl ConnectionTrait) -> Result<bool> {
+    let row = connection
+        .query_one_raw(stmt(
+            r#"SELECT EXISTS (
+                SELECT 1 FROM pg_catalog.pg_constraint c
+                JOIN pg_catalog.pg_index i ON i.indexrelid = c.conindid
+                WHERE c.conrelid = 'backup_control.operations'::regclass
+                  AND c.conname = 'recovery_target_incarnation_unique'
+                  AND c.contype = 'u' AND c.convalidated AND NOT c.condeferrable
+                  AND i.indrelid = c.conrelid AND i.indisunique AND i.indimmediate
+                  AND i.indisvalid AND i.indisready AND i.indislive
+                  AND i.indnkeyatts = 2 AND i.indpred IS NULL AND i.indexprs IS NULL
+                  AND c.conkey = ARRAY[
+                    (SELECT attnum FROM pg_catalog.pg_attribute
+                     WHERE attrelid = c.conrelid AND attname = 'target_system_identifier' AND attnotnull AND NOT attisdropped),
+                    (SELECT attnum FROM pg_catalog.pg_attribute
+                     WHERE attrelid = c.conrelid AND attname = 'target_database_oid' AND attnotnull AND NOT attisdropped)
+                  ]::smallint[]
+            ) AS ready"#,
+            [],
+        ))
+        .await?
+        .ok_or(LedgerError::Placement)?;
+    Ok(row.try_get("", "ready")?)
+}
+
+async fn require_recovery_claims(connection: &impl ConnectionTrait) -> Result<()> {
+    if recovery_claims_ready(connection).await? {
+        Ok(())
+    } else {
+        Err(LedgerError::RecoveryClaimsNotInitialized)
+    }
+}
+
 impl RecoveryLedger {
     /// Explicitly initialize only the empty independent provisioned DB.
     pub async fn initialize(config: ControlDatabaseConfig) -> Result<Self> {
@@ -303,6 +350,8 @@ impl RecoveryLedger {
             return Err(LedgerError::AlreadyInitialized);
         }
         tx.execute_unprepared(SCHEMA).await?;
+        tx.execute_unprepared(RECOVERY_CLAIM_SCHEMA).await?;
+        require_recovery_claims(&tx).await?;
         tx.commit().await?;
         Ok(Self {
             db,
@@ -330,6 +379,40 @@ impl RecoveryLedger {
             db,
             pin: config.pin,
         })
+    }
+
+    /// Explicit offline additive upgrade of a pre-claim independent ledger.
+    /// Never merges, deletes or rewrites historical operations. If two
+    /// historical operations claim the same physical incarnation, refuse
+    /// without changing the schema; an operator must reconcile externally.
+    pub async fn initialize_recovery_claims(&self) -> Result<()> {
+        let tx = self
+            .db
+            .begin_with_config(
+                Some(IsolationLevel::ReadCommitted),
+                Some(AccessMode::ReadWrite),
+            )
+            .await?;
+        let outcome: Result<()> = async {
+            verify_pin(&tx, &self.pin).await?;
+            tx.execute_unprepared("SET LOCAL lock_timeout = '3s'; SET LOCAL statement_timeout = '30s'").await?;
+            // Block all competing writers during validation and index creation.
+            // The transaction keeps the same physical schema until commit.
+            tx.execute_unprepared("LOCK TABLE backup_control.operations IN ACCESS EXCLUSIVE MODE").await?;
+            if recovery_claims_ready(&tx).await? {
+                return Err(LedgerError::RecoveryClaimsAlreadyInitialized);
+            }
+            let row = tx.query_one_raw(stmt(
+                "SELECT EXISTS (SELECT 1 FROM backup_control.operations GROUP BY target_system_identifier, target_database_oid HAVING count(*) > 1) AS conflicting",
+                [],
+            )).await?.ok_or(LedgerError::Placement)?;
+            if row.try_get::<bool>("", "conflicting")? {
+                return Err(LedgerError::Conflict);
+            }
+            tx.execute_unprepared(RECOVERY_CLAIM_SCHEMA).await?;
+            require_recovery_claims(&tx).await
+        }.await;
+        schedule::finish_tx(tx, outcome).await
     }
 
     /// Read-only connectivity and initialized schema diagnostic. No claims,
@@ -368,7 +451,7 @@ impl RecoveryLedger {
                 ))
                 .await?;
             }
-            Ok(())
+            require_recovery_claims(&tx).await
         }
         .await;
         match outcome {
@@ -433,16 +516,35 @@ impl RecoveryLedger {
         if !valid_sha256(evidence) || predecessor.is_some_and(|digest| !valid_sha256(digest)) {
             return Err(LedgerError::Invalid);
         }
-        let tx = self.db.begin().await?;
+        let tx = self
+            .db
+            .begin_with_config(
+                Some(IsolationLevel::ReadCommitted),
+                Some(AccessMode::ReadWrite),
+            )
+            .await?;
         let result: Result<RecoveryEvent> = async {
             verify_pin(&tx, &self.pin).await?;
+            // Take the normal write-compatible table lock before checking the
+            // constraint. An administrator cannot remove the claim gate
+            // between this check and the insertion.
+            tx.execute_unprepared("LOCK TABLE backup_control.operations IN ROW EXCLUSIVE MODE").await?;
+            require_recovery_claims(&tx).await?;
             if phase == RecoveryPhase::Reviewed {
-                tx.execute_raw(stmt("INSERT INTO backup_control.operations(operation_id,actor_id,reviewed_request_sha256,archive_sha256,target_release_receipt_digest,target_database,target_system_identifier,target_database_oid) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT (operation_id) DO NOTHING", [
+                tx.execute_raw(stmt("INSERT INTO backup_control.operations(operation_id,actor_id,reviewed_request_sha256,archive_sha256,target_release_receipt_digest,target_database,target_system_identifier,target_database_oid) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT DO NOTHING", [
                     binding.operation_id.into(), binding.actor_id.into(), binding.reviewed_request_sha256.clone().into(), binding.archive_sha256.clone().into(),
                     binding.target_release_receipt_digest.clone().into(), binding.target_database.clone().into(), binding.target_identity.system_identifier.clone().into(), i64::from(binding.target_identity.database_oid).into(),
                 ])).await?;
             }
-            let current = load_binding(&tx, binding.operation_id, true).await?.ok_or(LedgerError::Missing)?;
+            let current = load_binding(&tx, binding.operation_id, true).await?.ok_or(
+                if phase == RecoveryPhase::Reviewed {
+                    // Unique physical target already belongs to a different
+                    // operation. Never replace it, even after verification.
+                    LedgerError::RecoveryTargetClaimed
+                } else {
+                    LedgerError::Missing
+                }
+            )?;
             if current != *binding { return Err(LedgerError::Conflict); }
             if let Some(digest) = predecessor {
                 let previous = load_event(&tx, binding.operation_id, phase.ordinal()-1).await?.ok_or(LedgerError::Prerequisite)?;
@@ -480,30 +582,33 @@ impl RecoveryLedger {
                 Some(AccessMode::ReadOnly),
             )
             .await?;
-        verify_pin(&tx, &self.pin).await?;
-        let Some(binding) = load_binding(&tx, operation_id, false).await? else {
-            tx.commit().await?;
-            return Ok(None);
-        };
-        binding.validate(&self.pin)?;
-        let rows = tx.query_all_raw(stmt("SELECT phase,evidence_sha256,pg_catalog.to_char(recorded_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') AS recorded_at FROM backup_control.events WHERE operation_id=$1 ORDER BY phase", [operation_id.into()])).await?;
-        let events = rows
-            .into_iter()
-            .map(|row| event_from_row(&row))
-            .collect::<Result<Vec<_>>>()?;
-        if events.is_empty()
-            || events.iter().enumerate().any(|(i, e)| {
-                usize::from(e.phase.ordinal() as u16) != i + 1 || !valid_sha256(&e.evidence_sha256)
-            })
-        {
-            return Err(LedgerError::Conflict);
-        }
-        tx.commit().await?;
-        Ok(Some(RecoveryOperation {
-            binding,
-            events,
-            serving_authorized: false,
-        }))
+        let result: Result<Option<RecoveryOperation>> = async {
+            verify_pin(&tx, &self.pin).await?;
+            tx.execute_unprepared("LOCK TABLE backup_control.operations IN ACCESS SHARE MODE").await?;
+            require_recovery_claims(&tx).await?;
+            let Some(binding) = load_binding(&tx, operation_id, false).await? else {
+                return Ok(None);
+            };
+            binding.validate(&self.pin)?;
+            let rows = tx.query_all_raw(stmt("SELECT phase,evidence_sha256,pg_catalog.to_char(recorded_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') AS recorded_at FROM backup_control.events WHERE operation_id=$1 ORDER BY phase", [operation_id.into()])).await?;
+            let events = rows
+                .into_iter()
+                .map(|row| event_from_row(&row))
+                .collect::<Result<Vec<_>>>()?;
+            if events.first().is_none_or(|event| event.evidence_sha256 != binding.reviewed_request_sha256)
+                || events.iter().enumerate().any(|(i, e)| {
+                    usize::from(e.phase.ordinal() as u16) != i + 1 || !valid_sha256(&e.evidence_sha256)
+                })
+            {
+                return Err(LedgerError::Conflict);
+            }
+            Ok(Some(RecoveryOperation {
+                binding,
+                events,
+                serving_authorized: false,
+            }))
+        }.await;
+        schedule::finish_tx(tx, result).await
     }
 
     pub async fn close(self) -> Result<()> {

@@ -3,7 +3,8 @@
 //! authentication, DDL authority for a live database, or serving admission.
 
 use crate::{
-    CompositionPassport, IdentityEvidence, ReviewedDatabaseRestore,
+    CompositionPassport, IdentityEvidence, Manifest, ReviewedDatabaseRestore,
+    ReviewedRestorePreview,
     pack::open_regular,
     preview_identity, preview_migration_names,
     restore_db::staged_database_name,
@@ -15,7 +16,9 @@ use rustok_migrations::{
     MigrationOwner,
     execution::{
         CapturedMigration, InstallationBindingTransition, RestoredExecutionPhase,
-        RestoredPhasePreview, RestoredPhaseRequest, installation_binding,
+        RestoredHistoryCandidate, RestoredHistoryRequest, RestoredPhasePreview,
+        RestoredPhaseRequest, RestoredTargetModule, installation_binding,
+        resolve_schema_only_contributors,
     },
 };
 use sha2::{Digest, Sha256};
@@ -135,7 +138,7 @@ fn prepare_migration_request(
     let archive_sha256 = reader.finish();
     let reviewed = plan_import(
         &manifest,
-        archive_sha256.clone(),
+        archive_sha256,
         target,
         mode,
         &receipt.excluded_modules,
@@ -145,10 +148,96 @@ fn prepare_migration_request(
         reviewed.acknowledgement_sha256 == receipt.acknowledgement_sha256
             && receipt.archive_migration_journal_sha256
                 == manifest.migration_journal.entries_sha256
+            && receipt.excluded_modules.iter().eq(reviewed
+                .plan
+                .excluded_modules
+                .iter()
+                .map(|module| &module.slug))
             && serde_json::to_value(&reviewed)? == persisted,
         "archive/target/exclusion evidence differs from acknowledged isolated import"
     );
 
+    let history = derive_history_request(
+        &manifest,
+        &reviewed,
+        target,
+        target_plan,
+        target_evidence_dir,
+        review_scope_change,
+    )?;
+    RestoredPhasePreview::new(RestoredPhaseRequest {
+        archive_sha256: history.archive_sha256,
+        target_manifest_sha256: history.target_manifest_sha256,
+        import_acknowledgement_sha256: history.import_acknowledgement_sha256,
+        target_inventory_sha256: history.target_inventory_sha256,
+        phase: RestoredExecutionPhase {
+            isolated_database: receipt.database,
+            database_identity: receipt.database_identity,
+            captured: history.captured,
+            excluded_modules: history.excluded_modules,
+            steps: history.steps,
+        },
+    })
+    .context("construct reviewed restored migration request")
+}
+
+/// Review integrity and declared history against the exact target files
+/// before creating a database. A linked target still has to run its canonical
+/// migration planner and separately verify release and authority.
+pub fn preview_restored_history(
+    reader: impl Read,
+    expected_archive_sha256: &str,
+    target: &CompositionPassport,
+    target_plan: &Path,
+    target_evidence_dir: &Path,
+    excluded_modules: Option<&[String]>,
+    review_scope_change: bool,
+) -> Result<RestoredHistoryCandidate> {
+    ensure!(
+        expected_archive_sha256.len() == 64
+            && expected_archive_sha256
+                .bytes()
+                .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')),
+        "invalid expected archive digest"
+    );
+    let mut reader = ArchiveDigestReader::new(reader);
+    let manifest = verify(&mut reader)?;
+    let archive_sha256 = reader.finish();
+    ensure!(
+        archive_sha256 == expected_archive_sha256,
+        "archive digest mismatch"
+    );
+    let mode = if excluded_modules.is_some() {
+        ImportMode::Partial
+    } else {
+        ImportMode::Full
+    };
+    let reviewed = plan_import(
+        &manifest,
+        archive_sha256,
+        target,
+        mode,
+        excluded_modules.unwrap_or_default(),
+    )?;
+    RestoredHistoryCandidate::new(derive_history_request(
+        &manifest,
+        &reviewed,
+        target,
+        target_plan,
+        target_evidence_dir,
+        review_scope_change,
+    )?)
+    .context("construct pre-import migration history candidate")
+}
+
+fn derive_history_request(
+    manifest: &Manifest,
+    reviewed: &ReviewedRestorePreview,
+    target: &CompositionPassport,
+    target_plan: &Path,
+    target_evidence_dir: &Path,
+    review_scope_change: bool,
+) -> Result<RestoredHistoryRequest> {
     let names = preview_migration_names(&manifest.migration_journal, target_plan)?;
     match names.installation_binding_review.transition {
         InstallationBindingTransition::SameDeclaration if !review_scope_change => {}
@@ -218,8 +307,9 @@ fn prepare_migration_request(
     let active: BTreeSet<_> = target
         .modules
         .iter()
-        .map(|module| module.slug.as_str())
+        .map(|module| module.slug.clone())
         .collect();
+    let mut contributors = BTreeSet::new();
     let entries = declarations["entries"]
         .as_array()
         .context("target inventory declarations missing")?;
@@ -235,23 +325,74 @@ fn prepare_migration_request(
                 "target Standard binding must be a platform contributor"
             );
         }
-        ensure!(
-            match owner["kind"].as_str() {
-                Some("platform") => true,
-                Some("module") => owner["slug"]
+        match owner["kind"].as_str() {
+            Some("platform") => {}
+            Some("module") => {
+                let slug = owner["slug"]
                     .as_str()
-                    .is_some_and(|slug| active.contains(slug)),
-                _ => false,
-            },
-            "target inventory contains a migration contributor outside the reviewed target composition"
-        );
+                    .context("target migration contributor missing")?;
+                ensure!(
+                    rustok_manifest::is_valid_module_slug(slug),
+                    "invalid target migration contributor"
+                );
+                contributors.insert(slug.to_owned());
+            }
+            _ => anyhow::bail!("target migration contributor has unknown kind"),
+        }
     }
 
-    let omitted: BTreeSet<_> = receipt
+    ensure!(
+        contributors
+            .iter()
+            .eq(target_applied.inventory_contributors.iter()),
+        "target contributor roster differs from reviewed inventory"
+    );
+    let target_schema_only_contributors = resolve_schema_only_contributors(
+        &contributors,
+        &target_applied.schema_only_contributors,
+        &active,
+    )?;
+    ensure!(
+        target_schema_only_contributors == identity.target_schema_only_contributors,
+        "target schema-only contributors differ from reviewed registry/inventory"
+    );
+    let target_registry = candidate
+        .module_registry
+        .as_ref()
+        .context("target registry evidence required")?;
+    let target_modules = target_registry
+        .modules
+        .iter()
+        .zip(&target.modules)
+        .map(|(observed, declared)| {
+            ensure!(
+                observed.slug == declared.slug
+                    && (observed.kind == "core")
+                        == (declared.required || declared.runtime == "extension"),
+                "target registry classification differs from reviewed target declaration"
+            );
+            Ok(RestoredTargetModule {
+                slug: observed.slug.clone(),
+                version: observed.version.clone(),
+                always_on: observed.kind == "core",
+            })
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let excluded_modules: Vec<String> = reviewed
+        .plan
         .excluded_modules
         .iter()
-        .map(String::as_str)
+        .map(|module| module.slug.clone())
         .collect();
+    ensure!(
+        identity
+            .source_schema_only_contributors
+            .iter()
+            .chain(&target_schema_only_contributors)
+            .all(|slug| !excluded_modules.contains(slug)),
+        "a schema-only contributor cannot be a missing optional runtime exclusion"
+    );
+    let omitted: BTreeSet<_> = excluded_modules.iter().map(String::as_str).collect();
     let absent: BTreeSet<_> = names
         .applied_missing_from_target
         .iter()
@@ -281,8 +422,10 @@ fn prepare_migration_request(
             && installation_binding(&row.version)
         {
             ensure!(
-                owner == MigrationOwner::Platform,
-                "historical Standard binding requires platform contributor evidence"
+                owner == MigrationOwner::Platform
+                    && evidence.local_links_checked
+                    && evidence.local_source_sha256.is_some(),
+                "historical Standard binding requires local platform contributor evidence"
             );
         } else if absent.contains(row.version.as_str()) {
             ensure!(
@@ -309,22 +452,21 @@ fn prepare_migration_request(
         });
     }
 
-    RestoredPhasePreview::new(RestoredPhaseRequest {
-        archive_sha256,
+    Ok(RestoredHistoryRequest {
+        archive_sha256: reviewed.plan.archive_sha256.clone(),
         target_manifest_sha256: target.declared_manifest_sha256.clone(),
-        import_acknowledgement_sha256: receipt.acknowledgement_sha256,
+        import_acknowledgement_sha256: reviewed.acknowledgement_sha256.clone(),
         target_inventory_sha256: names.target_inventory_sha256,
-        phase: RestoredExecutionPhase {
-            isolated_database: receipt.database,
-            database_identity: receipt.database_identity,
-            captured,
-            excluded_modules: receipt.excluded_modules,
-            steps: names
-                .target_not_applied
-                .into_iter()
-                .filter(|name| !review_scope_change || !installation_binding(name))
-                .collect(),
-        },
+        installation_binding: names.installation_binding_review,
+        target_modules,
+        source_schema_only_contributors: identity.source_schema_only_contributors,
+        target_schema_only_contributors,
+        captured,
+        excluded_modules,
+        steps: names
+            .target_not_applied
+            .into_iter()
+            .filter(|name| !review_scope_change || !installation_binding(name))
+            .collect(),
     })
-    .context("construct reviewed restored migration request")
 }

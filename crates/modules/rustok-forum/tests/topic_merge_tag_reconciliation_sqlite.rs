@@ -176,16 +176,16 @@ async fn merge_tag_reconciliation_is_atomic_idempotent_and_preserves_relation_id
         event_bus.clone(),
         rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
     )
-        .merge_topic(
-            target_topic_id,
-            admin.clone(),
-            MergeForumTopicInput {
-                operation_id: merge_operation_id,
-                source_topic_id,
-                reason: "Merge duplicate topic before tag reconciliation".to_string(),
-            },
-        )
-        .await?;
+    .merge_topic(
+        target_topic_id,
+        admin.clone(),
+        MergeForumTopicInput {
+            operation_id: merge_operation_id,
+            source_topic_id,
+            reason: "Merge duplicate topic before tag reconciliation".to_string(),
+        },
+    )
+    .await?;
 
     let stale_service_update = TopicService::new(db.clone(), event_bus.clone())
         .with_settings_providers(posting_cooldown::zero_cooldown_providers())

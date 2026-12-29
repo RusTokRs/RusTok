@@ -1,8 +1,8 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use rustok_api::{PLATFORM_FALLBACK_LOCALE, StorageScope};
 use rustok_api::locale::normalize_locale_code;
+use rustok_api::{PLATFORM_FALLBACK_LOCALE, StorageScope};
 use sea_orm::{ColumnTrait, DatabaseConnection, QueryFilter, QuerySelect};
 use uuid::Uuid;
 
@@ -68,7 +68,8 @@ impl CategoryTaxonomyTreeReadService {
             .map(normalize_locale)
             .transpose()?;
 
-        let mut categories = storage.rows::<forum_category::Entity>()
+        let mut categories = storage
+            .rows::<forum_category::Entity>()
             .limit(MAX_FORUM_CATEGORY_TREE_NODES + 1)
             .all(&self.db)
             .await?;
@@ -107,11 +108,7 @@ impl CategoryTaxonomyTreeReadService {
         });
 
         let subscriptions = SubscriptionService::new(self.db.clone())
-            .category_subscription_flags(
-                storage,
-                &category_ids,
-                user_id,
-            )
+            .category_subscription_flags(storage, &category_ids, user_id)
             .await?;
         let topic_policy_flags = CategoryTopicPolicyService::new(self.db.clone())
             .flags_for_categories(storage, &category_ids)

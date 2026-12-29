@@ -12,7 +12,7 @@ pub use vault::VaultSettingsRecoveryCipher;
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use sea_orm::{
-    ConnectionTrait, DatabaseConnection, QueryResult, Statement, TransactionTrait,
+    ConnectionTrait, DatabaseConnection, DatabaseTransaction, QueryResult, Statement,
     Value as SqlValue,
 };
 use serde::{Deserialize, Serialize};
@@ -273,8 +273,11 @@ pub struct ArtifactSettingsRecoveryCollectionCandidate {
 pub trait ArtifactSettingsRecoveryCollectionPolicy: Send + Sync {
     fn snapshot_id(&self) -> &str;
 
-    async fn may_collect(
+    /// Revalidate the current collection policy on the owner transaction
+    /// after the exact recovery point is locked. No external I/O.
+    async fn may_collect_on(
         &self,
+        transaction: &DatabaseTransaction,
         candidate: &ArtifactSettingsRecoveryCollectionCandidate,
     ) -> Result<bool, ArtifactSettingsRecoveryError>;
 }
@@ -357,48 +360,133 @@ pub trait ArtifactSettingsRecoveryCipher: Send + Sync {
     ) -> Result<ArtifactSettingsRecoveryCiphertext, ArtifactSettingsRecoveryError>;
 }
 
-/// Host policy boundary for separately privileged recovery-point, purge, and
-/// restore operations. Implementations must prove actor authority, lifecycle,
-/// work/traffic fences, retention, legal/audit/incident holds, and secret
-/// handle continuity without returning secret values to this owner service.
+/// The exact typed operation, also used to authorize receipt-only replays.
+#[derive(Clone, Copy, Debug)]
+pub enum ArtifactSettingsRecoveryCommand<'a> {
+    Create(&'a ArtifactSettingsRecoveryPointCreateRequest),
+    Purge(&'a ArtifactSettingsPurgeRequest),
+    Restore(&'a ArtifactSettingsRestoreRequest),
+    Retention(&'a ArtifactSettingsRecoveryRetentionUpdateRequest),
+    Rewrap(&'a ArtifactSettingsRecoveryRewrapRequest),
+    Collect(&'a ArtifactSettingsRecoveryCollectionRequest),
+    Bind(&'a ArtifactSettingsRecoveryBindRequest),
+}
+
+impl<'a> ArtifactSettingsRecoveryCommand<'a> {
+    pub fn context(self) -> &'a ModuleCommandContext {
+        match self {
+            Self::Create(request) => &request.context,
+            Self::Purge(request) => &request.context,
+            Self::Restore(request) => &request.context,
+            Self::Retention(request) => &request.context,
+            Self::Rewrap(request) => &request.context,
+            Self::Collect(request) => &request.context,
+            Self::Bind(request) => &request.context,
+        }
+    }
+}
+
+/// Exact retired source metadata; no settings values or external secret bytes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ArtifactSettingsRecoverySourceContext {
+    pub tenant_id: Uuid,
+    pub installation_id: Uuid,
+    pub data_owner_id: Uuid,
+    pub settings_instance_id: Uuid,
+    pub settings_revision: u64,
+    pub schema_digest: String,
+    pub descriptor_digest: String,
+    pub value_digest: String,
+}
+
+/// Host credential authority for all settings recovery commands. Lock current
+/// actor/scope authority before receipts or owner lifecycle locks; check the
+/// same authority before every commit. Policy is independently injected.
 #[async_trait]
 pub trait ArtifactSettingsRecoveryAuthorizer: Send + Sync {
-    async fn authorize_recovery_point(
+    type LockedAuthority: Send + Sync;
+
+    async fn prepare(&self) -> Result<(), ArtifactSettingsRecoveryError>;
+
+    async fn lock_command_on(
         &self,
+        transaction: &DatabaseTransaction,
+        command: ArtifactSettingsRecoveryCommand<'_>,
+    ) -> Result<Self::LockedAuthority, ArtifactSettingsRecoveryError>;
+
+    async fn ensure_command_on(
+        &self,
+        transaction: &DatabaseTransaction,
+        command: ArtifactSettingsRecoveryCommand<'_>,
+        authority: &Self::LockedAuthority,
+    ) -> Result<(), ArtifactSettingsRecoveryError>;
+
+    fn policy(&self) -> &dyn ArtifactSettingsRecoveryPolicy;
+}
+
+/// Independent host policy on the same owner transaction. Implementations
+/// must prove separate operation privileges, terminal work/traffic/write
+/// fences, current retention/holds and secret-handle continuity. No external
+/// I/O or second DB connection under owner locks; no default implementation.
+#[async_trait]
+pub trait ArtifactSettingsRecoveryPolicy: Send + Sync {
+    /// Current specific operation privilege, including receipt-only replays.
+    async fn authorize_command_on(
+        &self,
+        transaction: &DatabaseTransaction,
+        command: ArtifactSettingsRecoveryCommand<'_>,
+    ) -> Result<(), ArtifactSettingsRecoveryError>;
+
+    /// Recheck any deadline/decision that can expire while the transaction
+    /// is held. Must not acquire an earlier-ranked lock here.
+    async fn ensure_command_on(
+        &self,
+        transaction: &DatabaseTransaction,
+        command: ArtifactSettingsRecoveryCommand<'_>,
+    ) -> Result<(), ArtifactSettingsRecoveryError>;
+
+    /// On initial review returns the approved retention. After KMS work,
+    /// reauthorize the exact proposed retention without silently substituting
+    /// a new handle set, expiry or policy snapshot.
+    async fn authorize_recovery_point_on(
+        &self,
+        transaction: &DatabaseTransaction,
         request: &ArtifactSettingsRecoveryPointCreateRequest,
+        source: &ArtifactSettingsRecoverySourceContext,
+        proposed: Option<&ArtifactSettingsRecoveryRetention>,
     ) -> Result<ArtifactSettingsRecoveryRetention, ArtifactSettingsRecoveryError>;
 
-    async fn authorize_purge(
+    async fn authorize_purge_on(
         &self,
+        transaction: &DatabaseTransaction,
         request: &ArtifactSettingsPurgeRequest,
         recovery: &ArtifactSettingsRecoveryAuthorizationContext,
     ) -> Result<(), ArtifactSettingsRecoveryError>;
 
-    async fn authorize_restore(
+    async fn authorize_restore_on(
         &self,
+        transaction: &DatabaseTransaction,
         request: &ArtifactSettingsRestoreRequest,
         recovery: &ArtifactSettingsRecoveryAuthorizationContext,
     ) -> Result<(), ArtifactSettingsRecoveryError>;
 
-    async fn authorize_retention_update(
+    async fn authorize_retention_update_on(
         &self,
+        transaction: &DatabaseTransaction,
         request: &ArtifactSettingsRecoveryRetentionUpdateRequest,
         recovery: &ArtifactSettingsRecoveryAuthorizationContext,
     ) -> Result<ArtifactSettingsRecoveryRetentionUpdate, ArtifactSettingsRecoveryError>;
 
-    async fn authorize_rewrap(
+    async fn authorize_rewrap_on(
         &self,
+        transaction: &DatabaseTransaction,
         request: &ArtifactSettingsRecoveryRewrapRequest,
         recovery: &ArtifactSettingsRecoveryAuthorizationContext,
     ) -> Result<(), ArtifactSettingsRecoveryError>;
 
-    async fn authorize_collection(
+    async fn authorize_bind_on(
         &self,
-        request: &ArtifactSettingsRecoveryCollectionRequest,
-    ) -> Result<(), ArtifactSettingsRecoveryError>;
-
-    async fn authorize_bind(
-        &self,
+        transaction: &DatabaseTransaction,
         request: &ArtifactSettingsRecoveryBindRequest,
         recovery: &ArtifactSettingsRecoveryAuthorizationContext,
     ) -> Result<(), ArtifactSettingsRecoveryError>;
@@ -444,7 +532,9 @@ impl ArtifactSettingsPurgePreviewService {
         if tenant_id.is_nil() || installation_id.is_nil() {
             return Err(ArtifactSettingsRecoveryError::InvalidRequest);
         }
-        let transaction = self.db.begin().await.map_err(storage_error)?;
+        let transaction = crate::backend::begin_snapshot_transaction(&self.db)
+            .await
+            .map_err(storage_error)?;
         configure_tenant_scope(&transaction, tenant_id)
             .await
             .map_err(|error| ArtifactSettingsRecoveryError::Storage(error.to_string()))?;
@@ -612,6 +702,24 @@ impl ArtifactSettingsPurgePreviewService {
             )
             .await;
         }
+        if let Some(block) = crate::artifact_retirement::artifact_retirement_block(
+            &transaction,
+            tenant_id,
+            installation_id,
+            &installation.descriptor.slug,
+        )
+        .await
+        .map_err(storage_error)?
+        {
+            return commit_settings_purge_preview(
+                transaction,
+                ArtifactSettingsPurgePreview {
+                    reason: block.to_string(),
+                    ..recovery_preview
+                },
+            )
+            .await;
+        }
         commit_settings_purge_preview(
             transaction,
             ArtifactSettingsPurgePreview {
@@ -709,23 +817,91 @@ where
         }
     }
 
+    async fn begin_authorized(
+        &self,
+        command: ArtifactSettingsRecoveryCommand<'_>,
+    ) -> Result<(DatabaseTransaction, A::LockedAuthority), ArtifactSettingsRecoveryError> {
+        self.authorizer.prepare().await?;
+        let tenant_id = command
+            .context()
+            .tenant_id
+            .ok_or(ArtifactSettingsRecoveryError::InvalidRequest)?;
+        let transaction = crate::backend::begin_fenced_transaction(&self.db)
+            .await
+            .map_err(storage_error)?;
+        configure_tenant_scope(&transaction, tenant_id)
+            .await
+            .map_err(storage_error)?;
+        let authority = self
+            .authorizer
+            .lock_command_on(&transaction, command)
+            .await?;
+        self.authorizer
+            .policy()
+            .authorize_command_on(&transaction, command)
+            .await?;
+        Ok((transaction, authority))
+    }
+
+    async fn commit_authorized(
+        &self,
+        transaction: DatabaseTransaction,
+        command: ArtifactSettingsRecoveryCommand<'_>,
+        authority: &A::LockedAuthority,
+    ) -> Result<(), ArtifactSettingsRecoveryError> {
+        self.authorizer
+            .policy()
+            .ensure_command_on(&transaction, command)
+            .await?;
+        self.authorizer
+            .ensure_command_on(&transaction, command, authority)
+            .await?;
+        transaction.commit().await.map_err(storage_error)
+    }
+
     pub async fn create_recovery_point(
         &self,
         request: ArtifactSettingsRecoveryPointCreateRequest,
     ) -> Result<ArtifactSettingsRecoveryPoint, ArtifactSettingsRecoveryError> {
         validate_recovery_point_request(&request)?;
-        let mut retention = self.authorizer.authorize_recovery_point(&request).await?;
-        // The authorizer is a host boundary; anything this owner persists
-        // and returns must already be in storage precision so the created
-        // record equals its replayed (loaded) form exactly.
-        retention.retain_until = crate::backend::align_to_storage_precision(retention.retain_until);
-        validate_retention(&retention, self.infrastructure.now())?;
-
-        if let Some(existing) = self.find_recovery_operation(&request).await? {
+        let command = ArtifactSettingsRecoveryCommand::Create(&request);
+        let (transaction, authority) = self.begin_authorized(command).await?;
+        if let Some(existing) = find_recovery_operation_in(&transaction, &request).await? {
+            self.commit_authorized(transaction, command, &authority)
+                .await?;
             return Ok(existing);
         }
+        lock_settings_installation(&transaction, request.tenant_id, request.installation_id)
+            .await?;
+        if let Some(existing) = find_recovery_operation_in(&transaction, &request).await? {
+            self.commit_authorized(transaction, command, &authority)
+                .await?;
+            return Ok(existing);
+        }
+        let source = load_retired_source_in(
+            &transaction,
+            request.tenant_id,
+            request.installation_id,
+            request.expected_installation_revision,
+            request.expected_settings_revision,
+            &self.validators,
+        )
+        .await?;
+        let mut retention = self
+            .authorizer
+            .policy()
+            .authorize_recovery_point_on(
+                &transaction,
+                &request,
+                &source.authorization_context(),
+                None,
+            )
+            .await?;
+        retention.retain_until = crate::backend::align_to_storage_precision(retention.retain_until);
+        validate_retention(&retention, self.infrastructure.now())?;
+        self.commit_authorized(transaction, command, &authority)
+            .await?;
 
-        let source = self.load_retired_source(&request).await?;
         let recovery_point_id = self.infrastructure.new_id();
         let context = source.cipher_context(recovery_point_id, &retention);
         let canonical_settings = canonical_settings_bytes(&source.settings)?;
@@ -737,15 +913,20 @@ where
             return Err(ArtifactSettingsRecoveryError::CiphertextIntegrity);
         }
 
-        let transaction = self.db.begin().await.map_err(storage_error)?;
-        configure_tenant_scope(&transaction, request.tenant_id)
-            .await
-            .map_err(|error| ArtifactSettingsRecoveryError::Storage(error.to_string()))?;
+        let (transaction, authority) = self.begin_authorized(command).await?;
         if let Some(existing) = find_recovery_operation_in(&transaction, &request).await? {
-            transaction.commit().await.map_err(storage_error)?;
+            self.commit_authorized(transaction, command, &authority)
+                .await?;
             return Ok(existing);
         }
 
+        lock_settings_installation(&transaction, request.tenant_id, request.installation_id)
+            .await?;
+        if let Some(existing) = find_recovery_operation_in(&transaction, &request).await? {
+            self.commit_authorized(transaction, command, &authority)
+                .await?;
+            return Ok(existing);
+        }
         let locked_source = load_retired_source_in(
             &transaction,
             request.tenant_id,
@@ -759,6 +940,23 @@ where
             || locked_source.value_digest != source.value_digest
         {
             return Err(ArtifactSettingsRecoveryError::RecoveryPrecondition);
+        }
+
+        let mut current_retention = self
+            .authorizer
+            .policy()
+            .authorize_recovery_point_on(
+                &transaction,
+                &request,
+                &locked_source.authorization_context(),
+                Some(&retention),
+            )
+            .await?;
+        current_retention.retain_until =
+            crate::backend::align_to_storage_precision(current_retention.retain_until);
+        validate_retention(&current_retention, self.infrastructure.now())?;
+        if current_retention != retention {
+            return Err(ArtifactSettingsRecoveryError::PolicyDenied);
         }
 
         let backend =
@@ -839,7 +1037,9 @@ where
             )
             .await
             .map_err(storage_error)?;
-        transaction.commit().await.map_err(storage_error)?;
+        validate_retention(&retention, self.infrastructure.now())?;
+        self.commit_authorized(transaction, command, &authority)
+            .await?;
         Ok(recovery_point_from_source(
             recovery_point_id,
             &source,
@@ -853,13 +1053,23 @@ where
         request: ArtifactSettingsPurgeRequest,
     ) -> Result<ArtifactSettingsPurgeResult, ArtifactSettingsRecoveryError> {
         validate_purge_request(&request)?;
-        let recovery = self
-            .load_recovery_material(request.tenant_id, request.recovery_point_id)
-            .await?;
-        self.authorizer
-            .authorize_purge(&request, &recovery.authorization_context())
-            .await?;
-        if let Some(existing) = self.find_purge_operation(&request).await? {
+        let command = ArtifactSettingsRecoveryCommand::Purge(&request);
+        let (transaction, authority) = self.begin_authorized(command).await?;
+        if let Some(existing) = find_purge_operation_in(&transaction, &request).await? {
+            self.commit_authorized(transaction, command, &authority)
+                .await?;
+            return Ok(existing);
+        }
+        let recovery = load_recovery_material_in(
+            &transaction,
+            request.tenant_id,
+            request.recovery_point_id,
+            true,
+        )
+        .await?;
+        if let Some(existing) = find_purge_operation_in(&transaction, &request).await? {
+            self.commit_authorized(transaction, command, &authority)
+                .await?;
             return Ok(existing);
         }
         if recovery.installation_id != request.installation_id
@@ -867,6 +1077,51 @@ where
         {
             return Err(ArtifactSettingsRecoveryError::PurgePrecondition);
         }
+        if recovery.state != "ready"
+            || recovery.restored_at.is_some()
+            || recovery.retain_until <= self.infrastructure.now()
+        {
+            return Err(ArtifactSettingsRecoveryError::RecoveryUnavailable);
+        }
+
+        lock_settings_installation(&transaction, request.tenant_id, request.installation_id)
+            .await?;
+        let source = load_retired_source_in(
+            &transaction,
+            request.tenant_id,
+            request.installation_id,
+            request.expected_installation_revision,
+            request.expected_settings_revision,
+            &self.validators,
+        )
+        .await?;
+        if source.identity() != recovery.source_identity()
+            || source.value_digest != recovery.value_digest
+        {
+            return Err(ArtifactSettingsRecoveryError::PurgePrecondition);
+        }
+        ensure_no_active_owner_binding(&transaction, request.tenant_id, source.data_owner_id)
+            .await?;
+        if crate::artifact_retirement::artifact_retirement_block(
+            &transaction,
+            request.tenant_id,
+            request.installation_id,
+            &source.descriptor.slug,
+        )
+        .await
+        .map_err(storage_error)?
+        .is_some()
+        {
+            return Err(ArtifactSettingsRecoveryError::PurgePrecondition);
+        }
+
+        self.authorizer
+            .policy()
+            .authorize_purge_on(&transaction, &request, &recovery.authorization_context())
+            .await?;
+        self.commit_authorized(transaction, command, &authority)
+            .await?;
+
         let ciphertext = recovery.ciphertext()?;
         let plaintext = self
             .cipher
@@ -877,14 +1132,12 @@ where
             return Err(ArtifactSettingsRecoveryError::CiphertextIntegrity);
         }
 
-        let transaction = self.db.begin().await.map_err(storage_error)?;
-        configure_tenant_scope(&transaction, request.tenant_id)
-            .await
-            .map_err(|error| ArtifactSettingsRecoveryError::Storage(error.to_string()))?;
+        let (transaction, authority) = self.begin_authorized(command).await?;
         let backend =
             SupportedBackend::new(transaction.get_database_backend()).map_err(storage_error)?;
         if let Some(existing) = find_purge_operation_in(&transaction, &request).await? {
-            transaction.commit().await.map_err(storage_error)?;
+            self.commit_authorized(transaction, command, &authority)
+                .await?;
             return Ok(existing);
         }
         let locked_recovery = load_recovery_material_in(
@@ -894,6 +1147,11 @@ where
             true,
         )
         .await?;
+        if let Some(existing) = find_purge_operation_in(&transaction, &request).await? {
+            self.commit_authorized(transaction, command, &authority)
+                .await?;
+            return Ok(existing);
+        }
         if !locked_recovery.matches_authorized_recovery(&recovery) {
             return Err(ArtifactSettingsRecoveryError::PurgePrecondition);
         }
@@ -902,6 +1160,13 @@ where
             || locked_recovery.retain_until <= self.infrastructure.now()
         {
             return Err(ArtifactSettingsRecoveryError::RecoveryUnavailable);
+        }
+        lock_settings_installation(&transaction, request.tenant_id, request.installation_id)
+            .await?;
+        if let Some(existing) = find_purge_operation_in(&transaction, &request).await? {
+            self.commit_authorized(transaction, command, &authority)
+                .await?;
+            return Ok(existing);
         }
         let source = load_retired_source_in(
             &transaction,
@@ -919,6 +1184,27 @@ where
             return Err(ArtifactSettingsRecoveryError::PurgePrecondition);
         }
         ensure_no_active_owner_binding(&transaction, request.tenant_id, source.data_owner_id)
+            .await?;
+        if crate::artifact_retirement::artifact_retirement_block(
+            &transaction,
+            request.tenant_id,
+            request.installation_id,
+            &source.descriptor.slug,
+        )
+        .await
+        .map_err(storage_error)?
+        .is_some()
+        {
+            return Err(ArtifactSettingsRecoveryError::PurgePrecondition);
+        }
+
+        self.authorizer
+            .policy()
+            .authorize_purge_on(
+                &transaction,
+                &request,
+                &locked_recovery.authorization_context(),
+            )
             .await?;
         let tombstone_revision = next_tombstone_revision(
             &transaction,
@@ -1019,7 +1305,11 @@ where
             )
             .await
             .map_err(storage_error)?;
-        transaction.commit().await.map_err(storage_error)?;
+        if locked_recovery.retain_until <= self.infrastructure.now() {
+            return Err(ArtifactSettingsRecoveryError::RecoveryUnavailable);
+        }
+        self.commit_authorized(transaction, command, &authority)
+            .await?;
         Ok(ArtifactSettingsPurgeResult {
             purge_operation_id,
             recovery_point_id: request.recovery_point_id,
@@ -1032,15 +1322,47 @@ where
         request: ArtifactSettingsRestoreRequest,
     ) -> Result<ArtifactSettingsRestoreResult, ArtifactSettingsRecoveryError> {
         validate_restore_request(&request)?;
-        let recovery = self
-            .load_recovery_material(request.tenant_id, request.recovery_point_id)
-            .await?;
-        self.authorizer
-            .authorize_restore(&request, &recovery.authorization_context())
-            .await?;
-        if let Some(existing) = self.find_restore_operation(&request).await? {
+        let command = ArtifactSettingsRecoveryCommand::Restore(&request);
+        let (transaction, authority) = self.begin_authorized(command).await?;
+        if let Some(existing) = find_restore_operation_in(&transaction, &request).await? {
+            self.commit_authorized(transaction, command, &authority)
+                .await?;
             return Ok(existing);
         }
+        let recovery = load_recovery_material_in(
+            &transaction,
+            request.tenant_id,
+            request.recovery_point_id,
+            true,
+        )
+        .await?;
+        if let Some(existing) = find_restore_operation_in(&transaction, &request).await? {
+            self.commit_authorized(transaction, command, &authority)
+                .await?;
+            return Ok(existing);
+        }
+        if recovery.state != "ready"
+            || recovery.restored_at.is_some()
+            || recovery.retain_until <= self.infrastructure.now()
+        {
+            return Err(ArtifactSettingsRecoveryError::RecoveryUnavailable);
+        }
+        ensure_tombstone(
+            &transaction,
+            request.tenant_id,
+            recovery.data_owner_id,
+            recovery.settings_instance_id,
+            request.recovery_point_id,
+        )
+        .await?;
+        load_source_for_recovery(&transaction, request.tenant_id, &recovery).await?;
+        self.authorizer
+            .policy()
+            .authorize_restore_on(&transaction, &request, &recovery.authorization_context())
+            .await?;
+        self.commit_authorized(transaction, command, &authority)
+            .await?;
+
         let ciphertext = recovery.ciphertext()?;
         let plaintext = self
             .cipher
@@ -1051,14 +1373,12 @@ where
             return Err(ArtifactSettingsRecoveryError::CiphertextIntegrity);
         }
 
-        let transaction = self.db.begin().await.map_err(storage_error)?;
-        configure_tenant_scope(&transaction, request.tenant_id)
-            .await
-            .map_err(|error| ArtifactSettingsRecoveryError::Storage(error.to_string()))?;
+        let (transaction, authority) = self.begin_authorized(command).await?;
         let backend =
             SupportedBackend::new(transaction.get_database_backend()).map_err(storage_error)?;
         if let Some(existing) = find_restore_operation_in(&transaction, &request).await? {
-            transaction.commit().await.map_err(storage_error)?;
+            self.commit_authorized(transaction, command, &authority)
+                .await?;
             return Ok(existing);
         }
         let locked_recovery = load_recovery_material_in(
@@ -1068,6 +1388,11 @@ where
             true,
         )
         .await?;
+        if let Some(existing) = find_restore_operation_in(&transaction, &request).await? {
+            self.commit_authorized(transaction, command, &authority)
+                .await?;
+            return Ok(existing);
+        }
         if !locked_recovery.matches_authorized_recovery(&recovery)
             || locked_recovery.state != "ready"
             || locked_recovery.restored_at.is_some()
@@ -1085,12 +1410,13 @@ where
         .await?;
         let source =
             load_source_for_recovery(&transaction, request.tenant_id, &locked_recovery).await?;
+
         validate_settings(&self.validators, &source, &recovered_settings)?;
         let settings_instance_id = self.infrastructure.new_id();
         if settings_instance_id == locked_recovery.settings_instance_id {
             return Err(ArtifactSettingsRecoveryError::RestorePrecondition);
         }
-        if let Some(target_installation_id) = request.target_installation_id {
+        let target = if let Some(target_installation_id) = request.target_installation_id {
             let expected_target_installation_revision = request
                 .expected_target_installation_revision
                 .ok_or(ArtifactSettingsRecoveryError::RestorePrecondition)?;
@@ -1109,6 +1435,19 @@ where
             {
                 return Err(ArtifactSettingsRecoveryError::RestorePrecondition);
             }
+            Some((target_installation_id, target))
+        } else {
+            None
+        };
+        self.authorizer
+            .policy()
+            .authorize_restore_on(
+                &transaction,
+                &request,
+                &locked_recovery.authorization_context(),
+            )
+            .await?;
+        if let Some((target_installation_id, target)) = target {
             let updated = transaction
                 .execute_raw(Statement::from_sql_and_values(
                     backend.db_backend(),
@@ -1221,7 +1560,11 @@ where
             )
             .await
             .map_err(storage_error)?;
-        transaction.commit().await.map_err(storage_error)?;
+        if locked_recovery.retain_until <= self.infrastructure.now() {
+            return Err(ArtifactSettingsRecoveryError::RecoveryUnavailable);
+        }
+        self.commit_authorized(transaction, command, &authority)
+            .await?;
         Ok(ArtifactSettingsRestoreResult {
             restore_operation_id,
             recovery_point_id: request.recovery_point_id,
@@ -1236,26 +1579,15 @@ where
     ) -> Result<ArtifactSettingsRecoveryRetentionUpdateResult, ArtifactSettingsRecoveryError> {
         validate_retention_update_request(&request)?;
         let request_digest = request_digest(&request)?;
-        let recovery = self
-            .load_recovery_material(request.tenant_id, request.recovery_point_id)
-            .await?;
-        let mut retention = self
-            .authorizer
-            .authorize_retention_update(&request, &recovery.authorization_context())
-            .await?;
-        retention.retain_until = crate::backend::align_to_storage_precision(retention.retain_until);
-        validate_retention_update(&retention)?;
-
-        let transaction = self.db.begin().await.map_err(storage_error)?;
-        configure_tenant_scope(&transaction, request.tenant_id)
-            .await
-            .map_err(|error| ArtifactSettingsRecoveryError::Storage(error.to_string()))?;
+        let command = ArtifactSettingsRecoveryCommand::Retention(&request);
+        let (transaction, authority) = self.begin_authorized(command).await?;
         let backend =
             SupportedBackend::new(transaction.get_database_backend()).map_err(storage_error)?;
         if let Some(existing) =
             find_retention_operation_in(&transaction, &request, &request_digest, backend).await?
         {
-            transaction.commit().await.map_err(storage_error)?;
+            self.commit_authorized(transaction, command, &authority)
+                .await?;
             return Ok(existing);
         }
         let locked = load_recovery_material_in(
@@ -1265,12 +1597,25 @@ where
             true,
         )
         .await?;
-        if !locked.matches_authorized_recovery(&recovery)
-            || locked.state != "ready"
+        if let Some(existing) =
+            find_retention_operation_in(&transaction, &request, &request_digest, backend).await?
+        {
+            self.commit_authorized(transaction, command, &authority)
+                .await?;
+            return Ok(existing);
+        }
+        if locked.state != "ready"
             || locked.retention_revision != request.expected_retention_revision
         {
             return Err(ArtifactSettingsRecoveryError::RetentionPrecondition);
         }
+        let mut retention = self
+            .authorizer
+            .policy()
+            .authorize_retention_update_on(&transaction, &request, &locked.authorization_context())
+            .await?;
+        retention.retain_until = crate::backend::align_to_storage_precision(retention.retain_until);
+        validate_retention_update(&retention)?;
         if retention.retain_until < locked.retain_until {
             return Err(ArtifactSettingsRecoveryError::RetentionPrecondition);
         }
@@ -1378,8 +1723,9 @@ where
             )
             .await
             .map_err(storage_error)?;
-        transaction.commit().await.map_err(storage_error)?;
-        Ok(recovery.retention_update_result(retention_revision, retention))
+        self.commit_authorized(transaction, command, &authority)
+            .await?;
+        Ok(locked.retention_update_result(retention_revision, retention))
     }
 
     pub async fn rewrap(
@@ -1387,15 +1733,35 @@ where
         request: ArtifactSettingsRecoveryRewrapRequest,
     ) -> Result<ArtifactSettingsRecoveryRewrapResult, ArtifactSettingsRecoveryError> {
         validate_rewrap_request(&request)?;
-        let recovery = self
-            .load_recovery_material(request.tenant_id, request.recovery_point_id)
-            .await?;
-        self.authorizer
-            .authorize_rewrap(&request, &recovery.authorization_context())
-            .await?;
-        if let Some(existing) = self.find_rewrap_operation(&request).await? {
+        let command = ArtifactSettingsRecoveryCommand::Rewrap(&request);
+        let (transaction, authority) = self.begin_authorized(command).await?;
+        if let Some(existing) = find_rewrap_operation_in(&transaction, &request).await? {
+            self.commit_authorized(transaction, command, &authority)
+                .await?;
             return Ok(existing);
         }
+        let recovery = load_recovery_material_in(
+            &transaction,
+            request.tenant_id,
+            request.recovery_point_id,
+            true,
+        )
+        .await?;
+        if let Some(existing) = find_rewrap_operation_in(&transaction, &request).await? {
+            self.commit_authorized(transaction, command, &authority)
+                .await?;
+            return Ok(existing);
+        }
+        if recovery.state != "ready" {
+            return Err(ArtifactSettingsRecoveryError::RewrapPrecondition);
+        }
+        self.authorizer
+            .policy()
+            .authorize_rewrap_on(&transaction, &request, &recovery.authorization_context())
+            .await?;
+        self.commit_authorized(transaction, command, &authority)
+            .await?;
+
         let ciphertext = recovery.ciphertext()?;
         let rewrapped = self
             .cipher
@@ -1411,14 +1777,12 @@ where
             return Err(ArtifactSettingsRecoveryError::CiphertextIntegrity);
         }
 
-        let transaction = self.db.begin().await.map_err(storage_error)?;
-        configure_tenant_scope(&transaction, request.tenant_id)
-            .await
-            .map_err(|error| ArtifactSettingsRecoveryError::Storage(error.to_string()))?;
+        let (transaction, authority) = self.begin_authorized(command).await?;
         let backend =
             SupportedBackend::new(transaction.get_database_backend()).map_err(storage_error)?;
         if let Some(existing) = find_rewrap_operation_in(&transaction, &request).await? {
-            transaction.commit().await.map_err(storage_error)?;
+            self.commit_authorized(transaction, command, &authority)
+                .await?;
             return Ok(existing);
         }
         let locked = load_recovery_material_in(
@@ -1428,9 +1792,18 @@ where
             true,
         )
         .await?;
+        if let Some(existing) = find_rewrap_operation_in(&transaction, &request).await? {
+            self.commit_authorized(transaction, command, &authority)
+                .await?;
+            return Ok(existing);
+        }
         if !locked.matches_authorized_recovery(&recovery) || locked.state != "ready" {
             return Err(ArtifactSettingsRecoveryError::RewrapPrecondition);
         }
+        self.authorizer
+            .policy()
+            .authorize_rewrap_on(&transaction, &request, &locked.authorization_context())
+            .await?;
         let updated = transaction
             .execute_raw(Statement::from_sql_and_values(
                 backend.db_backend(),
@@ -1505,7 +1878,8 @@ where
             )
             .await
             .map_err(storage_error)?;
-        transaction.commit().await.map_err(storage_error)?;
+        self.commit_authorized(transaction, command, &authority)
+            .await?;
         Ok(ArtifactSettingsRecoveryRewrapResult {
             rewrap_operation_id,
             recovery_point_id: request.recovery_point_id,
@@ -1520,7 +1894,6 @@ where
         policy: &dyn ArtifactSettingsRecoveryCollectionPolicy,
     ) -> Result<ArtifactSettingsRecoveryCollectionResult, ArtifactSettingsRecoveryError> {
         validate_collection_request(&request)?;
-        self.authorizer.authorize_collection(&request).await?;
         if policy.snapshot_id() != request.policy_snapshot_id {
             return Err(ArtifactSettingsRecoveryError::CollectionPrecondition);
         }
@@ -1560,7 +1933,6 @@ where
                 || candidate.candidate.audit_hold
                 || candidate.candidate.incident_hold
                 || candidate.candidate.retain_until > now
-                || !policy.may_collect(&candidate.candidate).await?
             {
                 result.retained = result
                     .retained
@@ -1569,10 +1941,17 @@ where
                 continue;
             }
 
-            let work = self
-                .start_collection(&request, &candidate.candidate, now)
-                .await?;
-            self.finish_collection(&work).await?;
+            let Some(work) = self
+                .start_collection(&request, &candidate.candidate, policy)
+                .await?
+            else {
+                result.retained = result
+                    .retained
+                    .checked_add(1)
+                    .ok_or(ArtifactSettingsRecoveryError::CollectionPrecondition)?;
+                continue;
+            };
+            self.finish_collection(&request, &work).await?;
             result.collected = result
                 .collected
                 .checked_add(1)
@@ -1589,24 +1968,13 @@ where
         request: ArtifactSettingsRecoveryBindRequest,
     ) -> Result<ArtifactSettingsRecoveryBindResult, ArtifactSettingsRecoveryError> {
         validate_bind_request(&request)?;
-        let recovery = self
-            .load_recovery_material(request.tenant_id, request.recovery_point_id)
-            .await?;
-        self.authorizer
-            .authorize_bind(&request, &recovery.authorization_context())
-            .await?;
-        if let Some(existing) = self.find_bind_operation(&request).await? {
-            return Ok(existing);
-        }
-
-        let transaction = self.db.begin().await.map_err(storage_error)?;
-        configure_tenant_scope(&transaction, request.tenant_id)
-            .await
-            .map_err(|error| ArtifactSettingsRecoveryError::Storage(error.to_string()))?;
+        let command = ArtifactSettingsRecoveryCommand::Bind(&request);
+        let (transaction, authority) = self.begin_authorized(command).await?;
         let backend =
             SupportedBackend::new(transaction.get_database_backend()).map_err(storage_error)?;
         if let Some(existing) = find_bind_operation_in(&transaction, &request).await? {
-            transaction.commit().await.map_err(storage_error)?;
+            self.commit_authorized(transaction, command, &authority)
+                .await?;
             return Ok(existing);
         }
         let locked = load_recovery_material_in(
@@ -1616,14 +1984,19 @@ where
             true,
         )
         .await?;
-        if !locked.matches_authorized_recovery(&recovery)
-            || locked.state != "ready"
+        if let Some(existing) = find_bind_operation_in(&transaction, &request).await? {
+            self.commit_authorized(transaction, command, &authority)
+                .await?;
+            return Ok(existing);
+        }
+        if locked.state != "ready"
             || locked.restored_at.is_none()
             || locked.restored_installation_id.is_some()
             || locked.restored_settings_instance_id.is_none()
         {
             return Err(ArtifactSettingsRecoveryError::BindPrecondition);
         }
+
         let settings_instance_id = locked
             .restored_settings_instance_id
             .ok_or(ArtifactSettingsRecoveryError::BindPrecondition)?;
@@ -1654,6 +2027,10 @@ where
         {
             return Err(ArtifactSettingsRecoveryError::BindPrecondition);
         }
+        self.authorizer
+            .policy()
+            .authorize_bind_on(&transaction, &request, &locked.authorization_context())
+            .await?;
         let updated = transaction
             .execute_raw(Statement::from_sql_and_values(
                 backend.db_backend(),
@@ -1748,7 +2125,8 @@ where
             )
             .await
             .map_err(storage_error)?;
-        transaction.commit().await.map_err(storage_error)?;
+        self.commit_authorized(transaction, command, &authority)
+            .await?;
         Ok(ArtifactSettingsRecoveryBindResult {
             bind_operation_id,
             recovery_point_id: request.recovery_point_id,
@@ -1761,10 +2139,8 @@ where
         &self,
         request: &ArtifactSettingsRecoveryCollectionRequest,
     ) -> Result<Vec<SettingsRecoveryCollectionCandidate>, ArtifactSettingsRecoveryError> {
-        let transaction = self.db.begin().await.map_err(storage_error)?;
-        configure_tenant_scope(&transaction, request.tenant_id)
-            .await
-            .map_err(|error| ArtifactSettingsRecoveryError::Storage(error.to_string()))?;
+        let command = ArtifactSettingsRecoveryCommand::Collect(request);
+        let (transaction, authority) = self.begin_authorized(command).await?;
         let backend =
             SupportedBackend::new(transaction.get_database_backend()).map_err(storage_error)?;
         // Interrupted collections precede new work. Within a rank the UUID
@@ -1800,7 +2176,8 @@ where
             .into_iter()
             .map(|row| settings_recovery_collection_candidate_from_row(row, backend))
             .collect::<Result<Vec<_>, _>>()?;
-        transaction.commit().await.map_err(storage_error)?;
+        self.commit_authorized(transaction, command, &authority)
+            .await?;
         Ok(candidates)
     }
 
@@ -1808,12 +2185,10 @@ where
         &self,
         request: &ArtifactSettingsRecoveryCollectionRequest,
         candidate: &ArtifactSettingsRecoveryCollectionCandidate,
-        now: DateTime<Utc>,
-    ) -> Result<SettingsRecoveryCollectionWork, ArtifactSettingsRecoveryError> {
-        let transaction = self.db.begin().await.map_err(storage_error)?;
-        configure_tenant_scope(&transaction, request.tenant_id)
-            .await
-            .map_err(|error| ArtifactSettingsRecoveryError::Storage(error.to_string()))?;
+        policy: &dyn ArtifactSettingsRecoveryCollectionPolicy,
+    ) -> Result<Option<SettingsRecoveryCollectionWork>, ArtifactSettingsRecoveryError> {
+        let command = ArtifactSettingsRecoveryCommand::Collect(request);
+        let (transaction, authority) = self.begin_authorized(command).await?;
         let backend =
             SupportedBackend::new(transaction.get_database_backend()).map_err(storage_error)?;
         let locked = load_recovery_material_in(
@@ -1830,17 +2205,40 @@ where
                 candidate.recovery_point_id,
             )
             .await?;
-            transaction.commit().await.map_err(storage_error)?;
-            return Ok(work);
+            self.commit_authorized(transaction, command, &authority)
+                .await?;
+            return Ok(Some(work));
         }
         if locked.state != "ready"
             || locked.retention_revision != candidate.retention_revision
             || locked.legal_hold
             || locked.audit_hold
             || locked.incident_hold
-            || locked.retain_until > now
+            || locked.retain_until > self.infrastructure.now()
         {
             return Err(ArtifactSettingsRecoveryError::CollectionPrecondition);
+        }
+        if policy.snapshot_id() != request.policy_snapshot_id {
+            return Err(ArtifactSettingsRecoveryError::CollectionPrecondition);
+        }
+        let current = ArtifactSettingsRecoveryCollectionCandidate {
+            recovery_point_id: locked.recovery_point_id,
+            tenant_id: locked.tenant_id,
+            data_owner_id: locked.data_owner_id,
+            settings_instance_id: locked.settings_instance_id,
+            retention_revision: locked.retention_revision,
+            retain_until: locked.retain_until,
+            legal_hold: locked.legal_hold,
+            audit_hold: locked.audit_hold,
+            incident_hold: locked.incident_hold,
+        };
+        if &current != candidate {
+            return Err(ArtifactSettingsRecoveryError::CollectionPrecondition);
+        }
+        if !policy.may_collect_on(&transaction, &current).await? {
+            self.commit_authorized(transaction, command, &authority)
+                .await?;
+            return Ok(None);
         }
         let collection_id = self.infrastructure.new_id();
         transaction
@@ -1893,23 +2291,26 @@ where
         if updated.rows_affected() != 1 {
             return Err(ArtifactSettingsRecoveryError::CollectionPrecondition);
         }
-        transaction.commit().await.map_err(storage_error)?;
-        Ok(SettingsRecoveryCollectionWork {
+        self.commit_authorized(transaction, command, &authority)
+            .await?;
+        Ok(Some(SettingsRecoveryCollectionWork {
             collection_id,
             tenant_id: request.tenant_id,
             recovery_point_id: candidate.recovery_point_id,
             context: request.context.clone(),
-        })
+        }))
     }
 
     async fn finish_collection(
         &self,
+        request: &ArtifactSettingsRecoveryCollectionRequest,
         work: &SettingsRecoveryCollectionWork,
     ) -> Result<(), ArtifactSettingsRecoveryError> {
-        let transaction = self.db.begin().await.map_err(storage_error)?;
-        configure_tenant_scope(&transaction, work.tenant_id)
-            .await
-            .map_err(|error| ArtifactSettingsRecoveryError::Storage(error.to_string()))?;
+        if request.tenant_id != work.tenant_id {
+            return Err(ArtifactSettingsRecoveryError::CollectionPrecondition);
+        }
+        let command = ArtifactSettingsRecoveryCommand::Collect(request);
+        let (transaction, authority) = self.begin_authorized(command).await?;
         let backend =
             SupportedBackend::new(transaction.get_database_backend()).map_err(storage_error)?;
         let locked =
@@ -1981,108 +2382,8 @@ where
             )
             .await
             .map_err(storage_error)?;
-        transaction.commit().await.map_err(storage_error)
-    }
-
-    async fn find_recovery_operation(
-        &self,
-        request: &ArtifactSettingsRecoveryPointCreateRequest,
-    ) -> Result<Option<ArtifactSettingsRecoveryPoint>, ArtifactSettingsRecoveryError> {
-        let transaction = self.db.begin().await.map_err(storage_error)?;
-        configure_tenant_scope(&transaction, request.tenant_id)
+        self.commit_authorized(transaction, command, &authority)
             .await
-            .map_err(|error| ArtifactSettingsRecoveryError::Storage(error.to_string()))?;
-        let result = find_recovery_operation_in(&transaction, request).await?;
-        transaction.commit().await.map_err(storage_error)?;
-        Ok(result)
-    }
-
-    async fn find_purge_operation(
-        &self,
-        request: &ArtifactSettingsPurgeRequest,
-    ) -> Result<Option<ArtifactSettingsPurgeResult>, ArtifactSettingsRecoveryError> {
-        let transaction = self.db.begin().await.map_err(storage_error)?;
-        configure_tenant_scope(&transaction, request.tenant_id)
-            .await
-            .map_err(|error| ArtifactSettingsRecoveryError::Storage(error.to_string()))?;
-        let result = find_purge_operation_in(&transaction, request).await?;
-        transaction.commit().await.map_err(storage_error)?;
-        Ok(result)
-    }
-
-    async fn find_restore_operation(
-        &self,
-        request: &ArtifactSettingsRestoreRequest,
-    ) -> Result<Option<ArtifactSettingsRestoreResult>, ArtifactSettingsRecoveryError> {
-        let transaction = self.db.begin().await.map_err(storage_error)?;
-        configure_tenant_scope(&transaction, request.tenant_id)
-            .await
-            .map_err(|error| ArtifactSettingsRecoveryError::Storage(error.to_string()))?;
-        let result = find_restore_operation_in(&transaction, request).await?;
-        transaction.commit().await.map_err(storage_error)?;
-        Ok(result)
-    }
-
-    async fn find_rewrap_operation(
-        &self,
-        request: &ArtifactSettingsRecoveryRewrapRequest,
-    ) -> Result<Option<ArtifactSettingsRecoveryRewrapResult>, ArtifactSettingsRecoveryError> {
-        let transaction = self.db.begin().await.map_err(storage_error)?;
-        configure_tenant_scope(&transaction, request.tenant_id)
-            .await
-            .map_err(|error| ArtifactSettingsRecoveryError::Storage(error.to_string()))?;
-        let result = find_rewrap_operation_in(&transaction, request).await?;
-        transaction.commit().await.map_err(storage_error)?;
-        Ok(result)
-    }
-
-    async fn find_bind_operation(
-        &self,
-        request: &ArtifactSettingsRecoveryBindRequest,
-    ) -> Result<Option<ArtifactSettingsRecoveryBindResult>, ArtifactSettingsRecoveryError> {
-        let transaction = self.db.begin().await.map_err(storage_error)?;
-        configure_tenant_scope(&transaction, request.tenant_id)
-            .await
-            .map_err(|error| ArtifactSettingsRecoveryError::Storage(error.to_string()))?;
-        let result = find_bind_operation_in(&transaction, request).await?;
-        transaction.commit().await.map_err(storage_error)?;
-        Ok(result)
-    }
-
-    async fn load_retired_source(
-        &self,
-        request: &ArtifactSettingsRecoveryPointCreateRequest,
-    ) -> Result<SettingsSource, ArtifactSettingsRecoveryError> {
-        let transaction = self.db.begin().await.map_err(storage_error)?;
-        configure_tenant_scope(&transaction, request.tenant_id)
-            .await
-            .map_err(|error| ArtifactSettingsRecoveryError::Storage(error.to_string()))?;
-        let source = load_retired_source_in(
-            &transaction,
-            request.tenant_id,
-            request.installation_id,
-            request.expected_installation_revision,
-            request.expected_settings_revision,
-            &self.validators,
-        )
-        .await?;
-        transaction.commit().await.map_err(storage_error)?;
-        Ok(source)
-    }
-
-    async fn load_recovery_material(
-        &self,
-        tenant_id: Uuid,
-        recovery_point_id: Uuid,
-    ) -> Result<RecoveryMaterial, ArtifactSettingsRecoveryError> {
-        let transaction = self.db.begin().await.map_err(storage_error)?;
-        configure_tenant_scope(&transaction, tenant_id)
-            .await
-            .map_err(|error| ArtifactSettingsRecoveryError::Storage(error.to_string()))?;
-        let recovery =
-            load_recovery_material_in(&transaction, tenant_id, recovery_point_id, false).await?;
-        transaction.commit().await.map_err(storage_error)?;
-        Ok(recovery)
     }
 }
 
@@ -2126,6 +2427,19 @@ impl SettingsSource {
             &self.schema_digest,
             &self.descriptor_digest,
         )
+    }
+
+    fn authorization_context(&self) -> ArtifactSettingsRecoverySourceContext {
+        ArtifactSettingsRecoverySourceContext {
+            tenant_id: self.tenant_id,
+            installation_id: self.installation_id,
+            data_owner_id: self.data_owner_id,
+            settings_instance_id: self.settings_instance_id,
+            settings_revision: self.settings_revision,
+            schema_digest: self.schema_digest.clone(),
+            descriptor_digest: self.descriptor_digest.clone(),
+            value_digest: self.value_digest.clone(),
+        }
     }
 
     fn cipher_context(
@@ -2311,6 +2625,31 @@ fn recovery_point_from_source(
     }
 }
 
+async fn lock_settings_installation<C: ConnectionTrait>(
+    connection: &C,
+    tenant_id: Uuid,
+    installation_id: Uuid,
+) -> Result<(), ArtifactSettingsRecoveryError> {
+    let observed = load_installation(connection, tenant_id, installation_id, false).await?;
+    acquire_artifact_activation_lock(
+        connection,
+        &ModuleInstallationScope::Platform,
+        &observed.descriptor.slug,
+    )
+    .await
+    .map_err(storage_error)?;
+    if observed.scope != ModuleInstallationScope::Platform {
+        acquire_artifact_activation_lock(connection, &observed.scope, &observed.descriptor.slug)
+            .await
+            .map_err(storage_error)?;
+    }
+    let locked = load_installation(connection, tenant_id, installation_id, true).await?;
+    if locked.scope != observed.scope || locked.descriptor.slug != observed.descriptor.slug {
+        return Err(ArtifactSettingsRecoveryError::InvalidInstallation);
+    }
+    Ok(())
+}
+
 async fn load_retired_source_in<C: ConnectionTrait>(
     connection: &C,
     tenant_id: Uuid,
@@ -2320,13 +2659,6 @@ async fn load_retired_source_in<C: ConnectionTrait>(
     validators: &ArtifactSchemaValidatorCache,
 ) -> Result<SettingsSource, ArtifactSettingsRecoveryError> {
     let installation = load_installation(connection, tenant_id, installation_id, true).await?;
-    acquire_artifact_activation_lock(
-        connection,
-        &installation.scope,
-        &installation.descriptor.slug,
-    )
-    .await
-    .map_err(storage_error)?;
     if installation.status != "inactive"
         || !installation.uninstalled
         || installation.admission_revision != expected_installation_revision
@@ -2373,6 +2705,7 @@ async fn load_source_for_recovery<C: ConnectionTrait>(
     tenant_id: Uuid,
     recovery: &RecoveryMaterial,
 ) -> Result<SettingsSource, ArtifactSettingsRecoveryError> {
+    lock_settings_installation(connection, tenant_id, recovery.installation_id).await?;
     let installation =
         load_installation(connection, tenant_id, recovery.installation_id, true).await?;
     if installation.data_owner_id != recovery.data_owner_id
@@ -2425,8 +2758,9 @@ async fn load_installation<C: ConnectionTrait>(
         .query_one_raw(Statement::from_sql_and_values(
             backend.db_backend(),
             format!(
-                "SELECT installation.scope_kind, installation.tenant_id, installation.slug, installation.registry, installation.repository, installation.data_owner_id, installation.settings_instance_id, admission.revision AS admission_revision, admission.status, CAST(installation.descriptor AS TEXT) AS descriptor, CASE WHEN uninstall.operation_id IS NULL THEN 0 ELSE 1 END AS uninstalled FROM module_artifact_installations installation JOIN module_artifact_admissions admission ON admission.installation_id = installation.installation_id LEFT JOIN module_artifact_uninstall_operations uninstall ON uninstall.installation_id = installation.installation_id WHERE installation.installation_id = {} AND ((installation.scope_kind = 'platform' AND installation.tenant_id IS NULL) OR (installation.scope_kind = 'tenant' AND installation.tenant_id = {})){}",
-                backend.placeholder(1), backend.placeholder(2), lock_clause(backend, lock),
+                "SELECT installation.scope_kind, installation.tenant_id, installation.slug, installation.registry, installation.repository, installation.data_owner_id, installation.settings_instance_id, admission.revision AS admission_revision, admission.status, CAST(installation.descriptor AS TEXT) AS descriptor, EXISTS (SELECT 1 FROM module_artifact_uninstall_operations uninstall WHERE uninstall.installation_id = installation.installation_id) AS uninstalled FROM module_artifact_installations installation JOIN module_artifact_admissions admission ON admission.installation_id = installation.installation_id WHERE installation.installation_id = {} AND ((installation.scope_kind = 'platform' AND installation.tenant_id IS NULL) OR (installation.scope_kind = 'tenant' AND installation.tenant_id = {})){}",
+                backend.placeholder(1), backend.placeholder(2),
+                if backend == SupportedBackend::Postgres && lock { " FOR UPDATE OF installation, admission" } else { "" },
             ),
             vec![backend.uuid_value(installation_id), backend.uuid_value(tenant_id)],
         ))
@@ -2451,6 +2785,10 @@ async fn load_installation<C: ConnectionTrait>(
     descriptor
         .validate()
         .map_err(|_| ArtifactSettingsRecoveryError::InvalidInstallation)?;
+    let stored_slug: String = row.try_get("", "slug").map_err(storage_error)?;
+    if stored_slug != descriptor.slug || data_owner_id.is_nil() || settings_instance_id.is_nil() {
+        return Err(ArtifactSettingsRecoveryError::InvalidInstallation);
+    }
     let schema_digest = descriptor
         .settings_schema_digest
         .clone()
@@ -2556,10 +2894,13 @@ async fn load_restore_target<C: ConnectionTrait>(
     validators: &ArtifactSchemaValidatorCache,
     settings: &Value,
 ) -> Result<InstallationRow, ArtifactSettingsRecoveryError> {
+    let observed = load_installation(connection, tenant_id, target_installation_id, false).await?;
+    if observed.descriptor.slug != source.descriptor.slug || observed.data_owner_id != data_owner_id
+    {
+        return Err(ArtifactSettingsRecoveryError::RestorePrecondition);
+    }
+    lock_settings_installation(connection, tenant_id, target_installation_id).await?;
     let target = load_installation(connection, tenant_id, target_installation_id, true).await?;
-    acquire_artifact_activation_lock(connection, &target.scope, &target.descriptor.slug)
-        .await
-        .map_err(storage_error)?;
     if target.data_owner_id != data_owner_id
         || target.status != "inactive"
         || target.uninstalled
@@ -3600,7 +3941,7 @@ mod tests {
     use async_trait::async_trait;
     use chrono::Duration;
     use rustok_core::MigrationSource;
-    use sea_orm::{ConnectionTrait, Database, DbBackend, Statement};
+    use sea_orm::{ConnectionTrait, Database, DbBackend, Statement, TransactionTrait};
     use sea_orm_migration::{MigrationTrait, SchemaManager};
     use sha2::{Digest, Sha256};
 
@@ -3610,8 +3951,21 @@ mod tests {
         canonical_schema_digest,
     };
 
-    #[derive(Clone)]
-    struct AllowRecoveryAuthorizer;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    #[derive(Default)]
+    struct AllowRecoveryAuthorizer {
+        deny_on_commit: AtomicUsize,
+        deny_command: AtomicBool,
+        deny_policy: AtomicBool,
+        deny_purge_policy_on: AtomicUsize,
+        change_retention_after_kms: AtomicBool,
+    }
+
+    impl AllowRecoveryAuthorizer {
+        fn deny_after(&self, checks: usize) {
+            self.deny_on_commit.store(checks, Ordering::SeqCst);
+        }
+    }
 
     struct AllowRecoveryCollectionPolicy;
 
@@ -3679,7 +4033,7 @@ mod tests {
         )).await.unwrap();
         let service = SeaOrmArtifactSettingsRecoveryService::new(
             database,
-            AllowRecoveryAuthorizer,
+            AllowRecoveryAuthorizer::default(),
             ContextBoundCipher,
         );
         let mut request = ArtifactSettingsRecoveryCollectionRequest {
@@ -3717,8 +4071,9 @@ mod tests {
             "retention-policy-2026-08"
         }
 
-        async fn may_collect(
+        async fn may_collect_on(
             &self,
+            _: &DatabaseTransaction,
             _: &ArtifactSettingsRecoveryCollectionCandidate,
         ) -> Result<bool, ArtifactSettingsRecoveryError> {
             Ok(true)
@@ -3727,10 +4082,88 @@ mod tests {
 
     #[async_trait]
     impl ArtifactSettingsRecoveryAuthorizer for AllowRecoveryAuthorizer {
-        async fn authorize_recovery_point(
+        type LockedAuthority = ();
+        async fn prepare(&self) -> Result<(), ArtifactSettingsRecoveryError> {
+            Ok(())
+        }
+        async fn lock_command_on(
             &self,
+            transaction: &sea_orm::DatabaseTransaction,
+            command: ArtifactSettingsRecoveryCommand<'_>,
+        ) -> Result<(), ArtifactSettingsRecoveryError> {
+            if transaction.get_database_backend() == DbBackend::Postgres {
+                let tenant = command
+                    .context()
+                    .tenant_id
+                    .ok_or(ArtifactSettingsRecoveryError::PolicyDenied)?;
+                let row = transaction.query_one_raw(Statement::from_sql_and_values(DbBackend::Postgres,
+                    "SELECT allowed FROM settings_recovery_test_authority WHERE tenant_id=$1 FOR SHARE", [tenant.into()]))
+                    .await.map_err(storage_error)?.ok_or(ArtifactSettingsRecoveryError::PolicyDenied)?;
+                if !row.try_get::<bool>("", "allowed").map_err(storage_error)? {
+                    return Err(ArtifactSettingsRecoveryError::PolicyDenied);
+                }
+            }
+            if self.deny_command.load(Ordering::SeqCst) {
+                return Err(ArtifactSettingsRecoveryError::PolicyDenied);
+            }
+            Ok(())
+        }
+        async fn ensure_command_on(
+            &self,
+            _: &sea_orm::DatabaseTransaction,
+            _: ArtifactSettingsRecoveryCommand<'_>,
+            _: &(),
+        ) -> Result<(), ArtifactSettingsRecoveryError> {
+            if self
+                .deny_on_commit
+                .try_update(Ordering::SeqCst, Ordering::SeqCst, |count| {
+                    count.checked_sub(1)
+                })
+                == Ok(1)
+            {
+                return Err(ArtifactSettingsRecoveryError::PolicyDenied);
+            }
+            Ok(())
+        }
+        fn policy(&self) -> &dyn ArtifactSettingsRecoveryPolicy {
+            self
+        }
+    }
+
+    #[async_trait]
+    impl ArtifactSettingsRecoveryPolicy for AllowRecoveryAuthorizer {
+        async fn authorize_command_on(
+            &self,
+            _: &sea_orm::DatabaseTransaction,
+            _: ArtifactSettingsRecoveryCommand<'_>,
+        ) -> Result<(), ArtifactSettingsRecoveryError> {
+            if self.deny_policy.load(Ordering::SeqCst) {
+                return Err(ArtifactSettingsRecoveryError::PolicyDenied);
+            }
+            Ok(())
+        }
+        async fn ensure_command_on(
+            &self,
+            _: &DatabaseTransaction,
+            _: ArtifactSettingsRecoveryCommand<'_>,
+        ) -> Result<(), ArtifactSettingsRecoveryError> {
+            Ok(())
+        }
+
+        async fn authorize_recovery_point_on(
+            &self,
+            _: &sea_orm::DatabaseTransaction,
             _: &ArtifactSettingsRecoveryPointCreateRequest,
+            _: &ArtifactSettingsRecoverySourceContext,
+            proposed: Option<&ArtifactSettingsRecoveryRetention>,
         ) -> Result<ArtifactSettingsRecoveryRetention, ArtifactSettingsRecoveryError> {
+            if let Some(proposed) = proposed {
+                let mut proposed = proposed.clone();
+                if self.change_retention_after_kms.load(Ordering::SeqCst) {
+                    proposed.secret_handle_digest = format!("sha256:{}", "d".repeat(64));
+                }
+                return Ok(proposed);
+            }
             Ok(ArtifactSettingsRecoveryRetention {
                 policy_snapshot_id: "retention-policy-2026-08".to_string(),
                 secret_handle_digest: format!("sha256:{}", "c".repeat(64)),
@@ -3741,24 +4174,36 @@ mod tests {
             })
         }
 
-        async fn authorize_purge(
+        async fn authorize_purge_on(
             &self,
+            _: &sea_orm::DatabaseTransaction,
             _: &ArtifactSettingsPurgeRequest,
             _: &ArtifactSettingsRecoveryAuthorizationContext,
         ) -> Result<(), ArtifactSettingsRecoveryError> {
+            if self
+                .deny_purge_policy_on
+                .try_update(Ordering::SeqCst, Ordering::SeqCst, |count| {
+                    count.checked_sub(1)
+                })
+                == Ok(1)
+            {
+                return Err(ArtifactSettingsRecoveryError::PolicyDenied);
+            }
             Ok(())
         }
 
-        async fn authorize_restore(
+        async fn authorize_restore_on(
             &self,
+            _: &sea_orm::DatabaseTransaction,
             _: &ArtifactSettingsRestoreRequest,
             _: &ArtifactSettingsRecoveryAuthorizationContext,
         ) -> Result<(), ArtifactSettingsRecoveryError> {
             Ok(())
         }
 
-        async fn authorize_retention_update(
+        async fn authorize_retention_update_on(
             &self,
+            _: &sea_orm::DatabaseTransaction,
             request: &ArtifactSettingsRecoveryRetentionUpdateRequest,
             recovery: &ArtifactSettingsRecoveryAuthorizationContext,
         ) -> Result<ArtifactSettingsRecoveryRetentionUpdate, ArtifactSettingsRecoveryError>
@@ -3772,23 +4217,18 @@ mod tests {
             })
         }
 
-        async fn authorize_rewrap(
+        async fn authorize_rewrap_on(
             &self,
+            _: &sea_orm::DatabaseTransaction,
             _: &ArtifactSettingsRecoveryRewrapRequest,
             _: &ArtifactSettingsRecoveryAuthorizationContext,
         ) -> Result<(), ArtifactSettingsRecoveryError> {
             Ok(())
         }
 
-        async fn authorize_collection(
+        async fn authorize_bind_on(
             &self,
-            _: &ArtifactSettingsRecoveryCollectionRequest,
-        ) -> Result<(), ArtifactSettingsRecoveryError> {
-            Ok(())
-        }
-
-        async fn authorize_bind(
-            &self,
+            _: &sea_orm::DatabaseTransaction,
             _: &ArtifactSettingsRecoveryBindRequest,
             _: &ArtifactSettingsRecoveryAuthorizationContext,
         ) -> Result<(), ArtifactSettingsRecoveryError> {
@@ -3893,6 +4333,8 @@ mod tests {
     #[tokio::test]
     async fn recovery_purge_and_restore_are_tombstoned_idempotent_and_outboxed() {
         verify_recovery_purge_restore(
+            Database::connect("sqlite::memory:").await.unwrap(),
+            None,
             Arc::new(ContextBoundCipher),
             std::future::ready(()),
             "test-kms-key-2026-08",
@@ -3905,6 +4347,8 @@ mod tests {
     #[ignore = "requires isolated TLS Vault Transit fixture"]
     async fn live_vault_owner_recovery_purge_and_restore() {
         verify_recovery_purge_restore(
+            Database::connect("sqlite::memory:").await.unwrap(),
+            None,
             Arc::new(vault::tests::fixture_cipher("owner", "owner-token")),
             vault::tests::rotate_fixture_key("owner"),
             ":v1",
@@ -3913,30 +4357,113 @@ mod tests {
         .await;
     }
 
+    #[tokio::test]
+    #[ignore = "requires disposable RUSTOK_MODULES_TEST_DATABASE_URL with CREATE DATABASE privileges"]
+    async fn postgres_recovery_authority_fences_and_lifecycle() {
+        use rustok_test_utils::{
+            postgres_fixture::with_postgres_database, unique_postgres_database_name,
+        };
+        let url = std::env::var("RUSTOK_MODULES_TEST_DATABASE_URL").unwrap();
+        let name = unique_postgres_database_name("settings_recovery_authority");
+        with_postgres_database(&url, &name, |fixture| async move {
+            verify_recovery_purge_restore(
+                fixture.connection(),
+                Some((
+                    fixture.connect_single_session().await?,
+                    fixture.connect_single_session().await?,
+                )),
+                Arc::new(ContextBoundCipher),
+                std::future::ready(()),
+                "test-kms-key-2026-08",
+                "test-kms-key-2026-09",
+            )
+            .await;
+            Ok::<(), sea_orm::DbErr>(())
+        })
+        .await
+        .unwrap();
+    }
+
     async fn verify_recovery_purge_restore(
+        database: DatabaseConnection,
+        postgres_witnesses: Option<(DatabaseConnection, DatabaseConnection)>,
         cipher: Arc<dyn ArtifactSettingsRecoveryCipher>,
         rotate: impl std::future::Future<Output = ()>,
         prior_key_suffix: &str,
         next_key_suffix: &str,
     ) {
-        let database = Database::connect("sqlite::memory:")
-            .await
-            .expect("sqlite database");
+        let backend = SupportedBackend::new(database.get_database_backend()).unwrap();
         rustok_outbox::SysEventsMigration
             .up(&SchemaManager::new(&database))
             .await
-            .expect("outbox migration");
-        crate::migrations::install_sqlite_platform_state_fixture(&database)
-            .await
-            .expect("platform composition fixture");
-        for migration in ModulesModule.migrations() {
-            migration
-                .up(&SchemaManager::new(&database))
+            .unwrap();
+        if backend == SupportedBackend::Sqlite {
+            crate::migrations::install_sqlite_platform_state_fixture(&database)
                 .await
-                .expect("module migration");
+                .unwrap();
+        } else {
+            // External Tenant owner parent for the actual Modules static
+            // lifecycle migration; no serving state is synthesized.
+            database
+                .execute_unprepared("CREATE TABLE tenants (id UUID PRIMARY KEY)")
+                .await
+                .unwrap();
+        }
+        for migration in ModulesModule.migrations() {
+            // PostgreSQL uses the actual settings/admission/uninstall and
+            // permanent slug-fence migrations; unrelated global registry
+            // witnesses require the complete platform publication fixture.
+            if backend == SupportedBackend::Postgres
+                && ![
+                    "000060_create_tenant_modules",
+                    "000001_module_artifact_installations",
+                    "000002_module_artifact_admissions",
+                    "000009_artifact_tenant_lifecycle",
+                    "000018_artifact_event_deliveries",
+                    "000019_artifact_schedule_deliveries",
+                    "000046_module_transition_and_retention_tables",
+                    "000057_admitted_oci_releases",
+                    "000092_delivery_claim_tokens",
+                    "000093_settings_claim_fences",
+                    "000341_delivery_lease_retry_authority",
+                    "000006_module_artifact_uninstall_operations",
+                    "000008_module_artifact_deactivation_operations",
+                    "000095_artifact_selection_generation",
+                    "000107_activation_fence_integrity",
+                    "000220_fence_all_activation_scopes",
+                ]
+                .iter()
+                .any(|name| migration.name().contains(name))
+            {
+                continue;
+            }
+            if migration.use_transaction() == Some(true) {
+                let tx = database.begin().await.unwrap();
+                migration
+                    .up(&SchemaManager::new(&tx))
+                    .await
+                    .unwrap_or_else(|err| panic!("{}: {err}", migration.name()));
+                tx.commit().await.unwrap();
+            } else {
+                migration
+                    .up(&SchemaManager::new(&database))
+                    .await
+                    .unwrap_or_else(|err| panic!("{}: {err}", migration.name()));
+            }
         }
 
         let tenant_id = Uuid::new_v4();
+        if backend == SupportedBackend::Postgres {
+            database.execute_unprepared("CREATE TABLE settings_recovery_test_authority (tenant_id UUID PRIMARY KEY, allowed BOOLEAN NOT NULL)").await.unwrap();
+            database
+                .execute_raw(Statement::from_sql_and_values(
+                    DbBackend::Postgres,
+                    "INSERT INTO settings_recovery_test_authority VALUES ($1,true)",
+                    [tenant_id.into()],
+                ))
+                .await
+                .unwrap();
+        }
         let actor_id = Uuid::new_v4();
         let source_installation_id = Uuid::new_v4();
         let target_installation_id = Uuid::new_v4();
@@ -3975,14 +4502,14 @@ mod tests {
         insert_admission(&database, target_installation_id, "inactive", 1).await;
         insert_uninstall_evidence(&database, source_installation_id, actor_id).await;
         database
-            .execute_raw(Statement::from_sql_and_values(
-                DbBackend::Sqlite,
+            .execute_raw(fixture_statement(
+                &database,
                 "INSERT INTO module_artifact_settings_instances (tenant_id, data_owner_id, settings_instance_id, schema_digest, settings, revision, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, 5, '2026-08-13T00:00:00Z', '2026-08-13T00:00:00Z')"
                     .to_string(),
                 vec![
-                    tenant_id.to_string().into(),
-                    data_owner_id.to_string().into(),
-                    source_settings_instance_id.to_string().into(),
+                    backend.uuid_value(tenant_id),
+                    backend.uuid_value(data_owner_id),
+                    backend.uuid_value(source_settings_instance_id),
                     schema_digest.clone().into(),
                     SqlValue::Json(Some(Box::new(serde_json::json!({ "theme": "dark" })))),
                 ],
@@ -3990,12 +4517,24 @@ mod tests {
             .await
             .expect("source settings");
 
+        if backend == SupportedBackend::Postgres {
+            let probe = database.begin().await.unwrap();
+            probe.execute_raw(Statement::from_sql_and_values(DbBackend::Postgres,
+                "UPDATE module_artifact_installations SET slug='foreign_slug' WHERE installation_id=$1",
+                [source_installation_id.into()])).await.unwrap();
+            assert!(matches!(
+                load_installation(&probe, tenant_id, source_installation_id, false).await,
+                Err(ArtifactSettingsRecoveryError::InvalidInstallation)
+            ));
+            probe.rollback().await.unwrap();
+        }
+        let authorizer = Arc::new(AllowRecoveryAuthorizer::default());
         let service: SeaOrmArtifactSettingsRecoveryService<
-            dyn ArtifactSettingsRecoveryAuthorizer,
+            dyn ArtifactSettingsRecoveryAuthorizer<LockedAuthority = ()>,
             dyn ArtifactSettingsRecoveryCipher,
         > = SeaOrmArtifactSettingsRecoveryService::with_shared_ports(
             database.clone(),
-            Arc::new(AllowRecoveryAuthorizer),
+            authorizer.clone(),
             cipher,
         );
         let recovery_request = ArtifactSettingsRecoveryPointCreateRequest {
@@ -4010,7 +4549,7 @@ mod tests {
         // point even when encryption policy and DB identity checks permit it.
         let wrong_cipher = SeaOrmArtifactSettingsRecoveryService::new(
             database.clone(),
-            AllowRecoveryAuthorizer,
+            AllowRecoveryAuthorizer::default(),
             WrongPlaintextCipher,
         );
         assert_eq!(
@@ -4028,6 +4567,35 @@ mod tests {
                 0
             );
         }
+        authorizer
+            .change_retention_after_kms
+            .store(true, Ordering::SeqCst);
+        assert_eq!(
+            service
+                .create_recovery_point(recovery_request.clone())
+                .await,
+            Err(ArtifactSettingsRecoveryError::PolicyDenied)
+        );
+        authorizer
+            .change_retention_after_kms
+            .store(false, Ordering::SeqCst);
+        assert_eq!(
+            count_rows(
+                &database,
+                "module_artifact_settings_recovery_points",
+                "tenant_id",
+                tenant_id
+            )
+            .await,
+            0
+        );
+        authorizer.deny_after(2);
+        assert_eq!(
+            service
+                .create_recovery_point(recovery_request.clone())
+                .await,
+            Err(ArtifactSettingsRecoveryError::PolicyDenied),
+        );
         let recovery = service
             .create_recovery_point(recovery_request.clone())
             .await
@@ -4047,10 +4615,10 @@ mod tests {
         );
 
         let persisted_ciphertext = database
-            .query_one_raw(Statement::from_sql_and_values(
-                DbBackend::Sqlite,
+            .query_one_raw(fixture_statement(
+                &database,
                 "SELECT ciphertext FROM module_artifact_settings_recovery_points WHERE recovery_point_id = ?1".to_owned(),
-                vec![recovery.recovery_point_id.to_string().into()],
+                vec![backend.uuid_value(recovery.recovery_point_id)],
             ))
             .await.unwrap().unwrap()
             .try_get::<Vec<u8>>("", "ciphertext").unwrap();
@@ -4074,6 +4642,11 @@ mod tests {
             context: command_context(tenant_id, actor_id),
             reason: "extend protected settings retention".to_string(),
         };
+        authorizer.deny_after(1);
+        assert_eq!(
+            service.update_retention(retention_request.clone()).await,
+            Err(ArtifactSettingsRecoveryError::PolicyDenied),
+        );
         let retained = service
             .update_retention(retention_request.clone())
             .await
@@ -4094,6 +4667,11 @@ mod tests {
             context: command_context(tenant_id, actor_id),
             reason: "rotate approved KMS key".to_string(),
         };
+        authorizer.deny_after(2);
+        assert_eq!(
+            service.rewrap(rewrap_request.clone()).await,
+            Err(ArtifactSettingsRecoveryError::PolicyDenied),
+        );
         let rewrapped = service
             .rewrap(rewrap_request.clone())
             .await
@@ -4126,11 +4704,237 @@ mod tests {
             context: command_context(tenant_id, actor_id),
             reason: "purge retired settings".to_string(),
         };
+        // The exact same owner command is denied while a durable tenant
+        // intent remains, even if that intent explicitly disables the module.
+        database.execute_raw(fixture_statement(&database,
+            "INSERT INTO module_artifact_tenant_lifecycle (installation_id,tenant_id,enabled,revision,expected_revision,actor_id,trace_id,correlation_id,reason,updated_at)
+             VALUES (?1,?2,FALSE,1,1,?3,'test:retirement',?4,'retained intent','2026-08-13T00:00:00Z')",
+            vec![backend.uuid_value(source_installation_id),backend.uuid_value(tenant_id),backend.uuid_value(actor_id),backend.uuid_value(Uuid::new_v4())])).await.unwrap();
+        let preview = ArtifactSettingsPurgePreviewService::new(database.clone());
+        assert!(
+            preview
+                .preview(tenant_id, source_installation_id)
+                .await
+                .unwrap()
+                .reason
+                .contains("lifecycle intent")
+        );
+        assert_eq!(
+            service.purge(purge_request.clone()).await,
+            Err(ArtifactSettingsRecoveryError::PurgePrecondition)
+        );
+        database.execute_raw(fixture_statement(&database,"DELETE FROM module_artifact_tenant_lifecycle WHERE installation_id=?1 AND tenant_id=?2",
+            vec![backend.uuid_value(source_installation_id),backend.uuid_value(tenant_id)])).await.unwrap();
+
+        // Reuse the canonical transition owner's unresolved state semantics:
+        // an intervention-required checkpoint is not resolved.
+        let now = Utc::now();
+        let mut checkpoint = crate::ModuleTransitionCheckpoint {
+            operation_id: Uuid::new_v4(),
+            revision: 1,
+            module_slug: "recovery_module".into(),
+            tenant_id: None,
+            predecessor_digest: Some("predecessor".into()),
+            candidate_digest: "candidate".into(),
+            state: crate::ModuleTransitionState::InterventionRequired {
+                failure_reason: "fixture incident".into(),
+            },
+            security_epoch: crate::GlobalSecurityEpoch::INITIAL,
+            fences: crate::ConflictFenceSet::new(vec![]),
+            recovery_attempt_count: 0,
+            created_at: now,
+            updated_at: now,
+        };
+        crate::TransitionCheckpointStore::save_checkpoint(&database, &checkpoint)
+            .await
+            .unwrap();
+        assert!(
+            preview
+                .preview(tenant_id, source_installation_id)
+                .await
+                .unwrap()
+                .reason
+                .contains("transition")
+        );
+        assert_eq!(
+            service.purge(purge_request.clone()).await,
+            Err(ArtifactSettingsRecoveryError::PurgePrecondition)
+        );
+        checkpoint.revision += 1;
+        checkpoint.state = crate::ModuleTransitionState::Converged { finalized_at: now };
+        crate::TransitionCheckpointStore::save_checkpoint(&database, &checkpoint)
+            .await
+            .unwrap();
+
+        if backend == SupportedBackend::Postgres {
+            database
+                .execute_raw(Statement::from_sql_and_values(
+                    DbBackend::Postgres,
+                    "INSERT INTO tenants VALUES ($1)",
+                    [tenant_id.into()],
+                ))
+                .await
+                .unwrap();
+            database.execute_raw(Statement::from_sql_and_values(DbBackend::Postgres,
+                "INSERT INTO module_static_tenant_lifecycle (tenant_id,module_slug,revision,active_idempotency_key,claim_owner)
+                 VALUES ($1,'recovery_module',1,$2,'journal')", [tenant_id.into(),Uuid::new_v4().into()])).await.unwrap();
+            assert!(
+                preview
+                    .preview(tenant_id, source_installation_id)
+                    .await
+                    .unwrap()
+                    .reason
+                    .contains("journal claim")
+            );
+            assert_eq!(
+                service.purge(purge_request.clone()).await,
+                Err(ArtifactSettingsRecoveryError::PurgePrecondition)
+            );
+            database.execute_raw(Statement::from_sql_and_values(DbBackend::Postgres,
+                "UPDATE module_static_tenant_lifecycle SET active_idempotency_key=NULL WHERE tenant_id=$1 AND module_slug='recovery_module'",
+                [tenant_id.into()])).await.unwrap();
+            let restricted = database.begin().await.unwrap();
+            restricted
+                .execute_unprepared("SET LOCAL ROLE pg_read_all_data")
+                .await
+                .unwrap();
+            configure_tenant_scope(&restricted, tenant_id)
+                .await
+                .unwrap();
+            assert_eq!(
+                crate::artifact_retirement::artifact_retirement_block(
+                    &restricted,
+                    tenant_id,
+                    source_installation_id,
+                    "recovery_module"
+                )
+                .await
+                .unwrap(),
+                Some(crate::artifact_retirement::ArtifactRetirementBlock::Visibility)
+            );
+            restricted.rollback().await.unwrap();
+        }
+        assert!(
+            preview
+                .preview(tenant_id, source_installation_id)
+                .await
+                .unwrap()
+                .can_purge
+        );
+        if let Some((locker, monitor)) = postgres_witnesses {
+            let revocation = locker.begin().await.unwrap();
+            revocation
+                .execute_raw(Statement::from_sql_and_values(
+                    DbBackend::Postgres,
+                    "UPDATE settings_recovery_test_authority SET allowed=false WHERE tenant_id=$1",
+                    [tenant_id.into()],
+                ))
+                .await
+                .unwrap();
+            let worker_service = service.clone();
+            let worker_request = purge_request.clone();
+            let worker = tokio::spawn(async move { worker_service.purge(worker_request).await });
+            let mut blocked = false;
+            for _ in 0..100 {
+                let row = monitor.query_one_raw(Statement::from_string(DbBackend::Postgres,
+                    "SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock' AND query LIKE '%settings_recovery_test_authority%') AS blocked".to_owned())).await.unwrap().unwrap();
+                if row.try_get::<bool>("", "blocked").unwrap() {
+                    blocked = true;
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            }
+            assert!(blocked, "second connection must wait on current authority");
+            revocation.commit().await.unwrap();
+            assert_eq!(
+                tokio::time::timeout(std::time::Duration::from_secs(5), worker)
+                    .await
+                    .unwrap()
+                    .unwrap(),
+                Err(ArtifactSettingsRecoveryError::PolicyDenied)
+            );
+            assert_eq!(
+                count_rows(
+                    &database,
+                    "module_artifact_settings_instances",
+                    "tenant_id",
+                    tenant_id
+                )
+                .await,
+                1
+            );
+            assert_eq!(
+                count_rows(
+                    &database,
+                    "module_artifact_settings_purge_operations",
+                    "tenant_id",
+                    tenant_id
+                )
+                .await,
+                0
+            );
+            database
+                .execute_raw(Statement::from_sql_and_values(
+                    DbBackend::Postgres,
+                    "UPDATE settings_recovery_test_authority SET allowed=true WHERE tenant_id=$1",
+                    [tenant_id.into()],
+                ))
+                .await
+                .unwrap();
+        }
+        authorizer.deny_purge_policy_on.store(2, Ordering::SeqCst);
+        assert_eq!(
+            service.purge(purge_request.clone()).await,
+            Err(ArtifactSettingsRecoveryError::PolicyDenied)
+        );
+        assert_eq!(
+            count_rows(
+                &database,
+                "module_artifact_settings_instances",
+                "tenant_id",
+                tenant_id
+            )
+            .await,
+            1
+        );
+        assert_eq!(
+            count_rows(
+                &database,
+                "module_artifact_settings_purge_operations",
+                "tenant_id",
+                tenant_id
+            )
+            .await,
+            0
+        );
+        authorizer.deny_after(2);
+        assert_eq!(
+            service.purge(purge_request.clone()).await,
+            Err(ArtifactSettingsRecoveryError::PolicyDenied),
+        );
         let purge = service
             .purge(purge_request.clone())
             .await
             .expect("purge settings");
         assert_eq!(purge.tombstone_revision, 1);
+        authorizer.deny_command.store(true, Ordering::SeqCst);
+        assert_eq!(
+            service.purge(purge_request.clone()).await,
+            Err(ArtifactSettingsRecoveryError::PolicyDenied)
+        );
+        authorizer.deny_command.store(false, Ordering::SeqCst);
+        authorizer.deny_policy.store(true, Ordering::SeqCst);
+        assert_eq!(
+            service.purge(purge_request.clone()).await,
+            Err(ArtifactSettingsRecoveryError::PolicyDenied)
+        );
+        authorizer.deny_policy.store(false, Ordering::SeqCst);
+        authorizer.deny_after(1);
+        assert_eq!(
+            service.purge(purge_request.clone()).await,
+            Err(ArtifactSettingsRecoveryError::PolicyDenied)
+        );
+
         assert_eq!(
             service.purge(purge_request).await.expect("replay purge"),
             purge
@@ -4164,6 +4968,11 @@ mod tests {
             context: command_context(tenant_id, actor_id),
             reason: "restore settings before continuity selection".to_string(),
         };
+        authorizer.deny_after(2);
+        assert_eq!(
+            service.restore(restore_request.clone()).await,
+            Err(ArtifactSettingsRecoveryError::PolicyDenied),
+        );
         let restored = service
             .restore(restore_request.clone())
             .await
@@ -4178,30 +4987,28 @@ mod tests {
             restored
         );
         let target_binding = database
-            .query_one_raw(Statement::from_sql_and_values(
-                DbBackend::Sqlite,
+            .query_one_raw(fixture_statement(
+                &database,
                 "SELECT settings_instance_id FROM module_artifact_installations WHERE installation_id = ?1"
                     .to_string(),
-                vec![target_installation_id.to_string().into()],
+                vec![backend.uuid_value(target_installation_id)],
             ))
             .await
             .expect("target binding")
             .expect("target row");
         assert_eq!(
-            target_binding
-                .try_get::<String>("", "settings_instance_id")
-                .expect("target settings instance"),
-            target_settings_instance_id.to_string()
+            uuid_from_row(&target_binding, "settings_instance_id", backend).unwrap(),
+            target_settings_instance_id
         );
         let restored_settings = database
-            .query_one_raw(Statement::from_sql_and_values(
-                DbBackend::Sqlite,
+            .query_one_raw(fixture_statement(
+                &database,
                 "SELECT settings, revision FROM module_artifact_settings_instances WHERE tenant_id = ?1 AND data_owner_id = ?2 AND settings_instance_id = ?3"
                     .to_string(),
                 vec![
-                    tenant_id.to_string().into(),
-                    data_owner_id.to_string().into(),
-                    restored.settings_instance_id.to_string().into(),
+                    backend.uuid_value(tenant_id),
+                    backend.uuid_value(data_owner_id),
+                    backend.uuid_value(restored.settings_instance_id),
                 ],
             ))
             .await
@@ -4227,6 +5034,11 @@ mod tests {
             context: command_context(tenant_id, actor_id),
             reason: "bind settings to continuity-approved successor".to_string(),
         };
+        authorizer.deny_after(1);
+        assert_eq!(
+            service.bind(bind_request.clone()).await,
+            Err(ArtifactSettingsRecoveryError::PolicyDenied),
+        );
         let bound = service
             .bind(bind_request.clone())
             .await
@@ -4240,53 +5052,77 @@ mod tests {
             bound
         );
         let target_binding = database
-            .query_one_raw(Statement::from_sql_and_values(
-                DbBackend::Sqlite,
+            .query_one_raw(fixture_statement(
+                &database,
                 "SELECT settings_instance_id FROM module_artifact_installations WHERE installation_id = ?1"
                     .to_string(),
-                vec![target_installation_id.to_string().into()],
+                vec![backend.uuid_value(target_installation_id)],
             ))
             .await
             .expect("bound target settings")
             .expect("bound target row");
         assert_eq!(
-            target_binding
-                .try_get::<String>("", "settings_instance_id")
-                .expect("bound target settings instance"),
-            restored.settings_instance_id.to_string()
+            uuid_from_row(&target_binding, "settings_instance_id", backend).unwrap(),
+            restored.settings_instance_id
         );
 
         database
-            .execute_raw(Statement::from_sql_and_values(
-                DbBackend::Sqlite,
+            .execute_raw(fixture_statement(
+                &database,
                 "UPDATE module_artifact_settings_recovery_points SET retain_until = '2026-08-12T00:00:00Z' WHERE recovery_point_id = ?1"
                     .to_string(),
-                vec![recovery.recovery_point_id.to_string().into()],
+                vec![backend.uuid_value(recovery.recovery_point_id)],
             ))
             .await
             .expect("expire recovery point for collection");
         let collection_context = command_context(tenant_id, actor_id);
+        let collection = ArtifactSettingsRecoveryCollectionRequest {
+            tenant_id,
+            context: collection_context.clone(),
+            reason: "collect expired encrypted recovery point".to_string(),
+            policy_snapshot_id: "retention-policy-2026-08".to_string(),
+            limit: 1,
+            after: None,
+        };
+        // Scan, durable collecting admission, and terminal transaction are
+        // distinct authority checks. Loss at terminal commit preserves the
+        // admitted ciphertext for a later separately authorized resumption.
+        authorizer.deny_after(3);
+        assert_eq!(
+            service
+                .collect(collection.clone(), &AllowRecoveryCollectionPolicy)
+                .await,
+            Err(ArtifactSettingsRecoveryError::PolicyDenied)
+        );
+        let pending = database.query_one_raw(fixture_statement(
+            &database,
+            "SELECT state, ciphertext FROM module_artifact_settings_recovery_points WHERE recovery_point_id = ?1".to_string(),
+            vec![backend.uuid_value(recovery.recovery_point_id)],
+        )).await.unwrap().unwrap();
+        assert_eq!(
+            pending.try_get::<String>("", "state").unwrap(),
+            "collecting"
+        );
+        assert!(
+            pending
+                .try_get::<Option<Vec<u8>>>("", "ciphertext")
+                .unwrap()
+                .is_some()
+        );
+        let mut resumed = collection;
+        resumed.context = command_context(tenant_id, Uuid::new_v4());
         let collected = service
-            .collect(
-                ArtifactSettingsRecoveryCollectionRequest {
-                    tenant_id,
-                    context: collection_context.clone(),
-                    reason: "collect expired encrypted recovery point".to_string(),
-                    policy_snapshot_id: "retention-policy-2026-08".to_string(),
-                    limit: 1,
-                    after: None,
-                },
-                &AllowRecoveryCollectionPolicy,
-            )
+            .collect(resumed, &AllowRecoveryCollectionPolicy)
             .await
-            .expect("collect expired recovery point");
+            .unwrap();
+        assert_eq!(collected.resumed, 1);
         assert_eq!(collected.collected, 1);
         let collection_state = database
-            .query_one_raw(Statement::from_sql_and_values(
-                DbBackend::Sqlite,
+            .query_one_raw(fixture_statement(
+                &database,
                 "SELECT state, ciphertext, collected_at FROM module_artifact_settings_recovery_points WHERE recovery_point_id = ?1"
                     .to_string(),
-                vec![recovery.recovery_point_id.to_string().into()],
+                vec![backend.uuid_value(recovery.recovery_point_id)],
             ))
             .await
             .expect("collection state")
@@ -4304,26 +5140,23 @@ mod tests {
                 .is_none()
         );
         assert!(
-            collection_state
-                .try_get::<Option<String>>("", "collected_at")
-                .expect("collection timestamp")
+            optional_datetime_from_row(&collection_state, "collected_at", backend)
+                .unwrap()
                 .is_some()
         );
         let collection_receipt = database
-            .query_one_raw(Statement::from_sql_and_values(
-                DbBackend::Sqlite,
+            .query_one_raw(fixture_statement(
+                &database,
                 "SELECT actor_id, trace_id, correlation_id, idempotency_key FROM module_artifact_settings_recovery_collections WHERE recovery_point_id = ?1"
                     .to_string(),
-                vec![recovery.recovery_point_id.to_string().into()],
+                vec![backend.uuid_value(recovery.recovery_point_id)],
             ))
             .await
             .expect("collection receipt query")
             .expect("collection receipt");
         assert_eq!(
-            collection_receipt
-                .try_get::<String>("", "actor_id")
-                .expect("collection actor"),
-            collection_context.actor_id.to_string()
+            uuid_from_row(&collection_receipt, "actor_id", backend).unwrap(),
+            collection_context.actor_id
         );
         assert_eq!(
             collection_receipt
@@ -4332,20 +5165,16 @@ mod tests {
             collection_context.trace_id
         );
         assert_eq!(
-            collection_receipt
-                .try_get::<String>("", "correlation_id")
-                .expect("collection correlation"),
-            collection_context.correlation_id.to_string()
+            uuid_from_row(&collection_receipt, "correlation_id", backend).unwrap(),
+            collection_context.correlation_id
         );
         assert_eq!(
-            collection_receipt
-                .try_get::<String>("", "idempotency_key")
-                .expect("collection idempotency"),
-            collection_context.idempotency_key.to_string()
+            uuid_from_row(&collection_receipt, "idempotency_key", backend).unwrap(),
+            collection_context.idempotency_key
         );
         let collection_event = database
             .query_one_raw(Statement::from_string(
-                DbBackend::Sqlite,
+                backend.db_backend(),
                 "SELECT payload FROM sys_events WHERE event_type = 'module.artifact.settings_recovery_collected'"
                     .to_string(),
             ))
@@ -4372,7 +5201,7 @@ mod tests {
         );
         let event_types = database
             .query_all_raw(Statement::from_string(
-                DbBackend::Sqlite,
+                backend.db_backend(),
                 "SELECT event_type FROM sys_events ORDER BY event_type".to_string(),
             ))
             .await
@@ -4469,7 +5298,7 @@ mod tests {
 
         let service = SeaOrmArtifactSettingsRecoveryService::new(
             database.clone(),
-            AllowRecoveryAuthorizer,
+            AllowRecoveryAuthorizer::default(),
             ContextBoundCipher,
         );
         let recovery = service
@@ -4588,6 +5417,21 @@ mod tests {
         }
     }
 
+    fn fixture_statement(
+        database: &DatabaseConnection,
+        sql: impl Into<String>,
+        values: Vec<SqlValue>,
+    ) -> Statement {
+        let backend = database.get_database_backend();
+        let sql = sql.into();
+        let sql = if backend == DbBackend::Postgres {
+            sql.replace('?', "$")
+        } else {
+            sql
+        };
+        Statement::from_sql_and_values(backend, sql, values)
+    }
+
     async fn insert_installation(
         database: &DatabaseConnection,
         installation_id: Uuid,
@@ -4596,9 +5440,10 @@ mod tests {
         settings_instance_id: Uuid,
         descriptor: &ModuleArtifactDescriptor,
     ) {
+        let backend = SupportedBackend::new(database.get_database_backend()).unwrap();
         database
-            .execute_raw(Statement::from_sql_and_values(
-                DbBackend::Sqlite,
+            .execute_raw(fixture_statement(
+                database,
                 "INSERT INTO module_artifact_installations (\
                     installation_id, scope_kind, tenant_id, registry, repository, manifest_digest, slug, version, payload_kind, \
                     runtime_abi, payload_digest, entrypoint, descriptor, data_owner_id, settings_instance_id, dependency_graph_revision, \
@@ -4607,16 +5452,16 @@ mod tests {
                     'rustok:module/runtime@1', ?5, 'main', ?6, ?7, ?8, 1, ?9, '{}', '2026-08-13T00:00:00Z')"
                     .to_string(),
                 vec![
-                    installation_id.to_string().into(),
-                    tenant_id.to_string().into(),
+                    backend.uuid_value(installation_id),
+                    backend.uuid_value(tenant_id),
                     format!("sha256:{}", "d".repeat(64)).into(),
                     descriptor.version.clone().into(),
                     descriptor.artifact_digest.clone().into(),
                     SqlValue::Json(Some(Box::new(
                         serde_json::to_value(descriptor).expect("descriptor JSON"),
                     ))),
-                    data_owner_id.to_string().into(),
-                    settings_instance_id.to_string().into(),
+                    backend.uuid_value(data_owner_id),
+                    backend.uuid_value(settings_instance_id),
                     format!("sha256:{}", "e".repeat(64)).into(),
                 ],
             ))
@@ -4630,14 +5475,15 @@ mod tests {
         status: &str,
         revision: i64,
     ) {
+        let backend = SupportedBackend::new(database.get_database_backend()).unwrap();
         database
-            .execute_raw(Statement::from_sql_and_values(
-                DbBackend::Sqlite,
+            .execute_raw(fixture_statement(
+                database,
                 "INSERT INTO module_artifact_admissions (stage_id, installation_id, payload_digest, media_type, size_bytes, verification_evidence, status, revision, committed_at) VALUES (?1, ?2, ?3, 'application/vnd.rustok.rhai', 1, '{}', ?4, ?5, '2026-08-13T00:00:00Z')"
                     .to_string(),
                 vec![
-                    Uuid::new_v4().to_string().into(),
-                    installation_id.to_string().into(),
+                    backend.uuid_value(Uuid::new_v4()),
+                    backend.uuid_value(installation_id),
                     format!("sha256:{}", "f".repeat(64)).into(),
                     status.to_string().into(),
                     revision.into(),
@@ -4652,23 +5498,34 @@ mod tests {
         installation_id: Uuid,
         actor_id: Uuid,
     ) {
+        let backend = SupportedBackend::new(database.get_database_backend()).unwrap();
         database
-            .execute_raw(Statement::from_sql_and_values(
-                DbBackend::Sqlite,
+            .execute_raw(fixture_statement(
+                database,
                 "INSERT INTO module_artifact_uninstall_operations \
                  (operation_id, installation_id, expected_revision, actor_id, trace_id, correlation_id, reason, idempotency_key, committed_at) \
                  VALUES (?1, ?2, 2, ?3, 'test:artifact-settings-recovery', ?4, 'retired source', ?5, '2026-08-13T00:00:00Z')"
                     .to_string(),
                 vec![
-                    Uuid::new_v4().to_string().into(),
-                    installation_id.to_string().into(),
-                    actor_id.to_string().into(),
-                    Uuid::new_v4().to_string().into(),
-                    Uuid::new_v4().to_string().into(),
+                    backend.uuid_value(Uuid::new_v4()),
+                    backend.uuid_value(installation_id),
+                    backend.uuid_value(actor_id),
+                    backend.uuid_value(Uuid::new_v4()),
+                    backend.uuid_value(Uuid::new_v4()),
                 ],
             ))
             .await
             .expect("source uninstall evidence");
+        database
+            .execute_raw(fixture_statement(
+                database,
+                "INSERT INTO module_artifact_work_generations
+             (installation_id, work_generation, retired, retired_at, updated_at)
+             VALUES (?1,2,TRUE,'2026-08-13T00:00:00Z','2026-08-13T00:00:00Z')",
+                vec![backend.uuid_value(installation_id)],
+            ))
+            .await
+            .expect("durable retired work generation");
     }
 
     async fn count_rows(
@@ -4677,11 +5534,12 @@ mod tests {
         tenant_column: &str,
         tenant_id: Uuid,
     ) -> i64 {
+        let backend = SupportedBackend::new(database.get_database_backend()).unwrap();
         database
-            .query_one_raw(Statement::from_sql_and_values(
-                DbBackend::Sqlite,
+            .query_one_raw(fixture_statement(
+                database,
                 format!("SELECT COUNT(*) AS count FROM {table} WHERE {tenant_column} = ?1"),
-                vec![tenant_id.to_string().into()],
+                vec![backend.uuid_value(tenant_id)],
             ))
             .await
             .expect("count query")

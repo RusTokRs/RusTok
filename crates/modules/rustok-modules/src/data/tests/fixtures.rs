@@ -336,6 +336,11 @@ pub(crate) async fn seed_retired_data_purge_installation(
         ))
         .await
         .expect("retired data purge uninstall evidence");
+    database.execute_raw(Statement::from_sql_and_values(DbBackend::Sqlite,
+        "INSERT INTO module_artifact_work_generations (installation_id,work_generation,retired,retired_at,updated_at)
+         VALUES (?1,2,1,'2026-09-01T00:00:00Z','2026-09-01T00:00:00Z')",
+        [installation_id.to_string().into()],
+    )).await.expect("retire data fixture work generation");
     installation_id
 }
 

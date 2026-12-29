@@ -269,6 +269,61 @@ impl InstallDistributionBinding {
         }
         Ok(())
     }
+
+    /// Check the sole owner's import acknowledgement against the exact
+    /// signed plan. A missing receipt is normal only for an already
+    /// admitted owner-ledger release.
+    #[cfg(feature = "host-runtime")]
+    pub fn validate_bootstrap_import(
+        &self,
+        imported: Option<&rustok_modules::ModuleStaticDistributionBootstrapImportReceipt>,
+    ) -> Result<(), String> {
+        self.validate()?;
+        match (self.bootstrap_receipt.as_deref(), imported) {
+            (None, None) => Ok(()),
+            (None, Some(_)) => {
+                Err("unexpected base-distribution import for an already admitted plan".into())
+            }
+            (Some(_), None) => Err("signed base distribution has no import acknowledgement".into()),
+            (Some(receipt), Some(imported)) => {
+                let digest = receipt
+                    .digest()
+                    .map_err(|_| "signed base-distribution receipt digest is invalid")?;
+                if imported.preparation_id != self.preparation_id
+                    || imported.distribution_release_id != self.distribution_release_id
+                    || imported.release_revision != 1
+                    || imported.receipt_digest != digest
+                {
+                    return Err("base-distribution import acknowledgement differs from the exact signed plan".into());
+                }
+                Ok(())
+            }
+        }
+    }
+
+    /// Shape-check the descriptive binding returned by the live owner.
+    /// This does not replace the owner's signature and database verification.
+    #[cfg(feature = "host-runtime")]
+    pub fn validate_bootstrap_readback(
+        &self,
+        current: Option<&rustok_modules::ModuleStaticDistributionInstallBinding>,
+    ) -> Result<(), String> {
+        self.validate()?;
+        match (self.bootstrap_receipt.as_deref(), current) {
+            (None, None) => Ok(()),
+            (Some(_), Some(binding))
+                if binding.preparation_id == self.preparation_id
+                    && binding.distribution_release_id == self.distribution_release_id
+                    && binding.bundle_reference == self.bundle_reference
+                    && binding.bundle_root_digest == self.bundle_root_digest
+                    && binding.role_set_digest == self.role_set_digest
+                    && binding.roles == self.roles =>
+            {
+                Ok(())
+            }
+            _ => Err("current owner binding differs from the signed install plan".into()),
+        }
+    }
 }
 
 /// Requested Events delivery for an installation, not the authoritative

@@ -940,6 +940,22 @@ impl ModuleControlPlane {
         SeaOrmArtifactDataObjectGcService::new(self.db.clone(), storage)
     }
 
+    /// Host-only logical absence reconciliation, composed with an independent
+    /// terminal evidence policy. No deletion or permissive default is wired.
+    pub fn artifact_data_direct_write_reconciliation<
+        A: crate::DirectWriteReconciliationAuthorizer,
+    >(
+        &self,
+        storage: StorageRuntime,
+        authorizer: A,
+    ) -> crate::ArtifactDataDirectWriteReconciliationService<A> {
+        crate::ArtifactDataDirectWriteReconciliationService::new(
+            self.db.clone(),
+            storage,
+            authorizer,
+        )
+    }
+
     /// Returns the owner-only irreversible namespace purge service.
     pub fn artifact_data_purge<A>(&self, authorizer: A) -> SeaOrmArtifactDataPurgeService<A>
     where

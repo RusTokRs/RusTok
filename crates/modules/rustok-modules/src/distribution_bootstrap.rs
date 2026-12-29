@@ -12,8 +12,10 @@ use uuid::Uuid;
 use crate::backend::SupportedBackend;
 use crate::installation::{sha256_digest, valid_digest};
 use crate::{
-    ControlPlaneInfrastructure, ModuleCommandContext, ModuleStaticDistributionBuildEvidence,
-    ModuleStaticDistributionExecutorMode, ModuleStaticDistributionItem,
+    ControlPlaneInfrastructure, ModuleCommandContext, ModuleStaticDistributionBuild,
+    ModuleStaticDistributionBuildEvidence, ModuleStaticDistributionBuildStatus,
+    ModuleStaticDistributionExecutorMode, ModuleStaticDistributionInstallBinding,
+    ModuleStaticDistributionItem, ModuleStaticDistributionRelease,
     ModuleStaticDistributionReleaseAdmission,
     data::uuid_from_row,
     distribution::{
@@ -23,8 +25,8 @@ use crate::{
     distribution_release::{
         ModuleStaticDistributionReleaseError, ModuleStaticDistributionReleaseInsert,
         advance_release_state_optional, has_release_operation_subtype, insert_admission,
-        insert_release, load_release_state, try_reserve_release_idempotency_key,
-        validate_admission,
+        insert_release, install_binding_from_release, load_current_install_release,
+        load_release_state, try_reserve_release_idempotency_key, validate_admission,
     },
     promotion::{
         normalize_native_entry_type, valid_cargo_package, valid_cas_source_reference,
@@ -294,6 +296,60 @@ impl SeaOrmModuleStaticDistributionBootstrapService {
             infrastructure,
             public_key_base64,
         }
+    }
+
+    /// Read back the exact already imported first-install receipt from the
+    /// sole owner ledger. The existing installer records the instance UUID
+    /// as the admitting/requesting actor. Neither a signed JSON document nor
+    /// a matching artifact digest alone proves this target has imported it.
+    /// This operation never imports, activates, or grants a rollout.
+    pub async fn resolve_imported_install_binding(
+        &self,
+        receipt: &ModuleStaticDistributionBootstrapReceipt,
+        instance_id: Uuid,
+    ) -> Result<ModuleStaticDistributionInstallBinding, ModuleStaticDistributionReleaseError> {
+        if instance_id.is_nil() {
+            return Err(ModuleStaticDistributionReleaseError::InvalidCommand);
+        }
+        receipt
+            .verify_signed_content(&self.public_key_base64)
+            .map_err(|_| ModuleStaticDistributionReleaseError::VerificationDenied)?;
+        let receipt_digest = receipt
+            .digest()
+            .map_err(|_| ModuleStaticDistributionReleaseError::VerificationDenied)?;
+        let payload = &receipt.payload;
+        let tx = crate::backend::begin_fenced_transaction(&self.db)
+            .await
+            .map_err(store_error)?;
+        crate::backend::set_platform_scope(&tx)
+            .await
+            .map_err(store_error)?;
+        // Same state-lock order as the existing import writer, and the same
+        // current-release selection as the ordinary installer binding.
+        let state = load_distribution_state(&tx, true)
+            .await
+            .map_err(distribution_error)?;
+        let release = load_current_install_release(&tx, payload.distribution_release_id).await?;
+        verify_bootstrap_time(&tx, receipt).await?;
+        let build = load_build(&tx, payload.preparation_id)
+            .await
+            .map_err(distribution_error)?;
+        if state.revision != payload.preparation.composition_revision
+            || state.current_build_id != Some(payload.preparation_id)
+            || !matches_imported_preparation(
+                &release,
+                &build,
+                payload,
+                &receipt_digest,
+                instance_id,
+            )
+        {
+            return Err(ModuleStaticDistributionReleaseError::InstallReleaseNotCurrent);
+        }
+        let binding = install_binding_from_release(&release);
+        verify_bootstrap_time(&tx, receipt).await?;
+        tx.commit().await.map_err(store_error)?;
+        Ok(binding)
     }
 
     /// Imports exactly one platform-signed base preparation into an empty
@@ -662,30 +718,14 @@ async fn load_bootstrap_import_operation<C: ConnectionTrait>(
         .map_err(distribution_error)?;
     // A coincident identifier or status is not a receipt for these signed
     // bytes. Observe the exact durable preparation, release and admission.
-    let preparation = &payload.preparation;
     if release.status != crate::ModuleStaticDistributionReleaseStatus::Admitted
-        || release.distribution_release_id != payload.distribution_release_id
-        || release.distribution_build_id != payload.preparation_id
-        || release.predecessor_release_id.is_some()
-        || release.release_revision != 1
-        || release.admitted_by != context.actor_id
-        || release.admission != preparation.admission
-        || release.evidence != preparation.evidence
-        || build.distribution_build_id != payload.preparation_id
-        || build.predecessor_build_id.is_some()
-        || build.preparation_source
-            != crate::ModuleStaticDistributionPreparationSource::SignedBootstrap
-        || build.bootstrap_receipt_digest.as_deref() != Some(receipt_digest)
-        || build.completion_digest.as_deref() != Some(receipt_digest)
-        || build.requested_by != context.actor_id
-        || build.composition_revision != preparation.composition_revision
-        || build.composition_digest != preparation.composition_digest
-        || build.platform_source_reference != preparation.platform_source_reference
-        || build.platform_source_digest != preparation.platform_source_digest
-        || build.toolchain_digest != preparation.toolchain_digest
-        || build.build_target != preparation.build_target
-        || build.items != preparation.items
-        || build.result.as_ref() != Some(&preparation.evidence)
+        || !matches_imported_preparation(
+            &release,
+            &build,
+            payload,
+            receipt_digest,
+            context.actor_id,
+        )
     {
         return Err(ModuleStaticDistributionReleaseError::IdempotencyConflict);
     }
@@ -696,6 +736,43 @@ async fn load_bootstrap_import_operation<C: ConnectionTrait>(
         receipt_digest: receipt_digest.to_owned(),
         created: false,
     }))
+}
+
+/// Exact durable signed bootstrap identity, shared by writer replay and
+/// read-only installation handoff. Role/bundle equality is insufficient.
+fn matches_imported_preparation(
+    release: &ModuleStaticDistributionRelease,
+    build: &ModuleStaticDistributionBuild,
+    payload: &ModuleStaticDistributionBootstrapReceiptPayload,
+    receipt_digest: &str,
+    actor_id: Uuid,
+) -> bool {
+    let preparation = &payload.preparation;
+    release.distribution_release_id == payload.distribution_release_id
+        && release.distribution_build_id == payload.preparation_id
+        && release.predecessor_release_id.is_none()
+        && release.release_revision == 1
+        && release.admitted_by == actor_id
+        && release.admission == preparation.admission
+        && release.evidence == preparation.evidence
+        && release.composition_revision == preparation.composition_revision
+        && release.composition_digest == preparation.composition_digest
+        && build.distribution_build_id == payload.preparation_id
+        && build.predecessor_build_id.is_none()
+        && build.preparation_source
+            == crate::ModuleStaticDistributionPreparationSource::SignedBootstrap
+        && build.status == ModuleStaticDistributionBuildStatus::Succeeded
+        && build.bootstrap_receipt_digest.as_deref() == Some(receipt_digest)
+        && build.completion_digest.as_deref() == Some(receipt_digest)
+        && build.requested_by == actor_id
+        && build.composition_revision == preparation.composition_revision
+        && build.composition_digest == preparation.composition_digest
+        && build.platform_source_reference == preparation.platform_source_reference
+        && build.platform_source_digest == preparation.platform_source_digest
+        && build.toolchain_digest == preparation.toolchain_digest
+        && build.build_target == preparation.build_target
+        && build.items == preparation.items
+        && build.result.as_ref() == Some(&preparation.evidence)
 }
 
 fn revision_value(value: u64) -> Result<sea_orm::Value, ModuleStaticDistributionReleaseError> {

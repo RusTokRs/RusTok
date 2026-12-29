@@ -6,6 +6,7 @@
 - **Zero Host Leakage:** SeaORM entities, migration execution, and database schema mappings remain strictly contained within this crate. Neither `apps/server` nor `rustok-installer-cli` maintain private installer database models.
 - **Contract Fulfillment:** Implements neutral ports defined by `rustok-installer`:
   - `InstallDatabasePort`, `InstallSchemaPort`, `InstallBootstrapPort`, `InstallPersistencePort`, `InstallSeedPort`, `InstallAdminPort`, `InstallVerificationPort`, `InstallDeploymentPort`.
+  - The bootstrap readback uses the existing static-distribution owner, its database clock and instance actor, checking the exact signed receipt digest against the import acknowledgement and full current plan binding before seed and rollout. No second import or lifecycle writer is added.
 - **Migration composition:** Explicitly enables the `rustok-migrations`
   `composition` feature required by its owner-schema and remaining-schema ports.
 - **Atomic Bootstrap & Provisioning:** Unifies user creation and RBAC assignment in single-transaction primitives (`AuthUserBootstrapDbWriter`, `RbacRoleAssignmentDbWriter`) to prevent orphaned administrator identities upon role binding failures.
@@ -26,6 +27,13 @@
   `sha256:<canonical export SHA-256>`. `BackupTargetReview` is a diagnostic
   projection with execution and serving authorization false; its signed
   data-contract digest is a declaration, not a verified data contract.
+  Optional `BackupTargetHistoryInput` binds the separately selected
+  archive/manifest/acknowledgement and bounded candidate file to that same
+  actual linked registry and canonical inventory. The complete module
+  roster, explicit shared-schema contributors and exact exclusions are checked
+  by the migration owner against its linked inventory; none of
+  the execution/restore/serving flags can be true. The trusted host must
+  supply its actual registry, never an archive or caller-supplied roster.
   Neither function connects to a database or creates an admission receipt.
 - `InstallerPersistenceService`: SeaORM-backed persistence manager for installer jobs, sessions, and step receipts.
   - `new(db: DatabaseConnection) -> Self`
@@ -61,9 +69,24 @@
 - `InstallerDeployment::prepared_core` opts in to first install only. It
   verifies the supervisor signature, rehashes the staged monolith and the
   retained restore-tested archive, matches the normalized plan and exact
-  existing PostgreSQL target, then rechecks the actual migration connection.
-  It grants only the signed first-rollout command to Modules. A desired row
-  is not a successful install; convergence with exact role health is required.
+  existing PostgreSQL target, then rechecks the actual migration connection
+  and both files before the first owner write. Before target reservation and
+  again before rollout it uses the shared private native startup probe on
+  the exact staged monolith, compares its fresh nonce and actual linked
+  composition to the signed topology, and settles the child if either the
+  supervisor preparation or the signed operations-tool release expires.
+  The later issuance and earlier expiry bind all preparation/cache stages and
+  the Modules owner's transaction-clock rollout authorization; accepting a
+  rollout does not itself activate the role. The probe has no database
+  credentials or serving authority. Once the shared executor commits the exact signed instance
+  layout, target confirmation stages the verified monolith through the
+  existing bounded no-replace native deployment cache publisher; identical
+  bytes may be reused, conflicting entries are never repaired. It rechecks
+  target reservation and authority before the first owner write and requires
+  the unchanged cache before authorizing rollout. This only supplies inert
+  bytes: the independent agent claims, materializes and reports Prepared
+  through the Modules owner. A desired or Prepared row is not a successful
+  install; convergence with exact role health is required.
 - `SeaOrmInstallerApplyPorts<'a>`: Standalone installer executor adapter independent of HTTP host state.
   - `new(registry: &'a ModuleRegistry) -> Self`
   - `with_deployment(deployment: InstallerDeployment) -> Self`
@@ -160,3 +183,12 @@ seeding. The seed adapter rejects mismatched identities and passes the
 owner-validated schema to the lifecycle writer so missing defaults are
 normalized transactionally. Unknown schema evidence still fails closed for a
 new enablement; existing immutable receipt replay retains its former behavior.
+
+`observe_backup_composition` takes the actual host-linked composition
+identity, registry and selected event-delivery profile and emits
+`BackupCompositionObservation` with exact data-free archive evidence bytes
+and digests. The offline page snapshot is domain-separated from tenant
+queries. It shares the native roster/owner accounting with
+`inspect_backup_target`, whose signed review now reports the recomputed
+registry digest and schema-only contributor list. Neither is a release or
+source attestation on its own, or permits database access or serving.

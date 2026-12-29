@@ -165,3 +165,30 @@ pub async fn cancel_manual(
     }
     Ok(observed)
 }
+
+use rustok_backup_ports::{
+    BackupRestoreReview, BackupRestoreReviewError, valid_archive_digest, validate_restore_review,
+};
+
+pub async fn fetch_restore_review(
+    path: UiTransportPath,
+    digest: String,
+    token: Option<String>,
+    tenant: Option<String>,
+    locale: Option<String>,
+) -> Result<BackupRestoreReview, BackupRestoreReviewError> {
+    if !valid_archive_digest(&digest) {
+        return Err(BackupRestoreReviewError::InvalidRequest);
+    }
+    match path {
+        UiTransportPath::Graphql => {
+            graphql_adapter::restore_review(digest, token, tenant, locale).await
+        }
+        UiTransportPath::NativeServer => validate_restore_review(
+            native_server_adapter::backup_restore_review_native(digest.clone())
+                .await
+                .map_err(|_| BackupRestoreReviewError::Unavailable)??,
+            &digest,
+        ),
+    }
+}

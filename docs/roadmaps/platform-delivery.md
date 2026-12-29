@@ -108,11 +108,40 @@ effects. Follow the [Core Backup boundary](../../DECISIONS/2026-12-26-core-backu
 keep the independently executable archive tool and shared library; add the
 required Core Backup control plane and both operator clients after verifying
 the offline workflow. Mandatory distribution registration and a bounded
-independent control-schema health diagnostic are verified. A host-authorized
-read-only overview and connected CLI adapter are implemented; CI evidence
-for the connected command and both Admin clients remain ahead. Use the existing
-RusTok grid/table components for both Backup inventory workspaces. Do not wait for broader e-commerce expansion or claim
-update rollback as data restoration.
+independent control-schema health diagnostic are verified. The
+[Backup owner plan](../../crates/modules/rustok-backup/docs/implementation-plan.md)
+records targeted evidence for scheduled/manual capture, physical verified
+archive publication and isolated restore, connected CLI and both Admin
+catalog/schedule/manual actions. Both Admins use the existing RusTok grid/table
+components. Both module review displays passed six targeted real Chromium
+scenarios together with the catalog, schedule and manual actions.
+The offline pre-import full/partial migration review and the signed
+target/complete registered roster comparison passed targeted verification.
+The canonical target inventory separates the shared Flex schema contributor
+in Core from standalone runtime registration; signed linked Core and physical
+isolated historical archive verification passed. See the owner plan for
+exact CI revisions and outcomes. Changed Standard composition pre-import
+diagnostic now uses the same canonical scope planner and signed target
+review, retaining the original marker and deferring the target fresh-only
+marker. The physical pre-import fixture and signed linked Core diagnostic
+passed 54 targeted invocations in total; actual stock-to-stock capture
+remains open. The source/target CLI can now export the exact linked
+registry and migration inventory offline; the signed target review
+recomputes its registry digest. The actual linked Core provider, real archive
+reader and signed base target passed targeted verification (54 invocations
+in total including recovery regressions). A local Standard source binder
+now collects checked Git source fingerprints from the selected CLI and
+Cargo dep-info, with no authenticated historical-build or restore authority.
+The focused stock acceptance test is prepared for real Core capture,
+isolated data/file import and linked Digital Case migration review; its
+dedicated targeted CI has not yet run. See the owner plan for exact CI
+evidence.
+The independent recovery ledger now also requires one immutable Reviewed
+operation per physical restored database incarnation, with explicit
+non-destructive upgrade for older ledgers; targeted CI is pending.
+Current operator restore admission, retention execution, full recovery
+verification and explicitly authorized cutover remain open. Do not wait for
+broader e-commerce expansion or claim update rollback as data restoration.
 
 The earlier [prepared CLI installs](../modules/module-presets-plan.md#first-end-to-end-scenario)
 and [API pilot](../modules/module-presets-plan.md#84-digital-keys-and-accounting-in-one-table)
@@ -121,7 +150,7 @@ provide regression cases. Repeat them together on the resulting build.
 ## Functional MVP
 
 Use the [two pilot manifests](../modules/module-presets-plan.md#current-pilot-and-digital-case)
-for Core (13 owners) and Digital Case (18).
+for Core (14 registered owners) and Digital Case (19).
 Run the embedded backend on PostgreSQL with transactional Outbox delivery.
 Keep the existing Magento storefront and deploy Next.js Admin separately.
 Use DigiSeller as a tenant-controlled adapter in Digital Case.

@@ -403,3 +403,220 @@ passport/archive, redirect refusal and forged success-response rejection.
 [Roundtrip 52228747667](https://github.com/RusTokRs/RusTok/actions/runs/52228747667) on `8e506f9` passed all 38 exact targeted invocations and scoped formatting, including stock CLI native parity, distinct missing archive/passport errors, redirect and malformed-response refusal without output. [Core 52228747895](https://github.com/RusTokRs/RusTok/actions/runs/52228747895) passed both jobs. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52228747667/artifacts/18024480135).
 Both shared-grid Admin clients and actual signed
 migration/exclusion admission remain open.
+
+Connected Admin review increment: selecting the exact catalog digest opens
+the same read-only module comparison in both shared-grid Admin clients. A
+typed `archive_sha256` route selector restores only the diagnostic selection,
+not privileged results; changing the digest closes the old result, and page
+navigation/refresh closes the review. The native mounted adapter obtains the
+trusted ModuleRegistry from the server-function context only after host Read
+admission; CSR and Next submit the canonical GraphQL document. Results
+distinguish absent always-on/optional, additional registered owners, unknown
+archived versions and actual version differences. Neither client provides a
+restore action based on this diagnostic. Existing targeted browser scenarios
+now check actual host denial/allowed comparison, exact query selection and
+native mounted parity; the existing Next wire test checks contradictory
+responses and typed error mapping. CI pending; migration-chain and explicit
+partial/full restore admission remain subsequent work.
+
+
+[Admin 52237018924](https://github.com/RusTokRs/RusTok/actions/runs/52237018924)
+on `f79e730` passed the Next package wire, grid, typecheck and lint checks;
+the exact Leptos owner and portable checks and CSR/hydrate check-only builds
+also passed. Actual Core SSR and embedded CSR code generation failed on the
+concrete shared review grid's nested async view layout (Rust query depth).
+The review-grid view is now erased at its own boundary, with the same
+bounded compiler recursion limit already used by other native Admin crates.
+The existing exact SSR grid fixture exercises the real review table and
+localized missing-owner row. No widget, authorization or review semantics
+changed. [Roundtrip 52237018906](https://github.com/RusTokRs/RusTok/actions/runs/52237018906)
+passed the existing targeted owner checks; I18n and repository rules passed.
+Repeat full Core Admin code generation and targeted Chromium evidence remain
+pending. The workspace-wide formatting failure was confined to concurrent
+Forum/Distribution changes, outside this increment.
+
+Pre-import migration-history review: the standalone archive CLI now derives
+a bounded checksum-bound history candidate against the exact selected archive
+and target manifest, exported inventory and owner source evidence before
+database creation. Full versus named partial exclusions use the same import
+policy and the later receipt-bound phase uses the same derivation. The
+linked migration owner exposes a separate read-only command that rechecks
+the requested archive/target identities, actual inventory digest, captured
+contributors, canonical prerequisites and exact pending step order using
+the existing restored planner. No database identity is invented and all
+execution/restore/serving flags stay false. The existing disposable
+forward-roundtrip extends full and partial review before database creation,
+wrong digest/mode/target/steps/authority refusal, preserved omitted owner
+history, newly unmet dependency refusal and exact later prepared-phase
+parity. Standard scope change, independently signed installed release
+admission and connected operator review/execution remain separate. [Roundtrip 52242961796](https://github.com/RusTokRs/RusTok/actions/runs/52242961796) on `220a5fe` passed all 38 exact targeted invocations and scoped formatting, including the real isolated PostgreSQL forward-roundtrip: full/named partial history review before import, preserved omitted-owner history, selected identity/ordered step/dependency refusal and equality to the later receipt-bound phase. The stock migration binary compiled; this profile exercises the linked planner and archive command, not a separate invocation of the new stock migration CLI subcommand. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52242961796/artifacts/18027939630).
+Repository rules passed; global formatting reported only unrelated Forum/Distribution files. Signed installed target and connected operator admission are still pending.
+
+Signed target history review increment: the existing exact archive history
+candidate now retains the complete actual observed target module roster and
+rejects contradictory exclusions, missing target migration contributors and
+a registry classification inconsistent with the reviewed declaration.
+The explicit-target Installer CLI optionally joins the candidate, separately
+selected archive/manifest/acknowledgement, signed release receipt and actual
+linked registry/inventory in one read-only observation. The signed composition
+and inventory are checked first; the candidate roster must match every linked
+module including owners without migrations. The same canonical restored
+planner checks captured journal and pending steps. The exact selected raw
+manifest digest is not conflated with the signed host composition hash.
+No candidate self-signature, current operator authorization, source
+provenance, import, execution or serving is claimed. Targeted fixtures
+exercise actual signed linked Core receipt, altered/omitted non-migrating
+Cache and exact selector refusal, plus the real offline full/partial
+PostgreSQL history review. Core currently links Flex schema contributor
+migrations even when Flex is not registered as a native module; this
+separate composition/data-owner mismatch is surfaced, not bypassed, and
+requires an independently admitted schema-only ownership or corrected
+composition contract before history review can succeed on that target.
+CI evidence pending.
+
+[Admin 52242041625](https://github.com/RusTokRs/RusTok/actions/runs/52242041625)
+on `51cd58a` passed both exact owner jobs, including actual Core SSR code
+generation, and five of six real Chromium cases. Embedded Leptos CSR review
+and separately mounted native authority/roster parity passed, as did both
+schedule and manual cases. The external Next review returned an admitted
+report and rendered its complete-membership message; the test incorrectly
+looked for a named table rather than the shared DataTableStatic's named
+scrollable region containing its semantic table. The targeted browser
+locator now follows the existing widget contract and additionally checks
+the exact ordered module slugs from the actual API in both clients.
+No widget, transport, result, or authority contract is changed.
+
+[Admin 52249435701](https://github.com/RusTokRs/RusTok/actions/runs/52249435701) on `5ec5363` passed both exact owner jobs (including actual compiled Core SSR registration) and all six real Chromium scenarios (54.5 s). Both existing shared grids displayed the exact ordered archive module comparison; the mounted native review, host permission refusal, URL/cursor selection, schedule and manual request replay/cancellation passed. The independent PostgreSQL assertions verified 26 unchanged archives, two schedule revisions, two manual requests, and no claims or publications. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52249435701/artifacts/18034825253).
+
+Shared-schema contributor increment: existing reduced Core intentionally
+includes Flex's attached/historical schema even without `mod-flex`. The
+canonical migration composition now explicitly declares this shared-schema
+contributor and includes the declaration in the signed export digest; no
+SQL, applied migration owner/name/order, runtime registration or feature
+selection changes. The archive evidence retains the contributor roster and
+the declaration, and the target review distinguishes registered modules,
+source historical shared-schema history and actual target shared-schema
+contributors. Historical archives lacking the declaration are accounted
+for only by explicit reviewed target declaration plus identical applied
+contributor/fingerprint history. The linked migration owner independently
+derives and compares the exact absent-but-declared roster; unexplained
+contributors and schema-only optional exceptions fail closed. The existing
+signed Installer fixture now requires success on its real Core composition
+with explicit Flex schema and refusal of altered/invented/excluded schema
+rosters, while the physical roundtrip additionally captures a historical
+archive without standalone shared-schema module, requires explicit target
+declaration, rejects unexplained/forged contributor before database
+creation, imports a fresh target and migrates and verifies retained rows,
+journal and object. Targeted CI passed as recorded below. Removing a previously registered
+optional module while retaining its active shared schema is still a
+separate policy decision; no serving or current restore authority.
+
+[Installer CLI 52247636690](https://github.com/RusTokRs/RusTok/actions/runs/52247636690)
+on `148fe8d` passed 16 exact targeted invocations, stock Core CLI base
+signed target and status dispatch, disposable PostgreSQL and scoped
+formatting. The combined target test verified exact signed target
+membership refusal for a substituted/omitted Cache and correctly refused
+the then-undeclared Flex contributor. The shared-schema increment above
+replaces that conservative refusal only with an explicit canonical migration
+owner declaration, which still requires fresh targeted verification.
+[Roundtrip 52247636666](https://github.com/RusTokRs/RusTok/actions/runs/52247636666)
+on `148fe8d` also passed all 38 exact targeted invocations and scoped
+formatting, including the complete/partial roster and missing-contributor
+checks, actual forward restore, and connected capture/regression paths.
+[Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52247636666/artifacts/18031807905).
+Global formatting remained confined to concurrent Forum/Distribution files.
+
+[Roundtrip 52251676681](https://github.com/RusTokRs/RusTok/actions/runs/52251676681) on `f5edd6a` passed all 38 exact targeted invocations and scoped formatting. The historical schema-only fixture verified fresh isolated import and two forward steps, preserved original rows, journal timestamps and object hash, and refused unexplained or forged contributors before database creation. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52251676681/artifacts/18031924272).
+[Installer CLI 52251676752](https://github.com/RusTokRs/RusTok/actions/runs/52251676752) on `f5edd6a` passed all 16 exact invocations, including the actual linked Core signed history review with Flex schema-only, contradictory roster and named exclusion refusal, stock base inspection/status dispatch against disposable PostgreSQL, and scoped formatting. The combined review was exercised by the linked owner test, not a standalone stock combined-command invocation.
+Global formatting 52251676759 reported only concurrent Forum/Distribution paths; no Backup or Installer formatting failures. Connected restore admission and changed Standard binding pre-import remain open.
+
+Changed Standard pre-import increment: the exact history request now binds
+both installation declarations. Explicit full/named-partial scope modes in
+the archive CLI reuse the existing receipt-bound derivation and the linked
+migration and independently signed Installer target reviews recompute the
+declarations before invoking the canonical scope planner. Historical marker
+retained, fresh-only target marker deferred, only data steps pending; no DB
+connection or authority. The physical forward test captures a second
+synthetic-owner source database whose original marker was actually committed
+by fresh StepRunner execution, reviews scoped-to-scoped and scoped-to-unmarked
+before destination creation, tests named partial and wrong mode/forged
+marker/step refusal, and compares unmarked-to-scoped review with later
+receipt-bound scope request. The signed Installer owner test uses actual
+linked Core with a synthetic predecessor and one real pending leaf step;
+this does not prove real stock-to-stock capture or standalone combined CLI
+execution. Targeted CI passed.
+
+[Roundtrip 52307134424](https://github.com/RusTokRs/RusTok/actions/runs/52307134424) on `34c0707` passed all 38 exact targeted invocations and scoped formatting. The disposable PostgreSQL fixture captured the original scope marker through the real fresh StepRunner; archive pre-import review preserved that row and timestamp, deferred the new marker, derived two pending data steps, checked named partial and wrong-mode/forged binding/steps refusal, and matched the later receipt-bound unmarked-to-scoped plan without creating a database during review. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52307134424/artifacts/18055553434).
+[Installer CLI 52307134350](https://github.com/RusTokRs/RusTok/actions/runs/52307134350) on `34c0707` passed all 16 exact targeted invocations, including the separately signed actual linked Core review against a synthetic predecessor marker and an actual pending migration, exact old/deferred markers, rehashed contradiction refusal, stock base inspection/status and scoped formatting. This does not establish stock-to-stock captured source or standalone combined-command execution.
+Repository Rules 52307134384 passed; global formatting 52307134387 reported only the concurrent Forum/Distribution paths. Connected current operator admission and stock-to-stock proof remain open.
+
+Stock evidence collection increment: the linked Installer CLI now exposes
+an explicit-target offline composition observation returning exact
+archive-compatible registry pages and migration export bytes, digests,
+shared-schema contributor roster and false authority flags. The existing
+signed target inspection independently recomputes the identical registry
+digest; unexplained migration owners, empty native registry and unsupported
+profiles refuse. Canonical export serialization is shared with the migration
+owner. The existing targeted Installer test exercises the actual linked Core
+observer, repeated byte equality, stock signed target parity, and the real
+archive identity reader as a test-only dependency. It deliberately uses a
+fixture journal and does not pretend to authenticate the source or restore
+from two actual stock distributions. Targeted CI passed.
+
+[Installer CLI 52372034585](https://github.com/RusTokRs/RusTok/actions/runs/52372034585) on `27c25a3` passed all 16 exact targeted invocations and scoped formatting, including actual linked Core offline observation, deterministic exact registry/plan bytes and hashes, real archive reader and migration-name preview, signed target parity, empty registry and unsupported-option refusal, explicit-target descriptor, and stock signed base CLI dispatch. The observed journal is a fixture, not a physical stock capture; standalone observer and combined-command subprocess evidence remain separate.
+[Roundtrip 52372034691](https://github.com/RusTokRs/RusTok/actions/runs/52372034691) on `27c25a3` passed all 38 exact targeted invocations and scoped formatting, including actual isolated PostgreSQL and Local Storage forward/retry/partial regressions and stock migration exporter/review. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52372034691/artifacts/18085060075).
+Repository Rules 52372034679 passed; global formatting 52372034717 reported only concurrent Forum/Distribution paths.
+
+Local source binding increment: `xtask migrations bind-observed-inventory`
+runs the selected Standard CLI offline, validates the registry/inventory
+bytes, observes the adjacent Cargo dep-info and checks the exact Git checkout
+before and after fingerprinting, comparing the compiler-observed tracked
+files byte-for-byte and by mode with Git. Every migration requires a unique
+observed local Rust source and checked links. The feature-derived Standard marker
+implementation is isolated from unrelated composition sources; its name,
+execution and order are unchanged. The report is compatible with the
+archive's existing local-source reader, retains the exact observation
+strings, and has no restore/serving authority or historical compiler-read
+attestation. Consolidation equivalence and signature gates are unchanged.
+The focused stock acceptance script and ignored archive integration test
+now prepare fresh independently compiled Core and Digital Case CLIs and
+migrators, validate the actual migration journal against the Core inventory,
+capture a tenant row and permanent object, review the target before import,
+restore the original data and file to the independent fixture cluster and
+repeat the receipt-bound review through the actual Digital Case migrator.
+They require the original journal timestamps, exclusion of post-capture
+changes, a retained source marker, a deferred target marker, matching
+pending data steps and no serving/migration authority. The dedicated
+[CI entrypoint](../../../../scripts/verify/verify-backup-stock-composition.sh)
+is implemented but has not yet been scheduled or executed. Existing
+Roundtrip regressions also compile the new ignored stock test. Signed
+target execution, independent recovery verification and connected serving
+admission remain subsequent gates.
+
+[Roundtrip 52488953580](https://github.com/RusTokRs/RusTok/actions/runs/52488953580)
+on `5bbb631` passed 38 exact targeted invocations and scoped formatting,
+including physical PostgreSQL/Local Storage, owner APIs, signed isolated
+migration regressions and stock Standard review. The new stock integration
+test compiled but was not invoked; the dedicated profile and four exact
+source-binder tests have not run. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52488953580/artifacts/18130803161).
+Repository Rules 52488954052 passed; global formatting 52488953483
+reported only concurrent Forum/Distribution paths.
+
+Independent target admission increment: the durable Reviewed checkpoint
+now binds one immutable operation to a physical database incarnation using
+a checked unique constraint on cluster system identifier + database OID.
+The exact retry remains stable; distinct requests cannot take over the
+same target, including Verified. An existing independently provisioned
+ledger requires explicit pre-claim upgrade, checking and refusing duplicate
+history before adding the constraint. Missing, invalid or substituted
+constraint refuses recovery writes and status; the read also requires its
+Reviewed digest to equal the immutable request. Extend the existing exact
+real PostgreSQL operation ledger test to compete between different
+operation/actor/archive identities, reject a renamed alias and terminal
+takeover, prove a different real target can be claimed, exercise clean
+history upgrade and ambiguous-history refusal in a second disposable
+control database through the actual confirmed control CLI, and verify
+retained timestamps, raw uniqueness and contradictory Reviewed evidence
+refusal. No connected current
+operator grant, execution permit issuer, target deployment or cutover.
+Targeted CI pending.

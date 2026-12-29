@@ -297,9 +297,7 @@ async fn cross_category_topic_merge_transfers_published_reply_counters_once() ->
         .collect::<BTreeSet<_>>()
     );
 
-    let replay = service
-        .merge_topic(target_topic_id, admin, input)
-        .await?;
+    let replay = service.merge_topic(target_topic_id, admin, input).await?;
     assert_eq!(replay, merged);
     assert_category_counters(&db, tenant_id, source_category_id, 0, 0).await?;
     assert_category_counters(&db, tenant_id, target_category_id, 1, 3).await?;

@@ -17,7 +17,9 @@ type TestResult<T> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
 #[tokio::test]
 async fn sqlite_category_writes_are_atomic_with_translations() -> TestResult<()> {
     let db = setup_sqlite().await?;
-    let service = CategoryService::new(db.clone());
+    let service = CategoryService::new(db.clone()).with_taxonomy_port(
+        rustok_distribution::in_process_forum_taxonomy_port(db.clone()),
+    );
     let tenant_id = Uuid::new_v4();
     let storage = rustok_api::StorageScope::try_from(tenant_id)?;
 
@@ -240,7 +242,9 @@ END
 async fn sqlite_category_topic_policy_is_atomic_with_category_create_and_update() -> TestResult<()>
 {
     let db = setup_sqlite().await?;
-    let service = CategoryService::new(db.clone());
+    let service = CategoryService::new(db.clone()).with_taxonomy_port(
+        rustok_distribution::in_process_forum_taxonomy_port(db.clone()),
+    );
     let tenant_id = Uuid::new_v4();
 
     execute(

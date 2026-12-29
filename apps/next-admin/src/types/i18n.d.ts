@@ -504,6 +504,56 @@ export type AppMessageKey =
   | 'backup.refresh'
   | 'backup-registered'
   | 'backup.registered'
+  | 'backup-review-close'
+  | 'backup.review.close'
+  | 'backup-review-complete'
+  | 'backup.review.complete'
+  | 'backup-review-declared'
+  | 'backup.review.declared'
+  | 'backup-review-different'
+  | 'backup.review.different'
+  | 'backup-review-equal'
+  | 'backup.review.equal'
+  | 'backup-review-extra'
+  | 'backup.review.extra'
+  | 'backup-review-incomplete'
+  | 'backup.review.incomplete'
+  | 'backup-review-invalid'
+  | 'backup.review.invalid'
+  | 'backup-review-loading'
+  | 'backup.review.loading'
+  | 'backup-review-membership'
+  | 'backup.review.membership'
+  | 'backup-review-migrations'
+  | 'backup.review.migrations'
+  | 'backup-review-missing-optional'
+  | 'backup.review.missing.optional'
+  | 'backup-review-missing-required'
+  | 'backup.review.missing.required'
+  | 'backup-review-module'
+  | 'backup.review.module'
+  | 'backup-review-not-comparable'
+  | 'backup.review.not.comparable'
+  | 'backup-review-not-found'
+  | 'backup.review.not.found'
+  | 'backup-review-note'
+  | 'backup.review.note'
+  | 'backup-review-open'
+  | 'backup.review.open'
+  | 'backup-review-passport'
+  | 'backup.review.passport'
+  | 'backup-review-present'
+  | 'backup.review.present'
+  | 'backup-review-relation'
+  | 'backup.review.relation'
+  | 'backup-review-source'
+  | 'backup.review.source'
+  | 'backup-review-target'
+  | 'backup.review.target'
+  | 'backup-review-title'
+  | 'backup.review.title'
+  | 'backup-review-unknown'
+  | 'backup.review.unknown'
   | 'backup-schedule'
   | 'backup.schedule'
   | 'backup-schedule-conflict'
@@ -4792,6 +4842,56 @@ export interface AppMessageArgs {
   'backup.refresh'?: Record<string, never>;
   'backup-registered'?: Record<string, never>;
   'backup.registered'?: Record<string, never>;
+  'backup-review-close'?: Record<string, never>;
+  'backup.review.close'?: Record<string, never>;
+  'backup-review-complete'?: Record<string, never>;
+  'backup.review.complete'?: Record<string, never>;
+  'backup-review-declared'?: Record<string, never>;
+  'backup.review.declared'?: Record<string, never>;
+  'backup-review-different'?: Record<string, never>;
+  'backup.review.different'?: Record<string, never>;
+  'backup-review-equal'?: Record<string, never>;
+  'backup.review.equal'?: Record<string, never>;
+  'backup-review-extra'?: Record<string, never>;
+  'backup.review.extra'?: Record<string, never>;
+  'backup-review-incomplete'?: Record<string, never>;
+  'backup.review.incomplete'?: Record<string, never>;
+  'backup-review-invalid'?: Record<string, never>;
+  'backup.review.invalid'?: Record<string, never>;
+  'backup-review-loading'?: Record<string, never>;
+  'backup.review.loading'?: Record<string, never>;
+  'backup-review-membership'?: Record<string, never>;
+  'backup.review.membership'?: Record<string, never>;
+  'backup-review-migrations'?: Record<string, never>;
+  'backup.review.migrations'?: Record<string, never>;
+  'backup-review-missing-optional'?: Record<string, never>;
+  'backup.review.missing.optional'?: Record<string, never>;
+  'backup-review-missing-required'?: Record<string, never>;
+  'backup.review.missing.required'?: Record<string, never>;
+  'backup-review-module'?: Record<string, never>;
+  'backup.review.module'?: Record<string, never>;
+  'backup-review-not-comparable'?: Record<string, never>;
+  'backup.review.not.comparable'?: Record<string, never>;
+  'backup-review-not-found'?: Record<string, never>;
+  'backup.review.not.found'?: Record<string, never>;
+  'backup-review-note'?: Record<string, never>;
+  'backup.review.note'?: Record<string, never>;
+  'backup-review-open'?: Record<string, never>;
+  'backup.review.open'?: Record<string, never>;
+  'backup-review-passport'?: Record<string, never>;
+  'backup.review.passport'?: Record<string, never>;
+  'backup-review-present'?: Record<string, never>;
+  'backup.review.present'?: Record<string, never>;
+  'backup-review-relation'?: Record<string, never>;
+  'backup.review.relation'?: Record<string, never>;
+  'backup-review-source'?: Record<string, never>;
+  'backup.review.source'?: Record<string, never>;
+  'backup-review-target'?: Record<string, never>;
+  'backup.review.target'?: Record<string, never>;
+  'backup-review-title'?: Record<string, never>;
+  'backup.review.title'?: Record<string, never>;
+  'backup-review-unknown'?: Record<string, never>;
+  'backup.review.unknown'?: Record<string, never>;
   'backup-schedule'?: Record<string, never>;
   'backup.schedule'?: Record<string, never>;
   'backup-schedule-conflict'?: Record<string, never>;
@@ -9081,6 +9181,56 @@ export interface AppMessages {
   'backup.refresh': Record<string, never>;
   'backup-registered': Record<string, never>;
   'backup.registered': Record<string, never>;
+  'backup-review-close': Record<string, never>;
+  'backup.review.close': Record<string, never>;
+  'backup-review-complete': Record<string, never>;
+  'backup.review.complete': Record<string, never>;
+  'backup-review-declared': Record<string, never>;
+  'backup.review.declared': Record<string, never>;
+  'backup-review-different': Record<string, never>;
+  'backup.review.different': Record<string, never>;
+  'backup-review-equal': Record<string, never>;
+  'backup.review.equal': Record<string, never>;
+  'backup-review-extra': Record<string, never>;
+  'backup.review.extra': Record<string, never>;
+  'backup-review-incomplete': Record<string, never>;
+  'backup.review.incomplete': Record<string, never>;
+  'backup-review-invalid': Record<string, never>;
+  'backup.review.invalid': Record<string, never>;
+  'backup-review-loading': Record<string, never>;
+  'backup.review.loading': Record<string, never>;
+  'backup-review-membership': Record<string, never>;
+  'backup.review.membership': Record<string, never>;
+  'backup-review-migrations': Record<string, never>;
+  'backup.review.migrations': Record<string, never>;
+  'backup-review-missing-optional': Record<string, never>;
+  'backup.review.missing.optional': Record<string, never>;
+  'backup-review-missing-required': Record<string, never>;
+  'backup.review.missing.required': Record<string, never>;
+  'backup-review-module': Record<string, never>;
+  'backup.review.module': Record<string, never>;
+  'backup-review-not-comparable': Record<string, never>;
+  'backup.review.not.comparable': Record<string, never>;
+  'backup-review-not-found': Record<string, never>;
+  'backup.review.not.found': Record<string, never>;
+  'backup-review-note': Record<string, never>;
+  'backup.review.note': Record<string, never>;
+  'backup-review-open': Record<string, never>;
+  'backup.review.open': Record<string, never>;
+  'backup-review-passport': Record<string, never>;
+  'backup.review.passport': Record<string, never>;
+  'backup-review-present': Record<string, never>;
+  'backup.review.present': Record<string, never>;
+  'backup-review-relation': Record<string, never>;
+  'backup.review.relation': Record<string, never>;
+  'backup-review-source': Record<string, never>;
+  'backup.review.source': Record<string, never>;
+  'backup-review-target': Record<string, never>;
+  'backup.review.target': Record<string, never>;
+  'backup-review-title': Record<string, never>;
+  'backup.review.title': Record<string, never>;
+  'backup-review-unknown': Record<string, never>;
+  'backup.review.unknown': Record<string, never>;
   'backup-schedule': Record<string, never>;
   'backup.schedule': Record<string, never>;
   'backup-schedule-conflict': Record<string, never>;

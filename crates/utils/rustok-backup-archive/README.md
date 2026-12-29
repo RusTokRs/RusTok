@@ -277,7 +277,8 @@ a proposed target composition.
 - `migration-plan.json`: exact exported migration-owner inventory from
   `export-migration-plan`.
 - `migration-source-report.json`: the matching canonical report from
-  [`xtask migrations bind-inventory`](../../../xtask/README.md#migration-consolidation-commands),
+  [`xtask migrations bind-inventory`](../../../xtask/README.md#migration-consolidation-commands)
+  or [`bind-observed-inventory`](../../../xtask/README.md#bind-one-observed-standard-backup-composition),
   including the exported inventory hash, per-step declaration and local
   source input digest. Both files are required when the source report is
   supplied. The archive tool checks exact inventory and declaration binding,
@@ -1054,3 +1055,106 @@ databases refusing connections. The new target must preserve historical
 journal rows and object hashes, apply only the two reviewed new migrations,
 and exclude later source data and objects. The original source and control
 publication must survive unchanged. [Roundtrip 52116387575](https://github.com/RusTokRs/RusTok/actions/runs/52116387575) on `88e5dbb` passed all 29 exact invocations and scoped formatting, including the cold-restore receipt (2 captured journal rows, 4 restored rows, 2 verified objects, unchanged original publication and source, no serving authority). [Roundtrip 52117187064](https://github.com/RusTokRs/RusTok/actions/runs/52117187064) on `e9efc3c` repeated the same successful proof among all 30 exact invocations. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52117187064/artifacts/17978893873). This does not authorize serving, cutover or production recovery.
+
+## Review exact migration history before creating a restore database
+
+For the same installation-schema declaration, prepare the complete historical
+journal, contributing source owners, named optional exceptions, exact target
+inventory digest and pending ordered migrations without restoring a database
+or writing any Storage object. Use the selected archive's independently
+known SHA-256 and exported target evidence:
+
+```sh
+rustok-backup-archive preview-restored-history --full --archive-sha256 <archive-sha256> \
+  backup.tar target/modules.toml target/migration-plan.json target > history-candidate.json
+```
+
+For a deliberately incomplete composition, replace `--full` with
+`--partial` and append every distinct missing optional module slug after the
+target evidence directory. The existing reviewed import policy refuses
+required owners and retained dependencies, retains all historical journal
+rows including omitted owners, and never infers absent data. The same
+source/target registry, contributor and local migration source checks now
+feed both this diagnostic candidate and the later receipt-bound migration
+request. Unsupported layout change, changed Standard binding (separate
+scope workflow), missing/unaccounted history and unsupported pending
+nontransactional migration refuse this ordinary review.
+
+For a changed Standard composition, use `--standard-scope-full` or
+`--standard-scope-partial` instead. The latter still requires the exact
+named optional exclusions. The independently known archive digest and
+target evidence are required as above. The candidate checksum binds both
+original and target installation declarations, the complete captured
+history, and only pending data steps. Retain the old platform marker if
+present, do not run the new fresh-only marker. The linked reviewer
+independently computes both declarations, deferred marker, exact pending
+data migrations and prerequisites. Unchanged declarations in explicit
+scope mode and Standard/Iggy conversions are refused. This is diagnostic
+only; the existing receipt-bound `prepare-standard-scope-review` and signed
+isolated execution remain separate.
+
+The candidate is not an operational request: no isolated database identity
+exists yet, and execution/restore/serving flags are false. Acknowledgement
+binds its contents but is not a signature. Run the target's linked
+`rustok-migrate review-restored-history` with independently selected archive
+and target manifest digests (see [migration review](../rustok-migrations/README.md#review-restored-history-before-import)).
+Only the linked migration owner can verify actual prerequisites and ordered
+pending steps; do not treat the offline candidate alone as proof.
+Require independent [signed target inspection](../rustok-installer-cli/README.md#inspect-a-signed-backup-target),
+current operator authority, source provenance, data/schema checks and the
+subsequent isolated receipt-bound migration before serving. [Roundtrip 52242961796](https://github.com/RusTokRs/RusTok/actions/runs/52242961796) on `220a5fe` passed all 38 exact targeted invocations and scoped formatting, including the real isolated PostgreSQL forward-roundtrip: full/named partial history review before import, preserved omitted-owner history, selected identity/ordered step/dependency refusal and equality to the later receipt-bound phase. The stock migration binary compiled; this profile exercises the linked planner and archive command, not a separate invocation of the new stock migration CLI subcommand. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52242961796/artifacts/18027939630).
+
+The candidate now retains the complete target registry roster, including
+non-migration modules, using the same validated owner identity report as
+the post-import derivation. Target registry always-on classification must
+agree with the target declaration. Use
+[the signed target history inspection](../rustok-installer-cli/README.md#bind-a-reviewed-archive-history-to-the-signed-target)
+to compare that roster and canonical migration chain with the actual
+compiled distribution and independently signed target receipt. This remains
+read-only evidence, not an import or serving permit.
+
+### Shared schema without a standalone module
+
+The target export can explicitly declare a contributor whose schema is part
+of the installation even when the standalone runtime is absent. Core's
+Flex attached/historical schema is such a case. The source archive retains
+its exact applied contributor history; a historical export without the new
+marker can be compared to a newer target only when that target explicitly
+accounts for the owner and all applied identities and source fingerprints
+match. The reviewed report separates the actual registered module roster,
+source and target shared-schema contributors, and named optional exclusions.
+The linked migration owner independently re-derives the shared-schema list
+from the signed target inventory; any unexplained contributor or attempt to
+exclude retained shared schema fails. No module is installed or enabled by
+this diagnostic. Removing a previously registered optional runtime while
+retaining its schema remains a separate admission policy.
+
+[Roundtrip 52251676681](https://github.com/RusTokRs/RusTok/actions/runs/52251676681) on `f5edd6a` passed all 38 exact targeted invocations and scoped formatting. The historical schema-only fixture verified fresh isolated import and two forward steps, preserved original rows, journal timestamps and object hash, and refused unexplained or forged contributors before database creation. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52251676681/artifacts/18031924272).
+
+[Roundtrip 52307134424](https://github.com/RusTokRs/RusTok/actions/runs/52307134424) on `34c0707` passed all 38 exact targeted invocations and scoped formatting. The disposable PostgreSQL fixture captured the original scope marker through the real fresh StepRunner; archive pre-import review preserved that row and timestamp, deferred the new marker, derived two pending data steps, checked named partial and wrong-mode/forged binding/steps refusal, and matched the later receipt-bound unmarked-to-scoped plan without creating a database during review. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52307134424/artifacts/18055553434).
+
+The actual source and intended target binary can now supply the same
+`module-registry.json` and `migration-plan.json` file contents before the
+application database is available. Use
+[offline linked composition observation](../rustok-installer-cli/README.md#observe-the-linked-backup-composition-offline)
+and compare the hashes; the pages contain only compiled native membership,
+not tenant enablement. The archive reader still needs an independently
+bound local migration source report to review applied source identity.
+For a freshly built Standard CLI, the
+[local source binder](../../../xtask/README.md#bind-one-observed-standard-backup-composition)
+now produces the ordered `migration-source-report.json` from the selected
+binary, its Cargo dep-info and exact Git source. Its nested `observation`
+contains the corresponding exact plan and registry bytes; do not reserialize
+either string. It requires complete unique local source-link coverage and
+reports historical compiler reads and transitive build-input verification
+as unverified. The [focused stock acceptance entrypoint](../../../scripts/verify/verify-backup-stock-composition.sh)
+builds the real selected CLIs and migrators together, then runs the exact
+ignored `stock_core_archive_imports_and_reviews_on_digital_case` integration
+test against two independent fixture PostgreSQL 16 clusters. It requires a
+fresh Core journal, real archive data and file restoration, and matching
+read-only Digital Case pre-import and receipt-bound reviews. Dedicated
+targeted CI is pending; no local report alone establishes a physical recovery
+result, and this fixture does not issue a signed migration or serving permit.
+
+[Installer CLI 52372034585](https://github.com/RusTokRs/RusTok/actions/runs/52372034585) on `27c25a3` passed all 16 exact targeted invocations and scoped formatting, including actual linked Core offline observation, deterministic exact registry/plan bytes and hashes, real archive reader and migration-name preview, signed target parity, empty registry and unsupported-option refusal, explicit-target descriptor, and stock signed base CLI dispatch. The observed journal is a fixture, not a physical stock capture; standalone observer and combined-command subprocess evidence remain separate.
+[Roundtrip 52372034691](https://github.com/RusTokRs/RusTok/actions/runs/52372034691) on `27c25a3` passed all 38 exact targeted invocations and scoped formatting, including actual isolated PostgreSQL and Local Storage forward/retry/partial regressions and stock migration exporter/review. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52372034691/artifacts/18085060075).

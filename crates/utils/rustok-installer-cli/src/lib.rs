@@ -901,6 +901,12 @@ impl CommandProvider for InstallerCommandProvider {
             .with_explicit_target(),
             CommandDescriptor::new(
                 "install",
+                "observe-backup-composition",
+                "Export exact linked registry and migration inventory without database access",
+            )
+            .with_explicit_target(),
+            CommandDescriptor::new(
+                "install",
                 "inspect-backup-target",
                 "Compare a signed target release to the linked recovery migration inventory without database access",
             )
@@ -1016,6 +1022,9 @@ impl CommandProvider for InstallerCommandProvider {
     async fn execute(&self, request: CommandRequest) -> CliCoreResult<CommandOutcome> {
         match (request.namespace.as_str(), request.name.as_str()) {
             ("install", "plan") => return install_plan_command(&request.args),
+            ("install", "observe-backup-composition") => {
+                return backup_target::observe_command(&request.args);
+            }
             ("install", "inspect-backup-target") => {
                 return backup_target::inspect_command(&request.args);
             }
@@ -2313,6 +2322,512 @@ mod tests {
         assert_eq!(outcome.data["event_delivery"], "outbox");
         assert!(!outcome.data.to_string().contains(&public_key));
         assert!(!outcome.data.to_string().contains(&receipt.signature));
+        assert_eq!(outcome.data["restore_authorized"], false);
+        assert!(outcome.data.get("history").is_none());
+
+        // Actual compiler-selected registry and migration inventory. This
+        // exercises the new combined read boundary, not a fabricated release
+        // or an alternate migration plan. Shared Flex schema is explicitly
+        // declared in Core even when the standalone module is not registered.
+        use rustok_migrations::{
+            InstallationSchema, MigrationOwner,
+            execution::{
+                CapturedMigration, RestoredHistoryCandidate, RestoredHistoryRequest,
+                RestoredTargetModule, assess_restored_installation_binding,
+            },
+        };
+        let inventory = InstallationSchema::Standard.inventory().unwrap();
+        let registry = rustok_distribution::build_registry();
+        // Observe the actual linked binary before signing or connecting to
+        // any database. The same bytes can feed the archive owner directly.
+        use sha2::{Digest, Sha256};
+        let observe_args = serde_json::json!({"options":{"event_delivery":"outbox"}});
+        let observed = provider
+            .execute(CommandRequest::new(
+                "install",
+                "observe-backup-composition",
+                observe_args.clone(),
+                false,
+            ))
+            .await
+            .unwrap();
+        let repeat = provider
+            .execute(CommandRequest::new(
+                "install",
+                "observe-backup-composition",
+                observe_args,
+                false,
+            ))
+            .await
+            .unwrap();
+        assert_eq!(observed.data, repeat.data);
+        let result = &observed.data;
+        assert_eq!(
+            result["composition_revision"],
+            outcome.data["composition_revision"]
+        );
+        assert_eq!(result["composition_hash"], outcome.data["composition_hash"]);
+        assert_eq!(result["target_inventory_sha256"], actual);
+        let plan_bytes = result["migration_plan_json"].as_str().unwrap().as_bytes();
+        let registry_bytes = result["module_registry_json"].as_str().unwrap().as_bytes();
+        assert_eq!(
+            plan_bytes,
+            rustok_migrations::execution::restored_inventory_json(&inventory)
+                .unwrap()
+                .as_bytes()
+        );
+        assert_eq!(hex::encode(Sha256::digest(plan_bytes)), actual);
+        assert_eq!(
+            result["module_registry_sha256"],
+            hex::encode(Sha256::digest(registry_bytes))
+        );
+        assert_eq!(
+            result["module_registry_sha256"],
+            outcome.data["module_registry_sha256"]
+        );
+        assert_eq!(
+            result["schema_only_contributors"],
+            outcome.data["schema_only_contributors"]
+        );
+        assert!(
+            rustok_installer_persistence::observe_backup_composition(
+                &rustok_installer::InstallComposition {
+                    revision: result["composition_revision"].as_str().unwrap().to_owned(),
+                    hash: result["composition_hash"].as_str().unwrap().to_owned(),
+                },
+                &rustok_core::ModuleRegistry::new(),
+                InstallEventDelivery::Outbox,
+            )
+            .is_err()
+        );
+        for key in [
+            "execution_authorized",
+            "restore_authorized",
+            "serving_authorized",
+        ] {
+            assert_eq!(result[key], false);
+        }
+        // Exercise the actual offline archive evidence reader, not a mirror.
+        // The journal here is a fixture of the actual linked inventory, not
+        // evidence of a physical source database or source code fingerprint.
+        let mut journal_rows: Vec<_> = inventory
+            .migrations()
+            .iter()
+            .map(|name| rustok_backup_archive::AppliedMigration {
+                version: name.clone(),
+                applied_at: 1,
+            })
+            .collect();
+        journal_rows.sort_by(|a, b| a.version.cmp(&b.version));
+        let journal = rustok_backup_archive::MigrationJournal::new(journal_rows).unwrap();
+        let evidence_dir = path.with_extension("offline-evidence");
+        std::fs::create_dir(&evidence_dir).unwrap();
+        std::fs::write(evidence_dir.join("module-registry.json"), registry_bytes).unwrap();
+        let observed_plan = evidence_dir.join("migration-plan.json");
+        std::fs::write(&observed_plan, plan_bytes).unwrap();
+        let evidence = rustok_backup_archive::IdentityEvidence::read(
+            &evidence_dir,
+            Some(&observed_plan),
+            &journal,
+        )
+        .unwrap()
+        .unwrap();
+        assert!(evidence.applied_migrations.is_none());
+        let observed_registry = evidence.module_registry.unwrap();
+        assert_eq!(
+            result["module_registry_sha256"],
+            observed_registry.report_sha256
+        );
+        assert_eq!(observed_registry.modules.len(), registry.list().len());
+        for (row, module) in observed_registry.modules.iter().zip(registry.list()) {
+            assert_eq!(row.slug, module.slug());
+            assert_eq!(row.version, module.version().to_string());
+            assert_eq!(row.kind == "core", registry.is_core(module.slug()));
+        }
+        let names =
+            rustok_backup_archive::preview_migration_names(&journal, &observed_plan).unwrap();
+        assert_eq!(names.target_inventory_sha256, actual);
+        assert!(names.target_not_applied.is_empty());
+        assert!(names.applied_missing_from_target.is_empty());
+        assert!(!names.migration_authorized);
+        std::fs::remove_dir_all(&evidence_dir).unwrap();
+        for invalid in [
+            serde_json::json!({"options":{}}),
+            serde_json::json!({"options":{"event_delivery":"unsupported"}}),
+            serde_json::json!({"options":{"event_delivery":"outbox","archive_sha256":"wrong"}}),
+            serde_json::json!({"options":{"event_delivery":"outbox"},"positionals":["foreign"]}),
+        ] {
+            assert!(
+                provider
+                    .execute(CommandRequest::new(
+                        "install",
+                        "observe-backup-composition",
+                        invalid,
+                        false,
+                    ))
+                    .await
+                    .is_err()
+            );
+        }
+        if !InstallationSchema::Iggy.is_compiled() {
+            assert!(
+                provider
+                    .execute(CommandRequest::new(
+                        "install",
+                        "observe-backup-composition",
+                        serde_json::json!({"options":{"event_delivery":"iggy"}}),
+                        false
+                    ))
+                    .await
+                    .is_err()
+            );
+        }
+        assert!(!observed.data.to_string().contains(&public_key));
+        assert!(!observed.data.to_string().contains(&receipt.signature));
+
+        let mut captured = inventory
+            .entries()
+            .iter()
+            .map(|entry| CapturedMigration {
+                version: entry.migration.clone(),
+                applied_at: 1,
+                owner: entry.owner.clone(),
+            })
+            .collect::<Vec<_>>();
+        captured.sort_by(|a, b| a.version.cmp(&b.version));
+        let target_modules = registry
+            .list()
+            .into_iter()
+            .map(|module| RestoredTargetModule {
+                slug: module.slug().to_owned(),
+                version: module.version().to_string(),
+                always_on: registry.is_core(module.slug()),
+            })
+            .collect();
+        let schema_only_contributors: Vec<_> = inventory
+            .schema_only_contributors()
+            .iter()
+            .filter(|slug| !registry.contains(slug))
+            .cloned()
+            .collect();
+        assert_eq!(inventory.schema_only_contributors(), ["flex"]);
+        if !registry.contains("flex") {
+            assert_eq!(schema_only_contributors, ["flex"]);
+        }
+        let candidate = RestoredHistoryCandidate::new(RestoredHistoryRequest {
+            archive_sha256: "a".repeat(64),
+            target_manifest_sha256: "b".repeat(64),
+            import_acknowledgement_sha256: "c".repeat(64),
+            target_inventory_sha256: actual.clone(),
+            installation_binding: assess_restored_installation_binding(
+                captured.iter().map(|row| row.version.as_str()),
+                inventory.migrations().iter().map(String::as_str),
+            )
+            .unwrap(),
+            target_modules,
+            source_schema_only_contributors: schema_only_contributors.clone(),
+            target_schema_only_contributors: schema_only_contributors.clone(),
+            captured,
+            excluded_modules: vec![],
+            steps: vec![],
+        })
+        .unwrap();
+        let candidate_path = path.with_extension("history.json");
+        let history_args = |candidate: &RestoredHistoryCandidate| {
+            std::fs::write(&candidate_path, serde_json::to_vec(candidate).unwrap()).unwrap();
+            let mut selected = args(&actual, "outbox");
+            selected["options"]["history_candidate"] = serde_json::json!(candidate_path);
+            selected["options"]["archive_sha256"] =
+                serde_json::json!(candidate.request.archive_sha256);
+            selected["options"]["target_manifest_sha256"] =
+                serde_json::json!(candidate.request.target_manifest_sha256);
+            selected["options"]["acknowledge"] =
+                serde_json::json!(candidate.acknowledgement_sha256);
+            selected
+        };
+        let selected = history_args(&candidate);
+        let verified = provider
+            .execute(CommandRequest::new(
+                "install",
+                "inspect-backup-target",
+                selected.clone(),
+                false,
+            ))
+            .await
+            .unwrap();
+        assert_eq!(
+            verified.data["history"]["target_modules"],
+            serde_json::json!(candidate.request.target_modules)
+        );
+        assert_eq!(
+            verified.data["history"]["target_schema_only_contributors"],
+            serde_json::json!(schema_only_contributors)
+        );
+        assert_eq!(
+            verified.data["history"]["source_schema_only_contributors"],
+            serde_json::json!(schema_only_contributors)
+        );
+        assert_eq!(
+            verified.data["history"]["acknowledgement_sha256"],
+            candidate.acknowledgement_sha256
+        );
+        assert_eq!(
+            verified.data["history"]["migration_plan"]["pending"],
+            serde_json::json!([])
+        );
+        for key in [
+            "execution_authorized",
+            "restore_authorized",
+            "serving_authorized",
+        ] {
+            assert_eq!(verified.data[key], false);
+            assert_eq!(verified.data["history"][key], false);
+        }
+        // Exercise a changed-binding candidate with the actual signed linked
+        // Core target. Here the predecessor is deliberately synthetic; the
+        // physical historical archive test lives in Backup Roundtrip.
+        use rustok_migrations::execution::{
+            DeclaredInstallationBinding, InstallationBindingTransition, installation_binding,
+        };
+        let mut predecessor = candidate.request.clone();
+        predecessor
+            .captured
+            .retain(|row| !installation_binding(&row.version));
+        let pending = inventory.entries().iter().rev().find(|entry| {
+            !installation_binding(&entry.migration)
+                && entry.use_transaction != Some(false)
+                && !matches!(&entry.owner, MigrationOwner::Module {slug} if schema_only_contributors.contains(slug))
+                && !inventory.entries().iter().any(|dependent| dependent.after.contains(&entry.migration))
+        }).unwrap().migration.clone();
+        predecessor.captured.retain(|row| row.version != pending);
+        let past_marker = format!("m20250101_000000_bind_standard_scope_{}", "d".repeat(64));
+        assert!(!inventory.migrations().contains(&past_marker));
+        predecessor.captured.push(CapturedMigration {
+            version: past_marker.clone(),
+            applied_at: 123,
+            owner: MigrationOwner::Platform,
+        });
+        predecessor
+            .captured
+            .sort_by(|a, b| a.version.cmp(&b.version));
+        predecessor.steps = vec![pending.clone()];
+        predecessor.installation_binding = assess_restored_installation_binding(
+            predecessor.captured.iter().map(|row| row.version.as_str()),
+            inventory.migrations().iter().map(String::as_str),
+        )
+        .unwrap();
+        assert_eq!(
+            predecessor.installation_binding.transition,
+            InstallationBindingTransition::StandardScopeChange
+        );
+        let target_marker = match &predecessor.installation_binding.target {
+            DeclaredInstallationBinding::StandardScoped { marker } => Some(marker.clone()),
+            DeclaredInstallationBinding::Unmarked => None,
+            DeclaredInstallationBinding::Iggy => panic!("Standard inventory cannot be Iggy"),
+        };
+        let predecessor = RestoredHistoryCandidate::new(predecessor).unwrap();
+        let changed = provider
+            .execute(CommandRequest::new(
+                "install",
+                "inspect-backup-target",
+                history_args(&predecessor),
+                false,
+            ))
+            .await
+            .unwrap();
+        assert_eq!(
+            changed.data["history"]["installation_binding"]["transition"],
+            "standard_scope_change"
+        );
+        assert_eq!(
+            changed.data["history"]["migration_plan"]["pending"],
+            serde_json::json!([pending])
+        );
+        assert_eq!(
+            changed.data["history"]["migration_plan"]["retained_source_binding"]["version"],
+            past_marker
+        );
+        assert_eq!(
+            changed.data["history"]["migration_plan"]["retained_source_binding"]["applied_at"],
+            123
+        );
+        assert_eq!(
+            changed.data["history"]["migration_plan"]["deferred_target_binding"],
+            serde_json::json!(target_marker)
+        );
+        for key in [
+            "execution_authorized",
+            "restore_authorized",
+            "serving_authorized",
+        ] {
+            assert_eq!(changed.data[key], false);
+            assert_eq!(changed.data["history"][key], false);
+        }
+        let mut false_binding = predecessor.request.clone();
+        false_binding.installation_binding = candidate.request.installation_binding.clone();
+        let false_binding = RestoredHistoryCandidate::new(false_binding).unwrap();
+        assert!(
+            provider
+                .execute(CommandRequest::new(
+                    "install",
+                    "inspect-backup-target",
+                    history_args(&false_binding),
+                    false
+                ))
+                .await
+                .unwrap_err()
+                .to_string()
+                .contains("installation binding differs")
+        );
+        // Rehashing a candidate cannot withdraw the linked shared schema
+        // declaration or invent another unregistered contributor.
+        if !schema_only_contributors.is_empty() {
+            let mut omitted_schema = candidate.request.clone();
+            omitted_schema.target_schema_only_contributors.clear();
+            let omitted_schema = RestoredHistoryCandidate::new(omitted_schema).unwrap();
+            assert!(
+                provider
+                    .execute(CommandRequest::new(
+                        "install",
+                        "inspect-backup-target",
+                        history_args(&omitted_schema),
+                        false,
+                    ))
+                    .await
+                    .unwrap_err()
+                    .to_string()
+                    .contains("schema-only contributors differ")
+            );
+            let mut excluded_schema = candidate.request.clone();
+            excluded_schema.excluded_modules = schema_only_contributors.clone();
+            assert!(RestoredHistoryCandidate::new(excluded_schema).is_err());
+        }
+        let mut invented_schema = candidate.request.clone();
+        invented_schema
+            .target_schema_only_contributors
+            .push("unregistered_fixture".to_owned());
+        let invented_schema = RestoredHistoryCandidate::new(invented_schema).unwrap();
+        assert!(
+            provider
+                .execute(CommandRequest::new(
+                    "install",
+                    "inspect-backup-target",
+                    history_args(&invented_schema),
+                    false,
+                ))
+                .await
+                .unwrap_err()
+                .to_string()
+                .contains("schema-only contributors differ")
+        );
+        // Restore original private candidate before the remaining selector checks.
+        let selected = history_args(&candidate);
+        let mut wrong_archive = selected.clone();
+        wrong_archive["options"]["archive_sha256"] = serde_json::json!("d".repeat(64));
+        assert!(
+            provider
+                .execute(CommandRequest::new(
+                    "install",
+                    "inspect-backup-target",
+                    wrong_archive,
+                    false,
+                ))
+                .await
+                .unwrap_err()
+                .to_string()
+                .contains("pre-import candidate differs")
+        );
+        let mut incomplete = selected.clone();
+        incomplete["options"]
+            .as_object_mut()
+            .unwrap()
+            .remove("acknowledge");
+        assert!(
+            provider
+                .execute(CommandRequest::new(
+                    "install",
+                    "inspect-backup-target",
+                    incomplete,
+                    false,
+                ))
+                .await
+                .unwrap_err()
+                .to_string()
+                .contains("requires --history-candidate")
+        );
+        // Cache is in the signed composition but has no contributed migration
+        // in the selected inventory. A migration-only comparison cannot see
+        // its omission or a version substitution.
+        assert!(
+            !inventory
+                .entries()
+                .iter()
+                .any(|entry| matches!(&entry.owner,
+            MigrationOwner::Module {slug} if slug == "cache"))
+        );
+        let mut omitted = candidate.request.clone();
+        omitted
+            .target_modules
+            .retain(|module| module.slug != "cache");
+        omitted.excluded_modules.push("cache".to_owned());
+        let omitted = RestoredHistoryCandidate::new(omitted).unwrap();
+        assert!(
+            provider
+                .execute(CommandRequest::new(
+                    "install",
+                    "inspect-backup-target",
+                    history_args(&omitted),
+                    false,
+                ))
+                .await
+                .unwrap_err()
+                .to_string()
+                .contains("differs from signed linked registry")
+        );
+        let mut changed_version = candidate.request.clone();
+        changed_version
+            .target_modules
+            .iter_mut()
+            .find(|module| module.slug == "cache")
+            .unwrap()
+            .version = "999.0.0".to_owned();
+        let changed_version = RestoredHistoryCandidate::new(changed_version).unwrap();
+        assert!(
+            provider
+                .execute(CommandRequest::new(
+                    "install",
+                    "inspect-backup-target",
+                    history_args(&changed_version),
+                    false,
+                ))
+                .await
+                .unwrap_err()
+                .to_string()
+                .contains("differs from signed linked registry")
+        );
+        let mut changed_kind = candidate.request.clone();
+        changed_kind
+            .target_modules
+            .iter_mut()
+            .find(|module| module.slug == "cache")
+            .unwrap()
+            .always_on = false;
+        let changed_kind = RestoredHistoryCandidate::new(changed_kind).unwrap();
+        assert!(
+            provider
+                .execute(CommandRequest::new(
+                    "install",
+                    "inspect-backup-target",
+                    history_args(&changed_kind),
+                    false,
+                ))
+                .await
+                .unwrap_err()
+                .to_string()
+                .contains("differs from signed linked registry")
+        );
+        std::fs::remove_file(candidate_path).unwrap();
+
         // CI invokes the actual stock binary using the same valid signed
         // fixture, with deliberately unusable database settings.
         if let Some(dir) = std::env::var_os("RUSTOK_BACKUP_TARGET_CI_DIR") {

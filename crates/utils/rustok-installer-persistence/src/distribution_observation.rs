@@ -16,7 +16,7 @@ use rustok_modules::{
     ModuleStaticDistributionRolloutAuthorizer, ModuleStaticDistributionRolloutReceipt,
     ModuleStaticDistributionRolloutRequest, ModuleStaticDistributionTopologyResolver,
     OperationsToolProtocolMatrix, OperationsToolRelease, OperationsToolReleasePayload,
-    SeaOrmModuleStaticDistributionRolloutService,
+    SeaOrmModuleStaticDistributionRolloutService, VerifiedOperationsToolRelease,
 };
 use sea_orm::DatabaseConnection;
 use uuid::Uuid;
@@ -35,7 +35,10 @@ pub struct InstallerOperationsTools {
 }
 
 impl InstallerOperationsTools {
-    pub(crate) fn verify_release(&self, now: DateTime<Utc>) -> Result<(), InstallExecutionError> {
+    pub(crate) fn verify_release(
+        &self,
+        now: DateTime<Utc>,
+    ) -> Result<VerifiedOperationsToolRelease, InstallExecutionError> {
         let verified = self
             .release
             .verify(&self.trusted_signer_public_key, now)
@@ -53,7 +56,7 @@ impl InstallerOperationsTools {
                 "installer operations-tool release identity or protocol is incompatible",
             ));
         }
-        Ok(())
+        Ok(verified)
     }
 
     pub(crate) fn verify(&self, now: DateTime<Utc>) -> Result<(), InstallExecutionError> {

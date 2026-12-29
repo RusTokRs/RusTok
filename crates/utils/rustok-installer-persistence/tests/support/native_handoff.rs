@@ -3,7 +3,7 @@ use std::{
     error::Error,
     fs::{self, File},
     io::{self, Read, Write},
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::Stdio,
     sync::Arc,
     time::Duration,
@@ -25,6 +25,7 @@ use rustok_artifact_node_transport::{
 use rustok_modules::{
     ModuleReconciliationPhase, ModuleStaticDistributionAgentPort,
     ModuleStaticDistributionAssignmentReportReceipt, ModuleStaticDistributionAssignmentWorkItem,
+    ModuleStaticDistributionRole,
 };
 use rustok_runtime::{
     InstanceLayout, InstancePlacement, RoleMaterializationRequest, materialize_role,
@@ -42,6 +43,21 @@ use tokio::{
 use tonic::transport::{Certificate, ClientTlsConfig, Endpoint, Identity, server::TcpIncoming};
 use uuid::Uuid;
 
+/// Hash the actual fixture executable without loading the complete image into memory.
+pub(super) fn executable_digest(executable: &Path) -> io::Result<String> {
+    let mut digest = Sha256::new();
+    let mut binary = File::open(executable)?;
+    let mut buffer = [0; 64 * 1024];
+    loop {
+        let count = binary.read(&mut buffer)?;
+        if count == 0 {
+            break;
+        }
+        digest.update(&buffer[..count]);
+    }
+    Ok(format!("sha256:{}", hex::encode(digest.finalize())))
+}
+
 pub(super) struct Fixture {
     tls_dir: PathBuf,
     executable: PathBuf,
@@ -57,21 +73,70 @@ impl Fixture {
         executable: PathBuf,
     ) -> Result<Self, Box<dyn Error + Send + Sync>> {
         let dir = std::env::var("RUSTOK_NATIVE_AGENT_TEST_TLS_DIR")?;
-        let mut digest = Sha256::new();
-        let mut binary = File::open(&executable)?;
-        let mut buffer = [0; 64 * 1024];
-        loop {
-            let count = binary.read(&mut buffer)?;
-            if count == 0 {
-                break;
-            }
-            digest.update(&buffer[..count]);
-        }
+        Self::from_executable_with_tls(executable, dir.into())
+    }
+
+    pub(super) fn from_executable_with_tls(
+        executable: PathBuf,
+        tls_dir: PathBuf,
+    ) -> Result<Self, Box<dyn Error + Send + Sync>> {
+        let digest = executable_digest(&executable)?;
         Ok(Self {
-            tls_dir: dir.into(),
+            tls_dir,
             executable,
-            digest: format!("sha256:{}", hex::encode(digest.finalize())),
+            digest,
         })
+    }
+
+    /// Use only the bytes staged by the installer. No fixture-side cache copy,
+    /// materialization or owner report may stand in for the native agent.
+    pub(super) async fn prepare_cached(
+        &self,
+        owner: impl ModuleStaticDistributionAgentPort + 'static,
+        layout: InstanceLayout,
+        request: RoleMaterializationRequest,
+    ) -> Result<ModuleStaticDistributionAssignmentReportReceipt, Box<dyn Error + Send + Sync>> {
+        self.with_controller(owner, |endpoint, tls, node| async move {
+            assert_eq!(request.artifact_digest, self.digest);
+            // The installer identity is authenticated by the CA, but only
+            // the separately authorized executor may claim the native role.
+            let installer_tls = ClientTlsConfig::new()
+                .domain_name("localhost")
+                .ca_certificate(Certificate::from_pem(fs::read(
+                    self.tls_dir.join("ca.crt"),
+                )?))
+                .identity(Identity::from_pem(
+                    fs::read(self.tls_dir.join("allowed.crt"))?,
+                    fs::read(self.tls_dir.join("allowed.key"))?,
+                ));
+            let mut denied =
+                NativeRolePreparer::connect(endpoint.clone(), installer_tls, node, layout.clone())
+                    .await?;
+            assert!(
+                denied.prepare_next().await.is_err(),
+                "installer certificate must not claim the agent role"
+            );
+            drop(denied);
+            let mut preparer = NativeRolePreparer::connect(endpoint, tls, node, layout.clone())
+                .await?
+                .with_startup_probe(true);
+            let receipt = preparer
+                .prepare_next()
+                .await?
+                .ok_or("native owner has no preparation assignment")?;
+            assert_eq!(receipt.rollout_id, request.operation_id);
+            assert_eq!(receipt.phase, ModuleReconciliationPhase::Prepared);
+            assert_eq!(receipt.role, ModuleStaticDistributionRole::Monolith);
+            assert!(receipt.created);
+            let materialized = rustok_runtime::verify_materialized_role(&layout, &request)?;
+            assert_eq!(materialized.artifact_digest, self.digest);
+            assert!(
+                preparer.prepare_next().await?.is_none(),
+                "Prepared cannot be claimed twice"
+            );
+            Ok(receipt)
+        })
+        .await
     }
 
     pub(super) async fn verify(
