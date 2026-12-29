@@ -2707,6 +2707,73 @@ Actual targeted verification on fresh main
   passed. The bounded process-only fixture is not real Core serving or
   production admission; workspace-wide checks were left to CI.
 
+### Stock native Core: installer-produced cache, independent Backup, and Active
+
+The stock installation fixture no longer seeds the native deployment cache
+on behalf of the installer. It starts with no cache entry, lets the actual
+stock CLI stage the signed monolith, and requires the independent executor's
+exact materialization and the durable Active assignment/health/deployment
+receipt, HTTP and administrator login. Agent-only scenarios explicitly stage
+their own cache at their own call site. The runner requires that witness in
+addition to the existing no-mutation repeat-apply refusal.
+
+The real pilot exposed a missing mandatory Backup handoff: the managed
+serving child could never report Healthy because its control database
+configuration was excluded by the launch allowlist. The first-install and
+successor/recovery supervisors now allow the exact complete four-field
+Backup control binding; diagnostic candidates still receive none of those
+credentials. Backup itself authenticates the pinned database and schema.
+No worker, vault or recovery authority is transferred. The stock pilot
+initializes the actual Backup owner in a physically separate PostgreSQL
+cluster with a dedicated non-superuser owner and no PUBLIC CONNECT; it
+uses authenticated IPv4 loopback, without Unix sockets or ambient libpq
+configuration. The readiness aggregate is unchanged: degraded is not
+Healthy or Active. A repeat apply now checks the canonical CLI's redacted
+structured refusal (no deployment receipt) and the unchanged incumbent
+owner/database, not an obsolete empty-stdout convention.
+
+Actual single-profile Linux stock Core acceptance on fresh main
+`d6bd956922d56e1dcad3b1bbe1dad06772b859f0`: **PASS**. The exact
+`modules.browser-smoke.toml` (SHA-256
+`cc3f6ffc86308f9f620410939a8a497ccdbf96417f9e223450f26e45e3e81590`)
+and no-default Core server features `redis-cache,mod-translation` produced
+matching CLI/server composition
+`rustok-distribution@0.1.0` /
+`fe4ea9affe216d375b05ef8464eab2b84a70e8651ed662a88f3671edf9138c7c`
+with 14 linked Core modules. Actual PostgreSQL 17.12 and distinct physical
+application/Backup clusters, actual separate controller/agent mTLS, real
+stock CLI and native-server executables:
+- Core server
+  `a957c9ba15f4a5594de008d6f8fa9c2ecab67c9c02c9c2646539a8758624f266`;
+  CLI
+  `4d0f4c63f61286bf27c36d3d5ada23fcb32802ab6ac8e5f8baa6aa4350144dbe`.
+- Controller
+  `efe9e2163d681c46d4419a8113812c8fdaa2b0d84005e8a1ab9c81d14bb39ada`;
+  agent
+  `b359948a8a1df0db46e6db6e9a1678cc6a418d43e399999b195cbfdf4bc18efd`.
+- Exact PostgreSQL fixture
+  `983e573029f635641feb59aa77f19da8e373a58a4fbf1697c6dedbcef626e9e8`;
+  stock pilot log SHA-256
+  `d95588ba8295f8a03eb4fea710ed09cb289fad209da90730c42eeb0b97e2d6c7`.
+  The actual Backup owner initializer and stock install case both passed.
+  The single Active monolith had the exact signed artifact/cache/
+  materialization and durable owner health/deploy receipt; loopback HTTP
+  and administrator authentication passed after CLI exit. Repeat apply
+  returned an exact redacted refusal with no session/deploy receipt and no
+  migration/session/receipt count or owner state change; the incumbent
+  stayed serving and its 14-module catalog matched. Graceful drain closed
+  both listeners. Initial failed runs proved missing Backup readiness and
+  obsolete stdout assertions, not a reason to weaken admission.
+- Exact locked fresh-main build log
+  `c1003e5f7f5facb0cb7c830c2a7f8464385e3ebbc4bfa2aae67aa656679fd078`;
+  final scoped test build
+  `314be9018eaeb355b822cec0b75b705774b67e278f4b9a35b21e036608709608`.
+  Pilot-runner contract tests **16/16 PASS** (SHA-256
+  `1fa1ef80e6d2d4b9690a5eb6a2bad2ef9a93f48810102617ae5b8e192937fdaa`).
+  These are genuine dev-profile Linux binaries and disposable fixtures, not
+  optimized release, production KMS/OCI, external production deployment,
+  Digital Case/Content serving, or successor/recovery activation proof.
+
 ### Flex donor profile (opt-in, conformity gate)
 
 The generated owner integration guide now points to the

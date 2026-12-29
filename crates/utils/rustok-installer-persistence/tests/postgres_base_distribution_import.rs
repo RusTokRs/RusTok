@@ -518,6 +518,11 @@ printf '{"nonce":"%s","composition_revision":"rustok-distribution@prepared-core-
 
             let mut command = apply_command(&root, &receipt_path, &base_key);
             let stock_fixture = source_fixture.clone();
+            // Do not seed the deployment cache in the managed fixture. Only
+            // the real stock installer can publish its admitted monolith.
+            let cache_layout = layout.clone();
+            let cache = cache_layout.deployment_cache_entry(&native.digest)?;
+            assert!(!cache.try_exists()?, "stock installer must start without a pre-seeded artifact cache");
             native.verify_supervised(owner.static_distribution_agent(), layout, &env, tools.agent, |ingress| async move {
                 use sea_orm::{ConnectionTrait, DbBackend, Statement};
                 let output = fixture_output(&stock_fixture, &mut command, StdDuration::from_secs(65)).await?;
@@ -562,6 +567,18 @@ printf '{"nonce":"%s","composition_revision":"rustok-distribution@prepared-core-
                 assert_eq!(assignment.candidate_artifact_digest, observation.artifact_digest);
                 let owner_health = assignment.health_evidence.as_ref().ok_or("Active role has no health evidence")?;
                 assert_eq!(owner_health.reference, observation.health_evidence_reference);
+                let cached_length = std::fs::metadata(&cache)?.len();
+                assert_eq!(cached_length, std::fs::metadata(&files.monolith)?.len());
+                assert!(rustok_runtime::verified_native_cache_entry(&cache_layout, &native.digest, cached_length)?);
+                let materialization = rustok_runtime::RoleMaterializationRequest {
+                    operation_id: deployment.rollout_id,
+                    role: ModuleStaticDistributionRole::Monolith.as_str().into(),
+                    bundle_digest: rollout.bundle_root_digest.clone(),
+                    artifact_digest: native.digest.clone(),
+                };
+                let materialized = rustok_runtime::verify_materialized_role(&cache_layout, &materialization)?;
+                assert_eq!(materialized.artifact_digest, native.digest);
+                writeln!(std::io::stdout().lock(), "PASS: {profile} stock installer populated an empty cache and the native agent materialized the exact Active image")?;
 
                 let receipts = rustok_installer_persistence::InstallerPersistenceService::new(fixture_db.clone())
                     .list_receipts(result.session_id)
@@ -605,17 +622,34 @@ printf '{"nonce":"%s","composition_revision":"rustok-distribution@prepared-core-
                         DbBackend::Postgres,
                         "SELECT
                            (SELECT count(*) FROM public.install_sessions) AS sessions,
+                           (SELECT count(*) FROM public.install_step_receipts) AS receipts,
                            (SELECT count(*) FROM public.seaql_migrations) AS migrations",
                     )).await?.ok_or("missing installer snapshot")?;
                     Ok::<_, Box<dyn Error + Send + Sync>>((row.try_get::<i64>("", "sessions")?,
+                        row.try_get::<i64>("", "receipts")?,
                         row.try_get::<i64>("", "migrations")?))
                 };
                 let before = snapshot().await?;
                 let refused = fixture_output(&stock_fixture, &mut command, StdDuration::from_secs(15)).await?;
-                assert!(!refused.status.success(), "first-install evidence replaced a live installation");
-                assert!(refused.stdout.is_empty(), "failed apply emitted an installation receipt");
-                let diagnostic = String::from_utf8_lossy(&refused.stderr);
-                assert!(diagnostic.contains("it cannot update an existing installation"), "{diagnostic}");
+                assert_eq!(refused.status.code(), Some(1), "first-install evidence replaced a live installation");
+                // The current CLI renders a redacted, typed refusal to stdout
+                // rather than exposing the underlying target/credential error.
+                let text = String::from_utf8(refused.stdout)?;
+                let (message, json) = text.split_once('\n').ok_or("refused apply JSON missing")?;
+                assert!(message.starts_with("Installer apply was refused before the recovery-required boundary."));
+                let refusal: serde_json::Value = serde_json::from_str(json)?;
+                let requested_session = serde_json::from_value::<Uuid>(refusal["requested_session_id"].clone())?;
+                assert!(!requested_session.is_nil());
+                assert_ne!(requested_session, result.session_id);
+                assert_eq!(refusal, serde_json::json!({
+                    "code": "installer_execution_refused",
+                    "requires_recovery": false,
+                    "requested_session_id": requested_session,
+                    "next_action": "review_preflight_and_host_preparation"
+                }));
+                assert!(refused.stderr.is_empty());
+                assert!(rustok_installer_persistence::InstallerPersistenceService::new(fixture_db.clone())
+                    .get_session(requested_session).await?.is_none());
                 assert_eq!(owner.state().await?, installed);
                 assert_eq!(snapshot().await?, before);
                 native_handoff::Fixture::verify_local_http(ingress).await?;
@@ -1030,6 +1064,62 @@ exec /bin/sleep 60
 
 #[cfg(target_os = "linux")]
 #[tokio::test]
+#[ignore = "only the stock native pilot may initialize its independent disposable Backup control cluster"]
+async fn initialize_native_pilot_backup_control() -> Result<(), Box<dyn Error + Send + Sync>> {
+    use rustok_backup::{BackupModule, ControlDatabaseConfig, RecoveryLedger};
+    use rustok_core::HealthStatus;
+
+    // The pilot supplies a separately created cluster and a non-superuser
+    // database owner. Never initialize an ambient control database.
+    if std::env::var("RUSTOK_NATIVE_PILOT_BACKUP_CONTROL_INIT").as_deref()
+        != Ok("isolated-native-pilot")
+    {
+        return Err("explicit disposable Backup control fixture required".into());
+    }
+    let url = url::Url::parse(&std::env::var("RUSTOK_BACKUP_CONTROL_DATABASE_URL")?)?;
+    if url.scheme() != "postgres"
+        || url.host_str() != Some("127.0.0.1")
+        || url.port().is_none()
+        || url.username() != "backup_control_operator"
+        || url.password().is_none_or(str::is_empty)
+        || url.path() != "/rustok_backup_control_native_pilot"
+        || url.query().is_some()
+        || url.fragment().is_some()
+        || std::env::var("RUSTOK_BACKUP_CONTROL_DATABASE")? != "rustok_backup_control_native_pilot"
+        || std::env::var("RUSTOK_BACKUP_CONTROL_SYSTEM_IDENTIFIER")?
+            == std::env::var("RUSTOK_NATIVE_PILOT_APPLICATION_SYSTEM_IDENTIFIER")?
+    {
+        return Err(
+            "Backup control fixture is not the independently provisioned loopback target".into(),
+        );
+    }
+
+    let ledger = RecoveryLedger::initialize(ControlDatabaseConfig::from_env()?).await?;
+    let initialized = async {
+        ledger.initialize_catalog().await?;
+        ledger.initialize_vaults().await?;
+        ledger.initialize_retention().await?;
+        ledger.initialize_schedule().await?;
+        ledger.initialize_capture_publication().await?;
+        ledger.initialize_writer_drain().await?;
+        ledger.initialize_writer_reconciliation().await
+    }
+    .await;
+    ledger.close().await?;
+    initialized?;
+    assert!(matches!(
+        BackupModule::control_health(Some(ControlDatabaseConfig::from_env()?)).await,
+        HealthStatus::Healthy
+    ));
+    writeln!(
+        std::io::stdout().lock(),
+        "PASS: independent Backup control cluster initialized and healthy"
+    )?;
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
 #[ignore = "only the managed Core pilot may supply its disposable PostgreSQL fixture"]
 async fn postgres_owner_assignment_launches_real_managed_core()
 -> Result<(), Box<dyn Error + Send + Sync>> {
@@ -1074,7 +1164,7 @@ async fn postgres_owner_assignment_launches_real_managed_core()
     let executable = PathBuf::from(
         std::env::var_os("RUSTOK_NATIVE_STARTUP_PROBE_TEST_BINARY").ok_or("Core image missing")?,
     );
-    let fixture = native_handoff::Fixture::from_executable(executable)?;
+    let fixture = native_handoff::Fixture::from_executable(executable.clone())?;
     let (binding, public_key) = signed_base_distribution(fixture.digest.clone())?;
     let receipt = binding
         .bootstrap_receipt
@@ -1210,6 +1300,11 @@ async fn postgres_owner_assignment_launches_real_managed_core()
         modules.static_distribution_rollout(FixtureAuthority(actor), MonolithFixtureTopology);
     let admitted = submit_install_distribution_rollout(&owner, &request, command.clone()).await?;
     if let Some(agent) = std::env::var_os("RUSTOK_NATIVE_FIRST_INSTALL_AGENT_BINARY") {
+        // This is an agent-only test over an already admitted owner rollout,
+        // not a stock install. Arrange its cache explicitly here.
+        let staged = layout.deployment_cache_entry(&fixture.digest)?;
+        std::fs::create_dir_all(staged.parent().ok_or("staging parent missing")?)?;
+        std::fs::copy(&executable, staged)?;
         let (owner_ref, request_ref, command_ref) = (&owner, &request, &command);
         fixture
             .verify_supervised(

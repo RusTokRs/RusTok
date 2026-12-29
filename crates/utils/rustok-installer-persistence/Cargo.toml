@@ -78,6 +78,7 @@ url.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
+rustok-backup.workspace = true
 rustok-test-utils.workspace = true
 tempfile.workspace = true
 

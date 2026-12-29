@@ -2106,7 +2106,7 @@ fn validate_successor_environment(environment: &BTreeMap<String, String>) -> Res
     for name in AUTHORITY.into_iter().chain(["RUSTOK_HTTPS"]) {
         shared.remove(name);
     }
-    super::super::candidate::validate_environment(&shared)
+    super::super::candidate::validate_managed_environment(&shared)
 }
 
 fn valid_digest(value: &str) -> bool {

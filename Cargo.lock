@@ -15551,6 +15551,7 @@ dependencies = [
  "rustok-artifact-node-agent",
  "rustok-artifact-node-transport",
  "rustok-auth",
+ "rustok-backup",
  "rustok-channel",
  "rustok-core",
  "rustok-events-module",
