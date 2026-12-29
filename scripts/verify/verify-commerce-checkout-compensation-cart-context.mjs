@@ -22,19 +22,30 @@ const flow = read(commerce + 'checkout_compensation_owner_ports.rs');
 const journal = read(commerce + 'checkout_operation.rs');
 const cart = read('crates/modules/rustok-cart/src/services/cart/checkout.rs');
 const guard = read('crates/modules/rustok-cart/src/guarded_ports.rs');
+const participant = read('crates/modules/rustok-cart/src/owner_ports.rs');
+const contracts = read('crates/modules/rustok-cart/ports/src/checkout_transaction.rs');
+const reservation = read(commerce + 'checkout_inventory_reservation_journal.rs');
+for (const marker of ['CartCheckoutTransactionPort', 'CART_CHECKOUT_TRANSACTION_CLAIM', 'CartService::settle_failed_checkout_in_tx(', 'CartService::get_line_item_binding_in_tx(']) requireText(participant, marker, 'owner participant');
+for (const marker of ['type Transaction: Sync', 'self.checkout != request', 'self.line.id != request.line_item_id', 'self.line.quantity != quantity', 'self.current_status != expected']) requireText(contracts, marker, 'defining portable proof');
+for (const marker of ['read_checkout_line_in_tx(&txn, &context, request)', '.validate(', 'with_cart_transaction_port', 'require_plan_lease(&operation, lease_owner)?']) requireText(reservation, marker, 'fenced line binding');
+forbidText(reservation, 'CartService::', 'no native Cart consumer');
+forbidText(flow, 'CartService::', 'no native Cart consumer');
 
 const settle = flow.slice(flow.indexOf('async fn finish_compensation('), flow.indexOf('fn inventory_context('));
 for (const marker of [
   'mark_compensated_in_tx(&txn, tenant_id, operation_id, lease_owner.to_owned())',
-  'CartService::settle_failed_checkout_in_tx(',
-  'operation.tenant_id,',
-  'operation.cart_id,',
+  'port.settle_failed_checkout_in_tx(',
+  'operation.tenant_id, request',
+  'cart_id: operation.cart_id,',
+  'checkout_operation_id: operation.id,',
+  'proof.validate(operation.tenant_id, request)?',
+  'CART_CHECKOUT_TRANSACTION_CLAIM',
   'txn.rollback().await',
   'txn.commit().await',
   'Checkout cart settlement was not accepted',
 ]) requireText(settle, marker, 'fenced Cart settlement');
-if (!(settle.indexOf('.mark_compensated_in_tx(') < settle.indexOf('CartService::settle_failed_checkout_in_tx(')
-  && settle.indexOf('CartService::settle_failed_checkout_in_tx(') < settle.indexOf('txn.commit().await'))) {
+if (!(settle.indexOf('.mark_compensated_in_tx(') < settle.indexOf('port.settle_failed_checkout_in_tx(')
+  && settle.indexOf('port.settle_failed_checkout_in_tx(') < settle.indexOf('txn.commit().await'))) {
   failures.push('lease CAS must precede Cart settlement and both must precede commit');
 }
 for (const marker of ['CartCheckoutPort', 'guest_cart_token_from_context', 'cart::Entity', '%error', '?error']) {
@@ -54,7 +65,7 @@ for (const marker of [
 ]) requireText(terminal, marker, 'journal lease and tenant CAS');
 forbidText(terminal, 'txn.commit()', 'no standalone commit');
 
-const owner = cart.slice(cart.indexOf('pub async fn settle_failed_checkout_in_tx('), cart.indexOf('pub async fn release_checkout('));
+const owner = cart.slice(cart.indexOf('pub(crate) async fn settle_failed_checkout_in_tx('), cart.indexOf('pub async fn release_checkout('));
 for (const marker of [
   'load_cart_for_update_in_tx(txn, tenant_id, cart_id)',
   'if previous == Some(CartStatus::CheckingOut)',

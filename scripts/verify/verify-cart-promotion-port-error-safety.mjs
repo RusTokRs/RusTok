@@ -343,10 +343,10 @@ for (const [value, label] of [
   ['pub struct PortError {', 'shared port error'],
 ]) requireText(portContract, value, label);
 
-requireText(
+forbidText(
   ports,
   'impl CartPromotionPort for crate::CartService',
-  'legacy promotion provider compatibility',
+  'unguarded duplicate promotion provider must not return',
 );
 
 if (failures.length > 0) {

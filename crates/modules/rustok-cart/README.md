@@ -32,6 +32,13 @@ Native Cart remains the only mutation authority.
 - Publish `CartCheckoutIdentityReadPort` in `rustok-cart-ports`. It confirms a cart ID
   in the requested tenant for internal checkout bindings. The port requires an internal
   service or system principal with `cart.checkout_identity.read` and returns the two IDs.
+- Publish the native borrowed-transaction checkout participant in
+  `rustok-cart-ports`; the host selects it for exact line binding and settlement.
+  Cart's owner lock and the caller's transaction/lease fence remain intact.
+- Publish the defining marketplace snapshot read and command contracts in
+  `rustok-cart-ports`. Read proof includes tenant and Cart ID, even when empty.
+  The admitted native checkout binding supplies both Cart readers, and Commerce
+  cannot silently reconstruct them.
 - Publish an owner-managed `CartStorefrontPort` for storefront cart reads,
   mutations, and repricing without exposing `CartService` to consumers. The server
   registers the guarded native provider for the selected Cart module unless a

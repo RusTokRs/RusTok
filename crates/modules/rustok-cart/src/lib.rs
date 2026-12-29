@@ -10,9 +10,9 @@
 #[cfg(feature = "server")]
 mod atomic_checkout_guard;
 #[cfg(feature = "server")]
-pub mod atomic_checkout_port;
+mod atomic_checkout_port;
 #[cfg(feature = "server")]
-pub mod checkout_snapshot;
+mod checkout_snapshot;
 #[cfg(feature = "server")]
 pub mod dto;
 #[cfg(feature = "server")]
@@ -61,22 +61,18 @@ pub use atomic_checkout_guard::{
 };
 #[cfg(feature = "server")]
 pub use atomic_checkout_port::{
-    AtomicCartCheckoutPort, AtomicCartCheckoutPricingResolver, CartCheckoutLineItemPricingUpdate,
-    CartCheckoutPricingPlan,
+    AtomicCartCheckoutPricingResolver, CartCheckoutLineItemPricingUpdate, CartCheckoutPricingPlan,
 };
 #[cfg(feature = "server")]
-pub use checkout_snapshot::{
-    CompleteCartCheckoutRequest, InProcessCartCheckoutPort, PrepareCartCheckoutSnapshotRequest,
-    PreparedCartCheckoutSnapshot,
-};
+pub use checkout_snapshot::{PrepareCartCheckoutSnapshotRequest, PreparedCartCheckoutSnapshot};
 #[cfg(feature = "server")]
 pub use dto::{
     AddCartLineItemInput, AddMarketplaceCartLineItemInput, AddMarketplaceCartLineItemResponse,
     CartAdjustmentResponse, CartDeliveryGroupResponse, CartLineFulfillmentRequirement,
     CartLineItemBindingSnapshot, CartLineItemResponse, CartMarketplaceLineSnapshot, CartResponse,
     CartShippingOptionSummary, CartShippingSelectionInput, CartStatus, CartTaxLineResponse,
-    CreateCartInput, ListCartMarketplaceLineSnapshotsRequest, MarketplaceCartLineSnapshotInput,
-    ParseFulfillmentRequirementError, SetCartAdjustmentInput, UpdateCartContextInput,
+    CreateCartInput, MarketplaceCartLineSnapshotInput, ParseFulfillmentRequirementError,
+    SetCartAdjustmentInput, UpdateCartContextInput,
 };
 #[cfg(feature = "server")]
 pub use entities::{
@@ -100,15 +96,15 @@ pub use guest_access::{
 pub use guest_access_http::GuestCartTokenExtractionError;
 #[cfg(feature = "server")]
 pub use marketplace_snapshot::{
-    AddMarketplaceCartLineRequest, BindMarketplaceCartLineSnapshotRequest,
-    ListMarketplaceCartLineSnapshotsRequest, MarketplaceCartSnapshotCommandPort,
-    MarketplaceCartSnapshotReadPort, in_process_marketplace_cart_snapshot_command_port,
+    in_process_marketplace_cart_snapshot_command_port,
     in_process_marketplace_cart_snapshot_read_port,
 };
 #[cfg(feature = "server")]
 pub use module::CartModule;
 #[cfg(feature = "server")]
-pub use owner_ports::in_process_cart_checkout_identity_read_port;
+pub use owner_ports::{
+    in_process_cart_checkout_identity_read_port, in_process_cart_checkout_transaction_port,
+};
 #[cfg(feature = "server")]
 pub use ports::{
     CartCheckoutLifecycleRequest, CartCheckoutPort, CartCheckoutSnapshotRequest,
@@ -120,6 +116,14 @@ pub use ports::{
 };
 #[cfg(feature = "server")]
 pub use promotion_guard::guarded_cart_promotion_port as in_process_cart_promotion_port;
+#[cfg(feature = "server")]
+pub use rustok_cart_ports::CartCheckoutTransactionNativePort;
+#[cfg(feature = "server")]
+pub use rustok_cart_ports::{
+    AddMarketplaceCartLineRequest, BindMarketplaceCartLineSnapshotRequest,
+    ListMarketplaceCartLineSnapshotsRequest, MarketplaceCartSnapshotCommandPort,
+    MarketplaceCartSnapshotReadPort,
+};
 #[cfg(feature = "server")]
 pub use services::cart::{
     CartContextPricing, CartContextPricingPlan, CartLineItemPricingUpdate,

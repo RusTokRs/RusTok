@@ -1,11 +1,15 @@
 use chrono::Utc;
-use rustok_cart::{CartError, CartService};
+use rustok_api::{PLATFORM_FALLBACK_LOCALE, PortActor, PortContext, PortErrorKind};
+use rustok_cart_ports::{
+    CART_CHECKOUT_TRANSACTION_CLAIM, CartCheckoutLineBindingRequest, CartCheckoutTransactionRequest,
+};
 use rustok_core::generate_id;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, DbBackend, EntityTrait,
     QueryFilter, QueryOrder, QuerySelect, Set, TransactionTrait, sea_query::Expr,
 };
 use serde::{Deserialize, Serialize};
+use std::time::Duration;
 use thiserror::Error;
 use uuid::Uuid;
 
@@ -45,6 +49,8 @@ pub enum CheckoutInventoryReservationError {
     NotFound(Uuid),
     #[error("checkout inventory reservation conflict: {0}")]
     Conflict(String),
+    #[error("Cart checkout line binding unavailable or rejected (retryable={retryable})")]
+    CartOwner { retryable: bool },
     #[error(transparent)]
     Database(#[from] sea_orm::DbErr),
 }
@@ -63,11 +69,23 @@ pub struct PlanCheckoutInventoryReservation {
 #[derive(Clone)]
 pub struct CheckoutInventoryReservationJournal {
     db: DatabaseConnection,
+    cart_transaction: Option<crate::CheckoutCartTransaction>,
 }
 
 impl CheckoutInventoryReservationJournal {
     pub fn new(db: DatabaseConnection) -> Self {
-        Self { db }
+        Self {
+            db,
+            cart_transaction: None,
+        }
+    }
+
+    pub fn with_cart_transaction_port(
+        mut self,
+        port: Option<crate::CheckoutCartTransaction>,
+    ) -> Self {
+        self.cart_transaction = port;
+        self
     }
 
     pub async fn plan(
@@ -150,41 +168,48 @@ impl CheckoutInventoryReservationJournal {
             return Ok(existing);
         }
 
-        let line = CartService::get_line_item_binding_in_tx(
-            &txn,
-            input.tenant_id,
-            operation.cart_id,
-            input.cart_line_item_id,
+        let port = self
+            .cart_transaction
+            .as_deref()
+            .ok_or(CheckoutInventoryReservationError::CartOwner { retryable: true })?;
+        let request = CartCheckoutLineBindingRequest {
+            checkout: CartCheckoutTransactionRequest {
+                checkout_operation_id: operation.id,
+                cart_id: operation.cart_id,
+            },
+            line_item_id: input.cart_line_item_id,
+        };
+        let deadline = Duration::from_secs(2);
+        let context = PortContext::new(
+            input.tenant_id.to_string(),
+            PortActor::service("rustok-commerce.checkout-inventory"),
+            PLATFORM_FALLBACK_LOCALE,
+            format!(
+                "checkout:{}:line-binding:{}",
+                operation.id, input.cart_line_item_id
+            ),
         )
-        .await
-        .map_err(|error| match error {
-            CartError::Database(db_err) => CheckoutInventoryReservationError::Database(db_err),
-            other => CheckoutInventoryReservationError::Conflict(other.to_string()),
-        })?
-        .ok_or_else(|| {
-            CheckoutInventoryReservationError::Conflict(format!(
-                "cart line item {} was not found",
-                input.cart_line_item_id
-            ))
-        })?;
-        if line.cart_id != operation.cart_id {
-            return Err(CheckoutInventoryReservationError::Conflict(format!(
-                "cart line item {} does not belong to checkout cart {}",
-                line.id, operation.cart_id
-            )));
-        }
-        if line.variant_id != Some(input.variant_id) {
-            return Err(CheckoutInventoryReservationError::Conflict(format!(
-                "cart line item {} is not bound to variant {}",
-                line.id, input.variant_id
-            )));
-        }
-        if line.quantity != input.quantity {
-            return Err(CheckoutInventoryReservationError::Conflict(format!(
-                "cart line item {} quantity changed from planned quantity {} to {}",
-                line.id, input.quantity, line.quantity
-            )));
-        }
+        .with_claim(CART_CHECKOUT_TRANSACTION_CLAIM)
+        .with_causation_id(operation.id.to_string())
+        .with_deadline(deadline);
+        let proof = tokio::time::timeout(deadline, port.read_checkout_line_in_tx(&txn, &context, request))
+            .await
+            .map_err(|_| CheckoutInventoryReservationError::CartOwner { retryable: true })?
+            .map_err(|error| {
+                tracing::warn!(owner = "rustok_cart", operation = "read_checkout_line_in_tx", error_kind = ?error.kind, retryable = error.retryable, "Cart owner did not confirm checkout line binding");
+                if matches!(error.kind, PortErrorKind::NotFound | PortErrorKind::Conflict | PortErrorKind::Validation) {
+                    CheckoutInventoryReservationError::Conflict("Cart owner rejected checkout line binding".into())
+                } else {
+                    CheckoutInventoryReservationError::CartOwner { retryable: error.retryable }
+                }
+            })?;
+        proof
+            .validate(input.tenant_id, request, input.variant_id, input.quantity)
+            .map_err(|_| {
+                CheckoutInventoryReservationError::Conflict(
+                    "Cart line binding does not match checkout reservation intent".into(),
+                )
+            })?;
 
         require_plan_lease(&operation, lease_owner)?;
         let reservation_id = generate_id();

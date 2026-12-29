@@ -29,14 +29,18 @@ pub trait CartCheckoutIdentityReadPort: Send + Sync {
 }
 
 mod cart_contracts;
+mod checkout_transaction;
 mod context_projection;
 pub mod dto;
+mod marketplace_snapshot;
 mod pricing;
 mod pricing_observation;
 mod snapshot;
 pub use cart_contracts::*;
+pub use checkout_transaction::*;
 pub use context_projection::*;
 pub use dto::*;
+pub use marketplace_snapshot::*;
 pub use pricing::*;
 pub use pricing_observation::*;
 pub use snapshot::*;

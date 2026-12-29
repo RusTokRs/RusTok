@@ -95,6 +95,7 @@ impl StagedCheckoutFixture {
             rustok_region::in_process_region_read_port(self.db.clone()),
             self.inventory.availability_port(),
             self.product.clone(),
+            rustok_cart::in_process_marketplace_cart_snapshot_read_port(self.db.clone()),
         )
         .with_shipping_option_read_port(shipping.reader())
         .with_stored_channel_admission(self.channel.clone());
@@ -120,6 +121,7 @@ impl StagedCheckoutFixture {
             ),
             self.payment_execution.clone(),
             Some(rustok_payment::in_process_checkout_payment_admission_fence_port()),
+            Some(rustok_cart::in_process_cart_checkout_transaction_port()),
         )
         .with_stored_channel_admission(self.channel.clone());
         let staged = StagedCheckoutService::new(
@@ -128,6 +130,9 @@ impl StagedCheckoutFixture {
             binding.handle,
             self.db.clone(),
             self.events.clone(),
+        )
+        .with_cart_identity_read_port(
+            rustok_cart::in_process_cart_checkout_identity_read_port(self.db.clone()),
         );
         let compensation = CheckoutCompensationService::new(
             self.db.clone(),
@@ -139,6 +144,7 @@ impl StagedCheckoutFixture {
             )),
             Some(rustok_payment::in_process_checkout_payment_compensation_port(self.db.clone())),
             Some(rustok_payment::in_process_checkout_payment_admission_fence_port()),
+            Some(rustok_cart::in_process_cart_checkout_transaction_port()),
         );
         RecoveringStagedCheckoutService::new(staged, compensation)
             .complete_checkout(tenant_id, actor_id, key, input)

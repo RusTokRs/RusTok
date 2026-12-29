@@ -12,9 +12,8 @@ use std::{
 use uuid::Uuid;
 
 use crate::checkout_snapshot::{
-    CartCheckoutPort as CartCheckoutSnapshotPort, PrepareCartCheckoutSnapshotRequest,
-    PreparedCartCheckoutSnapshot,
-    in_process_cart_checkout_port as in_process_cart_checkout_snapshot_port,
+    PrepareCartCheckoutSnapshotRequest, PreparedCartCheckoutSnapshot, read_checkout_snapshot,
+    snapshot_from_cart,
 };
 use crate::{
     CartCheckoutLifecycleRequest, CartCheckoutPort, CartCheckoutSnapshotRequest,
@@ -58,11 +57,9 @@ pub trait AtomicCartCheckoutPricingResolver: Send + Sync {
 
 /// Request-scoped adapter that preserves the existing `CartCheckoutPort`
 /// protocol while deferring persistence until the durable orchestration claim.
-pub struct AtomicCartCheckoutPort {
+struct AtomicCartCheckoutPort {
     service: Arc<CartService>,
-    _snapshot_port: Arc<dyn CartCheckoutSnapshotPort>,
     prepare_request: PrepareCartCheckoutSnapshotRequest,
-    pricing_resolver: Option<Arc<dyn AtomicCartCheckoutPricingResolver>>,
     prepared_state: PreparedState,
 }
 
@@ -70,40 +67,33 @@ pub struct AtomicCartCheckoutPort {
 /// prepare command after the operation lease is claimed and before any order or
 /// provider side effect is allowed.
 #[derive(Clone)]
-pub struct AtomicCartCheckoutHandle {
+pub(crate) struct AtomicCartCheckoutHandle {
     service: Arc<CartService>,
-    snapshot_port: Arc<dyn CartCheckoutSnapshotPort>,
     prepare_request: PrepareCartCheckoutSnapshotRequest,
     pricing_resolver: Option<Arc<dyn AtomicCartCheckoutPricingResolver>>,
     prepared_state: PreparedState,
 }
 
-pub struct AtomicCartCheckoutBinding {
+pub(crate) struct AtomicCartCheckoutBinding {
     pub port: Arc<dyn CartCheckoutPort>,
     pub handle: AtomicCartCheckoutHandle,
 }
 
 impl AtomicCartCheckoutPort {
-    pub fn new(
-        db: DatabaseConnection,
-        prepare_request: PrepareCartCheckoutSnapshotRequest,
-    ) -> Self {
-        let service = Arc::new(CartService::new(db));
-        Self {
-            _snapshot_port: in_process_cart_checkout_snapshot_port((*service).clone()),
-            service,
-            prepare_request,
-            pricing_resolver: None,
-            prepared_state: Arc::new(Mutex::new(None)),
-        }
-    }
-
     fn ensure_cart_id(&self, cart_id: Uuid) -> Result<(), PortError> {
         ensure_bound_cart_id(self.prepare_request.cart_id, cart_id)
     }
 
-    fn prepared_for_orchestration(&self) -> Result<Option<CartResponse>, PortError> {
-        stored_snapshot(&self.prepared_state).map(|snapshot| {
+    fn prepared_for_orchestration(
+        &self,
+        tenant_id: Uuid,
+    ) -> Result<Option<CartResponse>, PortError> {
+        stored_snapshot(
+            &self.prepared_state,
+            tenant_id,
+            self.prepare_request.cart_id,
+        )
+        .map(|snapshot| {
             snapshot.map(|snapshot| {
                 let mut cart = snapshot.cart;
                 cart.status = CartStatus::Active.as_str().to_string();
@@ -144,7 +134,11 @@ impl AtomicCartCheckoutHandle {
             allow_existing_lock,
             "preparing atomic cart checkout"
         );
-        if let Some(snapshot) = stored_snapshot(&self.prepared_state)? {
+        if let Some(snapshot) = stored_snapshot(
+            &self.prepared_state,
+            tenant_id,
+            self.prepare_request.cart_id,
+        )? {
             return Ok(snapshot);
         }
 
@@ -168,17 +162,11 @@ impl AtomicCartCheckoutHandle {
             ));
         }
 
-        // `prepare_bound_cart` already applied the request context and pricing atomically. Re-running
-        // `prepare_checkout` here would replay `update_context` with the request input, whose
-        // replace semantics erase the cart email, locale and shipping selection that the
-        // preparation step just preserved. Only read the prepared state.
-        let snapshot = self
-            .snapshot_port
-            .read_checkout_snapshot(
-                snapshot_port_context(tenant_id, &self.prepare_request),
-                self.prepare_request.cart_id,
-            )
-            .await?;
+        // Materialize the exact owner response already observed by preparation.
+        // A second get_cart could race release and cache a different lifecycle state.
+        // Hashing is the same read-only projection used for recovery.
+        let snapshot = snapshot_from_cart(cart)?;
+        require_snapshot_scope(&snapshot, tenant_id, self.prepare_request.cart_id)?;
         if status == CartStatus::CheckingOut {
             store_snapshot(&self.prepared_state, snapshot.clone())?;
         }
@@ -202,19 +190,25 @@ impl AtomicCartCheckoutHandle {
             cart_id = %self.prepare_request.cart_id,
             "reading atomic cart checkout snapshot"
         );
-        if let Some(snapshot) = stored_snapshot(&self.prepared_state)? {
+        if let Some(snapshot) = stored_snapshot(
+            &self.prepared_state,
+            tenant_id,
+            self.prepare_request.cart_id,
+        )? {
             return Ok(snapshot);
         }
-        self.snapshot_port
-            .read_checkout_snapshot(
-                snapshot_port_context(tenant_id, &self.prepare_request),
-                self.prepare_request.cart_id,
-            )
-            .await
+        let snapshot = read_checkout_snapshot(
+            self.service.as_ref(),
+            snapshot_port_context(tenant_id, &self.prepare_request),
+            self.prepare_request.cart_id,
+        )
+        .await?;
+        require_snapshot_scope(&snapshot, tenant_id, self.prepare_request.cart_id)?;
+        Ok(snapshot)
     }
 }
 
-pub fn bind_in_process_atomic_cart_checkout(
+pub(crate) fn bind_in_process_atomic_cart_checkout(
     db: DatabaseConnection,
     prepare_request: PrepareCartCheckoutSnapshotRequest,
 ) -> AtomicCartCheckoutBinding {
@@ -235,31 +229,20 @@ pub(crate) fn bind_atomic_cart_checkout(
     pricing_resolver: Option<Arc<dyn AtomicCartCheckoutPricingResolver>>,
 ) -> AtomicCartCheckoutBinding {
     let service = Arc::new(service);
-    let snapshot_port = in_process_cart_checkout_snapshot_port((*service).clone());
     let prepared_state = Arc::new(Mutex::new(None));
     let port = Arc::new(AtomicCartCheckoutPort {
         service: service.clone(),
-        _snapshot_port: snapshot_port.clone(),
         prepare_request: prepare_request.clone(),
-        pricing_resolver: pricing_resolver.clone(),
         prepared_state: prepared_state.clone(),
     });
     let handle = AtomicCartCheckoutHandle {
         service,
-        snapshot_port,
         prepare_request,
         pricing_resolver,
         prepared_state,
     };
 
     AtomicCartCheckoutBinding { port, handle }
-}
-
-pub fn in_process_atomic_cart_checkout_port(
-    db: DatabaseConnection,
-    prepare_request: PrepareCartCheckoutSnapshotRequest,
-) -> Arc<dyn CartCheckoutPort> {
-    bind_in_process_atomic_cart_checkout(db, prepare_request).port
 }
 
 #[async_trait]
@@ -279,7 +262,7 @@ impl CartCheckoutPort for AtomicCartCheckoutPort {
             cart_id = %request.cart_id,
             "reading atomic cart checkout snapshot"
         );
-        if let Some(cart) = self.prepared_for_orchestration()? {
+        if let Some(cart) = self.prepared_for_orchestration(tenant_id)? {
             return Ok(cart);
         }
         self.service
@@ -303,16 +286,14 @@ impl CartCheckoutPort for AtomicCartCheckoutPort {
             cart_id = %request.cart_id,
             "updating atomic cart checkout context"
         );
-        if self.prepared_for_orchestration()?.is_some() {
-            return Err(PortError::conflict(
-                "cart.checkout_context_locked",
-                "Prepared Cart context is immutable; read or recover the original checkout",
-            ));
-        }
-        self.service
-            .update_context(tenant_id, request)
-            .await
-            .map_err(cart_error_to_port_error)
+        // The bound handle owns preparation under the durable checkout lease.
+        // A detached lifecycle request cannot mutate its frozen input, even
+        // before the first preparation.
+        self.prepared_for_orchestration(tenant_id)?;
+        Err(PortError::conflict(
+            "cart.checkout_context_locked",
+            "Bound Cart context is immutable; prepare or recover the original checkout",
+        ))
     }
 
     async fn begin_cart_checkout(
@@ -330,17 +311,17 @@ impl CartCheckoutPort for AtomicCartCheckoutPort {
             cart_id = %request.cart_id,
             "beginning atomic cart checkout"
         );
-        if let Some(snapshot) = stored_snapshot(&self.prepared_state)? {
+        if let Some(snapshot) = stored_snapshot(
+            &self.prepared_state,
+            tenant_id,
+            self.prepare_request.cart_id,
+        )? {
             return Ok(snapshot.cart);
         }
-        prepare_bound_cart(
-            self.service.as_ref(),
-            self.pricing_resolver.as_ref(),
-            &self.prepare_request,
-            tenant_id,
-            false,
-        )
-        .await
+        Err(PortError::conflict(
+            "cart.checkout_not_locked",
+            "Bound Cart must be prepared by the admitted checkout handle",
+        ))
     }
 
     async fn release_cart_checkout(
@@ -485,15 +466,32 @@ fn ensure_bound_cart_id(bound_cart_id: Uuid, cart_id: Uuid) -> Result<(), PortEr
     }
 }
 
+fn require_snapshot_scope(
+    snapshot: &PreparedCartCheckoutSnapshot,
+    tenant_id: Uuid,
+    cart_id: Uuid,
+) -> Result<(), PortError> {
+    if snapshot.cart.tenant_id != tenant_id || snapshot.cart.id != cart_id {
+        return Err(PortError::not_found("cart.not_found", "cart was not found"));
+    }
+    Ok(())
+}
+
 fn stored_snapshot(
     state: &PreparedState,
+    tenant_id: Uuid,
+    cart_id: Uuid,
 ) -> Result<Option<PreparedCartCheckoutSnapshot>, PortError> {
-    state.lock().map(|snapshot| snapshot.clone()).map_err(|_| {
+    let state = state.lock().map_err(|_| {
         PortError::invariant_violation(
             "cart.checkout_prepared_state_poisoned",
             "prepared checkout state is unavailable",
         )
-    })
+    })?;
+    if let Some(snapshot) = state.as_ref() {
+        require_snapshot_scope(snapshot, tenant_id, cart_id)?;
+    }
+    Ok(state.clone())
 }
 
 fn store_snapshot(

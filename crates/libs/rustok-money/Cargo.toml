@@ -1,0 +1,16 @@
+[package]
+name = "rustok-money"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Storage-free canonical RusToK platform money primitives"
+readme = "README.md"
+
+[lints]
+workspace = true
+
+[dependencies]
+rust_decimal.workspace = true
+thiserror.workspace = true

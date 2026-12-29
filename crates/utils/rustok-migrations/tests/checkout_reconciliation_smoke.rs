@@ -48,6 +48,9 @@ async fn manual_checkout_reconciliation_is_terminal_and_blocks_provider_executio
         .expect("cart fixture must be created");
 
     let operation_journal = CheckoutOperationJournal::new(db.clone(), event_bus.clone())
+        .with_cart_identity_read_port(rustok_cart::in_process_cart_checkout_identity_read_port(
+            db.clone(),
+        ))
         .with_payment_admission_fence(Some(
             rustok_payment::in_process_checkout_payment_admission_fence_port(),
         ));
@@ -224,6 +227,7 @@ async fn manual_checkout_reconciliation_is_terminal_and_blocks_provider_executio
         rustok_order::in_process_checkout_order_compensation_port(db.clone(), event_bus),
         rustok_payment::in_process_checkout_payment_compensation_port(db),
         Some(rustok_payment::in_process_checkout_payment_admission_fence_port()),
+        Some(rustok_cart::in_process_cart_checkout_transaction_port()),
     )
     .run(tenant_id, actor_id, "reconciliation-smoke", Some(10))
     .await
@@ -265,6 +269,9 @@ async fn park_time_fence_reaches_provider_operations_before_the_collection_is_bo
         .expect("cart fixture must be created");
 
     let operation_journal = CheckoutOperationJournal::new(db.clone(), event_bus)
+        .with_cart_identity_read_port(rustok_cart::in_process_cart_checkout_identity_read_port(
+            db.clone(),
+        ))
         .with_payment_admission_fence(Some(
             rustok_payment::in_process_checkout_payment_admission_fence_port(),
         ));
@@ -410,6 +417,9 @@ async fn compensation_resolves_the_collection_before_the_binding_is_written() {
         .expect("cart fixture must be created");
 
     let operation_journal = CheckoutOperationJournal::new(db.clone(), event_bus)
+        .with_cart_identity_read_port(rustok_cart::in_process_cart_checkout_identity_read_port(
+            db.clone(),
+        ))
         .with_payment_admission_fence(Some(
             rustok_payment::in_process_checkout_payment_admission_fence_port(),
         ));

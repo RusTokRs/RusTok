@@ -47,14 +47,14 @@ test("dropping the actual owner add guard is detected", () => {
 });
 test("rebasing observation contents during guest authorization is detected", () => {
   mutate(
-    "crates/modules/rustok-cart/src/pricing_context_guard.rs",
+    "crates/modules/rustok-cart/ports/src/pricing_observation.rs",
     "self.guest_access_fingerprint = guest_access_fingerprint(&cart.metadata);",
     "self.line_items = Vec::new();",
   );
 });
 test("unquoted public quantity writes cannot return", () => {
   mutate(
-    "crates/modules/rustok-cart/src/ports.rs",
+    "crates/modules/rustok-cart/ports/src/cart_contracts.rs",
     "pub trait CartStorefrontPort",
     "// update_storefront_line_item_quantity\npub trait CartStorefrontPort",
   );

@@ -2,7 +2,7 @@ use async_graphql::{ErrorExtensions, Result};
 use rustok_api::{
     AuthContext, PortActorKind, PortContext, PortError, PortErrorKind, RequestContext,
 };
-use rustok_cart::CartStorefrontPort;
+use rustok_cart_ports::CartStorefrontPort;
 use uuid::Uuid;
 
 pub(crate) use super::legacy_helpers::*;

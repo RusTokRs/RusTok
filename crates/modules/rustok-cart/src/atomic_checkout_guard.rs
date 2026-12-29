@@ -2,16 +2,16 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use rustok_api::{PLATFORM_FALLBACK_LOCALE, PortActor, PortContext, PortError, PortErrorKind};
-use rustok_cart_ports::CartCheckoutIdentityReadPort;
+use rustok_cart_ports::{CartCheckoutIdentityReadPort, MarketplaceCartSnapshotReadPort};
 use sea_orm::DatabaseConnection;
 use uuid::Uuid;
 
-use crate::atomic_checkout_port::{self as legacy, AtomicCartCheckoutPricingResolver};
+use crate::atomic_checkout_port::{self as native, AtomicCartCheckoutPricingResolver};
 use crate::checkout_snapshot::{PrepareCartCheckoutSnapshotRequest, PreparedCartCheckoutSnapshot};
 use crate::{
     CartCheckoutLifecycleRequest, CartCheckoutPort, CartCheckoutSnapshotRequest,
     CartContextUpdateRequest, CartResponse, CartStorefrontReadRequest, UpdateCartContextInput,
-    in_process_cart_checkout_identity_read_port,
+    in_process_cart_checkout_identity_read_port, in_process_marketplace_cart_snapshot_read_port,
 };
 
 const READ_ATOMIC_CART_CHECKOUT_SNAPSHOT_OPERATION: &str = "read_atomic_cart_checkout_snapshot";
@@ -27,7 +27,7 @@ struct GuardedAtomicCartCheckoutPort {
 
 #[derive(Clone)]
 pub struct AtomicCartCheckoutHandle {
-    inner: legacy::AtomicCartCheckoutHandle,
+    inner: native::AtomicCartCheckoutHandle,
 }
 
 pub struct AtomicCartCheckoutBinding {
@@ -67,7 +67,7 @@ impl AtomicCartCheckoutHandle {
         tracing::debug!(
             boundary = "atomic_cart_checkout_handle",
             operation = PREPARE_ATOMIC_CART_CHECKOUT_OPERATION,
-            tenant_id = %tenant_id,
+            tenant_id_non_nil = !tenant_id.is_nil(),
             cart_id = %cart_id,
             allow_existing_lock,
             "preparing atomic cart checkout handle"
@@ -101,7 +101,7 @@ impl AtomicCartCheckoutHandle {
         tracing::debug!(
             boundary = "atomic_cart_checkout_handle",
             operation = READ_ATOMIC_CART_CHECKOUT_SNAPSHOT_OPERATION,
-            tenant_id = %tenant_id,
+            tenant_id_non_nil = !tenant_id.is_nil(),
             cart_id = %cart_id,
             "reading atomic cart checkout handle snapshot"
         );
@@ -120,7 +120,7 @@ pub fn bind_in_process_atomic_cart_checkout(
     db: DatabaseConnection,
     prepare_request: PrepareCartCheckoutSnapshotRequest,
 ) -> AtomicCartCheckoutBinding {
-    wrap_binding(legacy::bind_in_process_atomic_cart_checkout(
+    wrap_binding(native::bind_in_process_atomic_cart_checkout(
         db,
         prepare_request,
     ))
@@ -130,7 +130,7 @@ pub(crate) fn bind_atomic_cart_checkout_for(
     service: crate::CartService,
     request: PrepareCartCheckoutSnapshotRequest,
 ) -> AtomicCartCheckoutBinding {
-    wrap_binding(legacy::bind_atomic_cart_checkout(service, request, None))
+    wrap_binding(native::bind_atomic_cart_checkout(service, request, None))
 }
 
 /// An admitted storefront Cart and its owner. Its atomic checkout and recovery
@@ -144,6 +144,7 @@ pub struct AdmittedStorefrontCheckoutCart {
 pub struct StorefrontCheckoutCartBinding {
     pub atomic: AtomicCartCheckoutBinding,
     pub identity_read_port: Arc<dyn CartCheckoutIdentityReadPort>,
+    pub marketplace_snapshot_read_port: Arc<dyn MarketplaceCartSnapshotReadPort>,
 }
 
 pub async fn admit_in_process_storefront_checkout_cart(
@@ -184,7 +185,7 @@ impl AdmittedStorefrontCheckoutCart {
         pricing_resolver: Arc<dyn AtomicCartCheckoutPricingResolver>,
     ) -> StorefrontCheckoutCartBinding {
         let Self { db, shipping, cart } = self;
-        let atomic = wrap_binding(legacy::bind_in_process_atomic_cart_checkout_with_pricing(
+        let atomic = wrap_binding(native::bind_in_process_atomic_cart_checkout_with_pricing(
             shipping.cart_service(db.clone()),
             PrepareCartCheckoutSnapshotRequest {
                 cart_id: cart.id,
@@ -195,6 +196,7 @@ impl AdmittedStorefrontCheckoutCart {
         StorefrontCheckoutCartBinding {
             atomic,
             identity_read_port: in_process_cart_checkout_identity_read_port(db.clone()),
+            marketplace_snapshot_read_port: in_process_marketplace_cart_snapshot_read_port(db),
         }
     }
 }
@@ -206,7 +208,7 @@ pub fn in_process_atomic_cart_checkout_port(
     bind_in_process_atomic_cart_checkout(db, prepare_request).port
 }
 
-fn wrap_binding(binding: legacy::AtomicCartCheckoutBinding) -> AtomicCartCheckoutBinding {
+fn wrap_binding(binding: native::AtomicCartCheckoutBinding) -> AtomicCartCheckoutBinding {
     AtomicCartCheckoutBinding {
         port: Arc::new(GuardedAtomicCartCheckoutPort {
             inner: binding.port,
@@ -233,7 +235,7 @@ impl CartCheckoutPort for GuardedAtomicCartCheckoutPort {
         tracing::debug!(
             boundary = "guarded_atomic_cart_checkout_port",
             operation = READ_ATOMIC_CART_CHECKOUT_SNAPSHOT_OPERATION,
-            tenant_id = %context.tenant_id,
+            tenant_id_length = context.tenant_id.len(),
             cart_id = %request.cart_id,
             "reading atomic cart checkout snapshot"
         );
@@ -264,7 +266,7 @@ impl CartCheckoutPort for GuardedAtomicCartCheckoutPort {
         tracing::debug!(
             boundary = "guarded_atomic_cart_checkout_port",
             operation = UPDATE_ATOMIC_CART_CHECKOUT_CONTEXT_OPERATION,
-            tenant_id = %context.tenant_id,
+            tenant_id_length = context.tenant_id.len(),
             cart_id = %request.cart_id,
             "updating atomic cart checkout context"
         );
@@ -295,7 +297,7 @@ impl CartCheckoutPort for GuardedAtomicCartCheckoutPort {
         tracing::debug!(
             boundary = "guarded_atomic_cart_checkout_port",
             operation = BEGIN_ATOMIC_CART_CHECKOUT_OPERATION,
-            tenant_id = %context.tenant_id,
+            tenant_id_length = context.tenant_id.len(),
             cart_id = %request.cart_id,
             "beginning atomic cart checkout"
         );
@@ -326,7 +328,7 @@ impl CartCheckoutPort for GuardedAtomicCartCheckoutPort {
         tracing::debug!(
             boundary = "guarded_atomic_cart_checkout_port",
             operation = RELEASE_ATOMIC_CART_CHECKOUT_OPERATION,
-            tenant_id = %context.tenant_id,
+            tenant_id_length = context.tenant_id.len(),
             cart_id = %request.cart_id,
             "releasing atomic cart checkout"
         );
@@ -357,7 +359,7 @@ impl CartCheckoutPort for GuardedAtomicCartCheckoutPort {
         tracing::debug!(
             boundary = "guarded_atomic_cart_checkout_port",
             operation = COMPLETE_ATOMIC_CART_CHECKOUT_OPERATION,
-            tenant_id = %context.tenant_id,
+            tenant_id_length = context.tenant_id.len(),
             cart_id = %request.cart_id,
             "completing atomic cart checkout"
         );
@@ -391,16 +393,33 @@ fn map_atomic_checkout_error(
     owner_operation: &'static str,
     error: PortError,
 ) -> PortError {
-    tracing::error!(
-        error = ?error,
-        correlation_id = %context.correlation_id,
-        tenant_id = %context.tenant_id,
-        operation = owner_operation,
-        owner_code = %error.code,
-        owner_kind = ?error.kind,
-        retryable = error.retryable,
-        "atomic cart checkout owner operation failed"
+    let technical = matches!(
+        error.kind,
+        PortErrorKind::Unavailable | PortErrorKind::Timeout | PortErrorKind::InvariantViolation
     );
+    if technical {
+        tracing::error!(
+            correlation_id_length = context.correlation_id.len(),
+            tenant_id_length = context.tenant_id.len(),
+            operation = owner_operation,
+            owner_code_length = error.code.len(),
+            owner_message_length = error.message.len(),
+            owner_kind = ?error.kind,
+            retryable = error.retryable,
+            "atomic cart checkout owner operation failed"
+        );
+    } else {
+        tracing::warn!(
+            correlation_id_length = context.correlation_id.len(),
+            tenant_id_length = context.tenant_id.len(),
+            operation = owner_operation,
+            owner_code_length = error.code.len(),
+            owner_message_length = error.message.len(),
+            owner_kind = ?error.kind,
+            retryable = error.retryable,
+            "atomic cart checkout owner operation rejected"
+        );
+    }
 
     let PortError {
         kind,

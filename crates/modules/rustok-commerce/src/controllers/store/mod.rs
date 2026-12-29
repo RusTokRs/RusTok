@@ -18,8 +18,8 @@ use super::CommerceHttpRuntime;
 use axum::http::StatusCode;
 use rust_decimal::Decimal;
 use rustok_api::{PortActor, PortContext, PortError, PortErrorKind, RequestContext};
-use rustok_cart::{CartStorefrontPort, CartStorefrontRepriceRequest};
 use rustok_cart_ports::CartStatus;
+use rustok_cart_ports::{CartStorefrontPort, CartStorefrontRepriceRequest};
 use rustok_customer_ports::CustomerResponse;
 
 use rustok_pricing_ports::{PriceResolutionContext, PricingReadPort};
@@ -432,7 +432,7 @@ pub(crate) async fn reprice_storefront_cart_line_items(
         return Ok(cart);
     }
 
-    let pricing_context = rustok_cart::CartPricingContextGuard::capture(&cart)
+    let pricing_context = rustok_cart_ports::CartPricingContextGuard::capture(&cart)
         .map_err(rustok_web::port_error_to_http_error)?;
     let mut updates = Vec::new();
     for line_item in &cart.line_items {

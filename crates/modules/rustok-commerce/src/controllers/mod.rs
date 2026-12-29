@@ -12,7 +12,7 @@ pub(crate) mod return_completion_operations;
 pub mod store;
 
 use rustok_api::HostRuntimeContext;
-use rustok_cart::CartStorefrontPort;
+use rustok_cart_ports::CartStorefrontPort;
 use rustok_core::events::TransactionalEventBus;
 #[cfg(test)]
 use rustok_fulfillment::providers::FulfillmentProviderRegistry;
@@ -47,6 +47,7 @@ pub struct CommerceHttpRuntime {
     order_compensation_port:
         Option<std::sync::Arc<dyn rustok_order_ports::CheckoutOrderCompensationPort>>,
     payment_admission_fence: Option<crate::CheckoutPaymentAdmissionFence>,
+    cart_transaction: Option<crate::CheckoutCartTransaction>,
     payment_compensation_port:
         Option<std::sync::Arc<dyn rustok_payment_ports::CheckoutPaymentCompensationPort>>,
     payment_execution_port:
@@ -271,6 +272,7 @@ impl CommerceHttpRuntime {
                 None,
             )),
             payment_admission_fence: Some(rustok_payment::in_process_checkout_payment_admission_fence_port()),
+            cart_transaction: Some(rustok_cart::in_process_cart_checkout_transaction_port()),
             payment_execution_port: Some(std::sync::Arc::new(rustok_payment::InProcessCheckoutPaymentExecutionPort::with_provider_registry(db.clone(), payment_provider_registry.clone(), checkout_execution_admission_port(db.clone())))),
             payment_compensation_port: Some(std::sync::Arc::new(
                 rustok_payment::InProcessCheckoutPaymentCompensationPort::with_provider_registry(
@@ -699,6 +701,9 @@ impl CommerceHttpRuntime {
             ),
             payment_admission_fence:
                 crate::graphql_runtime::selected_checkout_payment_admission_fence_from_host(runtime),
+            cart_transaction: crate::graphql_runtime::selected_checkout_cart_transaction_from_host(
+                runtime,
+            ),
             payment_execution_port:
                 crate::graphql_runtime::selected_checkout_payment_execution_from_host(runtime),
             payment_compensation_port:

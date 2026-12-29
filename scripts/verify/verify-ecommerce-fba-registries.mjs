@@ -409,8 +409,13 @@ export function verifyEcommerceFbaRegistries({
     }
 
     if (ownerImpl) {
-      const implDeclaration = `impl ${registry.ports[0].name} for crate::${ownerImpl.service}`;
-      if (!defaultImplSource.includes(implDeclaration)) fail(`${module} lacks in-process provider impl ${implDeclaration}`);
+      const primary = registry.ports[0];
+      const primarySource = primary.implementation_source
+        ? readOwnerImplementation(read, module, primary.implementation_source)
+        : defaultImplSource;
+      const primaryService = primary.implementation_service ?? `crate::${ownerImpl.service}`;
+      const implDeclaration = `impl ${primary.name} for ${primaryService}`;
+      if (!primarySource.includes(implDeclaration)) fail(`${module} lacks in-process provider impl ${implDeclaration}`);
       for (const port of registry.ports) {
         let implementationSource = defaultImplSource;
         if (port.implementation_source) {

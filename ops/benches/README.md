@@ -345,6 +345,84 @@ A five-second request timeout applies. The blog reference is always null
 for this workload. A Laravel Rust comparison needs a matching storefront
 implementation, dataset, resource budget, cache policy and request mix.
 
+### Distributed HTTP workloads
+
+Use `BENCH_WORKLOAD=catalog-1m`, `BENCH_WORKLOAD=catalog-500m` or `BENCH_WORKLOAD=catalog-1b` with
+the same profiles and credentials. For 500M visible products the last
+page is 10416667 with 32 items. For 1B it is 20833334 with 16 items.
+These profiles replace the second list slot with a deterministic walk
+over interior pages starting at page 2 with stride 7919123. Product
+details still rotate through preflight samples. The generator checks
+visible totals and card fields, not physical database cardinality,
+variant axis completeness or image downloads. Verify those independently.
+The overall report includes delayed completions and elapsed time through
+drain. Percentiles cover successful requests only. Report errors and
+generator drops alongside throughput.
+
+## One million SQLite products with variant axes
+
+Use a fresh file. The generator creates a reduced read schema directly,
+bypassing Product writes, migrations and event delivery. The test uses the
+public Product service method for a published detail and checks that a second
+tenant cannot read the first product. Run the two tests separately.
+
+```sh
+mkdir -p target
+export RUSTOK_CATALOG_ROWS=1000000
+export RUSTOK_CATALOG_FIXTURE="$PWD/target/details-1m.sqlite"
+python3 ops/benches/seed_catalog.py "$RUSTOK_CATALOG_FIXTURE" --rows 1000000 --details &&
+cargo test --locked -p rustok-product --test catalog_scale_sqlite populated_product_details -- --ignored --exact --nocapture &&
+cargo test --locked -p rustok-product --test catalog_scale_sqlite populated_catalog_pages -- --ignored --exact --nocapture
+```
+
+On 2026-12-29 the 3,376,250,880-byte fixture contained 4M Product variants,
+2M axes, 4M allowed values and 8M assignments. Each of 1,000 distinct
+detail calls checked the title, images, variant IDs, SKUs, image assignments,
+axes and resolved colour/size pairs. The list run checked 1,000 pages of
+48 products and separately fetched synthetic offers. The two runs occupy
+independent column groups in [the CSV](catalog-details-1m.csv), paired by
+sample ordinal only. Latencies in ms exclude assertions.
+
+| Operation | Median | p95 | p99 | Maximum |
+| --- | ---: | ---: | ---: | ---: |
+| Published detail | 3.983 | 5.433 | 6.313 | 6.845 |
+| Product list | 4.4025 | 5.675 | 6.408 | 7.860 |
+| Separate fixture offer SQL | 0.746 | 0.990 | 1.205 | 1.477 |
+
+These are sequential test-profile calls after table counts with uncontrolled
+OS caching. The fixture uses image references, synthetic variant stock and
+a separate offer table. No Pricing or Inventory provider, image delivery,
+HTTP, PostgreSQL or Redis participated. The timings cannot establish
+production throughput or performance of a checkout.
+
+## One million populated SQLite cards
+
+Run on a fresh path from the repository root. Select this test explicitly.
+The minimal tests use empty temporary tables that shadow populated cards.
+
+```sh
+export RUSTOK_CATALOG_ROWS=1000000
+export RUSTOK_CATALOG_FIXTURE="$PWD/target/cards-1m.sqlite"
+mkdir -p target
+python3 ops/benches/seed_catalog.py "$RUSTOK_CATALOG_FIXTURE" --rows 1000000 --cards &&
+cargo test --locked -p rustok-product --test catalog_scale_sqlite populated_catalog_pages -- --ignored --exact --nocapture
+```
+
+On 2026-12-29 a local test-profile run on SQLite 3.54.1 checked 1,000
+distinct pages in one process, using one connection. Direct counts confirmed
+1M products, 1M English translations, 2M image references, 1M primary alt
+texts and 4M synthetic offers. The file was 911,753,216 bytes. Each page
+checked 48 product identities, titles, handles, primary media IDs and alt
+texts. A separate SQL read checked 192 SKU identities, two colours, two sizes,
+integer prices and stock quantities. The offers are fixture rows. The native
+variant, axis, Pricing, Inventory and media delivery paths were not exercised.
+There was no HTTP traffic, Redis or concurrent load. OS caches were uncontrolled.
+
+[Raw samples](catalog-1m-samples.csv) use milliseconds in execution order.
+Service median / nearest-rank p95 / p99 were 4.503 / 6.283 / 7.263.
+Separate offer SQL values were 0.7335 / 1.104 / 1.289. The process took
+5.73 s including validation with peak RSS 15,704 KiB (excluding OS cache).
+
 ## In-process SQLite catalog check
 
 This separate check calls Product's
@@ -356,7 +434,7 @@ The generator refuses to overwrite a file and stops below 5 GiB free.
 A failed load may leave a partial file. Use a fresh path for another run.
 
 From the repository root, first use 1000 rows to validate the build and
-database driver. Repeat with 1000000 for a multi-day check or 100000000 for scale, using a fresh filename each time.
+database driver. Repeat with 1000000 for a multi-day check or 100000000 or 500000000 for scale, using a fresh filename each time.
 
 ```sh
 export RUSTOK_CATALOG_ROWS=1000
@@ -374,6 +452,11 @@ for that page fell from 106.38 to 3.89 ms (p95 from 139.84 to 4.80 ms).
 With default alignment the same page stayed within one day and median time
 went from 34.98 to 35.87 ms (p95 from 43.12 to 40.72 ms). These are local
 SQLite test builds on a shared host. They do not measure PostgreSQL or HTTP.
+
+Use the ignored `distributed_catalog_pages` test for up to 1000 distinct
+pages across equal-width strata. This fixture has no variants, SKU data,
+axes, inventory or image files. Counts refer only to physical product rows.
+Loading directly with SQL bypasses platform writes and events.
 
 The Python generator inserts batches of up to 100,000 physical rows for a
 single tenant, with ascending 16-byte IDs, distinct Unix timestamps,

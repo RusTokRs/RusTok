@@ -17,42 +17,47 @@
     {
       "operation": "read_cart_checkout_snapshot",
       "source_order": [
-        "context.require_policy(PortCallPolicy::read())?",
-        "self.get_cart(",
-        ".map_err(cart_error_to_port_error)"
-      ]
+        "require_cart_policy(",
+        ".get_cart(",
+        ".map_err(|error| cart_error_to_port_error("
+      ],
+      "source": "crates/modules/rustok-cart/src/owner_ports.rs"
     },
     {
       "operation": "update_cart_checkout_context",
       "source_order": [
-        "context.require_write_semantics()?",
-        "self.update_context(",
-        ".map_err(cart_error_to_port_error)"
-      ]
+        "require_cart_policy(",
+        ".update_context(",
+        ".map_err(|error| cart_error_to_port_error("
+      ],
+      "source": "crates/modules/rustok-cart/src/owner_ports.rs"
     },
     {
       "operation": "begin_cart_checkout",
       "source_order": [
-        "context.require_write_semantics()?",
-        "self.begin_checkout(",
-        ".map_err(cart_error_to_port_error)"
-      ]
+        "require_cart_policy(",
+        ".begin_checkout(",
+        ".map_err(|error| cart_error_to_port_error("
+      ],
+      "source": "crates/modules/rustok-cart/src/owner_ports.rs"
     },
     {
       "operation": "release_cart_checkout",
       "source_order": [
-        "context.require_write_semantics()?",
-        "self.release_checkout(",
-        ".map_err(cart_error_to_port_error)"
-      ]
+        "require_cart_policy(",
+        ".release_checkout(",
+        ".map_err(|error| cart_error_to_port_error("
+      ],
+      "source": "crates/modules/rustok-cart/src/owner_ports.rs"
     },
     {
       "operation": "complete_cart_checkout",
       "source_order": [
-        "context.require_write_semantics()?",
-        "self.complete_cart(",
-        ".map_err(cart_error_to_port_error)"
-      ]
+        "require_cart_policy(",
+        ".complete_cart(",
+        ".map_err(|error| cart_error_to_port_error("
+      ],
+      "source": "crates/modules/rustok-cart/src/owner_ports.rs"
     },
     {
       "operation": "read_storefront_cart",
@@ -121,18 +126,20 @@
     {
       "operation": "read_cart_promotion_preview",
       "source_order": [
-        "context.require_policy(PortCallPolicy::read())?",
-        "validate_cart_promotion_request(&request)?",
-        ".map_err(cart_error_to_port_error)"
-      ]
+        ".require_policy(PortCallPolicy::read())",
+        "validate_cart_promotion_request(",
+        ".map_err(|error|"
+      ],
+      "source": "crates/modules/rustok-cart/src/promotion_guard.rs"
     },
     {
       "operation": "apply_cart_promotion",
       "source_order": [
-        "context.require_write_semantics()?",
-        "validate_cart_promotion_request(&request)?",
-        ".map_err(cart_error_to_port_error)"
-      ]
+        ".require_policy(PortCallPolicy::write())",
+        "validate_cart_promotion_request(",
+        ".map_err(|error|"
+      ],
+      "source": "crates/modules/rustok-cart/src/promotion_guard.rs"
     }
   ]
 }

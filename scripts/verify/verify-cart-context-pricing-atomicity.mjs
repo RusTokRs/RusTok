@@ -13,7 +13,8 @@ const repository = path.resolve(
   "../..",
 );
 export const sourceFiles = {
-  ports: "crates/modules/rustok-cart/src/ports.rs",
+  ports: "crates/modules/rustok-cart/ports/src/cart_contracts.rs",
+  nativePorts: "crates/modules/rustok-cart/src/ports.rs",
   owner: "crates/modules/rustok-cart/src/owner_ports.rs",
   guarded: "crates/modules/rustok-cart/src/guarded_ports.rs",
   context: "crates/modules/rustok-cart/src/services/cart/context.rs",
@@ -85,7 +86,7 @@ export function verifyCartContextPricingAtomicity({ root = repository } = {}) {
     "CartStorefrontContextUpdateRequest",
     "CartCheckoutContextUpdateRequest",
   ])
-    for (const key of ["ports", "owner", "guarded", "lib"])
+    for (const key of ["ports", "nativePorts", "owner", "guarded", "lib"])
       forbid(sources[key], retired, "no parallel context request aliases");
   for (const type of [
     "CartContextPricing",
@@ -308,17 +309,15 @@ export function verifyCartContextPricingAtomicity({ root = repository } = {}) {
     sources.checkout,
     "prepare_checkout_with_pricing",
   ), "ensure_preserved_price_basis(", "planless atomic prepare cannot change unit-price basis");
-  const snapshot = body(
-    sources.snapshot.slice(
-      sources.snapshot.indexOf(
-        "impl CartCheckoutPort for InProcessCartCheckoutPort",
-      ),
-    ),
-    "prepare_checkout",
-  );
-  require(snapshot, ".prepare_checkout(tenant_id, request)", "snapshot adapter delegates atomic owner prepare");
+  const snapshot = body(sources.snapshot, "read_checkout_snapshot");
+  require(snapshot, ".and_then(snapshot_from_cart)", "read-only frozen snapshot projection");
+  for (const marker of [".begin_checkout(", ".update_context(", ".prepare_checkout("])
+    forbid(snapshot, marker, "no mutable snapshot adapter");
+  const boundPrepare = body(sources.atomic, "prepare_bound_cart");
+  require(boundPrepare, ".prepare_checkout_with_pricing(", "one atomic owner prepare");
   for (const marker of [".begin_checkout(", ".update_context("])
-    forbid(snapshot, marker, "no split snapshot preparation");
+    forbid(boundPrepare, marker, "no split context/lifecycle preparation");
+  forbid(body(sources.atomic, "begin_cart_checkout"), "prepare_bound_cart(", "durable handle is sole preparation entry");
   require(body(
     sources.atomic,
     "update_cart_checkout_context",

@@ -50,7 +50,9 @@ test('HTTP smoke checks Redis, cursor traversal, response identity and traffic m
   rows[1] = rows[0];
   await assert.rejects(prepare(env), /distinct posts/);
   rows[1] = original;
-  const { peak } = await run('smoke', env);
+  const { peak, overall } = await run('smoke', env);
+  assert.equal(overall.successes, 50);
+  assert.equal(overall.failed + overall.dropped, 0);
   assert.equal(peak.lists, 40);
   assert.equal(peak.details, 10);
   assert.equal(peak.success_rps, 5);
@@ -80,11 +82,16 @@ test('comparison requires the whole ramp and no dropped arrivals', () => {
   assert.equal(comparison('ramp', windows), null);
 });
 
-test('catalog validates 100M visible rows, final partial page and GraphQL errors', async t => {
+for (const [workload, size, middle, last] of [
+  ['catalog-1m', 1_000_000, 10417, 20834],
+  ['catalog-100m', 100_000_000, 1041667, 2083334],
+  ['catalog-500m', 500_000_000, 5208334, 10416667],
+  ['catalog-1b', 1_000_000_000, 10416667, 20833334],
+]) test(`${workload} validates visible rows, final partial page and GraphQL errors`, async t => {
   const env = { BENCH_URL: 'http://localhost', BENCH_TOKEN: 'reader', CACHE_TOKEN: 'cache',
-    BENCH_WORKLOAD: 'catalog-100m' };
+    BENCH_WORKLOAD: workload };
   const pages = new Map();
-  let total = 1_000_000;
+  let total = 999_999;
   let partial = false;
   const variant = { id: randomUUID(), inventoryQuantity: 0, inStock: false };
   const translation = { locale: 'en', title: 'Test', handle: 'test' };
@@ -108,19 +115,26 @@ test('catalog validates 100M visible rows, final partial page and GraphQL errors
     assert.equal(variables.filter.probePriceFilter, true);
     const { page, perPage } = variables.filter;
     assert.equal(perPage, 48);
-    if (!pages.has(page)) pages.set(page, Array.from({ length: page === 2083334 ? 16 : 48 },
+    if (!pages.has(page)) pages.set(page, Array.from({ length: page === last ? size % 48 : 48 },
       () => ({ id: randomUUID(), ...translation, primaryImage: image,
         priceFrom: { amount: '0.00', currencyCode: 'USD' } })));
     return Response.json({
       errors: partial ? [{ message: 'price unavailable' }] : undefined,
-      data: { storefrontProductCatalog: { priceFilterAvailable: false, page, perPage, total, hasNext: page < 2083334, items: pages.get(page) } },
+      data: { storefrontProductCatalog: { priceFilterAvailable: false, page, perPage, total, hasNext: page < last, items: pages.get(page) } },
     });
   });
-  await assert.rejects(prepare(env), /100 million/);
-  total = 100_000_000;
+  await assert.rejects(prepare(env), /million visible/);
+  total = size;
   const { read } = await prepare(env);
-  assert.deepEqual([...pages.keys()], [1, 2, 1041667, 2083334]);
+  assert.deepEqual([...pages.keys()], [1, 2, middle, last]);
   for (let i = 0; i < 5; i++) assert.equal(await read(i), true);
+  if (workload !== 'catalog-100m') {
+    assert.equal(await read(6), true);
+    const nextPage = size === 1_000_000 ? 2965 : 7919125;
+    assert.ok(pages.has(nextPage));
+    pages.get(nextPage)[0] = pages.get(1)[0];
+    assert.equal(await read(6), false);
+  }
   variant.inventoryQuantity = null;
   assert.equal(await read(4), false);
   for (const amount of [null, '-1', 'NaN', '']) {
@@ -131,7 +145,7 @@ test('catalog validates 100M visible rows, final partial page and GraphQL errors
   image.url = '';
   await assert.rejects(read(0), /Incomplete/);
   partial = true;
-  await assert.rejects(read(0), /100 million/);
+  await assert.rejects(read(0), /million visible/);
 });
 
 test('catalog latency separates deep pages from details and empty samples', () => {

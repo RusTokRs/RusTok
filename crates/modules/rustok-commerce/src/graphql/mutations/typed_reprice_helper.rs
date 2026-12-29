@@ -1,6 +1,6 @@
 use async_graphql::{ErrorExtensions, Result};
 use rustok_api::{PortContext, PortError, PortErrorKind, RequestContext};
-use rustok_cart::{CartStorefrontPort, CartStorefrontRepriceRequest};
+use rustok_cart_ports::{CartStorefrontPort, CartStorefrontRepriceRequest};
 use uuid::Uuid;
 
 const STOREFRONT_REPRICE_GRAPHQL_BOUNDARY: &str = "commerce_graphql_storefront_reprice";
@@ -173,7 +173,7 @@ pub(crate) async fn reprice_storefront_cart_line_items(
         .map(Iterator::count);
     let currency_code_length = cart.currency_code.chars().count();
     let cart_line_item_count = cart.line_items.len();
-    let pricing_context = rustok_cart::CartPricingContextGuard::capture(&cart)
+    let pricing_context = rustok_cart_ports::CartPricingContextGuard::capture(&cart)
         .map_err(|error| public_graphql_error(error.retryable))?;
     let pricing_read_port = pricing_read_port.map(super::cart::contextual_pricing_read_port);
     let mut updates = Vec::new();

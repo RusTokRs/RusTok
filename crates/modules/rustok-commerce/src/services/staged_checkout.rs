@@ -482,7 +482,10 @@ fn pipeline_failure_disposition(error: &CheckoutStagePipelineError) -> FailureDi
     // refusal; transient admission errors can retry the same operation.
     if let CheckoutStagePipelineError::OrderStage(stage) = error {
         if let super::CheckoutOrderStageError::Inventory(
-            super::CheckoutInventoryExecutionError::ChannelAdmission { retryable, .. },
+            super::CheckoutInventoryExecutionError::ChannelAdmission { retryable, .. }
+            | super::CheckoutInventoryExecutionError::ReservationJournal(
+                super::CheckoutInventoryReservationError::CartOwner { retryable },
+            ),
         ) = stage.as_ref()
         {
             return if *retryable {
@@ -742,7 +745,7 @@ pub(crate) async fn read_completed_checkout(
     fulfillment_port: Arc<dyn rustok_fulfillment_ports::CheckoutFulfillmentExecutionPort>,
     payment_execution: Arc<dyn rustok_payment_ports::CheckoutPaymentExecutionPort>,
     atomic_cart: AtomicCartCheckoutHandle,
-    cart_port: Arc<dyn rustok_cart::CartCheckoutPort>,
+    cart_port: Arc<dyn rustok_cart_ports::CartCheckoutPort>,
     tenant_id: Uuid,
     actor_id: Uuid,
     idempotency_key: &str,

@@ -589,6 +589,7 @@ impl CheckoutCompensationService {
         order_compensation_port: Option<Arc<dyn CanonicalCheckoutOrderCompensationPort>>,
         payment_compensation_port: Option<Arc<dyn CanonicalCheckoutPaymentCompensationPort>>,
         payment_admission_fence: Option<crate::CheckoutPaymentAdmissionFence>,
+        cart_transaction: Option<crate::CheckoutCartTransaction>,
     ) -> Self {
         Self {
             inner: owner_flow::CheckoutCompensationService::new(
@@ -600,6 +601,7 @@ impl CheckoutCompensationService {
                 payment_compensation_port
                     .map(payment_compensation_boundary::wrap_checkout_payment_compensation_port),
                 payment_admission_fence,
+                cart_transaction,
             ),
         }
     }

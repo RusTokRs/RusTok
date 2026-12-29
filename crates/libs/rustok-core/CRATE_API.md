@@ -55,6 +55,8 @@ the modules owner retains update authorization. See the
 
 ### 4. Canonical Money Arithmetic (`money`)
 
+The public native namespace reexports the same implementation from the storage-free [rustok-money kernel leaf](../rustok-money/README.md); portable contracts depend on the leaf directly.
+
 - ISO 4217 minor-unit exponent resolution (`currency_exponent`).
 - Currency-aware exact rounding (`round_to_currency`, `round_to_fixed`).
 - Major-unit and minor-unit conversions (`to_minor_units`, `from_minor_units`, `to_fixed_point_units`, `from_fixed_point_units`).
@@ -106,7 +108,7 @@ The prelude exports foundational types (`AppContext`, `CacheBackend`, `InMemoryC
 - [`AppContext`](src/context.rs): Runtime container for database connection and platform services.
 - [`InMemoryCacheBackend`](src/cache_atomic.rs): Thread-safe in-memory cache backend with atomic CAS semantics.
 - [`EventBus`](src/events/mod.rs): Platform in-process asynchronous event bus.
-- [`money::round_to_currency`](src/money.rs): Canonical ISO 4217 rounding and exponent resolution.
+- [`money::round_to_currency`](../rustok-money/src/lib.rs): Canonical ISO 4217 rounding and exponent resolution.
 
 ## Invariants
 

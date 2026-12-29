@@ -2,11 +2,10 @@ use futures_util::future::try_join_all;
 use rustok_api::{
     PLATFORM_FALLBACK_LOCALE, PortContext, PortError, PortErrorKind, normalize_locale_tag,
 };
-use rustok_cart::{
-    ListMarketplaceCartLineSnapshotsRequest, MarketplaceCartSnapshotReadPort,
-    in_process_marketplace_cart_snapshot_read_port,
+use rustok_cart_ports::{
+    CartMarketplaceLineSnapshot, CartResponse, ListMarketplaceCartLineSnapshotsRequest,
+    MarketplaceCartSnapshotReadPort, PreparedCartCheckoutSnapshot,
 };
-use rustok_cart_ports::{CartMarketplaceLineSnapshot, CartResponse, PreparedCartCheckoutSnapshot};
 use rustok_fulfillment_ports::{ReadShippingOptionProjectionRequest, ShippingOptionReadPort};
 use rustok_inventory_ports::{InventoryAvailabilityRequest, InventoryReservationPort};
 use rustok_product_ports::{
@@ -65,6 +64,7 @@ impl CheckoutPlanBuilder {
         region_read_port: Arc<dyn rustok_region_ports::RegionReadPort>,
         inventory_availability_port: Arc<dyn InventoryReservationPort>,
         product_catalog_read_port: Arc<dyn ProductCatalogReadPort>,
+        marketplace_snapshot_read_port: Arc<dyn MarketplaceCartSnapshotReadPort>,
     ) -> Self {
         Self::with_selected_region(
             db,
@@ -72,6 +72,7 @@ impl CheckoutPlanBuilder {
             Some(region_read_port),
             inventory_availability_port,
             product_catalog_read_port,
+            marketplace_snapshot_read_port,
         )
     }
 
@@ -81,15 +82,14 @@ impl CheckoutPlanBuilder {
         region_read_port: Option<Arc<dyn rustok_region_ports::RegionReadPort>>,
         inventory_availability_port: Arc<dyn InventoryReservationPort>,
         product_catalog_read_port: Arc<dyn ProductCatalogReadPort>,
+        marketplace_snapshot_read_port: Arc<dyn MarketplaceCartSnapshotReadPort>,
     ) -> Self {
         Self {
             db: db.clone(),
             stored_channel_admission: None,
             inventory_availability_port,
             product_catalog_read_port,
-            marketplace_snapshot_read_port: in_process_marketplace_cart_snapshot_read_port(
-                db.clone(),
-            ),
+            marketplace_snapshot_read_port,
             shipping_option_read_port: rustok_cart::CartShippingRuntime::default().reader(),
             context_service: StoreContextService::with_selected_ports(
                 storefront_languages,
@@ -103,14 +103,6 @@ impl CheckoutPlanBuilder {
         owner: Option<Arc<dyn rustok_channel_ports::ActiveChannelSelectionPort>>,
     ) -> Self {
         self.stored_channel_admission = owner;
-        self
-    }
-
-    pub fn with_marketplace_snapshot_read_port(
-        mut self,
-        marketplace_snapshot_read_port: Arc<dyn MarketplaceCartSnapshotReadPort>,
-    ) -> Self {
-        self.marketplace_snapshot_read_port = marketplace_snapshot_read_port;
         self
     }
 
@@ -183,19 +175,26 @@ impl CheckoutPlanBuilder {
             cart,
             normalize_public_channel_slug(cart.channel_slug.as_deref()).as_deref(),
         );
-        let marketplace_snapshots = self
-            .marketplace_snapshot_read_port
-            .list_marketplace_line_snapshots(
-                marketplace_snapshot_context.clone(),
-                ListMarketplaceCartLineSnapshotsRequest { cart_id: cart.id },
+        let marketplace_snapshots = tokio::time::timeout(
+            Duration::from_millis(marketplace_snapshot_context.deadline_ms.unwrap_or_default()),
+            self.marketplace_snapshot_read_port
+                .list_marketplace_line_snapshots(
+                    marketplace_snapshot_context.clone(),
+                    ListMarketplaceCartLineSnapshotsRequest { cart_id: cart.id },
+                ),
+        )
+        .await
+        .map_err(|_| {
+            PortError::timeout(
+                "cart.marketplace_snapshot_read_timeout",
+                "Cart marketplace read deadline exceeded",
             )
-            .await
-            .map_err(|error| {
-                checkout_plan_marketplace_snapshot_boundary_error(
-                    &marketplace_snapshot_context,
-                    error,
-                )
-            })?;
+        })
+        .and_then(|result| result)
+        .and_then(|response| response.into_validated_snapshots(cart))
+        .map_err(|error| {
+            checkout_plan_marketplace_snapshot_boundary_error(&marketplace_snapshot_context, error)
+        })?;
         let marketplace_lines = build_marketplace_plan_lines(cart, marketplace_snapshots)?;
         let marketplace_sellers = marketplace_lines
             .iter()

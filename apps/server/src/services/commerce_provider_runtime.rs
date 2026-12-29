@@ -211,6 +211,25 @@ pub fn attach_commerce_provider_registries(
         }
     };
 
+    #[cfg(all(feature = "mod-commerce", feature = "mod-cart"))]
+    let host = {
+        type Transaction = rustok_commerce::CheckoutCartTransaction;
+        let enabled = host
+            .shared_get::<rustok_core::ModuleRegistry>()
+            .or_else(|| server.shared_get::<rustok_core::ModuleRegistry>())
+            .is_none_or(|registry| registry.contains("cart"));
+        let selected = if enabled {
+            host.shared_get::<Option<Transaction>>()
+                .or_else(|| host.shared_get::<Transaction>().map(Some))
+                .or_else(|| server.shared_get::<Option<Transaction>>())
+                .or_else(|| server.shared_get::<Transaction>().map(Some))
+                .unwrap_or_else(|| Some(rustok_cart::in_process_cart_checkout_transaction_port()))
+        } else {
+            None
+        };
+        host.with_shared_value(selected)
+    };
+
     #[cfg(all(feature = "mod-commerce", feature = "mod-payment"))]
     let host = {
         type Fence = std::sync::Arc<

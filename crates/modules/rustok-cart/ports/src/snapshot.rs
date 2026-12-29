@@ -28,9 +28,3 @@ pub struct PrepareCartCheckoutSnapshotRequest {
     pub cart_id: Uuid,
     pub input: UpdateCartContextInput,
 }
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct CompleteCartCheckoutRequest {
-    pub cart_id: Uuid,
-    pub order_id: Uuid,
-}

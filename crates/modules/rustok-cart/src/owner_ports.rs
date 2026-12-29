@@ -6,7 +6,12 @@ use rustok_cart_ports::{
     CART_CHECKOUT_IDENTITY_READ_CLAIM, CartCheckoutIdentity, CartCheckoutIdentityReadPort,
     ReadCartCheckoutIdentityRequest,
 };
-use sea_orm::DatabaseConnection;
+use rustok_cart_ports::{
+    CART_CHECKOUT_TRANSACTION_CLAIM, CartCheckoutLineBinding, CartCheckoutLineBindingRequest,
+    CartCheckoutSettlement, CartCheckoutTransactionNativePort, CartCheckoutTransactionPort,
+    CartCheckoutTransactionRequest,
+};
+use sea_orm::{DatabaseConnection, DatabaseTransaction};
 use uuid::Uuid;
 
 use crate::ports::{
@@ -34,6 +39,116 @@ pub fn in_process_cart_checkout_identity_read_port(
     db: DatabaseConnection,
 ) -> Arc<dyn CartCheckoutIdentityReadPort> {
     Arc::new(OwnerCartPort::new(db))
+}
+
+/// Select the native Cart participant. Every operation borrows the caller's transaction.
+pub fn in_process_cart_checkout_transaction_port()
+-> CartCheckoutTransactionNativePort<DatabaseTransaction> {
+    Arc::new(NativeCartCheckoutTransaction)
+}
+
+struct NativeCartCheckoutTransaction;
+
+fn require_checkout_transaction_context(
+    context: &PortContext,
+    operation: &'static str,
+    policy: PortCallPolicy,
+    request: CartCheckoutTransactionRequest,
+) -> Result<Uuid, PortError> {
+    require_cart_policy(context, operation, policy)?;
+    if !matches!(
+        context.actor.kind,
+        PortActorKind::Service | PortActorKind::System
+    ) || !context
+        .claims
+        .iter()
+        .any(|claim| claim == CART_CHECKOUT_TRANSACTION_CLAIM)
+    {
+        return Err(PortError::forbidden(
+            "cart.checkout_transaction_forbidden",
+            "Cart checkout transaction requires an internal capability",
+        ));
+    }
+    if request.checkout_operation_id.is_nil() || request.cart_id.is_nil() {
+        return Err(PortError::validation(
+            "cart.checkout_transaction_identity",
+            "Cart checkout transaction requires exact identities",
+        ));
+    }
+    parse_cart_tenant_id(context, operation)
+}
+
+#[async_trait]
+impl CartCheckoutTransactionPort for NativeCartCheckoutTransaction {
+    type Transaction = DatabaseTransaction;
+
+    async fn read_checkout_line_in_tx(
+        &self,
+        txn: &DatabaseTransaction,
+        context: &PortContext,
+        request: CartCheckoutLineBindingRequest,
+    ) -> Result<CartCheckoutLineBinding, PortError> {
+        const OPERATION: &str = "read_checkout_line_in_tx";
+        let tenant_id = require_checkout_transaction_context(
+            context,
+            OPERATION,
+            PortCallPolicy::read(),
+            request.checkout,
+        )?;
+        if request.line_item_id.is_nil() {
+            return Err(PortError::validation(
+                "cart.checkout_line_identity",
+                "Cart line ID must not be nil",
+            ));
+        }
+        let line = CartService::get_line_item_binding_in_tx(
+            txn,
+            tenant_id,
+            request.checkout.cart_id,
+            request.line_item_id,
+        )
+        .await
+        .map_err(|error| cart_error_to_port_error(context, OPERATION, error))?
+        .ok_or_else(|| {
+            PortError::not_found("cart.line_item_not_found", "Cart line item was not found")
+        })?;
+        Ok(CartCheckoutLineBinding {
+            tenant_id,
+            checkout: request.checkout,
+            line,
+        })
+    }
+
+    async fn settle_failed_checkout_in_tx(
+        &self,
+        txn: &DatabaseTransaction,
+        context: &PortContext,
+        request: CartCheckoutTransactionRequest,
+    ) -> Result<CartCheckoutSettlement, PortError> {
+        const OPERATION: &str = "settle_failed_checkout_in_tx";
+        let tenant_id = require_checkout_transaction_context(
+            context,
+            OPERATION,
+            PortCallPolicy::write(),
+            request,
+        )?;
+        let previous_status =
+            CartService::settle_failed_checkout_in_tx(txn, tenant_id, request.cart_id)
+                .await
+                .map_err(|error| cart_error_to_port_error(context, OPERATION, error))?;
+        let current_status = match previous_status {
+            Some(rustok_cart_ports::CartStatus::CheckingOut) => {
+                Some(rustok_cart_ports::CartStatus::Active)
+            }
+            status => status,
+        };
+        Ok(CartCheckoutSettlement {
+            tenant_id,
+            checkout: request,
+            previous_status,
+            current_status,
+        })
+    }
 }
 
 pub(crate) fn owner_cart_storefront_port(service: CartService) -> Arc<dyn CartStorefrontPort> {
@@ -624,5 +739,53 @@ fn cart_error_code(error: &CartError) -> &str {
         CartError::TaxBoundary { code, .. } | CartError::ShippingBoundary { code, .. } => {
             code.as_str()
         }
+    }
+}
+
+#[cfg(test)]
+mod admission_tests {
+    use super::*;
+    use rustok_api::PortActor;
+
+    #[tokio::test]
+    async fn validate_non_nil_uuid_rejects_nil_at_guarded_checkout_boundary() {
+        let tenant = Uuid::new_v4();
+        let context = PortContext::new(tenant.to_string(), PortActor::system(), "en", "req-1")
+            .with_deadline(std::time::Duration::from_secs(1));
+        let port = crate::in_process_cart_checkout_port(DatabaseConnection::default());
+        let err = port
+            .read_cart_checkout_snapshot(
+                context,
+                CartCheckoutSnapshotRequest {
+                    cart_id: Uuid::nil(),
+                    locale: None,
+                },
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(err.code, "cart.cart_id_nil");
+        assert!(err.message.contains("cart_id must not be a nil UUID"));
+    }
+
+    #[test]
+    fn owner_port_tenant_parser_validates_nil_and_malformed() {
+        let context = |tenant: String| PortContext::new(tenant, PortActor::system(), "en", "req-1");
+        assert_eq!(
+            parse_cart_tenant_id(&context(Uuid::nil().to_string()), "test")
+                .unwrap_err()
+                .code,
+            "cart.tenant_id_nil"
+        );
+        assert_eq!(
+            parse_cart_tenant_id(&context("not-a-uuid".into()), "test")
+                .unwrap_err()
+                .code,
+            "cart.tenant_id_invalid"
+        );
+        let tenant = Uuid::new_v4();
+        assert_eq!(
+            parse_cart_tenant_id(&context(tenant.to_string()), "test").unwrap(),
+            tenant
+        );
     }
 }

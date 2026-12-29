@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use rustok_cart::CartCheckoutPort;
+use rustok_cart_ports::CartCheckoutPort;
 use rustok_cart_ports::PreparedCartCheckoutSnapshot;
 use rustok_core::events::TransactionalEventBus;
 use rustok_inventory_ports::InventoryReservationIdentityPort;
@@ -117,6 +117,7 @@ impl CheckoutStagePipeline {
         lifecycle: rustok_order_ports::CheckoutOrderLifecycleBinding,
         payment_execution: Arc<dyn CheckoutPaymentExecutionPort>,
         payment_admission_fence: Option<crate::CheckoutPaymentAdmissionFence>,
+        cart_transaction: Option<crate::CheckoutCartTransaction>,
     ) -> Self {
         Self {
             #[cfg(feature = "marketplace-financial")]
@@ -129,6 +130,7 @@ impl CheckoutStagePipeline {
                 inventory_port,
                 order_projection,
                 lifecycle,
+                cart_transaction,
             ),
             #[cfg(feature = "marketplace-financial")]
             marketplace_allocation_stage: None,

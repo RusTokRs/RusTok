@@ -114,7 +114,7 @@ for (const marker of [
   'self.compensate_order(order_port, tenant_id, actor_id, operation)',
   'self.release_remaining_reservations(tenant_id, operation)',
   'self.finish_compensation(tenant_id, operation.id, &lease_owner)',
-  'CartService::settle_failed_checkout_in_tx(',
+  'port.settle_failed_checkout_in_tx(',
   'let message = compensation.to_string();',
   'mark_compensation_retryable(',
 ]) requireText(retained, marker, 'retained compensation flow');

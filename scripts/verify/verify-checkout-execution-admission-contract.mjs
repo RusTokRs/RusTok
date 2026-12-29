@@ -63,6 +63,12 @@ requireText(
   'initial checkout binding uses the tenant-scoped Cart owner identity',
 );
 forbidText(journal, 'rustok_cart::entities::', 'checkout journal cannot query Cart persistence');
+forbidText(journal, 'in_process_cart_checkout_identity_read_port', 'checkout journal must never instantiate a local Cart owner');
+requireText(journal, 'cart_identity_reads: None,', 'new journal has no implicit Cart reader');
+requireText(journal, '.ok_or(CheckoutOperationError::CartOwnerRead { retryable: true })?', 'fresh admission refuses absent Cart reader');
+requireText(journal, 'cart.tenant_id == tenant_id && cart.cart_id == cart_id', 'exact owner identity proof');
+requireText(journal, '"cart.checkout_identity_timeout"', 'bounded Cart identity lookup');
+
 forbidText(journal, '.read_cart_checkout_snapshot(', 'checkout admission cannot require a buyer projection');
 requireText(
   read('crates/modules/rustok-payment/ports/src/checkout_admission.rs'),

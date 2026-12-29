@@ -1145,9 +1145,18 @@ async fn checkout_operation_admission_uses_the_selected_cart_owner() {
     assert_eq!(foreign_error.kind, PortErrorKind::NotFound);
 
     let journal = CheckoutOperationJournal::new(db.clone(), support::outbox_event_bus(&db))
+        .with_cart_identity_read_port(port.clone())
         .with_payment_admission_fence(Some(
             rustok_payment::in_process_checkout_payment_admission_fence_port(),
         ));
+    let unbound = CheckoutOperationJournal::new(db.clone(), support::outbox_event_bus(&db))
+        .with_payment_admission_fence(Some(
+            rustok_payment::in_process_checkout_payment_admission_fence_port(),
+        ));
+    assert!(matches!(
+        unbound.begin(input.clone()).await,
+        Err(CheckoutOperationError::CartOwnerRead { retryable: true })
+    ));
     let (owner_db, _, _, _) = setup().await;
     let selected = journal.clone().with_cart_identity_read_port(
         rustok_cart::in_process_cart_checkout_identity_read_port(owner_db),
@@ -1257,8 +1266,16 @@ async fn checkout_operation_admission_uses_the_selected_cart_owner() {
         created.admission_epoch
     );
 
-    let replay = unavailable.begin(input).await.expect("retained operation");
+    let replay = unavailable
+        .begin(input.clone())
+        .await
+        .expect("retained operation");
     assert_eq!(replay.id, created.id);
+    let unbound_replay = unbound
+        .begin(input)
+        .await
+        .expect("retained operation without live Cart");
+    assert_eq!(unbound_replay.id, created.id);
 }
 
 #[tokio::test]
@@ -1286,6 +1303,9 @@ async fn checkout_operation_lease_renewal_and_fencing_prevents_expired_executor_
         db.clone(),
         mock_non_durable_event_bus(),
     )
+    .with_cart_identity_read_port(rustok_cart::in_process_cart_checkout_identity_read_port(
+        db.clone(),
+    ))
     .with_payment_admission_fence(Some(
         rustok_payment::in_process_checkout_payment_admission_fence_port(),
     ));
@@ -1397,6 +1417,9 @@ async fn expired_lease_executor_is_fenced_from_order_creation_without_ghost_orde
         db.clone(),
         mock_non_durable_event_bus(),
     )
+    .with_cart_identity_read_port(rustok_cart::in_process_cart_checkout_identity_read_port(
+        db.clone(),
+    ))
     .with_payment_admission_fence(Some(
         rustok_payment::in_process_checkout_payment_admission_fence_port(),
     ));
@@ -1533,11 +1556,16 @@ async fn unverified_handoff_can_park_without_compensation_or_losing_the_original
         )
         .await
         .unwrap();
-    let journal =
-        rustok_commerce::services::CheckoutOperationJournal::new(db, mock_non_durable_event_bus())
-            .with_payment_admission_fence(Some(
-                rustok_payment::in_process_checkout_payment_admission_fence_port(),
-            ));
+    let journal = rustok_commerce::services::CheckoutOperationJournal::new(
+        db.clone(),
+        mock_non_durable_event_bus(),
+    )
+    .with_cart_identity_read_port(rustok_cart::in_process_cart_checkout_identity_read_port(
+        db.clone(),
+    ))
+    .with_payment_admission_fence(Some(
+        rustok_payment::in_process_checkout_payment_admission_fence_port(),
+    ));
     let operation = journal
         .begin(rustok_commerce::services::BeginCheckoutOperation {
             tenant_id,
@@ -1610,11 +1638,16 @@ async fn unverified_handoff_parking_is_lease_and_tenant_fenced() {
         )
         .await
         .unwrap();
-    let journal =
-        rustok_commerce::services::CheckoutOperationJournal::new(db, mock_non_durable_event_bus())
-            .with_payment_admission_fence(Some(
-                rustok_payment::in_process_checkout_payment_admission_fence_port(),
-            ));
+    let journal = rustok_commerce::services::CheckoutOperationJournal::new(
+        db.clone(),
+        mock_non_durable_event_bus(),
+    )
+    .with_cart_identity_read_port(rustok_cart::in_process_cart_checkout_identity_read_port(
+        db.clone(),
+    ))
+    .with_payment_admission_fence(Some(
+        rustok_payment::in_process_checkout_payment_admission_fence_port(),
+    ));
     let operation = journal
         .begin(rustok_commerce::services::BeginCheckoutOperation {
             tenant_id,
@@ -1683,7 +1716,10 @@ async fn checkout_order_checkpoint_requires_selected_identity_and_is_write_once(
         )
         .await
         .unwrap();
-    let journal = CheckoutOperationJournal::new(db, mock_non_durable_event_bus())
+    let journal = CheckoutOperationJournal::new(db.clone(), mock_non_durable_event_bus())
+        .with_cart_identity_read_port(rustok_cart::in_process_cart_checkout_identity_read_port(
+            db.clone(),
+        ))
         .with_payment_admission_fence(Some(
             rustok_payment::in_process_checkout_payment_admission_fence_port(),
         ));

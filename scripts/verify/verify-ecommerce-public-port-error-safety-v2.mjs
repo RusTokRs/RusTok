@@ -144,7 +144,7 @@ const cartCheckoutSections = {
   admission: between(
     cart,
     'fn log_cart_checkout_admission_rejection(',
-    '#[async_trait]',
+    'pub(crate) async fn read_checkout_snapshot(',
   ),
   local: between(
     cart,
@@ -154,7 +154,7 @@ const cartCheckoutSections = {
   service: between(
     cart,
     'fn map_cart_checkout_service_error(',
-    'fn validate_prepare_input(',
+    'fn parse_tenant_id(',
   ),
   tenant: between(
     cart,

@@ -6,11 +6,11 @@
 use std::sync::Arc;
 
 use rustok_api::{HostRuntimeContext, PortContext, PortError};
-use rustok_cart::{
+use rustok_cart_ports::{AddCartLineItemInput, CartLineFulfillmentRequirement, CartResponse};
+use rustok_cart_ports::{
     CartPricingContextGuard, CartStorefrontAddLineItemRequest,
     CartStorefrontLineItemPricingRequest, CartStorefrontPort, CartStorefrontReadRequest,
 };
-use rustok_cart_ports::{AddCartLineItemInput, CartLineFulfillmentRequirement, CartResponse};
 use rustok_inventory_ports::{InventoryAvailabilityRequest, InventoryReservationPort};
 use rustok_pricing_ports::{PriceResolutionContext, PricingReadPort, ResolveProductPriceRequest};
 use rustok_product_ports::{

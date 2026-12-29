@@ -58,6 +58,26 @@ define the scope. The two runs used the same read-only 11,426,643,968-byte
 SQLite file. The generator inserted the rows in 368.36 s before statistics
 maintenance. This was direct fixture loading, outside the product write API.
 
+### Single-prefix lookup on 2026-12-29
+
+Fifty pairs of Product test processes alternated which build ran first
+on the same immutable SQLite file with 100M products. Both builds used
+hourly refinement. All 500 calls validated totals, ordering, IDs and
+continuation. Each process read five pages in the sequence below.
+Times are milliseconds with nearest-rank p95 (48th of 50 observations).
+
+| Request | Prior p50 | Revised p50 | Prior p95 | Revised p95 |
+| --- | ---: | ---: | ---: | ---: |
+| First | 7.102 | 4.305 | 17.294 | 9.510 |
+| Page 1,041,667 | 9.569 | 8.118 | 17.975 | 17.818 |
+| Last | 6.183 | 4.725 | 12.901 | 10.999 |
+| Beyond end | 4.030 | 2.662 | 7.033 | 5.356 |
+| First again | 6.401 | 3.173 | 11.923 | 6.895 |
+
+Compare only within this run. OS caches were uncontrolled. The midpoint
+p95 barely moved. The test covers unfiltered, globally visible products
+without populated enrichments, HTTP, PostgreSQL, Redis or concurrent load.
+
 ### Hourly refinement on 2026-12-29
 
 Twenty alternating pairs of test processes used copies of one 100M-row

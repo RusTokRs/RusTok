@@ -127,7 +127,8 @@ impl SeoTargetProvider for ForumCategorySeoTargetProvider {
         let category = optional_category(
             service
                 .get_with_locale_fallback(
-                    request.tenant_id,
+                    crate::services::storage_scope(request.tenant_id)
+                        .map_err(SeoTargetError::provider)?,
                     SecurityContext::system(),
                     request.target_id,
                     request.locale,
@@ -193,7 +194,8 @@ impl SeoTargetProvider for ForumCategorySeoTargetProvider {
             let remaining = limit.saturating_sub(items.len() as u64).max(1);
             let (categories, page_next) = service
                 .list_keyset_with_locale_fallback(
-                    request.tenant_id,
+                    crate::services::storage_scope(request.tenant_id)
+                        .map_err(SeoTargetError::provider)?,
                     SecurityContext::system(),
                     request.locale,
                     after,
@@ -261,7 +263,8 @@ impl SeoTargetProvider for ForumCategorySeoTargetProvider {
         loop {
             let (items, total) = service
                 .list_paginated_with_locale_fallback(
-                    request.tenant_id,
+                    crate::services::storage_scope(request.tenant_id)
+                        .map_err(SeoTargetError::provider)?,
                     SecurityContext::system(),
                     request.default_locale,
                     page_number,
@@ -546,7 +549,7 @@ async fn load_category_summary(
     let category = optional_category(
         service
             .get_with_locale_fallback(
-                crate::services::storage_scope(tenant_id)?,
+                crate::services::storage_scope(tenant_id).map_err(SeoTargetError::provider)?,
                 SecurityContext::system(),
                 item.id,
                 locale,
@@ -576,7 +579,7 @@ async fn load_category_sitemap_candidate(
     let category = optional_category(
         service
             .get_with_locale_fallback(
-                crate::services::storage_scope(tenant_id)?,
+                crate::services::storage_scope(tenant_id).map_err(SeoTargetError::provider)?,
                 SecurityContext::system(),
                 item.id,
                 default_locale,

@@ -8,6 +8,24 @@ dev-only fixture dependency; the host composes selected adapters, including
 the live provider observer and independent processed reversal recovery reader.
 No local native fallback or second recovery executor remains.
 
+## Cart native checkout transaction boundary
+
+The host-selected `CartCheckoutTransactionPort` proves the exact current
+reservation line and settles failed checkout using the same Commerce-owned
+transaction. The journal and settlement consumers do not construct local
+Cart services. Missing capabilities refuse fresh admission and compensation,
+while existing exact replay remains available. Native Cart runtime and
+atomic handle extraction remain open; see the [implementation plan](docs/implementation-plan.md).
+
+## Cart public read boundaries
+
+Checkout admission and marketplace plan preparation use the explicit readers
+from the admitted Cart owner without constructing native Cart readers in the
+journal or plan builder. Missing fresh identity confirmation, timeout, or
+mismatched snapshot scope fails closed. Exact retained replay is unchanged.
+The native Cart host runtime and transaction participants still need extraction;
+see the [implementation plan](docs/implementation-plan.md).
+
 ## Storefront section homepage
 
 The optional Shop homepage is distinct from both the website root and the

@@ -192,3 +192,7 @@ pub(crate) use storefront_checkout_pricing::StorefrontCheckoutPricingResolver;
 
 #[cfg(feature = "server")]
 pub use module::CommerceModule;
+
+#[cfg(feature = "server")]
+pub type CheckoutCartTransaction =
+    rustok_cart_ports::CartCheckoutTransactionNativePort<sea_orm::DatabaseTransaction>;

@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use async_graphql::{Context, ErrorExtensions};
 use rustok_api::{AuthContext, RequestContext, graphql::GraphqlRuntimeInputs};
-use rustok_cart::CartStorefrontPort;
+use rustok_cart_ports::CartStorefrontPort;
 #[cfg(test)]
 use rustok_fulfillment::in_process_shipping_option_read_port;
 use rustok_fulfillment_ports::{
@@ -792,6 +792,28 @@ pub(crate) fn selected_checkout_payment_execution_from_context(
         .or_else(|| ctx.data_opt::<SelectedPaymentExecution>().cloned())
 }
 
+pub(crate) fn selected_checkout_cart_transaction_from_host(
+    host: &rustok_api::HostRuntimeContext,
+) -> Option<crate::CheckoutCartTransaction> {
+    host.shared_get::<Option<crate::CheckoutCartTransaction>>()
+        .unwrap_or_else(|| host.shared_get::<crate::CheckoutCartTransaction>())
+}
+
+pub(crate) fn selected_checkout_cart_transaction_from_context(
+    ctx: &Context<'_>,
+) -> Option<crate::CheckoutCartTransaction> {
+    if let Some(mounted) = ctx.data_opt::<CommerceGraphqlRuntimeData>() {
+        return mounted.cart_transaction.clone();
+    }
+    if let Some(inputs) = ctx.data_opt::<GraphqlRuntimeInputs>() {
+        return selected_checkout_cart_transaction_from_host(inputs.host());
+    }
+    if let Some(selected) = ctx.data_opt::<Option<crate::CheckoutCartTransaction>>() {
+        return selected.clone();
+    }
+    ctx.data_opt::<crate::CheckoutCartTransaction>().cloned()
+}
+
 pub(crate) fn selected_checkout_payment_admission_fence_from_host(
     host: &rustok_api::HostRuntimeContext,
 ) -> Option<crate::CheckoutPaymentAdmissionFence> {
@@ -1099,6 +1121,7 @@ pub struct CommerceGraphqlRuntimeData {
     stored_channel_admission: Option<ChannelAdmission>,
     payment_execution_port: Option<SelectedPaymentExecution>,
     payment_admission_fence: Option<crate::CheckoutPaymentAdmissionFence>,
+    cart_transaction: Option<crate::CheckoutCartTransaction>,
     payment_compensation_port: Option<SelectedPaymentCompensation>,
     #[cfg(feature = "marketplace-financial")]
     marketplace_financial_runtime: crate::MarketplaceFinancialRuntime,
@@ -1243,6 +1266,7 @@ pub fn attach_schema_data(
         ),
         payment_execution_port: selected_checkout_payment_execution_from_host(inputs.host()),
         payment_admission_fence: selected_checkout_payment_admission_fence_from_host(inputs.host()),
+        cart_transaction: selected_checkout_cart_transaction_from_host(inputs.host()),
         payment_compensation_port: selected_checkout_payment_compensation_from_host(inputs.host()),
         #[cfg(feature = "marketplace-financial")]
         marketplace_financial_runtime: inputs

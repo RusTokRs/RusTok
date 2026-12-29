@@ -3,59 +3,19 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use rustok_api::{PortCallPolicy, PortContext, PortError, PortErrorKind};
 use sea_orm::DatabaseConnection;
-use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::{
-    AddMarketplaceCartLineItemInput, AddMarketplaceCartLineItemResponse, CartError,
-    CartMarketplaceLineSnapshot, CartMarketplaceSnapshotService, MarketplaceCartLineSnapshotInput,
+use crate::{CartError, CartMarketplaceSnapshotService};
+use rustok_cart_ports::{
+    AddMarketplaceCartLineItemResponse, AddMarketplaceCartLineRequest,
+    BindMarketplaceCartLineSnapshotRequest, CartMarketplaceLineSnapshot,
+    ListMarketplaceCartLineSnapshotsRequest, MarketplaceCartSnapshotCommandPort,
+    MarketplaceCartSnapshotReadPort, MarketplaceCartSnapshotReadResponse,
 };
 
 const LIST_MARKETPLACE_LINE_SNAPSHOTS_OPERATION: &str = "list_marketplace_line_snapshots";
 const ADD_MARKETPLACE_LINE_ITEM_OPERATION: &str = "add_marketplace_line_item";
 const BIND_MARKETPLACE_LINE_SNAPSHOT_OPERATION: &str = "bind_marketplace_line_snapshot";
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct AddMarketplaceCartLineRequest {
-    pub cart_id: Uuid,
-    pub input: AddMarketplaceCartLineItemInput,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct BindMarketplaceCartLineSnapshotRequest {
-    pub cart_id: Uuid,
-    pub cart_line_item_id: Uuid,
-    pub snapshot: MarketplaceCartLineSnapshotInput,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct ListMarketplaceCartLineSnapshotsRequest {
-    pub cart_id: Uuid,
-}
-
-#[async_trait]
-pub trait MarketplaceCartSnapshotReadPort: Send + Sync {
-    async fn list_marketplace_line_snapshots(
-        &self,
-        context: PortContext,
-        request: ListMarketplaceCartLineSnapshotsRequest,
-    ) -> Result<Vec<CartMarketplaceLineSnapshot>, PortError>;
-}
-
-#[async_trait]
-pub trait MarketplaceCartSnapshotCommandPort: Send + Sync {
-    async fn add_marketplace_line_item(
-        &self,
-        context: PortContext,
-        request: AddMarketplaceCartLineRequest,
-    ) -> Result<AddMarketplaceCartLineItemResponse, PortError>;
-
-    async fn bind_marketplace_line_snapshot(
-        &self,
-        context: PortContext,
-        request: BindMarketplaceCartLineSnapshotRequest,
-    ) -> Result<CartMarketplaceLineSnapshot, PortError>;
-}
 
 pub fn in_process_marketplace_cart_snapshot_read_port(
     db: DatabaseConnection,
@@ -75,7 +35,7 @@ impl MarketplaceCartSnapshotReadPort for CartMarketplaceSnapshotService {
         &self,
         context: PortContext,
         request: ListMarketplaceCartLineSnapshotsRequest,
-    ) -> Result<Vec<CartMarketplaceLineSnapshot>, PortError> {
+    ) -> Result<MarketplaceCartSnapshotReadResponse, PortError> {
         let owner_operation = LIST_MARKETPLACE_LINE_SNAPSHOTS_OPERATION;
         require_marketplace_snapshot_policy(&context, owner_operation, PortCallPolicy::read())?;
         let tenant_id = parse_tenant_id(&context, owner_operation)?;
@@ -92,9 +52,15 @@ impl MarketplaceCartSnapshotReadPort for CartMarketplaceSnapshotService {
             cart_id = %request.cart_id,
             "listing marketplace line snapshots"
         );
-        self.list_cart_snapshots(tenant_id, request.cart_id)
+        let snapshots = self
+            .list_cart_snapshots(tenant_id, request.cart_id)
             .await
-            .map_err(|error| map_cart_error(&context, owner_operation, error))
+            .map_err(|error| map_cart_error(&context, owner_operation, error))?;
+        Ok(MarketplaceCartSnapshotReadResponse {
+            tenant_id,
+            cart_id: request.cart_id,
+            snapshots,
+        })
     }
 }
 

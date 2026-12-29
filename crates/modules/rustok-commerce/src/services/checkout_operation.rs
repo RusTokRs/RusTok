@@ -12,7 +12,6 @@ use thiserror::Error;
 use uuid::Uuid;
 
 use rustok_api::{PLATFORM_FALLBACK_LOCALE, PortActor, PortContext, PortErrorKind};
-use rustok_cart::in_process_cart_checkout_identity_read_port;
 use rustok_cart_ports::{
     CART_CHECKOUT_IDENTITY_READ_CLAIM, CartCheckoutIdentityReadPort,
     ReadCartCheckoutIdentityRequest,
@@ -387,7 +386,7 @@ pub type CheckoutPaymentAdmissionFence =
 pub struct CheckoutOperationJournal {
     db: DatabaseConnection,
     event_bus: TransactionalEventBus,
-    cart_identity_reads: Arc<dyn CartCheckoutIdentityReadPort>,
+    cart_identity_reads: Option<Arc<dyn CartCheckoutIdentityReadPort>>,
     order_identity_reads: Option<Arc<dyn CheckoutOrderIdentityPort>>,
     payment_admission_fence: Option<CheckoutPaymentAdmissionFence>,
 }
@@ -539,7 +538,7 @@ pub(crate) async fn list_checkout_operations_by_status(
 impl CheckoutOperationJournal {
     pub fn new(db: DatabaseConnection, event_bus: TransactionalEventBus) -> Self {
         Self {
-            cart_identity_reads: in_process_cart_checkout_identity_read_port(db.clone()),
+            cart_identity_reads: None,
             order_identity_reads: None,
             payment_admission_fence: None,
             db,
@@ -566,7 +565,7 @@ impl CheckoutOperationJournal {
         mut self,
         port: Arc<dyn CartCheckoutIdentityReadPort>,
     ) -> Self {
-        self.cart_identity_reads = port;
+        self.cart_identity_reads = Some(port);
         self
     }
 
@@ -663,10 +662,22 @@ impl CheckoutOperationJournal {
         )
         .with_claim(CART_CHECKOUT_IDENTITY_READ_CLAIM)
         .with_deadline(std::time::Duration::from_secs(2));
-        let result = self
+        let port = self
             .cart_identity_reads
-            .read_cart_checkout_identity(context, ReadCartCheckoutIdentityRequest { cart_id })
-            .await;
+            .as_deref()
+            .ok_or(CheckoutOperationError::CartOwnerRead { retryable: true })?;
+        let result = tokio::time::timeout(
+            std::time::Duration::from_millis(context.deadline_ms.unwrap_or_default()),
+            port.read_cart_checkout_identity(context, ReadCartCheckoutIdentityRequest { cart_id }),
+        )
+        .await
+        .map_err(|_| {
+            rustok_api::PortError::timeout(
+                "cart.checkout_identity_timeout",
+                "Cart identity read deadline exceeded",
+            )
+        })
+        .and_then(|result| result);
         match result {
             Ok(cart) if cart.tenant_id == tenant_id && cart.cart_id == cart_id => Ok(()),
             Ok(_) => Err(CheckoutOperationError::CartOwnerRead { retryable: false }),

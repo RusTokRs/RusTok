@@ -443,7 +443,10 @@ products contribute once per allowed channel, and malformed visibility
 contributes nothing. A named channel combines its own entries with global
 entries. The page query still applies all original visibility checks.
 
-The cumulative count locates the requested day. The query seeks to its
+The first page uses the exact sum and the earliest or latest UTC boundary
+without computing a running total. Later pages use one running sum whose
+maximum is the exact total. Only named channels need to combine counters
+sharing a boundary. The cumulative count locates the requested day. The query seeks to its
 boundary and skips only the local prefix. When both edges of a page
 are more than 1,024 visible products from the day boundaries, a second
 lookup uses just that day's hourly counts in the same snapshot. Their

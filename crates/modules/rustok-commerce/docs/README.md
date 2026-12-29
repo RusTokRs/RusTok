@@ -32,6 +32,22 @@ use the Product provider selected by the host. Both delegate to Product when
 gRPC is selected. A page requiring tag names returns Product's retryable
 unavailable error if the standalone owner lacks Taxonomy.
 
+## Cart public transaction participant
+
+The server selects Cart's borrowed-transaction capability for reservation
+line proof and Cart settlement. Both are validated in the current Commerce
+lease-fenced transaction; no owner-root factory at the consumer. Missing
+selection refuses fresh effects; exact retained replay remains available.
+
+## Cart owner identity and marketplace snapshot read
+
+Fresh checkout journal admission requires an explicitly bound Cart identity
+reader; retained exact replay remains available without it. The admitted Cart
+owner supplies the portable marketplace reader alongside its atomic checkout
+handle. The plan builder requires that reader, validates exact tenant/Cart and
+unique bounded line membership, and does not instantiate a local Cart reader.
+Native host-runtime and transactional participant extraction remain open.
+
 ## Historical Order field-definition schema dependency
 
 The Commerce-owned `m20260716_000003_add_order_field_cache_generation_trigger`
@@ -141,6 +157,8 @@ for checkout, REST/GraphQL transport and split-module integration in addition to
 - GraphQL surface is preserved and uses the same application services as REST; for admin commerce there is parity on order/payment/fulfillment/order-change queries, including list read-path for `paymentCollections`, `fulfillments` and `orderChanges`, lifecycle mutations, `createOrderChange`, `createOrderReturnDecision` (`return_only/refund/exchange/claim`) and manual `createFulfillment`, while the storefront surface now includes `storefrontRegions`, `storefrontShippingOptions`, `storefrontCart`, `createStorefrontCart`, `updateStorefrontCartContext`, cart line-item lifecycle, `storefrontMe`, customer-owned `storefrontOrder`, `createStorefrontPaymentCollection`, `completeStorefrontCheckout`, as well as pricing-facing read helpers `storefrontPricingChannels`, `storefrontActivePriceLists(channelId, channelSlug)`, `storefrontPricingProduct` and `adminPricingProduct` for module-owned fallback surfaces.
 - `storefrontCatalogSearchOptions` preserves the existing filter values and labels, and includes `name` and `parentId` for [Product category navigation](../../rustok-product/docs/category-locale-contract.md#storefront-category-options). Attribute options are unchanged.
 - Generic catalog roots `product` / `storefrontProduct` should now be treated only as a catalog-authoritative surface: their `variants.prices` remains a compatibility snapshot without explicit currency/region/price-list/channel resolution and is not considered a pricing source of truth alongside dedicated pricing roots.
+- Removed the raw native Cart checkout/promotion provider implementations and the old mutable snapshot executor. The prepared snapshot is a read-only materialization; only the admitted atomic handle can prepare bound checkout context. Cached checkout data is exact-tenant/cart scoped and the bound lifecycle adapter refuses unprepared begin or context writes.
+- Cart pricing observation and the existing storefront/checkout/promotion contracts now also come from the defining Cart ports. The native borrowed DB lock and verified rows remain in Cart; binding authorized guest evidence cannot refresh a stale priced observation. The single platform money kernel is neutral, not a Cart-local currency table. Selected host runtime composition and transactional Cart settlement remain open.
 - Commerce now uses Cart's defining portable response, lifecycle, line/marketplace, checkout snapshot and pricing observation DTOs. The same pure hypothetical context/shipping patch feeds both Commerce quotes and native Cart's guarded transaction. Storefront/checkout commands, shipping/runtime composition and native transactional participants remain the next Cart migration slices; there is no second Cart owner.
 - The Marketplace reversal observer consumes the defining portable Payment callback context, normalized event, typed apply error and selected carrier. Exact provider/delivery/replay identity is checked before selected Payment reads; bounded failures preserve the native journal recovery path. Historical processed-event journal paging and operator retry select the independent Payment read port. The worker proves each source page before filtering; the operator proves exact saved event identity before resetting failure. The duplicate direct adapter sweep has been removed. Commerce has no production dependency on the native Payment runtime.
 - Payment read and command carriers are defined in `rustok-payment-ports`; mounted REST/GraphQL and storefront select one owner authority for each independent capability. The obsolete native admin Payment handlers have been removed; absent commands cannot fall back to a local Payment executor. Checkout execution, compensation, admission and first collection binding consume the selected portable contracts; Marketplace paid/reversal financial reads also use the selected Payment admin projection. Processed-event snapshot is portable; event observer and journal recovery paths remain native migration work.

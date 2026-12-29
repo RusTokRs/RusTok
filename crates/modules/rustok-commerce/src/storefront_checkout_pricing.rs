@@ -138,7 +138,7 @@ pub async fn prepare_storefront_cart_context(
     context: PortContext,
     cart: &CartResponse,
     input: rustok_cart_ports::UpdateCartContextInput,
-) -> Result<rustok_cart::CartContextUpdateRequest, PortError> {
+) -> Result<rustok_cart_ports::CartContextUpdateRequest, PortError> {
     prepare_storefront_cart_context_with_selected_pricing(Some(pricing), context, cart, input).await
 }
 
@@ -147,8 +147,8 @@ pub(crate) async fn prepare_storefront_cart_context_with_selected_pricing(
     context: PortContext,
     cart: &CartResponse,
     input: rustok_cart_ports::UpdateCartContextInput,
-) -> Result<rustok_cart::CartContextUpdateRequest, PortError> {
-    use rustok_cart::CartPricingContextGuard;
+) -> Result<rustok_cart_ports::CartContextUpdateRequest, PortError> {
+    use rustok_cart_ports::CartPricingContextGuard;
     use rustok_cart_ports::{
         CartContextPricing, CartContextPricingPlan, CartLineItemPricingUpdate, CartPricingScope,
         CartStatus,
@@ -300,7 +300,7 @@ pub(crate) async fn prepare_storefront_cart_context_with_selected_pricing(
             "Cart context pricing exceeded its inherited wait budget; inspect before retrying",
         )
     })??;
-    Ok(rustok_cart::CartContextUpdateRequest {
+    Ok(rustok_cart_ports::CartContextUpdateRequest {
         cart_id: cart.id,
         input,
         pricing_context,

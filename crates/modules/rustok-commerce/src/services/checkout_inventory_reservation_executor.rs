@@ -74,10 +74,12 @@ impl CheckoutInventoryReservationExecutor {
         db: sea_orm::DatabaseConnection,
         event_bus: TransactionalEventBus,
         reservation_port: Arc<dyn InventoryReservationIdentityPort>,
+        cart_transaction: Option<crate::CheckoutCartTransaction>,
     ) -> Self {
         Self {
             stored_channel_admission: None,
-            reservation_journal: CheckoutInventoryReservationJournal::new(db.clone()),
+            reservation_journal: CheckoutInventoryReservationJournal::new(db.clone())
+                .with_cart_transaction_port(cart_transaction),
             operation_journal: CheckoutOperationJournal::new(db, event_bus),
             reservation_port,
             port_deadline: Duration::from_secs(DEFAULT_INVENTORY_PORT_DEADLINE_SECONDS),

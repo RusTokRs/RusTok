@@ -145,7 +145,7 @@ for (const marker of [
 ]) requireText(inventory, marker, "active Inventory settlement proof");
 const cart = functionBody(source, "finish_compensation");
 for (const marker of [
-  "CartService::settle_failed_checkout_in_tx(", "CartStatus::CheckingOut | CartStatus::Active",
+  "port.settle_failed_checkout_in_tx(", "CartStatus::CheckingOut | CartStatus::Active",
   "CartStatus::Completed", "txn.rollback()", "txn.commit()",
 ]) requireText(cart, marker, "active Cart transaction");
 

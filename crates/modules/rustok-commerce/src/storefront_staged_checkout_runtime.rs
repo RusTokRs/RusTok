@@ -220,12 +220,14 @@ pub async fn complete_storefront_checkout_input(
         Some(settlement),
         Some(lifecycle),
         Some(payment_admission_fence),
+        Some(cart_transaction),
     ) = (
         runtime.selected_checkout_inventory(),
         runtime.selected_product_catalog_read_port(),
         runtime.selected_checkout_order_settlement(),
         runtime.selected_checkout_order_lifecycle(),
         runtime.selected_payment_admission_fence(),
+        runtime.selected_cart_transaction(),
     )
     else {
         return super::staged_checkout::read_completed_checkout(
@@ -252,6 +254,7 @@ pub async fn complete_storefront_checkout_input(
         runtime.selected_region_read_port(),
         inventory.availability_port(),
         product_catalog_read_port,
+        cart_binding.marketplace_snapshot_read_port,
     )
     .with_shipping_option_read_port(runtime.cart_shipping_runtime().reader())
     .with_stored_channel_admission(runtime.stored_channel_admission());
@@ -266,6 +269,7 @@ pub async fn complete_storefront_checkout_input(
         lifecycle,
         payment_execution,
         Some(payment_admission_fence.clone()),
+        Some(cart_transaction.clone()),
     )
     .with_stored_channel_admission(runtime.stored_channel_admission());
     #[cfg(feature = "marketplace-financial")]
@@ -289,6 +293,7 @@ pub async fn complete_storefront_checkout_input(
         runtime.selected_order_compensation_port(),
         runtime.selected_payment_compensation_port(),
         Some(payment_admission_fence),
+        Some(cart_transaction),
     );
 
     crate::RecoveringStagedCheckoutService::new(staged, compensation)

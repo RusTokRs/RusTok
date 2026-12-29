@@ -1,7 +1,7 @@
 use rustok_api::{
     AuthContext, OptionalAuthContext, PortActor, PortContext, RequestContext, TenantContext,
 };
-use rustok_cart::{CartStorefrontPort, CartStorefrontReadRequest};
+use rustok_cart_ports::{CartStorefrontPort, CartStorefrontReadRequest};
 use rustok_channel_ports::ActiveChannelSelectionPort;
 use rustok_core::events::TransactionalEventBus;
 use rustok_customer_ports::CustomerReadPort;
@@ -45,6 +45,7 @@ pub struct StorefrontCheckoutRuntime {
     payment_compensation_port: Option<Arc<dyn CheckoutPaymentCompensationPort>>,
     payment_execution_port: Option<Arc<dyn CheckoutPaymentExecutionPort>>,
     payment_admission_fence: Option<crate::CheckoutPaymentAdmissionFence>,
+    cart_transaction: Option<crate::CheckoutCartTransaction>,
     payment_collection_port: Option<Arc<dyn PaymentCollectionPort>>,
     stored_channel_admission: Option<Arc<dyn ActiveChannelSelectionPort>>,
     event_bus: TransactionalEventBus,
@@ -81,6 +82,9 @@ impl StorefrontCheckoutRuntime {
         .with_host_payment_compensation_port(host)
         .with_payment_admission_fence(
             crate::graphql_runtime::selected_checkout_payment_admission_fence_from_host(host),
+        )
+        .with_cart_transaction(
+            crate::graphql_runtime::selected_checkout_cart_transaction_from_host(host),
         )
         .with_checkout_order_lifecycle(
             crate::graphql_runtime::selected_checkout_order_lifecycle_from_host(host),
@@ -140,6 +144,7 @@ impl StorefrontCheckoutRuntime {
             payment_compensation_port: None,
             payment_execution_port: None,
             payment_admission_fence: None,
+            cart_transaction: None,
             payment_collection_port: None,
             stored_channel_admission: None,
             db,
@@ -373,6 +378,15 @@ impl StorefrontCheckoutRuntime {
         self.with_payment_compensation_port(
             crate::graphql_runtime::selected_checkout_payment_compensation_from_host(host),
         )
+    }
+
+    pub fn with_cart_transaction(mut self, port: Option<crate::CheckoutCartTransaction>) -> Self {
+        self.cart_transaction = port;
+        self
+    }
+
+    pub(crate) fn selected_cart_transaction(&self) -> Option<crate::CheckoutCartTransaction> {
+        self.cart_transaction.clone()
     }
 
     pub fn with_payment_admission_fence(

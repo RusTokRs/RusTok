@@ -6,6 +6,10 @@ const profiles = {
   steady: [60, 50, 50],
   ramp: [1200, 1, 2000],
 };
+const catalogSizes = new Map([
+  ['catalog-1m', 1_000_000], ['catalog-100m', 100_000_000],
+  ['catalog-500m', 500_000_000], ['catalog-1b', 1_000_000_000],
+]);
 const posts = '/api/blog/posts';
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
@@ -44,10 +48,10 @@ export async function prepare(env) {
     return health;
   }
   const workload = env.BENCH_WORKLOAD ?? 'blog';
-  if (!['blog', 'catalog-100m'].includes(workload)) throw Error('Unknown BENCH_WORKLOAD');
+  if (workload !== 'blog' && !catalogSizes.has(workload)) throw Error('Unknown BENCH_WORKLOAD');
   const before = await cache();
-  if (workload === 'catalog-100m') {
-    return { workload, before, cache, ...await prepareCatalog(request) };
+  if (workload !== 'blog') {
+    return { workload, before, cache, ...await prepareCatalog(request, workload) };
   }
   const pages = [], ids = new Set(), authors = new Set();
   let cursor;
@@ -83,8 +87,9 @@ export async function prepare(env) {
   return { workload, read, before, cache };
 }
 
-async function prepareCatalog(request) {
-  const total = 100_000_000;
+async function prepareCatalog(request, workload) {
+  const distributed = workload !== 'catalog-100m';
+  const total = catalogSizes.get(workload);
   const perPage = 48;
   const last = Math.ceil(total / perPage);
   const pages = [1, 2, Math.ceil(last / 2), last];
@@ -107,7 +112,7 @@ async function prepareCatalog(request) {
         data.perPage !== perPage || data.hasNext !== (page < last) ||
         !Array.isArray(data.items) ||
         data.items.length !== Math.min(perPage, total - (page - 1) * perPage)) {
-      throw Error('Expected a valid storefront page from exactly 100 million visible products');
+      throw Error(`Expected a valid storefront page from exactly ${total / 1_000_000} million visible products`);
     }
     if (![true, false, null].includes(data.priceFilterAvailable) || !data.items.every(item =>
       filled(item.title) && filled(item.handle) && filled(item.primaryImage?.url) &&
@@ -120,7 +125,8 @@ async function prepareCatalog(request) {
   const samples = [];
   for (const page of pages) samples.push(await list(page));
   const ids = samples.flat();
-  if (new Set(ids).size !== ids.length || ids.some(id => !uuid.test(id))) {
+  const known = new Set(ids);
+  if (known.size !== ids.length || ids.some(id => !uuid.test(id))) {
     throw Error('Invalid or overlapping catalog pages');
   }
   async function read(index) {
@@ -136,11 +142,23 @@ async function prepareCatalog(request) {
         product.variants.every(v => uuid.test(v.id) && Number.isInteger(v.inventoryQuantity) &&
           typeof v.inStock === 'boolean');
     }
+    if (distributed && slot === 1) {
+      // Coprime stride over interior pages, independent of request completion order.
+      const page = 2 + (Math.floor(index / 5) * 7_919_123) % (last - 2);
+      const current = await list(page);
+      const fixed = pages.indexOf(page);
+      if (fixed >= 0) return current.every((id, i) => id === samples[fixed][i]);
+      return new Set(current).size === current.length &&
+        current.every(id => uuid.test(id) && !known.has(id));
+    }
     const current = await list(pages[slot]);
     return current.every((id, i) => id === samples[slot][i]);
   }
   if (!await read(4)) throw Error('Catalog detail preflight failed');
-  return { read, operations: [...pages.map(page => `page_${page}`), 'detail'] };
+  const operations = [...pages.map(page => `page_${page}`), 'detail'];
+  if (distributed) operations[1] = 'distributed_page';
+  return { read, operations, catalog: { expected_visible: total, per_page: perPage,
+    preflight_pages: pages, detail_pool_size: ids.length, distributed } };
 }
 
 function latency(samples) {
@@ -181,7 +199,7 @@ export function arrivalSeconds(index, initial, slope) {
 export async function run(profile, env = process.env) {
   if (!Object.hasOwn(profiles, profile)) throw Error('Choose smoke, steady or ramp');
   const [seconds, initial, target] = profiles[profile];
-  const { workload, read, operations, before, cache } = await prepare(env);
+  const { workload, read, operations, catalog, before, cache } = await prepare(env);
   const bucket = () => ({
     timings: operations && Object.fromEntries(operations.map(name => [name, []])),
     samples: [], errors: {}, dropped: 0, lists: 0, details: 0 });
@@ -191,6 +209,7 @@ export async function run(profile, env = process.env) {
   const pending = new Set();
   let nextProbe = 30;
   let fatalError;
+  const startedAt = new Date().toISOString();
   const start = performance.now();
   // Invert the integral of the linear arrival rate. Never wait for a response to schedule a slot.
   const slope = (target - initial) / seconds;
@@ -240,11 +259,19 @@ export async function run(profile, env = process.env) {
   await sleep(Math.max(0, start + seconds * 1000 - performance.now()));
   await Promise.all(pending);
   if (fatalError) throw fatalError;
+  const elapsed = (performance.now() - start) / 1000;
   const after = await cache();
   const report = windows.map(summarize);
   const peak = best(report);
   const reference = workload === 'blog' ? comparison(profile, report) : null;
-  return { workload, profile, before, after, peak, reference, scheduled: total, windows: report, tail: { successes: tail.samples.length, errors: tail.errors } };
+  const all = [...windows, tail];
+  const times = all.flatMap(w => w.samples);
+  const failed = all.reduce((n, w) => n + Object.values(w.errors).reduce((a, b) => a + b, 0), 0);
+  const dropped = all.reduce((n, w) => n + w.dropped, 0);
+  if (times.length + failed + dropped !== total) throw Error('Incomplete request accounting');
+  const overall = { elapsed_s: elapsed, successes: times.length, failed, dropped,
+    success_rps: times.length / elapsed, ...latency(times), max_ms: times.at(-1) ?? null };
+  return { workload, profile, catalog, started_at: startedAt, overall, before, after, peak, reference, scheduled: total, windows: report, tail: { successes: tail.samples.length, errors: tail.errors } };
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

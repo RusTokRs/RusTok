@@ -166,7 +166,11 @@ impl CategoryService {
         enforce_scope(&security, Resource::ForumCategories, access.action())?;
         if !self
             .visibility
-            .is_category_visible_to_viewer(storage, category_id, !security.is_public_read())
+            .is_category_visible_to_viewer(
+                storage.for_adapter(),
+                category_id,
+                !security.is_public_read(),
+            )
             .await?
         {
             return Err(ForumError::CategoryNotFound(category_id));
@@ -207,7 +211,7 @@ impl CategoryService {
         enforce_scope(&security, Resource::ForumCategories, Action::List)?;
         let hidden_category_ids = self
             .visibility
-            .hidden_category_ids_for_viewer(storage, !security.is_public_read())
+            .hidden_category_ids_for_viewer(storage.for_adapter(), !security.is_public_read())
             .await?;
         self.tree_read
             .read_with_hidden_categories(storage, query, &hidden_category_ids, security.user_id)
@@ -253,9 +257,7 @@ impl CategoryService {
         security: SecurityContext,
         input: UpdateCategoryTopicPolicyInput,
     ) -> ForumResult<CategoryTopicPolicyResponse> {
-        self.policy
-            .set(storage, category_id, security, input)
-            .await
+        self.policy.set(storage, category_id, security, input).await
     }
 
     pub async fn move_category(
@@ -365,7 +367,7 @@ impl CategoryService {
         enforce_scope(&security, Resource::ForumCategories, Action::List)?;
         let hidden_category_ids = self
             .visibility
-            .hidden_category_ids_for_viewer(storage, !security.is_public_read())
+            .hidden_category_ids_for_viewer(storage.for_adapter(), !security.is_public_read())
             .await?;
         self.read
             .list_paginated_with_locale_fallback_and_hidden_categories(
@@ -395,7 +397,7 @@ impl CategoryService {
         enforce_scope(&security, Resource::ForumCategories, Action::List)?;
         let hidden_category_ids = self
             .visibility
-            .hidden_category_ids_for_viewer(storage, !security.is_public_read())
+            .hidden_category_ids_for_viewer(storage.for_adapter(), !security.is_public_read())
             .await?;
         self.read
             .list_keyset_with_locale_fallback_and_hidden_categories(
@@ -470,7 +472,8 @@ impl CategoryService {
         use crate::entities::forum_category;
         use sea_orm::{ColumnTrait, QueryFilter};
 
-        let existing = storage.rows::<forum_category::Entity>()
+        let existing = storage
+            .rows::<forum_category::Entity>()
             .filter(forum_category::Column::Id.is_in(category_ids.to_vec()))
             .all(&self.db)
             .await?;

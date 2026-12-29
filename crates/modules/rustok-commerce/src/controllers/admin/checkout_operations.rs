@@ -400,6 +400,7 @@ pub async fn compensate_checkout_operation(
         runtime.selected_order_compensation_port(),
         runtime.selected_payment_compensation_port(),
         runtime.payment_admission_fence.clone(),
+        runtime.cart_transaction.clone(),
     );
     let operation = service
         .compensate(
@@ -719,6 +720,12 @@ pub async fn sweep_checkout_compensations(
                 "Checkout Payment compensation is temporarily unavailable",
             )
         })?;
+    let cart_transaction = runtime.cart_transaction.clone().ok_or_else(|| {
+        HttpError::service_unavailable(
+            "checkout_cart_settlement_unavailable",
+            "Checkout Cart settlement is temporarily unavailable",
+        )
+    })?;
     let report = crate::CheckoutCompensationSweepService::new(
         runtime.db_clone(),
         runtime.event_bus(),
@@ -726,6 +733,7 @@ pub async fn sweep_checkout_compensations(
         order_port,
         payment_port,
         runtime.payment_admission_fence.clone(),
+        Some(cart_transaction),
     )
     .run(
         tenant.id,
@@ -1169,6 +1177,19 @@ fn map_compensation_error(
                     "missing_payment_owner",
                 ),
                 "rustok_payment.checkout_compensation",
+            )
+        }
+        CheckoutCompensationError::Boundary { code, .. }
+            if code == "checkout.cart_transaction_provider_missing" =>
+        {
+            (
+                (
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "checkout_cart_settlement_unavailable",
+                    "Checkout Cart settlement is temporarily unavailable",
+                    "missing_cart_owner",
+                ),
+                "rustok_cart.checkout_compensation",
             )
         }
         CheckoutCompensationError::Boundary {

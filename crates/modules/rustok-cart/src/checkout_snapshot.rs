@@ -1,22 +1,16 @@
-use async_trait::async_trait;
 use rust_decimal::Decimal;
 use rustok_api::{PortCallPolicy, PortContext, PortError, PortErrorKind};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
-use std::sync::Arc;
 use uuid::Uuid;
-use validator::Validate;
 
-use crate::dto::{CartResponse, UpdateCartContextInput};
+use crate::dto::CartResponse;
 use crate::{CartError, CartService, CartStatus};
 
 const CART_CHECKOUT_OWNER: &str = "rustok_cart";
 const CART_CHECKOUT_BOUNDARY: &str = "cart_checkout_port";
-const PREPARE_CHECKOUT_OPERATION: &str = "prepare_checkout";
 const READ_CHECKOUT_SNAPSHOT_OPERATION: &str = "read_checkout_snapshot";
-const COMPLETE_CHECKOUT_OPERATION: &str = "complete_checkout";
-const RELEASE_CHECKOUT_OPERATION: &str = "release_checkout";
 
 struct CartCheckoutContextFacts {
     correlation_id_length: usize,
@@ -335,52 +329,7 @@ fn log_cart_checkout_service_error(
     }
 }
 
-pub use rustok_cart_ports::{
-    CompleteCartCheckoutRequest, PrepareCartCheckoutSnapshotRequest, PreparedCartCheckoutSnapshot,
-};
-
-/// Stable owner-side checkout contract consumed by orchestration modules.
-#[async_trait]
-pub trait CartCheckoutPort: Send + Sync {
-    async fn prepare_checkout(
-        &self,
-        context: PortContext,
-        request: PrepareCartCheckoutSnapshotRequest,
-    ) -> Result<PreparedCartCheckoutSnapshot, PortError>;
-
-    async fn read_checkout_snapshot(
-        &self,
-        context: PortContext,
-        cart_id: Uuid,
-    ) -> Result<PreparedCartCheckoutSnapshot, PortError>;
-
-    async fn complete_checkout(
-        &self,
-        context: PortContext,
-        request: CompleteCartCheckoutRequest,
-    ) -> Result<PreparedCartCheckoutSnapshot, PortError>;
-
-    async fn release_checkout(
-        &self,
-        context: PortContext,
-        cart_id: Uuid,
-    ) -> Result<PreparedCartCheckoutSnapshot, PortError>;
-}
-
-#[derive(Clone)]
-pub struct InProcessCartCheckoutPort {
-    service: CartService,
-}
-
-impl InProcessCartCheckoutPort {
-    pub fn new(service: CartService) -> Self {
-        Self { service }
-    }
-}
-
-pub fn in_process_cart_checkout_port(service: CartService) -> Arc<dyn CartCheckoutPort> {
-    Arc::new(InProcessCartCheckoutPort::new(service))
-}
+pub use rustok_cart_ports::{PrepareCartCheckoutSnapshotRequest, PreparedCartCheckoutSnapshot};
 
 fn log_cart_checkout_operation_start(
     context: &PortContext,
@@ -427,20 +376,6 @@ fn require_cart_checkout_read_admission(
         })
 }
 
-fn require_cart_checkout_write_admission(
-    context: &PortContext,
-    owner_operation: &'static str,
-) -> Result<(), PortError> {
-    context
-        .require_policy(PortCallPolicy::write())
-        .inspect_err(|error| {
-            log_cart_checkout_admission_rejection(context, owner_operation, "policy", error);
-        })?;
-    context.require_write_semantics().inspect_err(|error| {
-        log_cart_checkout_admission_rejection(context, owner_operation, "write_semantics", error);
-    })
-}
-
 fn log_cart_checkout_admission_rejection(
     context: &PortContext,
     owner_operation: &'static str,
@@ -450,222 +385,42 @@ fn log_cart_checkout_admission_rejection(
     log_cart_checkout_port_error(context, owner_operation, admission_phase, error);
 }
 
-#[async_trait]
-impl CartCheckoutPort for InProcessCartCheckoutPort {
-    async fn prepare_checkout(
-        &self,
-        context: PortContext,
-        request: PrepareCartCheckoutSnapshotRequest,
-    ) -> Result<PreparedCartCheckoutSnapshot, PortError> {
-        require_cart_checkout_write_admission(&context, PREPARE_CHECKOUT_OPERATION)?;
-        let tenant_id = parse_tenant_id(&context, PREPARE_CHECKOUT_OPERATION)?;
-        if request.cart_id.is_nil() {
-            return Err(map_cart_checkout_local_port_error(
-                &context,
-                PREPARE_CHECKOUT_OPERATION,
-                "validate_cart_id",
-                PortError::validation("cart.cart_id_nil", "cart_id must not be a nil UUID"),
-            ));
-        }
-        log_cart_checkout_operation_start(
-            &context,
-            PREPARE_CHECKOUT_OPERATION,
-            request.cart_id,
-            None,
-        );
-        let prepare_input_result = (|| {
-            validate_prepare_input(&request.input).map_err(cart_error_to_port_error)?;
-            Ok::<(), PortError>(())
-        })();
-        prepare_input_result.map_err(|error| {
-            map_cart_checkout_local_port_error(
-                &context,
-                PREPARE_CHECKOUT_OPERATION,
-                "validate_prepare_input",
-                error,
-            )
-        })?;
-
-        // Active-only preparation owns context, totals and lifecycle in one transaction.
-        // Existing checking-out/completed state is read/recovered, never prepared again.
-        let cart = self
-            .service
-            .prepare_checkout(tenant_id, request)
-            .await
-            .map_err(|error| {
-                map_cart_checkout_service_error(
-                    &context,
-                    PREPARE_CHECKOUT_OPERATION,
-                    "prepare_checkout",
-                    error,
-                )
-            })?;
-        let status = CartStatus::parse(cart.status.as_str()).ok_or_else(|| {
-            map_cart_checkout_local_port_error(
-                &context,
-                PREPARE_CHECKOUT_OPERATION,
-                "parse_cart_status",
-                PortError::validation(
-                    "cart.invalid_status",
-                    format!("invalid cart status `{}`", cart.status),
-                ),
-            )
-        })?;
-        if status != CartStatus::CheckingOut {
-            return Err(map_cart_checkout_local_port_error(
-                &context,
-                PREPARE_CHECKOUT_OPERATION,
-                "require_checkout_status",
-                PortError::conflict(
-                    "cart.checkout_status_conflict",
-                    format!("cart cannot enter checkout from `{}`", status.as_str()),
-                ),
-            ));
-        }
-        snapshot_from_cart(cart).map_err(|error| {
-            map_cart_checkout_local_port_error(
-                &context,
-                PREPARE_CHECKOUT_OPERATION,
-                "snapshot_from_cart",
-                error,
-            )
-        })
-    }
-
-    async fn read_checkout_snapshot(
-        &self,
-        context: PortContext,
-        cart_id: Uuid,
-    ) -> Result<PreparedCartCheckoutSnapshot, PortError> {
-        require_cart_checkout_read_admission(&context, READ_CHECKOUT_SNAPSHOT_OPERATION)?;
-        let tenant_id = parse_tenant_id(&context, READ_CHECKOUT_SNAPSHOT_OPERATION)?;
-        if cart_id.is_nil() {
-            return Err(map_cart_checkout_local_port_error(
-                &context,
-                READ_CHECKOUT_SNAPSHOT_OPERATION,
-                "validate_cart_id",
-                PortError::validation("cart.cart_id_nil", "cart_id must not be a nil UUID"),
-            ));
-        }
-        log_cart_checkout_operation_start(
+pub(crate) async fn read_checkout_snapshot(
+    service: &CartService,
+    context: PortContext,
+    cart_id: Uuid,
+) -> Result<PreparedCartCheckoutSnapshot, PortError> {
+    require_cart_checkout_read_admission(&context, READ_CHECKOUT_SNAPSHOT_OPERATION)?;
+    let tenant_id = parse_tenant_id(&context, READ_CHECKOUT_SNAPSHOT_OPERATION)?;
+    if cart_id.is_nil() {
+        return Err(map_cart_checkout_local_port_error(
             &context,
             READ_CHECKOUT_SNAPSHOT_OPERATION,
-            cart_id,
-            None,
-        );
-        let snapshot_result = self
-            .service
-            .get_cart(tenant_id, cart_id)
-            .await
-            .map_err(|error| {
-                map_cart_checkout_service_error(
-                    &context,
-                    READ_CHECKOUT_SNAPSHOT_OPERATION,
-                    "get_cart",
-                    error,
-                )
-            })
-            .and_then(snapshot_from_cart);
-        snapshot_result.map_err(|error| {
-            map_cart_checkout_local_port_error(
+            "validate_cart_id",
+            PortError::validation("cart.cart_id_nil", "cart_id must not be a nil UUID"),
+        ));
+    }
+    log_cart_checkout_operation_start(&context, READ_CHECKOUT_SNAPSHOT_OPERATION, cart_id, None);
+    let snapshot_result = service
+        .get_cart(tenant_id, cart_id)
+        .await
+        .map_err(|error| {
+            map_cart_checkout_service_error(
                 &context,
                 READ_CHECKOUT_SNAPSHOT_OPERATION,
-                "snapshot_from_cart",
+                "get_cart",
                 error,
             )
         })
-    }
-
-    async fn complete_checkout(
-        &self,
-        context: PortContext,
-        request: CompleteCartCheckoutRequest,
-    ) -> Result<PreparedCartCheckoutSnapshot, PortError> {
-        require_cart_checkout_write_admission(&context, COMPLETE_CHECKOUT_OPERATION)?;
-        let tenant_id = parse_tenant_id(&context, COMPLETE_CHECKOUT_OPERATION)?;
-        if request.cart_id.is_nil() {
-            return Err(map_cart_checkout_local_port_error(
-                &context,
-                COMPLETE_CHECKOUT_OPERATION,
-                "validate_cart_id",
-                PortError::validation("cart.cart_id_nil", "cart_id must not be a nil UUID"),
-            ));
-        }
-        if request.order_id.is_nil() {
-            return Err(map_cart_checkout_local_port_error(
-                &context,
-                COMPLETE_CHECKOUT_OPERATION,
-                "validate_order_id",
-                PortError::validation("cart.order_id_nil", "order_id must not be a nil UUID"),
-            ));
-        }
-        log_cart_checkout_operation_start(
+        .and_then(snapshot_from_cart);
+    snapshot_result.map_err(|error| {
+        map_cart_checkout_local_port_error(
             &context,
-            COMPLETE_CHECKOUT_OPERATION,
-            request.cart_id,
-            Some(request.order_id),
-        );
-        let cart = self
-            .service
-            .complete_cart(tenant_id, request.cart_id)
-            .await
-            .map_err(|error| {
-                map_cart_checkout_service_error(
-                    &context,
-                    COMPLETE_CHECKOUT_OPERATION,
-                    "complete_cart",
-                    error,
-                )
-            })?;
-        let mut cart = cart;
-        cart.metadata = merge_checkout_order_metadata(cart.metadata, request.order_id);
-        snapshot_from_cart(cart).map_err(|error| {
-            map_cart_checkout_local_port_error(
-                &context,
-                COMPLETE_CHECKOUT_OPERATION,
-                "snapshot_from_cart",
-                error,
-            )
-        })
-    }
-
-    async fn release_checkout(
-        &self,
-        context: PortContext,
-        cart_id: Uuid,
-    ) -> Result<PreparedCartCheckoutSnapshot, PortError> {
-        require_cart_checkout_write_admission(&context, RELEASE_CHECKOUT_OPERATION)?;
-        let tenant_id = parse_tenant_id(&context, RELEASE_CHECKOUT_OPERATION)?;
-        if cart_id.is_nil() {
-            return Err(map_cart_checkout_local_port_error(
-                &context,
-                RELEASE_CHECKOUT_OPERATION,
-                "validate_cart_id",
-                PortError::validation("cart.cart_id_nil", "cart_id must not be a nil UUID"),
-            ));
-        }
-        log_cart_checkout_operation_start(&context, RELEASE_CHECKOUT_OPERATION, cart_id, None);
-        let cart = self
-            .service
-            .abandon_cart(tenant_id, cart_id)
-            .await
-            .map_err(|error| {
-                map_cart_checkout_service_error(
-                    &context,
-                    RELEASE_CHECKOUT_OPERATION,
-                    "abandon_cart",
-                    error,
-                )
-            })?;
-        snapshot_from_cart(cart).map_err(|error| {
-            map_cart_checkout_local_port_error(
-                &context,
-                RELEASE_CHECKOUT_OPERATION,
-                "snapshot_from_cart",
-                error,
-            )
-        })
-    }
+            READ_CHECKOUT_SNAPSHOT_OPERATION,
+            "snapshot_from_cart",
+            error,
+        )
+    })
 }
 
 fn map_cart_checkout_local_port_error(
@@ -723,14 +478,6 @@ fn map_cart_checkout_service_error(
         technical,
     );
     cart_error_to_port_error(error)
-}
-
-fn validate_prepare_input(input: &UpdateCartContextInput) -> Result<(), CartError> {
-    input.validate().map_err(|error| {
-        tracing::warn!(error = ?error, "cart checkout input validation failed");
-        CartError::Validation("cart checkout input is invalid".to_string())
-    })?;
-    Ok(())
 }
 
 fn parse_tenant_id(
@@ -814,7 +561,9 @@ fn parse_tenant_id(
     Ok(tenant_id)
 }
 
-fn snapshot_from_cart(cart: CartResponse) -> Result<PreparedCartCheckoutSnapshot, PortError> {
+pub(crate) fn snapshot_from_cart(
+    cart: CartResponse,
+) -> Result<PreparedCartCheckoutSnapshot, PortError> {
     let subtotal = cart.subtotal_amount;
     let discount_total = cart.adjustment_total;
     let tax_total = cart.tax_total;
@@ -970,20 +719,6 @@ fn canonicalize_json(value: Value) -> Value {
         Value::Array(values) => Value::Array(values.into_iter().map(canonicalize_json).collect()),
         value => value,
     }
-}
-
-fn merge_checkout_order_metadata(metadata: Value, order_id: Uuid) -> Value {
-    let mut root = match metadata {
-        Value::Object(root) => root,
-        _ => Default::default(),
-    };
-    let mut checkout = root
-        .remove("checkout")
-        .and_then(|value| value.as_object().cloned())
-        .unwrap_or_default();
-    checkout.insert("order_id".to_string(), Value::String(order_id.to_string()));
-    root.insert("checkout".to_string(), Value::Object(checkout));
-    Value::Object(root)
 }
 
 fn cart_error_to_port_error(error: CartError) -> PortError {

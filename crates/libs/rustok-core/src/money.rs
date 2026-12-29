@@ -8,5 +8,5 @@
  * You may not remove or alter this copyright notice or license header.
  */
 
-//! Canonical money rules are defined by the neutral platform contract library.
-pub use rustok_api::money::*;
+//! Canonical money rules are defined by the storage-free platform kernel leaf.
+pub use rustok_money::*;

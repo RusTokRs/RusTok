@@ -59,6 +59,7 @@ impl CheckoutCompensationSweepService {
         order_compensation_port: Arc<dyn rustok_order_ports::CheckoutOrderCompensationPort>,
         payment_compensation_port: Arc<dyn rustok_payment_ports::CheckoutPaymentCompensationPort>,
         payment_admission_fence: Option<crate::CheckoutPaymentAdmissionFence>,
+        cart_transaction: Option<crate::CheckoutCartTransaction>,
     ) -> Self {
         Self {
             compensation: CheckoutCompensationService::new(
@@ -68,6 +69,7 @@ impl CheckoutCompensationSweepService {
                 Some(order_compensation_port),
                 Some(payment_compensation_port),
                 payment_admission_fence.clone(),
+                cart_transaction,
             ),
             journal: CheckoutOperationJournal::new(db.clone(), event_bus)
                 .with_payment_admission_fence(payment_admission_fence),

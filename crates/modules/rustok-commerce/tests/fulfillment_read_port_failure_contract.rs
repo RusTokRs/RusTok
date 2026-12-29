@@ -370,6 +370,7 @@ fn host_runtime_without_product_runtime(
     );
     host.with_shared_value(payment_provider_registry.clone())
         .with_shared_value(rustok_payment::in_process_checkout_payment_admission_fence_port())
+        .with_shared_value(rustok_cart::in_process_cart_checkout_transaction_port())
         .with_shared_value(Arc::new(rustok_payment::InProcessCheckoutPaymentExecutionPort::with_provider_registry(db.clone(),payment_provider_registry.clone(), rustok_commerce::checkout_execution_admission_port(db.clone()))) as Arc<dyn rustok_payment_ports::CheckoutPaymentExecutionPort>)
         .with_shared_value(Some(pricing))
         .with_shared_value(Some(inventory.availability_port()))

@@ -27,7 +27,10 @@
         "begin_cart_checkout",
         "release_cart_checkout",
         "complete_cart_checkout"
-      ]
+      ],
+      "implementation_source": "crates/modules/rustok-cart/src/owner_ports.rs",
+      "implementation_service": "OwnerCartPort",
+      "context_policy_helper": "require_cart_policy"
     },
     {
       "name": "CartStorefrontPort",
@@ -76,7 +79,9 @@
       ],
       "write_operations": [
         "apply_cart_promotion"
-      ]
+      ],
+      "implementation_source": "crates/modules/rustok-cart/src/promotion_guard.rs",
+      "implementation_service": "GuardedCartPromotionPort"
     }
   ],
   "consumers": [
@@ -119,6 +124,8 @@
     }
   ],
   "evidence": {
+    "defining_port_contracts": "crates/modules/rustok-cart/ports/src/cart_contracts.rs",
+    "pricing_observation_contract": "crates/modules/rustok-cart/ports/src/pricing_observation.rs",
     "local_plan": "crates/modules/rustok-cart/docs/implementation-plan.md",
     "central_board": "docs/modules/registry.md",
     "verifier": "scripts/verify/verify-ecommerce-fba-registries.mjs",
@@ -126,8 +133,8 @@
     "runtime_contract_smoke_runner": "scripts/verify/verify-commerce-domain-fba-runtime-smoke.mjs"
   },
   "in_process_provider_impl": {
-    "service": "CartService",
-    "source": "crates/modules/rustok-cart/src/ports.rs",
+    "service": "OwnerCartPort",
+    "source": "crates/modules/rustok-cart/src/owner_ports.rs",
     "status": "implemented"
   },
   "runtime_evidence": {

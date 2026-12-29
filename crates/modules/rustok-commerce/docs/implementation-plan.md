@@ -3,6 +3,155 @@
 
 
 
+## Selected native Cart checkout transaction participant
+
+`rustok-cart-ports::CartCheckoutTransactionPort` defines both existing native
+checkout transaction operations: exact line binding for reservation planning
+and failed-checkout settlement. Its associated transaction type is supplied by
+the host. The private Cart implementation borrows that transaction, requires
+the internal service/system claim and scoped context, and retains all original
+row locks and state transitions. There is one Cart owner implementation;
+no independent transaction or RPC can substitute for this capability.
+
+The server selects the capability explicitly (including optional withdrawal),
+and mounted REST/GraphQL plus the staged checkout, compensation and sweep
+carry that selection. A fresh checkout or compensation with no selected
+participant cannot perform new owner effects. Existing completed replay and
+an already stored Inventory intent under the current execution lease remain
+readable without a live read. New reservation planning uses the exact tenant,
+operation, Cart, line, variant and quantity proof within the fenced Commerce
+transaction. A foreign or inconsistent proof produces no new intent. Cart
+settlement still runs after the lease CAS and before the shared commit; the
+returned exact scope and previous/current status are validated, with rollback
+of Cart, journal and admission Outbox on rejection or timeout. No native Cart
+service/error imports remain at these two consumer sites.
+
+The Cart host runtime, atomic prepare handle, transport adapters and guest
+authorization boundary are distinct remaining cuts. Declaration counts remain
+71 owners / 44 ports / 97 public pairs / 9 owner-root pairs. Independent
+deployed Cart and PostgreSQL acceptance are not claimed. Verification pending.
+
+## Cart identity and marketplace snapshot public selection
+
+The checkout journal no longer constructs a native Cart identity reader from
+its own database. Fresh operation admission requires an explicit defining
+`CartCheckoutIdentityReadPort`, the same internal claim, exact tenant and
+Cart identity and a bounded two-second wait. Unbound or unavailable readers
+refuse new operations before a payment stamp, lease or journal/outbox write.
+Retained matching operation replay remains independent of live Cart access.
+
+The marketplace read and command requests and traits live in
+`rustok-cart-ports`. The unused duplicate list request was removed. The
+native admitted Cart checkout binding supplies both the identity reader and
+the marketplace snapshot reader together with the existing atomic handle.
+Commerce passes the reader explicitly to its only plan builder; no local
+snapshot factory or interchangeable setter remains. The read response proves
+tenant and Cart ID even for empty results. The shared portable validator
+rejects excess, duplicate and foreign line identities before adoption, and
+Commerce bounds the read to the advertised deadline. The owner still performs
+the same scoped storage read; its command and transaction authority is unchanged.
+
+This is one native composition cut, not independent deployed Cart acceptance.
+The selected host runtime/atomic handle and borrowed transaction participant
+cut remain open. The locked declaration table remains 71 owners / 44 ports /
+97 public pairs / 9 owner-root pairs.
+
+Verification: 724 distinct scoped Rust cases passed, including native Cart,
+portable Cart, 420 Commerce library, 37 checkout, 55 transport (two ignored),
+92 GraphQL, three remote consumer cases and three SQLite migration reconciliation smoke cases. The actual plan builder rejected
+a substituted empty scope and a stalled Cart provider with the typed timeout.
+The scoped admission regression refuses a new operation without any reader
+and replays the stored operation without a reader. All 112 source mutation
+fixtures, focused source guards, strict Cart FBA, architecture/table and
+remediation checks passed. The actual marketplace-financial server production
+library compiled (unrelated existing Product Flex warnings only), and the
+narrow SQLite migration reconciliation smoke passed all three cases.
+PostgreSQL/deployed-profile acceptance is not claimed.
+
+## Single guarded Cart checkout/promotion execution
+
+The direct `CartService` implementations of public checkout and promotion
+traits and their independent raw factories are deleted. The existing guarded
+Cart owner/lifecycle and promotion implementations remain the native
+authorities; registry/source smoke now points to those actual implementations.
+The older mutation-capable checkout snapshot trait, concrete adapter and
+unused complete-snapshot request are deleted. Its bounded read-only
+snapshot materialization and canonical hash remain internal to the atomic
+handle. Preparation materializes the exact native owner response directly,
+not a second read that could race a concurrent release; no projection
+hashing rules are changed.
+
+The admitted atomic handle is the sole bound checkout prepare path after the
+durable journal lease. The bound lifecycle adapter can only adopt an
+already-prepared checkout; direct begin without a prepared snapshot fails
+closed rather than calling another preparation path. Bound context is
+immutable even before preparation, with storefront context changes using
+the existing guarded command. The cached prepared snapshot proves exact
+tenant and cart before returning ownership or lifecycle state; a mismatch
+is classified as not found, never exposes another tenant's snapshot. The
+actual Cart integration scenario exercises a planless invalid price basis,
+locked recovery, bound begin refusal and all three cross-tenant cached
+reads/prepares. Owner error diagnostics are bounded; release uses
+the existing Cart release transition rather than the deleted snapshot
+adapter's abandonment path.
+
+The older native domain lifecycle fixture APIs remain for direct owner
+transaction tests. Selected host runtime, checkout identity, marketplace
+snapshot read and borrowed transaction participants are distinct follow-up
+cuts. Locked declaration inventory stays **71 / 44 / 97 / 9**; native Cart
+root is not yet gone.
+
+Verification: 717 distinct scoped Rust tests passed (two ignored), including
+32 Cart owner unit, 69 Cart service, two concurrency, one lifecycle serialization,
+10 portable Cart, 419 Commerce unit, 37 checkout, 55 mounted selected transport,
+and 92 GraphQL parity cases. All 129 source and registry regression fixtures
+passed, including nine canonical checkout source mutation checks and 78
+bounded public-error regressions. The focused Cart promotion/read/checkout
+guards, strict Cart FBA, declaration table, architecture and remediation
+checks passed. Marketplace-financial server production library compiled.
+The separate global ecommerce registry/runtime-smoke verifiers still report
+the known Inventory contract/trace drift. Unrelated Forum merge conflicts
+were not modified; no PostgreSQL or deployed-profile acceptance is claimed.
+
+
+## Cart portable pricing observation and read/write definitions
+
+The existing serialized pricing observation is now defined in Cart ports,
+including exact purpose, stored context, line identity and quote inputs,
+duplicate/quantity/money checks and the original guest fingerprint. Binding
+authorized guest evidence does not rebase contents or the update witness.
+The sole native Cart lock adapter reads existing Cart row(s) and supplies
+their exact typed projection to the shared proof. Removal remains a
+target-line observation and cannot authorize a priced mutation. No lock,
+tax/shipping transaction, pricing authority or guest admission semantics
+are moved out of the owner.
+
+The canonical money implementation and its tests move intact into the
+storage-free `rustok-money` platform kernel leaf, per the amended
+[canonical money owner ADR](../../../../DECISIONS/2026-10-07-canonical-money-owner.md).
+Native `rustok-core::money` reexports it; Cart ports use the leaf directly,
+without a duplicate currency table or Core/SeaORM dependency. The existing
+Cart storefront, checkout lifecycle and promotion traits and their requests
+are defined once in Cart ports; Commerce consumes those types directly.
+Native execution is unchanged; the existing direct CartService checkout/
+promotion implementations and older snapshot adapter must be consolidated
+with guarded/atomic composition before final root removal. Host runtime and
+transactional settlement participants still require the next owner cut.
+Locked declaration counts remain 71 owners / 44 ports / 97 public pairs /
+9 owner-root pairs.
+
+Verification: 719 scoped Rust cases passed (two ignored): 32 native Cart
+unit tests, 69 Cart integration tests, 10 portable Cart cases (including
+guest evidence no-rebase and wire round trip), 419 Commerce unit, 37
+checkout, 55 transport, 92 GraphQL and all five unchanged money kernel tests.
+All 42 Cart/registry source mutation cases, focused owner/read/promotion
+guards, strict FBA, architecture and declaration table, remediation and
+ADR governance passed. Marketplace-financial server production library
+compilation passed. The broad ecommerce registry check retains the
+pre-existing separate Inventory retirement execution-profile mismatch.
+Unrelated parallel Forum merge conflicts were not modified; no global
+diff-clean or PostgreSQL/deployed-profile acceptance is claimed.
+
 ## Cart defining portable DTO and hypothetical context cut
 
 Existing Cart wire DTOs, typed status/fulfillment requirements, marketplace

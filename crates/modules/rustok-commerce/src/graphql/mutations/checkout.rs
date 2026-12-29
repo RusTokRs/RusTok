@@ -4,7 +4,7 @@ use rustok_api::{
     AuthContext, PortActor, PortContext, PortError, PortErrorKind, RequestContext,
     graphql::require_module_enabled,
 };
-use rustok_cart::CartStorefrontReadRequest;
+use rustok_cart_ports::CartStorefrontReadRequest;
 use rustok_fulfillment_ports::{
     CreateAdminShippingOptionRequest, DeactivateAdminShippingOptionRequest,
     ReactivateAdminShippingOptionRequest, UpdateAdminShippingOptionRequest,
@@ -349,6 +349,9 @@ impl CommerceCheckoutMutation {
             )
             .with_payment_execution_port(
                 crate::graphql_runtime::selected_checkout_payment_execution_from_context(ctx),
+            )
+            .with_cart_transaction(
+                crate::graphql_runtime::selected_checkout_cart_transaction_from_context(ctx),
             )
             .with_payment_admission_fence(
                 crate::graphql_runtime::selected_checkout_payment_admission_fence_from_context(ctx),

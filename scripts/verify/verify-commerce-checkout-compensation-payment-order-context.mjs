@@ -23,7 +23,8 @@ requireText(
 );
 
 for (const marker of [
-  'use super::rustok_payment_shim as rustok_payment;',
+  'mod payment_compensation_boundary {',
+  '.map(payment_compensation_boundary::wrap_checkout_payment_compensation_port)',
   'use super::rustok_order_shim as rustok_order;',
   'use super::rustok_inventory_shim as rustok_inventory;',
   'include!("checkout_compensation_owner_ports.rs");',
@@ -56,7 +57,7 @@ for (const marker of [
   'self.compensate_order(order_port, tenant_id, actor_id, operation)',
   'self.release_remaining_reservations(tenant_id, operation)',
   'self.finish_compensation(tenant_id, operation.id, &lease_owner)',
-  'CartService::settle_failed_checkout_in_tx(',
+  'port.settle_failed_checkout_in_tx(',
   'payment_context(',
   'order_context(',
   'inventory_context(',

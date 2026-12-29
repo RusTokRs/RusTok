@@ -177,7 +177,7 @@ impl CartPricingContextGuard {
         if self.currency_code.len() != 3 || self.line_items.len() > MAX_PRICED_CART_LINES {
             return false;
         }
-        let Ok(exponent) = rustok_api::money::currency_exponent(&self.currency_code) else {
+        let Ok(exponent) = rustok_money::currency_exponent(&self.currency_code) else {
             return false;
         };
         let mut ids = BTreeSet::new();
@@ -198,8 +198,8 @@ impl CartPricingContextGuard {
                 && line.quantity > 0
                 && line.unit_price >= Decimal::ZERO
                 && line.total_price >= Decimal::ZERO
-                && rustok_api::money::to_fixed_point_units(line.unit_price, exponent).is_ok()
-                && rustok_api::money::to_fixed_point_units(line.total_price, exponent).is_ok()
+                && rustok_money::to_fixed_point_units(line.unit_price, exponent).is_ok()
+                && rustok_money::to_fixed_point_units(line.total_price, exponent).is_ok()
                 && line.unit_price.checked_mul(Decimal::from(line.quantity))
                     == Some(line.total_price)
                 && line.currency_code == self.currency_code
@@ -447,5 +447,54 @@ mod tests {
         assert!(!observed.valid_shape());
         observed.line_items = vec![line; MAX_PRICED_CART_LINES + 1];
         assert!(!observed.valid_shape());
+    }
+
+    #[test]
+    fn access_binding_preserves_original_scope_and_wire_observation() {
+        let row = cart();
+        let mut observed = guard(&row);
+        let mut current = row.clone();
+        current.updated_at += chrono::Duration::seconds(1);
+        current.guest_access_fingerprint = Some("owner-authorized-fingerprint".into());
+        let response = CartResponse {
+            id: current.id,
+            tenant_id: current.tenant_id,
+            channel_id: current.channel_id,
+            channel_slug: current.channel_slug.clone(),
+            customer_id: current.customer_id,
+            email: None,
+            region_id: current.region_id,
+            country_code: current.country_code.clone(),
+            locale_code: current.locale_code.clone(),
+            selected_shipping_option_id: None,
+            status: "active".into(),
+            currency_code: current.currency_code.clone(),
+            subtotal_amount: Decimal::ZERO,
+            adjustment_total: Decimal::ZERO,
+            shipping_total: Decimal::ZERO,
+            total_amount: Decimal::ZERO,
+            tax_total: Decimal::ZERO,
+            metadata: serde_json::json!({(GUEST_CART_TOKEN_HASH_METADATA_KEY): "owner-authorized-fingerprint"}),
+            created_at: row.updated_at,
+            updated_at: current.updated_at,
+            completed_at: None,
+            line_items: vec![],
+            adjustments: vec![],
+            tax_lines: vec![],
+            delivery_groups: vec![],
+        };
+        observed.bind_authorized_access(&response);
+        assert_eq!(
+            observed.guest_access_fingerprint.as_deref(),
+            current.guest_access_fingerprint.as_deref()
+        );
+        assert_eq!(observed.cart_updated_at, row.updated_at);
+        assert!(matches!(
+            observed.verify_row(&current),
+            Err(CartContractError::PricingContextChanged)
+        ));
+        let decoded: CartPricingContextGuard =
+            serde_json::from_value(serde_json::to_value(&observed).unwrap()).unwrap();
+        assert_eq!(decoded, observed);
     }
 }

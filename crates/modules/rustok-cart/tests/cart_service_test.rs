@@ -2326,20 +2326,36 @@ async fn full_replacement_scalar_none_clears_the_single_group_shipping_selection
 #[tokio::test]
 async fn planless_checkout_refuses_new_price_basis_and_locked_snapshot_prepare_never_reapplies_it()
 {
-    let service = setup().await;
+    let (db, service) = setup_with_db().await;
     let cart = cart_for_context_adoption(&service).await;
-    let input = repriced_context_command(&cart).input;
     let request = rustok_cart::PrepareCartCheckoutSnapshotRequest {
         cart_id: cart.id,
-        input,
+        input: repriced_context_command(&cart).input,
     };
-    assert!(matches!(
-        service
-            .prepare_checkout(cart.tenant_id, request.clone())
-            .await
-            .unwrap_err(),
-        CartError::PricingContextChanged
-    ));
+    let binding = support::shipping_runtime(&db).bind_atomic_checkout(db.clone(), request);
+    let begin_context = rustok_api::PortContext::new(
+        cart.tenant_id.to_string(),
+        rustok_api::PortActor::service("test"),
+        "en",
+        "unprepared-cart",
+    )
+    .with_deadline(std::time::Duration::from_secs(1))
+    .with_idempotency_key("unprepared-cart");
+    let err = binding
+        .port
+        .begin_cart_checkout(
+            begin_context,
+            rustok_cart_ports::CartCheckoutLifecycleRequest { cart_id: cart.id },
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, "cart.checkout_not_locked");
+    let err = binding
+        .handle
+        .prepare(cart.tenant_id, false)
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, "cart.pricing_context_changed");
     let current = service.get_cart(cart.tenant_id, cart.id).await.unwrap();
     assert_eq!(current.status, "active");
     assert_eq!(current.locale_code, cart.locale_code);
@@ -2347,22 +2363,60 @@ async fn planless_checkout_refuses_new_price_basis_and_locked_snapshot_prepare_n
         .begin_checkout(cart.tenant_id, cart.id)
         .await
         .unwrap();
-    let port = rustok_cart::checkout_snapshot::in_process_cart_checkout_port(service.clone());
-    let context = rustok_api::PortContext::new(
-        cart.tenant_id.to_string(),
-        rustok_api::PortActor::service("test"),
-        "en",
-        "original-checkout",
-    )
-    .with_deadline(std::time::Duration::from_secs(1))
-    .with_idempotency_key("original-checkout");
     assert_eq!(
-        port.prepare_checkout(context, request)
+        binding
+            .handle
+            .prepare(cart.tenant_id, false)
             .await
             .unwrap_err()
             .kind,
         rustok_api::PortErrorKind::Conflict
     );
+    let adopted = binding.handle.prepare(cart.tenant_id, true).await.unwrap();
+    assert_eq!(adopted.status, "checking_out");
+    assert_eq!(adopted.cart.locale_code, cart.locale_code);
+    assert_eq!(
+        adopted.cart.line_items[0].unit_price,
+        cart.line_items[0].unit_price
+    );
+    let foreign = Uuid::new_v4();
+    assert_eq!(
+        binding
+            .handle
+            .prepare(foreign, true)
+            .await
+            .unwrap_err()
+            .kind,
+        rustok_api::PortErrorKind::NotFound
+    );
+    assert_eq!(
+        binding
+            .handle
+            .read_snapshot(foreign)
+            .await
+            .unwrap_err()
+            .kind,
+        rustok_api::PortErrorKind::NotFound
+    );
+    let context = rustok_api::PortContext::new(
+        foreign.to_string(),
+        rustok_api::PortActor::service("test"),
+        "en",
+        "foreign-checkout",
+    )
+    .with_deadline(std::time::Duration::from_secs(1));
+    let err = binding
+        .port
+        .read_cart_checkout_snapshot(
+            context,
+            rustok_cart_ports::CartCheckoutSnapshotRequest {
+                cart_id: cart.id,
+                locale: None,
+            },
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(err.kind, rustok_api::PortErrorKind::NotFound);
     let current = service.get_cart(cart.tenant_id, cart.id).await.unwrap();
     assert_eq!(current.status, "checking_out");
     assert_eq!(current.locale_code, cart.locale_code);

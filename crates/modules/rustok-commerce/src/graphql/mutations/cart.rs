@@ -3,9 +3,9 @@ use rustok_api::{AuthContext, RequestContext, TenantContext};
 use uuid::Uuid;
 
 use crate::StoreContextService;
-use rustok_cart::{
+use rustok_cart::contextual_cart_storefront_port;
+use rustok_cart_ports::{
     CartStorefrontCreateRequest, CartStorefrontReadRequest, CartStorefrontRemoveLineItemRequest,
-    contextual_cart_storefront_port,
 };
 use rustok_pricing::contextual_pricing_read_port as selected_pricing_context;
 
@@ -497,8 +497,9 @@ impl CommerceCartMutation {
             .await
             .map_err(cart_port_error)?;
         ensure_storefront_cart_access(&cart, customer_id)?;
-        let pricing_context = rustok_cart::CartPricingContextGuard::capture_removal(&cart, line_id)
-            .map_err(cart_port_error)?;
+        let pricing_context =
+            rustok_cart_ports::CartPricingContextGuard::capture_removal(&cart, line_id)
+                .map_err(cart_port_error)?;
         let (channel, options) =
             super::typed_shipping_enrichment_helper::prepare_line_mutation_shipping_response(
                 ctx,

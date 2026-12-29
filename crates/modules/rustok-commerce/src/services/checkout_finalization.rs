@@ -1,5 +1,7 @@
 use rustok_api::{PortActor, PortContext, PortError};
-use rustok_cart::{CartCheckoutLifecycleRequest, CartCheckoutPort, CartCheckoutSnapshotRequest};
+use rustok_cart_ports::{
+    CartCheckoutLifecycleRequest, CartCheckoutPort, CartCheckoutSnapshotRequest,
+};
 use rustok_cart_ports::{CartResponse, CartStatus};
 use rustok_core::events::TransactionalEventBus;
 use rustok_order_ports::OrderStatusKind;

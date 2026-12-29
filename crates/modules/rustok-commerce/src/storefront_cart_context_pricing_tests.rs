@@ -6,7 +6,7 @@ use std::sync::{
 use std::time::Duration;
 
 use super::*;
-use rustok_cart::CartPricingContextGuard;
+use rustok_cart_ports::CartPricingContextGuard;
 use rustok_cart_ports::{CartContextPricing, CartPricingScope, UpdateCartContextInput};
 use rustok_pricing as pricing;
 

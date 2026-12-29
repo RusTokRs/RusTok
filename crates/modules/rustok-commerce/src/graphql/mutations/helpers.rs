@@ -1,7 +1,7 @@
 use async_graphql::{Context, FieldError, Result};
 use rust_decimal::Decimal;
 use rustok_api::{AuthContext, PortActor, PortContext, RequestContext, graphql::GraphQLError};
-use rustok_cart::{CartStorefrontPort, CartStorefrontRepriceRequest};
+use rustok_cart_ports::{CartStorefrontPort, CartStorefrontRepriceRequest};
 use rustok_pricing::contextual_pricing_read_port;
 use serde_json::Value;
 use std::str::FromStr;
@@ -671,7 +671,7 @@ pub(crate) async fn reprice_storefront_cart_line_items(
     }
 
     let pricing_context =
-        rustok_cart::CartPricingContextGuard::capture(&cart).map_err(cart_port_error)?;
+        rustok_cart_ports::CartPricingContextGuard::capture(&cart).map_err(cart_port_error)?;
     let pricing_read_port = pricing_read_port.map(contextual_pricing_read_port);
     let mut updates = Vec::new();
     for line_item in &cart.line_items {
