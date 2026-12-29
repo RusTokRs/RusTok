@@ -632,6 +632,6 @@ by replay, or advanced by a matching Migrated digest. The existing exact
 PostgreSQL ledger fixture now exercises both cases in the separate
 disposable control database and checks that no extra checkpoints appear,
 while the original valid operation and timestamp remain unchanged.
-Targeted Roundtrip and Core CI evidence remains pending for this change.
+[Roundtrip 52506794748](https://github.com/RusTokRs/RusTok/actions/runs/52506794748) on `d6bd956` passed all 38 exact targeted invocations and scoped formatting. The independent disposable PostgreSQL control fixture refused the orphan claim and the contradictory Reviewed history on status, replay and advancement even with an exact Migrated digest, preserved checkpoint counts and the original valid operation. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52506794748/artifacts/18139326574). [Core 52506794905](https://github.com/RusTokRs/RusTok/actions/runs/52506794905) passed seven exact invocations and the portable dependency boundary; repository rules and global Rust formatting also passed.
 This is not connected operator admission, independent rollback evidence,
 or cutover authority.

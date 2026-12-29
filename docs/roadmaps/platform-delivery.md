@@ -141,7 +141,8 @@ operation per physical restored database incarnation, with explicit
 non-destructive upgrade for older ledgers; targeted Roundtrip 52493096523 and Core 52493096131 passed 45 exact checks.
 All checkpoint writes and exact retries now check the complete immutable
 prefix, rejecting missing or contradictory Reviewed history without
-repairing it. Targeted CI for the strengthened check is pending.
+repairing it. Roundtrip 52506794748 and Core 52506794905 passed all 45
+exact targeted invocations; see the owner plan for the PostgreSQL evidence.
 Current operator restore admission, retention execution, full recovery
 verification and explicitly authorized cutover remain open. Do not wait for
 broader e-commerce expansion or claim update rollback as data restoration.

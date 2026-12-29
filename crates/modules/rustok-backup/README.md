@@ -161,6 +161,7 @@ matching Migrated digest cannot advance such an operation to Verified.
 Only the transaction that creates the claim can append its first Reviewed
 checkpoint. The owner re-reads the persisted prefix before committing a new
 checkpoint. Status never returns serving authority.
+[Roundtrip 52506794748](https://github.com/RusTokRs/RusTok/actions/runs/52506794748) on `d6bd956` passed all 38 exact targeted invocations and scoped formatting. The independent disposable PostgreSQL control fixture refused the orphan claim and the contradictory Reviewed history on status, replay and advancement even with an exact Migrated digest, preserved checkpoint counts and the original valid operation. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52506794748/artifacts/18139326574). [Core 52506794905](https://github.com/RusTokRs/RusTok/actions/runs/52506794905) passed seven exact invocations and the portable dependency boundary; repository rules and global Rust formatting also passed.
 
 Fresh `init --confirm` includes the exclusive claim constraint. For an
 existing independently provisioned pre-claim control ledger, stop recovery
