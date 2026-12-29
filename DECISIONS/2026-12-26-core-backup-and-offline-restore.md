@@ -217,13 +217,22 @@ exact terminal receipt digest after completion and the combined verifier
 persists the attested verification result before returning success. Row
 locking, phase prerequisites and immutable uniqueness serialize writers
 and make exact retries stable; conflicting evidence cannot replace a
-recorded checkpoint. Renewed execution authority for an identical request
+recorded checkpoint. A physical isolated PostgreSQL database incarnation
+(cluster system identifier and database OID) belongs to exactly one
+recovery operation in the pinned independent control ledger. A different
+operation/actor/archive or changed database label does not create another
+claim on that incarnation, even after verification. A retry uses the exact
+original operation and binding; a different recovery provisions a new
+isolated database. The unique claim is immutable and acquired atomically
+with Reviewed, before data migrations. Existing independent ledgers need
+an explicit additive upgrade proving there are no duplicate incarnation
+claims; do not discard or merge ambiguous history. Renewed execution authority for an identical request
 can resume without changing the Reviewed record. A missing checkpoint
 requires explicit reconciliation, never implicit serving or worker
 admission. The independent control database does not acquire operation
 authorization from the restored application database. Production issuer,
 current policy, authenticated transport, external rollback protection,
-full operation claims and explicit cutover remain open.
+connected current-operation admission and explicit cutover remain open.
 
 ## Context dimensions
 

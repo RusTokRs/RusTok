@@ -136,6 +136,9 @@ The focused stock acceptance test is prepared for real Core capture,
 isolated data/file import and linked Digital Case migration review; its
 dedicated targeted CI has not yet run. See the owner plan for exact CI
 evidence.
+The independent recovery ledger now also requires one immutable Reviewed
+operation per physical restored database incarnation, with explicit
+non-destructive upgrade for older ledgers; targeted CI is pending.
 Current operator restore admission, retention execution, full recovery
 verification and explicitly authorized cutover remain open. Do not wait for
 broader e-commerce expansion or claim update rollback as data restoration.

@@ -147,9 +147,28 @@ identity. The append-only sequence is:
    live journal and schema recheck.
 
 The database enforces operation and phase uniqueness, previous-phase
-existence, and refusal of ordinary update/delete/truncate. The owner
-locks the immutable operation row before appending. Exact retries return
-the same record; conflicting identities or digest changes fail. Renewing an
+existence, and refusal of ordinary update/delete/truncate. Reviewed also
+atomically reserves the physical isolated database incarnation (cluster
+system identifier + database OID) for one immutable operation. A different
+operation, archive, actor or changed target label cannot claim the same
+incarnation, including after Verified. A separate recovery must provision a
+new isolated database. The owner locks the immutable operation row before
+appending. Exact retries return the same record; conflicting identities or
+digest changes fail. The ordered status verifies the original Reviewed
+digest against the binding and never returns serving authority.
+
+Fresh `init --confirm` includes the exclusive claim constraint. For an
+existing independently provisioned pre-claim control ledger, stop recovery
+workers and explicitly run:
+
+    rustok-backup-control init-recovery-claims --confirm
+
+The upgrade holds the operations table while checking and creating the
+unique constraint. It refuses ambiguous historical claims without changing
+or discarding either operation. Wrong or missing constraint definition
+refuses recovery checkpoint writes/status until explicitly reconciled;
+catalog-only diagnosis remains separate. This is not a cutover, release,
+or operator authorization. Targeted CI pending. Renewing an
 execution permit for the same reviewed request does not overwrite review
 history; a different completed receipt or subsequent verification cannot
 replace an earlier checkpoint. Future reapproval needs a separate explicit

@@ -223,7 +223,13 @@ each new step. A step started in the valid window may finish and commit;
 the original and committed-prefix history are still verified after it.
 An expired permit cannot start more DDL; reconnection with fresh valid
 authority for the exact same reviewed request reconciles the committed
-prefix. The same locked StepRunner executes only the domain data steps,
+prefix. Before data DDL, the execution adapter also records the exact
+Reviewed operation in Backup's independent ledger. Its immutable unique
+physical database claim refuses a different operation on the same cluster
+and database OID, including after verification; renewed authority must
+retain the exact operation binding. A different recovery needs a new
+isolated database. This claim is not operator authority. The same locked
+StepRunner executes only the domain data steps,
 retains the historical marker and never writes the new marker. The ordinary
 runner still refuses changed binding. The terminal result is a private, create-only scope completion receipt
 from the exact locked observed journal, binding the operation, signed

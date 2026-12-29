@@ -35,6 +35,15 @@ eligible for CI publication. The dedicated job has not yet run; this is not
 signed target migration execution, full recovery or serving authorization.
 Do not run it on deployed databases.
 
+The existing exact independent operation-ledger PostgreSQL case also checks
+the immutable physical target claim: separate concurrent operation IDs
+cannot share a target incarnation, exact replay preserves the evidence
+timestamp, differently labeled/verified incarnations cannot be reclaimed,
+and explicit additive upgrade preserves existing rows or refuses duplicate
+history in a disposable independent control database. Missing or wrong-key
+claim constraints must fail closed; retention uses a separate real target
+OID. This increment is awaiting targeted Roundtrip CI.
+
 [Platform Backup Core 52091637961](https://github.com/RusTokRs/RusTok/actions/runs/52091637961)
 passed both jobs, five targeted invocations and the portable read-port graph.
 [Roundtrip 52091637954](https://github.com/RusTokRs/RusTok/actions/runs/52091637954)

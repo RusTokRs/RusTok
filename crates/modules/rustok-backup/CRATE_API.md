@@ -31,10 +31,18 @@ checkpoints, not cutover or serving permission.
 - `RecoveryLedger::initialize`: explicit initialization of a new empty
   control database, never auto-provisioned during a restore.
 - `RecoveryLedger::connect`: open the pinned existing control database.
+- `RecoveryLedger::initialize_recovery_claims`: explicit additive offline
+  upgrade of a pre-claim ledger; refuses duplicate physical target claims
+  without changing historical records. Fresh initialization includes the gate.
 - `RecoveryLedger::begin`, `record_migrated`, `record_verified`: append exact
-  evidence digests with immutable operation binding and predecessor checks;
-  exact retry returns the earlier record.
-- `RecoveryLedger::status`: read the requested operation's ordered history.
+  evidence digests with immutable operation binding and predecessor checks.
+  Reviewed atomically reserves one physical target database incarnation
+  (cluster system identifier + database OID) for one operation forever;
+  exact retry returns the earlier record and a competing operation refuses.
+  Missing/incorrect claim schema refuses every recovery checkpoint.
+- `RecoveryLedger::status`: read the requested operation's ordered history
+  only with the claim invariant installed and Reviewed digest matching the
+  immutable binding. No serving authority.
 
 - `RecoveryLedger::initialize_catalog`: explicit additive catalog schema
   initialization including the passport table; refuses replacement.

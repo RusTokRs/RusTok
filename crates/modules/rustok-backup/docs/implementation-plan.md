@@ -592,3 +592,31 @@ is implemented but has not yet been scheduled or executed. Existing
 Roundtrip regressions also compile the new ignored stock test. Signed
 target execution, independent recovery verification and connected serving
 admission remain subsequent gates.
+
+[Roundtrip 52488953580](https://github.com/RusTokRs/RusTok/actions/runs/52488953580)
+on `5bbb631` passed 38 exact targeted invocations and scoped formatting,
+including physical PostgreSQL/Local Storage, owner APIs, signed isolated
+migration regressions and stock Standard review. The new stock integration
+test compiled but was not invoked; the dedicated profile and four exact
+source-binder tests have not run. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52488953580/artifacts/18130803161).
+Repository Rules 52488954052 passed; global formatting 52488953483
+reported only concurrent Forum/Distribution paths.
+
+Independent target admission increment: the durable Reviewed checkpoint
+now binds one immutable operation to a physical database incarnation using
+a checked unique constraint on cluster system identifier + database OID.
+The exact retry remains stable; distinct requests cannot take over the
+same target, including Verified. An existing independently provisioned
+ledger requires explicit pre-claim upgrade, checking and refusing duplicate
+history before adding the constraint. Missing, invalid or substituted
+constraint refuses recovery writes and status; the read also requires its
+Reviewed digest to equal the immutable request. Extend the existing exact
+real PostgreSQL operation ledger test to compete between different
+operation/actor/archive identities, reject a renamed alias and terminal
+takeover, prove a different real target can be claimed, exercise clean
+history upgrade and ambiguous-history refusal in a second disposable
+control database through the actual confirmed control CLI, and verify
+retained timestamps, raw uniqueness and contradictory Reviewed evidence
+refusal. No connected current
+operator grant, execution permit issuer, target deployment or cutover.
+Targeted CI pending.

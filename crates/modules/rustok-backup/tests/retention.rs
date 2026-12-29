@@ -102,8 +102,15 @@ async fn retention_holds_and_recovery_references_guard_review() {
         Database::connect("postgresql://postgres:backup-fixture-only@127.0.0.1:5433/postgres")
             .await
             .unwrap();
-    let row = target.query_one_raw(Statement::from_string(DbBackend::Postgres,"SELECT system_identifier::text AS system_identifier FROM pg_catalog.pg_control_system()")).await.unwrap().unwrap();
+    target
+        .execute_unprepared("CREATE DATABASE rustok_restore_retention_fixture TEMPLATE template0")
+        .await
+        .unwrap();
+    let row = target.query_one_raw(Statement::from_string(DbBackend::Postgres,
+        "SELECT (SELECT system_identifier::text FROM pg_catalog.pg_control_system()) AS system_identifier, oid::bigint AS database_oid FROM pg_catalog.pg_database WHERE datname='rustok_restore_retention_fixture'"
+    )).await.unwrap().unwrap();
     let target_system: String = row.try_get("", "system_identifier").unwrap();
+    let target_oid = u32::try_from(row.try_get::<i64>("", "database_oid").unwrap()).unwrap();
     target.close().await.unwrap();
     let binding = RecoveryOperationBinding {
         operation_id: Uuid::new_v4(),
@@ -114,7 +121,7 @@ async fn retention_holds_and_recovery_references_guard_review() {
         target_database: "rustok_restore_retention_fixture".into(),
         target_identity: RestoredDatabaseIdentity {
             system_identifier: target_system,
-            database_oid: 123,
+            database_oid: target_oid,
         },
     };
     control.begin(&binding).await.unwrap();
