@@ -113,7 +113,9 @@ async fn retention_holds_and_recovery_references_guard_review() {
     let target_oid = u32::try_from(row.try_get::<i64>("", "database_oid").unwrap()).unwrap();
     target.close().await.unwrap();
     let binding = RecoveryOperationBinding {
-        operation_id: Uuid::new_v4(),
+        // Stable disposable operation selected by subsequent operator API
+        // and stock CLI assertions; never an application installation ID.
+        operation_id: Uuid::from_u128(0xbacc_0000_0000_0000_0000_0000_0000_0001),
         actor_id: actor,
         reviewed_request_sha256: "4".repeat(64),
         archive_sha256: recovery.clone(),

@@ -30,3 +30,12 @@ additional registered modules do not block membership. The shared strict
 decoder rejects missing nullable fields, mismatched digest, contradictory
 rows or execution authority. No tenant selection, caller-provided target
 inventory, path or credentials are accepted.
+
+
+`BackupRecoveryStatusPort` resolves one exact recovery operation ID with
+current host Read or Manage, exposes its archive digest and contiguous
+ordered checkpoints (phase, evidence digest, UTC recorded timestamp), and
+refuses missing, inconsistent or unavailable history. The strict decoder
+rejects substituted IDs, malformed or incomplete histories, unknown private
+fields and authority claims. Verified is a historical checkpoint, not a
+live target attestation or permission to restore or serve.

@@ -3,7 +3,8 @@ mod transport;
 
 use rustok_backup_ports::{
     BackupManualCapturePort, BackupManualCaptureRequest, BackupOverviewRequest, BackupReadPort,
-    BackupRestoreReviewPort, BackupScheduleChangeRequest, BackupSchedulePort, valid_archive_digest,
+    BackupRecoveryStatusPort, BackupRestoreReviewPort, BackupScheduleChangeRequest,
+    BackupSchedulePort, valid_archive_digest,
 };
 use rustok_cli_core::{
     CliCoreError, CliCoreResult, CommandDescriptor, CommandOutcome, CommandProvider, CommandRequest,
@@ -39,6 +40,7 @@ fn failed(message: &'static str) -> CliCoreError {
 enum ConnectedAction {
     Overview(BackupOverviewRequest),
     RestoreReview(String),
+    RecoveryStatus(Uuid),
     ManualSettings,
     Create(BackupManualCaptureRequest),
     Status(Uuid),
@@ -93,6 +95,7 @@ fn parse(request: &CommandRequest) -> CliCoreResult<(reqwest::Url, ConnectedActi
     let allowed: &[&str] = match request.name.as_str() {
         "overview" => &["endpoint", "limit", "after"],
         "restore-review" => &["endpoint", "archive_sha256"],
+        "recovery-status" => &["endpoint", "operation_id"],
         "manual-settings" | "schedule-settings" => &["endpoint"],
         "create" => &["endpoint", "request_id", "vault_id"],
         "status" | "cancel" => &["endpoint", "request_id"],
@@ -161,6 +164,11 @@ fn parse(request: &CommandRequest) -> CliCoreResult<(reqwest::Url, ConnectedActi
             }
             ConnectedAction::RestoreReview(digest.to_owned())
         }
+        "recovery-status" => ConnectedAction::RecoveryStatus(required_uuid(
+            options,
+            "operation_id",
+            "A canonical nonzero --operation-id UUID is required",
+        )?),
         "manual-settings" => ConnectedAction::ManualSettings,
         "create" => ConnectedAction::Create(BackupManualCaptureRequest {
             request_id: id()?,
@@ -230,6 +238,7 @@ impl CommandProvider for BackupCommandProvider {
         [
             ("overview","Read the installation Backup catalog and schedule through authenticated host GraphQL"),
             ("restore-review","Compare one exact archive with the current native registry; diagnostic only (host Read or Manage)"),
+            ("recovery-status","Read one exact recovery journal by UUID; historical evidence only (host Read or Manage)"),
             ("manual-settings","Read the configured manual backup destination (host Manage)"),
             ("create","Submit one exact manual backup request; acceptance is not completed capture (host Manage)"),
             ("status","Read one exact manual backup request by UUID (host Manage)"),
@@ -258,6 +267,7 @@ impl CommandProvider for BackupCommandProvider {
         match action {
             ConnectedAction::Overview(request) => outcome(client.overview(request).await),
             ConnectedAction::RestoreReview(digest) => outcome(client.review_restore(digest).await),
+            ConnectedAction::RecoveryStatus(id) => outcome(client.recovery_status(id).await),
             ConnectedAction::ManualSettings => outcome(client.manual_settings().await),
             ConnectedAction::Create(request) => outcome(client.request_capture(request).await),
             ConnectedAction::Status(id) => outcome(client.capture_status(id).await),
@@ -286,7 +296,7 @@ mod tests {
     fn explicit_target_rejects_unsafe_urls_and_unknown_inputs_before_credentials() {
         let provider = BackupCommandProvider;
         let descriptors = provider.commands();
-        assert_eq!(descriptors.len(), 8);
+        assert_eq!(descriptors.len(), 9);
         assert!(
             descriptors
                 .iter()
@@ -342,6 +352,24 @@ mod tests {
             json!({"endpoint":endpoint,"archive_sha256":sha,"tenant_id":"forbidden"}),
         ] {
             assert!(parse(&request("restore-review", options)).is_err());
+        }
+        let recovery_id = Uuid::new_v4();
+        assert_eq!(
+            parse(&request(
+                "recovery-status",
+                json!({"endpoint":endpoint,"operation_id":recovery_id})
+            ))
+            .unwrap()
+            .1,
+            ConnectedAction::RecoveryStatus(recovery_id)
+        );
+        for options in [
+            json!({"endpoint":endpoint}),
+            json!({"endpoint":endpoint,"operation_id":Uuid::nil()}),
+            json!({"endpoint":endpoint,"operation_id":recovery_id,"force":true}),
+            json!({"endpoint":endpoint,"operation_id":recovery_id,"tenant_id":"forbidden"}),
+        ] {
+            assert!(parse(&request("recovery-status", options)).is_err());
         }
         let mut dry = request(
             "restore-review",

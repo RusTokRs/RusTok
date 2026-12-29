@@ -218,6 +218,64 @@ async fn stock_cli_reads_real_operator_catalog_and_refuses_invalid_credentials_a
     .await;
     refused(invalid, "Expected --archive-sha256 archive digest");
 
+    // Status uses the real independent ledger through the same owner and
+    // stock HTTP transport, even with intentionally invalid local settings.
+    use rustok_backup_ports::{BackupRecoveryStatus, BackupRecoveryStatusPort};
+    let operation_id = Uuid::from_u128(0xbacc_0000_0000_0000_0000_0000_0000_0001);
+    let operation_option = operation_id.to_string();
+    let native = with_host_authority_scope(
+        HostAuthorityContext::read(Uuid::new_v4()),
+        rustok_backup::BackupReader.recovery_status(operation_id),
+    )
+    .await
+    .unwrap();
+    let status: BackupRecoveryStatus = decoded(
+        operator_cli(
+            binary,
+            &endpoint,
+            TOKEN,
+            "recovery-status",
+            &["--operation-id", &operation_option],
+        )
+        .await,
+    );
+    assert_eq!(status, native);
+    assert_eq!(status.checkpoints.len(), 3);
+    assert!(!status.restore_authorized && !status.serving_authorized);
+    refused(
+        operator_cli(
+            binary,
+            &endpoint,
+            "wrong-fixture-token",
+            "recovery-status",
+            &["--operation-id", &operation_option],
+        )
+        .await,
+        "Host-global authority required",
+    );
+    refused(
+        operator_cli(
+            binary,
+            &endpoint,
+            TOKEN,
+            "recovery-status",
+            &["--operation-id", &Uuid::new_v4().to_string()],
+        )
+        .await,
+        "Backup recovery operation not found",
+    );
+    refused(
+        operator_cli(
+            binary,
+            &endpoint,
+            "",
+            "recovery-status",
+            &["--operation-id", "invalid"],
+        )
+        .await,
+        "A canonical nonzero --operation-id UUID is required",
+    );
+
     // Verify the stock command also refuses a successful HTTP envelope that
     // redirects the selected digest or falsely grants restore authority.
     let raw = with_host_authority_scope(
@@ -245,7 +303,31 @@ async fn stock_cli_reads_real_operator_catalog_and_refuses_invalid_credentials_a
         .remove("sourceAlwaysOn");
     let bad_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let bad_address = bad_listener.local_addr().unwrap();
-    let replies = Arc::new(vec![redirected, authorized, incomplete]);
+    let raw_status = with_host_authority_scope(
+        HostAuthorityContext::read(Uuid::new_v4()),
+        schema.execute(
+            Request::new(include_str!(
+                "../../contracts/graphql/recovery-status.graphql"
+            ))
+            .variables(async_graphql::Variables::from_json(
+                json!({"operationId":operation_id}),
+            )),
+        ),
+    )
+    .await;
+    assert!(raw_status.errors.is_empty());
+    let original_status = raw_status.data.into_json().unwrap();
+    let mut wrong_id = original_status.clone();
+    wrong_id["backupRecoveryStatus"]["operationId"] = json!(Uuid::new_v4());
+    let mut false_authority = original_status;
+    false_authority["backupRecoveryStatus"]["servingAuthorized"] = json!(true);
+    let replies = Arc::new(vec![
+        redirected,
+        authorized,
+        incomplete,
+        wrong_id,
+        false_authority,
+    ]);
     let bad_calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let bad_count = bad_calls.clone();
     let bad_task = tokio::spawn(async move {
@@ -275,7 +357,20 @@ async fn stock_cli_reads_real_operator_catalog_and_refuses_invalid_credentials_a
             "Independent Backup control or native registry is unavailable",
         );
     }
-    assert_eq!(bad_calls.load(std::sync::atomic::Ordering::SeqCst), 3);
+    for _ in 0..2 {
+        refused(
+            operator_cli(
+                binary,
+                &format!("http://{bad_address}/api/graphql"),
+                TOKEN,
+                "recovery-status",
+                &["--operation-id", &operation_option],
+            )
+            .await,
+            "Independent Backup recovery history is unavailable or inconsistent",
+        );
+    }
+    assert_eq!(bad_calls.load(std::sync::atomic::Ordering::SeqCst), 5);
     bad_task.abort();
 
     let refused = cli(binary, &endpoint, "wrong-fixture-token-value", None).await;
