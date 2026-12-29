@@ -174,6 +174,7 @@ evidence, not a live health check, recovery permit or serving authority.
 The stock CLI exposes `backup recovery-status --endpoint <URL>
 --operation-id <uuid>` through this same query. Both Admin clients' recovery
 history view remains a subsequent coordinated UI increment.
+[Roundtrip 52552774902](https://github.com/RusTokRs/RusTok/actions/runs/52552774902) on `4497c3c` passed 38 exact targeted invocations, including real independent PostgreSQL GraphQL/native history parity and the actual stock CLI query, invalid/missing IDs, denied credentials, and forged response refusal. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52552774902/artifacts/18159755375). [Core 52552774907](https://github.com/RusTokRs/RusTok/actions/runs/52552774907) passed seven exact invocations and portable dependency boundary; [Admin 52552774900](https://github.com/RusTokRs/RusTok/actions/runs/52552774900) passed both owner jobs and all six existing Chromium regression cases (1.3 minutes), not the new recovery history view. [Redacted browser evidence](https://github.com/RusTokRs/RusTok/actions/runs/52552774900/artifacts/18162648115). Repository rules and global Rust formatting passed.
 
 Fresh `init --confirm` includes the exclusive claim constraint. For an
 existing independently provisioned pre-claim control ledger, stop recovery

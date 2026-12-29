@@ -38,6 +38,7 @@ to view its immutable Reviewed, Migrated and Verified checkpoints with their
 UTC timestamps and evidence hashes. Host Read or Manage is required. This
 does not run a restore, inspect the target's live health, or disclose
 database identity and actor; it cannot authorize cutover.
+[Roundtrip 52552774902](https://github.com/RusTokRs/RusTok/actions/runs/52552774902) on `4497c3c` passed the actual stock CLI status lookup against the real owner schema and independent PostgreSQL, including exact native parity, bad/missing ID and credential refusal, and substituted/authority-bearing response refusal.
 
 Before creating a request, get the configured vault from `manual-settings`,
 choose a new nonzero UUID and retain it. The exact same command with that
