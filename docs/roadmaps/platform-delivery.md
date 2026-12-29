@@ -138,7 +138,15 @@ dedicated targeted CI has not yet run. See the owner plan for exact CI
 evidence.
 The independent recovery ledger now also requires one immutable Reviewed
 operation per physical restored database incarnation, with explicit
-non-destructive upgrade for older ledgers; targeted CI is pending.
+non-destructive upgrade for older ledgers; targeted Roundtrip 52493096523 and Core 52493096131 passed 45 exact checks.
+All checkpoint writes and exact retries now check the complete immutable
+prefix, rejecting missing or contradictory Reviewed history without
+repairing it. Roundtrip 52506794748 and Core 52506794905 passed all 45
+exact targeted invocations; see the owner plan for the PostgreSQL evidence.
+The exact independent recovery status lookup is source-wired for host Read
+or Manage through GraphQL and the stock connected CLI; it exposes redacted
+historical checkpoints without granting recovery or serving authority.
+Targeted CI and the paired Admin UI view remain pending.
 Current operator restore admission, retention execution, full recovery
 verification and explicitly authorized cutover remain open. Do not wait for
 broader e-commerce expansion or claim update rollback as data restoration.

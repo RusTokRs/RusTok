@@ -619,4 +619,36 @@ control database through the actual confirmed control CLI, and verify
 retained timestamps, raw uniqueness and contradictory Reviewed evidence
 refusal. No connected current
 operator grant, execution permit issuer, target deployment or cutover.
-Targeted CI pending.
+[Roundtrip 52493096523](https://github.com/RusTokRs/RusTok/actions/runs/52493096523) on `4e5bbe2` passed 38 exact invocations and scoped formatting. The exact independent ledger test raced distinct operation IDs on real target OIDs, refused alias and terminal takeover, verified direct unique violation and contradictory Reviewed history refusal, ran the confirmed upgrade CLI against a second independent disposable control database, preserved the original checkpoint and refused duplicate historical claims. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52493096523/artifacts/18134626388).
+[Core 52493096131](https://github.com/RusTokRs/RusTok/actions/runs/52493096131) passed all seven exact invocations and the portable read-port graph. Repository Rules 52493096136 passed; global formatting 52493096127 reported only unrelated Forum/Distribution paths. No stock-to-stock scenario, connected issuer, production restore or cutover was executed.
+
+
+Recovery checkpoint history is now checked by one bounded owner reader for
+both status and all append/retry paths. The same row lock protects the
+predecessor and immutable operation binding; only the atomic newly reserved
+claim may have an empty prefix. A previously persisted claim with no
+Reviewed checkpoint or a contradictory Reviewed digest cannot be repaired
+by replay, or advanced by a matching Migrated digest. The existing exact
+PostgreSQL ledger fixture now exercises both cases in the separate
+disposable control database and checks that no extra checkpoints appear,
+while the original valid operation and timestamp remain unchanged.
+[Roundtrip 52506794748](https://github.com/RusTokRs/RusTok/actions/runs/52506794748) on `d6bd956` passed all 38 exact targeted invocations and scoped formatting. The independent disposable PostgreSQL control fixture refused the orphan claim and the contradictory Reviewed history on status, replay and advancement even with an exact Migrated digest, preserved checkpoint counts and the original valid operation. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52506794748/artifacts/18139326574). [Core 52506794905](https://github.com/RusTokRs/RusTok/actions/runs/52506794905) passed seven exact invocations and the portable dependency boundary; repository rules and global Rust formatting also passed.
+This is not connected operator admission, independent rollback evidence,
+or cutover authority.
+
+
+Connected recovery status is source-wired as an independent exact UUID
+Read/Manage lookup via the owner portable port, mounted Core GraphQL query
+and stock CLI. It reuses the validated independent ledger history instead
+of deriving progress from the restored database or reporting a worker's
+liveness. Source and target identities, actor and connection information
+are not projected. The existing targeted guard and real PostgreSQL read
+fixtures check the earlier retention fixture's stable recovery ID, native
+and GraphQL parity, all three checkpoint dates/digests, tenant refusal,
+nil/unknown IDs, no state mutation, and strict malformed response refusal.
+The existing stock CLI fixture exercises the exact connected command,
+denied credential, missing/invalid IDs and substituted/authorizing response
+refusal. CI evidence remains pending. The paired Leptos/Next Admin history
+view is explicitly deferred to the next UI increment and must use shared
+UI components; no connected recovery execution, live health or cutover is
+admitted by this observation.

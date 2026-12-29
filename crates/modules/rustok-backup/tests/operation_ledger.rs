@@ -340,8 +340,8 @@ async fn exercise_pre_claim_upgrade(
         Err(LedgerError::RecoveryTargetClaimed)
     ));
 
-    // The read boundary also refuses a syntactically valid but contradictory
-    // first checkpoint, even if a unique physical target was reserved.
+    // A pre-existing empty claim cannot silently become a fresh Reviewed
+    // operation: both status and all append methods must fail closed.
     direct.execute_raw(Statement::from_sql_and_values(
         DbBackend::Postgres,
         "INSERT INTO backup_control.operations(operation_id,actor_id,reviewed_request_sha256,archive_sha256,target_release_receipt_digest,target_database,target_system_identifier,target_database_oid) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)",
@@ -350,6 +350,40 @@ async fn exercise_pre_claim_upgrade(
          distinct_target.target_release_receipt_digest.clone().into(), distinct_target.target_database.clone().into(),
          distinct_target.target_identity.system_identifier.clone().into(), i64::from(distinct_target.target_identity.database_oid).into()]
     )).await.unwrap();
+    assert!(matches!(
+        ledger.status(distinct_target.operation_id).await,
+        Err(LedgerError::Conflict)
+    ));
+    assert!(matches!(
+        ledger.begin(distinct_target).await,
+        Err(LedgerError::Conflict)
+    ));
+    assert!(matches!(
+        ledger
+            .record_migrated(distinct_target, &"d".repeat(64))
+            .await,
+        Err(LedgerError::Conflict)
+    ));
+    assert!(matches!(
+        ledger
+            .record_verified(distinct_target, &"d".repeat(64), &"e".repeat(64))
+            .await,
+        Err(LedgerError::Conflict)
+    ));
+    let row = direct
+        .query_one_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "SELECT count(*) AS events FROM backup_control.events WHERE operation_id=$1",
+            [distinct_target.operation_id.into()],
+        ))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(row.try_get::<i64>("", "events").unwrap(), 0);
+
+    // Even if a damaged history presents a syntactically valid preceding
+    // Migrated digest, replay and Verified must check the original Reviewed
+    // digest before making or returning any positive checkpoint.
     direct.execute_raw(Statement::from_sql_and_values(
         DbBackend::Postgres,
         "INSERT INTO backup_control.events(operation_id,phase,evidence_sha256) VALUES ($1,1,$2)",
@@ -359,6 +393,47 @@ async fn exercise_pre_claim_upgrade(
         ledger.status(distinct_target.operation_id).await,
         Err(LedgerError::Conflict)
     ));
+
+    assert!(matches!(
+        ledger.begin(distinct_target).await,
+        Err(LedgerError::Conflict)
+    ));
+    assert!(matches!(
+        ledger
+            .record_migrated(distinct_target, &"d".repeat(64))
+            .await,
+        Err(LedgerError::Conflict)
+    ));
+    direct.execute_raw(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        "INSERT INTO backup_control.events(operation_id,phase,evidence_sha256) VALUES ($1,2,$2)",
+        [distinct_target.operation_id.into(), "d".repeat(64).into()]
+    )).await.unwrap();
+    assert!(matches!(
+        ledger
+            .record_migrated(distinct_target, &"d".repeat(64))
+            .await,
+        Err(LedgerError::Conflict)
+    ));
+    assert!(matches!(
+        ledger
+            .record_verified(distinct_target, &"d".repeat(64), &"e".repeat(64))
+            .await,
+        Err(LedgerError::Conflict)
+    ));
+    let row = direct
+        .query_one_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "SELECT count(*) AS events FROM backup_control.events WHERE operation_id=$1",
+            [distinct_target.operation_id.into()],
+        ))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(row.try_get::<i64>("", "events").unwrap(), 2);
+    // A contradictory history has no effect on the independent valid
+    // operation or its original timestamp.
+    assert_eq!(ledger.begin(binding).await.unwrap(), original);
 
     // Construct an ambiguous historical ledger only inside this disposable
     // old-schema fixture. Migration must fail and preserve both operations.
@@ -386,7 +461,7 @@ async fn exercise_pre_claim_upgrade(
         "SELECT (SELECT count(*) FROM backup_control.operations) AS operations, (SELECT count(*) FROM backup_control.events) AS events"
     )).await.unwrap().unwrap();
     assert_eq!(row.try_get::<i64>("", "operations").unwrap(), 3);
-    assert_eq!(row.try_get::<i64>("", "events").unwrap(), 3);
+    assert_eq!(row.try_get::<i64>("", "events").unwrap(), 4);
     assert!(matches!(
         ledger.status(binding.operation_id).await,
         Err(LedgerError::RecoveryClaimsNotInitialized)

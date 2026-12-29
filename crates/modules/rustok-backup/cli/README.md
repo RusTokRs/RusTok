@@ -9,6 +9,7 @@ Examples, after setting the credential securely in the process environment:
 ```bash
 rustok-cli backup overview --endpoint https://rustok.example/api/graphql --limit 25
 rustok-cli backup restore-review --endpoint https://rustok.example/api/graphql --archive-sha256 <sha256>
+rustok-cli backup recovery-status --endpoint https://rustok.example/api/graphql --operation-id <uuid>
 rustok-cli backup manual-settings --endpoint https://rustok.example/api/graphql
 rustok-cli backup create --endpoint https://rustok.example/api/graphql --request-id <uuid> --vault-id <uuid>
 rustok-cli backup status --endpoint https://rustok.example/api/graphql --request-id <uuid>
@@ -31,6 +32,12 @@ requires exact re-registration. The command is read-only, cannot accept
 a force flag, target module list, path or tenant selector, and never executes
 restore or authorizes cutover. Actual migration/recovery admission remains
 independent.
+
+Use `recovery-status` with the exact UUID of an existing recovery operation
+to view its immutable Reviewed, Migrated and Verified checkpoints with their
+UTC timestamps and evidence hashes. Host Read or Manage is required. This
+does not run a restore, inspect the target's live health, or disclose
+database identity and actor; it cannot authorize cutover.
 
 Before creating a request, get the configured vault from `manual-settings`,
 choose a new nonzero UUID and retain it. The exact same command with that

@@ -440,6 +440,117 @@ async fn operator_graphql_reads_catalog_and_schedule_without_tenant_or_execution
         core_missing["backupRestoreReview"]["membershipComplete"],
         false
     );
+    // Exact read of the independent recovery history created by the earlier
+    // PostgreSQL retention fixture. No target identity or actor is exposed.
+    use rustok_backup_ports::{
+        BackupRecoveryPhase, BackupRecoveryStatusError, BackupRecoveryStatusPort,
+        graphql::decode_recovery_status,
+    };
+    let operation_id = Uuid::from_u128(0xbacc_0000_0000_0000_0000_0000_0000_0001);
+    let recovery_request = |id: Uuid| {
+        Request::new(include_str!("../contracts/graphql/recovery-status.graphql")).variables(
+            async_graphql::Variables::from_json(json!({"operationId":id})),
+        )
+    };
+    for request in [
+        recovery_request(operation_id),
+        recovery_request(operation_id).data(tenant_admin()),
+        recovery_request(operation_id).data(HostAuthorityContext::manage(Uuid::new_v4()).unwrap()),
+    ] {
+        assert_error(schema.execute(request).await, "PERMISSION_DENIED");
+    }
+    let operation = ledger.status(operation_id).await.unwrap().unwrap();
+    let recovery =
+        with_host_authority_scope(Some(read), BackupReader.recovery_status(operation_id))
+            .await
+            .unwrap();
+    assert_eq!(recovery.archive_sha256, operation.binding.archive_sha256);
+    assert_eq!(recovery.checkpoints.len(), 3);
+    for (checkpoint, phase) in recovery.checkpoints.iter().zip([
+        BackupRecoveryPhase::Reviewed,
+        BackupRecoveryPhase::Migrated,
+        BackupRecoveryPhase::Verified,
+    ]) {
+        assert_eq!(checkpoint.phase, phase);
+    }
+    for (checkpoint, original) in recovery.checkpoints.iter().zip(&operation.events) {
+        assert_eq!(checkpoint.recorded_at, original.recorded_at);
+        assert_eq!(checkpoint.evidence_sha256, original.evidence_sha256);
+    }
+    assert!(!recovery.restore_authorized && !recovery.serving_authorized);
+    let actual =
+        with_host_authority_scope(Some(manage), schema.execute(recovery_request(operation_id)))
+            .await;
+    assert!(actual.errors.is_empty(), "{actual:?}");
+    let wire = actual.data.into_json().unwrap()["backupRecoveryStatus"].clone();
+    assert_eq!(
+        decode_recovery_status(wire.clone(), operation_id).unwrap(),
+        recovery
+    );
+    // A proper Reviewed-only or Reviewed/Migrated prefix is a legitimate
+    // observation, not an assertion that an executing worker is alive.
+    for count in [1, 2] {
+        let mut prefix = wire.clone();
+        prefix["checkpoints"]
+            .as_array_mut()
+            .unwrap()
+            .truncate(count);
+        assert_eq!(
+            decode_recovery_status(prefix, operation_id)
+                .unwrap()
+                .checkpoints
+                .len(),
+            count
+        );
+    }
+    let mut bad = wire.clone();
+    bad["operationId"] = json!(Uuid::new_v4());
+    let mut authorized = wire.clone();
+    authorized["servingAuthorized"] = json!(true);
+    let mut unordered = wire.clone();
+    unordered["checkpoints"].as_array_mut().unwrap().swap(0, 1);
+    let mut empty = wire.clone();
+    empty["checkpoints"] = json!([]);
+    let mut private = wire.clone();
+    private["targetDatabase"] = json!("forbidden");
+    let mut missing = wire.clone();
+    missing.as_object_mut().unwrap().remove("restoreAuthorized");
+    let mut restore_authorized = wire.clone();
+    restore_authorized["restoreAuthorized"] = json!(true);
+    let mut wrong_digest = wire.clone();
+    wrong_digest["checkpoints"][0]["evidenceSha256"] = json!("invalid");
+    let mut wrong_time = wire.clone();
+    wrong_time["checkpoints"][0]["recordedAt"] = json!("2026-12-29 15:23:00Z");
+    for invalid in [
+        bad,
+        authorized,
+        unordered,
+        empty,
+        private,
+        missing,
+        restore_authorized,
+        wrong_digest,
+        wrong_time,
+    ] {
+        assert_eq!(
+            decode_recovery_status(invalid, operation_id),
+            Err(BackupRecoveryStatusError::Unavailable)
+        );
+    }
+    assert_error(
+        with_host_authority_scope(Some(read), schema.execute(recovery_request(Uuid::nil()))).await,
+        "BAD_USER_INPUT",
+    );
+    assert_error(
+        with_host_authority_scope(Some(read), schema.execute(recovery_request(Uuid::new_v4())))
+            .await,
+        "NOT_FOUND",
+    );
+    assert_eq!(
+        ledger.status(operation_id).await.unwrap().unwrap(),
+        operation
+    );
+
     // The reads must not advance revisions or create/abandon an outstanding firing.
     let after = ledger.schedule_status().await.unwrap();
     assert_eq!(after.schedule, schedule.schedule);
@@ -452,6 +563,8 @@ async fn operator_graphql_reads_catalog_and_schedule_without_tenant_or_execution
         "databaseUrl",
         "systemIdentifier",
         "databaseOid",
+        "targetDatabase",
+        "targetReleaseReceiptDigest",
         "restoreBackup",
     ] {
         assert!(!sdl.contains(forbidden), "{forbidden} exposed");

@@ -26,6 +26,10 @@ checkpoints, not cutover or serving permission.
   versus current native host registry; source/target membership and registry
   version diagnostics only. No installed-release, tenant activation,
   migration or restore admission.
+- `rustok-backup-ports::BackupRecoveryStatusPort`: host Read or Manage
+  lookup by exact nonzero recovery operation UUID; redacted archive digest
+  and bounded ordered checkpoint history, never live health or authority.
+  The connected GraphQL and CLI use the same strict response contract.
 - `ControlDatabaseConfig`: independently configured private control database
   URI and pinned physical identity.
 - `RecoveryLedger::initialize`: explicit initialization of a new empty
@@ -40,9 +44,12 @@ checkpoints, not cutover or serving permission.
   (cluster system identifier + database OID) for one operation forever;
   exact retry returns the earlier record and a competing operation refuses.
   Missing/incorrect claim schema refuses every recovery checkpoint.
+  All writes and exact retries validate the complete ordered prefix, not
+  just the preceding digest. Existing empty or contradictory claims are
+  refused; only an atomically new claim may receive its first checkpoint.
 - `RecoveryLedger::status`: read the requested operation's ordered history
-  only with the claim invariant installed and Reviewed digest matching the
-  immutable binding. No serving authority.
+  using the same checked-prefix rule and the installed claim invariant.
+  No serving authority.
 
 - `RecoveryLedger::initialize_catalog`: explicit additive catalog schema
   initialization including the passport table; refuses replacement.

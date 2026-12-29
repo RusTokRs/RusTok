@@ -153,9 +153,27 @@ system identifier + database OID) for one immutable operation. A different
 operation, archive, actor or changed target label cannot claim the same
 incarnation, including after Verified. A separate recovery must provision a
 new isolated database. The owner locks the immutable operation row before
-appending. Exact retries return the same record; conflicting identities or
-digest changes fail. The ordered status verifies the original Reviewed
-digest against the binding and never returns serving authority.
+appending. Reads, exact retries and all new checkpoints verify the entire
+bounded, contiguous history, including the original Reviewed digest against
+the immutable binding. An existing claim without its Reviewed record or
+with contradictory history is refused, not silently repaired; even a
+matching Migrated digest cannot advance such an operation to Verified.
+Only the transaction that creates the claim can append its first Reviewed
+checkpoint. The owner re-reads the persisted prefix before committing a new
+checkpoint. Status never returns serving authority.
+[Roundtrip 52506794748](https://github.com/RusTokRs/RusTok/actions/runs/52506794748) on `d6bd956` passed all 38 exact targeted invocations and scoped formatting. The independent disposable PostgreSQL control fixture refused the orphan claim and the contradictory Reviewed history on status, replay and advancement even with an exact Migrated digest, preserved checkpoint counts and the original valid operation. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52506794748/artifacts/18139326574). [Core 52506794905](https://github.com/RusTokRs/RusTok/actions/runs/52506794905) passed seven exact invocations and the portable dependency boundary; repository rules and global Rust formatting also passed.
+
+The [connected recovery-status query](contracts/graphql/recovery-status.graphql)
+accepts the exact operation UUID from the reviewed recovery request. Current
+host Read or Manage authority is required before resolving configuration.
+It returns the archive digest and the ordered recorded checkpoint phase,
+digest and UTC timestamp; physical database identity, actor, paths and
+credentials are not exposed. Missing operations, invalid IDs and unavailable
+or contradictory histories are distinct failures. Verified is historical
+evidence, not a live health check, recovery permit or serving authority.
+The stock CLI exposes `backup recovery-status --endpoint <URL>
+--operation-id <uuid>` through this same query. Both Admin clients' recovery
+history view remains a subsequent coordinated UI increment.
 
 Fresh `init --confirm` includes the exclusive claim constraint. For an
 existing independently provisioned pre-claim control ledger, stop recovery
@@ -168,7 +186,7 @@ unique constraint. It refuses ambiguous historical claims without changing
 or discarding either operation. Wrong or missing constraint definition
 refuses recovery checkpoint writes/status until explicitly reconciled;
 catalog-only diagnosis remains separate. This is not a cutover, release,
-or operator authorization. Targeted CI pending. Renewing an
+or operator authorization. [Roundtrip 52493096523](https://github.com/RusTokRs/RusTok/actions/runs/52493096523) on `4e5bbe2` passed all 38 exact checks, including PostgreSQL claim contention and the confirmed non-destructive upgrade CLI; [Core 52493096131](https://github.com/RusTokRs/RusTok/actions/runs/52493096131) passed seven exact checks. Renewing an
 execution permit for the same reviewed request does not overwrite review
 history; a different completed receipt or subsequent verification cannot
 replace an earlier checkpoint. Future reapproval needs a separate explicit
