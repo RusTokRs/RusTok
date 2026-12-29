@@ -619,4 +619,5 @@ control database through the actual confirmed control CLI, and verify
 retained timestamps, raw uniqueness and contradictory Reviewed evidence
 refusal. No connected current
 operator grant, execution permit issuer, target deployment or cutover.
-Targeted CI pending.
+[Roundtrip 52493096523](https://github.com/RusTokRs/RusTok/actions/runs/52493096523) on `4e5bbe2` passed 38 exact invocations and scoped formatting. The exact independent ledger test raced distinct operation IDs on real target OIDs, refused alias and terminal takeover, verified direct unique violation and contradictory Reviewed history refusal, ran the confirmed upgrade CLI against a second independent disposable control database, preserved the original checkpoint and refused duplicate historical claims. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52493096523/artifacts/18134626388).
+[Core 52493096131](https://github.com/RusTokRs/RusTok/actions/runs/52493096131) passed all seven exact invocations and the portable read-port graph. Repository Rules 52493096136 passed; global formatting 52493096127 reported only unrelated Forum/Distribution paths. No stock-to-stock scenario, connected issuer, production restore or cutover was executed.

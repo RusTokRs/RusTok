@@ -168,7 +168,7 @@ unique constraint. It refuses ambiguous historical claims without changing
 or discarding either operation. Wrong or missing constraint definition
 refuses recovery checkpoint writes/status until explicitly reconciled;
 catalog-only diagnosis remains separate. This is not a cutover, release,
-or operator authorization. Targeted CI pending. Renewing an
+or operator authorization. [Roundtrip 52493096523](https://github.com/RusTokRs/RusTok/actions/runs/52493096523) on `4e5bbe2` passed all 38 exact checks, including PostgreSQL claim contention and the confirmed non-destructive upgrade CLI; [Core 52493096131](https://github.com/RusTokRs/RusTok/actions/runs/52493096131) passed seven exact checks. Renewing an
 execution permit for the same reviewed request does not overwrite review
 history; a different completed receipt or subsequent verification cannot
 replace an earlier checkpoint. Future reapproval needs a separate explicit

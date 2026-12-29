@@ -42,7 +42,7 @@ timestamp, differently labeled/verified incarnations cannot be reclaimed,
 and explicit additive upgrade preserves existing rows or refuses duplicate
 history in a disposable independent control database. Missing or wrong-key
 claim constraints must fail closed; retention uses a separate real target
-OID. This increment is awaiting targeted Roundtrip CI.
+OID. [Roundtrip 52493096523](https://github.com/RusTokRs/RusTok/actions/runs/52493096523) on `4e5bbe2` passed all 38 exact checks, including the real independent ledger race, confirmed upgrade CLI and duplicate-history refusal. [Core 52493096131](https://github.com/RusTokRs/RusTok/actions/runs/52493096131) passed seven exact checks and portable graph.
 
 [Platform Backup Core 52091637961](https://github.com/RusTokRs/RusTok/actions/runs/52091637961)
 passed both jobs, five targeted invocations and the portable read-port graph.
