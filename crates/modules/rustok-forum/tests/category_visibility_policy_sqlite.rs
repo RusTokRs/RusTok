@@ -169,7 +169,7 @@ async fn authenticated_visibility_inherits_and_cannot_be_broadened() {
 
     CategoryService::new(db.clone())
         .set_topic_policy(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             child,
             admin.clone(),
             UpdateCategoryTopicPolicyInput {

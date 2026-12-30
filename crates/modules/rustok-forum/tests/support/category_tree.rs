@@ -71,7 +71,7 @@ pub async fn exercise_category_tree_read_model(db: &DatabaseConnection) -> TestR
     let foreign_root = seed_category(db, tenant_b, None, 0, "Foreign", "primary", false).await?;
     let tree = service
         .tree(
-            tenant_a,
+            rustok_api::StorageScope::try_from(tenant_a)?,
             security.clone(),
             CategoryTreeQuery {
                 locale: Some("ru".to_string()),
@@ -120,7 +120,7 @@ pub async fn exercise_category_tree_read_model(db: &DatabaseConnection) -> TestR
 
     let empty = service
         .tree(
-            Uuid::new_v4(),
+            rustok_api::StorageScope::try_from(Uuid::new_v4())?,
             security.clone(),
             CategoryTreeQuery::default(),
         )
@@ -165,7 +165,7 @@ pub async fn exercise_category_tree_read_model(db: &DatabaseConnection) -> TestR
         .await?;
     let deterministic_fallback = service
         .tree(
-            deterministic_fallback_tenant,
+            rustok_api::StorageScope::try_from(deterministic_fallback_tenant)?,
             security_deterministic,
             CategoryTreeQuery {
                 locale: Some("zh".to_string()),
@@ -192,7 +192,7 @@ pub async fn exercise_category_tree_read_model(db: &DatabaseConnection) -> TestR
     .await?;
     let unbound_error = service
         .tree(
-            unbound_tenant,
+            rustok_api::StorageScope::try_from(unbound_tenant)?,
             security.clone(),
             CategoryTreeQuery {
                 locale: Some("en".to_string()),
@@ -208,7 +208,7 @@ pub async fn exercise_category_tree_read_model(db: &DatabaseConnection) -> TestR
         Ok(()) => {
             let depth_error = service
                 .tree(
-                    deep_tenant,
+                    rustok_api::StorageScope::try_from(deep_tenant)?,
                     security.clone(),
                     CategoryTreeQuery {
                         locale: Some("en".to_string()),
@@ -233,7 +233,7 @@ pub async fn exercise_category_tree_read_model(db: &DatabaseConnection) -> TestR
     seed_oversized_tree(db, oversized_tenant).await?;
     let size_error = service
         .tree(
-            oversized_tenant,
+            rustok_api::StorageScope::try_from(oversized_tenant)?,
             security,
             CategoryTreeQuery {
                 locale: Some("en".to_string()),

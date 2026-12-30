@@ -33,7 +33,7 @@ pub async fn exercise_category_subtree_lifecycle(db: &DatabaseConnection) -> Tes
 
     let tree = service
         .tree(
-            tenant_id,
+            storage,
             security.clone(),
             CategoryTreeQuery {
                 locale: Some("en".to_string()),

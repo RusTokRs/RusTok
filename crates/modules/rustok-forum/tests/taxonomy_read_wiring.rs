@@ -501,7 +501,7 @@ async fn duplicate_or_foreign_category_tree_metadata_returns_validation_instead_
             rustok_forum::CategoryService::new(db).with_taxonomy_port(Arc::new(port.clone()));
         let result = service
             .tree(
-                port.tenant,
+                rustok_api::StorageScope::try_from(port.tenant).expect("fixture storage"),
                 rustok_core::SecurityContext::public_read(),
                 rustok_forum::CategoryTreeQuery {
                     locale: Some("en".into()),

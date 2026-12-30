@@ -293,7 +293,11 @@ END
         .await?;
     assert!(
         !service
-            .topic_policy(tenant_id, category.id, admin_security())
+            .topic_policy(
+                rustok_api::StorageScope::try_from(tenant_id)?,
+                category.id,
+                admin_security()
+            )
             .await?
             .allows_topics
     );
@@ -343,7 +347,11 @@ END
     assert_eq!(category_view.name, "Original category");
     assert!(
         !service
-            .topic_policy(tenant_id, category.id, admin_security())
+            .topic_policy(
+                rustok_api::StorageScope::try_from(tenant_id)?,
+                category.id,
+                admin_security()
+            )
             .await?
             .allows_topics,
         "the old topic policy must survive the failed update"
@@ -367,7 +375,11 @@ END
     assert!(updated.moderated);
     assert!(
         service
-            .topic_policy(tenant_id, category.id, admin_security())
+            .topic_policy(
+                rustok_api::StorageScope::try_from(tenant_id)?,
+                category.id,
+                admin_security()
+            )
             .await?
             .allows_topics
     );
