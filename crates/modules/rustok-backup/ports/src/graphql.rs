@@ -651,3 +651,66 @@ pub fn decode_restore_review(
         archive_sha256,
     )
 }
+
+// GraphQL uses its canonical camelCase fields and uppercase enum values;
+// the portable DTO remains the single snake_case CLI/native output contract.
+#[derive(Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+enum WireRecoveryPhase {
+    Reviewed,
+    Migrated,
+    Verified,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct WireRecoveryCheckpoint {
+    phase: WireRecoveryPhase,
+    evidence_sha256: String,
+    recorded_at: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct WireRecoveryStatus {
+    operation_id: Uuid,
+    archive_sha256: String,
+    checkpoints: Vec<WireRecoveryCheckpoint>,
+    restore_authorized: bool,
+    serving_authorized: bool,
+}
+
+/// Strict decoder for the exact recovery status query.
+pub fn decode_recovery_status(
+    payload: Value,
+    operation_id: Uuid,
+) -> Result<crate::BackupRecoveryStatus, crate::BackupRecoveryStatusError> {
+    use crate::{
+        BackupRecoveryCheckpoint, BackupRecoveryPhase, BackupRecoveryStatus,
+        BackupRecoveryStatusError, validate_recovery_status,
+    };
+    let wire: WireRecoveryStatus =
+        serde_json::from_value(payload).map_err(|_| BackupRecoveryStatusError::Unavailable)?;
+    validate_recovery_status(
+        BackupRecoveryStatus {
+            operation_id: wire.operation_id,
+            archive_sha256: wire.archive_sha256,
+            checkpoints: wire
+                .checkpoints
+                .into_iter()
+                .map(|checkpoint| BackupRecoveryCheckpoint {
+                    phase: match checkpoint.phase {
+                        WireRecoveryPhase::Reviewed => BackupRecoveryPhase::Reviewed,
+                        WireRecoveryPhase::Migrated => BackupRecoveryPhase::Migrated,
+                        WireRecoveryPhase::Verified => BackupRecoveryPhase::Verified,
+                    },
+                    evidence_sha256: checkpoint.evidence_sha256,
+                    recorded_at: checkpoint.recorded_at,
+                })
+                .collect(),
+            restore_authorized: wire.restore_authorized,
+            serving_authorized: wire.serving_authorized,
+        },
+        operation_id,
+    )
+}

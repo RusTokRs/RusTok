@@ -7,7 +7,7 @@ use rustok_api::{
     OptionalAuthContext, PortActor, PortContext, PortError, PortErrorKind, RequestContext,
     TenantContext,
 };
-use rustok_cart::CartStorefrontReadRequest;
+use rustok_cart_ports::CartStorefrontReadRequest;
 use rustok_fulfillment_ports::ListShippingOptionProjectionsRequest;
 use rustok_product_ports::{
     LegacyStorefrontHttpProductsRequest, StorefrontProductProjectionRequest,

@@ -1,7 +1,9 @@
 use std::{sync::Arc, time::Duration};
 
 use rustok_api::{PLATFORM_FALLBACK_LOCALE, PortActor, PortContext, PortError, PortErrorKind};
-use rustok_cart::{CartService, CartStatus};
+use rustok_cart_ports::{
+    CART_CHECKOUT_TRANSACTION_CLAIM, CartCheckoutTransactionRequest, CartStatus,
+};
 use rustok_core::events::TransactionalEventBus;
 use rustok_inventory::{
     InventoryIdentityReservationReleaseRequest, InventoryIdentityReservationRetirement,
@@ -10,8 +12,8 @@ use rustok_inventory::{
 use rustok_order::{
     CheckoutOrderCompensationPort, CheckoutOrderCompensationRequest, OrderStatusKind,
 };
-use rustok_payment::{CheckoutPaymentCompensationPort, CheckoutPaymentCompensationRequest};
 use rustok_payment_ports::PaymentCollectionStatusKind;
+use rustok_payment_ports::{CheckoutPaymentCompensationPort, CheckoutPaymentCompensationRequest};
 use sea_orm::{DatabaseConnection, TransactionTrait};
 use serde_json::json;
 use thiserror::Error;
@@ -74,6 +76,7 @@ pub struct CheckoutCompensationService {
     reservation_port: Arc<dyn InventoryReservationIdentityPort>,
     order_compensation_port: Option<Arc<dyn CheckoutOrderCompensationPort>>,
     payment_compensation_port: Option<Arc<dyn CheckoutPaymentCompensationPort>>,
+    cart_transaction: Option<crate::CheckoutCartTransaction>,
     lease_seconds: i64,
     port_deadline: Duration,
 }
@@ -85,14 +88,18 @@ impl CheckoutCompensationService {
         reservation_port: Arc<dyn InventoryReservationIdentityPort>,
         order_compensation_port: Option<Arc<dyn CheckoutOrderCompensationPort>>,
         payment_compensation_port: Option<Arc<dyn CheckoutPaymentCompensationPort>>,
+        payment_admission_fence: Option<crate::CheckoutPaymentAdmissionFence>,
+        cart_transaction: Option<crate::CheckoutCartTransaction>,
     ) -> Self {
         Self {
             owner_db: db.clone(),
-            operation_journal: CheckoutOperationJournal::new(db.clone(), event_bus.clone()),
+            operation_journal: CheckoutOperationJournal::new(db.clone(), event_bus.clone())
+                .with_payment_admission_fence(payment_admission_fence),
             reservation_journal: CheckoutInventoryReservationJournal::new(db.clone()),
             reservation_port,
             order_compensation_port,
             payment_compensation_port,
+            cart_transaction,
             lease_seconds: DEFAULT_CHECKOUT_LEASE_SECONDS,
             port_deadline: Duration::from_secs(COMPENSATION_PORT_DEADLINE_SECONDS),
         }
@@ -145,6 +152,25 @@ impl CheckoutCompensationService {
                 retryable: true,
             });
         };
+        if self.cart_transaction.is_none() {
+            let current = self.operation_journal.get(tenant_id, operation_id).await?;
+            if current.status == CheckoutOperationStatus::Compensated.as_str() {
+                return Ok(current);
+            }
+            return Err(CheckoutCompensationError::Boundary {
+                stage: "release_cart",
+                code: "checkout.cart_transaction_provider_missing".into(),
+                message: "Checkout Cart settlement is temporarily unavailable".into(),
+                retryable: true,
+            });
+        }
+        if let Err(error) = self.operation_journal.require_payment_admission_fence() {
+            let current = self.operation_journal.get(tenant_id, operation_id).await?;
+            if current.status == CheckoutOperationStatus::Compensated.as_str() {
+                return Ok(current);
+            }
+            return Err(error.into());
+        }
         let lease_owner = lease_owner.into();
         tracing::debug!(
             tenant_id = %tenant_id,
@@ -532,20 +558,51 @@ impl CheckoutCompensationService {
             .operation_journal
             .mark_compensated_in_tx(&txn, tenant_id, operation_id, lease_owner.to_owned())
             .await?;
-        let previous = match CartService::settle_failed_checkout_in_tx(
-            &txn,
-            operation.tenant_id,
-            operation.cart_id,
+        let port = self.cart_transaction.as_deref().ok_or_else(|| {
+            CheckoutCompensationError::Boundary {
+                stage: "release_cart",
+                code: "checkout.cart_transaction_provider_missing".into(),
+                message: "Checkout Cart settlement is temporarily unavailable".into(),
+                retryable: true,
+            }
+        })?;
+        let request = CartCheckoutTransactionRequest {
+            checkout_operation_id: operation.id,
+            cart_id: operation.cart_id,
+        };
+        let context = PortContext::new(
+            operation.tenant_id.to_string(),
+            PortActor::service("rustok-commerce.checkout-compensation"),
+            PLATFORM_FALLBACK_LOCALE,
+            format!("checkout:{}:cart-settlement", operation.id),
+        )
+        .with_claim(CART_CHECKOUT_TRANSACTION_CLAIM)
+        .with_causation_id(operation.id.to_string())
+        .with_idempotency_key(format!("checkout:{}:cart-settlement", operation.id))
+        .with_deadline(self.port_deadline);
+        let result = tokio::time::timeout(
+            self.port_deadline,
+            port.settle_failed_checkout_in_tx(&txn, &context, request),
         )
         .await
-        {
-            Ok(previous) => previous,
+        .map_err(|_| {
+            PortError::timeout(
+                "cart.checkout_settlement_timeout",
+                "Cart settlement deadline exceeded",
+            )
+        })
+        .and_then(|result| result)
+        .and_then(|proof| {
+            proof.validate(operation.tenant_id, request)?;
+            Ok(proof)
+        });
+        let previous = match result {
+            Ok(proof) => proof.previous_status,
             Err(error) => {
-                let (code, retryable) = match error {
-                    rustok_cart::CartError::Database(_) => {
-                        ("cart.checkout_compensation_storage", true)
-                    }
-                    _ => ("cart.checkout_compensation_rejected", false),
+                let (code, retryable) = if error.retryable {
+                    ("cart.checkout_compensation_storage", true)
+                } else {
+                    ("cart.checkout_compensation_rejected", false)
                 };
                 ::tracing::warn!(
                     owner = CART_COMPENSATION_OWNER,

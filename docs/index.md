@@ -276,6 +276,7 @@ RusToK provides a sandboxed, extensible module runtime supporting native Rust cr
 - [ADR: Product Storage Integrity and Request Trust](../DECISIONS/2026-07-11-product-storage-integrity-and-request-trust.md) — PostgreSQL product storage, tenant-composite integrity, canonical primary category and request-bound product writes
 - [ADR: Unified Variant Axis Architecture](../DECISIONS/2026-09-18-unified-variant-axis-architecture.md) — single canonical attribute ontology, variant axis as contextual role, category-bound axis policy, product-level axis configuration, database-enforced combination identity, atomic axis mutation, and zero-legacy cutover of the option subsystem
 - [ADR: Shared API Contract Ownership](../DECISIONS/2026-07-01-port-contract-ownership-and-runtime-feature-boundary.md) — `Port*`, permission and locale contracts in `rustok-api`, one-way graph `rustok-core -> rustok-api` and owner-owned outbox adapter
+- [ADR: canonical platform money kernel](../DECISIONS/2026-10-07-canonical-money-owner.md) — storage-free `rustok-money` implementation reexported by `rustok-core::money` for native consumers.
 - [ADR: Media and Search Extraction Boundaries](../DECISIONS/2026-07-16-media-search-extraction-boundaries.md) — proposed whole-module remote pilots; existing adapters do not establish complete isolated deployment, and search connectors remain inside `rustok-search`
 - [Channels](./architecture/channels.md)
 - [DataLoader](./architecture/dataloader.md)

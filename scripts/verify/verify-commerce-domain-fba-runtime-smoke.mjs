@@ -157,7 +157,7 @@ export function verifyCommerceDomainFbaRuntimeSmoke({ root = defaultRoot, module
     'cart_checkout_port: Arc<dyn CartCheckoutPort>',
     'self.atomic_cart_checkout',
     '.prepare(',
-    'CartService::settle_failed_checkout_in_tx(',
+    'port.settle_failed_checkout_in_tx(',
     '.complete_cart_checkout(',
     'CartCheckoutLifecycleRequest {',
     '.with_idempotency_key(',

@@ -28,14 +28,21 @@ fn marketplace_reversal_recovery_source_preserves_owner_and_transport_contracts(
     let dispatcher =
         include_str!("../../../../apps/server/src/services/module_event_dispatcher.rs");
 
-    assert!(adapter.contains("refund.completed"));
-    assert!(adapter.contains("chargeback.completed"));
+    assert!(adapter.contains("PAYMENT_REVERSAL_REFUND_COMPLETED"));
+    assert!(adapter.contains("PAYMENT_REVERSAL_CHARGEBACK_COMPLETED"));
     assert!(adapter.contains("marketplace_reversal"));
     assert!(adapter.contains("decimal_to_minor_exact"));
     assert!(adapter.contains("return Ok(None)"));
     assert!(adapter.contains("has_marketplace_reversal"));
     assert!(adapter.contains("marketplace_reversal_event_inbox"));
-    assert!(adapter.contains("list_processed_events_by_types"));
+    assert!(adapter.contains("list_processed_reversal_page"));
+    assert!(adapter.contains("validate_processed_payment_reversal_page"));
+    assert!(operator.contains("find_processed_reversal_event"));
+    assert!(operator.contains("validate_processed_payment_reversal_lookup"));
+    assert!(!adapter.contains("PaymentProviderEventJournal"));
+    assert!(!operator.contains("PaymentProviderEventJournal"));
+    let payment_owner = include_str!("../../rustok-payment/src/provider_event_read.rs");
+    assert!(payment_owner.contains("list_processed_events_by_types"));
     assert!(!adapter.contains("entities::provider_event"));
     assert!(!adapter.contains("payment_provider_events"));
     assert!(!adapter.contains("raw_payload"));

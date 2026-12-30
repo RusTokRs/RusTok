@@ -10,7 +10,7 @@ use super::{
     MarketplaceReversalAdaptationFailureError, MarketplaceReversalAdaptationFailureJournal,
 };
 
-const MAX_ADAPT_ITEMS: u64 = 200;
+use rustok_payment_ports::{PAYMENT_REVERSAL_EVENT_PAGE_LIMIT, PaymentProviderEventReadPort};
 
 #[derive(Debug, Error)]
 pub enum MarketplaceProviderReversalBackfillError {
@@ -28,6 +28,7 @@ pub type MarketplaceProviderReversalBackfillResult<T> =
 pub struct MarketplaceProviderReversalBackfillService {
     db: DatabaseConnection,
     adapter: MarketplaceProviderReversalEventAdapter,
+    event_read: Option<Arc<dyn PaymentProviderEventReadPort>>,
     failures: MarketplaceReversalAdaptationFailureJournal,
 }
 
@@ -35,9 +36,16 @@ impl MarketplaceProviderReversalBackfillService {
     pub fn new(
         db: DatabaseConnection,
         financial_port: Arc<dyn rustok_marketplace_ports::MarketplaceFinancialCommandPort>,
+        payment_read: Option<Arc<dyn rustok_payment_ports::PaymentAdminReadPort>>,
+        event_read: Option<Arc<dyn PaymentProviderEventReadPort>>,
     ) -> Self {
         Self {
-            adapter: MarketplaceProviderReversalEventAdapter::new(db.clone(), financial_port),
+            event_read,
+            adapter: MarketplaceProviderReversalEventAdapter::new(
+                db.clone(),
+                financial_port,
+                payment_read,
+            ),
             failures: MarketplaceReversalAdaptationFailureJournal::new(db.clone()),
             db,
         }
@@ -51,9 +59,12 @@ impl MarketplaceProviderReversalBackfillService {
         &self,
         limit: u64,
     ) -> MarketplaceProviderReversalBackfillResult<MarketplaceProviderReversalAdaptReport> {
-        let candidates =
-            select_pending_reversal_candidates(&self.db, limit.clamp(1, MAX_ADAPT_ITEMS), true)
-                .await?;
+        let candidates = select_pending_reversal_candidates(
+            &self.db,
+            self.event_read.as_deref(),
+            limit.clamp(1, PAYMENT_REVERSAL_EVENT_PAGE_LIMIT),
+        )
+        .await?;
 
         let mut report = MarketplaceProviderReversalAdaptReport {
             selected: candidates.len(),
@@ -104,7 +115,7 @@ pub(super) fn safe_reversal_adapter_message(
         MarketplaceProviderReversalEventAdapterError::Validation(_) => {
             "Normalized marketplace reversal facts require operator review"
         }
-        MarketplaceProviderReversalEventAdapterError::Payment(_) => {
+        MarketplaceProviderReversalEventAdapterError::PaymentOwnerRead { .. } => {
             "Payment owner could not confirm marketplace reversal facts"
         }
         MarketplaceProviderReversalEventAdapterError::Inbox(_) => {

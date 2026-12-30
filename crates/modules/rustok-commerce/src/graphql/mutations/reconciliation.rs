@@ -42,7 +42,10 @@ fn reconciliation_graphql_error(error: PortError) -> async_graphql::Error {
     };
     async_graphql::Error::new(message).extend_with(|_, extensions| {
         extensions.set("code", code);
-        extensions.set("retryable", error.retryable);
+        extensions.set(
+            "retryable",
+            error.retryable && code != "PAYMENT_RECONCILIATION_REQUIRED",
+        );
     })
 }
 
@@ -90,5 +93,37 @@ impl CommerceReconciliationMutation {
             )));
         }
         Ok(refund.into())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unknown_selected_refund_outcome_is_non_retryable_and_redacted() {
+        for code in [
+            "payment.provider_outcome_unknown",
+            "payment.refund_reserved_reconciliation_required",
+        ] {
+            let error = reconciliation_graphql_error(PortError::new(
+                PortErrorKind::Conflict,
+                code,
+                "untrusted provider diagnostic",
+                true,
+            ));
+            assert_eq!(error.message, "Payment operation requires reconciliation");
+            let extensions = error.extensions.unwrap();
+            assert_eq!(
+                extensions.get("code"),
+                Some(&async_graphql::Value::from(
+                    "PAYMENT_RECONCILIATION_REQUIRED"
+                ))
+            );
+            assert_eq!(
+                extensions.get("retryable"),
+                Some(&async_graphql::Value::from(false))
+            );
+        }
     }
 }

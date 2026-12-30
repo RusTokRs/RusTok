@@ -53,6 +53,33 @@ const readPortModule = (root, sourceDir) => {
   return null;
 };
 
+// Portable packages may define their contracts at the root or in private
+// modules re-exported at the root. Do not require a redundant ports.rs
+// facade, and do not accept a trait in an unexported source file.
+const readPublishedPortSurface = (root, sourceDir, registry) => {
+  const lib = readFileSync(new URL(`${sourceDir}/lib.rs`, root), 'utf8');
+  const sources = [lib];
+  const exported = new Set();
+  const declared = (source, name) =>
+    new RegExp(`\\bpub\\s+trait\\s+${escapeRegExp(name)}\\b`).test(source);
+  const required = registry.ports?.map(port => port.name) ?? [];
+  for (const name of required) if (declared(lib, name)) exported.add(name);
+  for (const match of lib.matchAll(/^\s*(?:pub\s+)?mod\s+(\w+)\s*;/gm)) {
+    const module = match[1];
+    const { glob, names } = reExportedNames(lib, module);
+    if (!glob && names.length === 0) continue;
+    const moduleUrl = new URL(`${sourceDir}/${module}.rs`, root);
+    const source = existsSync(moduleUrl) ? readFileSync(moduleUrl, 'utf8')
+      : module === 'ports' ? readPortModule(root, sourceDir) : null;
+    if (!source) continue;
+    sources.push(source);
+    for (const name of required) {
+      if (declared(source, name) && (glob || names.includes(name))) exported.add(name);
+    }
+  }
+  return { source: sources.join('\n'), missing: required.filter(name => !exported.has(name)) };
+};
+
 const readOwnerImplementation = (read, module, path) => {
   const prefix = `crates/modules/rustok-${module}/src/`;
   if (typeof path !== 'string' || !path.startsWith(prefix) ||
@@ -156,7 +183,30 @@ const assertOrderCheckoutCompletionNotPrematurelyImplemented = ({ registry, port
   }
 };
 
-const assertProviderSpiSource = ({ module, providerSpi, providerSource, libSource, ownerService }) => {
+// The provider default can be owned by the portable package. Prove the exact
+// imported public constant and its value, not merely a "manual" string in
+// an unrelated module.
+const usesPublishedProviderDefault = ({ root, module, providerSource, defaultId }) => {
+  const crate = `rustok_${module.replace(/-/g, '_')}_ports`;
+  const name = `MANUAL_${module.toUpperCase().replace(/-/g, '_')}_PROVIDER_ID`;
+  if (!new RegExp(`\\bpub\\s+use\\s+${crate}::${name}\\s*;`).test(providerSource)
+      || !providerSource.includes(`${name}.to_string()`)) return false;
+  const sourceDir = `crates/modules/rustok-${module}/ports/src`;
+  const library = new URL(`${sourceDir}/lib.rs`, root);
+  if (!existsSync(library)) return false;
+  const lib = readFileSync(library, 'utf8');
+  const declaration = new RegExp(`\\bpub\\s+const\\s+${name}\\s*:\\s*&str\\s*=\\s*"${escapeRegExp(defaultId)}"\\s*;`);
+  if (declaration.test(lib)) return true;
+  return [...lib.matchAll(/^\s*(?:pub\s+)?mod\s+(\w+)\s*;/gm)].some(match => {
+    const submodule = match[1];
+    const { glob, names } = reExportedNames(lib, submodule);
+    if (!glob && !names.includes(name)) return false;
+    const file = new URL(`${sourceDir}/${submodule}.rs`, root);
+    return existsSync(file) && declaration.test(readFileSync(file, 'utf8'));
+  });
+};
+
+const assertProviderSpiSource = ({ root, module, providerSpi, providerSource, libSource, ownerService }) => {
   if (providerSpi.status !== 'manual_baseline_locked') fail(`${module} provider SPI status drift`);
   if (!providerSpi.source || !providerSpi.source.startsWith(`crates/modules/rustok-${module}/src/`)) {
     fail(`${module} provider SPI source must stay module-owned`);
@@ -185,7 +235,8 @@ const assertProviderSpiSource = ({ module, providerSpi, providerSource, libSourc
       fail(`${module} provider SPI source lacks operation ${operation}`);
     }
   }
-  if (!containsStringLiteral(providerSource, providerSpi.default_provider_id)) {
+  if (!containsStringLiteral(providerSource, providerSpi.default_provider_id)
+      && !usesPublishedProviderDefault({ root, module, providerSource, defaultId: providerSpi.default_provider_id })) {
     fail(`${module} provider SPI source lacks default provider id ${providerSpi.default_provider_id}`);
   }
   for (const capability of providerSpi.capabilities) {
@@ -233,7 +284,8 @@ export function verifyEcommerceFbaRegistries({
     ).ok;
     const publishedPorts = !ownerExportsRegistry && existsSync(new URL(`${ownerDir}/ports/Cargo.toml`, root));
     const portDir = `${ownerDir}/${publishedPorts ? 'ports/' : ''}src`;
-    const portSource = publishedPorts ? readPortModule(root, portDir) : ownerPortSource;
+    const publishedSurface = publishedPorts ? readPublishedPortSurface(root, portDir, registry) : null;
+    const portSource = publishedSurface ? publishedSurface.source : ownerPortSource;
     if (!portSource) fail(`${module} ports source not found in ${portDir}`);
     const libSource = read(`${ownerDir}/src/lib.rs`);
 
@@ -320,8 +372,14 @@ export function verifyEcommerceFbaRegistries({
     if (!manifest.includes('error = "rustok_api::ports::PortError"')) fail(`${module} manifest error drift`);
     if (!hasWorkspaceApiDependency(cargo)) fail(`${module} Cargo.toml lacks rustok-api dependency`);
     const contractLibSource = publishedPorts ? read(`${portDir}/lib.rs`) : libSource;
-    const ownerSurface = requirePortSurface(contractLibSource, registry, { label: `${portDir}/lib.rs` });
-    if (!ownerSurface.ok) fail(ownerSurface.message);
+    if (publishedSurface) {
+      if (publishedSurface.missing.length) {
+        fail(`${portDir}/lib.rs must re-export every registry port: missing ${publishedSurface.missing.join(', ')}`);
+      }
+    } else {
+      const ownerSurface = requirePortSurface(contractLibSource, registry, { label: `${portDir}/lib.rs` });
+      if (!ownerSurface.ok) fail(ownerSurface.message);
+    }
     if (!portSource.includes('PortContext') || !portSource.includes('PortError')) fail(`${portDir} must use neutral port primitives`);
     const ownerImpl = registry.in_process_provider_impl;
     let defaultImplSource = portSource;
@@ -341,6 +399,7 @@ export function verifyEcommerceFbaRegistries({
       }
       const providerSource = read(registry.provider_spi.source);
       assertProviderSpiSource({
+        root,
         module,
         providerSpi: registry.provider_spi,
         providerSource,
@@ -350,8 +409,13 @@ export function verifyEcommerceFbaRegistries({
     }
 
     if (ownerImpl) {
-      const implDeclaration = `impl ${registry.ports[0].name} for crate::${ownerImpl.service}`;
-      if (!defaultImplSource.includes(implDeclaration)) fail(`${module} lacks in-process provider impl ${implDeclaration}`);
+      const primary = registry.ports[0];
+      const primarySource = primary.implementation_source
+        ? readOwnerImplementation(read, module, primary.implementation_source)
+        : defaultImplSource;
+      const primaryService = primary.implementation_service ?? `crate::${ownerImpl.service}`;
+      const implDeclaration = `impl ${primary.name} for ${primaryService}`;
+      if (!primarySource.includes(implDeclaration)) fail(`${module} lacks in-process provider impl ${implDeclaration}`);
       for (const port of registry.ports) {
         let implementationSource = defaultImplSource;
         if (port.implementation_source) {

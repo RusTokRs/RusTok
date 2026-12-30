@@ -228,6 +228,68 @@ requireMatch(module, /financial_runtime\.paid_event_inbox\(ctx\.db\.clone\(\), e
   "listener must use the runtime's inbox");
 requireMatch(worker, /financial_runtime\.paid_event_inbox\(db\.clone\(\), event_bus\)/,
   "recovery must use the same runtime inbox");
+const paymentRead = read("crates/modules/rustok-commerce/src/services/marketplace_payment_read.rs");
+const providerPaid = read("crates/modules/rustok-commerce/src/services/marketplace_provider_paid_event_adapter.rs");
+const providerReversal = read("crates/modules/rustok-commerce/src/services/marketplace_provider_reversal_event_adapter.rs");
+const reversalBackfill = read("crates/modules/rustok-commerce/src/services/marketplace_provider_reversal_backfill.rs");
+const reversalOperator = read("crates/modules/rustok-commerce/src/services/marketplace_reversal_operator.rs");
+const paymentEventProjection = read("crates/modules/rustok-payment/ports/src/provider_event.rs");
+for (const [source, label] of [
+  [paidInbox, "paid inbox"], [paidHandler, "paid handler"], [providerPaid, "provider paid adapter"],
+  [providerReversal, "provider reversal adapter"], [reversalOperator, "reversal operator"], [reversalBackfill, "backfill"],
+]) {
+  forbidMatch(source, /PaymentService::new|payment_service:\s*PaymentService/, `${label} cannot reconstruct native Payment reads`);
+}
+requireMatch(paymentRead, /owner\s*\.ok_or_else\(owner_unavailable\)\?[\s\S]*read_payment_collection_projection\([\s\S]*validate_payment_collection_projection_response\(tenant_id, &request, &response\)/,
+  "marketplace collection projection must prove selected exact scope");
+requireMatch(paymentRead, /read_refund_projection\([\s\S]*validate_refund_projection_response\(tenant_id, &request, &response\)/,
+  "marketplace refund projection must prove selected exact scope");
+requireMatch(paidInbox, /validate_checkout_payment_response\([\s\S]*&identity,[\s\S]*Some\(event\.payment_collection_id\),[\s\S]*payment/,
+  "paid inbox must prove exact saved Payment identity against checkout/order/plan");
+requireMatch(providerReversal, /collection\.refunds\.iter\(\)\.any\([\s\S]*refund\.id == source_id[\s\S]*RefundStatusKind::Refunded/,
+  "refund reversal must prove the same completed refund in selected collection");
+requireMatch(paidDispatcher, /select_marketplace_payment_admin_read\([\s\S]*ctx\.shared_insert\(payment_read\.clone\(\)\)[\s\S]*with_payment_read\(payment_read\)/,
+  "event listeners and workers must share the same selected Payment authority");
+requireMatch(providerRuntime, /select_payment_admin_read\(server, enabled, local\)[\s\S]*with_payment_read\(/,
+  "HTTP/GraphQL financial runtime must reuse the resolved Payment admin read");
+requireMatch(runtime, /payment_read:\s*Option<Arc<dyn PaymentAdminReadPort>>/,
+  "financial runtime must carry the optional defining Payment contract");
+requireMatch(paymentEventProjection, /pub struct PaymentProviderEventSnapshot/,
+  "normalized provider snapshot is owned by Payment ports");
+forbidMatch(paymentEventProjection, /sea_orm|raw_payload|PaymentService/,
+  "portable provider snapshot must not contain storage or raw provider payload");
+requireMatch(paymentEventProjection, /pub trait PaymentProviderProcessedEventObserver/,
+  "selected event observer is owned by Payment ports");
+requireMatch(paymentEventProjection, /validate_payment_provider_observation\(&context, &event\)\?;[\s\S]*observer\.observe/,
+  "observer selection proves exact normalized callback before dispatch");
+forbidMatch(runtime, /use rustok_payment::PaymentProviderEventObservers/,
+  "Commerce must not import the native observer carrier");
+requireMatch(providerReversal, /validate_payment_provider_observation\(&context, &event\)/,
+  "direct reversal callback must prove identity before owner reads");
+const paymentObserverOwner = read("crates/modules/rustok-payment/src/services/provider_event_observer.rs");
+const paymentIngressOwner = read("crates/modules/rustok-payment/src/services/provider_event_ingress.rs");
+const paymentRecoveryOwner = read("crates/modules/rustok-payment/src/services/provider_event_recovery.rs");
+requireMatch(paymentObserverOwner, /self\.domain\.apply\(context\.clone\(\), event\.clone\(\)\)\.await\?;[\s\S]*self\.observers\.observe/,
+  "owner must apply the domain before invoking selected observer");
+for (const source of [paymentIngressOwner, paymentRecoveryOwner]) {
+  requireMatch(source, /self\.applier\.apply\(context, normalized\.clone\(\)\)\.await[\s\S]*mark_processed/,
+    "journal processed checkpoint must follow owner applier and selected observer");
+}
+requireMatch(paymentEventProjection, /pub trait PaymentProviderEventReadPort/,
+  "processed journal recovery reads belong to Payment ports");
+requireMatch(providerReversal, /list_processed_reversal_page\(request\.clone\(\)\)[\s\S]*validate_processed_payment_reversal_page/,
+  "worker validates selected source page before filtering");
+const reversalOperatorRead = read("crates/modules/rustok-commerce/src/services/marketplace_reversal_operator.rs");
+requireMatch(reversalOperatorRead, /find_processed_reversal_event[\s\S]*validate_processed_payment_reversal_lookup[\s\S]*reset_for_retry/,
+  "operator must prove exact processed event before resetting durable failure");
+for (const source of [providerReversal, reversalOperatorRead, runtime]) {
+  forbidMatch(source, /PaymentProviderEventJournal|rustok_payment::PaymentError/,
+    "Marketplace recovery must not depend on native Payment storage");
+}
+requireMatch(paidDispatcher, /select_marketplace_payment_event_read[\s\S]*ctx\.shared_insert\(payment_event_read\.clone\(\)\)[\s\S]*with_payment_event_read\(payment_event_read\)/,
+  "worker runtime shares the selected processed-event reader");
+requireMatch(providerRuntime, /select_payment_event_read\(server, enabled, local\)[\s\S]*with_payment_event_read\(/,
+  "serving runtime reuses the selected processed-event reader");
 const familyManifest = read("crates/modules/rustok-marketplace/ports/Cargo.toml");
 forbidMatch(familyManifest, /sea-orm|rustok-core|rustok-marketplace-balance\s*=|rustok-marketplace-commission\s*=/,
   "Marketplace root contract must be portable without owner runtimes");

@@ -431,6 +431,73 @@ them. The globally visible storefront page path is backed by a partial
 tenant/status/published ordering index whose live plans are checked at 10k,
 100k, and 1M rows.
 
+### Storefront publication days
+
+Product owns the exact count and page in one read snapshot. The unfiltered
+publication-date sort reads `product_publication_days`, a derived summary
+of active, published products by tenant, UTC day or hour and channel.
+The key includes `span_seconds` (86400 or 3600). Both use the Unix start
+of the interval in `day_start`. Never sum across both granularities. A globally
+visible product contributes to the empty channel exactly once. Restricted
+products contribute once per allowed channel, and malformed visibility
+contributes nothing. A named channel combines its own entries with global
+entries. The page query still applies all original visibility checks.
+
+The first page uses the exact sum and the earliest or latest UTC boundary
+without computing a running total. Later pages use one running sum whose
+maximum is the exact total. Only named channels need to combine counters
+sharing a boundary. The cumulative count locates the requested day. The query seeks to its
+boundary and skips only the local prefix. When both edges of a page
+are more than 1,024 visible products from the day boundaries, a second
+lookup uses just that day's hourly counts in the same snapshot. Their
+sum must match the daily count. A discrepancy aborts the read. The seek
+and split rules below then apply at the hour boundary. If a page fits in one day it
+can start at the other edge and restore the result order. When a page crosses
+midnight and its local offset exceeds a page, read the first day's tail
+in reverse and the remainder forward from the same UTC boundary in the
+same snapshot. This trades one extra query for avoiding a deep local skip.
+Short offsets keep a single open range. Equal timestamps
+use the original creation time and ID tie-breakers. Empty pages avoid a
+second traversal. Many products published in the same hour can still
+require a large local offset. Sparse channel visibility can require
+scanning additional candidates. Search, category, tag, brand, attribute,
+axis and price filters and creation-time sorting retain their existing
+exact filtered counts and nearer-end traversal.
+
+Apply `m20261228_000056_create_product_publication_days` before deploying
+the new reader. The PostgreSQL migration blocks Product writes while it
+builds the ordered index and backfills counts. Schedule a maintenance
+window and allow disk for the index, temporary data and WAL. Statement
+triggers apply net deltas in key order in the writer transaction and
+clear the summary on truncate. Bulk updates have transition-table costs
+and concurrent writers can contend on a popular publication day. Each
+visible contribution updates both granularities. Moving within one day
+can change the hourly counters without affecting the daily total. Do not
+bypass triggers on imports. To rebuild, stop readers and writers and
+reapply the migration through the owner migration runner after rollback.
+Revert application readers before removing the schema. SQLite scale tests
+use a frozen fixture with precomputed days and hours. They provide no PostgreSQL
+trigger, concurrency or migration timing evidence.
+
+See the [SQLite measurements](../../../../docs/architecture/performance-baseline.md#product-catalog-on-sqlite)
+and [reproduction steps](../../../../ops/benches/README.md#in-process-sqlite-catalog-check).
+
+For a separate single-store SQL scaling run, configure
+`RUSTOK_MIGRATION_SMOKE_ADMIN_URL` on a dedicated PostgreSQL instance with
+capacity for 100 million rows, all indexes and WAL. The fixture creates
+and drops a temporary database. Run only the selected test.
+
+```sh
+RUSTOK_PRODUCT_PLAN_SCALE=100m cargo test --locked -p rustok-product --test postgres_migrations storefront_queries_use_indexes_at_representative_scales -- --ignored --exact --nocapture
+```
+
+This opt-in profile inserts batches of 100,000 globally visible active
+products for one tenant and prints page and exact-count plans at 1M,
+10M and 100M. The page must use a publication index. The count can
+legitimately scan the entire relation. These are SQL measurements for
+product rows only. The [HTTP benchmark](../../../../ops/benches/README.md)
+exercises the deployed storefront and cache separately.
+
 ```mermaid
 erDiagram
     products ||--o{ product_translations : localized_as

@@ -30,50 +30,36 @@ for (const value of [
 
 for (const [value, label] of [
   ['ErrorExtensions', 'GraphQL extension support'],
-  ['fn public_reconciliation_graphql_error(', 'public envelope constructor'],
-  ['fn payment_error_envelope(', 'payment error mapper'],
-  ['fn reconciliation_graphql_error(', 'reconciliation logger'],
-  ['tenant_id = %tenant_id', 'tenant logging'],
-  ['refund_id = %refund_id', 'refund logging'],
-  ['operation,', 'operation logging'],
+  ['fn reconciliation_graphql_error(error: PortError)', 'bounded public port mapper'],
   ['extensions.set("code", code)', 'stable code extension'],
-  ['extensions.set("retryable", retryable)', 'retryability extension'],
-  ['PaymentError::Validation(_)', 'validation mapping'],
-  ['PaymentError::PaymentCollectionNotFound(_)', 'collection not-found mapping'],
-  ['PaymentError::PaymentNotFound(_)', 'payment not-found mapping'],
-  ['PaymentError::RefundNotFound(_)', 'refund not-found mapping'],
-  ['PaymentError::InvalidTransition { .. }', 'transition mapping'],
-  ['PaymentError::ProviderUnavailable { .. }', 'provider outage mapping'],
-  ['PaymentError::ProviderRejected { .. }', 'provider rejection mapping'],
-  ['PaymentError::ProviderInvalidResponse { .. }', 'invalid response mapping'],
-  ['PaymentError::ProviderOutcomeUnknown { .. }', 'unknown outcome mapping'],
-  ['PaymentError::ProviderConfiguration { .. }', 'configuration mapping'],
-  ['PaymentError::Database(_)', 'database mapping'],
-  ['PaymentOrchestrationError::Provider(source)', 'provider orchestration mapping'],
-  ['PaymentOrchestrationError::Payment(source)', 'payment orchestration mapping'],
-  ['PaymentOrchestrationError::ProviderAfterRefundReservation { .. }', 'post-reservation mapping'],
+  ['error.retryable && code != "PAYMENT_RECONCILIATION_REQUIRED"', 'unknown outcome cannot auto-retry'],
+  ['PortErrorKind::Validation', 'validation mapping'],
+  ['PortErrorKind::NotFound', 'resource mapping'],
+  ['PortErrorKind::Conflict', 'transition mapping'],
+  ['PortErrorKind::Unavailable | PortErrorKind::Timeout', 'temporary mapping'],
+  ['"payment.provider_outcome_unknown"', 'unknown owner outcome'],
+  ['"payment.refund_reserved_reconciliation_required"', 'reserved refund reconciliation'],
+  ['"payment.provider_not_configured"', 'configuration mapping'],
   ['"PAYMENT_RECONCILIATION_REQUEST_INVALID"', 'validation code'],
   ['"PAYMENT_RESOURCE_NOT_FOUND"', 'resource code'],
   ['"PAYMENT_RECONCILIATION_STATE_CONFLICT"', 'state conflict code'],
   ['"PAYMENT_RECONCILIATION_TEMPORARILY_UNAVAILABLE"', 'temporary code'],
   ['"PAYMENT_RECONCILIATION_REQUIRED"', 'reconciliation code'],
   ['"PAYMENT_CONFIGURATION_ERROR"', 'configuration code'],
-  ['"retry_refund_provider"', 'operation label'],
+  ['.refund_command_port()', 'selected Payment owner'],
+  ['.retry_refund_provider(context, RetryRefundProviderRequest { refund_id })', 'public retry contract'],
+  ['refund.id != refund_id || refund.tenant_id != tenant_id', 'exact selected response identity'],
   ['async fn retry_refund_provider(', 'mutation preservation'],
 ]) {
   requireText(value, label);
 }
-
-const mapperCalls = source.match(/reconciliation_graphql_error\(/g) ?? [];
-if (mapperCalls.length !== 2) {
-  failures.push(`expected reconciliation mapper definition plus one call, found ${mapperCalls.length}`);
-}
-
-const reconciliationCodeOccurrences = source.match(/"PAYMENT_RECONCILIATION_REQUIRED"/g) ?? [];
-if (reconciliationCodeOccurrences.length !== 2) {
-  failures.push(
-    `expected unknown-outcome and post-reservation reconciliation mappings, found ${reconciliationCodeOccurrences.length}`,
-  );
+for (const value of ['rustok_payment::', 'PaymentService::new', 'PaymentProviderOperationJournal', 'PaymentOrchestrationError', 'error.message']) {
+  // The test explicitly checks its redacted GraphQL message; only inspect runtime.
+  if (value === 'error.message') {
+    if (source.split('#[cfg(test)]')[0].includes(value)) failures.push('runtime exposes raw owner message');
+  } else {
+    forbidText(value, 'refund reconciliation must remain public-port only');
+  }
 }
 
 if (failures.length > 0) {

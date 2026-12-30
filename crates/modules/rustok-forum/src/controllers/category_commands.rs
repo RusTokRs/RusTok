@@ -64,7 +64,12 @@ pub async fn move_category(
     ensure_manage_permission(&auth)?;
     let response = runtime
         .category_service()
-        .move_category(tenant.id, category_id, forum_security(&auth), input)
+        .move_category(
+            super::engagement_storage(&tenant, &auth)?,
+            category_id,
+            forum_security(&auth),
+            input,
+        )
         .await
         .map_err(category_command_error)?;
     Ok(Json(response))
@@ -118,7 +123,11 @@ pub async fn reorder_category_siblings(
     ensure_manage_permission(&auth)?;
     let response = runtime
         .category_service()
-        .reorder_siblings(tenant.id, forum_security(&auth), input)
+        .reorder_siblings(
+            super::engagement_storage(&tenant, &auth)?,
+            forum_security(&auth),
+            input,
+        )
         .await
         .map_err(category_command_error)?;
     Ok(Json(response))

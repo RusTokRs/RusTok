@@ -3,7 +3,7 @@ use std::fmt;
 use utoipa::ToSchema;
 
 use super::CartResponse;
-use crate::{CartError, CartResult};
+use crate::{CartContractError, CartContractResult};
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, ToSchema, PartialEq, Eq, Hash)]
 #[serde(rename_all = "snake_case")]
@@ -69,12 +69,11 @@ impl CartResponse {
     /// Returns the typed lifecycle state while the persisted and transport field
     /// remains string-compatible during the incremental boundary migration.
     /// Unknown legacy or external values fail closed instead of being guessed.
-    pub fn lifecycle_status(&self) -> CartResult<CartStatus> {
+    pub fn lifecycle_status(&self) -> CartContractResult<CartStatus> {
         CartStatus::parse(self.status.as_str()).ok_or_else(|| {
-            CartError::Validation(format!(
-                "cart {} contains unsupported lifecycle status `{}`",
-                self.id, self.status
-            ))
+            CartContractError::Validation(
+                "Cart contains an unsupported lifecycle status".to_string(),
+            )
         })
     }
 }

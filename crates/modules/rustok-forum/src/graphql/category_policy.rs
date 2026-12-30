@@ -1,6 +1,6 @@
 use async_graphql::{Context, InputObject, Object, Result, SimpleObject};
 use rustok_api::Permission;
-use rustok_api::{TenantContext, graphql::require_module_enabled};
+use rustok_api::{StorageScope, graphql::require_module_enabled};
 use sea_orm::DatabaseConnection;
 use uuid::Uuid;
 
@@ -16,7 +16,6 @@ impl ForumCategoryTopicPolicyQuery {
     async fn forum_category_topic_policy(
         &self,
         ctx: &Context<'_>,
-        tenant_id: Option<Uuid>,
         category_id: Uuid,
     ) -> Result<GqlForumCategoryTopicPolicy> {
         require_module_enabled(ctx, MODULE_SLUG).await?;
@@ -26,12 +25,11 @@ impl ForumCategoryTopicPolicyQuery {
             &[Permission::FORUM_CATEGORIES_READ],
             "Permission denied: forum_categories:read required",
         )?;
-        let tenant = ctx.data::<TenantContext>()?;
-        let tenant_id = super::resolve_tenant_scope(tenant, tenant_id)?;
+        let (storage, _) = StorageScope::graphql(ctx, None)?;
         let policy = super::forum_graphql_runtime(ctx)
             .category_service(db.clone())
             .topic_policy(
-                tenant_id,
+                storage,
                 category_id,
                 rustok_core::SecurityContext::from_permission_snapshot(
                     Some(auth.user_id),
@@ -51,7 +49,6 @@ impl ForumCategoryTopicPolicyMutation {
     async fn set_forum_category_topic_policy(
         &self,
         ctx: &Context<'_>,
-        tenant_id: Option<Uuid>,
         category_id: Uuid,
         input: UpdateForumCategoryTopicPolicyInput,
     ) -> Result<GqlForumCategoryTopicPolicy> {
@@ -62,12 +59,11 @@ impl ForumCategoryTopicPolicyMutation {
             &[Permission::FORUM_CATEGORIES_MANAGE],
             "Permission denied: forum_categories:manage required",
         )?;
-        let tenant = ctx.data::<TenantContext>()?;
-        let tenant_id = super::resolve_tenant_scope(tenant, tenant_id)?;
+        let (storage, _) = StorageScope::graphql(ctx, None)?;
         let policy = super::forum_graphql_runtime(ctx)
             .category_service(db.clone())
             .set_topic_policy(
-                tenant_id,
+                storage,
                 category_id,
                 rustok_core::SecurityContext::from_permission_snapshot(
                     Some(auth.user_id),

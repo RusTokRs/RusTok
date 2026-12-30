@@ -2,7 +2,6 @@ use async_trait::async_trait;
 use rust_decimal::Decimal;
 use rustok_api::{PortCallPolicy, PortContext, PortError, PortErrorKind};
 use sea_orm::DatabaseConnection;
-use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use uuid::Uuid;
 
@@ -75,25 +74,9 @@ impl CheckoutPaymentCompensationOwnerFailureKind {
     }
 }
 
-#[async_trait]
-pub trait CheckoutPaymentCompensationPort: Send + Sync {
-    async fn compensate_checkout_payment(
-        &self,
-        context: PortContext,
-        request: CheckoutPaymentCompensationRequest,
-    ) -> Result<Option<PaymentCollectionStatusSnapshot>, PortError>;
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-pub struct CheckoutPaymentCompensationRequest {
-    pub checkout_operation_id: Uuid,
-    /// The checkout cart, which scopes the lookup below when the journal has not
-    /// recorded the collection binding yet.
-    pub cart_id: Uuid,
-    pub collection_id: Option<Uuid>,
-    pub reason: Option<String>,
-    pub metadata: Value,
-}
+pub use rustok_payment_ports::{
+    CheckoutPaymentCompensationPort, CheckoutPaymentCompensationRequest,
+};
 
 pub struct InProcessCheckoutPaymentCompensationPort {
     payment_service: PaymentService,
@@ -207,12 +190,11 @@ impl InProcessCheckoutPaymentCompensationPort {
             .provider_id
             .clone()
             .unwrap_or_else(|| MANUAL_PAYMENT_PROVIDER_ID.to_string());
-        // This key is intentionally identical to the pre-port
-        // PaymentOrchestrationService key. Upgraded retries must adopt the
-        // existing provider journal row instead of executing a second cancel.
+        // All cancellation authorities share one provider journal identity.
+        // A retry adopts the existing receipt rather than issuing another cancel.
         let idempotency_key = format!("payment_collection:{}:cancel", collection.id);
-        // This request metadata is intentionally identical to the legacy
-        // journaled cancel payload for the same reason.
+        // The request metadata is shared with the owner collection command,
+        // so both authorities refer to the same durable cancellation intent.
         let mut provider_metadata = merge_metadata(
             metadata,
             serde_json::json!({

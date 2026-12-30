@@ -176,7 +176,7 @@ const verifyProviderSpiEvidence = ({
   fulfillmentAdminCreateCommandSource,
   commerceCheckoutSource,
   paymentCheckoutOwnerSource,
-  commercePaymentOrchestrationSource,
+  paymentAdminOwnerSource,
   root,
 }) => {
   const providerSpi = registry.provider_spi;
@@ -524,8 +524,8 @@ const verifyProviderSpiEvidence = ({
     requireMarkers(
       commerceCheckoutSource,
       [
-        'payment_provider_registry: PaymentProviderRegistry',
-        'pub fn with_provider_registry(',
+        'payment_port: Arc<dyn CheckoutPaymentExecutionPort>',
+        'payment_execution_boundary::sanitize_owner_error(',
         '.authorize_checkout_collection(',
         '.capture_checkout_collection(',
         '.with_idempotency_key(idempotency_key)',
@@ -539,10 +539,11 @@ const verifyProviderSpiEvidence = ({
       marker => `Payment checkout authority lacks guarded execution marker ${marker}`,
     );
     requireMarkers(
-      commercePaymentOrchestrationSource,
+      paymentAdminOwnerSource,
       [
-        'PaymentOrchestrationService',
-        'payment_provider_registry: PaymentProviderRegistry',
+        'InProcessPaymentAdminCollectionCommandPort',
+        'InProcessPaymentAdminRefundCommandPort',
+        'provider_registry: PaymentProviderRegistry',
         '.execute_cancel(',
         '.execute_refund(',
         'cancel_payment_collection',
@@ -550,7 +551,7 @@ const verifyProviderSpiEvidence = ({
         'PaymentProviderOperationRequest {',
         'idempotency_key: Some(format!',
       ],
-      (marker) => `commerce payment orchestration lacks guarded post-order execution marker ${marker}`,
+      (marker) => `Payment owner command lacks guarded post-order execution marker ${marker}`,
     );
   } else {
     if (
@@ -640,10 +641,10 @@ export function verifyEcommerceProviderSpiEvidence({ root = defaultRoot, modules
   const commerceCheckoutSource = ['checkout_payment_stages.rs', 'checkout_fulfillment_stages.rs'].map(file =>
     readText(root, 'crates/modules/rustok-commerce/src/services/' + file)).join('\n');
   const paymentCheckoutOwnerSource = modules.includes('payment') ? readText(root, 'crates/modules/rustok-payment/src/checkout_execution/capture_provider.rs') : '';
-  const commercePaymentOrchestrationSource = [
-    readText(root, 'crates/modules/rustok-commerce/src/services/payment_orchestration.rs'),
-    readText(root, 'crates/modules/rustok-commerce/src/services/journaled_payment_provider.rs'),
-  ].join('\n');
+  const paymentAdminOwnerSource = modules.includes('payment') ? [
+    readText(root, 'crates/modules/rustok-payment/src/admin_collection_command.rs'),
+    readText(root, 'crates/modules/rustok-payment/src/admin_refund_command.rs'),
+  ].join('\n') : '';
 
   for (const module of modules) {
     const registryPath = `crates/modules/rustok-${module}/contracts/${module}-fba-registry.json`;
@@ -678,7 +679,7 @@ export function verifyEcommerceProviderSpiEvidence({ root = defaultRoot, modules
           : '',
       commerceCheckoutSource,
       paymentCheckoutOwnerSource,
-      commercePaymentOrchestrationSource,
+      paymentAdminOwnerSource,
       root,
     });
   }

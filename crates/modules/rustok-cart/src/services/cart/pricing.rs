@@ -1,6 +1,7 @@
 //! Cart-owned adoption of previously observed line prices. Product/Pricing/Inventory IO
 //! precedes this boundary; existing tax/shipping total recalculation remains transactional.
 
+use crate::pricing_context_guard::CartPricingLockedProof;
 use std::collections::HashMap;
 
 use chrono::Utc;

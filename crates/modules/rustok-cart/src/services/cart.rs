@@ -5,6 +5,7 @@ mod pricing;
 mod promotions;
 pub mod types;
 
+use crate::pricing_context_guard::CartPricingLockedProof;
 pub use types::{
     CartContextPricing, CartContextPricingPlan, CartLineItemPricingUpdate,
     CartPricingAdjustmentUpdate, CartPromotionKind, CartPromotionPreview, DeliveryGroupKey,
@@ -205,7 +206,7 @@ impl CartService {
     }
 
     /// Reads a tenant-owned Cart line binding in the caller's embedded checkout transaction.
-    pub async fn get_line_item_binding_in_tx(
+    pub(crate) async fn get_line_item_binding_in_tx(
         txn: &DatabaseTransaction,
         tenant_id: Uuid,
         cart_id: Uuid,

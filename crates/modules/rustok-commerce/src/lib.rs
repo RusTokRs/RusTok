@@ -128,9 +128,9 @@ pub use services::{
     CheckoutOrderCreationResult, CheckoutOrderPlanError, CheckoutOrderPlanJournal,
     CheckoutOrderPlanPayload, CheckoutOrderPlanRecord, CheckoutOrderPlanResult,
     CheckoutOrderStageError, CheckoutOrderStageExecutor, CheckoutOrderStageResult,
-    CheckoutPaymentCapturedState, CheckoutPaymentReadyState, CheckoutPaymentStageError,
-    CheckoutPaymentStageExecutor, CheckoutPaymentStageResult, CheckoutPlanBuilder,
-    CheckoutReconciliationAction, CheckoutReconciliationActionRequest,
+    CheckoutPaymentAdmissionFence, CheckoutPaymentCapturedState, CheckoutPaymentReadyState,
+    CheckoutPaymentStageError, CheckoutPaymentStageExecutor, CheckoutPaymentStageResult,
+    CheckoutPlanBuilder, CheckoutReconciliationAction, CheckoutReconciliationActionRequest,
     CheckoutReconciliationDecision, CheckoutReconciliationError, CheckoutReconciliationOutcome,
     CheckoutReconciliationResult, CheckoutReconciliationService, CheckoutResult,
     CheckoutStagePipeline, CheckoutStagePipelineError, CheckoutStagePipelineResult,
@@ -140,11 +140,10 @@ pub use services::{
     FulfillmentCreateLabelRecoveryService, FulfillmentReconciliationService,
     MAX_CHECKOUT_LEASE_SECONDS, MAX_RETURN_COMPLETION_LEASE_SECONDS, OrderChangeOrchestrationError,
     OrderChangeOrchestrationResult, OrderChangeOrchestrationService,
-    PaidOrderCreateLabelSweepReport, PaidOrderCreateLabelSweepService, PaymentOrchestrationError,
-    PaymentOrchestrationResult, PaymentOrchestrationService, PlanCheckoutInventoryReservation,
-    PostOrderOrchestrationError, ReconciliationResolution, RecoveringStagedCheckoutError,
-    RecoveringStagedCheckoutResult, RecoveringStagedCheckoutService, ReturnClaimDecisionInput,
-    ReturnCompletionOperationCheckpoint, ReturnCompletionOperationError,
+    PaidOrderCreateLabelSweepReport, PaidOrderCreateLabelSweepService,
+    PlanCheckoutInventoryReservation, PostOrderOrchestrationError, ReconciliationResolution,
+    RecoveringStagedCheckoutError, RecoveringStagedCheckoutResult, RecoveringStagedCheckoutService,
+    ReturnClaimDecisionInput, ReturnCompletionOperationCheckpoint, ReturnCompletionOperationError,
     ReturnCompletionOperationJournal, ReturnCompletionOperationResult,
     ReturnCompletionOperationStage, ReturnCompletionOperationStatus,
     ReturnCompletionOrchestrationService, ReturnDecisionInput,
@@ -193,3 +192,7 @@ pub(crate) use storefront_checkout_pricing::StorefrontCheckoutPricingResolver;
 
 #[cfg(feature = "server")]
 pub use module::CommerceModule;
+
+#[cfg(feature = "server")]
+pub type CheckoutCartTransaction =
+    rustok_cart_ports::CartCheckoutTransactionNativePort<sea_orm::DatabaseTransaction>;

@@ -39,7 +39,7 @@ for (const mutation of [null, 'factory', 'owner']) {
     const directory = mkdtempSync(path.join(tmpdir(), 'forum-taxonomy-route-'));
     t.after(() => rmSync(directory, { recursive: true, force: true }));
     const text = readFileSync(routeGuard, 'utf8');
-    const files = new Set([...text.matchAll(/["'](crates\/[^"']+)["']/g)].map(match => match[1]));
+    const files = new Set([...text.matchAll(/["']((?:crates|apps)\/[^"']+)["']/g)].map(match => match[1]));
     assert.ok(files.size > 10);
     for (const relative of files) {
       if (mutation === 'owner' && relative.endsWith('/services/category_route.rs')) continue;

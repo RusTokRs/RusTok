@@ -15,7 +15,7 @@ use rustok_api::RequestContext;
 use rustok_api::context::ChannelResolutionSource;
 use rustok_api::{AuthContext, ChannelContext, TenantContext};
 pub use rustok_api::{AuthContextExtension, ChannelContextExtension, TenantContextExtension};
-use rustok_cart::dto::SetCartAdjustmentInput;
+use rustok_cart_ports::SetCartAdjustmentInput;
 use rustok_pricing::PricingService;
 use rustok_pricing_ports::PriceResolutionContext;
 use rustok_region::dto::{CreateRegionInput, RegionResponse, RegionTranslationInput};

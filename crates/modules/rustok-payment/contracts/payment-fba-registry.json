@@ -60,7 +60,7 @@
       "crates/modules/rustok-payment/src/migrations/m20260714_000119_require_refund_creation_identity.rs"
     ],
     "provider_error_source": "crates/modules/rustok-payment/src/error.rs",
-    "provider_outcome_journal_source": "crates/modules/rustok-commerce/src/services/journaled_payment_provider.rs",
+    "provider_outcome_journal_source": "crates/modules/rustok-payment/src/admin_collection_command.rs",
     "uncertain_outcome_migration": "crates/modules/rustok-payment/src/migrations/m20260714_000120_allow_uncertain_provider_outcomes.rs",
     "stripe_adapter_source": "crates/modules/rustok-payment/src/stripe_provider.rs",
     "stripe_runtime_source": "apps/server/src/services/payment_provider_runtime.rs",

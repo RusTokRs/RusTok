@@ -1,0 +1,13 @@
+query BackupRecoveryStatus($operationId: UUID!) {
+  backupRecoveryStatus(operationId: $operationId) {
+    operationId
+    archiveSha256
+    checkpoints {
+      phase
+      evidenceSha256
+      recordedAt
+    }
+    restoreAuthorized
+    servingAuthorized
+  }
+}

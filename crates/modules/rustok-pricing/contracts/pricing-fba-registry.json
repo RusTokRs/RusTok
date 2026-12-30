@@ -36,6 +36,8 @@
     {
       "name": "PricingWritePort",
       "owner": "pricing",
+      "implementation_source": "crates/modules/rustok-pricing/src/ports/write.rs",
+      "implementation_service": "crate::PricingService",
       "operations": [
         "upsert_variant_price",
         "set_price_list_scope",
@@ -83,7 +85,7 @@
   },
   "in_process_provider_impl": {
     "service": "PricingService",
-    "source": "crates/modules/rustok-pricing/src/ports.rs",
+    "source": "crates/modules/rustok-pricing/src/ports/read.rs",
     "status": "implemented",
     "quote_continuation": "2026-10-29: bounded owner SKU identities, normalized scope, one Pricing snapshot, explicit unpriced items and source provenance; runtime unverified"
   },

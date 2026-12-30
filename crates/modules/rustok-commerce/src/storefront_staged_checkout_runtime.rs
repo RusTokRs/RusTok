@@ -2,8 +2,7 @@ use rustok_api::{
     AuthContext, OptionalAuthContext, PortActor, PortContext, PortError, PortErrorKind,
     RequestContext, TenantContext,
 };
-use rustok_cart::UpdateCartContextInput;
-use rustok_payment::providers::PaymentProviderRegistry;
+use rustok_cart_ports::UpdateCartContextInput;
 use std::{sync::Arc, time::Duration};
 use thiserror::Error;
 use uuid::Uuid;
@@ -73,7 +72,6 @@ impl StorefrontStagedCheckoutRuntimeError {
 /// Storefront command wrapper using the Product provider selected once on the runtime.
 pub async fn complete_storefront_checkout(
     runtime: &StorefrontCheckoutRuntime,
-    payment_provider_registry: PaymentProviderRegistry,
     tenant: &TenantContext,
     request_context: &RequestContext,
     auth: OptionalAuthContext,
@@ -82,7 +80,6 @@ pub async fn complete_storefront_checkout(
 ) -> Result<crate::dto::CompleteCheckoutResponse, StorefrontStagedCheckoutRuntimeError> {
     complete_storefront_checkout_input(
         runtime,
-        payment_provider_registry,
         tenant.id,
         request_context,
         auth.0,
@@ -109,7 +106,6 @@ pub async fn complete_storefront_checkout(
 /// the existing completed-checkout recovery path.
 pub async fn complete_storefront_checkout_input(
     runtime: &StorefrontCheckoutRuntime,
-    payment_provider_registry: PaymentProviderRegistry,
     tenant_id: Uuid,
     request_context: &RequestContext,
     auth: Option<AuthContext>,
@@ -196,6 +192,9 @@ pub async fn complete_storefront_checkout_input(
     let fulfillment_port = runtime
         .selected_fulfillment_execution_port()
         .ok_or(StorefrontStagedCheckoutRuntimeError::TemporarilyUnavailable)?;
+    let payment_execution = runtime
+        .selected_payment_execution_port()
+        .ok_or(StorefrontStagedCheckoutRuntimeError::TemporarilyUnavailable)?;
     let order_projection = runtime
         .selected_checkout_order_projection()
         .ok_or(StorefrontStagedCheckoutRuntimeError::TemporarilyUnavailable)?;
@@ -215,17 +214,28 @@ pub async fn complete_storefront_checkout_input(
         },
         pricing_resolver,
     );
-    let (Some(inventory), Some(product_catalog_read_port), Some(settlement), Some(lifecycle)) = (
+    let (
+        Some(inventory),
+        Some(product_catalog_read_port),
+        Some(settlement),
+        Some(lifecycle),
+        Some(payment_admission_fence),
+        Some(cart_transaction),
+    ) = (
         runtime.selected_checkout_inventory(),
         runtime.selected_product_catalog_read_port(),
         runtime.selected_checkout_order_settlement(),
         runtime.selected_checkout_order_lifecycle(),
-    ) else {
+        runtime.selected_payment_admission_fence(),
+        runtime.selected_cart_transaction(),
+    )
+    else {
         return super::staged_checkout::read_completed_checkout(
             runtime.db_clone(),
             event_bus,
             order_projection,
             fulfillment_port,
+            payment_execution,
             cart_binding.atomic.handle,
             cart_binding.atomic.port,
             tenant_id,
@@ -244,6 +254,7 @@ pub async fn complete_storefront_checkout_input(
         runtime.selected_region_read_port(),
         inventory.availability_port(),
         product_catalog_read_port,
+        cart_binding.marketplace_snapshot_read_port,
     )
     .with_shipping_option_read_port(runtime.cart_shipping_runtime().reader())
     .with_stored_channel_admission(runtime.stored_channel_admission());
@@ -256,6 +267,9 @@ pub async fn complete_storefront_checkout_input(
         settlement,
         order_projection,
         lifecycle,
+        payment_execution,
+        Some(payment_admission_fence.clone()),
+        Some(cart_transaction.clone()),
     )
     .with_stored_channel_admission(runtime.stored_channel_admission());
     #[cfg(feature = "marketplace-financial")]
@@ -263,7 +277,6 @@ pub async fn complete_storefront_checkout_input(
         Some(financial) => financial.bind_checkout(pipeline),
         None => pipeline,
     };
-    let pipeline = pipeline.with_payment_provider_registry(payment_provider_registry);
 
     let staged = crate::StagedCheckoutService::new(
         plan_builder,
@@ -279,6 +292,8 @@ pub async fn complete_storefront_checkout_input(
         reservation_port,
         runtime.selected_order_compensation_port(),
         runtime.selected_payment_compensation_port(),
+        Some(payment_admission_fence),
+        Some(cart_transaction),
     );
 
     crate::RecoveringStagedCheckoutService::new(staged, compensation)
@@ -472,6 +487,29 @@ fn map_checkout_error(
         )) => (
             StorefrontStagedCheckoutRuntimeError::TemporarilyUnavailable,
             "cart_owner_read_retryable",
+        ),
+        crate::RecoveringStagedCheckoutError::Staged(crate::StagedCheckoutError::Operation(
+            crate::CheckoutOperationError::PaymentAdmissionFence { retryable: true },
+        ))
+        | crate::RecoveringStagedCheckoutError::Staged(crate::StagedCheckoutError::Pipeline(
+            crate::CheckoutStagePipelineError::Finalization(
+                crate::services::CheckoutFinalizationError::Operation(
+                    crate::CheckoutOperationError::PaymentAdmissionFence { retryable: true },
+                ),
+            ),
+        )) => (
+            StorefrontStagedCheckoutRuntimeError::TemporarilyUnavailable,
+            "payment_admission_fence_retryable",
+        ),
+        crate::RecoveringStagedCheckoutError::Staged(crate::StagedCheckoutError::Pipeline(
+            crate::CheckoutStagePipelineError::Finalization(
+                crate::services::CheckoutFinalizationError::Operation(
+                    crate::CheckoutOperationError::PaymentAdmissionFence { retryable: false },
+                ),
+            ),
+        )) => (
+            StorefrontStagedCheckoutRuntimeError::ReconciliationRequired,
+            "payment_admission_fence_unverified",
         ),
         crate::RecoveringStagedCheckoutError::Staged(crate::StagedCheckoutError::Checkout(
             crate::CheckoutError::BoundaryFailure {

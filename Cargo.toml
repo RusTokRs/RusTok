@@ -414,6 +414,7 @@ rig-vertexai = "=0.46.0"
 
 # Internal crates
 rustok-core = { path = "crates/libs/rustok-core" }
+rustok-money = { path = "crates/libs/rustok-money" }
 rustok-backup = { path = "crates/modules/rustok-backup" }
 rustok-backup-ports = { path = "crates/modules/rustok-backup/ports" }
 rustok-backup-admin = { path = "crates/modules/rustok-backup/admin", default-features = false }

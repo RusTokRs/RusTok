@@ -354,6 +354,8 @@ def check_application_storage(errors: list[str], root: Path = ROOT) -> None:
         "graphql/topic_route_query.rs", "services/topic_route.rs",
         "services/topic_canonical_resolution.rs",
         "graphql/category_route_query.rs", "services/category_route.rs",
+        "graphql/category_lifecycle_mutation.rs", "services/category_lifecycle.rs",
+        "entities/forum_category_lifecycle.rs",
     )
     for name in forum_bound:
         path = forum / name
@@ -365,7 +367,8 @@ def check_application_storage(errors: list[str], root: Path = ROOT) -> None:
     # These rows are used by several owners. Exact reads and inserts must
     # carry the same binding as the enclosing owner command.
     unbound_forum_rows = re.compile(
-        r"\b(?:forum_domain_event|forum_solution|forum_topic_merge_solution_resolution)"
+        r"\b(?:forum_domain_event|forum_solution|forum_topic_merge_solution_resolution|"
+        r"forum_category_lifecycle)"
         r"::(?:Entity::(?:find|find_by_id|insert|insert_many)\s*\(|Column::TenantId\b)"
     )
     for path in sorted(forum.rglob("*.rs")):

@@ -1,9 +1,9 @@
-# Currency exponents, minor units, and money rounding are owned by `rustok-core::money`
+# Currency exponents, minor units, and money rounding are owned by the platform money kernel
 
 - Date: 2026-10-07
 - Decision status: Accepted
 - Implementation status: Implemented
-- Owners: `rustok-core` (platform foundation) owns the money primitives; `rustok-cart`, `rustok-order`,
+- Owners: `rustok-money` (storage-free platform kernel leaf, reexported by `rustok-core::money`) owns the money primitives; `rustok-cart`, `rustok-order`,
   `rustok-pricing`, `rustok-pricing-persistence`, `rustok-commerce`, and `rustok-payment` are consumers
 - Extends: None
 - Supersedes: None
@@ -33,7 +33,7 @@ Two constraints make this an ownership decision, not a cleanup:
 
 ## Decision
 
-`rustok-core::money` is the single owner of currency rules for the platform:
+`rustok-money` is the single implementation of currency rules for the platform; `rustok-core::money` reexports these exact definitions for native consumers:
 
 - the ISO 4217 exponent table (`ZERO_DECIMAL_CURRENCIES`, `THREE_DECIMAL_CURRENCIES`,
   `FOUR_DECIMAL_CURRENCIES`, `UNDEFINED_MINOR_UNIT_CURRENCIES`),
@@ -60,9 +60,20 @@ This supersedes the provisional recommendation in the deep-review report, which 
 would have needed a new module-to-module dependency edge. `rustok-core` is already a dependency of
 every money-touching crate, so the decision adds no new edge.
 
+### Portable contract amendment (2026-12-29)
+
+The Cart public pricing observation validates currency and representability
+before an owner write. Importing all of native `rustok-core` would leak its
+storage/runtime into portable module contracts. The existing pure kernel
+implementation and its tests therefore move unchanged to the dedicated
+`crates/libs/rustok-money` leaf, while `rustok-core::money` retains the same
+API/type identities by reexport. This preserves the original rejection of
+putting money rules in API/events or commerce modules. No second table,
+algorithm, conversion semantics, persisted type, or provider override changes.
+
 ## Sources of truth and ownership
 
-- Canonical owner: `rustok-core::money` (source file `crates/libs/rustok-core/src/money.rs`).
+- Canonical implementation: `rustok-money` (source file `crates/libs/rustok-money/src/lib.rs`); native `rustok-core::money` is a reexport, not a parallel implementation.
 - Authoritative persisted state: the currency code and amount columns owned by each module; stored
   `currency_exponent` columns remain owner-local data validated by their own persistence guards
   (`0..=9`) and are consumed through the exponent-explicit API.
@@ -148,7 +159,7 @@ minor units plus the currency code.
 
 ## Verification
 
-- Unit tests in `crates/libs/rustok-core/src/money.rs`: exponent table (including the corrected MGA
+- Unit tests in `crates/libs/rustok-money/src/lib.rs`: exponent table (including the corrected MGA
   and undefined-minor-unit cases), currency-aware rounding, exact conversion rejection of excess
   precision, out-of-range behaviour, and unsupported exponents.
 - Unit tests in `crates/modules/rustok-payment/src/stripe_provider.rs`: each Stripe divergence, the

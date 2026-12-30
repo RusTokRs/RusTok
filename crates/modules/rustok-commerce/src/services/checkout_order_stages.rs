@@ -2,7 +2,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use rustok_api::{PortActor, PortContext, PortError};
-use rustok_cart::PreparedCartCheckoutSnapshot;
+use rustok_cart_ports::PreparedCartCheckoutSnapshot;
 use rustok_core::events::TransactionalEventBus;
 use rustok_inventory_ports::InventoryReservationIdentityPort;
 use rustok_order_ports::OrderResponse;
@@ -76,6 +76,9 @@ impl CheckoutOrderStageError {
                 code,
                 retryable,
             }) => Some((code.as_str(), *retryable)),
+            Self::Inventory(CheckoutInventoryExecutionError::ReservationJournal(
+                super::CheckoutInventoryReservationError::CartOwner { retryable },
+            )) => Some(("cart.checkout_line_binding_unverified", *retryable)),
             Self::Creation(error) => error.bounded_failure(),
             Self::Confirmation(error) => error.bounded_failure(),
             _ => None,
@@ -117,6 +120,7 @@ impl CheckoutOrderStageExecutor {
         inventory_port: Arc<dyn InventoryReservationIdentityPort>,
         order_projection: Arc<dyn CheckoutOrderProjectionReadPort>,
         lifecycle: rustok_order_ports::CheckoutOrderLifecycleBinding,
+        cart_transaction: Option<crate::CheckoutCartTransaction>,
     ) -> Self {
         Self {
             operation_journal: CheckoutOperationJournal::new(db.clone(), event_bus.clone()),
@@ -125,6 +129,7 @@ impl CheckoutOrderStageExecutor {
                 db.clone(),
                 event_bus.clone(),
                 inventory_port.clone(),
+                cart_transaction,
             ),
             order_creation: CheckoutOrderCreationExecutor::new(
                 db.clone(),

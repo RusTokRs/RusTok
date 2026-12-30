@@ -45,7 +45,7 @@ pub fn spawn_payment_provider_event_worker(
     let instance_id = PAYMENT_PROVIDER_EVENT_WORKER_INSTANCE_IDS.fetch_add(1, Ordering::Relaxed);
     let db = runtime_ctx.db_clone();
     let observers = runtime_ctx
-        .shared_get::<rustok_payment::PaymentProviderEventObservers>()
+        .shared_get::<rustok_payment_ports::PaymentProviderEventObservers>()
         .unwrap_or_default();
     let recovery = rustok_payment::PaymentProviderEventRecoveryService::new(
         db.clone(),

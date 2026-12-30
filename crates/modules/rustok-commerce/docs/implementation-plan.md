@@ -1,5 +1,465 @@
 # RusToK ecommerce implementation plan
 
+
+
+
+## Selected native Cart checkout transaction participant
+
+`rustok-cart-ports::CartCheckoutTransactionPort` defines both existing native
+checkout transaction operations: exact line binding for reservation planning
+and failed-checkout settlement. Its associated transaction type is supplied by
+the host. The private Cart implementation borrows that transaction, requires
+the internal service/system claim and scoped context, and retains all original
+row locks and state transitions. There is one Cart owner implementation;
+no independent transaction or RPC can substitute for this capability.
+
+The server selects the capability explicitly (including optional withdrawal),
+and mounted REST/GraphQL plus the staged checkout, compensation and sweep
+carry that selection. A fresh checkout or compensation with no selected
+participant cannot perform new owner effects. Existing completed replay and
+an already stored Inventory intent under the current execution lease remain
+readable without a live read. New reservation planning uses the exact tenant,
+operation, Cart, line, variant and quantity proof within the fenced Commerce
+transaction. A foreign or inconsistent proof produces no new intent. Cart
+settlement still runs after the lease CAS and before the shared commit; the
+returned exact scope and previous/current status are validated, with rollback
+of Cart, journal and admission Outbox on rejection or timeout. No native Cart
+service/error imports remain at these two consumer sites.
+
+The Cart host runtime, atomic prepare handle, transport adapters and guest
+authorization boundary are distinct remaining cuts. Declaration counts remain
+71 owners / 44 ports / 97 public pairs / 9 owner-root pairs. Independent
+deployed Cart and PostgreSQL acceptance are not claimed. Verification pending.
+
+## Cart identity and marketplace snapshot public selection
+
+The checkout journal no longer constructs a native Cart identity reader from
+its own database. Fresh operation admission requires an explicit defining
+`CartCheckoutIdentityReadPort`, the same internal claim, exact tenant and
+Cart identity and a bounded two-second wait. Unbound or unavailable readers
+refuse new operations before a payment stamp, lease or journal/outbox write.
+Retained matching operation replay remains independent of live Cart access.
+
+The marketplace read and command requests and traits live in
+`rustok-cart-ports`. The unused duplicate list request was removed. The
+native admitted Cart checkout binding supplies both the identity reader and
+the marketplace snapshot reader together with the existing atomic handle.
+Commerce passes the reader explicitly to its only plan builder; no local
+snapshot factory or interchangeable setter remains. The read response proves
+tenant and Cart ID even for empty results. The shared portable validator
+rejects excess, duplicate and foreign line identities before adoption, and
+Commerce bounds the read to the advertised deadline. The owner still performs
+the same scoped storage read; its command and transaction authority is unchanged.
+
+This is one native composition cut, not independent deployed Cart acceptance.
+The selected host runtime/atomic handle and borrowed transaction participant
+cut remain open. The locked declaration table remains 71 owners / 44 ports /
+97 public pairs / 9 owner-root pairs.
+
+Verification: 724 distinct scoped Rust cases passed, including native Cart,
+portable Cart, 420 Commerce library, 37 checkout, 55 transport (two ignored),
+92 GraphQL, three remote consumer cases and three SQLite migration reconciliation smoke cases. The actual plan builder rejected
+a substituted empty scope and a stalled Cart provider with the typed timeout.
+The scoped admission regression refuses a new operation without any reader
+and replays the stored operation without a reader. All 112 source mutation
+fixtures, focused source guards, strict Cart FBA, architecture/table and
+remediation checks passed. The actual marketplace-financial server production
+library compiled (unrelated existing Product Flex warnings only), and the
+narrow SQLite migration reconciliation smoke passed all three cases.
+PostgreSQL/deployed-profile acceptance is not claimed.
+
+## Single guarded Cart checkout/promotion execution
+
+The direct `CartService` implementations of public checkout and promotion
+traits and their independent raw factories are deleted. The existing guarded
+Cart owner/lifecycle and promotion implementations remain the native
+authorities; registry/source smoke now points to those actual implementations.
+The older mutation-capable checkout snapshot trait, concrete adapter and
+unused complete-snapshot request are deleted. Its bounded read-only
+snapshot materialization and canonical hash remain internal to the atomic
+handle. Preparation materializes the exact native owner response directly,
+not a second read that could race a concurrent release; no projection
+hashing rules are changed.
+
+The admitted atomic handle is the sole bound checkout prepare path after the
+durable journal lease. The bound lifecycle adapter can only adopt an
+already-prepared checkout; direct begin without a prepared snapshot fails
+closed rather than calling another preparation path. Bound context is
+immutable even before preparation, with storefront context changes using
+the existing guarded command. The cached prepared snapshot proves exact
+tenant and cart before returning ownership or lifecycle state; a mismatch
+is classified as not found, never exposes another tenant's snapshot. The
+actual Cart integration scenario exercises a planless invalid price basis,
+locked recovery, bound begin refusal and all three cross-tenant cached
+reads/prepares. Owner error diagnostics are bounded; release uses
+the existing Cart release transition rather than the deleted snapshot
+adapter's abandonment path.
+
+The older native domain lifecycle fixture APIs remain for direct owner
+transaction tests. Selected host runtime, checkout identity, marketplace
+snapshot read and borrowed transaction participants are distinct follow-up
+cuts. Locked declaration inventory stays **71 / 44 / 97 / 9**; native Cart
+root is not yet gone.
+
+Verification: 717 distinct scoped Rust tests passed (two ignored), including
+32 Cart owner unit, 69 Cart service, two concurrency, one lifecycle serialization,
+10 portable Cart, 419 Commerce unit, 37 checkout, 55 mounted selected transport,
+and 92 GraphQL parity cases. All 129 source and registry regression fixtures
+passed, including nine canonical checkout source mutation checks and 78
+bounded public-error regressions. The focused Cart promotion/read/checkout
+guards, strict Cart FBA, declaration table, architecture and remediation
+checks passed. Marketplace-financial server production library compiled.
+The separate global ecommerce registry/runtime-smoke verifiers still report
+the known Inventory contract/trace drift. Unrelated Forum merge conflicts
+were not modified; no PostgreSQL or deployed-profile acceptance is claimed.
+
+
+## Cart portable pricing observation and read/write definitions
+
+The existing serialized pricing observation is now defined in Cart ports,
+including exact purpose, stored context, line identity and quote inputs,
+duplicate/quantity/money checks and the original guest fingerprint. Binding
+authorized guest evidence does not rebase contents or the update witness.
+The sole native Cart lock adapter reads existing Cart row(s) and supplies
+their exact typed projection to the shared proof. Removal remains a
+target-line observation and cannot authorize a priced mutation. No lock,
+tax/shipping transaction, pricing authority or guest admission semantics
+are moved out of the owner.
+
+The canonical money implementation and its tests move intact into the
+storage-free `rustok-money` platform kernel leaf, per the amended
+[canonical money owner ADR](../../../../DECISIONS/2026-10-07-canonical-money-owner.md).
+Native `rustok-core::money` reexports it; Cart ports use the leaf directly,
+without a duplicate currency table or Core/SeaORM dependency. The existing
+Cart storefront, checkout lifecycle and promotion traits and their requests
+are defined once in Cart ports; Commerce consumes those types directly.
+Native execution is unchanged; the existing direct CartService checkout/
+promotion implementations and older snapshot adapter must be consolidated
+with guarded/atomic composition before final root removal. Host runtime and
+transactional settlement participants still require the next owner cut.
+Locked declaration counts remain 71 owners / 44 ports / 97 public pairs /
+9 owner-root pairs.
+
+Verification: 719 scoped Rust cases passed (two ignored): 32 native Cart
+unit tests, 69 Cart integration tests, 10 portable Cart cases (including
+guest evidence no-rebase and wire round trip), 419 Commerce unit, 37
+checkout, 55 transport, 92 GraphQL and all five unchanged money kernel tests.
+All 42 Cart/registry source mutation cases, focused owner/read/promotion
+guards, strict FBA, architecture and declaration table, remediation and
+ADR governance passed. Marketplace-financial server production library
+compilation passed. The broad ecommerce registry check retains the
+pre-existing separate Inventory retirement execution-profile mismatch.
+Unrelated parallel Forum merge conflicts were not modified; no global
+diff-clean or PostgreSQL/deployed-profile acceptance is claimed.
+
+## Cart defining portable DTO and hypothetical context cut
+
+Existing Cart wire DTOs, typed status/fulfillment requirements, marketplace
+line shapes, prepared-checkout snapshot, pricing updates, scope and complete
+pricing plan now live in the existing `rustok-cart-ports` package. Owner
+runtime reexports the same definitions rather than maintaining copies.
+The pure context normalization, delivery-group identity and selection patch
+are moved together, so Commerce's hypothetical quote and native Cart's
+locked context transaction share the same semantics. The projection never
+recalculates saved money or acknowledges a write; explicit selection clear,
+group matching, overlap refusal and bounded validation remain intact.
+Unknown lifecycle status fails closed with a portable validation error, mapped
+at the native boundary. Commerce production callers import the defining DTOs.
+Native Cart read/write traits, pricing guard locked validation, host runtime
+composition and borrowed transaction participants are distinct remaining cuts.
+Locked declaration counts remain 71 owners / 44 ports / 97 public import pairs /
+9 owner-root pairs; Cart root is not yet removed.
+
+Verification: 713 distinct scoped Rust cases passed (two ignored), including
+35 native Cart unit cases, 69 Cart integration cases, six portable DTO/context
+tests, 419 Commerce unit cases, 37 checkout, 55 selected transport and 92
+GraphQL parity cases. All 17 Cart source mutations and focused atomic
+context, priced-write, GraphQL/pricing and fulfillment-requirement guards
+passed. Strict Cart FBA, declaration table, dependency architecture and
+remediation gate passed (the latter evaluated the moved tests in a temporary
+Git index without altering the working index). Marketplace-financial server
+production library check passed. The broad lifecycle source verifier still
+has five unrelated obsolete Fulfillment admin command markers; Cart markers
+pass. No new PostgreSQL/deployment acceptance is claimed.
+
+
+
+## Selected processed-event recovery and Commerce Payment root removal
+
+The independent `PaymentProviderEventReadPort` exposes a tenant-scoped
+point lookup and a trusted, bounded processed refund/chargeback worker page.
+The existing Payment journal remains the sole query owner. The native
+adapter enforces trusted context/deadline for exact lookup and bounded
+page time; both sides validate signature, processed state, normalized
+identity and strict timestamp/ID order. The consumer advances from the last
+source row before filtering Marketplace metadata, including a full page of
+non-Marketplace rows. A wrong tenant, event, delivery or missing authority
+leaves the saved operator failure unchanged. Live observer selection is
+independent and still executes before the processed checkpoint.
+
+The host composes both early worker and serving selections from the same
+optional registered capability; explicit withdrawal never creates another
+owner. The duplicate direct adapter sweep is removed; backfill alone
+maintains the adaptation-failure journal. Commerce removes its normal/build
+Payment root in both profiles, retaining only dev fixtures. Locked metadata
+and both Cargo trees confirm **71 owners / 44 ports / 97 public import pairs /
+9 owner-root pairs**. Existing module installation dependencies and historical
+schemas remain unchanged.
+
+Verification: 682 distinct scoped Rust tests passed (two ignored), including
+native SQLite keyset/tenant lookup, shared page proof, a full filtered worker
+page followed by an equal-timestamp candidate, and the actual operator
+failure row remaining unchanged for missing/foreign/unprocessed proof.
+All 140 source regression fixtures, focused Marketplace contract guard,
+strict Payment FBA, dependency/table guard and remediation gate passed.
+Production marketplace-financial server library compiled. The actual host
+selection regression was authored, not executed; no new PostgreSQL or
+deployed-profile acceptance is claimed.
+
+
+## Selected portable Payment provider-event observer
+
+The normalized webhook result, live callback context, apply error, observer
+trait and selected observer carrier are defined once in Payment ports.
+The native Payment domain applier still runs first; dispatch completes before
+the journal processed checkpoint in both ingress and recovery. This callback
+does not depend on historical processed status. The public proof checks
+non-nil scope and exact provider, delivery and replay identities before
+dispatch; direct Marketplace reversal callbacks use the same proof before
+the owner read and redact errors before persistence. The selected carrier
+stops on failure and preserves the original identity for retry. The host
+and worker share the defining carrier without a native Commerce observer.
+Historical event journal paging/operator lookup still import Payment's
+owner root; declaration counts remain 71 / 44 / 97 / 10.
+
+Verification: 676 distinct scoped Rust tests passed (two ignored), including
+the selected observer's exact identity refusal, stop-on-failure and repeat
+identity, and the direct Marketplace callback's bounded diagnostic. All 140
+source mutation/registry fixtures, focused observer/Marketplace source checks,
+strict Payment FBA and declaration-table validation passed. Production
+marketplace-financial server library check passed. The additional SQLite
+provider-event smoke repeat was queued but cancelled before compilation
+because parallel builds reduced free disk space to 12 GiB; no new PostgreSQL
+or deployed-profile acceptance is claimed.
+
+## Selected Marketplace Payment projection and normalized event snapshot
+
+The paid-event inbox, Order paid listener, processed-provider paid adapter
+and reversal/chargeback adapter no longer construct PaymentService. The
+Marketplace financial runtime carries the existing selected
+`PaymentAdminReadPort`; the early module event dispatcher and later
+HTTP/GraphQL composition use one resolver with explicit withdrawal ahead
+of retained bindings. The event listener, operator retry, backfill and
+worker share the selected reader. The native factory stays in host
+composition (and test fixtures). The processed provider paid adapter is an
+explicit ingress API into the same inbox; this slice does not mount a new
+webhook path or add a second financial executor.
+
+Both collection and refund responses pass their defining public scope
+validators. The paid inbox additionally proves the saved checkout/cart/
+Order identity, immutable snapshot-bound order plan, customer, currency,
+full captured amount and timestamp against the selected owner response
+before posting financial effects. A refund reversal must find the same
+completed refund in the selected collection; provider identity and exact
+reversal facts are checked before writing the inbox. Missing authority is
+bounded unavailability, substituted identity is a non-retryable conflict,
+and no provider error payload is persisted through this read boundary.
+
+Normalized `PaymentProviderEventSnapshot` and its existing status vocabulary
+now live in Payment ports, without raw webhook bytes or storage dependencies.
+No persisted status, idempotency key, or event schema was changed. Remaining
+native dependencies are the event observer contract and processed-event
+journal paging/recovery/operator reads; those are the next cut. Declaration
+inventory remains 71 owners / 44 ports / 97 public import pairs / 10
+owner-root dependencies.
+
+Locked offline marketplace-financial packet passed 674 distinct Rust tests
+(416 Commerce unit, two economics checkpoint, 37 checkout, 55 mounted
+transport, 92 GraphQL parity, one reversal recovery source, nine Order
+cancellation, 56 Payment owner and six Payment ports); two ignored. The
+selected read regressions exercise exact context, withdrawal, foreign tenant/
+ID/nested refund, bounded errors, a processed paid event with a substituted
+collection and a refund event whose collection cannot attest the same
+completed receipt (both refuse before any inbox write). 140 source mutations/
+registry fixtures, focused Marketplace/Payment guards, strict Payment FBA,
+scoped remediation and locked table pass. Marketplace-financial production
+server library compiled, including the common early/late selector. The
+server host selection regression was authored but not run. Seven
+checkout-schema SQLite provider-event immutability, inbox, recovery and
+replay smoke cases passed; 681 distinct Rust successes in total. Real
+PostgreSQL and deployed-provider acceptance remain separate.
+
+
+## Single selected Payment command authority
+
+The duplicate Commerce-native Payment orchestration service and its provider
+journal executor have been deleted. CodeGraph and repository-wide source
+search found no production callers; the one remaining test caller now writes
+its initial refund through the selected `PaymentAdminRefundCommandPort` and
+verifies the Order cancellation workflow adopts the exact saved refund and
+provider receipt, rather than repeating the effect. Native Payment admin
+collection and refund commands and the checkout execution/compensation
+capabilities remain the defining selected authorities. No new compatibility
+adapter, provider journal or alternative checkout executor was added.
+Provider cancellation and refund keys and existing journal metadata are
+unchanged. Seven unit regressions have moved from the deleted files to the
+actual Payment owner helpers and explicit refund key admission. The dead
+native Payment error adopter in the checkout admin controller was removed;
+the GraphQL reconciliation boundary maps selected PortError and refuses an
+automatic retry hint for an unknown/refund-reserved effect.
+
+Declaration counts remain 71 owners / 44 ports / 97 public pairs / 10
+owner-root because Marketplace provider event and financial recovery
+consumers still import the Payment root. The next boundary is those selected
+read/event/recovery capabilities.
+
+Locked offline packet passed 652 distinct Rust tests: 397 Commerce unit,
+37 checkout, 55 mounted selected transport, 92 GraphQL parity, nine Order
+cancellation, 56 Payment owner and six Payment ports. Two ignored. The
+selected refund replay test compares provider operation ID, provider result
+and completion timestamp before/after Order cancellation. The GraphQL test
+rejects a retryable hint on an unknown selected outcome without exposing its
+message. 115 provider/checkout/boundary source mutations and 25 ecommerce
+registry verifier fixtures passed. Source guards now examine actual defining
+owner commands and split public exports; the portable Fulfillment provider
+default constant and split Pricing implementation file references are
+resolved explicitly. The broader ecommerce registry verifier reaches the
+pre-existing Inventory retire-unallocated contract-test profile mismatch
+(`inventory.retire_unallocated_inventory_by_identity`); no missing remote
+execution evidence is fabricated. Strict Payment FBA lint, declaration
+table, architecture dependency guard and scoped remediation passed.
+The production marketplace-financial server library and native Order
+storefront SSR library compiled. Five checkout-schema SQLite migration
+cases passed (three reconciliation smoke and two uncertain provider
+operation cases), for 657 distinct Rust successes total. PostgreSQL and
+deployed-provider acceptance remain separate.
+
+
+## Selected first Payment collection binding
+
+The checkout journal no longer imports the Payment engine or makes a
+tenant-only collection existence lookup. The single selected authorization
+stage presents the public Payment response with the exact identity it used
+for authorization. The first binding is only admitted from PaymentReady to
+PaymentAuthorized: the journal checks the saved Order and Cart, immutable
+snapshot-bound order plan, customer/currency, full amount and collection
+scope using the defining Payment response validator. A bare collection UUID
+cannot grant a binding, including when it belongs to the same tenant.
+The conditional write can only fill the empty binding cell while the
+operation, lease, stage, Order and snapshot still match. Later stages may
+reassert the exact saved collection ID without reopening a native lookup.
+Provider response substitution or unverifiable binding requires
+reconciliation, not capture or automatic unwind; a database checkpoint
+failure retries the existing authorization identity. Existing pre-binding
+admission fences still work from the Cart and operation metadata.
+
+The removed native lookup had one caller (CodeGraph). Declaration counts
+remain 71 owners / 44 ports / 97 public pairs / 10 owner-root; the remaining
+Payment engine imports are provider operations/events and financial recovery,
+not the checkout journal.
+
+Locked offline verification: 651 Rust cases passed (403 Commerce unit,
+37 staged checkout, 55 selected transport, 92 GraphQL parity, nine Order
+cancellation, 49 Payment owner and six Payment ports); two ignored. The
+new selected authorization regression commits real native authorization,
+substitutes the cart identity in the response and verifies reconciliation
+at PaymentReady with no binding or capture. The direct checkpoint refuses
+bare UUIDs and missing binding, and a same-tenant distinct collection cannot
+replace the canonical saved binding. The bounded Payment reconciliation
+code is persisted rather than a generic pipeline code. 114 source mutation
+cases, focused direct guards, strict Payment FBA lint, scoped remediation
+and locked declaration table all passed. Marketplace-financial server
+production library and Order storefront SSR library compiled. The scoped
+checkout-schema SQLite reconciliation migration smoke passed all 3 cases
+(including the refusal of an unproven first bind before admission fencing),
+for 654 distinct Rust successes in total. No real deployed-provider or
+PostgreSQL acceptance claim.
+
+
+## Selected portable Payment admission and transactional journal fence
+
+The checkout and Payment now use one defining admission vocabulary from
+`rustok-payment-ports` backed by the unchanged event schema. The owner read
+carries a bounded PortContext and request; Payment checks the actual tenant,
+checkout operation and positive epoch before any extending claim. Explicit
+withdrawal is authoritative and cannot construct another Commerce reader;
+unwinding effects still do not consult admission. Generation zero denotes
+unobserved admission, not a separate executor: it can only be adopted into
+a proven current open epoch. The existing conditional claim semantics remain.
+
+The cart-scoped generation stamp moved out of the broad native Payment
+journal API into `CheckoutPaymentAdmissionFencePort<T>`. Only a host-selected
+local participant may borrow the actual checkout transaction. Commerce checks
+the scope-bound receipt before publishing AdmissionChanged; absent/failing/
+substituted receipts roll back the checkout transition, any provider stamp
+and its Outbox publication together. No separate commit or remote atomicity
+claim. Mounted REST, GraphQL, native storefront, completion, reconciliation
+and compensation/sweep share that selected authority. A completed operation
+or operator action receipt may still be read without granting write authority.
+The local journal no longer constructs PaymentProviderOperationJournal.
+Its first Payment collection binding now uses the selected authorization
+receipt described above; provider recovery/events remain the next cut.
+
+The declaration inventory remains 71 owners / 44 ports / 97 public pairs /
+10 owner-root. The portable Payment graph now imports the neutral event
+vocabulary, not any native Payment, SeaORM or SQLx. CodeGraph traced the
+former single stamp caller and the existing Commerce admission reader.
+Locked offline final scoped packet passed 650 distinct Rust cases (403
+Commerce unit, 36 staged checkout, 55 selected transport, 92 GraphQL
+parity, nine Order cancellation, 49 Payment owner and six ports); two
+ignored, no failures. Existing eight claim-rule tests retained at their
+original owner location; the defining ports additionally verify foreign
+tenant/operation and invalid generation. The selected fence test performs
+the actual Payment stamp before substituting a receipt and verifies both
+the stamp and checkout insert roll back without an admission event.
+Mounted compensation explicitly withdraws the fence over its earlier
+binding and verifies no Payment or Order call. 114 source mutations,
+focused direct guards, strict FBA, scoped remediation and locked declaration
+table passed. Marketplace-financial server production library and native Order storefront SSR library both compiled.
+Real server host selection regression authored, not run; PostgreSQL and
+deployed-provider acceptance remain separate.
+
+
+## Selected portable checkout Payment execution and compensation
+
+The existing execution and compensation traits, requests and CheckoutPaymentIdentity
+now live in the defining `rustok-payment-ports` package, without a second
+Commerce execution interface. The server host selects two independent optional
+capabilities; explicit withdrawal defeats stale bare references and a missing
+slot never manufactures another executor. Native factories alone own Payment
+persistence, provider registry/journal, checkout admission and replay. REST,
+GraphQL, the native storefront and completed checkout recovery use the same
+selection. Commerce no longer passes a native registry into the payment stage.
+The Order storefront SSR package no longer declares a direct Payment engine
+dependency. The existing compensation snapshot and absent-collection semantics
+are retained; a binding recorded in the checkout journal still requires an
+exact match, cancelled status and no captured amount.
+
+The portable checkout response proof validates exact tenant, cart, order,
+customer, currency, amount, operation and plan hash, nested collection scope,
+and immutable collection ID after prepare. Unverified authorization, capture
+or recovery is a reconciliation outcome, not permission to compensate or
+checkpoint a substituted collection. Known owner machine codes are preserved;
+unknown adapter text is not persisted or logged as a machine code. The
+provider journal keys and extending/compensating admission policies are unchanged.
+Native Payment remains for journal/event/recovery and provider state, not for
+constructing checkout executors in Commerce. Declaration counts remain
+71 owners / 44 ports / 97 public pairs / 10 owner roots.
+Locked offline scoped packet passed 649 distinct Rust cases (403 Commerce
+unit, 36 staged checkout, 55 selected transport, 92 GraphQL parity, nine
+Order cancellation, 49 Payment owner and five ports), two ignored, zero
+failures. The actual completed-checkout fixture verifies a substituted
+selected Payment ID is refused without a second write, and the mounted
+compensation fixture verifies withdrawal beats a stale object. 114 source
+mutations, focused direct guards, strict Payment FBA, locked declaration
+table and scoped remediation passed. The fresh HEAD had an unrelated
+unused Fulfillment-root import that prevented production Commerce
+compilation; the unused import was removed. Existing unrelated stale
+standalone Fulfillment typed-status / Payment local diagnostic source
+assertions are not claimed as passing. Production marketplace-financial
+server library and native Order storefront SSR library checks both passed. No real server-host integration,
+PostgreSQL or deployed external-provider acceptance is claimed.
+
 ## Portable selected Payment commands; single mounted admin implementation
 
 The collection create/reuse/status carrier and both administrative command

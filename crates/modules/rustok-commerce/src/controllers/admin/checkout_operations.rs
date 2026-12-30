@@ -21,7 +21,6 @@ use crate::{
     CheckoutReconciliationAction, CheckoutReconciliationActionRequest, CheckoutReconciliationError,
     CheckoutReconciliationOutcome, CheckoutReconciliationService,
 };
-use rustok_payment::error::PaymentError;
 
 const ADMIN_CHECKOUT_OPERATION_OWNER: &str = "rustok_commerce.admin_checkout_operation";
 const ADMIN_CHECKOUT_OPERATION_BOUNDARY: &str = "commerce_admin_checkout_operation_http";
@@ -400,6 +399,8 @@ pub async fn compensate_checkout_operation(
         runtime.checkout_inventory()?.reservation_port(),
         runtime.selected_order_compensation_port(),
         runtime.selected_payment_compensation_port(),
+        runtime.payment_admission_fence.clone(),
+        runtime.cart_transaction.clone(),
     );
     let operation = service
         .compensate(
@@ -553,6 +554,7 @@ pub async fn execute_checkout_reconciliation_action(
         runtime.payment_admin_read_port(),
         runtime.payment_admin_refund_command_port(),
         runtime.payment_admin_collection_command_port(),
+        runtime.payment_admission_fence.clone(),
     );
     let record = service
         .execute(
@@ -718,12 +720,20 @@ pub async fn sweep_checkout_compensations(
                 "Checkout Payment compensation is temporarily unavailable",
             )
         })?;
+    let cart_transaction = runtime.cart_transaction.clone().ok_or_else(|| {
+        HttpError::service_unavailable(
+            "checkout_cart_settlement_unavailable",
+            "Checkout Cart settlement is temporarily unavailable",
+        )
+    })?;
     let report = crate::CheckoutCompensationSweepService::new(
         runtime.db_clone(),
         runtime.event_bus(),
         runtime.checkout_inventory()?.reservation_port(),
         order_port,
         payment_port,
+        runtime.payment_admission_fence.clone(),
+        Some(cart_transaction),
     )
     .run(
         tenant.id,
@@ -1013,6 +1023,16 @@ fn checkout_operation_error_policy(
             "The Order owner could not confirm the checkout identity",
             "order_owner_read",
         ),
+        CheckoutOperationError::PaymentAdmissionFence { retryable } => (
+            if *retryable {
+                StatusCode::SERVICE_UNAVAILABLE
+            } else {
+                StatusCode::BAD_GATEWAY
+            },
+            "checkout_payment_admission_fence_unverified",
+            "Payment could not confirm the checkout admission transition",
+            "payment_admission_fence",
+        ),
         CheckoutOperationError::Database(_) => (
             StatusCode::INTERNAL_SERVER_ERROR,
             "internal_error",
@@ -1043,19 +1063,6 @@ fn adopt_reservation_error_identity(
 ) {
     if let CheckoutInventoryReservationError::NotFound(id) = error {
         context.reservation_id = Some(*id);
-    }
-}
-
-#[allow(dead_code)]
-fn adopt_payment_error_identity(
-    context: &mut AdminCheckoutOperationErrorContext,
-    error: &PaymentError,
-) {
-    match error {
-        PaymentError::PaymentCollectionNotFound(id) => context.payment_collection_id = Some(*id),
-        PaymentError::PaymentNotFound(id) => context.payment_id = Some(*id),
-        PaymentError::RefundNotFound(id) => context.refund_id = Some(*id),
-        _ => {}
     }
 }
 
@@ -1170,6 +1177,19 @@ fn map_compensation_error(
                     "missing_payment_owner",
                 ),
                 "rustok_payment.checkout_compensation",
+            )
+        }
+        CheckoutCompensationError::Boundary { code, .. }
+            if code == "checkout.cart_transaction_provider_missing" =>
+        {
+            (
+                (
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "checkout_cart_settlement_unavailable",
+                    "Checkout Cart settlement is temporarily unavailable",
+                    "missing_cart_owner",
+                ),
+                "rustok_cart.checkout_compensation",
             )
         }
         CheckoutCompensationError::Boundary {

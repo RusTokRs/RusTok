@@ -128,7 +128,7 @@ mod cart_context_boundary {
 mod cart_storefront_owner_boundary {
     use std::sync::Arc;
 
-    use ::rustok_cart::{
+    use ::rustok_cart_ports::{
         CartContextUpdateRequest, CartStorefrontAddLineItemRequest, CartStorefrontCreateRequest,
         CartStorefrontLineItemPricingRequest, CartStorefrontPort, CartStorefrontReadRequest,
         CartStorefrontRemoveLineItemRequest, CartStorefrontRepriceRequest,
@@ -617,10 +617,6 @@ pub(crate) use pricing_read_owner_boundary::contextual_pricing_read_port;
 
 mod rustok_cart_shim {
     pub(crate) use super::cart_storefront_owner_boundary::contextual_cart_storefront_port;
-    pub use ::rustok_cart::{
-        CartLineFulfillmentRequirement, CartPricingContextGuard, CartStorefrontCreateRequest,
-        CartStorefrontReadRequest, CartStorefrontRemoveLineItemRequest,
-    };
 }
 
 mod rustok_pricing_shim {

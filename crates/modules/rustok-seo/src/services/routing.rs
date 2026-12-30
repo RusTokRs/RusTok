@@ -1267,7 +1267,7 @@ mod tests {
             .expect("forum category should be created");
         CategoryService::new(db.clone())
             .get_with_locale_fallback(
-                tenant_id,
+                rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
                 SecurityContext::system(),
                 category.id,
                 "en",

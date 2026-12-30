@@ -86,6 +86,79 @@ pub(crate) fn ensure_marketplace_financial_runtime(
     server.shared_get_or_insert(runtime)
 }
 
+#[cfg(all(feature = "mod-commerce", feature = "mod-payment"))]
+pub(crate) type SelectedPaymentAdminRead =
+    std::sync::Arc<dyn rustok_payment_ports::PaymentAdminReadPort>;
+
+/// One selection rule for early event listeners and later HTTP/GraphQL hosts.
+#[cfg(all(feature = "mod-commerce", feature = "mod-payment"))]
+pub(crate) fn select_payment_admin_read(
+    server: &ServerRuntimeContext,
+    enabled: bool,
+    local: Option<Option<SelectedPaymentAdminRead>>,
+) -> Option<SelectedPaymentAdminRead> {
+    use rustok_commerce::graphql_runtime::CommercePaymentReadRuntime;
+    use rustok_payment_ports::{PaymentAdminReadRuntime, PaymentCommerceBinding};
+    type Read = SelectedPaymentAdminRead;
+    if !enabled {
+        return None;
+    }
+    local
+        .or_else(|| server.shared_get::<Option<Read>>())
+        .or_else(|| {
+            server
+                .shared_get::<PaymentCommerceBinding>()
+                .and_then(|binding| binding.admin_read())
+                .map(Some)
+        })
+        .or_else(|| server.shared_get::<Read>().map(Some))
+        .or_else(|| {
+            server
+                .shared_get::<PaymentAdminReadRuntime>()
+                .map(|runtime| runtime.selected_read_port())
+        })
+        .or_else(|| {
+            server
+                .shared_get::<CommercePaymentReadRuntime>()
+                .map(|runtime| runtime.selected_admin_read_port())
+        })
+        .unwrap_or_else(|| {
+            Some(rustok_payment::in_process_payment_admin_read_port(
+                server.db_clone(),
+            ))
+        })
+}
+
+#[cfg(feature = "commerce-marketplace-financial")]
+pub(crate) type SelectedPaymentEventRead =
+    std::sync::Arc<dyn rustok_payment_ports::PaymentProviderEventReadPort>;
+
+#[cfg(feature = "commerce-marketplace-financial")]
+pub(crate) fn select_payment_event_read(
+    server: &ServerRuntimeContext,
+    enabled: bool,
+    local: Option<Option<SelectedPaymentEventRead>>,
+) -> Option<SelectedPaymentEventRead> {
+    use rustok_payment_ports::PaymentCommerceBinding;
+    if !enabled {
+        return None;
+    }
+    local
+        .or_else(|| server.shared_get::<Option<SelectedPaymentEventRead>>())
+        .or_else(|| {
+            server
+                .shared_get::<PaymentCommerceBinding>()
+                .and_then(|b| b.provider_event_read())
+                .map(Some)
+        })
+        .or_else(|| server.shared_get::<SelectedPaymentEventRead>().map(Some))
+        .unwrap_or_else(|| {
+            Some(rustok_payment::in_process_payment_provider_event_read_port(
+                server.db_clone(),
+            ))
+        })
+}
+
 /// Attach the host-composed commerce provider registries and owner runtimes to a capability
 /// runtime.
 ///
@@ -138,40 +211,133 @@ pub fn attach_commerce_provider_registries(
         }
     };
 
-    #[cfg(all(feature = "mod-commerce", feature = "mod-payment"))]
-    let host =
-        {
-            use rustok_payment::{
-                CheckoutPaymentCompensationPort, InProcessCheckoutPaymentCompensationPort,
-                providers::PaymentProviderRegistry,
-            };
-            use std::sync::Arc;
-
-            let port =
-                host.shared_get::<Arc<dyn CheckoutPaymentCompensationPort>>()
-                    .or_else(|| server.shared_get::<Arc<dyn CheckoutPaymentCompensationPort>>())
-                    .or_else(|| {
-                        host.shared_get::<PaymentProviderRegistry>().map(|registry| {
-                    Arc::new(InProcessCheckoutPaymentCompensationPort::with_provider_registry(
-                        server.db_clone(),
-                        registry,
-                    )) as Arc<dyn CheckoutPaymentCompensationPort>
-                })
-                    });
-            match port {
-                Some(port) => {
-                    server.shared_insert(port.clone());
-                    host.with_shared_value(port)
-                }
-                None => host,
-            }
+    #[cfg(all(feature = "mod-commerce", feature = "mod-cart"))]
+    let host = {
+        type Transaction = rustok_commerce::CheckoutCartTransaction;
+        let enabled = host
+            .shared_get::<rustok_core::ModuleRegistry>()
+            .or_else(|| server.shared_get::<rustok_core::ModuleRegistry>())
+            .is_none_or(|registry| registry.contains("cart"));
+        let selected = if enabled {
+            host.shared_get::<Option<Transaction>>()
+                .or_else(|| host.shared_get::<Transaction>().map(Some))
+                .or_else(|| server.shared_get::<Option<Transaction>>())
+                .or_else(|| server.shared_get::<Transaction>().map(Some))
+                .unwrap_or_else(|| Some(rustok_cart::in_process_cart_checkout_transaction_port()))
+        } else {
+            None
         };
+        host.with_shared_value(selected)
+    };
+
+    #[cfg(all(feature = "mod-commerce", feature = "mod-payment"))]
+    let host = {
+        type Fence = std::sync::Arc<
+            dyn rustok_payment_ports::CheckoutPaymentAdmissionFencePort<
+                    sea_orm::DatabaseTransaction,
+                >,
+        >;
+        let enabled = host
+            .shared_get::<rustok_core::ModuleRegistry>()
+            .or_else(|| server.shared_get::<rustok_core::ModuleRegistry>())
+            .is_none_or(|registry| registry.contains("payment"));
+        let selected = if enabled {
+            host.shared_get::<Option<Fence>>()
+                .or_else(|| host.shared_get::<Fence>().map(Some))
+                .or_else(|| server.shared_get::<Option<Fence>>())
+                .or_else(|| server.shared_get::<Fence>().map(Some))
+                .unwrap_or_else(|| {
+                    Some(rustok_payment::in_process_checkout_payment_admission_fence_port())
+                })
+        } else {
+            None
+        };
+        host.with_shared_value(selected)
+    };
+
+    // The reverse Commerce-owned admission reader is selected independently.
+    // An explicitly withheld reader is represented by an unavailable port
+    // when composing native Payment commands so cancellation/refund can unwind.
+    #[cfg(all(feature = "mod-commerce", feature = "mod-payment"))]
+    let selected_checkout_admission = {
+        type Admission = std::sync::Arc<dyn rustok_payment_ports::CheckoutExecutionAdmissionPort>;
+        let enabled = host
+            .shared_get::<rustok_core::ModuleRegistry>()
+            .or_else(|| server.shared_get::<rustok_core::ModuleRegistry>())
+            .is_none_or(|registry| registry.contains("commerce"));
+        if enabled {
+            host.shared_get::<Option<Admission>>()
+                .or_else(|| host.shared_get::<Admission>().map(Some))
+                .or_else(|| server.shared_get::<Option<Admission>>())
+                .or_else(|| server.shared_get::<Admission>().map(Some))
+                .unwrap_or_else(|| {
+                    Some(rustok_commerce::checkout_execution_admission_port(
+                        server.db_clone(),
+                    ))
+                })
+        } else {
+            None
+        }
+    };
+    #[cfg(all(feature = "mod-commerce", feature = "mod-payment"))]
+    let host = host.with_shared_value(selected_checkout_admission.clone());
+    #[cfg(all(feature = "mod-commerce", feature = "mod-payment"))]
+    let checkout_admission = selected_checkout_admission.unwrap_or_else(|| {
+        std::sync::Arc::new(rustok_payment_ports::UnavailableCheckoutExecutionAdmissionPort)
+    });
 
     #[cfg(all(feature = "mod-commerce", feature = "mod-payment"))]
     let payment_bindings = host
         .shared_get::<rustok_payment_ports::PaymentCommerceBinding>()
         .unwrap_or_default();
 
+    #[cfg(all(feature = "mod-commerce", feature = "mod-payment"))]
+    let host = {
+        use rustok_payment_ports::CheckoutPaymentExecutionPort;
+        type Selected = std::sync::Arc<dyn CheckoutPaymentExecutionPort>;
+        let enabled = host
+            .shared_get::<rustok_core::ModuleRegistry>()
+            .or_else(|| server.shared_get::<rustok_core::ModuleRegistry>())
+            .is_none_or(|registry| registry.contains("payment"));
+        let selected = if enabled {
+            host.shared_get::<Option<Selected>>()
+                .or_else(|| payment_bindings.checkout_execution().map(Some))
+                .or_else(|| host.shared_get::<Selected>().map(Some))
+                .or_else(|| server.shared_get::<Option<Selected>>())
+                .or_else(|| server.shared_get::<rustok_payment_ports::PaymentCommerceBinding>()
+                    .and_then(|binding| binding.checkout_execution()).map(Some))
+                .or_else(|| server.shared_get::<Selected>().map(Some))
+                .unwrap_or_else(|| host.shared_get::<rustok_payment::providers::PaymentProviderRegistry>()
+                    .map(|registry| std::sync::Arc::new(rustok_payment::InProcessCheckoutPaymentExecutionPort::with_provider_registry(server.db_clone(), registry, checkout_admission.clone())) as Selected))
+        } else {
+            None
+        };
+        host.with_shared_value(selected)
+    };
+
+    #[cfg(all(feature = "mod-commerce", feature = "mod-payment"))]
+    let host = {
+        use rustok_payment_ports::CheckoutPaymentCompensationPort;
+        type Selected = std::sync::Arc<dyn CheckoutPaymentCompensationPort>;
+        let enabled = host
+            .shared_get::<rustok_core::ModuleRegistry>()
+            .or_else(|| server.shared_get::<rustok_core::ModuleRegistry>())
+            .is_none_or(|registry| registry.contains("payment"));
+        let selected = if enabled {
+            host.shared_get::<Option<Selected>>()
+                .or_else(|| payment_bindings.checkout_compensation().map(Some))
+                .or_else(|| host.shared_get::<Selected>().map(Some))
+                .or_else(|| server.shared_get::<Option<Selected>>())
+                .or_else(|| server.shared_get::<rustok_payment_ports::PaymentCommerceBinding>()
+                    .and_then(|binding| binding.checkout_compensation()).map(Some))
+                .or_else(|| server.shared_get::<Selected>().map(Some))
+                .unwrap_or_else(|| host.shared_get::<rustok_payment::providers::PaymentProviderRegistry>()
+                    .map(|registry| std::sync::Arc::new(rustok_payment::InProcessCheckoutPaymentCompensationPort::with_provider_registry(server.db_clone(), registry)) as Selected))
+        } else {
+            None
+        };
+        host.with_shared_value(selected)
+    };
     #[cfg(all(feature = "mod-commerce", feature = "mod-payment"))]
     let host = {
         use rustok_commerce::graphql_runtime::CommercePaymentCommandRuntime;
@@ -289,44 +455,19 @@ pub fn attach_commerce_provider_registries(
             .shared_get::<rustok_core::ModuleRegistry>()
             .or_else(|| server.shared_get::<rustok_core::ModuleRegistry>())
             .is_none_or(|registry| registry.contains("payment"));
-        let selected = if enabled {
-            host.shared_get::<Option<Read>>()
-                .or_else(|| payment_bindings.admin_read().map(Some))
-                .or_else(|| host.shared_get::<Read>().map(Some))
-                .or_else(|| {
-                    host.shared_get::<PaymentAdminReadRuntime>()
-                        .map(|runtime| runtime.selected_read_port())
-                })
-                .or_else(|| {
-                    host.shared_get::<CommercePaymentReadRuntime>()
-                        .map(|runtime| runtime.selected_admin_read_port())
-                })
-                .or_else(|| server.shared_get::<Option<Read>>())
-                .or_else(|| {
-                    server
-                        .shared_get::<rustok_payment_ports::PaymentCommerceBinding>()
-                        .and_then(|binding| binding.admin_read())
-                        .map(Some)
-                })
-                .or_else(|| server.shared_get::<Read>().map(Some))
-                .or_else(|| {
-                    server
-                        .shared_get::<PaymentAdminReadRuntime>()
-                        .map(|runtime| runtime.selected_read_port())
-                })
-                .or_else(|| {
-                    server
-                        .shared_get::<CommercePaymentReadRuntime>()
-                        .map(|runtime| runtime.selected_admin_read_port())
-                })
-                .unwrap_or_else(|| {
-                    Some(rustok_payment::in_process_payment_admin_read_port(
-                        server.db_clone(),
-                    ))
-                })
-        } else {
-            None
-        };
+        let local = host
+            .shared_get::<Option<Read>>()
+            .or_else(|| payment_bindings.admin_read().map(Some))
+            .or_else(|| host.shared_get::<Read>().map(Some))
+            .or_else(|| {
+                host.shared_get::<PaymentAdminReadRuntime>()
+                    .map(|runtime| runtime.selected_read_port())
+            })
+            .or_else(|| {
+                host.shared_get::<CommercePaymentReadRuntime>()
+                    .map(|runtime| runtime.selected_admin_read_port())
+            });
+        let selected = select_payment_admin_read(server, enabled, local);
         let runtime = selected
             .clone()
             .map(PaymentAdminReadRuntime::new)
@@ -435,9 +576,7 @@ pub fn attach_commerce_provider_registries(
                             rustok_payment::in_process_payment_admin_collection_command_port(
                                 server.db_clone(),
                                 registry,
-                                rustok_commerce::checkout_execution_admission_port(
-                                    server.db_clone(),
-                                ),
+                                checkout_admission.clone(),
                             )
                         })
                 })
@@ -989,6 +1128,19 @@ pub fn attach_commerce_provider_registries(
         host.with_shared_value(selected).with_shared_value(runtime)
     };
 
+    #[cfg(feature = "commerce-marketplace-financial")]
+    let host = {
+        let enabled = host
+            .shared_get::<rustok_core::ModuleRegistry>()
+            .or_else(|| server.shared_get::<rustok_core::ModuleRegistry>())
+            .is_none_or(|registry| registry.contains("commerce") && registry.contains("payment"))
+            && !server.settings().runtime.is_registry_only();
+        let local = host
+            .shared_get::<Option<SelectedPaymentEventRead>>()
+            .or_else(|| payment_bindings.provider_event_read().map(Some))
+            .or_else(|| host.shared_get::<SelectedPaymentEventRead>().map(Some));
+        host.with_shared_value(select_payment_event_read(server, enabled, local))
+    };
     #[cfg(all(feature = "commerce-marketplace-financial", feature = "mod-payment"))]
     let host_financial_override = host
         .shared_get::<rustok_commerce::MarketplaceFinancialRuntime>()
@@ -1004,7 +1156,19 @@ pub fn attach_commerce_provider_registries(
             .is_some()
         || host
             .shared_get::<rustok_marketplace_ports::MarketplaceFinancialProviderRuntime>()
-            .is_some();
+            .is_some()
+        || server
+            .shared_get::<rustok_commerce::MarketplaceFinancialRuntime>()
+            .is_some_and(|runtime| {
+                let selected = host
+                    .shared_get::<Option<SelectedPaymentAdminRead>>()
+                    .flatten();
+                match (runtime.selected_payment_read(), selected) {
+                    (Some(left), Some(right)) => !std::sync::Arc::ptr_eq(&left, &right),
+                    (None, None) => false,
+                    _ => true,
+                }
+            });
     #[cfg(feature = "commerce-marketplace-financial")]
     let host = {
         // Host override wins; a host-selected Allocation does not inherit a stale
@@ -1026,7 +1190,9 @@ pub fn attach_commerce_provider_registries(
                 // A host Allocation override never captures a cached Commission provider from another binding.
                 Some(compose_marketplace_financial_runtime(server.db_clone(), allocation, host_commission, host_ledger, host_financial))
             })
-            .unwrap_or_else(|| ensure_marketplace_financial_runtime(server));
+            .unwrap_or_else(|| ensure_marketplace_financial_runtime(server))
+            .with_payment_read(host.shared_get::<Option<SelectedPaymentAdminRead>>().flatten())
+            .with_payment_event_read(host.shared_get::<Option<SelectedPaymentEventRead>>().flatten());
         // Expose the same pair that is bound to checkout. A command-only external
         // override remains command-only; never fabricate a native read side for it.
         let host = match runtime.ledger_runtime() {
@@ -2374,12 +2540,12 @@ pub fn attach_commerce_provider_registries(
     #[cfg(all(feature = "commerce-marketplace-financial", feature = "mod-payment"))]
     let host = {
         let observers = host
-            .shared_get::<rustok_payment::PaymentProviderEventObservers>()
+            .shared_get::<rustok_payment_ports::PaymentProviderEventObservers>()
             .or_else(|| {
                 if host_financial_override {
                     None
                 } else {
-                    server.shared_get::<rustok_payment::PaymentProviderEventObservers>()
+                    server.shared_get::<rustok_payment_ports::PaymentProviderEventObservers>()
                 }
             })
             .or_else(|| {
@@ -2614,6 +2780,70 @@ mod tests {
             assert!(Arc::ptr_eq(
                 &selected_refund,
                 &chosen.selected_refund_command_port().unwrap()
+            ));
+            type Fence = std::sync::Arc<
+                dyn rustok_payment_ports::CheckoutPaymentAdmissionFencePort<
+                        sea_orm::DatabaseTransaction,
+                    >,
+            >;
+            type Admission =
+                std::sync::Arc<dyn rustok_payment_ports::CheckoutExecutionAdmissionPort>;
+            let stored_fence = withheld.shared_get::<Option<Fence>>().flatten().unwrap();
+            let stored_admission = withheld
+                .shared_get::<Option<Admission>>()
+                .flatten()
+                .unwrap();
+            let withheld_fence = attach_commerce_provider_registries(
+                withheld
+                    .clone()
+                    .with_shared_value(stored_fence)
+                    .with_shared_value(None::<Fence>),
+                &server,
+            )
+            .unwrap();
+            assert!(
+                withheld_fence
+                    .shared_get::<Option<Fence>>()
+                    .unwrap()
+                    .is_none()
+            );
+            assert!(std::sync::Arc::ptr_eq(
+                &withheld_fence
+                    .shared_get::<Option<Admission>>()
+                    .flatten()
+                    .unwrap(),
+                &stored_admission
+            ));
+
+            type Execution = Arc<dyn rustok_payment_ports::CheckoutPaymentExecutionPort>;
+            type Compensation = Arc<dyn rustok_payment_ports::CheckoutPaymentCompensationPort>;
+            let execution = withheld
+                .shared_get::<Option<Execution>>()
+                .flatten()
+                .unwrap();
+            let compensation = withheld
+                .shared_get::<Option<Compensation>>()
+                .flatten()
+                .unwrap();
+            let disabled = attach_commerce_provider_registries(
+                withheld
+                    .with_shared_value(execution)
+                    .with_shared_value(None::<Execution>),
+                &server,
+            )
+            .unwrap();
+            assert!(
+                disabled
+                    .shared_get::<Option<Execution>>()
+                    .unwrap()
+                    .is_none()
+            );
+            assert!(Arc::ptr_eq(
+                &disabled
+                    .shared_get::<Option<Compensation>>()
+                    .flatten()
+                    .unwrap(),
+                &compensation
             ));
         }
     }

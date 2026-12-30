@@ -13,11 +13,13 @@ const repository = path.resolve(
   "../..",
 );
 export const sourceFiles = {
-  ports: "crates/modules/rustok-cart/src/ports.rs",
+  ports: "crates/modules/rustok-cart/ports/src/cart_contracts.rs",
+  nativePorts: "crates/modules/rustok-cart/src/ports.rs",
   owner: "crates/modules/rustok-cart/src/owner_ports.rs",
   guarded: "crates/modules/rustok-cart/src/guarded_ports.rs",
   context: "crates/modules/rustok-cart/src/services/cart/context.rs",
-  types: "crates/modules/rustok-cart/src/services/cart/types.rs",
+  types: "crates/modules/rustok-cart/ports/src/pricing.rs",
+  projection: "crates/modules/rustok-cart/ports/src/context_projection.rs",
   pricing: "crates/modules/rustok-cart/src/services/cart/pricing.rs",
   guard: "crates/modules/rustok-cart/src/pricing_context_guard.rs",
   helpers: "crates/modules/rustok-cart/src/services/cart/helpers.rs",
@@ -84,7 +86,7 @@ export function verifyCartContextPricingAtomicity({ root = repository } = {}) {
     "CartStorefrontContextUpdateRequest",
     "CartCheckoutContextUpdateRequest",
   ])
-    for (const key of ["ports", "owner", "guarded", "lib"])
+    for (const key of ["ports", "nativePorts", "owner", "guarded", "lib"])
       forbid(sources[key], retired, "no parallel context request aliases");
   for (const type of [
     "CartContextPricing",
@@ -96,7 +98,7 @@ export function verifyCartContextPricingAtomicity({ root = repository } = {}) {
     "pub enum CartContextPricing",
     "Preserve",
     "Reprice(CartContextPricingPlan)",
-    "pub scope: crate::CartPricingScope",
+    "pub scope: CartPricingScope",
     "pub updates: Vec<CartLineItemPricingUpdate>",
   ])
     require(sources.types, marker, "explicit complete price plan");
@@ -142,7 +144,7 @@ export function verifyCartContextPricingAtomicity({ root = repository } = {}) {
     "for line in lines",
     "validate all coverage/quantities before any line write",
   );
-  const basis = body(sources.guard, "same_price_basis");
+  const basis = body(sources.types, "same_price_basis");
   for (const field of [
     "currency_code",
     "region_id",
@@ -157,17 +159,17 @@ export function verifyCartContextPricingAtomicity({ root = repository } = {}) {
     "country belongs to current tax/shipping, not an invented Pricing selector",
   );
   require(body(
-    sources.context,
+    sources.projection,
     "normalize_context_input",
   ), "selection.validate()", "bounded nested input validation");
-  const projection = body(sources.context, "project_context");
+  const projection = body(sources.projection, "project_context");
   require(projection, "resolve_shipping_selection_patch(", "owner-normalized hypothetical shipping context");
   forbid(
     projection,
     ".update(",
     "projection is not an acknowledgement or write",
   );
-  const shipping = body(sources.helpers, "resolve_shipping_selection_patch");
+  const shipping = body(sources.projection, "resolve_shipping_selection_patch");
   require(shipping, "selected_keys.insert(key.clone())", "reject overlapping resolved groups");
   for (const old of [
     ".or(cart.selected_shipping_option_id)",
@@ -307,17 +309,15 @@ export function verifyCartContextPricingAtomicity({ root = repository } = {}) {
     sources.checkout,
     "prepare_checkout_with_pricing",
   ), "ensure_preserved_price_basis(", "planless atomic prepare cannot change unit-price basis");
-  const snapshot = body(
-    sources.snapshot.slice(
-      sources.snapshot.indexOf(
-        "impl CartCheckoutPort for InProcessCartCheckoutPort",
-      ),
-    ),
-    "prepare_checkout",
-  );
-  require(snapshot, ".prepare_checkout(tenant_id, request)", "snapshot adapter delegates atomic owner prepare");
+  const snapshot = body(sources.snapshot, "read_checkout_snapshot");
+  require(snapshot, ".and_then(snapshot_from_cart)", "read-only frozen snapshot projection");
+  for (const marker of [".begin_checkout(", ".update_context(", ".prepare_checkout("])
+    forbid(snapshot, marker, "no mutable snapshot adapter");
+  const boundPrepare = body(sources.atomic, "prepare_bound_cart");
+  require(boundPrepare, ".prepare_checkout_with_pricing(", "one atomic owner prepare");
   for (const marker of [".begin_checkout(", ".update_context("])
-    forbid(snapshot, marker, "no split snapshot preparation");
+    forbid(boundPrepare, marker, "no split context/lifecycle preparation");
+  forbid(body(sources.atomic, "begin_cart_checkout"), "prepare_bound_cart(", "durable handle is sole preparation entry");
   require(body(
     sources.atomic,
     "update_cart_checkout_context",

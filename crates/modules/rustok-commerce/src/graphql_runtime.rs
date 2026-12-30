@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use async_graphql::{Context, ErrorExtensions};
 use rustok_api::{AuthContext, RequestContext, graphql::GraphqlRuntimeInputs};
-use rustok_cart::CartStorefrontPort;
+use rustok_cart_ports::CartStorefrontPort;
 #[cfg(test)]
 use rustok_fulfillment::in_process_shipping_option_read_port;
 use rustok_fulfillment_ports::{
@@ -15,7 +15,6 @@ use rustok_order_ports::{
     OrderAdminCommandPort, OrderAdminCommandRuntime, OrderPostOrderCommandPort,
     OrderPostOrderCommandRuntime,
 };
-use rustok_payment::providers::PaymentProviderRegistry;
 #[cfg(test)]
 use rustok_product::{ProductCatalogCommandRuntime, ProductCatalogReadRuntime};
 use sea_orm::DatabaseConnection;
@@ -765,6 +764,107 @@ fn selected_return_restock_from_context(
         .unwrap_or_else(|| ctx.data_opt::<Restock>().cloned())
 }
 
+type SelectedPaymentExecution = Arc<dyn rustok_payment_ports::CheckoutPaymentExecutionPort>;
+pub(crate) fn selected_checkout_payment_execution_from_host(
+    host: &rustok_api::HostRuntimeContext,
+) -> Option<SelectedPaymentExecution> {
+    if let Some(selected) = host.shared_get::<Option<SelectedPaymentExecution>>() {
+        return selected;
+    }
+    host.shared_get::<rustok_payment_ports::PaymentCommerceBinding>()
+        .and_then(|binding| binding.checkout_execution())
+        .or_else(|| host.shared_get::<SelectedPaymentExecution>())
+}
+pub(crate) fn selected_checkout_payment_execution_from_context(
+    ctx: &Context<'_>,
+) -> Option<SelectedPaymentExecution> {
+    if let Some(mounted) = ctx.data_opt::<CommerceGraphqlRuntimeData>() {
+        return mounted.payment_execution_port.clone();
+    }
+    if let Some(inputs) = ctx.data_opt::<GraphqlRuntimeInputs>() {
+        return selected_checkout_payment_execution_from_host(inputs.host());
+    }
+    if let Some(selected) = ctx.data_opt::<Option<SelectedPaymentExecution>>() {
+        return selected.clone();
+    }
+    ctx.data_opt::<rustok_payment_ports::PaymentCommerceBinding>()
+        .and_then(|binding| binding.checkout_execution())
+        .or_else(|| ctx.data_opt::<SelectedPaymentExecution>().cloned())
+}
+
+pub(crate) fn selected_checkout_cart_transaction_from_host(
+    host: &rustok_api::HostRuntimeContext,
+) -> Option<crate::CheckoutCartTransaction> {
+    host.shared_get::<Option<crate::CheckoutCartTransaction>>()
+        .unwrap_or_else(|| host.shared_get::<crate::CheckoutCartTransaction>())
+}
+
+pub(crate) fn selected_checkout_cart_transaction_from_context(
+    ctx: &Context<'_>,
+) -> Option<crate::CheckoutCartTransaction> {
+    if let Some(mounted) = ctx.data_opt::<CommerceGraphqlRuntimeData>() {
+        return mounted.cart_transaction.clone();
+    }
+    if let Some(inputs) = ctx.data_opt::<GraphqlRuntimeInputs>() {
+        return selected_checkout_cart_transaction_from_host(inputs.host());
+    }
+    if let Some(selected) = ctx.data_opt::<Option<crate::CheckoutCartTransaction>>() {
+        return selected.clone();
+    }
+    ctx.data_opt::<crate::CheckoutCartTransaction>().cloned()
+}
+
+pub(crate) fn selected_checkout_payment_admission_fence_from_host(
+    host: &rustok_api::HostRuntimeContext,
+) -> Option<crate::CheckoutPaymentAdmissionFence> {
+    host.shared_get::<Option<crate::CheckoutPaymentAdmissionFence>>()
+        .unwrap_or_else(|| host.shared_get::<crate::CheckoutPaymentAdmissionFence>())
+}
+
+pub(crate) fn selected_checkout_payment_admission_fence_from_context(
+    ctx: &Context<'_>,
+) -> Option<crate::CheckoutPaymentAdmissionFence> {
+    if let Some(mounted) = ctx.data_opt::<CommerceGraphqlRuntimeData>() {
+        return mounted.payment_admission_fence.clone();
+    }
+    if let Some(inputs) = ctx.data_opt::<GraphqlRuntimeInputs>() {
+        return selected_checkout_payment_admission_fence_from_host(inputs.host());
+    }
+    if let Some(selected) = ctx.data_opt::<Option<crate::CheckoutPaymentAdmissionFence>>() {
+        return selected.clone();
+    }
+    ctx.data_opt::<crate::CheckoutPaymentAdmissionFence>()
+        .cloned()
+}
+
+type SelectedPaymentCompensation = Arc<dyn rustok_payment_ports::CheckoutPaymentCompensationPort>;
+pub(crate) fn selected_checkout_payment_compensation_from_host(
+    host: &rustok_api::HostRuntimeContext,
+) -> Option<SelectedPaymentCompensation> {
+    if let Some(selected) = host.shared_get::<Option<SelectedPaymentCompensation>>() {
+        return selected;
+    }
+    host.shared_get::<rustok_payment_ports::PaymentCommerceBinding>()
+        .and_then(|binding| binding.checkout_compensation())
+        .or_else(|| host.shared_get::<SelectedPaymentCompensation>())
+}
+pub(crate) fn selected_checkout_payment_compensation_from_context(
+    ctx: &Context<'_>,
+) -> Option<SelectedPaymentCompensation> {
+    if let Some(mounted) = ctx.data_opt::<CommerceGraphqlRuntimeData>() {
+        return mounted.payment_compensation_port.clone();
+    }
+    if let Some(inputs) = ctx.data_opt::<GraphqlRuntimeInputs>() {
+        return selected_checkout_payment_compensation_from_host(inputs.host());
+    }
+    if let Some(selected) = ctx.data_opt::<Option<SelectedPaymentCompensation>>() {
+        return selected.clone();
+    }
+    ctx.data_opt::<rustok_payment_ports::PaymentCommerceBinding>()
+        .and_then(|binding| binding.checkout_compensation())
+        .or_else(|| ctx.data_opt::<SelectedPaymentCompensation>().cloned())
+}
+
 type CheckoutFulfillmentPort = Arc<dyn rustok_fulfillment_ports::CheckoutFulfillmentExecutionPort>;
 
 pub(crate) fn selected_checkout_fulfillment_from_host(
@@ -1019,7 +1119,10 @@ pub struct CommerceGraphqlRuntimeData {
     storefront_languages: Option<StorefrontLanguages>,
     region_read_port: Option<RegionRead>,
     stored_channel_admission: Option<ChannelAdmission>,
-    payment_provider_registry: PaymentProviderRegistry,
+    payment_execution_port: Option<SelectedPaymentExecution>,
+    payment_admission_fence: Option<crate::CheckoutPaymentAdmissionFence>,
+    cart_transaction: Option<crate::CheckoutCartTransaction>,
+    payment_compensation_port: Option<SelectedPaymentCompensation>,
     #[cfg(feature = "marketplace-financial")]
     marketplace_financial_runtime: crate::MarketplaceFinancialRuntime,
     payment_read_runtime: CommercePaymentReadRuntime,
@@ -1062,10 +1165,6 @@ pub struct CommerceGraphqlRuntimeData {
 }
 
 impl CommerceGraphqlRuntimeData {
-    pub fn payment_provider_registry(&self) -> PaymentProviderRegistry {
-        self.payment_provider_registry.clone()
-    }
-
     #[cfg(feature = "marketplace-financial")]
     pub fn marketplace_financial_runtime(&self) -> crate::MarketplaceFinancialRuntime {
         self.marketplace_financial_runtime.clone()
@@ -1129,10 +1228,6 @@ pub enum CommerceGraphqlRuntimeError {
 pub fn attach_schema_data(
     inputs: &rustok_api::graphql::GraphqlRuntimeInputs,
 ) -> Result<CommerceGraphqlRuntimeData, CommerceGraphqlRuntimeError> {
-    let payment_provider_registry = inputs.shared_get::<PaymentProviderRegistry>().ok_or(
-        CommerceGraphqlRuntimeError::MissingHostDependency("PaymentProviderRegistry"),
-    )?;
-
     let payment_read_runtime = selected_payment_read_runtime_from_host(inputs.host()).ok_or(
         CommerceGraphqlRuntimeError::MissingHostDependency("CommercePaymentReadRuntime"),
     )?;
@@ -1169,7 +1264,10 @@ pub fn attach_schema_data(
         stored_channel_admission: crate::storefront_channel::selected_channel_admission_from_host(
             inputs.host(),
         ),
-        payment_provider_registry,
+        payment_execution_port: selected_checkout_payment_execution_from_host(inputs.host()),
+        payment_admission_fence: selected_checkout_payment_admission_fence_from_host(inputs.host()),
+        cart_transaction: selected_checkout_cart_transaction_from_host(inputs.host()),
+        payment_compensation_port: selected_checkout_payment_compensation_from_host(inputs.host()),
         #[cfg(feature = "marketplace-financial")]
         marketplace_financial_runtime: inputs
             .shared_get::<crate::MarketplaceFinancialRuntime>()
@@ -1296,12 +1394,6 @@ pub(crate) fn selected_customer_read_port(
             inputs.shared_get::<Arc<dyn rustok_customer_ports::CustomerReadPort>>()
         }),
     }
-}
-
-pub(crate) fn payment_provider_registry_from_context(ctx: &Context<'_>) -> PaymentProviderRegistry {
-    ctx.data_opt::<CommerceGraphqlRuntimeData>()
-        .map(CommerceGraphqlRuntimeData::payment_provider_registry)
-        .unwrap_or_else(PaymentProviderRegistry::with_manual_provider)
 }
 
 pub(crate) fn fulfillment_command_runtime_from_context(
@@ -1770,6 +1862,45 @@ mod product_port_selection_tests {
         assert!(selected_checkout_order_settlement_from_host(&withheld).is_none());
         let storefront = crate::storefront_checkout_runtime::StorefrontCheckoutRuntime::from_host_shipping_option_reader(&withheld, events);
         assert!(storefront.selected_checkout_order_settlement().is_none());
+    }
+
+    #[tokio::test]
+    async fn selected_payment_checkout_capabilities_are_independent_and_withdrawal_wins() {
+        let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
+        let events = rustok_test_utils::mock_non_durable_event_bus();
+        let execution = rustok_payment::in_process_checkout_payment_execution_port(
+            db.clone(),
+            crate::checkout_execution_admission_port(db.clone()),
+        );
+        let compensation =
+            rustok_payment::in_process_checkout_payment_compensation_port(db.clone());
+        let mut binding = rustok_payment_ports::PaymentCommerceBinding::default();
+        binding
+            .register_checkout_execution(execution.clone())
+            .unwrap();
+        binding
+            .register_checkout_compensation(compensation.clone())
+            .unwrap();
+        assert!(
+            binding
+                .register_checkout_execution(execution.clone())
+                .is_err()
+        );
+        let host = rustok_api::HostRuntimeContext::new(db)
+            .with_shared_value(binding)
+            .with_shared_value(execution.clone())
+            .with_shared_value(compensation.clone());
+        assert!(Arc::ptr_eq(
+            &selected_checkout_payment_execution_from_host(&host).unwrap(),
+            &execution
+        ));
+        let withheld = host.with_shared_value(None::<SelectedPaymentExecution>);
+        let storefront = crate::storefront_checkout_runtime::StorefrontCheckoutRuntime::from_host_shipping_option_reader(&withheld, events);
+        assert!(storefront.selected_payment_execution_port().is_none());
+        assert!(Arc::ptr_eq(
+            &storefront.selected_payment_compensation_port().unwrap(),
+            &compensation
+        ));
     }
 
     #[tokio::test]

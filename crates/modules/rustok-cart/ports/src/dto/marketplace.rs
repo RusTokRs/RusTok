@@ -68,8 +68,3 @@ pub struct AddMarketplaceCartLineItemResponse {
     pub cart: CartResponse,
     pub snapshot: CartMarketplaceLineSnapshot,
 }
-
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-pub struct ListCartMarketplaceLineSnapshotsRequest {
-    pub cart_id: Uuid,
-}

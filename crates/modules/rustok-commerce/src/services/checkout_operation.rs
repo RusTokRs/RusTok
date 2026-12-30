@@ -12,7 +12,6 @@ use thiserror::Error;
 use uuid::Uuid;
 
 use rustok_api::{PLATFORM_FALLBACK_LOCALE, PortActor, PortContext, PortErrorKind};
-use rustok_cart::in_process_cart_checkout_identity_read_port;
 use rustok_cart_ports::{
     CART_CHECKOUT_IDENTITY_READ_CLAIM, CartCheckoutIdentityReadPort,
     ReadCartCheckoutIdentityRequest,
@@ -20,15 +19,18 @@ use rustok_cart_ports::{
 use rustok_core::events::TransactionalEventBus;
 use rustok_core::generate_id;
 use rustok_events::{
-    CHECKOUT_OPERATION_ADMISSION_CLOSED, CHECKOUT_OPERATION_ADMISSION_OPEN,
-    CHECKOUT_OPERATION_ADMISSION_SETTLING,
     CHECKOUT_OPERATION_OUTCOME_COMPENSATION_REQUIRED as RECONCILED_OUTCOME_COMPENSATION_REQUIRED,
     CHECKOUT_OPERATION_PARK_REASON_ATTEMPTS_EXHAUSTED as PARK_REASON_ATTEMPTS_EXHAUSTED,
     CHECKOUT_OPERATION_PARK_REASON_MANUAL_RECONCILIATION as PARK_REASON_MANUAL_RECONCILIATION,
     CheckoutOperationEvent,
 };
 use rustok_order_ports::{CheckoutOrderIdentityPort, ReadCheckoutOrderIdentityByOperationRequest};
-use rustok_payment::{PaymentError, PaymentProviderOperationJournal, PaymentService};
+use rustok_payment_ports::ProviderExecutionAdmission;
+use rustok_payment_ports::{
+    CheckoutPaymentAdmissionFencePort, CheckoutPaymentIdentity, PaymentCollectionResponse,
+    StampCheckoutPaymentAdmissionRequest, validate_checkout_payment_response,
+    validate_stamped_checkout_payment_admission,
+};
 
 use crate::entities::{checkout_operation, checkout_reconciliation_action};
 
@@ -185,61 +187,20 @@ impl CheckoutOperationStatus {
     }
 }
 
-/// Provider execution admission level owned by the checkout journal.
-///
-/// The level is the checkout-owned half of the provider execution admission
-/// contract: `rustok-payment` projects it and refuses to start an *extending*
-/// provider operation (`authorize`, `capture`) whose generation is not the
-/// admitted one, while *unwinding* effects (`cancel`, `refund`) stay admitted
-/// because the compensation itself needs the provider.
-///
-/// The level only moves forward (`open` -> `settling` -> `closed`) and every
-/// move increments the operation's `admission_epoch`, so a provider operation
-/// created under an older generation can never be claimed against a newer one.
-#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, Hash, utoipa::ToSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum CheckoutExecutionAdmission {
-    Open,
-    Settling,
-    Closed,
-}
-
-impl CheckoutExecutionAdmission {
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Open => CHECKOUT_OPERATION_ADMISSION_OPEN,
-            Self::Settling => CHECKOUT_OPERATION_ADMISSION_SETTLING,
-            Self::Closed => CHECKOUT_OPERATION_ADMISSION_CLOSED,
-        }
-    }
-
-    /// Parses the bounded vocabulary back into the typed level. The journal
-    /// writes the level itself, so a value outside the vocabulary is a
-    /// programming error, not user input.
-    pub fn parse(value: &str) -> Option<Self> {
-        match value {
-            CHECKOUT_OPERATION_ADMISSION_OPEN => Some(Self::Open),
-            CHECKOUT_OPERATION_ADMISSION_SETTLING => Some(Self::Settling),
-            CHECKOUT_OPERATION_ADMISSION_CLOSED => Some(Self::Closed),
-            _ => None,
-        }
-    }
-
-    /// Admission level a journal status belongs to. Every writer derives the
-    /// level from this function, so the status machine and the admission
-    /// contract cannot drift apart.
-    pub const fn for_status(status: CheckoutOperationStatus) -> Self {
-        match status {
-            CheckoutOperationStatus::Pending
-            | CheckoutOperationStatus::Executing
-            | CheckoutOperationStatus::RetryableError => Self::Open,
-            CheckoutOperationStatus::CompensationRequired
-            | CheckoutOperationStatus::Compensating
-            | CheckoutOperationStatus::ReconciliationRequired => Self::Settling,
-            CheckoutOperationStatus::Completed
-            | CheckoutOperationStatus::Compensated
-            | CheckoutOperationStatus::Failed => Self::Closed,
-        }
+/// Derive the shared admission level from the Commerce-owned status machine.
+const fn checkout_execution_admission_for_status(
+    status: CheckoutOperationStatus,
+) -> ProviderExecutionAdmission {
+    match status {
+        CheckoutOperationStatus::Pending
+        | CheckoutOperationStatus::Executing
+        | CheckoutOperationStatus::RetryableError => ProviderExecutionAdmission::Open,
+        CheckoutOperationStatus::CompensationRequired
+        | CheckoutOperationStatus::Compensating
+        | CheckoutOperationStatus::ReconciliationRequired => ProviderExecutionAdmission::Settling,
+        CheckoutOperationStatus::Completed
+        | CheckoutOperationStatus::Compensated
+        | CheckoutOperationStatus::Failed => ProviderExecutionAdmission::Closed,
     }
 }
 
@@ -367,6 +328,8 @@ pub enum CheckoutOperationError {
     CartOwnerRead { retryable: bool },
     #[error("the Order owner did not confirm the checkout identity")]
     OrderOwnerRead { retryable: bool },
+    #[error("the Payment owner did not confirm the checkout admission fence")]
+    PaymentAdmissionFence { retryable: bool },
     #[error(transparent)]
     Database(#[from] sea_orm::DbErr),
     /// The transition and the event that describes it are one unit of work: when
@@ -401,6 +364,9 @@ pub struct CheckoutOperationCheckpoint {
     pub lease_seconds: i64,
 }
 
+pub type CheckoutPaymentAdmissionFence =
+    Arc<dyn CheckoutPaymentAdmissionFencePort<DatabaseTransaction>>;
+
 /// Journal of checkout operations.
 ///
 /// The journal owns the checkout state machine in typed Rust code:
@@ -420,9 +386,9 @@ pub struct CheckoutOperationCheckpoint {
 pub struct CheckoutOperationJournal {
     db: DatabaseConnection,
     event_bus: TransactionalEventBus,
-    cart_identity_reads: Arc<dyn CartCheckoutIdentityReadPort>,
+    cart_identity_reads: Option<Arc<dyn CartCheckoutIdentityReadPort>>,
     order_identity_reads: Option<Arc<dyn CheckoutOrderIdentityPort>>,
-    payment_operations: PaymentProviderOperationJournal,
+    payment_admission_fence: Option<CheckoutPaymentAdmissionFence>,
 }
 
 struct LeaseErrorTransition {
@@ -477,21 +443,21 @@ impl CheckedTransition {
 /// generation that in-flight provider operations were admitted under.
 #[derive(Clone, Copy)]
 struct AdmissionWrite {
-    previous: CheckoutExecutionAdmission,
-    next: CheckoutExecutionAdmission,
+    previous: ProviderExecutionAdmission,
+    next: ProviderExecutionAdmission,
 }
 
 impl AdmissionWrite {
     fn between(expected: CheckoutOperationStatus, next: CheckoutOperationStatus) -> Self {
         Self {
-            previous: CheckoutExecutionAdmission::for_status(expected),
-            next: CheckoutExecutionAdmission::for_status(next),
+            previous: checkout_execution_admission_for_status(expected),
+            next: checkout_execution_admission_for_status(next),
         }
     }
 
     /// A write that re-asserts one level without moving the generation: the
     /// lease/claim writers keep the operation inside the level it already had.
-    fn unchanged(level: CheckoutExecutionAdmission) -> Self {
+    fn unchanged(level: ProviderExecutionAdmission) -> Self {
         Self {
             previous: level,
             next: level,
@@ -572,19 +538,34 @@ pub(crate) async fn list_checkout_operations_by_status(
 impl CheckoutOperationJournal {
     pub fn new(db: DatabaseConnection, event_bus: TransactionalEventBus) -> Self {
         Self {
-            cart_identity_reads: in_process_cart_checkout_identity_read_port(db.clone()),
+            cart_identity_reads: None,
             order_identity_reads: None,
-            payment_operations: PaymentProviderOperationJournal::new(db.clone()),
+            payment_admission_fence: None,
             db,
             event_bus,
         }
+    }
+
+    pub fn with_payment_admission_fence(
+        mut self,
+        fence: Option<CheckoutPaymentAdmissionFence>,
+    ) -> Self {
+        self.payment_admission_fence = fence;
+        self
+    }
+
+    pub(crate) fn require_payment_admission_fence(&self) -> CheckoutOperationResult<()> {
+        self.payment_admission_fence
+            .as_ref()
+            .map(|_| ())
+            .ok_or(CheckoutOperationError::PaymentAdmissionFence { retryable: true })
     }
 
     pub fn with_cart_identity_read_port(
         mut self,
         port: Arc<dyn CartCheckoutIdentityReadPort>,
     ) -> Self {
-        self.cart_identity_reads = port;
+        self.cart_identity_reads = Some(port);
         self
     }
 
@@ -681,10 +662,22 @@ impl CheckoutOperationJournal {
         )
         .with_claim(CART_CHECKOUT_IDENTITY_READ_CLAIM)
         .with_deadline(std::time::Duration::from_secs(2));
-        let result = self
+        let port = self
             .cart_identity_reads
-            .read_cart_checkout_identity(context, ReadCartCheckoutIdentityRequest { cart_id })
-            .await;
+            .as_deref()
+            .ok_or(CheckoutOperationError::CartOwnerRead { retryable: true })?;
+        let result = tokio::time::timeout(
+            std::time::Duration::from_millis(context.deadline_ms.unwrap_or_default()),
+            port.read_cart_checkout_identity(context, ReadCartCheckoutIdentityRequest { cart_id }),
+        )
+        .await
+        .map_err(|_| {
+            rustok_api::PortError::timeout(
+                "cart.checkout_identity_timeout",
+                "Cart identity read deadline exceeded",
+            )
+        })
+        .and_then(|result| result);
         match result {
             Ok(cart) if cart.tenant_id == tenant_id && cart.cart_id == cart_id => Ok(()),
             Ok(_) => Err(CheckoutOperationError::CartOwnerRead { retryable: false }),
@@ -755,7 +748,7 @@ impl CheckoutOperationJournal {
             request_hash: Set(input.request_hash.clone()),
             snapshot_hash: Set(input.snapshot_hash.clone()),
             status: Set(CheckoutOperationStatus::Pending.as_str().to_string()),
-            execution_admission: Set(CheckoutExecutionAdmission::Open.as_str().to_string()),
+            execution_admission: Set(ProviderExecutionAdmission::Open.as_str().to_string()),
             admission_epoch: Set(admission_epoch),
             stage: Set(CheckoutOperationStage::Created.as_str().to_string()),
             order_id: Set(None),
@@ -897,9 +890,9 @@ impl CheckoutOperationJournal {
         &self,
         txn: &DatabaseTransaction,
         operation: &checkout_operation::Model,
-        previous_admission: Option<CheckoutExecutionAdmission>,
+        previous_admission: Option<ProviderExecutionAdmission>,
     ) -> CheckoutOperationResult<()> {
-        let admission = CheckoutExecutionAdmission::parse(operation.execution_admission.as_str())
+        let admission = ProviderExecutionAdmission::parse(operation.execution_admission.as_str())
             .ok_or_else(|| {
             CheckoutOperationError::Validation(format!(
                 "checkout operation {} carries unknown admission level `{}`",
@@ -941,30 +934,42 @@ impl CheckoutOperationJournal {
     ///
     /// A failure fails the whole admission transition: the journal must never
     /// publish a level that in-flight claims can still execute through.
-    async fn invalidate_provider_execution_admitted_by<C>(
+    async fn invalidate_provider_execution_admitted_by(
         &self,
-        txn: &C,
+        txn: &DatabaseTransaction,
         operation: &checkout_operation::Model,
-    ) -> CheckoutOperationResult<()>
-    where
-        C: ConnectionTrait,
-    {
-        let stamped = self
-            .payment_operations
-            .stamp_admission_epoch_for_cart(
-                txn,
-                operation.tenant_id,
-                operation.cart_id,
-                operation.admission_epoch,
-            )
-            .await
-            .map_err(|error| match error {
-                PaymentError::Database(error) => CheckoutOperationError::Database(error),
-                _ => CheckoutOperationError::Conflict(
-                    "payment provider operations could not be stamped with the new admission generation"
-                        .to_string(),
-                ),
-            })?;
+    ) -> CheckoutOperationResult<()> {
+        let fence = self
+            .payment_admission_fence
+            .as_deref()
+            .ok_or(CheckoutOperationError::PaymentAdmissionFence { retryable: true })?;
+        let context = PortContext::new(
+            operation.tenant_id.to_string(),
+            PortActor::service("rustok-commerce.checkout-journal"),
+            PLATFORM_FALLBACK_LOCALE,
+            format!(
+                "checkout:{}:admission-fence:{}",
+                operation.id, operation.admission_epoch
+            ),
+        )
+        .with_causation_id(operation.id.to_string())
+        .with_idempotency_key(format!(
+            "checkout:{}:admission-fence:{}",
+            operation.id, operation.admission_epoch
+        ))
+        .with_deadline(std::time::Duration::from_secs(3));
+        let request = StampCheckoutPaymentAdmissionRequest {
+            checkout_operation_id: operation.id,
+            cart_id: operation.cart_id,
+            admission_epoch: operation.admission_epoch,
+        };
+        let result = fence.stamp_admission(txn, context, request).await.map_err(|error| {
+            tracing::warn!(owner = "rustok_payment", operation = "stamp_checkout_admission", error_kind = ?error.kind, retryable = error.retryable, "Payment admission fence failed; checkout transition will roll back");
+            CheckoutOperationError::PaymentAdmissionFence { retryable: error.retryable }
+        })?;
+        validate_stamped_checkout_payment_admission(operation.tenant_id, &request, &result)
+            .map_err(|_| CheckoutOperationError::PaymentAdmissionFence { retryable: false })?;
+        let stamped = result.stamped_provider_operations;
         if stamped > 0 {
             tracing::info!(
                 operation_id = %operation.id,
@@ -1057,7 +1062,7 @@ impl CheckoutOperationJournal {
     ) -> CheckoutOperationResult<Option<checkout_operation::Model>> {
         let lease_owner = normalize_lease_owner(lease_owner.into())?;
         let lease_seconds = normalize_lease_seconds(lease_seconds)?;
-        let admission = AdmissionWrite::unchanged(CheckoutExecutionAdmission::Open);
+        let admission = AdmissionWrite::unchanged(ProviderExecutionAdmission::Open);
         let now = Utc::now().fixed_offset();
         let lease_expires_at = now + Duration::seconds(lease_seconds);
         let claimable = Condition::any()
@@ -1172,6 +1177,27 @@ impl CheckoutOperationJournal {
         &self,
         input: CheckoutOperationCheckpoint,
     ) -> CheckoutOperationResult<checkout_operation::Model> {
+        self.checkpoint_inner(input, None).await
+    }
+
+    /// First binding is owned by the canonical Payment authorization stage.
+    /// Its selected public owner response is the proof; never rediscover the
+    /// collection through native storage or accept a bare collection UUID.
+    pub(super) async fn checkpoint_payment_authorized(
+        &self,
+        input: CheckoutOperationCheckpoint,
+        identity: &CheckoutPaymentIdentity,
+        authorized: &PaymentCollectionResponse,
+    ) -> CheckoutOperationResult<checkout_operation::Model> {
+        self.checkpoint_inner(input, Some((identity, authorized)))
+            .await
+    }
+
+    async fn checkpoint_inner(
+        &self,
+        input: CheckoutOperationCheckpoint,
+        payment_proof: Option<(&CheckoutPaymentIdentity, &PaymentCollectionResponse)>,
+    ) -> CheckoutOperationResult<checkout_operation::Model> {
         if input.tenant_id.is_nil() {
             return Err(CheckoutOperationError::Validation(
                 "tenant_id must not be nil UUID".to_string(),
@@ -1196,8 +1222,16 @@ impl CheckoutOperationJournal {
                 ));
             }
         }
+        if input.next_stage == CheckoutOperationStage::PaymentAuthorized
+            && input.payment_collection_id.is_none()
+        {
+            return Err(CheckoutOperationError::Conflict(
+                "payment_authorized checkpoint requires a Payment collection binding".into(),
+            ));
+        }
         let lease_owner = normalize_lease_owner(input.lease_owner)?;
         let lease_seconds = normalize_lease_seconds(input.lease_seconds)?;
+        let changes_snapshot = input.snapshot_hash.is_some();
         let snapshot_hash = input.snapshot_hash.map(normalize_hash).transpose()?;
         tracing::debug!(
             tenant_id = %input.tenant_id,
@@ -1260,25 +1294,83 @@ impl CheckoutOperationJournal {
             update = update.col_expr(binding, Expr::value(Some(order_id)));
         }
         if let Some(payment_collection_id) = input.payment_collection_id {
-            ensure_payment_collection_tenant(&self.db, input.tenant_id, payment_collection_id)
-                .await?;
-            // The binding is write-once, the rule the removed payment-collection
-            // guard enforced from the collection side: the operation may accept a
-            // collection while it carries none, or re-assert the one it already
-            // carries, but it may never be re-pointed at a different collection.
-            // Provider operations, marketplace financial rows and refunds are all
-            // keyed by the collection this column names, so a silent rebind would
-            // detach the money evidence from the checkout it belongs to. The
-            // predicate is part of the same conditional write, so there is no
-            // read-then-write window.
+            let current = self.get(input.tenant_id, input.operation_id).await?;
             let binding = checkout_operation::Column::PaymentCollectionId;
-            update = update
-                .filter(
-                    Condition::any()
-                        .add(binding.is_null())
-                        .add(binding.eq(payment_collection_id)),
-                )
-                .col_expr(binding, Expr::value(Some(payment_collection_id)));
+            // The binding is write-once. Only the selected authorization
+            // response may fill an empty cell; a later checkpoint can only
+            // reassert the same saved ID, without another Payment lookup.
+            update = match current.payment_collection_id {
+                Some(bound) if bound == payment_collection_id => {
+                    update.filter(binding.eq(payment_collection_id))
+                }
+                Some(_) => {
+                    return Err(CheckoutOperationError::Conflict(
+                        "checkout operation is already bound to payment collection; refusing rebind".into(),
+                    ));
+                }
+                None => {
+                    let (identity, authorized) = payment_proof.ok_or_else(|| {
+                        CheckoutOperationError::Conflict(
+                            "first Payment collection binding requires selected authorization proof".into(),
+                        )
+                    })?;
+                    let invalid = || {
+                        CheckoutOperationError::Conflict(
+                            "Payment authorization proof does not match the checkout binding"
+                                .into(),
+                        )
+                    };
+                    if input.expected_stage != CheckoutOperationStage::PaymentReady
+                        || input.next_stage != CheckoutOperationStage::PaymentAuthorized
+                        || changes_snapshot
+                        || current.stage != CheckoutOperationStage::PaymentReady.as_str()
+                        || current.order_id != Some(identity.order_id)
+                        || input.order_id != current.order_id
+                        || current.id != identity.checkout_operation_id
+                        || current.cart_id != identity.cart_id
+                    {
+                        return Err(invalid());
+                    }
+                    let plan = super::CheckoutOrderPlanJournal::new(self.db.clone())
+                        .find_bound(
+                            current.tenant_id,
+                            current.id,
+                            current.snapshot_hash.as_deref(),
+                        )
+                        .await
+                        .map_err(|error| match error {
+                            super::CheckoutOrderPlanError::Database(error) => {
+                                CheckoutOperationError::Database(error)
+                            }
+                            _ => invalid(),
+                        })?
+                        .ok_or_else(invalid)?;
+                    if plan.plan_hash != identity.order_plan_hash
+                        || plan.payload.order_input.customer_id != identity.customer_id
+                        || !plan
+                            .payload
+                            .order_input
+                            .currency_code
+                            .eq_ignore_ascii_case(&identity.currency_code)
+                        || validate_checkout_payment_response(
+                            current.tenant_id,
+                            identity,
+                            Some(payment_collection_id),
+                            authorized,
+                        )
+                        .is_err()
+                        || !authorized.status_kind().is_authorized_or_captured()
+                        || authorized.authorized_amount != identity.amount
+                    {
+                        return Err(invalid());
+                    }
+                    update
+                        .filter(binding.is_null())
+                        .filter(checkout_operation::Column::OrderId.eq(identity.order_id))
+                        .filter(checkout_operation::Column::SnapshotHash.eq(current.snapshot_hash))
+                }
+            };
+            update = update.col_expr(binding, Expr::value(Some(payment_collection_id)));
         }
 
         let result = update.exec(&self.db).await?;
@@ -1395,7 +1487,7 @@ impl CheckoutOperationJournal {
     ) -> CheckoutOperationResult<Option<checkout_operation::Model>> {
         let lease_owner = normalize_lease_owner(lease_owner.into())?;
         let lease_seconds = normalize_lease_seconds(lease_seconds)?;
-        let admission = AdmissionWrite::unchanged(CheckoutExecutionAdmission::Settling);
+        let admission = AdmissionWrite::unchanged(ProviderExecutionAdmission::Settling);
         let now = Utc::now().fixed_offset();
         let lease_expires_at = now + Duration::seconds(lease_seconds);
         let claimable = Condition::any()
@@ -2212,32 +2304,6 @@ where
 }
 
 /// Tenant check for the still-native Payment binding.
-async fn ensure_payment_collection_tenant(
-    db: &DatabaseConnection,
-    tenant_id: Uuid,
-    payment_collection_id: Uuid,
-) -> CheckoutOperationResult<()> {
-    if tenant_id.is_nil() || payment_collection_id.is_nil() {
-        return Err(CheckoutOperationError::Validation(
-            "tenant_id and payment_collection_id must not be nil UUID".to_string(),
-        ));
-    }
-    let found = PaymentService::new(db.clone())
-        .collection_exists_for_tenant(tenant_id, payment_collection_id)
-        .await
-        .map_err(|error| match error {
-            PaymentError::Database(db_error) => CheckoutOperationError::Database(db_error),
-            PaymentError::Validation(message) => CheckoutOperationError::Validation(message),
-            other => CheckoutOperationError::Conflict(other.to_string()),
-        })?;
-    if !found {
-        return Err(CheckoutOperationError::Validation(format!(
-            "checkout operation cannot bind payment collection {payment_collection_id}: it does not belong to tenant {tenant_id}"
-        )));
-    }
-    Ok(())
-}
-
 /// Statuses that keep the cart's partial unique index
 /// (`ux_checkout_operations_active_cart`) occupied. Must stay in sync with the
 /// `WHERE status IN (...)` predicate of that index in
@@ -2407,30 +2473,30 @@ mod tests {
         use CheckoutOperationStatus::*;
 
         let levels = [
-            (Pending, CheckoutExecutionAdmission::Open),
-            (Executing, CheckoutExecutionAdmission::Open),
-            (RetryableError, CheckoutExecutionAdmission::Open),
-            (CompensationRequired, CheckoutExecutionAdmission::Settling),
-            (Compensating, CheckoutExecutionAdmission::Settling),
-            (ReconciliationRequired, CheckoutExecutionAdmission::Settling),
-            (Completed, CheckoutExecutionAdmission::Closed),
-            (Compensated, CheckoutExecutionAdmission::Closed),
-            (Failed, CheckoutExecutionAdmission::Closed),
+            (Pending, ProviderExecutionAdmission::Open),
+            (Executing, ProviderExecutionAdmission::Open),
+            (RetryableError, ProviderExecutionAdmission::Open),
+            (CompensationRequired, ProviderExecutionAdmission::Settling),
+            (Compensating, ProviderExecutionAdmission::Settling),
+            (ReconciliationRequired, ProviderExecutionAdmission::Settling),
+            (Completed, ProviderExecutionAdmission::Closed),
+            (Compensated, ProviderExecutionAdmission::Closed),
+            (Failed, ProviderExecutionAdmission::Closed),
         ];
-        let rank = |level: CheckoutExecutionAdmission| match level {
-            CheckoutExecutionAdmission::Open => 0,
-            CheckoutExecutionAdmission::Settling => 1,
-            CheckoutExecutionAdmission::Closed => 2,
+        let rank = |level: ProviderExecutionAdmission| match level {
+            ProviderExecutionAdmission::Open => 0,
+            ProviderExecutionAdmission::Settling => 1,
+            ProviderExecutionAdmission::Closed => 2,
         };
 
         for (status, level) in levels {
-            assert_eq!(CheckoutExecutionAdmission::for_status(status), level);
+            assert_eq!(checkout_execution_admission_for_status(status), level);
             assert_eq!(
-                CheckoutExecutionAdmission::parse(level.as_str()),
+                ProviderExecutionAdmission::parse(level.as_str()),
                 Some(level)
             );
             for next in status.allowed_transitions() {
-                let next_level = CheckoutExecutionAdmission::for_status(*next);
+                let next_level = checkout_execution_admission_for_status(*next);
                 assert!(
                     rank(next_level) >= rank(level),
                     "{status:?} -> {next:?} must not lower the admission level"
@@ -2451,16 +2517,16 @@ mod tests {
         }
 
         assert_eq!(
-            AdmissionWrite::unchanged(CheckoutExecutionAdmission::Open).epoch_delta(),
+            AdmissionWrite::unchanged(ProviderExecutionAdmission::Open).epoch_delta(),
             0
         );
         assert_eq!(
             AdmissionWrite::between(Executing, Completed).previous,
-            CheckoutExecutionAdmission::Open
+            ProviderExecutionAdmission::Open
         );
         assert_eq!(
             AdmissionWrite::between(Executing, Completed).next,
-            CheckoutExecutionAdmission::Closed
+            ProviderExecutionAdmission::Closed
         );
     }
 

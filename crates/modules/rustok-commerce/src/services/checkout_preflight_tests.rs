@@ -123,9 +123,10 @@ async fn builder(
     let builder = CheckoutPlanBuilder::new(
         db.clone(),
         rustok_test_host::storefront_languages(db.clone()),
-        rustok_region::in_process_region_read_port(db),
+        rustok_region::in_process_region_read_port(db.clone()),
         inventory.clone(),
         product.clone(),
+        rustok_cart::in_process_marketplace_cart_snapshot_read_port(db),
     );
     (builder, product, inventory)
 }
@@ -206,4 +207,64 @@ async fn wrong_sku_availability_cannot_authorize_the_original_cart() {
         }
         other => panic!("expected owner response correlation refusal, got {other:?}"),
     }
+}
+
+#[test]
+fn marketplace_snapshot_proof_rejects_foreign_empty_and_duplicate_lines() {
+    use rustok_cart_ports::MarketplaceCartSnapshotReadResponse;
+    let (mut cart, _) = fixture();
+    let mut second = cart.line_items[0].clone();
+    second.id = Uuid::new_v4();
+    cart.line_items.push(second);
+    let line = &cart.line_items[0];
+    let snapshot = CartMarketplaceLineSnapshot {
+        cart_line_item_id: line.id,
+        seller_id: Uuid::new_v4(),
+        listing_id: Uuid::new_v4(),
+        master_product_id: line.product_id.unwrap(),
+        master_variant_id: line.variant_id.unwrap(),
+        listing_terms_version: 1,
+        currency_code: "USD".into(),
+        currency_exponent: 2,
+        unit_amount: 1000,
+        subtotal_amount: i64::from(line.quantity) * 1000,
+        discount_amount: 0,
+        tax_amount: 0,
+        total_amount: i64::from(line.quantity) * 1000,
+        pricing_reference: None,
+        inventory_reference: None,
+        fulfillment_profile_slug: None,
+    };
+    let response = MarketplaceCartSnapshotReadResponse {
+        tenant_id: cart.tenant_id,
+        cart_id: cart.id,
+        snapshots: vec![],
+    };
+    assert!(
+        response
+            .clone()
+            .into_validated_snapshots(&cart)
+            .unwrap()
+            .is_empty()
+    );
+    let mut wrong = response.clone();
+    wrong.tenant_id = Uuid::new_v4();
+    assert!(wrong.into_validated_snapshots(&cart).is_err());
+    let mut wrong = response.clone();
+    wrong.cart_id = Uuid::new_v4();
+    assert!(wrong.into_validated_snapshots(&cart).is_err());
+    let mut valid = response.clone();
+    valid.snapshots.push(snapshot.clone());
+    assert_eq!(
+        valid.into_validated_snapshots(&cart).unwrap(),
+        vec![snapshot.clone()]
+    );
+    let mut duplicate = response.clone();
+    duplicate.snapshots = vec![snapshot.clone(), snapshot.clone()];
+    assert!(duplicate.into_validated_snapshots(&cart).is_err());
+    let mut orphan = snapshot;
+    orphan.cart_line_item_id = Uuid::new_v4();
+    let mut wrong = response;
+    wrong.snapshots.push(orphan);
+    assert!(wrong.into_validated_snapshots(&cart).is_err());
 }

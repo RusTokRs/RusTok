@@ -66,8 +66,8 @@ for (const [source, value, label] of [
   ],
   [
     mountedRuntime,
-    "payment_provider_registry: rustok_payment::providers::PaymentProviderRegistry",
-    "mounted provider registry input",
+    "runtime: &StorefrontCheckoutRuntime",
+    "mounted selected runtime input",
   ],
   [
     mountedRuntime,
@@ -221,8 +221,8 @@ for (const [source, value, label] of [
   ],
   [
     graphqlCheckout,
-    "payment_provider_registry_from_context(ctx)",
-    "GraphQL host provider registry",
+    "selected_checkout_payment_execution_from_context(ctx)",
+    "GraphQL selected Payment execution",
   ],
   [
     graphqlCheckout,
@@ -276,8 +276,8 @@ for (const [source, value, label] of [
   ],
   [
     restCheckout,
-    "runtime.payment_provider_registry()",
-    "REST host provider registry",
+    "runtime.payment_execution_port.clone()",
+    "REST selected Payment execution",
   ],
   [
     restCheckout,
@@ -306,8 +306,8 @@ for (const [source, value, label] of [
   ],
   [
     nativeCheckout,
-    "payment_provider_registry",
-    "native host provider registry",
+    "StorefrontCheckoutRuntime::from_host_shipping_option_reader",
+    "native host selected owner runtime",
   ],
   [
     nativeCheckout,
@@ -348,13 +348,13 @@ const stagedCompletion = between(
 );
 const stagedCompletionCode = maskRustNonCode(stagedCompletion);
 const providerBinding = stagedCompletionCode.indexOf(
-  "let pipeline = pipeline.with_payment_provider_registry(payment_provider_registry);",
+  "selected_payment_execution_port()",
 );
 const stagedConstruction = stagedCompletionCode.search(
   /let staged = crate::StagedCheckoutService::new\(\s*plan_builder,\s*pipeline,\s*cart_binding\.atomic\.handle,/,
 );
 if (providerBinding < 0 || stagedConstruction <= providerBinding) {
-  failures.push("staged provider registry composition: pass the selected registry into the pipeline before staging");
+  failures.push("staged provider registry composition: pass selected execution into pipeline before staging");
 }
 
 const graphqlCompletion = between(

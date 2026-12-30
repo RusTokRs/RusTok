@@ -73,11 +73,13 @@ impl StagedCheckoutService {
         db: sea_orm::DatabaseConnection,
         event_bus: TransactionalEventBus,
     ) -> Self {
+        let fence = pipeline.selected_payment_admission_fence();
         Self {
             plan_builder,
             pipeline,
             atomic_cart_checkout,
-            journal: CheckoutOperationJournal::new(db, event_bus),
+            journal: CheckoutOperationJournal::new(db, event_bus)
+                .with_payment_admission_fence(fence),
             lease_seconds: DEFAULT_CHECKOUT_LEASE_SECONDS,
         }
     }
@@ -480,7 +482,10 @@ fn pipeline_failure_disposition(error: &CheckoutStagePipelineError) -> FailureDi
     // refusal; transient admission errors can retry the same operation.
     if let CheckoutStagePipelineError::OrderStage(stage) = error {
         if let super::CheckoutOrderStageError::Inventory(
-            super::CheckoutInventoryExecutionError::ChannelAdmission { retryable, .. },
+            super::CheckoutInventoryExecutionError::ChannelAdmission { retryable, .. }
+            | super::CheckoutInventoryExecutionError::ReservationJournal(
+                super::CheckoutInventoryReservationError::CartOwner { retryable },
+            ),
         ) = stage.as_ref()
         {
             return if *retryable {
@@ -501,12 +506,30 @@ fn pipeline_failure_disposition(error: &CheckoutStagePipelineError) -> FailureDi
         };
     }
     match error {
+        CheckoutStagePipelineError::Finalization(super::CheckoutFinalizationError::Operation(
+            CheckoutOperationError::PaymentAdmissionFence { retryable },
+        ))
+        | CheckoutStagePipelineError::Operation(CheckoutOperationError::PaymentAdmissionFence {
+            retryable,
+        }) => {
+            if *retryable {
+                FailureDisposition::Retryable
+            } else {
+                FailureDisposition::ReconciliationRequired
+            }
+        }
         // A malformed response may follow a committed ensure; it is not proof
         // that the fulfillment set or carrier effects were never created.
         CheckoutStagePipelineError::FulfillmentStage(CheckoutFulfillmentStageError::Boundary {
             code,
             ..
         }) if code == rustok_fulfillment_ports::CHECKOUT_FULFILLMENT_MANUAL_RECONCILIATION_CODE => {
+            FailureDisposition::ReconciliationRequired
+        }
+        CheckoutStagePipelineError::PaymentStage(CheckoutPaymentStageError::Boundary {
+            code,
+            ..
+        }) if code == rustok_payment_ports::CHECKOUT_PAYMENT_MANUAL_RECONCILIATION_CODE => {
             FailureDisposition::ReconciliationRequired
         }
         CheckoutStagePipelineError::FulfillmentStage(CheckoutFulfillmentStageError::Boundary {
@@ -590,6 +613,14 @@ fn pipeline_error_code(error: &CheckoutStagePipelineError) -> String {
             code,
             ..
         }) if code == rustok_fulfillment_ports::CHECKOUT_FULFILLMENT_MANUAL_RECONCILIATION_CODE => {
+            code.clone()
+        }
+        CheckoutStagePipelineError::PaymentStage(CheckoutPaymentStageError::Boundary {
+            code,
+            ..
+        }) if code == rustok_payment_ports::CHECKOUT_PAYMENT_MANUAL_RECONCILIATION_CODE
+            || code == super::checkout_payment_stages::PAYMENT_AUTHORIZATION_CHECKPOINT_FAILED =>
+        {
             code.clone()
         }
         CheckoutStagePipelineError::OrderStage(error) => error
@@ -712,8 +743,9 @@ pub(crate) async fn read_completed_checkout(
     events: TransactionalEventBus,
     order_projection: Arc<dyn rustok_order_ports::CheckoutOrderProjectionReadPort>,
     fulfillment_port: Arc<dyn rustok_fulfillment_ports::CheckoutFulfillmentExecutionPort>,
+    payment_execution: Arc<dyn rustok_payment_ports::CheckoutPaymentExecutionPort>,
     atomic_cart: AtomicCartCheckoutHandle,
-    cart_port: Arc<dyn rustok_cart::CartCheckoutPort>,
+    cart_port: Arc<dyn rustok_cart_ports::CartCheckoutPort>,
     tenant_id: Uuid,
     actor_id: Uuid,
     idempotency_key: &str,
@@ -764,10 +796,11 @@ pub(crate) async fn read_completed_checkout(
         )
         .into());
     }
-    let captured = super::CheckoutPaymentStageExecutor::new(db.clone(), events.clone())
-        .load_payment_captured_state(tenant_id, operation.id, ready.order, ready.plan)
-        .await
-        .map_err(CheckoutStagePipelineError::from)?;
+    let captured =
+        super::CheckoutPaymentStageExecutor::new(db.clone(), events.clone(), payment_execution)
+            .load_payment_captured_state(tenant_id, operation.id, ready.order, ready.plan)
+            .await
+            .map_err(CheckoutStagePipelineError::from)?;
     let fulfilled = super::CheckoutFulfillmentStageExecutor::new(
         db.clone(),
         events.clone(),
@@ -777,7 +810,7 @@ pub(crate) async fn read_completed_checkout(
     .read_completed_fulfillment_state(tenant_id, captured)
     .await
     .map_err(CheckoutStagePipelineError::from)?;
-    let completed = super::CheckoutFinalizationExecutor::new(db, events, cart_port)
+    let completed = super::CheckoutFinalizationExecutor::new(db, events, cart_port, None)
         .read_completed(tenant_id, actor_id, fulfilled)
         .await
         .map_err(CheckoutStagePipelineError::from)?;
@@ -1076,6 +1109,24 @@ mod tests {
             pipeline_failure_disposition(&error),
             FailureDisposition::Retryable
         ));
+    }
+
+    #[test]
+    fn mismatched_payment_reply_preserves_existing_checkout_for_reconciliation() {
+        let error = CheckoutStagePipelineError::PaymentStage(CheckoutPaymentStageError::Boundary {
+            stage: "verify_payment_response",
+            code: rustok_payment_ports::CHECKOUT_PAYMENT_MANUAL_RECONCILIATION_CODE.into(),
+            message: "Checkout Payment response does not prove the requested effect".into(),
+            retryable: false,
+        });
+        assert!(matches!(
+            pipeline_failure_disposition(&error),
+            FailureDisposition::ReconciliationRequired
+        ));
+        assert_eq!(
+            pipeline_error_code(&error),
+            rustok_payment_ports::CHECKOUT_PAYMENT_MANUAL_RECONCILIATION_CODE
+        );
     }
 
     #[test]

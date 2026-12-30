@@ -1,6 +1,6 @@
 use chrono::{DateTime, Duration, FixedOffset, Utc};
 use rustok_core::generate_id;
-use rustok_payment::PaymentProviderEventSnapshot;
+use rustok_payment_ports::PaymentProviderEventSnapshot;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, QueryOrder,
     QuerySelect, Set, sea_query::Expr,

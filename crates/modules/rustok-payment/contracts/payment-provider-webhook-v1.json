@@ -144,6 +144,7 @@
     "contract": "PaymentProviderProcessedEventObserver",
     "registry": "PaymentProviderEventObservers",
     "applier": "PaymentObservedDomainEventApplier",
+    "defining_contract": "crates/modules/rustok-payment/ports/src/provider_event.rs",
     "execution_order": [
       "payment owner apply",
       "host-composed observers",
@@ -157,6 +158,16 @@
     "empty_registry_is_noop": true,
     "observer_failure_uses_payment_inbox_retry_classification": true,
     "cross_module_dependency_direction": "host composition only"
+  },
+  "processed_reversal_recovery_read": {
+    "contract": "PaymentProviderEventReadPort",
+    "defining_contract": "crates/modules/rustok-payment/ports/src/provider_event.rs",
+    "native_adapter": "crates/modules/rustok-payment/src/provider_event_read.rs",
+    "execution_profile": "trusted_native_host",
+    "point_lookup": "tenant and exact event ID; processed signature-verified reversal proof before operator reset",
+    "worker_page": "bounded processed refund and chargeback events only; strict processed_at/id cursor before consumer filtering",
+    "missing_selection": "unavailable without local native fallback",
+    "live_observer_requires_historical_read": false
   },
   "delivery_semantics": {
     "provider_delivery": "at-least-once",

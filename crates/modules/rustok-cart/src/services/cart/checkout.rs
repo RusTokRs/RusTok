@@ -57,17 +57,6 @@ impl CartService {
         .await
     }
 
-    /// Atomically applies checkout context/totals without a unit-price plan. A nonempty
-    /// Cart must retain its original unit-price basis; this is not a fallback for Pricing.
-    pub async fn prepare_checkout(
-        &self,
-        tenant_id: Uuid,
-        request: PrepareCartCheckoutSnapshotRequest,
-    ) -> CartResult<CartResponse> {
-        self.prepare_checkout_with_pricing(tenant_id, request, None)
-            .await
-    }
-
     /// Atomically claims the active cart, verifies and applies a resolved
     /// pricing plan, applies checkout context, recalculates cart-owned totals
     /// and commits the `checking_out` state.
@@ -222,7 +211,7 @@ impl CartService {
     /// fences and settles the external checkout for this tenant and cart. This
     /// is not a storefront or guest-token operation. Returns the prior state;
     /// only a checking-out cart is changed, and no cart content is returned.
-    pub async fn settle_failed_checkout_in_tx(
+    pub(crate) async fn settle_failed_checkout_in_tx(
         txn: &DatabaseTransaction,
         tenant_id: Uuid,
         cart_id: Uuid,

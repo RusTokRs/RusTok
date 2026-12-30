@@ -97,7 +97,7 @@ for (const [value, label] of [
 for (const [value, label] of [
   ['let inventory_context =', 'retained inventory context'],
   [
-    'inventory_context(tenant_id, actor_id, cart, public_channel_slug.as_deref())',
+    'inventory_context(tenant_id, actor_id, cart, channel_slug_for_inventory.as_deref())',
     'inventory context construction',
   ],
   ['inventory_context.clone()', 'inventory context delegation clone'],
@@ -106,7 +106,9 @@ for (const [value, label] of [
   ['InventoryAvailabilityRequest {', 'inventory request'],
   ['variant_id,', 'variant identity'],
   ['requested_quantity: demand.quantity', 'combined SKU quantity'],
-  ['channel_slug: public_channel_slug.clone()', 'normalized channel request'],
+  ['let channel_slug_for_inventory = public_channel_slug.clone();', 'preserved normalized channel source'],
+  ['let channel_slug = channel_slug_for_inventory.clone();', 'normalized channel request binding'],
+  ['requested_quantity: demand.quantity,\n                            channel_slug,', 'request uses the same bound channel'],
   [
     'checkout_plan_inventory_boundary_error(&inventory_context, error)',
     'context-aware inventory mapper',

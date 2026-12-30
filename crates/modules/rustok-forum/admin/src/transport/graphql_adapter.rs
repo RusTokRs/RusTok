@@ -22,7 +22,7 @@ const MOVE_CATEGORY_MUTATION: &str = "mutation ForumAdminMoveCategory($categoryI
     dead_code,
     reason = "reserved for future category topic policy mutation"
 )]
-const SET_CATEGORY_TOPIC_POLICY_MUTATION: &str = "mutation ForumAdminSetCategoryTopicPolicy($categoryId: UUID!, $input: UpdateForumCategoryTopicPolicyInput!) { setForumCategoryTopicPolicy(categoryId: $categoryId, input: $input) { category_id allows_topics } }";
+const SET_CATEGORY_TOPIC_POLICY_MUTATION: &str = "mutation ForumAdminSetCategoryTopicPolicy($categoryId: UUID!, $input: UpdateForumCategoryTopicPolicyInput!) { setForumCategoryTopicPolicy(categoryId: $categoryId, input: $input) { categoryId allowsTopics } }";
 const ARCHIVE_CATEGORY_SUBTREE_MUTATION: &str = "mutation ForumAdminArchiveCategorySubtree($categoryId: UUID!) { archiveForumCategorySubtree(categoryId: $categoryId) { rootId archived } }";
 const RESTORE_CATEGORY_SUBTREE_MUTATION: &str = "mutation ForumAdminRestoreCategorySubtree($categoryId: UUID!) { restoreForumCategorySubtree(categoryId: $categoryId) { rootId archived } }";
 const DELETE_CATEGORY_MUTATION: &str =
@@ -310,10 +310,6 @@ struct MoveCategoryInput {
 }
 
 #[derive(Debug, Serialize)]
-#[expect(
-    dead_code,
-    reason = "reserved for future category topic policy mutation variables"
-)]
 struct CategoryTopicPolicyVariables {
     #[serde(rename = "categoryId")]
     category_id: String,
@@ -321,9 +317,8 @@ struct CategoryTopicPolicyVariables {
 }
 
 #[derive(Debug, Serialize)]
-#[expect(dead_code, reason = "reserved for future category topic policy input")]
 struct UpdateCategoryTopicPolicyInput {
-    #[serde(rename = "allows_topics")]
+    #[serde(rename = "allowsTopics")]
     allows_topics: bool,
 }
 

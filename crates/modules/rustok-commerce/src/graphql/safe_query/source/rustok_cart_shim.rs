@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
 use ::rustok_api::{PortActorKind, PortContext, PortError, PortErrorKind};
-use ::rustok_cart::CartStorefrontPort as OwnerCartStorefrontPort;
-pub(crate) use ::rustok_cart::CartStorefrontReadRequest;
+use ::rustok_cart_ports::CartStorefrontPort as OwnerCartStorefrontPort;
+use ::rustok_cart_ports::CartStorefrontReadRequest;
 use ::uuid::Uuid;
 
 use super::super::query_error_boundary::{BoundaryError, QueryGraphqlMessage};

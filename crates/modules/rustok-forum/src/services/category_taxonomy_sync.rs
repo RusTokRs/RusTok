@@ -82,10 +82,10 @@ pub(in crate::services) async fn load_category_owner_snapshot_in_tx(
 pub(in crate::services) async fn load_category_siblings_in_tx(
     port: &dyn ForumTaxonomyPort,
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: StorageScope,
     parent_id: Option<Uuid>,
 ) -> ForumResult<Vec<Uuid>> {
-    port.load_category_siblings_in_tx(txn, tenant_id, parent_id)
+    port.load_category_siblings_in_tx(txn, storage.for_adapter(), parent_id)
         .await
 }
 
@@ -110,12 +110,12 @@ pub(in crate::services) async fn shift_category_siblings_for_insert_in_tx(
 pub(in crate::services) async fn move_category_in_tx(
     port: &dyn ForumTaxonomyPort,
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: StorageScope,
     category_id: Uuid,
     parent_id: Option<Uuid>,
     position: i32,
 ) -> ForumResult<Vec<crate::dto::CategoryPlacementResponse>> {
-    port.move_category_in_tx(txn, tenant_id, category_id, parent_id, position)
+    port.move_category_in_tx(txn, storage.for_adapter(), category_id, parent_id, position)
         .await
         .map(|placements| {
             placements
@@ -132,10 +132,10 @@ pub(in crate::services) async fn move_category_in_tx(
 pub(in crate::services) async fn reorder_category_siblings_in_tx(
     port: &dyn ForumTaxonomyPort,
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: StorageScope,
     parent_id: Option<Uuid>,
     ordered_ids: &[Uuid],
 ) -> ForumResult<()> {
-    port.reorder_category_siblings_in_tx(txn, tenant_id, parent_id, ordered_ids)
+    port.reorder_category_siblings_in_tx(txn, storage.for_adapter(), parent_id, ordered_ids)
         .await
 }

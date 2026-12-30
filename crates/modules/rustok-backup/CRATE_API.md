@@ -26,6 +26,10 @@ checkpoints, not cutover or serving permission.
   versus current native host registry; source/target membership and registry
   version diagnostics only. No installed-release, tenant activation,
   migration or restore admission.
+- `rustok-backup-ports::BackupRecoveryStatusPort`: host Read or Manage
+  lookup by exact nonzero recovery operation UUID; redacted archive digest
+  and bounded ordered checkpoint history, never live health or authority.
+  The connected GraphQL and CLI use the same strict response contract.
 - `ControlDatabaseConfig`: independently configured private control database
   URI and pinned physical identity.
 - `RecoveryLedger::initialize`: explicit initialization of a new empty

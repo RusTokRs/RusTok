@@ -43,7 +43,8 @@ const migrationPath =
 const migrationRegistryPath = "crates/modules/rustok-payment/src/migrations/mod.rs";
 const refundServicePath = "crates/modules/rustok-payment/src/services/refund_creation.rs";
 const legacyPaymentServicePath = "crates/modules/rustok-payment/src/services/payment.rs";
-const orchestrationPath = "crates/modules/rustok-commerce/src/services/payment_orchestration.rs";
+const ownerRefundCommandPath = "crates/modules/rustok-payment/src/admin_refund_command.rs";
+const orderChangePath = "crates/modules/rustok-commerce/src/services/order_change_orchestration.rs";
 const restPath = "crates/modules/rustok-commerce/src/controllers/admin/payments_owner_reads.rs";
 const graphqlPath =
   "crates/modules/rustok-commerce/src/graphql/mutations/provider_operations.rs";
@@ -61,7 +62,8 @@ const migration = read(migrationPath);
 const migrationRegistry = read(migrationRegistryPath);
 const refundService = read(refundServicePath);
 const legacyPaymentService = read(legacyPaymentServicePath);
-const orchestration = read(orchestrationPath);
+const ownerRefundCommand = read(ownerRefundCommandPath);
+const orderChange = read(orderChangePath);
 const rest = read(restPath);
 const graphql = read(graphqlPath);
 const graphqlReturn = read(graphqlReturnPath);
@@ -104,14 +106,13 @@ forbidMarker(
   `${legacyPaymentServicePath}: PaymentService must not own refund creation input`,
 );
 for (const marker of [
-  "pub async fn create_refund_idempotent",
-  "PaymentRefundCreationService",
-  "workflow_refund_creation_key",
-  "order_return:",
-  "order_change:",
+  "impl PaymentAdminRefundCommandPort", "PaymentRefundCreationService",
+  ".create_or_replay(", "request.creation_key",
 ]) {
-  requireMarker(orchestration, marker, `${orchestrationPath}: missing ${marker}`);
+  requireMarker(ownerRefundCommand, marker, `${ownerRefundCommandPath}: missing ${marker}`);
 }
+requireMarker(orderChange, 'format!("order_change:{change_id}:difference_refund")',
+  `${orderChangePath}: order-change stable refund identity`);
 requireMarker(
   rest,
   "refund_creation_key(&headers)?",

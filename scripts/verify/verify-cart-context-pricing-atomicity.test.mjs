@@ -68,15 +68,15 @@ test("dropping the normalized target scope check is detected", () => {
 });
 test("resurrecting old shipping after explicit scalar clear is detected", () => {
   mutate(
-    "helpers",
+    "projection",
     "let option_id = input.selected_shipping_option_id;",
     "let option_id = input.selected_shipping_option_id.or(current_selected_shipping_option_id);",
   );
 });
 test("snapshot adapter cannot return to split begin-then-context preparation", () => {
   mutate(
-    "snapshot",
-    ".prepare_checkout(tenant_id, request)",
-    ".begin_checkout(tenant_id, request.cart_id)",
+    "atomic",
+    ".prepare_checkout_with_pricing(tenant_id, prepare_request.clone(), pricing_plan)",
+    ".begin_checkout(tenant_id, prepare_request.cart_id)",
   );
 });

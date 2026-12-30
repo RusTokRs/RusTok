@@ -1,5 +1,5 @@
 use rustok_api::{AuthContext, PortContext, PortError, PortErrorKind, RequestContext};
-use rustok_cart::CartStorefrontPort;
+use rustok_cart_ports::CartStorefrontPort;
 use rustok_channel_ports::ActiveChannelSelectionPort;
 use rustok_fulfillment_ports::{
     ListShippingOptionProjectionsRequest, ReadShippingOptionProjectionRequest,

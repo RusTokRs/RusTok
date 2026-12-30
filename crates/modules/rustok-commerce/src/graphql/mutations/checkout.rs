@@ -4,7 +4,7 @@ use rustok_api::{
     AuthContext, PortActor, PortContext, PortError, PortErrorKind, RequestContext,
     graphql::require_module_enabled,
 };
-use rustok_cart::CartStorefrontReadRequest;
+use rustok_cart_ports::CartStorefrontReadRequest;
 use rustok_fulfillment_ports::{
     CreateAdminShippingOptionRequest, DeactivateAdminShippingOptionRequest,
     ReactivateAdminShippingOptionRequest, UpdateAdminShippingOptionRequest,
@@ -310,41 +310,58 @@ impl CommerceCheckoutMutation {
             create_fulfillment: input.create_fulfillment.unwrap_or(true),
             metadata: parse_optional_metadata(input.metadata.as_deref())?,
         };
-        let runtime = crate::storefront_checkout_runtime::StorefrontCheckoutRuntime::with_cart_runtime(
-            db.clone(),
-            event_bus.clone(),
-            crate::graphql_runtime::cart_shipping_runtime_from_graphql_context(ctx),
-        )
-        .with_checkout_order_lifecycle(crate::graphql_runtime::selected_checkout_order_lifecycle_from_context(ctx))
-        .with_fulfillment_execution_port(crate::graphql_runtime::selected_checkout_fulfillment_from_context(ctx))
-        .with_checkout_order_settlement(crate::graphql_runtime::selected_checkout_order_settlement_from_context(ctx))
-        .with_checkout_order_projection(crate::graphql_runtime::selected_checkout_order_projection_from_context(ctx))
-        .with_customer_read_port(crate::graphql_runtime::selected_customer_read_port(ctx))
-        .with_product_catalog_read_port(
-            crate::graphql_runtime::selected_product_catalog_read_port(ctx),
-        )
-        .with_pricing_read_port(crate::graphql_runtime::selected_pricing_read_port(ctx))
-        .with_storefront_languages(crate::graphql_runtime::selected_storefront_languages(ctx))
-        .with_region_read_port(
-            crate::graphql_runtime::selected_region_read_port(ctx),
-        )
-        .with_checkout_inventory(
-            ctx.data_opt::<rustok_api::graphql::GraphqlRuntimeInputs>()
-                .and_then(|inputs| crate::graphql_runtime::selected_checkout_inventory_from_host(inputs.host())),
-        )
-        .with_order_compensation_port(
-            ctx.data_opt::<rustok_api::graphql::GraphqlRuntimeInputs>()
-                .and_then(|inputs| {
-                    crate::graphql_runtime::selected_order_compensation_from_host(inputs.host())
-                }),
-        )
-        .with_payment_compensation_port(
-            ctx.data_opt::<rustok_api::graphql::GraphqlRuntimeInputs>()
-                .and_then(|inputs| {
-                    inputs.shared_get::<std::sync::Arc<dyn rustok_payment::CheckoutPaymentCompensationPort>>()
-                }),
-        )
-        .with_stored_channel_admission(crate::graphql_runtime::selected_channel_admission_port(ctx));
+        let runtime =
+            crate::storefront_checkout_runtime::StorefrontCheckoutRuntime::with_cart_runtime(
+                db.clone(),
+                event_bus.clone(),
+                crate::graphql_runtime::cart_shipping_runtime_from_graphql_context(ctx),
+            )
+            .with_checkout_order_lifecycle(
+                crate::graphql_runtime::selected_checkout_order_lifecycle_from_context(ctx),
+            )
+            .with_fulfillment_execution_port(
+                crate::graphql_runtime::selected_checkout_fulfillment_from_context(ctx),
+            )
+            .with_checkout_order_settlement(
+                crate::graphql_runtime::selected_checkout_order_settlement_from_context(ctx),
+            )
+            .with_checkout_order_projection(
+                crate::graphql_runtime::selected_checkout_order_projection_from_context(ctx),
+            )
+            .with_customer_read_port(crate::graphql_runtime::selected_customer_read_port(ctx))
+            .with_product_catalog_read_port(
+                crate::graphql_runtime::selected_product_catalog_read_port(ctx),
+            )
+            .with_pricing_read_port(crate::graphql_runtime::selected_pricing_read_port(ctx))
+            .with_storefront_languages(crate::graphql_runtime::selected_storefront_languages(ctx))
+            .with_region_read_port(crate::graphql_runtime::selected_region_read_port(ctx))
+            .with_checkout_inventory(
+                ctx.data_opt::<rustok_api::graphql::GraphqlRuntimeInputs>()
+                    .and_then(|inputs| {
+                        crate::graphql_runtime::selected_checkout_inventory_from_host(inputs.host())
+                    }),
+            )
+            .with_order_compensation_port(
+                ctx.data_opt::<rustok_api::graphql::GraphqlRuntimeInputs>()
+                    .and_then(|inputs| {
+                        crate::graphql_runtime::selected_order_compensation_from_host(inputs.host())
+                    }),
+            )
+            .with_payment_execution_port(
+                crate::graphql_runtime::selected_checkout_payment_execution_from_context(ctx),
+            )
+            .with_cart_transaction(
+                crate::graphql_runtime::selected_checkout_cart_transaction_from_context(ctx),
+            )
+            .with_payment_admission_fence(
+                crate::graphql_runtime::selected_checkout_payment_admission_fence_from_context(ctx),
+            )
+            .with_payment_compensation_port(
+                crate::graphql_runtime::selected_checkout_payment_compensation_from_context(ctx),
+            )
+            .with_stored_channel_admission(
+                crate::graphql_runtime::selected_channel_admission_port(ctx),
+            );
         #[cfg(feature = "marketplace-financial")]
         let runtime = runtime.with_marketplace_financial(
             ctx.data_opt::<rustok_api::graphql::GraphqlRuntimeInputs>()
@@ -352,7 +369,6 @@ impl CommerceCheckoutMutation {
         );
         let response = crate::services::storefront_staged_checkout_runtime::complete_storefront_checkout_input(
             &runtime,
-            crate::graphql_runtime::payment_provider_registry_from_context(ctx),
             tenant_id,
             request_context,
             ctx.data_opt::<AuthContext>().cloned(),

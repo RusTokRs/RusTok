@@ -4,9 +4,9 @@ use async_trait::async_trait;
 use chrono::Utc;
 use rust_decimal::Decimal;
 use rustok_api::{PortActor, PortContext, PortError, PortErrorKind};
-use rustok_cart::{
-    CartLineItemResponse, CartMarketplaceLineSnapshot, CartResponse,
-    ListMarketplaceCartLineSnapshotsRequest, MarketplaceCartSnapshotReadPort,
+use rustok_cart_ports::{
+    CartLineItemResponse, CartResponse, ListMarketplaceCartLineSnapshotsRequest,
+    MarketplaceCartSnapshotReadPort, MarketplaceCartSnapshotReadResponse,
     PreparedCartCheckoutSnapshot,
 };
 use rustok_commerce::{CheckoutError, CheckoutPlanBuilder, dto::CompleteCheckoutInput};
@@ -99,10 +99,15 @@ struct EmptyMarketplaceSnapshots;
 impl MarketplaceCartSnapshotReadPort for EmptyMarketplaceSnapshots {
     async fn list_marketplace_line_snapshots(
         &self,
-        _context: PortContext,
-        _request: ListMarketplaceCartLineSnapshotsRequest,
-    ) -> Result<Vec<CartMarketplaceLineSnapshot>, PortError> {
-        Ok(Vec::new())
+        context: PortContext,
+        request: ListMarketplaceCartLineSnapshotsRequest,
+    ) -> Result<MarketplaceCartSnapshotReadResponse, PortError> {
+        Ok(MarketplaceCartSnapshotReadResponse {
+            tenant_id: Uuid::parse_str(&context.tenant_id)
+                .map_err(|_| PortError::validation("test.invalid_tenant", "Invalid tenant"))?,
+            cart_id: request.cart_id,
+            snapshots: Vec::new(),
+        })
     }
 }
 
@@ -251,8 +256,8 @@ async fn assert_remote_failure_blocks_checkout(failure: RemoteFailure) {
             event_bus,
         ),
         product_runtime.read_port(),
-    )
-    .with_marketplace_snapshot_read_port(Arc::new(EmptyMarketplaceSnapshots));
+        Arc::new(EmptyMarketplaceSnapshots),
+    );
     let snapshot = prepared_snapshot(tenant_id, cart_id, product_id, variant_id);
     let input = CompleteCheckoutInput {
         cart_id,
@@ -300,6 +305,106 @@ async fn remote_product_unavailable_blocks_checkout_without_snapshot_fallback() 
 #[tokio::test]
 async fn remote_product_timeout_blocks_checkout_without_snapshot_fallback() {
     assert_remote_failure_blocks_checkout(RemoteFailure::Timeout).await;
+}
+
+struct ForeignMarketplaceSnapshots;
+#[async_trait]
+impl MarketplaceCartSnapshotReadPort for ForeignMarketplaceSnapshots {
+    async fn list_marketplace_line_snapshots(
+        &self,
+        context: PortContext,
+        request: ListMarketplaceCartLineSnapshotsRequest,
+    ) -> Result<MarketplaceCartSnapshotReadResponse, PortError> {
+        let mut response = EmptyMarketplaceSnapshots
+            .list_marketplace_line_snapshots(context, request)
+            .await?;
+        response.cart_id = Uuid::new_v4();
+        Ok(response)
+    }
+}
+
+struct StalledMarketplaceSnapshots;
+#[async_trait]
+impl MarketplaceCartSnapshotReadPort for StalledMarketplaceSnapshots {
+    async fn list_marketplace_line_snapshots(
+        &self,
+        _: PortContext,
+        _: ListMarketplaceCartLineSnapshotsRequest,
+    ) -> Result<MarketplaceCartSnapshotReadResponse, PortError> {
+        std::future::pending().await
+    }
+}
+
+#[tokio::test]
+async fn selected_marketplace_reader_rejects_foreign_empty_proof_and_bounds_stalled_owner() {
+    let cases: [(
+        Arc<dyn MarketplaceCartSnapshotReadPort>,
+        PortErrorKind,
+        &str,
+    ); 2] = [
+        (
+            Arc::new(ForeignMarketplaceSnapshots),
+            PortErrorKind::InvariantViolation,
+            "cart.invalid_marketplace_snapshot_projection",
+        ),
+        (
+            Arc::new(StalledMarketplaceSnapshots),
+            PortErrorKind::Timeout,
+            "cart.marketplace_snapshot_read_timeout",
+        ),
+    ];
+    for (reader, expected_kind, expected_code) in cases {
+        let tenant_id = Uuid::new_v4();
+        let cart_id = Uuid::new_v4();
+        let snapshot = prepared_snapshot(tenant_id, cart_id, Uuid::new_v4(), Uuid::new_v4());
+        let (product_runtime, shutdown_tx, server) =
+            remote_runtime(tenant_id, RemoteFailure::Unavailable).await;
+        let db = Database::connect("sqlite::memory:").await.unwrap();
+        let event_bus = TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone())));
+        let builder = CheckoutPlanBuilder::new(
+            db.clone(),
+            rustok_test_host::storefront_languages(db.clone()),
+            Arc::new(rustok_region::RegionService::new(db.clone())),
+            rustok_inventory::in_process_inventory_reservation_port(
+                crate::product_reference::availability(&db),
+                db,
+                event_bus,
+            ),
+            product_runtime.read_port(),
+            reader,
+        );
+        let input = CompleteCheckoutInput {
+            cart_id,
+            shipping_option_id: None,
+            shipping_selections: None,
+            region_id: None,
+            country_code: None,
+            locale: Some("en".to_string()),
+            create_fulfillment: false,
+            metadata: serde_json::json!({}),
+        };
+        let error = builder
+            .build(tenant_id, Uuid::new_v4(), Uuid::new_v4(), &input, &snapshot)
+            .await
+            .unwrap_err();
+        shutdown_tx.send(()).unwrap();
+        server.await.unwrap();
+        match error {
+            CheckoutError::BoundaryFailure {
+                stage,
+                kind,
+                code,
+                retryable,
+                ..
+            } => {
+                assert_eq!(stage, "read_marketplace_cart_snapshots");
+                assert_eq!(kind, expected_kind);
+                assert_eq!(code, expected_code);
+                assert_eq!(retryable, expected_kind == PortErrorKind::Timeout);
+            }
+            other => panic!("expected Cart boundary refusal, got {other:?}"),
+        }
+    }
 }
 
 #[path = "support/product_reference.rs"]

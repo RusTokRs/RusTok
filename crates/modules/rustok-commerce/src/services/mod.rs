@@ -40,7 +40,6 @@ pub mod context;
 mod fulfillment_create_label_recovery;
 mod fulfillment_orchestration;
 mod fulfillment_reconciliation;
-mod journaled_payment_provider;
 #[cfg(feature = "marketplace-financial")]
 mod marketplace_financial_operator;
 #[cfg(feature = "marketplace-financial")]
@@ -49,6 +48,8 @@ mod marketplace_financial_runtime;
 mod marketplace_paid_event_inbox;
 #[cfg(feature = "marketplace-financial")]
 mod marketplace_paid_order_financial;
+#[cfg(feature = "marketplace-financial")]
+mod marketplace_payment_read;
 #[cfg(feature = "marketplace-financial")]
 mod marketplace_provider_paid_event_adapter;
 #[cfg(feature = "marketplace-financial")]
@@ -66,7 +67,6 @@ mod order_change_orchestration;
 mod order_shipment_projection;
 mod paid_order_create_label;
 mod paid_order_create_label_sweep;
-mod payment_orchestration;
 mod post_order;
 mod recovering_staged_checkout;
 mod return_completion_operation;
@@ -146,8 +146,8 @@ pub use checkout_operation::{
     BeginCheckoutOperation, CHECKOUT_COMPENSATION_ATTEMPTS_EXHAUSTED_CODE,
     CheckoutOperationCheckpoint, CheckoutOperationError, CheckoutOperationJournal,
     CheckoutOperationResult, CheckoutOperationStage, CheckoutOperationStatus,
-    CheckoutReconciliationDecision, CheckoutReconciliationOutcome, DEFAULT_CHECKOUT_LEASE_SECONDS,
-    MAX_CHECKOUT_COMPENSATION_ATTEMPTS, MAX_CHECKOUT_LEASE_SECONDS,
+    CheckoutPaymentAdmissionFence, CheckoutReconciliationDecision, CheckoutReconciliationOutcome,
+    DEFAULT_CHECKOUT_LEASE_SECONDS, MAX_CHECKOUT_COMPENSATION_ATTEMPTS, MAX_CHECKOUT_LEASE_SECONDS,
     MAX_CHECKOUT_OPERATION_LIST_LIMIT, ReconciliationResolution,
 };
 pub use checkout_order_confirmation::{
@@ -250,9 +250,6 @@ pub use order_shipment_projection::{
 pub(crate) use paid_order_create_label::PaidOrderCreateLabelHandler;
 pub use paid_order_create_label_sweep::{
     PaidOrderCreateLabelSweepReport, PaidOrderCreateLabelSweepService,
-};
-pub use payment_orchestration::{
-    PaymentOrchestrationError, PaymentOrchestrationResult, PaymentOrchestrationService,
 };
 pub use post_order::{
     ApplyOrderChangeResult, CreateReturnDecisionInput, ExchangeDifferenceRefundInput,

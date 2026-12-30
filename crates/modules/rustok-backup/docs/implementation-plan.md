@@ -632,6 +632,24 @@ by replay, or advanced by a matching Migrated digest. The existing exact
 PostgreSQL ledger fixture now exercises both cases in the separate
 disposable control database and checks that no extra checkpoints appear,
 while the original valid operation and timestamp remain unchanged.
-Targeted Roundtrip and Core CI evidence remains pending for this change.
+[Roundtrip 52506794748](https://github.com/RusTokRs/RusTok/actions/runs/52506794748) on `d6bd956` passed all 38 exact targeted invocations and scoped formatting. The independent disposable PostgreSQL control fixture refused the orphan claim and the contradictory Reviewed history on status, replay and advancement even with an exact Migrated digest, preserved checkpoint counts and the original valid operation. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52506794748/artifacts/18139326574). [Core 52506794905](https://github.com/RusTokRs/RusTok/actions/runs/52506794905) passed seven exact invocations and the portable dependency boundary; repository rules and global Rust formatting also passed.
 This is not connected operator admission, independent rollback evidence,
 or cutover authority.
+
+
+Connected recovery status is source-wired as an independent exact UUID
+Read/Manage lookup via the owner portable port, mounted Core GraphQL query
+and stock CLI. It reuses the validated independent ledger history instead
+of deriving progress from the restored database or reporting a worker's
+liveness. Source and target identities, actor and connection information
+are not projected. The existing targeted guard and real PostgreSQL read
+fixtures check the earlier retention fixture's stable recovery ID, native
+and GraphQL parity, all three checkpoint dates/digests, tenant refusal,
+nil/unknown IDs, no state mutation, and strict malformed response refusal.
+The existing stock CLI fixture exercises the exact connected command,
+denied credential, missing/invalid IDs and substituted/authorizing response
+refusal. [Roundtrip 52552774902](https://github.com/RusTokRs/RusTok/actions/runs/52552774902) on `4497c3c` passed 38 exact targeted invocations, including real independent PostgreSQL GraphQL/native history parity and the actual stock CLI query, invalid/missing IDs, denied credentials, and forged response refusal. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52552774902/artifacts/18159755375). [Core 52552774907](https://github.com/RusTokRs/RusTok/actions/runs/52552774907) passed seven exact invocations and portable dependency boundary; [Admin 52552774900](https://github.com/RusTokRs/RusTok/actions/runs/52552774900) passed both owner jobs and all six existing Chromium regression cases (1.3 minutes), not the new recovery history view. [Redacted browser evidence](https://github.com/RusTokRs/RusTok/actions/runs/52552774900/artifacts/18162648115). Repository rules and global Rust formatting passed.
+The paired Leptos/Next Admin history
+view is explicitly deferred to the next UI increment and must use shared
+UI components; no connected recovery execution, live health or cutover is
+admitted by this observation.

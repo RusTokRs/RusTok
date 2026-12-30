@@ -68,7 +68,7 @@ async fn canonical_category_commands_do_not_write_legacy_translation_mirror() ->
 
     service
         .move_category(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             support.id,
             admin(),
             MoveCategoryInput {
@@ -87,7 +87,7 @@ async fn canonical_category_commands_do_not_write_legacy_translation_mirror() ->
 
     service
         .reorder_siblings(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             admin(),
             ReorderCategorySiblingsInput {
                 parent_id: Some(root.id),

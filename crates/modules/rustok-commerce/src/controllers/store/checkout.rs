@@ -7,7 +7,7 @@ use rustok_api::{
     AuthContext, OptionalAuthContext, PortActor, PortContext, PortError, PortErrorKind,
     RequestContext, TenantContext,
 };
-use rustok_cart::CartStorefrontReadRequest;
+use rustok_cart_ports::CartStorefrontReadRequest;
 use rustok_payment_ports::{
     PaymentCollectionCreateOrReuseRequest, ReusablePaymentCollectionByCartRequest,
 };
@@ -438,6 +438,9 @@ pub async fn complete_cart_checkout(
         .with_checkout_order_settlement(runtime.checkout_order_settlement.clone())
         .with_checkout_order_projection(runtime.checkout_order_projection.clone())
         .with_order_compensation_port(runtime.selected_order_compensation_port())
+        .with_payment_execution_port(runtime.payment_execution_port.clone())
+        .with_payment_admission_fence(runtime.payment_admission_fence.clone())
+        .with_cart_transaction(runtime.cart_transaction.clone())
         .with_payment_compensation_port(runtime.selected_payment_compensation_port())
         .with_stored_channel_admission(runtime.stored_channel_admission.clone());
     #[cfg(feature = "marketplace-financial")]
@@ -446,7 +449,6 @@ pub async fn complete_cart_checkout(
     let response =
         crate::services::storefront_staged_checkout_runtime::complete_storefront_checkout_input(
             &storefront_runtime,
-            runtime.payment_provider_registry(),
             tenant.id,
             &request_context,
             auth.0,

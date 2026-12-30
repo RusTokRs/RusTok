@@ -9,7 +9,7 @@ use uuid::Uuid;
 use crate::{PaymentError, PaymentResult};
 
 pub const MANUAL_PAYMENT_PROVIDER_ID: &str = "manual";
-const MAX_WEBHOOK_IDENTITY_LENGTH: usize = 191;
+use rustok_payment_ports::MAX_WEBHOOK_IDENTITY_LENGTH;
 pub(crate) const MAX_EXTERNAL_REFERENCE_LENGTH: usize = 191;
 pub(crate) const MAX_PROVIDER_OPERATION_PAYLOAD_BYTES: usize = 32 * 1024;
 const MAX_PROVIDER_OPERATION_PAYLOAD_DEPTH: usize = 16;
@@ -553,15 +553,7 @@ pub struct PaymentProviderWebhookRequest {
     pub raw_payload: Vec<u8>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-pub struct PaymentProviderWebhookResult {
-    pub provider_id: String,
-    pub delivery_id: String,
-    pub external_reference: Option<String>,
-    pub event_type: String,
-    pub replay_key: String,
-    pub metadata: Value,
-}
+pub use rustok_payment_ports::PaymentProviderWebhookResult;
 
 #[async_trait]
 pub trait PaymentProvider: Send + Sync {

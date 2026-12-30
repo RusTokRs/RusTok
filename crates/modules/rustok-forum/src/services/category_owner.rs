@@ -102,7 +102,7 @@ impl CategoryService {
     #[instrument(skip_all)]
     pub async fn create(
         &self,
-        storage: rustok_api::StorageScope,
+        storage: StorageScope,
         security: SecurityContext,
         input: CreateCategoryInput,
     ) -> ForumResult<CategoryResponse> {
@@ -113,7 +113,7 @@ impl CategoryService {
     #[instrument(skip_all)]
     pub async fn create_with_topic_policy(
         &self,
-        storage: rustok_api::StorageScope,
+        storage: StorageScope,
         security: SecurityContext,
         input: CreateCategoryInput,
         allows_topics: Option<bool>,
@@ -126,25 +126,25 @@ impl CategoryService {
 
     pub async fn get(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         security: SecurityContext,
         category_id: Uuid,
         locale: &str,
     ) -> ForumResult<CategoryResponse> {
-        self.get_with_locale_fallback(tenant_id, security, category_id, locale, None)
+        self.get_with_locale_fallback(storage, security, category_id, locale, None)
             .await
     }
 
     pub async fn get_with_locale_fallback(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         security: SecurityContext,
         category_id: Uuid,
         locale: &str,
         fallback_locale: Option<&str>,
     ) -> ForumResult<CategoryResponse> {
         self.get_selected_with_access(
-            tenant_id,
+            storage,
             security,
             category_id,
             locale,
@@ -156,7 +156,7 @@ impl CategoryService {
 
     pub(super) async fn get_selected_with_access(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         security: SecurityContext,
         category_id: Uuid,
         locale: &str,
@@ -166,14 +166,18 @@ impl CategoryService {
         enforce_scope(&security, Resource::ForumCategories, access.action())?;
         if !self
             .visibility
-            .is_category_visible_to_viewer(tenant_id, category_id, !security.is_public_read())
+            .is_category_visible_to_viewer(
+                storage.for_adapter(),
+                category_id,
+                !security.is_public_read(),
+            )
             .await?
         {
             return Err(ForumError::CategoryNotFound(category_id));
         }
         self.read
             .get_selected_with_access(
-                tenant_id,
+                storage,
                 security,
                 category_id,
                 locale,
@@ -200,17 +204,17 @@ impl CategoryService {
 
     pub async fn tree(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         security: SecurityContext,
         query: CategoryTreeQuery,
     ) -> ForumResult<CategoryTreeResponse> {
         enforce_scope(&security, Resource::ForumCategories, Action::List)?;
         let hidden_category_ids = self
             .visibility
-            .hidden_category_ids_for_viewer(tenant_id, !security.is_public_read())
+            .hidden_category_ids_for_viewer(storage.for_adapter(), !security.is_public_read())
             .await?;
         self.tree_read
-            .read_with_hidden_categories(tenant_id, query, &hidden_category_ids, security.user_id)
+            .read_with_hidden_categories(storage, query, &hidden_category_ids, security.user_id)
             .await
     }
 
@@ -238,46 +242,44 @@ impl CategoryService {
 
     pub async fn topic_policy(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         category_id: Uuid,
         security: SecurityContext,
     ) -> ForumResult<CategoryTopicPolicyResponse> {
-        self.policy.get(tenant_id, category_id, security).await
+        self.policy.get(storage, category_id, security).await
     }
 
     #[instrument(skip_all)]
     pub async fn set_topic_policy(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         category_id: Uuid,
         security: SecurityContext,
         input: UpdateCategoryTopicPolicyInput,
     ) -> ForumResult<CategoryTopicPolicyResponse> {
-        self.policy
-            .set(tenant_id, category_id, security, input)
-            .await
+        self.policy.set(storage, category_id, security, input).await
     }
 
     pub async fn move_category(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         category_id: Uuid,
         security: SecurityContext,
         input: MoveCategoryInput,
     ) -> ForumResult<MoveCategoryResponse> {
         self.commands
-            .move_category(tenant_id, category_id, security, input)
+            .move_category(storage, category_id, security, input)
             .await
     }
 
     pub async fn reorder_siblings(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         security: SecurityContext,
         input: ReorderCategorySiblingsInput,
     ) -> ForumResult<ReorderCategorySiblingsResponse> {
         self.commands
-            .reorder_siblings(tenant_id, security, input)
+            .reorder_siblings(storage, security, input)
             .await
     }
 
@@ -285,7 +287,7 @@ impl CategoryService {
     #[instrument(skip_all)]
     pub async fn update(
         &self,
-        storage: rustok_api::StorageScope,
+        storage: StorageScope,
         category_id: Uuid,
         security: SecurityContext,
         input: UpdateCategoryInput,
@@ -297,7 +299,7 @@ impl CategoryService {
     #[instrument(skip_all)]
     pub async fn update_with_topic_policy(
         &self,
-        storage: rustok_api::StorageScope,
+        storage: StorageScope,
         category_id: Uuid,
         security: SecurityContext,
         input: UpdateCategoryInput,
@@ -316,13 +318,13 @@ impl CategoryService {
 
     pub async fn list(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         security: SecurityContext,
         locale: &str,
     ) -> ForumResult<Vec<CategoryListItem>> {
         let (items, _) = self
             .list_paginated_with_locale_fallback(
-                tenant_id,
+                storage,
                 security,
                 locale,
                 1,
@@ -335,14 +337,14 @@ impl CategoryService {
 
     pub async fn list_with_locale_fallback(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         security: SecurityContext,
         locale: &str,
         fallback_locale: Option<&str>,
     ) -> ForumResult<Vec<CategoryListItem>> {
         let (items, _) = self
             .list_paginated_with_locale_fallback(
-                tenant_id,
+                storage,
                 security,
                 locale,
                 1,
@@ -355,7 +357,7 @@ impl CategoryService {
 
     pub async fn list_paginated_with_locale_fallback(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         security: SecurityContext,
         locale: &str,
         page: u64,
@@ -365,12 +367,12 @@ impl CategoryService {
         enforce_scope(&security, Resource::ForumCategories, Action::List)?;
         let hidden_category_ids = self
             .visibility
-            .hidden_category_ids_for_viewer(tenant_id, !security.is_public_read())
+            .hidden_category_ids_for_viewer(storage.for_adapter(), !security.is_public_read())
             .await?;
         self.read
             .list_paginated_with_locale_fallback_and_hidden_categories(
                 category::taxonomy_read::CategoryTaxonomyListFilter {
-                    tenant_id,
+                    storage,
                     security,
                     locale,
                     page,
@@ -385,7 +387,7 @@ impl CategoryService {
     /// Keyset form of [`Self::list_paginated_with_locale_fallback`] for batch readers.
     pub async fn list_keyset_with_locale_fallback(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         security: SecurityContext,
         locale: &str,
         after: Option<Uuid>,
@@ -395,12 +397,12 @@ impl CategoryService {
         enforce_scope(&security, Resource::ForumCategories, Action::List)?;
         let hidden_category_ids = self
             .visibility
-            .hidden_category_ids_for_viewer(tenant_id, !security.is_public_read())
+            .hidden_category_ids_for_viewer(storage.for_adapter(), !security.is_public_read())
             .await?;
         self.read
             .list_keyset_with_locale_fallback_and_hidden_categories(
                 category::taxonomy_read::CategoryTaxonomyKeysetFilter {
-                    tenant_id,
+                    storage,
                     security,
                     locale,
                     after,
@@ -433,7 +435,7 @@ impl CategoryService {
 
     pub async fn available_locales_for_categories(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         security: SecurityContext,
         category_ids: &[Uuid],
     ) -> ForumResult<Vec<(Uuid, Vec<String>)>> {
@@ -443,11 +445,6 @@ impl CategoryService {
             ));
         }
         enforce_scope(&security, Resource::ForumCategories, Action::Manage)?;
-        if tenant_id.is_nil() {
-            return Err(ForumError::Validation(
-                "Forum category locale enumeration requires a non-nil tenant id".to_string(),
-            ));
-        }
         if category_ids.len() > Self::MAX_FORUM_CATEGORY_LOCALE_ENUMERATION_IDS {
             return Err(ForumError::Validation(format!(
                 "Forum category locale enumeration is limited to {} category IDs",
@@ -473,10 +470,10 @@ impl CategoryService {
         }
 
         use crate::entities::forum_category;
-        use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
+        use sea_orm::{ColumnTrait, QueryFilter};
 
-        let existing = forum_category::Entity::find()
-            .filter(forum_category::Column::TenantId.eq(tenant_id))
+        let existing = storage
+            .rows::<forum_category::Entity>()
             .filter(forum_category::Column::Id.is_in(category_ids.to_vec()))
             .all(&self.db)
             .await?;
@@ -494,7 +491,7 @@ impl CategoryService {
             .taxonomy_port
             .load_scoped_categories(
                 (&self.db).into(),
-                tenant_id,
+                storage.for_adapter(),
                 Some(category_ids),
                 rustok_api::PLATFORM_FALLBACK_LOCALE,
                 None,

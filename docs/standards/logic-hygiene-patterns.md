@@ -6271,6 +6271,35 @@ page.checked_sub(1)
 Detect direct page arithmetic with
 `rg -n 'offset\(|page\s*-\s*1' crates/modules/rustok-newsletter/src/services`.
 
+### P-COUNTED-PAGE-OFFSET — Avoid traversing a known empty or short tail
+
+**Category** Storage and pagination. **Dimensions** Algorithmic correctness,
+bounds and snapshot consistency.
+
+The Product storefront counted the visible rows and then skipped almost
+100 million entries to fetch the last 16. Even an empty page beyond the
+end paid for a second full traversal. When a query already has an exact
+count of the same filtered rows in one stable snapshot, skip an empty
+page. For a nonempty page, choose the shorter traversal.
+
+```rust
+// Precondition: offset < total, per_page > 0.
+let remaining = total - offset;
+let take = per_page.min(remaining);
+let from_end = remaining - take;
+let reverse = from_end < offset;
+let skip = offset.min(from_end);
+```
+
+Reverse every sort key including the unique tie-breaker when reading
+from the end, then reverse the returned rows. Retain the original offset
+for response metadata. Never derive the reverse offset from an estimate,
+a stale cache or a count from a different snapshot. Test ties, both sort
+directions, partial pages and the exact boundary. See the
+[Product regression](../../crates/modules/rustok-product/tests/catalog_scale_sqlite.rs).
+
+Find candidates with `git grep -n -E '\.count\(|\.offset\(' -- 'crates/modules/*/src/services/*.rs'`.
+
 ### P-RUST-REVERSED-ELAPSED-SUBTRACTION — Elapsed duration subtracts end from start
 
 - **Category:** Local numeric and business arithmetic review. **Review:** Elapsed/duration-shaped binding subtracts conventional matching end name from start name. Signed intervals and clock semantics remain owner review.

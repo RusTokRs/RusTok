@@ -33,9 +33,10 @@ wrapped. The orchestrator is a **stateless, idempotent saga that can be re-run**
    payment collection of the order is classified (`pending|authorized` → void,
    `captured` → refund, unknown status → conflict);
 3. execute: cancel fulfillments through the fulfillment facade, void collections through
-   `PaymentOrchestrationService::cancel_collection`, refund captured collections through
-   `create_refund_idempotent` with the stable key `order_cancellation:{collection_id}:refund`,
-   and only then call `OrderService::cancel_order`.
+   the selected `PaymentAdminCollectionCommandPort::cancel_payment_collection`, refund captured
+   collections through `PaymentAdminRefundCommandPort::create_refund` with the stable creation
+   key `order_cancellation:{collection_id}:refund`, and only then invoke the selected Order
+   cancellation authority. The owner owns the durable refund and provider journal.
 
 Policy chosen by the operator for captured payments: **automatic full refund** of what is captured
 and not already claimed by another non-cancelled refund. The refund is created `pending` and is
@@ -46,8 +47,7 @@ completed by the provider or operator exactly like a return refund.
 - Order status: `rustok-order`. Fulfillment state: `rustok-fulfillment`. Payment/refund state:
   `rustok-payment`. Stock reservations: `rustok-inventory` data guarded by the order status trigger.
 - `rustok-commerce` owns only the orchestration order and the plan; it persists nothing new.
-- Dependency direction: commerce → order/fulfillment/payment services already used by the other
-  commerce orchestrators.
+- Dependency direction: commerce → defining Order/Fulfillment/Payment public contracts, selected at the host.
 
 ## Invariants
 

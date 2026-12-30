@@ -4,6 +4,67 @@
 
 `atomic_checkout_port`, `checkout_snapshot`, `dto`, `entities`, `error`, `guest_access`, `guest_access_http`, `marketplace_snapshot`, `migrations`, `module`, `ports`, `services`.
 
+## Portable projection and pricing DTOs
+
+`rustok-cart-ports` defines the Cart response, line/adjustment/tax/delivery
+and marketplace DTOs, lifecycle/status vocabulary, checkout snapshot and
+pricing observation/types. The native Cart module reexports the same types
+for owner code and fixtures. Hypothetical context projection, normalization
+and shipping-selection patch are defined once in the portable package and
+the native transaction consumes that same proof. A hypothetical projection
+does not recalculate money, acknowledge a write or substitute for the
+locked native Cart mutation. No storage or native runtime dependency is
+present in the contract package.
+
+## Portable pricing guard and read/write definitions
+
+The defining Cart ports expose `CartPricingContextGuard`, its original
+priced-vs-removal observation purpose and exact row/line proof. Pure currency
+and fixed-point checks use the single storage-free platform money kernel
+(`rustok-money`); `rustok-core::money` reexports it for native consumers.
+The guarded owner binds only authorized guest fingerprint evidence, never
+reconstructs the original quote context/content. The native
+`CartPricingLockedProof` reads only Cart-owned rows, under Cart's existing
+write lock, and delegates comparison to the portable proof. The three
+existing `CartCheckoutPort`, `CartStorefrontPort` and `CartPromotionPort`
+traits and their request DTOs have exactly one portable definition; native
+factories and host selection still own execution. This does not permit
+untrusted callers to skip native access or transaction checks.
+
+## Single guarded checkout/promotion owner
+
+The raw `CartService` implementations of the public checkout and promotion
+traits and their unguarded constructors are removed. The owner-selected
+guarded storefront/lifecycle and promotion adapters still delegate to Cart
+transactions, with bounded diagnostics. The former mutable snapshot
+executor is removed; preparation materializes the exact owner response, without a second read. The internal checkout snapshot reader only materializes
+the original canonical hash/projection and never prepares, completes or
+abandons a cart. The bound atomic lifecycle port cannot prepare a new cart or
+mutate its frozen context; only the admitted handle prepares after the
+durable lease. A cached prepared snapshot must prove both tenant and cart ID.
+
+## Checkout transaction participant
+
+`rustok-cart-ports::CartCheckoutTransactionPort` is a native borrowed
+transaction capability selected by the host, not a remote write API.
+It proves exact scoped line binding and performs Cart-owned failed-checkout
+settlement under the caller's lease/CAS. The response validates exact tenant,
+Cart and checkout identity with the prior/current status; the caller commits
+or rolls back the journal, Cart and Outbox together. The native methods are
+private to Cart. Existing buyer token admission remains separate.
+
+## Marketplace snapshot and checkout identity proof
+
+`rustok-cart-ports` defines `MarketplaceCartSnapshotReadPort`,
+`MarketplaceCartSnapshotCommandPort` and the exact scoped read response. The
+native owner returns tenant and Cart ID for an empty or nonempty snapshot list.
+The shared validator checks retained Cart identity and bounded unique line
+membership before Commerce adopts it. The native admitted checkout binding
+supplies the marketplace reader and `CartCheckoutIdentityReadPort` alongside
+the existing atomic handle; Commerce may not construct either native reader.
+Fresh checkout requires the explicitly bound identity capability. Exact replay
+of a retained operation does not require a new Cart read.
+
 ## Platform Capability Bindings
 
 - **Optional Module Registration**: Exposes `CartModule` implementing `RusToKModule` (slug `"cart"`) and `MigrationSource`, with native module dependencies `tax`, `region`, and `fulfillment`.
@@ -12,7 +73,7 @@
   - `CartMarketplaceSnapshotService`: Marketplace seller snapshots and multi-vendor delivery groupings.
   - `CartShippingRuntime`: Compose the selected public shipping-option reader once and use it for Cart services, guarded storefront/checkout/promotion adapters, marketplace commands, and atomic checkout. Without an explicit selection, shipping-option operations fail closed.
 - **Atomic Checkout Capabilities**:
-  - `AtomicCartCheckoutPort`: Atomically binds and locks an active cart during checkout execution, preventing concurrent checkouts.
+  - `AtomicCartCheckoutHandle`: Atomically prepares an active cart after the durable checkout lease; the bound lifecycle port can only adopt that prepared state. No public raw atomic adapter or mutable snapshot executor remains.
   - `in_process_atomic_cart_checkout_port` & `bind_in_process_atomic_cart_checkout`: In-process composition hooks for checkout runtimes.
 - **Checkout Identity Read**
   - `rustok_cart_ports::CartCheckoutIdentityReadPort` confirms a retained cart ID in the
@@ -40,7 +101,7 @@
 - `pub trait CartCheckoutPort`
 - `pub trait CartStorefrontPort`
 - `pub trait CartPromotionPort`
-- `pub trait AtomicCartCheckoutPort`
+- `AtomicCartCheckoutBinding` carries the guarded lifecycle port and admitted preparation handle
 - `pub enum CartStatus`
 - `pub struct CartResponse`
 - `pub struct CartLineItemResponse`

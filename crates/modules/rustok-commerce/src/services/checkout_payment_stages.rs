@@ -4,8 +4,10 @@ use std::time::Duration;
 use rustok_api::{PLATFORM_FALLBACK_LOCALE, PortActor, PortContext};
 use rustok_core::events::TransactionalEventBus;
 use rustok_order_ports::{OrderResponse, OrderStatusKind};
-use rustok_payment::{
-    CheckoutPaymentExecutionPort as CanonicalCheckoutPaymentExecutionPort, PaymentProviderRegistry,
+use rustok_payment_ports::{
+    AuthorizeCheckoutPaymentCollectionRequest, CaptureCheckoutPaymentCollectionRequest,
+    CheckoutPaymentExecutionPort, CheckoutPaymentIdentity, PaymentCollectionResponse,
+    PrepareCheckoutPaymentCollectionRequest, ReadCheckoutPaymentCollectionRequest,
 };
 use serde_json::Value;
 use thiserror::Error;
@@ -16,19 +18,13 @@ use crate::entities::checkout_operation;
 use super::{
     CheckoutOperationCheckpoint, CheckoutOperationError, CheckoutOperationJournal,
     CheckoutOperationStage, CheckoutOperationStatus, CheckoutOrderPlanRecord,
-    DEFAULT_CHECKOUT_LEASE_SECONDS, checkout_execution_admission_port,
+    DEFAULT_CHECKOUT_LEASE_SECONDS,
 };
 
 use payment_execution_boundary::{BoundaryPortError, public_message};
-use payment_execution_port::{
-    AuthorizeCheckoutPaymentCollectionRequest, CaptureCheckoutPaymentCollectionRequest,
-    CheckoutPaymentExecutionPort, CheckoutPaymentIdentity, InProcessCheckoutPaymentExecutionPort,
-    PaymentCollectionResponse, PrepareCheckoutPaymentCollectionRequest,
-    ReadCheckoutPaymentCollectionRequest, in_process_checkout_payment_execution_port,
-    wrap_checkout_payment_execution_port,
-};
-
 const PAYMENT_EXECUTION_PORT_DEADLINE_SECONDS: u64 = 5;
+pub(super) const PAYMENT_AUTHORIZATION_CHECKPOINT_FAILED: &str =
+    "checkout.payment_authorization_checkpoint_failed";
 
 mod payment_execution_boundary {
     use ::rustok_api::{PortActorKind, PortContext, PortError, PortErrorKind};
@@ -149,6 +145,7 @@ mod payment_execution_boundary {
     ) -> BoundaryPortError {
         let diagnostic_context = CheckoutPaymentExecutionContextFacts::from(context);
         let owner_message_shape = text_shape(error.message.as_str());
+        let safe_code = rustok_payment_ports::checkout_payment_execution_error_code(&error.code);
         let owner_message_len = error.message.chars().count();
         let public_message = public_message(&error.kind);
         let technical = matches!(
@@ -174,7 +171,8 @@ mod payment_execution_boundary {
                 traceparent_shape = diagnostic_context.traceparent_shape,
                 idempotency_key_shape = diagnostic_context.idempotency_key_shape,
                 deadline_ms = ?diagnostic_context.deadline_ms,
-                owner_code = %error.code,
+                owner_code = safe_code,
+                owner_code_length = error.code.chars().count(),
                 owner_message_shape,
                 owner_message_len,
                 owner_kind = ?error.kind,
@@ -199,7 +197,8 @@ mod payment_execution_boundary {
                 traceparent_shape = diagnostic_context.traceparent_shape,
                 idempotency_key_shape = diagnostic_context.idempotency_key_shape,
                 deadline_ms = ?diagnostic_context.deadline_ms,
-                owner_code = %error.code,
+                owner_code = safe_code,
+                owner_code_length = error.code.chars().count(),
                 owner_message_shape,
                 owner_message_len,
                 owner_kind = ?error.kind,
@@ -211,194 +210,10 @@ mod payment_execution_boundary {
 
         BoundaryPortError {
             kind: error.kind,
-            code: error.code,
+            code: safe_code.to_string(),
             message: public_message.to_string(),
             retryable: error.retryable,
         }
-    }
-}
-
-mod payment_execution_port {
-    use std::sync::Arc;
-
-    use ::rustok_api::PortContext;
-
-    use super::checkout_execution_admission_port;
-    use super::payment_execution_boundary::{BoundaryPortError, sanitize_owner_error};
-
-    pub use ::rustok_payment::{
-        AuthorizeCheckoutPaymentCollectionRequest, CaptureCheckoutPaymentCollectionRequest,
-        CheckoutPaymentIdentity, PaymentProviderRegistry, PrepareCheckoutPaymentCollectionRequest,
-        ReadCheckoutPaymentCollectionRequest,
-    };
-    pub use ::rustok_payment_ports::PaymentCollectionResponse;
-
-    #[async_trait::async_trait]
-    pub trait CheckoutPaymentExecutionPort: Send + Sync {
-        async fn prepare_checkout_collection(
-            &self,
-            context: PortContext,
-            request: PrepareCheckoutPaymentCollectionRequest,
-        ) -> Result<PaymentCollectionResponse, BoundaryPortError>;
-
-        async fn authorize_checkout_collection(
-            &self,
-            context: PortContext,
-            request: AuthorizeCheckoutPaymentCollectionRequest,
-        ) -> Result<PaymentCollectionResponse, BoundaryPortError>;
-
-        async fn capture_checkout_collection(
-            &self,
-            context: PortContext,
-            request: CaptureCheckoutPaymentCollectionRequest,
-        ) -> Result<PaymentCollectionResponse, BoundaryPortError>;
-
-        async fn read_checkout_collection(
-            &self,
-            context: PortContext,
-            request: ReadCheckoutPaymentCollectionRequest,
-        ) -> Result<PaymentCollectionResponse, BoundaryPortError>;
-    }
-
-    struct SanitizingCheckoutPaymentExecutionPort {
-        inner: Arc<dyn ::rustok_payment::CheckoutPaymentExecutionPort>,
-    }
-
-    #[async_trait::async_trait]
-    impl CheckoutPaymentExecutionPort for SanitizingCheckoutPaymentExecutionPort {
-        async fn prepare_checkout_collection(
-            &self,
-            context: PortContext,
-            request: PrepareCheckoutPaymentCollectionRequest,
-        ) -> Result<PaymentCollectionResponse, BoundaryPortError> {
-            let error_context = context.clone();
-            self.inner
-                .prepare_checkout_collection(context, request)
-                .await
-                .map_err(|error| {
-                    sanitize_owner_error(&error_context, "prepare_checkout_collection", error)
-                })
-        }
-
-        async fn authorize_checkout_collection(
-            &self,
-            context: PortContext,
-            request: AuthorizeCheckoutPaymentCollectionRequest,
-        ) -> Result<PaymentCollectionResponse, BoundaryPortError> {
-            let error_context = context.clone();
-            self.inner
-                .authorize_checkout_collection(context, request)
-                .await
-                .map_err(|error| {
-                    sanitize_owner_error(&error_context, "authorize_checkout_collection", error)
-                })
-        }
-
-        async fn capture_checkout_collection(
-            &self,
-            context: PortContext,
-            request: CaptureCheckoutPaymentCollectionRequest,
-        ) -> Result<PaymentCollectionResponse, BoundaryPortError> {
-            let error_context = context.clone();
-            self.inner
-                .capture_checkout_collection(context, request)
-                .await
-                .map_err(|error| {
-                    sanitize_owner_error(&error_context, "capture_checkout_collection", error)
-                })
-        }
-
-        async fn read_checkout_collection(
-            &self,
-            context: PortContext,
-            request: ReadCheckoutPaymentCollectionRequest,
-        ) -> Result<PaymentCollectionResponse, BoundaryPortError> {
-            let error_context = context.clone();
-            self.inner
-                .read_checkout_collection(context, request)
-                .await
-                .map_err(|error| {
-                    sanitize_owner_error(&error_context, "read_checkout_collection", error)
-                })
-        }
-    }
-
-    pub struct InProcessCheckoutPaymentExecutionPort {
-        inner: Arc<dyn CheckoutPaymentExecutionPort>,
-    }
-
-    impl InProcessCheckoutPaymentExecutionPort {
-        pub fn with_provider_registry(
-            db: sea_orm::DatabaseConnection,
-            payment_provider_registry: PaymentProviderRegistry,
-        ) -> Self {
-            let checkout_admission = checkout_execution_admission_port(db.clone());
-            Self {
-                inner: wrap_checkout_payment_execution_port(Arc::new(
-                    ::rustok_payment::InProcessCheckoutPaymentExecutionPort::with_provider_registry(
-                        db,
-                        payment_provider_registry,
-                        checkout_admission,
-                    ),
-                )),
-            }
-        }
-    }
-
-    #[async_trait::async_trait]
-    impl CheckoutPaymentExecutionPort for InProcessCheckoutPaymentExecutionPort {
-        async fn prepare_checkout_collection(
-            &self,
-            context: PortContext,
-            request: PrepareCheckoutPaymentCollectionRequest,
-        ) -> Result<PaymentCollectionResponse, BoundaryPortError> {
-            self.inner
-                .prepare_checkout_collection(context, request)
-                .await
-        }
-
-        async fn authorize_checkout_collection(
-            &self,
-            context: PortContext,
-            request: AuthorizeCheckoutPaymentCollectionRequest,
-        ) -> Result<PaymentCollectionResponse, BoundaryPortError> {
-            self.inner
-                .authorize_checkout_collection(context, request)
-                .await
-        }
-
-        async fn capture_checkout_collection(
-            &self,
-            context: PortContext,
-            request: CaptureCheckoutPaymentCollectionRequest,
-        ) -> Result<PaymentCollectionResponse, BoundaryPortError> {
-            self.inner
-                .capture_checkout_collection(context, request)
-                .await
-        }
-
-        async fn read_checkout_collection(
-            &self,
-            context: PortContext,
-            request: ReadCheckoutPaymentCollectionRequest,
-        ) -> Result<PaymentCollectionResponse, BoundaryPortError> {
-            self.inner.read_checkout_collection(context, request).await
-        }
-    }
-
-    pub fn in_process_checkout_payment_execution_port(
-        db: sea_orm::DatabaseConnection,
-    ) -> Arc<dyn CheckoutPaymentExecutionPort> {
-        let checkout_admission = checkout_execution_admission_port(db.clone());
-        wrap_checkout_payment_execution_port(
-            ::rustok_payment::in_process_checkout_payment_execution_port(db, checkout_admission),
-        )
-    }
-
-    pub(crate) fn wrap_checkout_payment_execution_port(
-        inner: Arc<dyn ::rustok_payment::CheckoutPaymentExecutionPort>,
-    ) -> Arc<dyn CheckoutPaymentExecutionPort> {
-        Arc::new(SanitizingCheckoutPaymentExecutionPort { inner })
     }
 }
 
@@ -432,41 +247,22 @@ pub type CheckoutPaymentStageResult<T> = Result<T, CheckoutPaymentStageError>;
 pub struct CheckoutPaymentStageExecutor {
     payment_port: Arc<dyn CheckoutPaymentExecutionPort>,
     operation_journal: CheckoutOperationJournal,
-    owner_db: sea_orm::DatabaseConnection,
     lease_seconds: i64,
     port_deadline: Duration,
 }
 
 impl CheckoutPaymentStageExecutor {
-    pub fn new(db: sea_orm::DatabaseConnection, event_bus: TransactionalEventBus) -> Self {
+    pub fn new(
+        db: sea_orm::DatabaseConnection,
+        event_bus: TransactionalEventBus,
+        payment_port: Arc<dyn CheckoutPaymentExecutionPort>,
+    ) -> Self {
         Self {
-            payment_port: in_process_checkout_payment_execution_port(db.clone()),
+            payment_port,
             operation_journal: CheckoutOperationJournal::new(db.clone(), event_bus),
-            owner_db: db,
             lease_seconds: DEFAULT_CHECKOUT_LEASE_SECONDS,
             port_deadline: Duration::from_secs(PAYMENT_EXECUTION_PORT_DEADLINE_SECONDS),
         }
-    }
-
-    pub fn with_provider_registry(
-        mut self,
-        payment_provider_registry: PaymentProviderRegistry,
-    ) -> Self {
-        self.payment_port = Arc::new(
-            InProcessCheckoutPaymentExecutionPort::with_provider_registry(
-                self.owner_db.clone(),
-                payment_provider_registry,
-            ),
-        );
-        self
-    }
-
-    pub fn with_payment_port(
-        mut self,
-        payment_port: Arc<dyn CanonicalCheckoutPaymentExecutionPort>,
-    ) -> Self {
-        self.payment_port = wrap_checkout_payment_execution_port(payment_port);
-        self
     }
 
     pub fn with_lease_seconds(mut self, lease_seconds: i64) -> Self {
@@ -520,9 +316,31 @@ impl CheckoutPaymentStageExecutor {
                             },
                         )
                         .await
-                        .map_err(|error| payment_boundary_error("prepare", error))?;
-                    validate_collection(&collection, tenant_id, &identity)?;
+                        .map_err(|error| {
+                            payment_boundary_error(
+                                "prepare",
+                                payment_execution_boundary::sanitize_owner_error(
+                                    &prepare_context,
+                                    "prepare_checkout_collection",
+                                    error,
+                                ),
+                            )
+                        })?;
+                    validate_collection(
+                        &collection,
+                        tenant_id,
+                        &identity,
+                        operation.payment_collection_id,
+                    )?;
 
+                    if !matches!(
+                        collection.status_kind(),
+                        rustok_payment_ports::PaymentCollectionStatusKind::Pending
+                            | rustok_payment_ports::PaymentCollectionStatusKind::Authorized
+                            | rustok_payment_ports::PaymentCollectionStatusKind::Captured
+                    ) {
+                        return Err(payment_response_unverified());
+                    }
                     let authorize_context = payment_write_context(
                         tenant_id,
                         operation_id,
@@ -536,7 +354,7 @@ impl CheckoutPaymentStageExecutor {
                         .authorize_checkout_collection(
                             authorize_context.clone(),
                             AuthorizeCheckoutPaymentCollectionRequest {
-                                identity,
+                                identity: identity.clone(),
                                 collection_id: collection.id,
                                 provider_id: collection.provider_id.clone(),
                                 provider_payment_id: None,
@@ -544,20 +362,29 @@ impl CheckoutPaymentStageExecutor {
                             },
                         )
                         .await
-                        .map_err(|error| payment_boundary_error("authorize", error))?;
+                        .map_err(|error| {
+                            payment_boundary_error(
+                                "authorize",
+                                payment_execution_boundary::sanitize_owner_error(
+                                    &authorize_context,
+                                    "authorize_checkout_collection",
+                                    error,
+                                ),
+                            )
+                        })?;
                     validate_collection(
                         &authorized,
                         tenant_id,
                         &payment_identity(&operation, &order, &plan),
+                        Some(collection.id),
                     )?;
-                    if !authorized.status_kind().is_authorized_or_captured() {
-                        return Err(CheckoutPaymentStageError::Conflict(format!(
-                            "payment collection {} is `{}` after authorization",
-                            authorized.id, authorized.status
-                        )));
+                    if !authorized.status_kind().is_authorized_or_captured()
+                        || authorized.authorized_amount != order.total_amount
+                    {
+                        return Err(payment_response_unverified());
                     }
                     self.operation_journal
-                        .checkpoint(CheckoutOperationCheckpoint {
+                        .checkpoint_payment_authorized(CheckoutOperationCheckpoint {
                             tenant_id,
                             operation_id,
                             lease_owner: lease_owner.clone(),
@@ -567,8 +394,17 @@ impl CheckoutPaymentStageExecutor {
                             order_id: Some(order.id),
                             payment_collection_id: Some(authorized.id),
                             lease_seconds: self.lease_seconds,
-                        })
-                        .await?;
+                        }, &identity, &authorized)
+                        .await
+                        .map_err(|error| match error {
+                            CheckoutOperationError::Database(_) => CheckoutPaymentStageError::Boundary {
+                                stage: "checkpoint_payment_authorization",
+                                code: PAYMENT_AUTHORIZATION_CHECKPOINT_FAILED.into(),
+                                message: "Checkout Payment authorization checkpoint must be retried with the same identity".into(),
+                                retryable: true,
+                            },
+                            _ => payment_response_unverified(),
+                        })?;
                 }
                 stage if stage == CheckoutOperationStage::PaymentAuthorized.as_str() => {
                     let collection_id = operation.payment_collection_id.ok_or_else(|| {
@@ -596,19 +432,26 @@ impl CheckoutPaymentStageExecutor {
                             },
                         )
                         .await
-                        .map_err(|error| payment_boundary_error("capture", error))?;
+                        .map_err(|error| {
+                            payment_boundary_error(
+                                "capture",
+                                payment_execution_boundary::sanitize_owner_error(
+                                    &capture_context,
+                                    "capture_checkout_collection",
+                                    error,
+                                ),
+                            )
+                        })?;
                     validate_collection(
                         &captured,
                         tenant_id,
                         &payment_identity(&operation, &order, &plan),
+                        Some(collection_id),
                     )?;
                     if !captured.status_kind().is_captured()
                         || captured.captured_amount != order.total_amount
                     {
-                        return Err(CheckoutPaymentStageError::Conflict(format!(
-                            "payment collection {} did not capture the full order amount",
-                            captured.id
-                        )));
+                        return Err(payment_response_unverified());
                     }
                     self.operation_journal
                         .checkpoint(CheckoutOperationCheckpoint {
@@ -691,15 +534,21 @@ impl CheckoutPaymentStageExecutor {
                 },
             )
             .await
-            .map_err(|error| payment_boundary_error("read", error))?;
-        validate_collection(&collection, tenant_id, &identity)?;
+            .map_err(|error| {
+                payment_boundary_error(
+                    "read",
+                    payment_execution_boundary::sanitize_owner_error(
+                        &read_context,
+                        "read_checkout_collection",
+                        error,
+                    ),
+                )
+            })?;
+        validate_collection(&collection, tenant_id, &identity, Some(collection_id))?;
         if !collection.status_kind().is_captured()
             || collection.captured_amount != order.total_amount
         {
-            return Err(CheckoutPaymentStageError::Conflict(format!(
-                "checkout operation {} is payment_captured but collection {} is `{}`",
-                operation.id, collection.id, collection.status
-            )));
+            return Err(payment_response_unverified());
         }
         Ok(CheckoutPaymentCapturedState {
             operation_id,
@@ -798,43 +647,24 @@ fn validate_collection(
     collection: &PaymentCollectionResponse,
     tenant_id: Uuid,
     identity: &CheckoutPaymentIdentity,
+    expected_collection_id: Option<Uuid>,
 ) -> CheckoutPaymentStageResult<()> {
-    // INVARIANT: cross-module payment contract validation ensures foreign payment collection matches checkout tenant.
-    if collection.tenant_id != tenant_id
-        || collection.cart_id != Some(identity.cart_id)
-        || collection.order_id != Some(identity.order_id)
-        || collection.customer_id != identity.customer_id
-        || !collection
-            .currency_code
-            .eq_ignore_ascii_case(identity.currency_code.as_str())
-        || collection.amount != identity.amount
-    {
-        return Err(CheckoutPaymentStageError::Conflict(format!(
-            "payment collection {} does not match checkout order {}",
-            collection.id, identity.order_id
-        )));
+    rustok_payment_ports::validate_checkout_payment_response(
+        tenant_id,
+        identity,
+        expected_collection_id,
+        collection,
+    )
+    .map_err(|_| payment_response_unverified())
+}
+
+fn payment_response_unverified() -> CheckoutPaymentStageError {
+    CheckoutPaymentStageError::Boundary {
+        stage: "verify_payment_response",
+        code: rustok_payment_ports::CHECKOUT_PAYMENT_MANUAL_RECONCILIATION_CODE.into(),
+        message: "Checkout Payment response does not prove the requested effect".into(),
+        retryable: false,
     }
-    let checkout = collection
-        .metadata
-        .get("checkout")
-        .and_then(Value::as_object)
-        .ok_or_else(|| {
-            CheckoutPaymentStageError::Conflict(format!(
-                "payment collection {} has no checkout identity metadata",
-                collection.id
-            ))
-        })?;
-    let operation_id = identity.checkout_operation_id.to_string();
-    if checkout.get("operation_id").and_then(Value::as_str) != Some(operation_id.as_str())
-        || checkout.get("order_plan_hash").and_then(Value::as_str)
-            != Some(identity.order_plan_hash.as_str())
-    {
-        return Err(CheckoutPaymentStageError::Conflict(format!(
-            "payment collection {} has a mismatched checkout identity",
-            collection.id
-        )));
-    }
-    Ok(())
 }
 
 fn payment_write_context(

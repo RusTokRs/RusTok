@@ -13,7 +13,7 @@ const forbidText = (source, value, label) => {
 };
 
 const productDto = read('crates/modules/rustok-product/ports/src/dto/product.rs');
-const cart = read('crates/modules/rustok-cart/src/dto/cart.rs');
+const cart = read('crates/modules/rustok-cart/ports/src/dto/cart.rs');
 const cartEntity = read(
   'crates/modules/rustok-cart/src/entities/cart_line_item.rs',
 );
@@ -210,18 +210,12 @@ forbidText(
   'GraphQL cart shipping must use owner port',
 );
 
-for (const runtime of [
-  'PaymentProviderRegistry',
-  'CommercePaymentReadRuntime',
-  'CommercePaymentCommandRuntime',
-]) {
-  const required = new RegExp(
-    `inputs\\s*\\.shared_get::<${runtime}>\\(\\)\\s*\\.ok_or\\(\\s*CommerceGraphqlRuntimeError::MissingHostDependency\\(\\s*"${runtime}"\\s*,?\\s*\\)\\s*,?\\s*\\)\\?`,
-  );
-  if (!required.test(graphqlRuntime)) {
-    failures.push(`Mounted Commerce GraphQL must require ${runtime} from host composition`);
-  }
-}
+for (const marker of [
+  'selected_payment_read_runtime_from_host(inputs.host())',
+  'selected_payment_command_runtime_from_host(inputs.host())',
+  'selected_checkout_payment_execution_from_host(inputs.host())',
+]) requireText(graphqlRuntime, marker, 'Mounted GraphQL must consume selected Payment owner capability');
+forbidText(graphqlRuntime, 'shared_get::<PaymentProviderRegistry>()', 'GraphQL must not require native registry');
 
 const serverCommerceRuntime = read(
   'apps/server/src/services/commerce_provider_runtime.rs',

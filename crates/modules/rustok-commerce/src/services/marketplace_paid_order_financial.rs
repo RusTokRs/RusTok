@@ -1,6 +1,6 @@
 use async_trait::async_trait;
 use rustok_core::events::{DomainEvent, EventEnvelope, EventHandler, HandlerResult};
-use rustok_payment::PaymentService;
+use rustok_payment_ports::PaymentCollectionStatusKind;
 use sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter};
 use std::sync::Arc;
 use uuid::Uuid;
@@ -13,7 +13,6 @@ use super::{
 
 pub(crate) struct MarketplacePaidOrderFinancialHandler {
     db: DatabaseConnection,
-    payment_service: PaymentService,
     plan_journal: CheckoutOrderPlanJournal,
     inbox: Arc<MarketplacePaidEventInboxService>,
 }
@@ -21,7 +20,6 @@ pub(crate) struct MarketplacePaidOrderFinancialHandler {
 impl MarketplacePaidOrderFinancialHandler {
     pub(crate) fn new(db: DatabaseConnection, inbox: MarketplacePaidEventInboxService) -> Self {
         Self {
-            payment_service: PaymentService::new(db.clone()),
             plan_journal: CheckoutOrderPlanJournal::new(db.clone()),
             inbox: Arc::new(inbox),
             db,
@@ -62,8 +60,18 @@ impl MarketplacePaidOrderFinancialHandler {
             ))
         })?;
         let payment = self
-            .payment_service
-            .get_collection(envelope.tenant_id, collection_id)
+            .inbox
+            .read_selected_payment(
+                super::marketplace_payment_read::payment_read_context(
+                    envelope.tenant_id,
+                    format!("marketplace-paid-order:{}", envelope.id),
+                    operation.id,
+                    Some(plan.payload.context.locale.as_str()),
+                    plan.payload.channel_slug.as_deref(),
+                ),
+                envelope.tenant_id,
+                collection_id,
+            )
             .await
             .map_err(|error| rustok_core::Error::External(error.to_string()))?;
         let captured_at = payment.captured_at.ok_or_else(|| {
@@ -72,7 +80,10 @@ impl MarketplacePaidOrderFinancialHandler {
                 payment.id
             ))
         })?;
-        if payment.status != "captured" || payment.order_id != Some(order_id) {
+        if payment.status_kind() != PaymentCollectionStatusKind::Captured
+            || payment.order_id != Some(order_id)
+            || payment.cart_id != Some(operation.cart_id)
+        {
             return Err(rustok_core::Error::External(format!(
                 "paid marketplace order {order_id} payment collection {} is `{}`",
                 payment.id, payment.status

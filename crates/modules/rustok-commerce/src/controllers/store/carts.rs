@@ -12,7 +12,7 @@ use super::{
     StoreCartResponse, StoreCreateCartInput, StoreUpdateCartInput, StoreUpdateCartLineItemInput,
 };
 use crate::dto::CartResponse;
-use rustok_cart::{
+use rustok_cart_ports::{
     CartStorefrontCreateRequest, CartStorefrontReadRequest, CartStorefrontRemoveLineItemRequest,
 };
 
@@ -419,7 +419,7 @@ pub async fn add_cart_line_item(
         &existing,
         !existing.delivery_groups.is_empty()
             || command.input.fulfillment_requirement
-                == rustok_cart::CartLineFulfillmentRequirement::Physical,
+                == rustok_cart_ports::CartLineFulfillmentRequirement::Physical,
     )
     .await?;
     let cart = workflow
@@ -620,8 +620,9 @@ pub async fn remove_cart_line_item(
         })?;
     super::ensure_store_cart_access(&existing, customer_id, auth.0.as_ref())?;
 
-    let pricing_context = rustok_cart::CartPricingContextGuard::capture_removal(&existing, line_id)
-        .map_err(port_error_to_http_error)?;
+    let pricing_context =
+        rustok_cart_ports::CartPricingContextGuard::capture_removal(&existing, line_id)
+            .map_err(port_error_to_http_error)?;
     let (channel, options) = shipping_owner_reads::prepare_line_mutation_shipping_response(
         &runtime,
         tenant.id,

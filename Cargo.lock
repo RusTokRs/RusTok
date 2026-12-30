@@ -13865,9 +13865,16 @@ name = "rustok-cart-ports"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "chrono",
+ "rust_decimal",
  "rustok-api",
+ "rustok-money",
  "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "utoipa",
  "uuid",
+ "validator",
 ]
 
 [[package]]
@@ -14415,6 +14422,7 @@ dependencies = [
  "rustok-api",
  "rustok-cache-ports",
  "rustok-events",
+ "rustok-money",
  "rustok-telemetry",
  "sea-orm",
  "sea-orm-migration",
@@ -16476,6 +16484,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "rustok-money"
+version = "0.1.0"
+dependencies = [
+ "rust_decimal",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "rustok-navigation"
 version = "0.1.0"
 dependencies = [
@@ -16723,7 +16739,6 @@ dependencies = [
  "rustok-core",
  "rustok-graphql",
  "rustok-order",
- "rustok-payment",
  "rustok-ui-core",
  "rustok-ui-i18n",
  "rustok-ui-transport",
@@ -17088,8 +17103,10 @@ dependencies = [
  "chrono",
  "rust_decimal",
  "rustok-api",
+ "rustok-events",
  "serde",
  "serde_json",
+ "thiserror 2.0.21",
  "utoipa",
  "uuid",
  "validator",

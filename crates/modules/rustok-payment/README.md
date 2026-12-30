@@ -27,7 +27,7 @@
 ## Interactions
 
 - Depends on `rustok-core` for module contracts and payment permission vocabulary.
-- Used by `rustok-commerce` as the default payment submodule of the ecommerce family.
+- The serving host selects the defining `rustok-payment-ports` capabilities for Commerce, including the independently selected live observer and processed reversal recovery read; native Payment is not a Commerce production dependency.
 - Links to carts, orders, and customers by identifier without taking ownership of those domains.
 
 ## Entry points

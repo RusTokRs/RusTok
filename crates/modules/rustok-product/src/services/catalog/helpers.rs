@@ -918,7 +918,17 @@ pub fn product_channel_visibility_condition(
     let channel_slug = normalize_public_channel_slug(public_channel_slug);
     if backend == DbBackend::Sqlite {
         // Match Rust's Unicode edge whitespace and ASCII lowercasing.
-        let valid = format!(
+        let membership = match channel_slug.as_deref() {
+            None => "COALESCE(json_extract(products.metadata, '$.channel_visibility.allowed_channel_slugs'), '[]') = '[]'",
+            Some(_) => "(COALESCE(json_extract(products.metadata, '$.channel_visibility.allowed_channel_slugs'), '[]') = '[]'
+                 OR EXISTS (
+                     SELECT 1
+                     FROM json_each(products.metadata, '$.channel_visibility.allowed_channel_slugs')
+                     WHERE type = 'text' AND value COLLATE BINARY = ?
+                 ))",
+        };
+
+        let predicate = format!(
             "CASE
                 WHEN NOT json_valid(products.metadata) THEN FALSE
                 WHEN json_type(products.metadata) <> 'object' THEN FALSE
@@ -937,22 +947,13 @@ pub fn product_channel_visibility_condition(
                      AND (SELECT count(DISTINCT value COLLATE BINARY)
                           FROM json_each(products.metadata, '$.channel_visibility.allowed_channel_slugs'))
                          = json_array_length(products.metadata, '$.channel_visibility.allowed_channel_slugs')
+                     AND ({membership})
                 ELSE FALSE
              END"
         );
-        let membership = match channel_slug.as_deref() {
-            None => "COALESCE(json_extract(products.metadata, '$.channel_visibility.allowed_channel_slugs'), '[]') = '[]'",
-            Some(_) => "(COALESCE(json_extract(products.metadata, '$.channel_visibility.allowed_channel_slugs'), '[]') = '[]'
-                 OR EXISTS (
-                     SELECT 1
-                     FROM json_each(products.metadata, '$.channel_visibility.allowed_channel_slugs')
-                     WHERE type = 'text' AND value COLLATE BINARY = ?
-                 ))",
-        };
-
         // SQLite can evaluate independent WHERE clauses in a different order.
         return Condition::all().add(Expr::cust_with_values(
-            format!("CASE WHEN ({valid}) THEN ({membership}) ELSE FALSE END"),
+            predicate,
             channel_slug.into_iter().map(SqlValue::from),
         ));
     }

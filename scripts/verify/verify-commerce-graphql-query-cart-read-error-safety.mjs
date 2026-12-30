@@ -16,6 +16,7 @@ const paths = {
   safeSource: 'crates/modules/rustok-commerce/src/graphql/safe_query/source.rs',
   cartShim: 'crates/modules/rustok-commerce/src/graphql/safe_query/source/rustok_cart_shim.rs',
   ownerPorts: 'crates/modules/rustok-cart/src/ports.rs',
+  definingPorts: 'crates/modules/rustok-cart/ports/src/cart_contracts.rs',
   apiPorts: 'crates/libs/rustok-api/src/ports.rs',
   evidence:
     'crates/modules/rustok-commerce/contracts/evidence/graphql-query-cart-read-error-safety-source-review.json',
@@ -26,6 +27,7 @@ const query = read(paths.query);
 const safeSource = read(paths.safeSource);
 const cartShim = read(paths.cartShim);
 const ownerPorts = read(paths.ownerPorts);
+const definingPorts = read(paths.definingPorts);
 const apiPorts = read(paths.apiPorts);
 const evidence = JSON.parse(read(paths.evidence));
 const document = read(paths.document);
@@ -39,7 +41,7 @@ const forbidText = (source, value, label) => {
 const countText = (source, value) => source.split(value).length - 1;
 
 for (const marker of [
-  'use rustok_cart::{CartStorefrontReadRequest, contextual_cart_storefront_port};',
+  'use rustok_cart_ports::CartStorefrontReadRequest;',
   'graphql_cart_port_context(tenant_id, cart_id)',
   'graphql_cart_port_context(tenant_id, id)',
   'graphql_cart_port_context(tenant.id, cart_id)',
@@ -83,8 +85,8 @@ for (const marker of [
 ]) requireText(safeSource, marker, `${paths.safeSource}: mounted cart facade`);
 
 for (const marker of [
-  'use ::rustok_cart::CartStorefrontPort as OwnerCartStorefrontPort;',
-  'pub(crate) use ::rustok_cart::CartStorefrontReadRequest;',
+  'use ::rustok_cart_ports::CartStorefrontPort as OwnerCartStorefrontPort;',
+  'use ::rustok_cart_ports::CartStorefrontReadRequest;',
   'inner: Arc<dyn OwnerCartStorefrontPort>',
   'pub(crate) fn contextual_cart_storefront_port(',
   'CartStorefrontQueryPort { inner }',
@@ -157,9 +159,9 @@ for (const marker of [
   'context: PortContext',
   'request: CartStorefrontReadRequest',
   'Result<CartResponse, PortError>',
-  'pub fn in_process_cart_storefront_port(db: DatabaseConnection)',
-  'Arc::new(crate::CartService::new(db))',
-]) requireText(ownerPorts, marker, `${paths.ownerPorts}: preserved owner contract`);
+]) requireText(definingPorts, marker, `${paths.definingPorts}: preserved owner contract`);
+requireText(ownerPorts, 'pub fn in_process_cart_storefront_port(db: DatabaseConnection)', 'native owner factory');
+requireText(ownerPorts, 'crate::guarded_ports::guarded_cart_storefront_port(db)', 'guarded owner selection');
 
 for (const marker of [
   'pub struct PortError',

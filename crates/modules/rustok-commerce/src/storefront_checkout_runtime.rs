@@ -1,7 +1,7 @@
 use rustok_api::{
     AuthContext, OptionalAuthContext, PortActor, PortContext, RequestContext, TenantContext,
 };
-use rustok_cart::{CartStorefrontPort, CartStorefrontReadRequest};
+use rustok_cart_ports::{CartStorefrontPort, CartStorefrontReadRequest};
 use rustok_channel_ports::ActiveChannelSelectionPort;
 use rustok_core::events::TransactionalEventBus;
 use rustok_customer_ports::CustomerReadPort;
@@ -9,7 +9,7 @@ use rustok_fulfillment_ports::ShippingOptionReadPort;
 use rustok_order_ports::{
     CheckoutOrderCompensationPort, OrderReadPort, ReadOrderProjectionRequest,
 };
-use rustok_payment::CheckoutPaymentCompensationPort;
+use rustok_payment_ports::{CheckoutPaymentCompensationPort, CheckoutPaymentExecutionPort};
 use rustok_payment_ports::{
     ListRefundsByOrderRequest, PaymentCartReadPort, PaymentCollectionCreateOrReuseRequest,
     PaymentCollectionPort, PaymentCollectionResponse, PaymentOrderReadPort,
@@ -43,6 +43,9 @@ pub struct StorefrontCheckoutRuntime {
         Option<Arc<dyn rustok_order_ports::CheckoutOrderPaymentSettlementPort>>,
     order_compensation_port: Option<Arc<dyn CheckoutOrderCompensationPort>>,
     payment_compensation_port: Option<Arc<dyn CheckoutPaymentCompensationPort>>,
+    payment_execution_port: Option<Arc<dyn CheckoutPaymentExecutionPort>>,
+    payment_admission_fence: Option<crate::CheckoutPaymentAdmissionFence>,
+    cart_transaction: Option<crate::CheckoutCartTransaction>,
     payment_collection_port: Option<Arc<dyn PaymentCollectionPort>>,
     stored_channel_admission: Option<Arc<dyn ActiveChannelSelectionPort>>,
     event_bus: TransactionalEventBus,
@@ -73,6 +76,16 @@ impl StorefrontCheckoutRuntime {
         ))
         .with_storefront_languages(crate::graphql_runtime::storefront_languages_from_host(host))
         .with_host_stored_channel_admission(Some(host))
+        .with_payment_execution_port(
+            crate::graphql_runtime::selected_checkout_payment_execution_from_host(host),
+        )
+        .with_host_payment_compensation_port(host)
+        .with_payment_admission_fence(
+            crate::graphql_runtime::selected_checkout_payment_admission_fence_from_host(host),
+        )
+        .with_cart_transaction(
+            crate::graphql_runtime::selected_checkout_cart_transaction_from_host(host),
+        )
         .with_checkout_order_lifecycle(
             crate::graphql_runtime::selected_checkout_order_lifecycle_from_host(host),
         )
@@ -129,6 +142,9 @@ impl StorefrontCheckoutRuntime {
             checkout_order_projection: None,
             order_compensation_port: None,
             payment_compensation_port: None,
+            payment_execution_port: None,
+            payment_admission_fence: None,
+            cart_transaction: None,
             payment_collection_port: None,
             stored_channel_admission: None,
             db,
@@ -360,8 +376,43 @@ impl StorefrontCheckoutRuntime {
         host: &rustok_api::HostRuntimeContext,
     ) -> Self {
         self.with_payment_compensation_port(
-            host.shared_get::<Arc<dyn CheckoutPaymentCompensationPort>>(),
+            crate::graphql_runtime::selected_checkout_payment_compensation_from_host(host),
         )
+    }
+
+    pub fn with_cart_transaction(mut self, port: Option<crate::CheckoutCartTransaction>) -> Self {
+        self.cart_transaction = port;
+        self
+    }
+
+    pub(crate) fn selected_cart_transaction(&self) -> Option<crate::CheckoutCartTransaction> {
+        self.cart_transaction.clone()
+    }
+
+    pub fn with_payment_admission_fence(
+        mut self,
+        fence: Option<crate::CheckoutPaymentAdmissionFence>,
+    ) -> Self {
+        self.payment_admission_fence = fence;
+        self
+    }
+    pub(crate) fn selected_payment_admission_fence(
+        &self,
+    ) -> Option<crate::CheckoutPaymentAdmissionFence> {
+        self.payment_admission_fence.clone()
+    }
+
+    pub fn with_payment_execution_port(
+        mut self,
+        port: Option<Arc<dyn CheckoutPaymentExecutionPort>>,
+    ) -> Self {
+        self.payment_execution_port = port;
+        self
+    }
+    pub(crate) fn selected_payment_execution_port(
+        &self,
+    ) -> Option<Arc<dyn CheckoutPaymentExecutionPort>> {
+        self.payment_execution_port.clone()
     }
 
     pub(crate) fn with_payment_compensation_port(
@@ -689,7 +740,7 @@ pub async fn create_storefront_payment_collection(
             .chain(auth.permissions.iter().map(ToString::to_string))
             .collect();
     }
-    let input = rustok_cart::UpdateCartContextInput {
+    let input = rustok_cart_ports::UpdateCartContextInput {
         email: cart.email.clone(),
         region_id: cart.region_id,
         country_code: cart.country_code.clone(),
@@ -866,14 +917,14 @@ pub async fn select_storefront_shipping_option(
         };
     let shipping_selections = supplied_rates
         .into_iter()
-        .map(|selection| rustok_cart::CartShippingSelectionInput {
+        .map(|selection| rustok_cart_ports::CartShippingSelectionInput {
             shipping_profile_slug: selection.shipping_profile_slug,
             seller_id: selection.seller_id,
             seller_scope: None,
             selected_shipping_option_id: selection.selected_shipping_option_id,
         })
         .collect::<Vec<_>>();
-    let input = rustok_cart::UpdateCartContextInput {
+    let input = rustok_cart_ports::UpdateCartContextInput {
         email: cart.email.clone(),
         region_id,
         country_code,
@@ -977,7 +1028,7 @@ fn ensure_payment_request_scope(
 }
 
 fn payment_port_context(
-    cart: &rustok_cart::CartResponse,
+    cart: &rustok_cart_ports::CartResponse,
     request: &RequestContext,
     auth: Option<&AuthContext>,
     is_write: bool,
@@ -1009,7 +1060,7 @@ fn payment_port_context(
 
 async fn read_reusable_payment_collection(
     port: &dyn PaymentCartReadPort,
-    cart: &rustok_cart::CartResponse,
+    cart: &rustok_cart_ports::CartResponse,
     request: &RequestContext,
     auth: Option<&AuthContext>,
 ) -> Result<Option<PaymentCollectionResponse>, StorefrontCheckoutRuntimeError> {
@@ -1031,7 +1082,7 @@ async fn read_reusable_payment_collection(
 }
 
 fn validate_payment_collection(
-    cart: &rustok_cart::CartResponse,
+    cart: &rustok_cart_ports::CartResponse,
     collection: PaymentCollectionResponse,
 ) -> Result<PaymentCollectionResponse, StorefrontCheckoutRuntimeError> {
     if collection.id.is_nil()
@@ -1087,7 +1138,7 @@ async fn read_storefront_cart(
     context: PortContext,
     tenant_id: Uuid,
     cart_id: Uuid,
-) -> Result<rustok_cart::CartResponse, StorefrontCheckoutRuntimeError> {
+) -> Result<rustok_cart_ports::CartResponse, StorefrontCheckoutRuntimeError> {
     let cart = port
         .read_storefront_cart(context, CartStorefrontReadRequest { cart_id })
         .await
@@ -1097,7 +1148,7 @@ async fn read_storefront_cart(
 }
 
 fn ensure_storefront_cart_identity(
-    cart: &rustok_cart::CartResponse,
+    cart: &rustok_cart_ports::CartResponse,
     tenant_id: Uuid,
     cart_id: Uuid,
 ) -> Result<(), StorefrontCheckoutRuntimeError> {
@@ -1113,7 +1164,7 @@ fn ensure_storefront_cart_identity(
 }
 
 fn ensure_storefront_cart_access(
-    cart: &rustok_cart::dto::CartResponse,
+    cart: &rustok_cart_ports::CartResponse,
     storefront_customer_id: Option<Uuid>,
 ) -> Result<(), StorefrontCheckoutRuntimeError> {
     if let Some(owner_customer_id) = cart.customer_id {
@@ -1144,7 +1195,7 @@ fn merge_metadata(current: Value, patch: Value) -> Value {
 }
 
 fn cart_context_metadata(
-    cart: &rustok_cart::dto::CartResponse,
+    cart: &rustok_cart_ports::CartResponse,
     context: &crate::dto::StoreContextResponse,
 ) -> Value {
     json!({

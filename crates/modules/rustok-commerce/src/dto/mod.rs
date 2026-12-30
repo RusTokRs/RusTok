@@ -6,7 +6,7 @@ pub use checkout::*;
 pub use context::*;
 pub use shipping_profile::*;
 
-pub(crate) use rustok_cart::dto::*;
+pub(crate) use rustok_cart_ports::dto::*;
 pub(crate) use rustok_fulfillment_ports::{
     CancelFulfillmentInput, CreateFulfillmentInput, CreateFulfillmentItemInput,
     CreateShippingOptionInput, DeliverFulfillmentInput, FulfillmentItemQuantityInput,

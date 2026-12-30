@@ -3,7 +3,7 @@ use std::sync::Arc;
 use rustok_core::events::TransactionalEventBus;
 use rustok_inventory_ports::InventoryReservationIdentityPort as CanonicalInventoryReservationIdentityPort;
 use rustok_order_ports::CheckoutOrderCompensationPort as CanonicalCheckoutOrderCompensationPort;
-use rustok_payment::CheckoutPaymentCompensationPort as CanonicalCheckoutPaymentCompensationPort;
+use rustok_payment_ports::CheckoutPaymentCompensationPort as CanonicalCheckoutPaymentCompensationPort;
 use sea_orm::DatabaseConnection;
 use uuid::Uuid;
 
@@ -21,7 +21,7 @@ mod safe_boundary {
         InventoryIdentityReservationReleaseRequest, InventoryIdentityReservationRetirementRequest,
     };
     use rustok_order_ports::CheckoutOrderCompensationRequest;
-    use rustok_payment::CheckoutPaymentCompensationRequest;
+    use rustok_payment_ports::CheckoutPaymentCompensationRequest;
     use serde_json::Value;
     use uuid::Uuid;
 
@@ -370,7 +370,7 @@ mod safe_boundary {
     }
 }
 
-mod rustok_payment_shim {
+mod payment_compensation_boundary {
     use std::sync::Arc;
 
     use async_trait::async_trait;
@@ -378,19 +378,12 @@ mod rustok_payment_shim {
 
     use super::safe_boundary::{BoundaryFacts, sanitize};
 
-    pub use ::rustok_payment::CheckoutPaymentCompensationRequest;
-
-    #[async_trait]
-    pub trait CheckoutPaymentCompensationPort: Send + Sync {
-        async fn compensate_checkout_payment(
-            &self,
-            context: PortContext,
-            request: CheckoutPaymentCompensationRequest,
-        ) -> Result<Option<::rustok_payment_ports::PaymentCollectionStatusSnapshot>, PortError>;
-    }
+    pub use ::rustok_payment_ports::{
+        CheckoutPaymentCompensationPort, CheckoutPaymentCompensationRequest,
+    };
 
     struct SanitizingPort {
-        inner: Arc<dyn ::rustok_payment::CheckoutPaymentCompensationPort>,
+        inner: Arc<dyn ::rustok_payment_ports::CheckoutPaymentCompensationPort>,
     }
 
     #[async_trait]
@@ -406,12 +399,17 @@ mod rustok_payment_shim {
             self.inner
                 .compensate_checkout_payment(context, request)
                 .await
-                .map_err(|error| sanitize(&error_context, facts, error))
+                .map_err(|mut error| {
+                    error.code =
+                        rustok_payment_ports::checkout_payment_compensation_error_code(&error.code)
+                            .into();
+                    sanitize(&error_context, facts, error)
+                })
         }
     }
 
     pub(crate) fn wrap_checkout_payment_compensation_port(
-        inner: Arc<dyn ::rustok_payment::CheckoutPaymentCompensationPort>,
+        inner: Arc<dyn ::rustok_payment_ports::CheckoutPaymentCompensationPort>,
     ) -> Arc<dyn CheckoutPaymentCompensationPort> {
         Arc::new(SanitizingPort { inner })
     }
@@ -572,7 +570,6 @@ mod tracing_shim {
 mod owner_flow {
     use super::rustok_inventory_shim as rustok_inventory;
     use super::rustok_order_shim as rustok_order;
-    use super::rustok_payment_shim as rustok_payment;
     use super::tracing_shim as tracing;
 
     include!("checkout_compensation_owner_ports.rs");
@@ -591,6 +588,8 @@ impl CheckoutCompensationService {
         reservation_port: Arc<dyn CanonicalInventoryReservationIdentityPort>,
         order_compensation_port: Option<Arc<dyn CanonicalCheckoutOrderCompensationPort>>,
         payment_compensation_port: Option<Arc<dyn CanonicalCheckoutPaymentCompensationPort>>,
+        payment_admission_fence: Option<crate::CheckoutPaymentAdmissionFence>,
+        cart_transaction: Option<crate::CheckoutCartTransaction>,
     ) -> Self {
         Self {
             inner: owner_flow::CheckoutCompensationService::new(
@@ -600,7 +599,9 @@ impl CheckoutCompensationService {
                 order_compensation_port
                     .map(rustok_order_shim::wrap_checkout_order_compensation_port),
                 payment_compensation_port
-                    .map(rustok_payment_shim::wrap_checkout_payment_compensation_port),
+                    .map(payment_compensation_boundary::wrap_checkout_payment_compensation_port),
+                payment_admission_fence,
+                cart_transaction,
             ),
         }
     }

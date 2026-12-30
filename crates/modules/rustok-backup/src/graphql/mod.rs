@@ -181,8 +181,87 @@ fn review_error(error: BackupRestoreReviewError) -> FieldError {
     }
 }
 
+#[derive(Enum, Copy, Clone, Eq, PartialEq)]
+pub enum BackupRecoveryCheckpointPhase {
+    Reviewed,
+    Migrated,
+    Verified,
+}
+
+#[derive(SimpleObject)]
+pub struct BackupRecoveryCheckpointPayload {
+    pub phase: BackupRecoveryCheckpointPhase,
+    pub evidence_sha256: String,
+    pub recorded_at: String,
+}
+
+#[derive(SimpleObject)]
+pub struct BackupRecoveryStatusPayload {
+    pub operation_id: Uuid,
+    pub archive_sha256: String,
+    pub checkpoints: Vec<BackupRecoveryCheckpointPayload>,
+    pub restore_authorized: bool,
+    pub serving_authorized: bool,
+}
+
+impl From<rustok_backup_ports::BackupRecoveryStatus> for BackupRecoveryStatusPayload {
+    fn from(value: rustok_backup_ports::BackupRecoveryStatus) -> Self {
+        use rustok_backup_ports::BackupRecoveryPhase;
+        Self {
+            operation_id: value.operation_id,
+            archive_sha256: value.archive_sha256,
+            checkpoints: value
+                .checkpoints
+                .into_iter()
+                .map(|checkpoint| BackupRecoveryCheckpointPayload {
+                    phase: match checkpoint.phase {
+                        BackupRecoveryPhase::Reviewed => BackupRecoveryCheckpointPhase::Reviewed,
+                        BackupRecoveryPhase::Migrated => BackupRecoveryCheckpointPhase::Migrated,
+                        BackupRecoveryPhase::Verified => BackupRecoveryCheckpointPhase::Verified,
+                    },
+                    evidence_sha256: checkpoint.evidence_sha256,
+                    recorded_at: checkpoint.recorded_at,
+                })
+                .collect(),
+            restore_authorized: value.restore_authorized,
+            serving_authorized: value.serving_authorized,
+        }
+    }
+}
+
+fn recovery_status_error(error: rustok_backup_ports::BackupRecoveryStatusError) -> FieldError {
+    use rustok_backup_ports::BackupRecoveryStatusError;
+    match error {
+        BackupRecoveryStatusError::Forbidden => {
+            <FieldError as GraphQLError>::permission_denied(rustok_api::HOST_AUTHORITY_REQUIRED)
+        }
+        BackupRecoveryStatusError::InvalidRequest => {
+            <FieldError as GraphQLError>::bad_user_input("Invalid Backup recovery operation ID")
+        }
+        BackupRecoveryStatusError::NotFound => {
+            <FieldError as GraphQLError>::not_found("Backup recovery operation not found")
+        }
+        BackupRecoveryStatusError::Unavailable => <FieldError as GraphQLError>::internal_error(
+            "Independent Backup recovery history is unavailable or inconsistent",
+        ),
+    }
+}
+
 #[Object]
 impl BackupQuery {
+    /// Exact redacted history, never live execution or serving authority.
+    async fn backup_recovery_status(
+        &self,
+        operation_id: Uuid,
+    ) -> Result<BackupRecoveryStatusPayload> {
+        use rustok_backup_ports::BackupRecoveryStatusPort;
+        BackupReader
+            .recovery_status(operation_id)
+            .await
+            .map(Into::into)
+            .map_err(recovery_status_error)
+    }
+
     /// Compare the selected archive with current registered native owners.
     /// No tenant activation, compatibility or actual restore authority is inferred.
     async fn backup_restore_review(

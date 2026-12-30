@@ -182,7 +182,10 @@ impl StockFixture {
         let db = &fixture.db;
         let tenant = fixture.operation.tenant_id;
         let operation = fixture.operation.id;
-        let journal = CheckoutInventoryReservationJournal::new(db.clone());
+        let journal = CheckoutInventoryReservationJournal::new(db.clone())
+            .with_cart_transaction_port(Some(
+                rustok_cart::in_process_cart_checkout_transaction_port(),
+            ));
         let plan = journal
             .plan(
                 super::STOCK_EXECUTOR_LEASE,

@@ -3,7 +3,10 @@ use std::{str::FromStr, sync::Arc};
 use rust_decimal::Decimal;
 use rustok_core::events::TransactionalEventBus;
 use rustok_marketplace_balance_ports::MarketplaceLedgerCommandPort;
-use rustok_payment::{PROVIDER_EVENT_PROCESSED, PaymentProviderEventSnapshot, PaymentService};
+use rustok_payment_ports::{
+    PROVIDER_EVENT_PROCESSED, PaymentAdminReadPort, PaymentCollectionStatusKind,
+    PaymentProviderEventSnapshot,
+};
 use sea_orm::DatabaseConnection;
 use serde_json::Value;
 use thiserror::Error;
@@ -22,8 +25,6 @@ pub enum MarketplaceProviderPaidEventAdapterError {
     #[error("payment provider event normalized facts are invalid: {0}")]
     Validation(String),
     #[error(transparent)]
-    Payment(#[from] rustok_payment::PaymentError),
-    #[error(transparent)]
     Inbox(#[from] MarketplacePaidEventInboxError),
 }
 
@@ -31,7 +32,6 @@ pub type MarketplaceProviderPaidEventAdapterResult<T> =
     Result<T, MarketplaceProviderPaidEventAdapterError>;
 
 pub struct MarketplaceProviderPaidEventAdapter {
-    payment_service: PaymentService,
     inbox: MarketplacePaidEventInboxService,
 }
 
@@ -41,14 +41,15 @@ impl MarketplaceProviderPaidEventAdapter {
         event_bus: TransactionalEventBus,
         ledger_port: Arc<dyn MarketplaceLedgerCommandPort>,
         order_projection: Option<Arc<dyn rustok_order_ports::CheckoutOrderProjectionReadPort>>,
+        payment_read: Option<Arc<dyn PaymentAdminReadPort>>,
     ) -> Self {
         Self {
-            payment_service: PaymentService::new(db.clone()),
             inbox: MarketplacePaidEventInboxService::new(
                 db,
                 event_bus,
                 ledger_port,
                 order_projection,
+                payment_read,
             ),
         }
     }
@@ -90,8 +91,18 @@ impl MarketplaceProviderPaidEventAdapter {
         let normalized_currency = parse_currency(metadata, "currency_code")?;
 
         let payment = self
-            .payment_service
-            .get_collection(event.tenant_id, collection_id)
+            .inbox
+            .read_selected_payment(
+                super::marketplace_payment_read::payment_read_context(
+                    event.tenant_id,
+                    format!("marketplace-provider-paid:{}", event.id),
+                    event.id,
+                    None,
+                    None,
+                ),
+                event.tenant_id,
+                collection_id,
+            )
             .await?;
         let checkout = payment
             .metadata
@@ -138,7 +149,8 @@ impl MarketplaceProviderPaidEventAdapter {
                 payment.id
             ))
         })?;
-        if payment.status != "captured"
+        if payment.status_kind() != PaymentCollectionStatusKind::Captured
+            || payment.provider_id.as_deref() != Some(event.provider_id.as_str())
             || payment.captured_amount != normalized_amount
             || !payment
                 .currency_code

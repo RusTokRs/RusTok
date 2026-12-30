@@ -1,5 +1,7 @@
 //! Installation-wide Backup operator contracts. No owner runtime dependencies.
 pub mod graphql;
+mod recovery_status;
+pub use recovery_status::*;
 mod restore_review;
 pub use restore_review::*;
 

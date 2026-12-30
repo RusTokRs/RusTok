@@ -47,7 +47,13 @@ async fn manual_checkout_reconciliation_is_terminal_and_blocks_provider_executio
         .await
         .expect("cart fixture must be created");
 
-    let operation_journal = CheckoutOperationJournal::new(db.clone(), event_bus.clone());
+    let operation_journal = CheckoutOperationJournal::new(db.clone(), event_bus.clone())
+        .with_cart_identity_read_port(rustok_cart::in_process_cart_checkout_identity_read_port(
+            db.clone(),
+        ))
+        .with_payment_admission_fence(Some(
+            rustok_payment::in_process_checkout_payment_admission_fence_port(),
+        ));
     let operation = operation_journal
         .begin(BeginCheckoutOperation {
             tenant_id,
@@ -88,10 +94,10 @@ async fn manual_checkout_reconciliation_is_terminal_and_blocks_provider_executio
         .await
         .expect("checkout payment collection must be created");
 
-    // The payment stage binds the collection to the operation (the same
-    // checkpoint the checkout pipeline writes), and that binding is what the
-    // payment claim gate reads its admission through.
-    operation_journal
+    // A same-tenant collection is not sufficient proof. This fixture is
+    // deliberately pre-authorization: the journal must not let an arbitrary
+    // UUID bind the payment or advance the checkout.
+    let rejected = operation_journal
         .checkpoint(CheckoutOperationCheckpoint {
             tenant_id,
             operation_id: operation.id,
@@ -104,80 +110,21 @@ async fn manual_checkout_reconciliation_is_terminal_and_blocks_provider_executio
             lease_seconds: 30,
         })
         .await
-        .expect("payment collection must be bound to the checkout operation");
-
-    let bound_operation = operation_journal
-        .get(tenant_id, operation.id)
-        .await
-        .expect("checkout operation must remain readable");
-    assert_eq!(bound_operation.payment_collection_id, Some(collection.id));
-
-    // The binding is write-once — the rule the removed payment-collection guard
-    // enforced from the collection side. A checkpoint may accept a collection
-    // while the operation carries none, or re-assert the one it carries, but a
-    // different collection of the same tenant is refused, because provider
-    // operations, marketplace financial rows and refunds are keyed by it.
-    let other_cart = CartService::new(db.clone())
-        .create_cart(
-            tenant_id,
-            CreateCartInput {
-                customer_id: None,
-                email: Some("rebind-attempt@example.com".to_string()),
-                region_id: None,
-                country_code: None,
-                locale_code: Some("en".to_string()),
-                selected_shipping_option_id: None,
-                currency_code: "USD".to_string(),
-                metadata: json!({"source": "checkout-rebind-guard-smoke"}),
-            },
-        )
-        .await
-        .expect("second cart fixture must be created");
-    let other_collection = PaymentService::new(db.clone())
-        .create_collection(
-            tenant_id,
-            CreatePaymentCollectionInput {
-                cart_id: Some(other_cart.id),
-                order_id: None,
-                customer_id: None,
-                currency_code: "USD".to_string(),
-                amount: Decimal::new(1000, 2),
-                metadata: json!({}),
-            },
-        )
-        .await
-        .expect("second collection fixture must be created");
-    let rebind = operation_journal
-        .checkpoint(CheckoutOperationCheckpoint {
-            tenant_id,
-            operation_id: operation.id,
-            lease_owner: lease_owner.clone(),
-            expected_stage: CheckoutOperationStage::PaymentReady,
-            next_stage: CheckoutOperationStage::PaymentAuthorized,
-            snapshot_hash: None,
-            order_id: None,
-            payment_collection_id: Some(other_collection.id),
-            lease_seconds: 30,
-        })
-        .await
-        .expect_err("a checkpoint must not re-point the binding at another collection");
+        .expect_err("bare collection UUID must not authorize a first binding");
     assert!(
-        rebind
+        rejected
             .to_string()
-            .contains("already bound to payment collection"),
-        "the refusal must name the write-once binding: {rebind}"
+            .contains("selected authorization proof")
     );
-    let after_rebind_attempt = operation_journal
+    let unbound = operation_journal
         .get(tenant_id, operation.id)
         .await
-        .expect("checkout operation must remain readable");
-    assert_eq!(
-        after_rebind_attempt.payment_collection_id,
-        Some(collection.id),
-        "the refused checkpoint must leave the original binding in place"
-    );
-    assert_eq!(after_rebind_attempt.stage, "payment_ready");
+        .unwrap();
+    assert_eq!(unbound.payment_collection_id, None);
+    assert_eq!(unbound.stage, "created");
 
+    // A pre-binding provider attempt still observes admission through its
+    // checkout metadata. Reconciliation must fence it even with no saved ID.
     // Production builds the journal with the checkout admission reader; without
     // it the gate refuses the claim as `checkout_admission_unavailable`, which
     // is the fail-closed path for a runtime that has no wire.
@@ -279,6 +226,8 @@ async fn manual_checkout_reconciliation_is_terminal_and_blocks_provider_executio
         ),
         rustok_order::in_process_checkout_order_compensation_port(db.clone(), event_bus),
         rustok_payment::in_process_checkout_payment_compensation_port(db),
+        Some(rustok_payment::in_process_checkout_payment_admission_fence_port()),
+        Some(rustok_cart::in_process_cart_checkout_transaction_port()),
     )
     .run(tenant_id, actor_id, "reconciliation-smoke", Some(10))
     .await
@@ -319,7 +268,13 @@ async fn park_time_fence_reaches_provider_operations_before_the_collection_is_bo
         .await
         .expect("cart fixture must be created");
 
-    let operation_journal = CheckoutOperationJournal::new(db.clone(), event_bus);
+    let operation_journal = CheckoutOperationJournal::new(db.clone(), event_bus)
+        .with_cart_identity_read_port(rustok_cart::in_process_cart_checkout_identity_read_port(
+            db.clone(),
+        ))
+        .with_payment_admission_fence(Some(
+            rustok_payment::in_process_checkout_payment_admission_fence_port(),
+        ));
     let operation = operation_journal
         .begin(BeginCheckoutOperation {
             tenant_id,
@@ -461,7 +416,13 @@ async fn compensation_resolves_the_collection_before_the_binding_is_written() {
         .await
         .expect("cart fixture must be created");
 
-    let operation_journal = CheckoutOperationJournal::new(db.clone(), event_bus);
+    let operation_journal = CheckoutOperationJournal::new(db.clone(), event_bus)
+        .with_cart_identity_read_port(rustok_cart::in_process_cart_checkout_identity_read_port(
+            db.clone(),
+        ))
+        .with_payment_admission_fence(Some(
+            rustok_payment::in_process_checkout_payment_admission_fence_port(),
+        ));
     let operation = operation_journal
         .begin(BeginCheckoutOperation {
             tenant_id,

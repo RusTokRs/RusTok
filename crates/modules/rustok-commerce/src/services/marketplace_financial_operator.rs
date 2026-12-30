@@ -88,6 +88,7 @@ impl MarketplaceFinancialOperatorService {
         event_bus: TransactionalEventBus,
         ledger_port: Arc<dyn MarketplaceLedgerCommandPort>,
         order_projection: Option<Arc<dyn rustok_order_ports::CheckoutOrderProjectionReadPort>>,
+        payment_read: Option<Arc<dyn rustok_payment_ports::PaymentAdminReadPort>>,
     ) -> Self {
         Self {
             inbox: MarketplacePaidEventInboxService::new(
@@ -95,6 +96,7 @@ impl MarketplaceFinancialOperatorService {
                 event_bus,
                 ledger_port,
                 order_projection,
+                payment_read,
             ),
             db,
         }

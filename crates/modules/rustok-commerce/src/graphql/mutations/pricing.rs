@@ -5,7 +5,9 @@ use rustok_api::{
 };
 use uuid::Uuid;
 
-use rustok_cart::{CartPromotionKindRequest, CartPromotionRequest, CartPromotionScopeRequest};
+use rustok_cart_ports::{
+    CartPromotionKindRequest, CartPromotionRequest, CartPromotionScopeRequest,
+};
 use rustok_pricing_ports::{
     ApplyVariantDiscountRequest, PreviewVariantDiscountRequest, SetPriceListPercentageRuleRequest,
     SetPriceListScopeRequest, UpsertVariantPriceRequest,

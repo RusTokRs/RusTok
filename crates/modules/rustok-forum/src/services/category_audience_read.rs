@@ -171,7 +171,7 @@ impl ForumCategoryAudienceReadService {
         }
         self.category_service
             .get_selected_with_access(
-                tenant_id,
+                super::storage_scope(tenant_id)?,
                 security,
                 category_id,
                 locale,
@@ -306,7 +306,7 @@ impl ForumCategoryAudienceReadService {
             let (candidates, candidate_total) = self
                 .category_service
                 .list_paginated_with_locale_fallback(
-                    tenant_id,
+                    super::storage_scope(tenant_id)?,
                     security.clone(),
                     locale,
                     candidate_page,
@@ -359,7 +359,7 @@ impl ForumCategoryAudienceReadService {
 
         let mut tree = self
             .category_service
-            .tree(tenant_id, security, query)
+            .tree(super::storage_scope(tenant_id)?, security, query)
             .await?;
         let mut category_ids = Vec::with_capacity(tree.total_nodes as usize);
         collect_category_ids(&tree.roots, &mut category_ids);
@@ -501,7 +501,7 @@ impl ForumCategoryAudienceReadService {
         let mut tree = self
             .category_service
             .tree(
-                tenant_id,
+                super::storage_scope(tenant_id)?,
                 security,
                 CategoryTreeQuery {
                     locale: Some(locale.to_string()),

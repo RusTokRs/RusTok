@@ -1,5 +1,224 @@
 use super::*;
 
+struct SubstitutedPaymentRead {
+    native: Arc<dyn rustok_payment_ports::CheckoutPaymentExecutionPort>,
+    reads: Arc<std::sync::atomic::AtomicUsize>,
+}
+
+#[async_trait::async_trait]
+impl rustok_payment_ports::CheckoutPaymentExecutionPort for SubstitutedPaymentRead {
+    async fn prepare_checkout_collection(
+        &self,
+        _: rustok_api::PortContext,
+        _: rustok_payment_ports::PrepareCheckoutPaymentCollectionRequest,
+    ) -> Result<rustok_payment_ports::PaymentCollectionResponse, rustok_api::PortError> {
+        panic!("completed checkout must not prepare another Payment")
+    }
+    async fn authorize_checkout_collection(
+        &self,
+        _: rustok_api::PortContext,
+        _: rustok_payment_ports::AuthorizeCheckoutPaymentCollectionRequest,
+    ) -> Result<rustok_payment_ports::PaymentCollectionResponse, rustok_api::PortError> {
+        panic!("completed checkout must not authorize again")
+    }
+    async fn capture_checkout_collection(
+        &self,
+        _: rustok_api::PortContext,
+        _: rustok_payment_ports::CaptureCheckoutPaymentCollectionRequest,
+    ) -> Result<rustok_payment_ports::PaymentCollectionResponse, rustok_api::PortError> {
+        panic!("completed checkout must not capture again")
+    }
+    async fn read_checkout_collection(
+        &self,
+        context: rustok_api::PortContext,
+        request: rustok_payment_ports::ReadCheckoutPaymentCollectionRequest,
+    ) -> Result<rustok_payment_ports::PaymentCollectionResponse, rustok_api::PortError> {
+        self.reads.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        assert_eq!(
+            context.causation_id.as_deref(),
+            Some(request.identity.checkout_operation_id.to_string().as_str())
+        );
+        let mut response = self
+            .native
+            .read_checkout_collection(context, request)
+            .await?;
+        response.id = Uuid::new_v4();
+        Ok(response)
+    }
+}
+
+struct SubstitutedPaymentAuthorization {
+    native: Arc<dyn rustok_payment_ports::CheckoutPaymentExecutionPort>,
+}
+
+#[async_trait::async_trait]
+impl rustok_payment_ports::CheckoutPaymentExecutionPort for SubstitutedPaymentAuthorization {
+    async fn prepare_checkout_collection(
+        &self,
+        context: rustok_api::PortContext,
+        request: rustok_payment_ports::PrepareCheckoutPaymentCollectionRequest,
+    ) -> Result<rustok_payment_ports::PaymentCollectionResponse, rustok_api::PortError> {
+        self.native
+            .prepare_checkout_collection(context, request)
+            .await
+    }
+
+    async fn authorize_checkout_collection(
+        &self,
+        context: rustok_api::PortContext,
+        request: rustok_payment_ports::AuthorizeCheckoutPaymentCollectionRequest,
+    ) -> Result<rustok_payment_ports::PaymentCollectionResponse, rustok_api::PortError> {
+        let mut authorized = self
+            .native
+            .authorize_checkout_collection(context, request)
+            .await?;
+        // The real authorization has committed. A foreign cart in the selected
+        // response cannot prove the checkout association or grant capture.
+        authorized.cart_id = Some(Uuid::new_v4());
+        Ok(authorized)
+    }
+
+    async fn capture_checkout_collection(
+        &self,
+        _: rustok_api::PortContext,
+        _: rustok_payment_ports::CaptureCheckoutPaymentCollectionRequest,
+    ) -> Result<rustok_payment_ports::PaymentCollectionResponse, rustok_api::PortError> {
+        panic!("unverified authorization must not grant capture")
+    }
+
+    async fn read_checkout_collection(
+        &self,
+        context: rustok_api::PortContext,
+        request: rustok_payment_ports::ReadCheckoutPaymentCollectionRequest,
+    ) -> Result<rustok_payment_ports::PaymentCollectionResponse, rustok_api::PortError> {
+        self.native.read_checkout_collection(context, request).await
+    }
+}
+
+#[tokio::test]
+async fn substituted_authorization_cannot_bind_or_capture_payment() {
+    let (db, carts, checkout, fulfillment) = setup().await;
+    let tenant = Uuid::new_v4();
+    seed_tenant_context(&db, tenant).await;
+    let region = RegionService::new(db.clone())
+        .create_region(
+            tenant,
+            CreateRegionInput {
+                translations: vec![RegionTranslationInput {
+                    locale: "en".into(),
+                    name: "Europe".into(),
+                }],
+                currency_code: "usd".into(),
+                tax_provider_id: None,
+                tax_rate: Decimal::ZERO,
+                tax_included: true,
+                country_tax_policies: None,
+                countries: vec!["de".into()],
+                metadata: serde_json::json!({}),
+            },
+        )
+        .await
+        .unwrap();
+    let shipping = fulfillment
+        .create_shipping_option(
+            tenant,
+            CreateShippingOptionInput {
+                translations: vec![ShippingOptionTranslationInput {
+                    locale: "en".into(),
+                    name: "Standard".into(),
+                }],
+                currency_code: "usd".into(),
+                amount: Decimal::ONE,
+                provider_id: None,
+                allowed_shipping_profile_slugs: None,
+                metadata: serde_json::json!({}),
+            },
+        )
+        .await
+        .unwrap();
+    let cart = carts
+        .create_cart(
+            tenant,
+            CreateCartInput {
+                customer_id: Some(Uuid::new_v4()),
+                email: Some("buyer@example.com".into()),
+                region_id: Some(region.id),
+                country_code: Some("de".into()),
+                locale_code: Some("de".into()),
+                selected_shipping_option_id: Some(shipping.id),
+                currency_code: "usd".into(),
+                metadata: serde_json::json!({}),
+            },
+        )
+        .await
+        .unwrap();
+    let cart = carts
+        .add_line_item(
+            tenant,
+            cart.id,
+            AddCartLineItemInput {
+                product_id: None,
+                variant_id: None,
+                fulfillment_requirement: CartLineFulfillmentRequirement::Physical,
+                shipping_profile_slug: None,
+                sku: Some("UNVERIFIED-AUTH".into()),
+                title: "Checkout product".into(),
+                quantity: 1,
+                unit_price: Decimal::new(25, 0),
+                metadata: serde_json::json!({}),
+            },
+        )
+        .await
+        .unwrap();
+    let checkout =
+        checkout.with_payment_execution_port(Arc::new(SubstitutedPaymentAuthorization {
+            native: rustok_payment::in_process_checkout_payment_execution_port(
+                db.clone(),
+                rustok_commerce::checkout_execution_admission_port(db.clone()),
+            ),
+        }));
+    assert!(
+        checkout
+            .complete_checkout(
+                tenant,
+                Uuid::new_v4(),
+                CompleteCheckoutInput {
+                    cart_id: cart.id,
+                    shipping_option_id: None,
+                    shipping_selections: None,
+                    region_id: None,
+                    country_code: None,
+                    locale: None,
+                    create_fulfillment: true,
+                    metadata: serde_json::json!({}),
+                }
+            )
+            .await
+            .is_err()
+    );
+    let journal =
+        rustok_commerce::CheckoutOperationJournal::new(db.clone(), support::outbox_event_bus(&db));
+    let operation = journal
+        .find_latest_by_cart(tenant, cart.id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(operation.stage, "payment_ready");
+    assert_eq!(operation.status, "reconciliation_required");
+    assert_eq!(operation.payment_collection_id, None);
+    assert_eq!(
+        operation.last_error_code.as_deref(),
+        Some(rustok_payment_ports::CHECKOUT_PAYMENT_MANUAL_RECONCILIATION_CODE)
+    );
+    let payment = PaymentService::new(db)
+        .find_latest_collection_by_cart(tenant, cart.id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(payment.status, "authorized");
+    assert_eq!(payment.captured_amount, Decimal::ZERO);
+}
+
 #[tokio::test]
 async fn repeated_complete_checkout_recovers_existing_result() {
     let (db, cart_service, checkout, fulfillment) = setup().await;
@@ -120,6 +339,113 @@ async fn repeated_complete_checkout_recovers_existing_result() {
     assert_eq!(
         first.fulfillment.as_ref().map(|value| value.id),
         second.fulfillment.as_ref().map(|value| value.id)
+    );
+    // A completed canonical checkout has one durable Payment association.
+    // A generic checkpoint cannot silently repoint it, even within the same tenant.
+    let journal =
+        rustok_commerce::CheckoutOperationJournal::new(db.clone(), support::outbox_event_bus(&db));
+    let saved = journal
+        .find_latest_by_cart(tenant_id, cart.id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        saved.payment_collection_id,
+        Some(first.payment_collection.id)
+    );
+    let unrelated_cart = cart_service
+        .create_cart(
+            tenant_id,
+            CreateCartInput {
+                customer_id: None,
+                email: None,
+                region_id: None,
+                country_code: None,
+                locale_code: None,
+                selected_shipping_option_id: None,
+                currency_code: "USD".into(),
+                metadata: serde_json::json!({}),
+            },
+        )
+        .await
+        .unwrap();
+    let unrelated = PaymentService::new(db.clone())
+        .create_collection(
+            tenant_id,
+            rustok_payment::dto::CreatePaymentCollectionInput {
+                cart_id: Some(unrelated_cart.id),
+                order_id: None,
+                customer_id: None,
+                currency_code: "USD".into(),
+                amount: first.payment_collection.amount,
+                metadata: serde_json::json!({}),
+            },
+        )
+        .await
+        .unwrap();
+    let rebind = journal
+        .checkpoint(rustok_commerce::CheckoutOperationCheckpoint {
+            tenant_id,
+            operation_id: saved.id,
+            lease_owner: "rebind-attempt".into(),
+            expected_stage: rustok_commerce::CheckoutOperationStage::PaymentAuthorized,
+            next_stage: rustok_commerce::CheckoutOperationStage::PaymentCaptured,
+            snapshot_hash: None,
+            order_id: Some(first.order.id),
+            payment_collection_id: Some(unrelated.id),
+            lease_seconds: 30,
+        })
+        .await
+        .unwrap_err();
+    assert!(
+        rebind
+            .to_string()
+            .contains("already bound to payment collection")
+    );
+    assert_eq!(
+        journal
+            .get(tenant_id, saved.id)
+            .await
+            .unwrap()
+            .payment_collection_id,
+        Some(first.payment_collection.id)
+    );
+    let reads = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let checkout = checkout.with_payment_execution_port(Arc::new(SubstitutedPaymentRead {
+        native: rustok_payment::in_process_checkout_payment_execution_port(
+            db.clone(),
+            rustok_commerce::checkout_execution_admission_port(db.clone()),
+        ),
+        reads: reads.clone(),
+    }));
+    let rejected = checkout
+        .complete_checkout(
+            tenant_id,
+            actor_id,
+            CompleteCheckoutInput {
+                cart_id: cart.id,
+                shipping_option_id: None,
+                shipping_selections: None,
+                region_id: None,
+                country_code: None,
+                locale: None,
+                create_fulfillment: true,
+                metadata: serde_json::json!({ "flow": "checkout-retry-test" }),
+            },
+        )
+        .await;
+    assert!(
+        rejected.is_err(),
+        "selected owner substituted a captured collection ID"
+    );
+    assert_eq!(reads.load(std::sync::atomic::Ordering::SeqCst), 1);
+    assert_eq!(
+        PaymentService::new(db.clone())
+            .get_collection(tenant_id, first.payment_collection.id)
+            .await
+            .unwrap()
+            .status,
+        "captured"
     );
 }
 
@@ -732,6 +1058,26 @@ async fn retry_after_preflight_failure_creates_checkout_artifacts() {
     assert_eq!(retried.payment_collection.status, "captured");
 }
 
+struct SubstitutedFence {
+    inner: rustok_commerce::CheckoutPaymentAdmissionFence,
+}
+
+#[async_trait::async_trait]
+impl rustok_payment_ports::CheckoutPaymentAdmissionFencePort<sea_orm::DatabaseTransaction>
+    for SubstitutedFence
+{
+    async fn stamp_admission(
+        &self,
+        txn: &sea_orm::DatabaseTransaction,
+        context: rustok_api::PortContext,
+        request: rustok_payment_ports::StampCheckoutPaymentAdmissionRequest,
+    ) -> Result<rustok_payment_ports::StampedCheckoutPaymentAdmission, rustok_api::PortError> {
+        let mut response = self.inner.stamp_admission(txn, context, request).await?;
+        response.request.cart_id = Uuid::new_v4();
+        Ok(response)
+    }
+}
+
 #[tokio::test]
 async fn checkout_operation_admission_uses_the_selected_cart_owner() {
     use rustok_api::{PortActor, PortContext, PortErrorKind};
@@ -798,7 +1144,19 @@ async fn checkout_operation_admission_uses_the_selected_cart_owner() {
         .unwrap_err();
     assert_eq!(foreign_error.kind, PortErrorKind::NotFound);
 
-    let journal = CheckoutOperationJournal::new(db, mock_non_durable_event_bus());
+    let journal = CheckoutOperationJournal::new(db.clone(), support::outbox_event_bus(&db))
+        .with_cart_identity_read_port(port.clone())
+        .with_payment_admission_fence(Some(
+            rustok_payment::in_process_checkout_payment_admission_fence_port(),
+        ));
+    let unbound = CheckoutOperationJournal::new(db.clone(), support::outbox_event_bus(&db))
+        .with_payment_admission_fence(Some(
+            rustok_payment::in_process_checkout_payment_admission_fence_port(),
+        ));
+    assert!(matches!(
+        unbound.begin(input.clone()).await,
+        Err(CheckoutOperationError::CartOwnerRead { retryable: true })
+    ));
     let (owner_db, _, _, _) = setup().await;
     let selected = journal.clone().with_cart_identity_read_port(
         rustok_cart::in_process_cart_checkout_identity_read_port(owner_db),
@@ -827,9 +1185,97 @@ async fn checkout_operation_admission_uses_the_selected_cart_owner() {
         Err(CheckoutOperationError::CartOwnerRead { retryable: true })
     ));
 
+    // A substituted receipt after a real Payment stamp must roll back both
+    // owner journal and Commerce insert (and emit no admission outbox event).
+    let collection = PaymentService::new(db.clone())
+        .create_collection(
+            tenant_id,
+            rustok_payment_ports::CreatePaymentCollectionInput {
+                cart_id: Some(cart.id),
+                order_id: None,
+                customer_id: None,
+                currency_code: "USD".into(),
+                amount: Decimal::ONE,
+                metadata: serde_json::json!({}),
+            },
+        )
+        .await
+        .unwrap();
+    let payments = rustok_payment::PaymentProviderOperationJournal::new(db.clone());
+    let pending = payments
+        .begin(rustok_payment::BeginProviderOperation {
+            tenant_id,
+            payment_collection_id: collection.id,
+            refund_id: None,
+            operation: "authorize".into(),
+            provider_id: "manual".into(),
+            idempotency_key: "admission-fence-rollback".into(),
+            request_payload: serde_json::json!({}),
+        })
+        .await
+        .unwrap();
+    let withheld = journal.clone().with_payment_admission_fence(None);
+    assert!(matches!(
+        withheld.begin(input.clone()).await,
+        Err(CheckoutOperationError::PaymentAdmissionFence { retryable: true })
+    ));
+    let substituted =
+        journal
+            .clone()
+            .with_payment_admission_fence(Some(Arc::new(SubstitutedFence {
+                inner: rustok_payment::in_process_checkout_payment_admission_fence_port(),
+            })));
+    assert!(matches!(
+        substituted.begin(input.clone()).await,
+        Err(CheckoutOperationError::PaymentAdmissionFence { retryable: false })
+    ));
+    assert_eq!(
+        payments
+            .get(tenant_id, pending.id)
+            .await
+            .unwrap()
+            .admission_epoch,
+        pending.admission_epoch
+    );
+    assert!(
+        journal
+            .find_by_key(tenant_id, cart.id, &input.idempotency_key)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    use sea_orm::{ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter};
+    assert_eq!(
+        rustok_outbox::SysEvents::find()
+            .filter(rustok_outbox::entity::Column::TenantId.eq(tenant_id))
+            .filter(
+                rustok_outbox::entity::Column::EventType.eq("checkout.operation.admission_changed")
+            )
+            .count(&db)
+            .await
+            .unwrap(),
+        0
+    );
     let created = journal.begin(input.clone()).await.expect("admitted cart");
-    let replay = unavailable.begin(input).await.expect("retained operation");
+    assert_eq!(
+        payments
+            .get(tenant_id, pending.id)
+            .await
+            .unwrap()
+            .admission_epoch,
+        created.admission_epoch
+    );
+
+    let replay = unavailable
+        .begin(input.clone())
+        .await
+        .expect("retained operation");
     assert_eq!(replay.id, created.id);
+    let unbound_replay = unbound
+        .begin(input)
+        .await
+        .expect("retained operation without live Cart");
+    assert_eq!(unbound_replay.id, created.id);
 }
 
 #[tokio::test]
@@ -856,7 +1302,13 @@ async fn checkout_operation_lease_renewal_and_fencing_prevents_expired_executor_
     let journal = rustok_commerce::services::CheckoutOperationJournal::new(
         db.clone(),
         mock_non_durable_event_bus(),
-    );
+    )
+    .with_cart_identity_read_port(rustok_cart::in_process_cart_checkout_identity_read_port(
+        db.clone(),
+    ))
+    .with_payment_admission_fence(Some(
+        rustok_payment::in_process_checkout_payment_admission_fence_port(),
+    ));
 
     let op = journal
         .begin(rustok_commerce::services::BeginCheckoutOperation {
@@ -964,7 +1416,13 @@ async fn expired_lease_executor_is_fenced_from_order_creation_without_ghost_orde
     let journal = rustok_commerce::services::CheckoutOperationJournal::new(
         db.clone(),
         mock_non_durable_event_bus(),
-    );
+    )
+    .with_cart_identity_read_port(rustok_cart::in_process_cart_checkout_identity_read_port(
+        db.clone(),
+    ))
+    .with_payment_admission_fence(Some(
+        rustok_payment::in_process_checkout_payment_admission_fence_port(),
+    ));
     let op = journal
         .begin(rustok_commerce::services::BeginCheckoutOperation {
             tenant_id,
@@ -1098,8 +1556,16 @@ async fn unverified_handoff_can_park_without_compensation_or_losing_the_original
         )
         .await
         .unwrap();
-    let journal =
-        rustok_commerce::services::CheckoutOperationJournal::new(db, mock_non_durable_event_bus());
+    let journal = rustok_commerce::services::CheckoutOperationJournal::new(
+        db.clone(),
+        mock_non_durable_event_bus(),
+    )
+    .with_cart_identity_read_port(rustok_cart::in_process_cart_checkout_identity_read_port(
+        db.clone(),
+    ))
+    .with_payment_admission_fence(Some(
+        rustok_payment::in_process_checkout_payment_admission_fence_port(),
+    ));
     let operation = journal
         .begin(rustok_commerce::services::BeginCheckoutOperation {
             tenant_id,
@@ -1172,8 +1638,16 @@ async fn unverified_handoff_parking_is_lease_and_tenant_fenced() {
         )
         .await
         .unwrap();
-    let journal =
-        rustok_commerce::services::CheckoutOperationJournal::new(db, mock_non_durable_event_bus());
+    let journal = rustok_commerce::services::CheckoutOperationJournal::new(
+        db.clone(),
+        mock_non_durable_event_bus(),
+    )
+    .with_cart_identity_read_port(rustok_cart::in_process_cart_checkout_identity_read_port(
+        db.clone(),
+    ))
+    .with_payment_admission_fence(Some(
+        rustok_payment::in_process_checkout_payment_admission_fence_port(),
+    ));
     let operation = journal
         .begin(rustok_commerce::services::BeginCheckoutOperation {
             tenant_id,
@@ -1242,7 +1716,13 @@ async fn checkout_order_checkpoint_requires_selected_identity_and_is_write_once(
         )
         .await
         .unwrap();
-    let journal = CheckoutOperationJournal::new(db, mock_non_durable_event_bus());
+    let journal = CheckoutOperationJournal::new(db.clone(), mock_non_durable_event_bus())
+        .with_cart_identity_read_port(rustok_cart::in_process_cart_checkout_identity_read_port(
+            db.clone(),
+        ))
+        .with_payment_admission_fence(Some(
+            rustok_payment::in_process_checkout_payment_admission_fence_port(),
+        ));
     let hash = "a".repeat(64);
     let op = journal
         .begin(BeginCheckoutOperation {
@@ -1365,4 +1845,28 @@ async fn checkout_order_checkpoint_requires_selected_identity_and_is_write_once(
         journal.checkpoint(next).await.unwrap().order_id,
         Some(order)
     );
+    let unauthorized = CheckoutOperationCheckpoint {
+        tenant_id: tenant,
+        operation_id: op.id,
+        lease_owner: "proof-worker".into(),
+        expected_stage: CheckoutOperationStage::PaymentReady,
+        next_stage: CheckoutOperationStage::PaymentAuthorized,
+        snapshot_hash: None,
+        order_id: Some(order),
+        payment_collection_id: Some(Uuid::new_v4()),
+        lease_seconds: 30,
+    };
+    assert!(matches!(
+        journal.checkpoint(unauthorized.clone()).await,
+        Err(CheckoutOperationError::Conflict(message)) if message.contains("selected authorization proof")
+    ));
+    let mut no_binding = unauthorized;
+    no_binding.payment_collection_id = None;
+    assert!(matches!(
+        journal.checkpoint(no_binding).await,
+        Err(CheckoutOperationError::Conflict(message)) if message.contains("requires a Payment collection binding")
+    ));
+    let unchanged = journal.get(tenant, op.id).await.unwrap();
+    assert_eq!(unchanged.stage, "payment_ready");
+    assert_eq!(unchanged.payment_collection_id, None);
 }

@@ -33,6 +33,11 @@ const between = (content, start, end, label) => {
   return content.slice(startIndex, endIndex);
 };
 
+forbidText(source, 'in_process_marketplace_cart_snapshot_read_port', 'plan builder cannot instantiate a Cart owner');
+forbidText(source, 'with_marketplace_snapshot_read_port', 'marketplace reader must be explicit at construction');
+requireText(source, 'marketplace_snapshot_read_port: Arc<dyn MarketplaceCartSnapshotReadPort>', 'defining public Cart read contract');
+requireText(source, '.and_then(|response| response.into_validated_snapshots(cart))', 'validate exact marketplace response before plan adoption');
+requireText(source, '"cart.marketplace_snapshot_read_timeout"', 'bounded owner read');
 const buildBlock = between(
   source,
   '    pub async fn build(',

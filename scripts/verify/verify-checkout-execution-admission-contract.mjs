@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { maskRustNonCode } from './native-module-layout.mjs';
@@ -55,38 +55,45 @@ requireText(entity, '    pub execution_admission: String,', 'checkout operation 
 requireText(entity, '    pub admission_epoch: i64,', 'checkout operation entity epoch');
 
 const journal = read('crates/modules/rustok-commerce/src/services/checkout_operation.rs');
-requireText(journal, 'pub enum CheckoutExecutionAdmission {', 'typed admission level');
+requireText(journal, 'ProviderExecutionAdmission', 'shared typed admission level');
+forbidText(journal, 'pub enum CheckoutExecutionAdmission {', 'duplicate admission vocabulary');
 requireText(
   journal,
   '.read_cart_checkout_identity(context, ReadCartCheckoutIdentityRequest { cart_id })',
   'initial checkout binding uses the tenant-scoped Cart owner identity',
 );
 forbidText(journal, 'rustok_cart::entities::', 'checkout journal cannot query Cart persistence');
+forbidText(journal, 'in_process_cart_checkout_identity_read_port', 'checkout journal must never instantiate a local Cart owner');
+requireText(journal, 'cart_identity_reads: None,', 'new journal has no implicit Cart reader');
+requireText(journal, '.ok_or(CheckoutOperationError::CartOwnerRead { retryable: true })?', 'fresh admission refuses absent Cart reader');
+requireText(journal, 'cart.tenant_id == tenant_id && cart.cart_id == cart_id', 'exact owner identity proof');
+requireText(journal, '"cart.checkout_identity_timeout"', 'bounded Cart identity lookup');
+
 forbidText(journal, '.read_cart_checkout_snapshot(', 'checkout admission cannot require a buyer projection');
 requireText(
-  journal,
+  read('crates/modules/rustok-payment/ports/src/checkout_admission.rs'),
   'Self::Open => CHECKOUT_OPERATION_ADMISSION_OPEN,',
   'open level from the event vocabulary',
 );
 requireText(
-  journal,
+  read('crates/modules/rustok-payment/ports/src/checkout_admission.rs'),
   'Self::Settling => CHECKOUT_OPERATION_ADMISSION_SETTLING,',
   'settling level from the event vocabulary',
 );
 requireText(
-  journal,
+  read('crates/modules/rustok-payment/ports/src/checkout_admission.rs'),
   'Self::Closed => CHECKOUT_OPERATION_ADMISSION_CLOSED,',
   'closed level from the event vocabulary',
 );
-requireText(journal, 'pub const fn for_status(', 'status to level derivation');
-requireText(journal, '| CheckoutOperationStatus::RetryableError => Self::Open,', 'open status set');
+requireText(journal, 'const fn checkout_execution_admission_for_status(', 'status to level derivation');
+requireText(journal, '| CheckoutOperationStatus::RetryableError => ProviderExecutionAdmission::Open,', 'open status set');
 requireText(
   journal,
-  '| CheckoutOperationStatus::ReconciliationRequired => Self::Settling,',
+  '| CheckoutOperationStatus::ReconciliationRequired => ProviderExecutionAdmission::Settling,',
   'settling status set',
 );
-requireText(journal, '| CheckoutOperationStatus::Failed => Self::Closed,', 'closed status set');
-requireText(journal, 'fn unchanged(level: CheckoutExecutionAdmission) -> Self {', 'lease writes');
+requireText(journal, '| CheckoutOperationStatus::Failed => ProviderExecutionAdmission::Closed,', 'closed status set');
+requireText(journal, 'fn unchanged(level: ProviderExecutionAdmission) -> Self {', 'lease writes');
 requireText(journal, 'fn epoch_delta(self) -> i64 {', 'epoch delta');
 requireText(
   journal,
@@ -281,7 +288,7 @@ requireText(
 );
 
 const paymentAdmission = read(
-  'crates/modules/rustok-payment/src/services/checkout_admission.rs',
+  'crates/modules/rustok-payment/ports/src/checkout_admission.rs',
 );
 requireText(
   paymentAdmission,
@@ -325,6 +332,7 @@ for (const label of [
 }
 
 const paymentJournal = read('crates/modules/rustok-payment/src/services/provider_operation.rs');
+const paymentFence = read('crates/modules/rustok-payment/src/checkout_admission_fence.rs');
 requireText(
   paymentJournal,
   'pub fn with_checkout_execution_admission_port(',
@@ -332,24 +340,24 @@ requireText(
 );
 requireText(paymentJournal, 'pub async fn claim_execution(', 'claim gate entry point');
 requireText(
-  paymentJournal,
-  'pub async fn stamp_admission_epoch_for_cart<C>(',
+  paymentFence,
+  'async fn stamp_admission(',
   'park-time generation stamp owner command',
 );
 requireText(
-  paymentJournal,
-  'payment_collection::Column::CartId.eq(cart_id)',
+  paymentFence,
+  'payment_collection::Column::CartId.eq(request.cart_id)',
   'cart-scoped stamp resolves the cart\'s collections',
 );
 requireText(
-  paymentJournal,
+  paymentFence,
   'provider_operation::Column::PaymentCollectionId.is_in(collection_ids)',
   'cart-scoped stamp bounds the operation set by the resolved collections',
 );
 requireText(
   paymentJournal,
   'provider_operation::Column::AdmissionEpoch.is_in([0, epoch])',
-  'legacy generation adoption is bounded to the open level',
+  'unobserved generation adoption is bounded to the open level',
 );
 requireText(
   paymentJournal,
@@ -415,26 +423,13 @@ requireText(
 );
 
 const stages = read('crates/modules/rustok-commerce/src/services/checkout_payment_stages.rs');
-const stageWiring = countText(stages, 'checkout_execution_admission_port(db.clone())');
-if (stageWiring !== 2) {
-  failures.push(
-    `expected both checkout payment execution constructors to wire the admission port, found ${stageWiring}`,
-  );
-}
-forbidText(
-  stages,
-  '::rustok_payment::in_process_checkout_payment_execution_port(db)',
-  'payment execution port built without the admission reader',
-);
-for (const commerceJournalOwner of [
-  'crates/modules/rustok-commerce/src/services/payment_orchestration.rs',
-]) {
-  requireText(
-    read(commerceJournalOwner),
-    'with_checkout_execution_admission_port(',
-    `${commerceJournalOwner}: payment journal without the admission reader`,
-  );
-}
+requireText(stages, 'payment_port: Arc<dyn CheckoutPaymentExecutionPort>', 'selected Payment execution capability');
+forbidText(stages, 'InProcessCheckoutPaymentExecutionPort', 'native factory inside Commerce stage');
+forbidText(stages, 'in_process_checkout_payment_execution_port(', 'native factory inside Commerce stage');
+const paymentAdminCollection = read('crates/modules/rustok-payment/src/admin_collection_command.rs');
+requireText(paymentAdminCollection, 'with_checkout_execution_admission_port(', 'selected admin collection writer must receive checkout admission');
+const paymentCheckoutOwner = read('crates/modules/rustok-payment/src/checkout_execution/prepare_authorize.rs');
+requireText(paymentCheckoutOwner, 'with_checkout_execution_admission_port(', 'selected checkout execution writer must receive checkout admission');
 
 // Compensation is an owner-local unwinding effect, not extension of checkout:
 const mountedCompensation = read('crates/modules/rustok-commerce/src/services/checkout_compensation_owner_ports.rs');
@@ -445,27 +440,27 @@ requireText(paymentCompensation, 'Cancellation claims are unwinding effects', 'o
 requireText(paymentCompensation, 'operation_journal: PaymentProviderOperationJournal::new(db)', 'owner journal without extending-effect admission');
 requireText(paymentCompensation, 'reject_unsafe_provider_operations(', 'unresolved provider-effect refusal');
 requireText(paymentCompensation, '.cancel_collection(', 'owner cancellation effect');
-// Both checkout payment stage constructors must build the admission reader and
-// hand it to the owner port factory. The retired compatibility source had its
-// own copy of these constructors; it is gone, so the two live constructors in
-// the mounted facade are the only place the wiring can drift.
-for (const constructor of [
-  'pub fn with_provider_registry(',
-  'pub fn in_process_checkout_payment_execution_port(',
-]) {
-  const start = stages.indexOf(constructor);
-  const block = start < 0 ? '' : stages.slice(start, stages.indexOf('\n    }\n', start));
-  if (!block.includes('checkout_admission')) {
-    failures.push(`${constructor} must wire the admission reader`);
-  }
-}
 const serverRuntime = read('apps/server/src/services/commerce_provider_runtime.rs');
+requireText(serverRuntime, 'InProcessCheckoutPaymentExecutionPort::with_provider_registry(', 'native execution only in host');
+const executionStart = serverRuntime.indexOf('InProcessCheckoutPaymentExecutionPort::with_provider_registry(');
+const execution = serverRuntime.slice(executionStart, executionStart + 600);
+requireText(execution, 'checkout_admission.clone()', 'selected checkout admission wired to native execution');
+requireText(serverRuntime, 'selected_checkout_admission.unwrap_or_else', 'withdrawn admission is unavailable not a local fallback');
+requireText(serverRuntime, 'UnavailableCheckoutExecutionAdmissionPort', 'unwinding effects remain available while admission is withheld');
+
 requireText(
   serverRuntime,
   'rustok_commerce::checkout_execution_admission_port(',
   'host runtime admin collection command admission wiring',
 );
 const commerceLib = read('crates/modules/rustok-commerce/src/lib.rs');
+for (const retired of ['payment_orchestration.rs', 'journaled_payment_provider.rs']) {
+  if (existsSync(new URL('crates/modules/rustok-commerce/src/services/' + retired, root))) {
+    failures.push(`retired parallel Payment authority exists: ${retired}`);
+  }
+}
+forbidText(commerceLib, 'PaymentOrchestrationService', 'retired parallel Payment authority export');
+
 requireText(
   commerceLib,
   'pub use services::checkout_execution_admission_port;',
@@ -488,22 +483,22 @@ if (graphqlPaymentCommands.includes('::in_process(')) failures.push('GraphQL can
 // claim decided under the previous generation fails its own conditional write.
 requireText(
   journal,
-  'async fn invalidate_provider_execution_admitted_by<C>(',
+  'async fn invalidate_provider_execution_admitted_by(',
   'park-time claim invalidation',
 );
 requireText(
   journal,
-  '.stamp_admission_epoch_for_cart(',
+  '.stamp_admission(txn, context, request)',
   'park-time generation stamp call',
 );
 requireText(
   journal,
-  'operation.cart_id,',
+  'cart_id: operation.cart_id,',
   'the fence passes the cart, not the payment collection binding',
 );
 forbidText(
   journal,
-  'stamp_admission_epoch_for_cart(\n                txn,\n                operation.tenant_id,\n                operation.payment_collection_id,',
+  'PaymentProviderOperationJournal::new(',
   'the fence must not read the payment collection binding',
 );
 requireText(
@@ -511,6 +506,12 @@ requireText(
   'self.invalidate_provider_execution_admitted_by(txn, operation)',
   'invalidation inside the admission publication',
 );
+requireText(journal, 'validate_stamped_checkout_payment_admission(', 'selected fence must prove exact scope before publishing');
+requireText(paymentFence, 'transaction: &DatabaseTransaction', 'Payment borrows the writer transaction');
+requireText(paymentJournal, 'validate_checkout_execution_admission_record(', 'claim gate verifies reply scope');
+requireText(serverRuntime, 'in_process_checkout_payment_admission_fence_port()', 'host selects native fence');
+forbidText(journal, 'in_process_checkout_payment_admission_fence_port(', 'Commerce journal cannot manufacture native fence');
+
 
 // --- trigger cutover -------------------------------------------------------
 const triggerDrop = read(
@@ -584,12 +585,12 @@ requireText(
 // conditional write.
 requireText(
   journal,
-  '.add(binding.is_null())',
-  'checkpoint accepts an operation without a binding',
+  '.filter(binding.is_null())',
+  'selected authorization proof fills only an empty binding',
 );
 requireText(
   journal,
-  '.add(binding.eq(payment_collection_id))',
+  '.filter(binding.eq(payment_collection_id))',
   'checkpoint re-asserts the collection it already carries',
 );
 requireText(
@@ -602,6 +603,16 @@ requireText(
   'The binding is write-once',
   'the checkpoint documents the write-once binding',
 );
+requireText(journal, 'first Payment collection binding requires selected authorization proof', 'bare collection UUID cannot grant first binding');
+requireText(journal, 'validate_checkout_payment_response(', 'first binding verifies the portable selected Payment receipt');
+requireText(journal, '.find_bound(', 'first binding checks immutable order plan');
+requireText(journal, '.filter(checkout_operation::Column::OrderId.eq(identity.order_id))', 'first binding fences Order identity');
+requireText(journal, '.filter(checkout_operation::Column::SnapshotHash.eq(current.snapshot_hash))', 'first binding fences the immutable snapshot');
+forbidText(journal, 'rustok_payment::', 'checkout journal cannot import the native Payment engine');
+const paymentStages = read('crates/modules/rustok-commerce/src/services/checkout_payment_stages.rs');
+requireText(paymentStages, '.checkpoint_payment_authorized(', 'selected authorization response is used at first binding');
+requireText(paymentStages, 'payment_response_unverified()', 'unverified authorization is routed to reconciliation');
+
 const commerceMigrationsMod = read('crates/modules/rustok-commerce/src/migrations/mod.rs');
 requireText(
   commerceMigrationsMod,

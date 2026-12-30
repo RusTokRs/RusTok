@@ -94,11 +94,11 @@ for (const [value, label] of [
     'stable tax-boundary message',
   ],
   [
-    'require_marketplace_snapshot_policy(\n            &context,\n            owner_operation,\n            PortCallPolicy::read(),',
+    'require_marketplace_snapshot_policy(&context, owner_operation, PortCallPolicy::read())?',
     'context-aware read policy',
   ],
   [
-    'require_marketplace_snapshot_policy(\n            &context,\n            owner_operation,\n            PortCallPolicy::write(),',
+    'require_marketplace_snapshot_policy(&context, owner_operation, PortCallPolicy::write())?',
     'context-aware write policy',
   ],
   [

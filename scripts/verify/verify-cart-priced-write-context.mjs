@@ -16,7 +16,7 @@ export const sourcePaths = [
   "crates/modules/rustok-cart/src/ports.rs",
   "crates/modules/rustok-cart/src/services/cart.rs",
   "crates/modules/rustok-cart/src/services/cart/pricing.rs",
-  "crates/modules/rustok-cart/src/services/cart/types.rs",
+  "crates/modules/rustok-cart/ports/src/pricing.rs",
   "crates/modules/rustok-commerce/src/storefront_cart_runtime.rs",
   "crates/modules/rustok-commerce/src/storefront_checkout_pricing.rs",
   "crates/modules/rustok-commerce/src/controllers/store/carts.rs",
@@ -28,6 +28,8 @@ export const sourcePaths = [
   "crates/modules/rustok-cart/contracts/evidence/cart-contract-test-static-matrix.json",
   "crates/modules/rustok-commerce/contracts/evidence/commerce-domain-provider-invocation-trace.json",
   "crates/modules/rustok-cart/src/services/marketplace_snapshot.rs",
+  "crates/modules/rustok-cart/ports/src/pricing_observation.rs",
+  "crates/modules/rustok-cart/ports/src/cart_contracts.rs",
 ];
 
 // Lexical source guard only. Scoped Rust parsing/call-shape checks and unrun behavior
@@ -64,6 +66,8 @@ export function verifyCartPricedWriteContext({ root = repository } = {}) {
     native,
     buyer,
   ] = sources;
+  const observation = sources[18];
+  const contracts = sources[19];
   const require = (source, marker, label) => {
     if (!containsMarker(source, marker))
       failures.push(`${label}: missing ${marker}`);
@@ -96,7 +100,7 @@ export function verifyCartPricedWriteContext({ root = repository } = {}) {
     "impl CartStorefrontPort for crate::CartService",
     "raw storefront provider bypass",
   );
-  for (const source of [ports, owner, admitted, rest, graphql]) {
+  for (const source of [ports, contracts, owner, admitted, rest, graphql]) {
     forbid(
       source,
       "CartStorefrontLineItemQuantityRequest",
@@ -114,7 +118,7 @@ export function verifyCartPricedWriteContext({ root = repository } = {}) {
   );
   const declared = storefront.operations;
   const trait =
-    ports
+    contracts
       .split("pub trait CartStorefrontPort")[1]
       ?.split("pub trait CartPromotionPort")[0] ?? "";
   const actual = [...trait.matchAll(/async\s+fn\s+(\w+)/g)].map(
@@ -163,7 +167,7 @@ export function verifyCartPricedWriteContext({ root = repository } = {}) {
     cart,
     "add_line_item_in_context",
   ), "context.verify_add_capacity()?", "locked insertion capacity");
-  require(guard, "pub fn capture_removal", "bounded explicit removal escape");
+  require(observation, "pub fn capture_removal", "bounded explicit removal escape");
   const marketplace = read(sourcePaths[17]);
   if (
     (
@@ -206,12 +210,12 @@ export function verifyCartPricedWriteContext({ root = repository } = {}) {
     );
     require(admission, "request.pricing_context.bind_authorized_access(&authorized)", `${operation} access binding`);
   }
-  const access = body(guard, "bind_authorized_access");
+  const access = body(observation, "bind_authorized_access");
   forbid(access, "Self::capture", "no precondition rebasing");
   forbid(access, "self.line_items =", "no content rebasing");
   forbid(access, "self.cart_updated_at =", "no update-witness rebasing");
+  require(types, "MAX_PRICED_CART_LINES: usize = 1024", "portable observation bound");
   for (const marker of [
-    "MAX_PRICED_CART_LINES: usize = 1024",
     "cart_id: Uuid",
     "tenant_id: Uuid",
     "quantity: i32",
@@ -222,12 +226,15 @@ export function verifyCartPricedWriteContext({ root = repository } = {}) {
     "self.cart_id != cart.id",
     "self.tenant_id != cart.tenant_id",
     "current != self.line_items",
-    ".limit((MAX_PRICED_CART_LINES + 1) as u64)",
   ]) {
-    require(guard, marker, "material Cart observation");
+    require(observation, marker, "material Cart observation");
   }
   const locked = body(guard, "verify_locked");
-  require(locked, "self.purpose != GuardPurpose::Pricing", "no removal-to-price guard substitution");
+  require(locked, "self.require_pricing_observation()?", "no removal-to-price guard substitution");
+  require(body(observation, "require_pricing_observation"), "self.purpose != GuardPurpose::Pricing", "portable purpose proof");
+  require(locked, ".limit((MAX_PRICED_CART_LINES + 1) as u64)", "bounded locked row scan");
+  require(locked, "self.verify_row(&row_from_model(cart))?", "native row proof");
+  require(locked, "self.verify_lines(", "native line proof");
   for (const foreign of [
     "resolve_product_price",
     "check_availability",

@@ -43,7 +43,7 @@ for (const includePath of [
   'checkout_execution/validation_identity.rs',
   'checkout_execution/validation_errors.rs',
 ]) {
-  requireText(`include!("${includePath}")`, 'execution module composition');
+  requireText(`mod ${includePath.split("/").at(-1).replace(".rs", "")};`, 'execution module composition');
 }
 
 for (const value of [

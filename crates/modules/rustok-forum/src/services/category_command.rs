@@ -1,10 +1,10 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::sync::Arc;
 
-use sea_orm::{ColumnTrait, DatabaseConnection, QueryFilter, TransactionTrait};
+use sea_orm::{ColumnTrait, DatabaseConnection, QueryFilter};
 use uuid::Uuid;
 
-use rustok_api::{Action, Resource};
+use rustok_api::{Action, Resource, StorageScope, bound_table::begin_storage_write};
 use rustok_core::SecurityContext;
 
 use crate::dto::{
@@ -46,30 +46,29 @@ impl CategoryCommandProjectionOwnerService {
 
     pub(super) async fn move_category(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         category_id: Uuid,
         security: SecurityContext,
         input: MoveCategoryInput,
     ) -> ForumResult<MoveCategoryResponse> {
         enforce_scope(&security, Resource::ForumCategories, Action::Manage)?;
-        let txn = self.db.begin().await?;
+        let txn = begin_storage_write(&self.db).await?;
+        super::category_audience::lock_category_tree_in_tx(&txn, storage.for_adapter()).await?;
         self.port
-            .lock_category_hierarchy_writer_in_tx(&txn, tenant_id)
+            .lock_category_hierarchy_writer_in_tx(&txn, storage.for_adapter())
             .await?;
 
-        let storage = super::storage_scope(tenant_id)?;
         let categories =
             super::category::CategoryService::load_categories_in_tx(&txn, storage).await?;
-        let models = categories
-            .iter()
-            .cloned()
-            .map(|c| (c.id, c))
-            .collect::<HashMap<_, _>>();
-        if !models.contains_key(&category_id) {
+        let category_ids = categories
+            .into_iter()
+            .map(|category| category.id)
+            .collect::<HashSet<_>>();
+        if !category_ids.contains(&category_id) {
             return Err(ForumError::CategoryNotFound(category_id));
         }
         if let Some(parent_id) = input.parent_id
-            && !models.contains_key(&parent_id)
+            && !category_ids.contains(&parent_id)
         {
             return Err(ForumError::Validation(format!(
                 "Category parent {parent_id} does not exist in the tenant"
@@ -104,7 +103,7 @@ impl CategoryCommandProjectionOwnerService {
         let updated = super::category::taxonomy_sync::move_category_in_tx(
             &*self.port,
             &txn,
-            tenant_id,
+            storage,
             category_id,
             input.parent_id,
             position,
@@ -132,7 +131,7 @@ impl CategoryCommandProjectionOwnerService {
 
     pub(super) async fn reorder_siblings(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         security: SecurityContext,
         input: ReorderCategorySiblingsInput,
     ) -> ForumResult<ReorderCategorySiblingsResponse> {
@@ -142,34 +141,33 @@ impl CategoryCommandProjectionOwnerService {
                 "Category sibling order exceeds the bounded limit of {MAX_FORUM_CATEGORY_TREE_NODES}"
             )));
         }
-        let txn = self.db.begin().await?;
+        let txn = begin_storage_write(&self.db).await?;
+        super::category_audience::lock_category_tree_in_tx(&txn, storage.for_adapter()).await?;
         self.port
-            .lock_category_hierarchy_writer_in_tx(&txn, tenant_id)
+            .lock_category_hierarchy_writer_in_tx(&txn, storage.for_adapter())
             .await?;
-        let storage = super::storage_scope(tenant_id)?;
         let categories =
             super::category::CategoryService::load_categories_in_tx(&txn, storage).await?;
-        let models = categories
-            .iter()
-            .cloned()
-            .map(|c| (c.id, c))
-            .collect::<HashMap<_, _>>();
+        let category_ids = categories
+            .into_iter()
+            .map(|category| category.id)
+            .collect::<HashSet<_>>();
         if let Some(parent_id) = input.parent_id
-            && !models.contains_key(&parent_id)
+            && !category_ids.contains(&parent_id)
         {
             return Err(ForumError::Validation(format!(
                 "Category parent {parent_id} does not exist in the tenant"
             )));
         }
         for id in &input.ordered_category_ids {
-            if !models.contains_key(id) {
+            if !category_ids.contains(id) {
                 return Err(ForumError::CategoryNotFound(*id));
             }
         }
         let current = super::category::taxonomy_sync::load_category_siblings_in_tx(
             &*self.port,
             &txn,
-            tenant_id,
+            storage,
             input.parent_id,
         )
         .await?;
@@ -189,7 +187,7 @@ impl CategoryCommandProjectionOwnerService {
         super::category::taxonomy_sync::reorder_category_siblings_in_tx(
             &*self.port,
             &txn,
-            tenant_id,
+            storage,
             input.parent_id,
             &requested,
         )

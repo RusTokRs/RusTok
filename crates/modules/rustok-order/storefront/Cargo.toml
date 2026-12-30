@@ -22,7 +22,6 @@ ssr = [
     "dep:leptos_axum",
     "dep:rustok-commerce",
     "dep:rustok-core",
-    "dep:rustok-payment",
     "rustok-api/server",
 ]
 
@@ -38,7 +37,6 @@ rustok-api.workspace = true
 rustok-commerce = { workspace = true, optional = true, features = ["server"] }
 rustok-core = { workspace = true, optional = true }
 rustok-order = { workspace = true, optional = true, features = ["server"] }
-rustok-payment = { workspace = true, optional = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
 tracing.workspace = true

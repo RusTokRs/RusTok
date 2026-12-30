@@ -53,16 +53,7 @@ forbidText(mounted, "PaymentService", "concrete Payment service in mounted read 
 forbidText(mounted, "runtime.db_clone()", "Commerce DB access in mounted read adapter");
 
 requireText(httpRuntime, "payment_admin_read_runtime: rustok_payment_ports::PaymentAdminReadRuntime", "Commerce payment admin read runtime field");
-for (const [type, name] of [
-  ["PaymentProviderRegistry", "PaymentProviderRegistry"],
-]) {
-  const required = new RegExp(
-    `runtime\\s*\\.shared_get::<${type}>\\(\\)\\s*\\.ok_or\\(\\s*CommerceControllerError::MissingHostDependency\\(\\s*"${name}"\\s*,?\\s*\\)\\s*,?\\s*\\)\\?`,
-  );
-  if (!required.test(httpRuntime)) {
-    throw new Error(`mounted Commerce HTTP must require ${name} from host composition`);
-  }
-}
+forbidText(httpRuntime, "shared_get::<PaymentProviderRegistry>()", "HTTP must not require native Payment registry");
 requireText(httpRuntime, "selected_payment_admin_collection_command_from_host(runtime)", "selected collection commands");
 requireText(httpRuntime, "selected_payment_admin_refund_command_from_host(runtime)", "selected refund commands");
 requireText(httpRuntime, "fn payment_admin_read_port", "Commerce payment admin read port accessor");

@@ -2,7 +2,9 @@ use std::sync::Arc;
 
 use chrono::{DateTime, FixedOffset, Utc};
 use rustok_marketplace_ports::MarketplaceFinancialCommandPort;
-use rustok_payment::{PaymentError, PaymentProviderEventJournal};
+use rustok_payment_ports::{
+    PaymentProviderEventReadPort, validate_processed_payment_reversal_lookup,
+};
 use sea_orm::{
     ColumnTrait, Condition, DatabaseConnection, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
     sea_query::Expr,
@@ -93,17 +95,25 @@ pub struct MarketplaceReversalOperatorService {
     inbox: MarketplaceReversalEventInboxService,
     failures: MarketplaceReversalAdaptationFailureJournal,
     adapter: MarketplaceProviderReversalEventAdapter,
+    event_read: Option<Arc<dyn PaymentProviderEventReadPort>>,
 }
 
 impl MarketplaceReversalOperatorService {
     pub fn new(
         db: DatabaseConnection,
         financial_port: Arc<dyn MarketplaceFinancialCommandPort>,
+        payment_read: Option<Arc<dyn rustok_payment_ports::PaymentAdminReadPort>>,
+        event_read: Option<Arc<dyn PaymentProviderEventReadPort>>,
     ) -> Self {
         Self {
+            event_read,
             inbox: MarketplaceReversalEventInboxService::new(db.clone(), financial_port.clone()),
             failures: MarketplaceReversalAdaptationFailureJournal::new(db.clone()),
-            adapter: MarketplaceProviderReversalEventAdapter::new(db.clone(), financial_port),
+            adapter: MarketplaceProviderReversalEventAdapter::new(
+                db.clone(),
+                financial_port,
+                payment_read,
+            ),
             db,
         }
     }
@@ -259,21 +269,46 @@ impl MarketplaceReversalOperatorService {
                 "adaptation failure {failure_id} is already resolved"
             )));
         }
-        let event = PaymentProviderEventJournal::new(self.db.clone())
-            .find_snapshot(tenant_id, failure.provider_event_id)
+        let reader = self.event_read.as_deref().ok_or(
+            MarketplaceProviderReversalEventAdapterError::PaymentOwnerRead { retryable: true },
+        )?;
+        let context = super::marketplace_payment_read::payment_read_context(
+            tenant_id,
+            format!("marketplace-reversal-retry:{failure_id}"),
+            failure.provider_event_id,
+            None,
+            None,
+        );
+        let event = reader
+            .find_processed_reversal_event(context, failure.provider_event_id)
             .await
-            .map_err(|error| match error {
-                PaymentError::Database(db_error) => {
-                    MarketplaceReversalOperatorError::Database(db_error)
-                }
-                other => MarketplaceReversalOperatorError::Conflict(other.to_string()),
-            })?
+            .map_err(
+                |error| MarketplaceProviderReversalEventAdapterError::PaymentOwnerRead {
+                    retryable: error.retryable,
+                },
+            )?
             .ok_or_else(|| {
-                MarketplaceReversalOperatorError::Conflict(format!(
-                    "payment provider event {} was not found",
-                    failure.provider_event_id
-                ))
+                MarketplaceReversalOperatorError::Conflict(
+                    "Payment provider event was not found".to_string(),
+                )
             })?;
+        validate_processed_payment_reversal_lookup(tenant_id, failure.provider_event_id, &event)
+            .map_err(
+                |_| MarketplaceProviderReversalEventAdapterError::PaymentOwnerRead {
+                    retryable: false,
+                },
+            )?;
+        if event.provider_id.trim() != failure.event_source
+            || event.delivery_id.trim() != failure.event_id
+            || event.event_type.as_deref() != Some(failure.event_type.as_str())
+            || !event.event_metadata.as_ref().is_some_and(
+                super::marketplace_provider_reversal_event_adapter::has_marketplace_reversal,
+            )
+        {
+            return Err(MarketplaceReversalOperatorError::Conflict(
+                "Payment provider event does not match saved reversal failure".to_string(),
+            ));
+        }
         self.failures.reset_for_retry(tenant_id, failure_id).await?;
         match self.adapter.ingest_provider_event(&event).await {
             Ok(_) => {
@@ -448,5 +483,102 @@ mod tests {
         assert!(validate_identity(Uuid::new_v4(), Uuid::nil()).is_err());
         assert!(validate_identity(Uuid::nil(), Uuid::nil()).is_err());
         assert!(validate_identity(Uuid::new_v4(), Uuid::new_v4()).is_ok());
+    }
+
+    struct PointReader(Option<rustok_payment_ports::PaymentProviderEventSnapshot>);
+    #[async_trait::async_trait]
+    impl PaymentProviderEventReadPort for PointReader {
+        async fn find_processed_reversal_event(
+            &self,
+            _: rustok_api::PortContext,
+            _: Uuid,
+        ) -> Result<Option<rustok_payment_ports::PaymentProviderEventSnapshot>, rustok_api::PortError>
+        {
+            Ok(self.0.clone())
+        }
+        async fn list_processed_reversal_page(
+            &self,
+            _: rustok_payment_ports::ProcessedPaymentReversalPageRequest,
+        ) -> Result<Vec<rustok_payment_ports::PaymentProviderEventSnapshot>, rustok_api::PortError>
+        {
+            unreachable!("operator cannot read cross-tenant page")
+        }
+    }
+
+    #[tokio::test]
+    async fn operator_does_not_reset_saved_failure_without_exact_processed_proof() {
+        use rustok_payment_ports::{
+            PAYMENT_REVERSAL_REFUND_COMPLETED, PROVIDER_EVENT_PROCESSED,
+            PaymentProviderEventSnapshot,
+        };
+        use sea_orm::{ConnectionTrait, DatabaseBackend, Schema};
+        let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
+        let backend = DatabaseBackend::Sqlite;
+        let schema = Schema::new(backend);
+        db.execute_raw(backend.build(
+            &schema.create_table_from_entity(marketplace_reversal_adaptation_failure::Entity),
+        ))
+        .await
+        .unwrap();
+        let tenant_id = Uuid::new_v4();
+        let event = PaymentProviderEventSnapshot {
+            id: Uuid::new_v4(),
+            tenant_id,
+            provider_id: "manual".into(),
+            delivery_id: "delivery".into(),
+            idempotency_key: "replay".into(),
+            signature_verified: true,
+            status: PROVIDER_EVENT_PROCESSED.into(),
+            event_type: Some(PAYMENT_REVERSAL_REFUND_COMPLETED.into()),
+            external_reference: None,
+            event_metadata: Some(serde_json::json!({"marketplace_reversal": {}})),
+            processed_at: Some(Utc::now().fixed_offset()),
+        };
+        let failures = MarketplaceReversalAdaptationFailureJournal::new(db.clone());
+        let before = failures
+            .record_failure(&event, "test.error", "operator review", false)
+            .await
+            .unwrap();
+        let runtime = super::super::MarketplaceFinancialRuntime::in_process(
+            db.clone(),
+            rustok_test_utils::mock_non_durable_event_bus(),
+        );
+        let wrong_tenant = PaymentProviderEventSnapshot {
+            tenant_id: Uuid::new_v4(),
+            ..event.clone()
+        };
+        let wrong_id = PaymentProviderEventSnapshot {
+            id: Uuid::new_v4(),
+            ..event.clone()
+        };
+        let wrong_delivery = PaymentProviderEventSnapshot {
+            delivery_id: "different".into(),
+            ..event.clone()
+        };
+        let not_processed = PaymentProviderEventSnapshot {
+            status: rustok_payment_ports::PROVIDER_EVENT_PROCESSING.into(),
+            ..event.clone()
+        };
+        for reader in [
+            None,
+            Some(PointReader(None)),
+            Some(PointReader(Some(wrong_tenant))),
+            Some(PointReader(Some(wrong_id))),
+            Some(PointReader(Some(wrong_delivery))),
+            Some(PointReader(Some(not_processed))),
+        ] {
+            let selected = reader.map(|r| Arc::new(r) as Arc<dyn PaymentProviderEventReadPort>);
+            let operator = runtime
+                .clone()
+                .with_payment_event_read(selected)
+                .reversal_operator_service(db.clone());
+            assert!(
+                operator
+                    .retry_adaptation_failure(tenant_id, before.id)
+                    .await
+                    .is_err()
+            );
+            assert_eq!(failures.get(tenant_id, before.id).await.unwrap(), before);
+        }
     }
 }

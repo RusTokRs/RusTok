@@ -1,6 +1,7 @@
 use async_graphql::{Context, InputObject, Object, Result, SimpleObject};
-use rustok_api::Permission;
-use rustok_api::graphql::{extract_graphql_context, require_module_enabled};
+use rustok_api::graphql::require_module_enabled;
+use rustok_api::{Permission, StorageScope};
+use sea_orm::DatabaseConnection;
 use uuid::Uuid;
 
 use crate::{
@@ -8,7 +9,7 @@ use crate::{
     ReorderCategorySiblingsInput, ReorderCategorySiblingsResponse,
 };
 
-use super::{require_forum_permission, resolve_tenant_scope};
+use super::require_forum_permission;
 
 const MODULE_SLUG: &str = "forum";
 
@@ -20,25 +21,24 @@ impl ForumCategoryCommandMutation {
     async fn move_forum_category(
         &self,
         ctx: &Context<'_>,
-        tenant_id: Option<Uuid>,
         category_id: Uuid,
         input: MoveForumCategoryInput,
     ) -> Result<GqlForumCategoryMove> {
         require_module_enabled(ctx, MODULE_SLUG).await?;
-        let (db, tenant) = extract_graphql_context(ctx)?;
+        let db = ctx.data::<DatabaseConnection>()?;
         let auth = require_forum_permission(
             ctx,
             &[Permission::FORUM_CATEGORIES_MANAGE],
             "Permission denied: forum_categories:manage required",
         )?;
-        let tenant_id = resolve_tenant_scope(tenant, tenant_id)?;
+        let (storage, _) = StorageScope::graphql(ctx, None)?;
         let position = u32::try_from(input.position).map_err(|_| {
             async_graphql::Error::new("position must be a non-negative integer within u32 range")
         })?;
         let response = super::forum_graphql_runtime(ctx)
             .category_service(db.clone())
             .move_category(
-                tenant_id,
+                storage,
                 category_id,
                 rustok_core::SecurityContext::from_permission_snapshot(
                     Some(auth.user_id),
@@ -56,21 +56,20 @@ impl ForumCategoryCommandMutation {
     async fn reorder_forum_category_siblings(
         &self,
         ctx: &Context<'_>,
-        tenant_id: Option<Uuid>,
         input: ReorderForumCategorySiblingsInput,
     ) -> Result<GqlForumCategorySiblingOrder> {
         require_module_enabled(ctx, MODULE_SLUG).await?;
-        let (db, tenant) = extract_graphql_context(ctx)?;
+        let db = ctx.data::<DatabaseConnection>()?;
         let auth = require_forum_permission(
             ctx,
             &[Permission::FORUM_CATEGORIES_MANAGE],
             "Permission denied: forum_categories:manage required",
         )?;
-        let tenant_id = resolve_tenant_scope(tenant, tenant_id)?;
+        let (storage, _) = StorageScope::graphql(ctx, None)?;
         let response = super::forum_graphql_runtime(ctx)
             .category_service(db.clone())
             .reorder_siblings(
-                tenant_id,
+                storage,
                 rustok_core::SecurityContext::from_permission_snapshot(
                     Some(auth.user_id),
                     &auth.permissions,

@@ -469,6 +469,7 @@ async fn seed(database: &DatabaseConnection) -> Result<(Uuid, Uuid, Uuid)> {
     for name in [
         "m20260711_000004_normalize_product_channel_visibility",
         "m20261202_000050_enforce_product_channel_visibility",
+        "m20261228_000056_create_product_publication_days",
     ] {
         migrations
             .iter()

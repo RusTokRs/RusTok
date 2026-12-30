@@ -22,6 +22,7 @@ use rustok_cli_core::CliCoreResult;
 const MAX_RESPONSE_BYTES: usize = 256 * 1024;
 const OVERVIEW_QUERY: &str = include_str!("../../contracts/graphql/overview.graphql");
 const RESTORE_REVIEW_QUERY: &str = include_str!("../../contracts/graphql/restore-review.graphql");
+const RECOVERY_STATUS: &str = include_str!("../../contracts/graphql/recovery-status.graphql");
 const SCHEDULE_SETTINGS: &str = include_str!("../../contracts/graphql/schedule-settings.graphql");
 const SCHEDULE_CHANGE: &str = include_str!("../../contracts/graphql/change-schedule.graphql");
 const MANUAL_SETTINGS: &str =
@@ -84,6 +85,16 @@ impl From<WireError> for BackupRestoreReviewError {
             WireError::Conflict => Self::PassportRequired,
             WireError::NotFound => Self::NotFound,
             WireError::Unavailable => Self::Unavailable,
+        }
+    }
+}
+impl From<WireError> for rustok_backup_ports::BackupRecoveryStatusError {
+    fn from(error: WireError) -> Self {
+        match error {
+            WireError::Forbidden => Self::Forbidden,
+            WireError::Invalid => Self::InvalidRequest,
+            WireError::NotFound => Self::NotFound,
+            _ => Self::Unavailable,
         }
     }
 }
@@ -240,6 +251,31 @@ impl BackupRestoreReviewPort for ConnectedBackupClient {
             )
             .await?;
         decode_restore_review(payload, &archive_sha256)
+    }
+}
+
+#[async_trait::async_trait]
+impl rustok_backup_ports::BackupRecoveryStatusPort for ConnectedBackupClient {
+    async fn recovery_status(
+        &self,
+        operation_id: Uuid,
+    ) -> Result<
+        rustok_backup_ports::BackupRecoveryStatus,
+        rustok_backup_ports::BackupRecoveryStatusError,
+    > {
+        if operation_id.is_nil() {
+            return Err(rustok_backup_ports::BackupRecoveryStatusError::InvalidRequest);
+        }
+        rustok_backup_ports::graphql::decode_recovery_status(
+            self.call(
+                RECOVERY_STATUS,
+                json!({"operationId": operation_id}),
+                "backupRecoveryStatus",
+                false,
+            )
+            .await?,
+            operation_id,
+        )
     }
 }
 
