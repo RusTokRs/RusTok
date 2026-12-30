@@ -59,6 +59,9 @@ async fn setup() -> (DatabaseConnection, TransactionalEventBus, Uuid) {
     )
     .await
     .expect("users table fixture should apply");
+    flex::cache_generation::create_field_definition_cache_generation_table(&schema)
+        .await
+        .expect("shared Flex cache generation fixture should apply");
     let module = ForumModule;
     for migration in module.migrations() {
         migration
@@ -140,13 +143,25 @@ async fn category_and_topic_subscriptions_round_trip_through_read_paths() {
         .expect("topic subscription should be set");
 
     let category_after_subscribe = category_service
-        .get(tenant_id, viewer.clone(), category.id, "en")
+        .get(
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+            viewer.clone(),
+            category.id,
+            "en",
+        )
         .await
         .expect("category should load for viewer");
     assert!(category_after_subscribe.is_subscribed);
 
     let (categories, total_categories) = category_service
-        .list_paginated_with_locale_fallback(tenant_id, viewer.clone(), "en", 1, 20, Some("en"))
+        .list_paginated_with_locale_fallback(
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+            viewer.clone(),
+            "en",
+            1,
+            20,
+            Some("en"),
+        )
         .await
         .expect("category list should load");
     assert_eq!(total_categories, 1);
@@ -181,7 +196,12 @@ async fn category_and_topic_subscriptions_round_trip_through_read_paths() {
     assert!(topics[0].is_subscribed);
 
     let category_for_other = category_service
-        .get(tenant_id, other_viewer.clone(), category.id, "en")
+        .get(
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+            other_viewer.clone(),
+            category.id,
+            "en",
+        )
         .await
         .expect("category should load for another viewer");
     assert!(!category_for_other.is_subscribed);
@@ -211,7 +231,12 @@ async fn category_and_topic_subscriptions_round_trip_through_read_paths() {
         .expect("topic subscription should clear");
 
     let category_after_clear = category_service
-        .get(tenant_id, viewer.clone(), category.id, "en")
+        .get(
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+            viewer.clone(),
+            category.id,
+            "en",
+        )
         .await
         .expect("category should load after clear");
     assert!(!category_after_clear.is_subscribed);

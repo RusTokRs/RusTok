@@ -464,7 +464,7 @@ async fn malformed_provider_hierarchy_is_a_failure_even_behind_a_local_visibilit
             .with_taxonomy_port(Arc::new(port.clone()));
         let result = service
             .list_paginated_with_locale_fallback(
-                port.tenant,
+                rustok_api::StorageScope::try_from(port.tenant).expect("fixture storage"),
                 rustok_core::SecurityContext::public_read(),
                 "en",
                 1,

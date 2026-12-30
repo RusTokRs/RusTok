@@ -107,7 +107,12 @@ END
     let persisted = load_category(&db, tenant_id, category.id).await?;
     assert!(!persisted.moderated);
     let category_view = service
-        .get(tenant_id, admin_security(), category.id, "en")
+        .get(
+            rustok_api::StorageScope::try_from(tenant_id)?,
+            admin_security(),
+            category.id,
+            "en",
+        )
         .await?;
     assert_eq!(category_view.position, 3);
     assert!(
@@ -165,7 +170,12 @@ END
     let persisted = load_category(&db, tenant_id, category.id).await?;
     assert!(!persisted.moderated);
     let category_view = service
-        .get(tenant_id, admin_security(), category.id, "en")
+        .get(
+            rustok_api::StorageScope::try_from(tenant_id)?,
+            admin_security(),
+            category.id,
+            "en",
+        )
         .await?;
     assert_eq!(category_view.position, 3);
     assert!(
@@ -342,7 +352,12 @@ END
     let persisted = load_category(&db, tenant_id, category.id).await?;
     assert!(!persisted.moderated);
     let category_view = service
-        .get(tenant_id, admin_security(), category.id, "en")
+        .get(
+            rustok_api::StorageScope::try_from(tenant_id)?,
+            admin_security(),
+            category.id,
+            "en",
+        )
         .await?;
     assert_eq!(category_view.name, "Original category");
     assert!(
@@ -369,7 +384,12 @@ END
         )
         .await?;
     let updated = service
-        .get(tenant_id, admin_security(), category.id, "en")
+        .get(
+            rustok_api::StorageScope::try_from(tenant_id)?,
+            admin_security(),
+            category.id,
+            "en",
+        )
         .await?;
     assert_eq!(updated.name, "Changed category");
     assert!(updated.moderated);

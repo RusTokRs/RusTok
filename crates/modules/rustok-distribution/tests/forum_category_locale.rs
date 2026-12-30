@@ -81,7 +81,7 @@ async fn category_list_exposes_requested_effective_and_available_locales() {
         .expect("ru category translation should be saved");
 
     let (items, total) = service
-        .list_paginated_with_locale_fallback(tenant_id, admin.clone(), "fr-FR", 1, 20, Some("ru"))
+        .list_paginated_with_locale_fallback(storage, admin.clone(), "fr-FR", 1, 20, Some("ru"))
         .await
         .expect("category list should load");
 

@@ -12,11 +12,17 @@ pub async fn exercise_category_tree_read_model(db: &DatabaseConnection) -> TestR
     let tenant_a = Uuid::new_v4();
     let tenant_b = Uuid::new_v4();
 
-    let service = CategoryService::new(db.clone());
+    let service = CategoryService::new(db.clone())
+        .with_taxonomy_port(rustok_distribution::in_process_forum_taxonomy_port(
+            db.clone(),
+        ))
+        .with_event_bus(rustok_core::events::TransactionalEventBus::new(
+            std::sync::Arc::new(rustok_outbox::OutboxTransport::new(db.clone())),
+        ));
     let admin_user_id = Uuid::new_v4();
     db.execute_raw(Statement::from_sql_and_values(
         db.get_database_backend(),
-        "INSERT INTO users (id, tenant_id) VALUES (?, ?)",
+        "INSERT INTO users (id, tenant_id) VALUES ($1, $2)",
         [admin_user_id.into(), tenant_a.into()],
     ))
     .await?;
@@ -186,7 +192,7 @@ pub async fn exercise_category_tree_read_model(db: &DatabaseConnection) -> TestR
         db.get_database_backend(),
         "INSERT INTO forum_categories \
             (id, tenant_id, moderated, topic_count, reply_count) \
-         VALUES (?, ?, FALSE, 0, 0)",
+         VALUES ($1, $2, FALSE, 0, 0)",
         [unbound_category_id.into(), unbound_tenant.into()],
     ))
     .await?;
@@ -276,7 +282,7 @@ async fn seed_oversized_tree(db: &DatabaseConnection, tenant_id: Uuid) -> TestRe
             db.get_database_backend(),
             "INSERT INTO forum_categories \
                 (id, tenant_id, moderated, topic_count, reply_count) \
-             VALUES (?, ?, FALSE, 0, 0)",
+             VALUES ($1, $2, FALSE, 0, 0)",
             [category_id.into(), tenant_id.into()],
         ))
         .await?;
@@ -335,7 +341,13 @@ async fn seed_category(
     moderated: bool,
 ) -> TestResult<Uuid> {
     use rustok_forum::CreateCategoryInput;
-    let service = CategoryService::new(db.clone());
+    let service = CategoryService::new(db.clone())
+        .with_taxonomy_port(rustok_distribution::in_process_forum_taxonomy_port(
+            db.clone(),
+        ))
+        .with_event_bus(rustok_core::events::TransactionalEventBus::new(
+            std::sync::Arc::new(rustok_outbox::OutboxTransport::new(db.clone())),
+        ));
     let security = SecurityContext::system();
     let category = service
         .create(
