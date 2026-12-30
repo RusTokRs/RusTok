@@ -92,7 +92,10 @@ pub(crate) fn catalog_sql_deadline(
     budget_ms: Option<u64>,
 ) -> Option<std::time::Instant> {
     budget_ms.map(|budget| {
-        let reserve = (budget / 4).clamp(1, 100);
+        // PostgreSQL cancellation still needs a transaction unwind and a
+        // response round trip. A 100 ms ceiling left short remote list calls
+        // racing Tonic's deadline after the database had already cancelled.
+        let reserve = (budget / 4).clamp(1, 500);
         started
             .checked_add(std::time::Duration::from_millis(
                 budget.saturating_sub(reserve),

@@ -158,7 +158,12 @@ characters before writing.
   binding rather than reconstructing an embedded owner on failure. In Product,
   the typed list port applies the remaining request deadline to transaction-local
   PostgreSQL statement timeouts; a cancelled read returns a retryable timeout instead
-  of a partial page. Tag names are resolved after commit with the remaining budget.
+  of a partial page. The SQL budget reserves one quarter of the caller budget
+  (bounded to 1–500 ms) for unwind and delivery of the typed owner error.
+  The PostgreSQL Flex projection regression observes real Product relation locks
+  for both the publication-day seek and filtered count, through embedded and
+  standalone gRPC reads, and checks typed timeout, lock cancellation and recovery.
+  Tag names are resolved after commit with the remaining budget.
   See [the M7 verification boundary](../../rustok-index/docs/m7-product-storefront-parity-gate.md#product-owner-sql-cancellation).
   The [planned shared PostgreSQL comparison](../../rustok-index/docs/implementation-plan.md#shared-postgresql-joins)
   must preserve this typed result and owner visibility. Current sorting uses

@@ -3873,6 +3873,18 @@ Code::Cancelled | Code::DeadlineExceeded => PortErrorKind::Timeout,
 
 Detection: Doctor rule `P-GRPC-DEADLINE-STATUS` flags match arms containing `Code::DeadlineExceeded =>` without `Code::Cancelled` in non-test code. `rg -n 'Code::(Cancelled|DeadlineExceeded)' crates/modules` locates
 all status mappings; exercise mounted consumers with their downstream owner unavailable.
+
+A related Product SQL cancellation regression demonstrated why the owner needs
+a separate unwind/response reserve within the transport budget: an observed
+PostgreSQL timeout could still race Tonic's bare cancellation. The owner now
+reserves a quarter of the budget, capped at 500 ms. The targeted PostgreSQL
+fixture watches an ungranted AccessShareLock on the actual Product relation
+rather than a rendered COUNT prefix, because the publication-day summary now
+seeks rows without COUNT. It verifies retryable typed errors, no outstanding
+lock and successful recovery for both unfiltered and filtered reads over both
+embedded and standalone gRPC boundaries. Do not treat an expired transport as
+proof of the owner's SQL result.
+
 [Product client](../../crates/modules/rustok-product/ports/src/grpc/client.rs),
 [Taxonomy client](../../crates/modules/rustok-taxonomy/ports/src/grpc/client.rs),
 [mounted Commerce regression](../../apps/server/tests/product_remote_storefront_http.rs).

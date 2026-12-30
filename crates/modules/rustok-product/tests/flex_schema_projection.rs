@@ -1084,64 +1084,74 @@ async fn verify_storefront_list_sql_cancels_under_lock(
     provider: &dyn ProductCatalogReadPort,
     context: PortContext,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    let list = FilteredPublishedProductsRequest {
-        brand_id: None,
-        locale: Some("en".into()),
-        fallback_locale: None,
-        public_channel_slug: Some("web".into()),
-        query: StorefrontProductListQuery::default(),
-    };
-    let blocker = db.begin().await?;
-    blocker
-        .execute_unprepared("LOCK TABLE products IN ACCESS EXCLUSIVE MODE")
+    // The publication-day projection replaces COUNT on the default list,
+    // whereas a search still reads the filtered Product rows. Observe the
+    // actual relation-lock wait, not the rendered SQL shape of either path.
+    for search in [None, Some("Published fixture".to_owned())] {
+        let list = FilteredPublishedProductsRequest {
+            brand_id: None,
+            locale: Some("en".into()),
+            fallback_locale: None,
+            public_channel_slug: Some("web".into()),
+            query: StorefrontProductListQuery {
+                search,
+                ..Default::default()
+            },
+        };
+        let blocker = db.begin().await?;
+        blocker
+            .execute_unprepared("LOCK TABLE products IN ACCESS EXCLUSIVE MODE")
+            .await?;
+        let read_waiting = || async {
+            let row = db
+                .query_one_raw(sea_orm::Statement::from_string(
+                    db.get_database_backend(),
+                    "SELECT EXISTS (SELECT 1 FROM pg_locks
+                      WHERE locktype = 'relation'
+                        AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
+                        AND relation = 'products'::regclass
+                        AND pid <> pg_backend_pid()
+                        AND mode = 'AccessShareLock' AND NOT granted) AS waiting",
+                ))
+                .await?
+                .ok_or_else(|| sea_orm::DbErr::Custom("missing lock observation".into()))?;
+            row.try_get::<bool>("", "waiting")
+        };
+        let observed_wait = async {
+            while !read_waiting().await? {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            Ok::<_, sea_orm::DbErr>(())
+        };
+        let (result, observed) = tokio::time::timeout(Duration::from_secs(5), async {
+            tokio::join!(
+                provider.list_filtered_published_products(
+                    context.clone().with_deadline(Duration::from_secs(2)),
+                    list.clone(),
+                ),
+                observed_wait,
+            )
+        })
         .await?;
-    let count_waiting = || async {
-        let row = db
-            .query_one_raw(sea_orm::Statement::from_string(
-                db.get_database_backend(),
-                "SELECT EXISTS (SELECT 1 FROM pg_stat_activity
-                  WHERE datname = current_database() AND pid <> pg_backend_pid()
-                    AND state = 'active' AND wait_event_type = 'Lock'
-                    AND query ILIKE 'SELECT COUNT%' AND query LIKE '%products%') AS waiting",
-            ))
-            .await?
-            .ok_or_else(|| sea_orm::DbErr::Custom("missing lock observation".into()))?;
-        row.try_get::<bool>("", "waiting")
-    };
-    let observed_wait = async {
-        while !count_waiting().await? {
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
-        Ok::<_, sea_orm::DbErr>(())
-    };
-    let (result, observed) = tokio::time::timeout(Duration::from_secs(3), async {
-        tokio::join!(
-            provider.list_filtered_published_products(
-                context.clone().with_deadline(Duration::from_millis(800)),
-                list.clone(),
-            ),
-            observed_wait,
-        )
-    })
-    .await?;
-    observed?;
-    let error = result.expect_err("the blocked Product count must time out");
-    assert_eq!(error.kind, PortErrorKind::Timeout);
-    assert_eq!(error.code, "product.storefront_list_sql_deadline");
-    assert!(error.retryable);
-    assert!(
-        !count_waiting().await?,
-        "Product SQL is still waiting for the lock"
-    );
-    blocker.rollback().await?;
+        observed?;
+        let error = result.expect_err("the blocked Product read must time out");
+        assert_eq!(error.kind, PortErrorKind::Timeout);
+        assert_eq!(error.code, "product.storefront_list_sql_deadline");
+        assert!(error.retryable);
+        assert!(
+            !read_waiting().await?,
+            "Product SQL is still waiting for the lock"
+        );
+        blocker.rollback().await?;
 
-    let page = provider
-        .list_filtered_published_products(context, list)
-        .await?;
-    assert_eq!(
-        page.total, 2,
-        "Product list did not recover after releasing the lock"
-    );
+        let page = provider
+            .list_filtered_published_products(context.clone(), list)
+            .await?;
+        assert_eq!(
+            page.total, 2,
+            "Product list did not recover after releasing the lock"
+        );
+    }
     Ok(())
 }
 
