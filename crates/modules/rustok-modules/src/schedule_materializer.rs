@@ -5,6 +5,8 @@
 //! advances a tenant-RLS cursor, and creates immutable slot records through the
 //! owner queue. It never starts its own timer or accepts a guest clock value.
 
+use rustok_modules_ports::schedule_cron_expression;
+
 use std::str::FromStr;
 
 use chrono::{DateTime, Duration, Timelike, Utc};
@@ -20,7 +22,6 @@ use crate::{
     ArtifactScheduleDeliveryError, ArtifactScheduleDeliveryRequest, ModuleArtifactDescriptor,
     ModuleRuntimeBindingKind, ModuleScheduleBinding, ModuleScheduleMisfirePolicy,
     ModuleScheduleOverlapPolicy, SeaOrmArtifactScheduleDeliveryQueue,
-    artifact::schedule_cron_expression,
     data::{configure_tenant_scope, uuid_from_row},
     schedule_binding_digest,
 };

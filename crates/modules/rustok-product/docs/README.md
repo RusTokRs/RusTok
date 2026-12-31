@@ -161,8 +161,9 @@ characters before writing.
   of a partial page. The SQL budget reserves one quarter of the caller budget
   (bounded to 1–500 ms) for unwind and delivery of the typed owner error.
   The PostgreSQL Flex projection regression observes real Product relation locks
-  for both the publication-day seek and filtered count, through embedded and
-  standalone gRPC reads, and checks typed timeout, lock cancellation and recovery.
+  for the publication first-page fast path, nonzero-offset bucket seek and
+  filtered count, through embedded and standalone gRPC reads, and checks typed
+  timeout, lock cancellation and exact page recovery.
   Tag names are resolved after commit with the remaining budget.
   See [the M7 verification boundary](../../rustok-index/docs/m7-product-storefront-parity-gate.md#product-owner-sql-cancellation).
   The [planned shared PostgreSQL comparison](../../rustok-index/docs/implementation-plan.md#shared-postgresql-joins)
@@ -447,10 +448,23 @@ visible product contributes to the empty channel exactly once. Restricted
 products contribute once per allowed channel, and malformed visibility
 contributes nothing. A named channel combines its own entries with global
 entries. The page query still applies all original visibility checks.
+Both parts of a split page select only the product ID, status, seller, vendor,
+product type and creation and publication timestamps. SQL evaluates metadata
+predicates without sending the full JSON document to the card mapper.
+The same query picks the first image ID by position and then ID. If no
+product has an image, no media batch query runs. Otherwise the service
+reads the selected images and their localized alt text in the same snapshot.
 
-The first page uses the exact sum and the earliest or latest UTC boundary
-without computing a running total. Later pages use one running sum whose
-maximum is the exact total. Only named channels need to combine counters
+For the storefront page, one parameterized UNION ALL reads translations
+(locale, title and handle) and ordered tag attachments for the same tenant
+and page IDs. Each translation and attachment appears once regardless of
+the other relation's size. The public locale selector still prefers the
+requested locale and then the site default. Taxonomy resolves term names
+after the Product snapshot commits.
+
+The first page reads only the exact sum of the daily counts. The ordered
+product index already starts at the required edge in either direction.
+Later pages use one running sum whose maximum is the exact total. Only named channels need to combine counters
 sharing a boundary. The cumulative count locates the requested day. The query seeks to its
 boundary and skips only the local prefix. When both edges of a page
 are more than 1,024 visible products from the day boundaries, a second

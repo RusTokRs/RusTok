@@ -54,16 +54,6 @@ mod region_runtime;
 pub use region_runtime::{CartRegionPolicyFuture, CartRegionTaxPolicyRuntime};
 
 #[cfg(feature = "server")]
-pub use atomic_checkout_guard::{
-    AdmittedStorefrontCheckoutCart, AtomicCartCheckoutBinding, AtomicCartCheckoutHandle,
-    StorefrontCheckoutCartBinding, admit_in_process_storefront_checkout_cart,
-    bind_in_process_atomic_cart_checkout, in_process_atomic_cart_checkout_port,
-};
-#[cfg(feature = "server")]
-pub use atomic_checkout_port::{
-    AtomicCartCheckoutPricingResolver, CartCheckoutLineItemPricingUpdate, CartCheckoutPricingPlan,
-};
-#[cfg(feature = "server")]
 pub use checkout_snapshot::{PrepareCartCheckoutSnapshotRequest, PreparedCartCheckoutSnapshot};
 #[cfg(feature = "server")]
 pub use dto::{
@@ -123,6 +113,12 @@ pub use rustok_cart_ports::{
     AddMarketplaceCartLineRequest, BindMarketplaceCartLineSnapshotRequest,
     ListMarketplaceCartLineSnapshotsRequest, MarketplaceCartSnapshotCommandPort,
     MarketplaceCartSnapshotReadPort,
+};
+#[cfg(feature = "server")]
+pub use rustok_cart_ports::{
+    AdmittedStorefrontCheckoutCart, AtomicCartCheckoutBinding, AtomicCartCheckoutHandle,
+    AtomicCartCheckoutPricingResolver, CartCheckoutLineItemPricingUpdate, CartCheckoutPricingPlan,
+    StorefrontCheckoutAdmissionPort, StorefrontCheckoutCartBinding,
 };
 #[cfg(feature = "server")]
 pub use services::cart::{

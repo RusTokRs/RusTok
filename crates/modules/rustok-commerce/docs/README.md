@@ -1,5 +1,7 @@
 # Documentation `rustok-commerce`
 
+Checkout planning in Commerce consumes the host-selected public Fulfillment shipping reader directly; Cart retains native Region/Tax/shipping composition behind selected admission. Explicit provider withdrawal has no native fallback. Admin promotion in GraphQL and SSR likewise uses the selected public Cart promotion port, with exact request/response scope and bounded calls. Commerce normal/build now excludes the native Cart root; Cart owner composition is host-selected and GraphQL consumes defining portable response types.
+
 This folder contains the documentation for the umbrella module `crates/modules/rustok-commerce`.
 
 ## Purpose
@@ -31,6 +33,14 @@ The storefront `GET /store/products` and GraphQL `storefrontProducts` lists
 use the Product provider selected by the host. Both delegate to Product when
 gRPC is selected. A page requiring tag names returns Product's retryable
 unavailable error if the standalone owner lacks Taxonomy.
+
+## Selected atomic Cart checkout admission
+
+REST/GraphQL and the staged workflow select the defining Cart admission,
+opaque handle and pricing callback. Exact scope and immutable snapshot
+proof are checked before checkpoint and completed replay. Withheld admission
+does not synthesize a native owner; an unverified prepared result parks for
+reconciliation.
 
 ## Cart public transaction participant
 

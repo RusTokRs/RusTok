@@ -19,13 +19,17 @@ use super::helpers::*;
 fn cart_promotion_port_context(
     tenant_id: Uuid,
     cart_id: Uuid,
+    user_id: Uuid,
     operation: &str,
     is_write: bool,
 ) -> PortContext {
-    let correlation_id = format!("admin-cart-promotion:{operation}:{cart_id}");
+    let correlation_id = format!(
+        "admin-cart-promotion:{operation}:{cart_id}:{}",
+        Uuid::new_v4()
+    );
     let context = PortContext::new(
         tenant_id.to_string(),
-        PortActor::service("rustok-commerce.graphql-admin"),
+        PortActor::user(user_id.to_string()),
         "en",
         correlation_id.clone(),
     )
@@ -219,26 +223,28 @@ impl CommercePricingMutation {
         input: AdminCartPromotionInput,
     ) -> Result<GqlCartPromotionPreview> {
         require_module_enabled(ctx, MODULE_SLUG).await?;
-        require_commerce_permission(
+        let auth = require_commerce_permission(
             ctx,
             &[Permission::ORDERS_READ],
             "Permission denied: orders:read required",
         )?;
         let tenant_id = current_tenant_scope(ctx, Some(tenant_id), "preview_admin_cart_promotion")?;
 
-        let db = ctx.data::<sea_orm::DatabaseConnection>()?;
         let line_item_id = validate_admin_cart_promotion_target(input.scope, input.line_item_id)?;
         let request =
             admin_cart_promotion_request(cart_id, &input, line_item_id, serde_json::Value::Null)?;
-        let port_context = cart_promotion_port_context(tenant_id, cart_id, "preview", false);
+        let port_context =
+            cart_promotion_port_context(tenant_id, cart_id, auth.user_id, "preview", false);
         let error_context = port_context.clone();
-        let preview = crate::graphql_runtime::cart_shipping_runtime_from_graphql_context(ctx)
-            .promotion_port(db.clone())
-            .read_cart_promotion_preview(port_context, request)
-            .await
-            .map_err(|error| {
-                pricing_port_graphql_error(&error_context, "preview_admin_cart_promotion", error)
-            })?;
+        let preview = crate::cart_promotion_runtime::read_cart_promotion_preview(
+            crate::graphql_runtime::selected_cart_promotion_from_context(ctx),
+            port_context,
+            request,
+        )
+        .await
+        .map_err(|error| {
+            pricing_port_graphql_error(&error_context, "preview_admin_cart_promotion", error)
+        })?;
 
         Ok(map_cart_promotion_preview(input.scope, preview))
     }
@@ -251,26 +257,28 @@ impl CommercePricingMutation {
         input: AdminCartPromotionInput,
     ) -> Result<GqlCart> {
         require_module_enabled(ctx, MODULE_SLUG).await?;
-        require_commerce_permission(
+        let auth = require_commerce_permission(
             ctx,
             &[Permission::ORDERS_UPDATE],
             "Permission denied: orders:update required",
         )?;
         let tenant_id = current_tenant_scope(ctx, Some(tenant_id), "apply_admin_cart_promotion")?;
 
-        let db = ctx.data::<sea_orm::DatabaseConnection>()?;
         let line_item_id = validate_admin_cart_promotion_target(input.scope, input.line_item_id)?;
         let metadata = parse_optional_metadata(input.metadata.as_deref())?;
         let request = admin_cart_promotion_request(cart_id, &input, line_item_id, metadata)?;
-        let port_context = cart_promotion_port_context(tenant_id, cart_id, "apply", true);
+        let port_context =
+            cart_promotion_port_context(tenant_id, cart_id, auth.user_id, "apply", true);
         let error_context = port_context.clone();
-        let cart = crate::graphql_runtime::cart_shipping_runtime_from_graphql_context(ctx)
-            .promotion_port(db.clone())
-            .apply_cart_promotion(port_context, request)
-            .await
-            .map_err(|error| {
-                pricing_port_graphql_error(&error_context, "apply_admin_cart_promotion", error)
-            })?;
+        let cart = crate::cart_promotion_runtime::apply_cart_promotion(
+            crate::graphql_runtime::selected_cart_promotion_from_context(ctx),
+            port_context,
+            request,
+        )
+        .await
+        .map_err(|error| {
+            pricing_port_graphql_error(&error_context, "apply_admin_cart_promotion", error)
+        })?;
 
         Ok(cart.into())
     }

@@ -128,7 +128,7 @@ pub(crate) fn validate_platform_compatibility(
 ) -> Result<(), ModuleInstallationError> {
     let platform = semver::Version::parse(platform_version).map_err(dependency_error)?;
     let range =
-        crate::artifact::parse_module_version_requirement(&descriptor.platform_compatibility)
+        rustok_modules_ports::parse_module_version_requirement(&descriptor.platform_compatibility)
             .map_err(dependency_error)?;
     if !range.matches(&platform) {
         return Err(dependency_error(
@@ -960,7 +960,7 @@ impl ServingDependencyFence {
             selected.dependencies.sort();
             let platform =
                 semver::Version::parse(&request.platform_version).map_err(dependency_error)?;
-            let compatibility = crate::artifact::parse_module_version_requirement(
+            let compatibility = rustok_modules_ports::parse_module_version_requirement(
                 &witness.candidate.platform_compatibility,
             )
             .map_err(dependency_error)?;

@@ -23,7 +23,7 @@ use crate::model::{
 struct ReleaseImportReceipt {
     request_digest: String,
     script_id: ScriptId,
-    parent_release: rustok_modules::ArtifactReleaseRef,
+    parent_release: rustok_modules_ports::ArtifactReleaseRef,
 }
 
 #[derive(Clone)]
@@ -1797,7 +1797,7 @@ mod tests {
         let storage = InMemoryStorage::new();
         let mut script = named_script("component_candidate_parent", ScriptStatus::Draft);
         script.tenant_id = Uuid::new_v4();
-        script.parent_release = Some(rustok_modules::ArtifactReleaseRef {
+        script.parent_release = Some(rustok_modules_ports::ArtifactReleaseRef {
             slug: "sample_module".to_string(),
             version: "1.0.0".to_string(),
             digest: format!("sha256:{}", "a".repeat(64)),

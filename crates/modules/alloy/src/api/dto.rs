@@ -101,7 +101,7 @@ pub struct StageReleaseRequest {
 /// never accepted in this payload.
 #[derive(Debug, Deserialize)]
 pub struct ImportPublishedReleaseRequest {
-    pub release: rustok_modules::ArtifactReleaseRef,
+    pub release: rustok_modules_ports::ArtifactReleaseRef,
     pub draft_name: String,
     pub idempotency_key: Uuid,
 }
@@ -214,7 +214,7 @@ pub struct ScriptResponse {
     pub trigger: ScriptTrigger,
     pub status: ScriptStatus,
     pub version: u32,
-    pub parent_release: Option<rustok_modules::ArtifactReleaseRef>,
+    pub parent_release: Option<rustok_modules_ports::ArtifactReleaseRef>,
     pub error_count: u32,
     pub created_at: String,
     pub updated_at: String,

@@ -257,6 +257,8 @@ async fn assert_remote_failure_blocks_checkout(failure: RemoteFailure) {
         ),
         product_runtime.read_port(),
         Arc::new(EmptyMarketplaceSnapshots),
+        rustok_commerce::graphql_runtime::CommerceShippingOptionReadRuntime::unavailable()
+            .shipping_option_read_port(),
     );
     let snapshot = prepared_snapshot(tenant_id, cart_id, product_id, variant_id);
     let input = CompleteCheckoutInput {
@@ -372,6 +374,8 @@ async fn selected_marketplace_reader_rejects_foreign_empty_proof_and_bounds_stal
             ),
             product_runtime.read_port(),
             reader,
+            rustok_commerce::graphql_runtime::CommerceShippingOptionReadRuntime::unavailable()
+                .shipping_option_read_port(),
         );
         let input = CompleteCheckoutInput {
             cart_id,

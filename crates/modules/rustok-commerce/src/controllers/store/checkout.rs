@@ -422,10 +422,10 @@ pub async fn complete_cart_checkout(
         metadata: input.metadata,
     };
     let storefront_runtime =
-        crate::storefront_checkout_runtime::StorefrontCheckoutRuntime::with_cart_runtime(
+        crate::storefront_checkout_runtime::StorefrontCheckoutRuntime::with_shipping_option_read_port(
             runtime.db_clone(),
             runtime.event_bus(),
-            runtime.cart_shipping_runtime(),
+            runtime.shipping_option_read_port(),
         )
         .with_checkout_order_lifecycle(runtime.checkout_order_lifecycle.clone())
         .with_customer_read_port(runtime.customer_read_port.clone())
@@ -441,6 +441,7 @@ pub async fn complete_cart_checkout(
         .with_payment_execution_port(runtime.payment_execution_port.clone())
         .with_payment_admission_fence(runtime.payment_admission_fence.clone())
         .with_cart_transaction(runtime.cart_transaction.clone())
+        .with_cart_checkout_admission(runtime.cart_checkout_admission.clone())
         .with_payment_compensation_port(runtime.selected_payment_compensation_port())
         .with_stored_channel_admission(runtime.stored_channel_admission.clone());
     #[cfg(feature = "marketplace-financial")]

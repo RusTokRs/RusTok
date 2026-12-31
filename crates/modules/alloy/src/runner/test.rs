@@ -103,7 +103,7 @@ mod tests {
         async fn resolve_policy(
             &self,
             _tenant_id: Uuid,
-            _parent_release: &rustok_modules::ArtifactReleaseRef,
+            _parent_release: &rustok_modules_ports::ArtifactReleaseRef,
         ) -> Result<SandboxPolicy, AlloyImportedDraftPolicyError> {
             Err(AlloyImportedDraftPolicyError::Unavailable)
         }
@@ -128,7 +128,7 @@ mod tests {
             ScriptTrigger::Manual,
         );
         script.tenant_id = tenant_id;
-        script.parent_release = Some(rustok_modules::ArtifactReleaseRef {
+        script.parent_release = Some(rustok_modules_ports::ArtifactReleaseRef {
             slug: "tax_rule".to_string(),
             version: "1.0.0".to_string(),
             digest: format!("sha256:{}", "a".repeat(64)),

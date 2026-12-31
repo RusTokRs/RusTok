@@ -39,6 +39,7 @@ ed25519-dalek.workspace = true
 futures-util.workspace = true
 tokio.workspace = true
 tracing.workspace = true
+rustok-modules-ports.workspace = true
 rustok-core.workspace = true
 rustok-api = { workspace = true, features = ["runtime"] }
 rustok-build-source.workspace = true

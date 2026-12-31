@@ -2,11 +2,15 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use rustok_api::{PLATFORM_FALLBACK_LOCALE, PortActor, PortContext, PortError, PortErrorKind};
-use rustok_cart_ports::{CartCheckoutIdentityReadPort, MarketplaceCartSnapshotReadPort};
+use rustok_cart_ports::{
+    AdmittedStorefrontCheckoutCart, AtomicCartCheckoutBinding, AtomicCartCheckoutHandle,
+    AtomicCartCheckoutPricingResolver, StorefrontCheckoutAdmissionPort,
+    StorefrontCheckoutCartBinding,
+};
 use sea_orm::DatabaseConnection;
 use uuid::Uuid;
 
-use crate::atomic_checkout_port::{self as native, AtomicCartCheckoutPricingResolver};
+use crate::atomic_checkout_port as native;
 use crate::checkout_snapshot::{PrepareCartCheckoutSnapshotRequest, PreparedCartCheckoutSnapshot};
 use crate::{
     CartCheckoutLifecycleRequest, CartCheckoutPort, CartCheckoutSnapshotRequest,
@@ -26,27 +30,17 @@ struct GuardedAtomicCartCheckoutPort {
 }
 
 #[derive(Clone)]
-pub struct AtomicCartCheckoutHandle {
-    inner: native::AtomicCartCheckoutHandle,
+struct GuardedAtomicCartCheckoutHandle {
+    inner: native::NativeAtomicCartCheckoutHandle,
 }
 
-pub struct AtomicCartCheckoutBinding {
-    pub port: Arc<dyn CartCheckoutPort>,
-    pub handle: AtomicCartCheckoutHandle,
-}
-
-impl AtomicCartCheckoutHandle {
-    pub fn shipping_runtime(&self) -> crate::CartShippingRuntime {
-        crate::CartShippingRuntime::new(self.inner.service().shipping_reader())
-            .with_region_tax_policy(self.inner.service().selected_region_tax_policy())
-            .with_tax_calculation_port(self.inner.service().selected_tax_calculation_port())
-    }
-
-    pub fn cart_id(&self) -> Uuid {
+#[async_trait]
+impl AtomicCartCheckoutHandle for GuardedAtomicCartCheckoutHandle {
+    fn cart_id(&self) -> Uuid {
         self.inner.cart_id()
     }
 
-    pub async fn prepare(
+    async fn prepare(
         &self,
         tenant_id: Uuid,
         allow_existing_lock: bool,
@@ -81,7 +75,7 @@ impl AtomicCartCheckoutHandle {
             })
     }
 
-    pub async fn read_snapshot(
+    async fn read_snapshot(
         &self,
         tenant_id: Uuid,
     ) -> Result<PreparedCartCheckoutSnapshot, PortError> {
@@ -116,16 +110,6 @@ impl AtomicCartCheckoutHandle {
     }
 }
 
-pub fn bind_in_process_atomic_cart_checkout(
-    db: DatabaseConnection,
-    prepare_request: PrepareCartCheckoutSnapshotRequest,
-) -> AtomicCartCheckoutBinding {
-    wrap_binding(native::bind_in_process_atomic_cart_checkout(
-        db,
-        prepare_request,
-    ))
-}
-
 pub(crate) fn bind_atomic_cart_checkout_for(
     service: crate::CartService,
     request: PrepareCartCheckoutSnapshotRequest,
@@ -135,63 +119,62 @@ pub(crate) fn bind_atomic_cart_checkout_for(
 
 /// An admitted storefront Cart and its owner. Its atomic checkout and recovery
 /// must use this same storage, not a separately selected storefront provider.
-pub struct AdmittedStorefrontCheckoutCart {
+struct NativeAdmittedStorefrontCheckoutCart {
     db: DatabaseConnection,
     shipping: crate::CartShippingRuntime,
     cart: CartResponse,
 }
 
-pub struct StorefrontCheckoutCartBinding {
-    pub atomic: AtomicCartCheckoutBinding,
-    pub identity_read_port: Arc<dyn CartCheckoutIdentityReadPort>,
-    pub marketplace_snapshot_read_port: Arc<dyn MarketplaceCartSnapshotReadPort>,
-}
-
-pub async fn admit_in_process_storefront_checkout_cart(
+struct NativeStorefrontCheckoutAdmission {
     db: DatabaseConnection,
-    context: PortContext,
-    cart_id: Uuid,
-) -> Result<AdmittedStorefrontCheckoutCart, PortError> {
-    admit_storefront_checkout_cart_with_shipping(
-        crate::CartShippingRuntime::default(),
-        db,
-        context,
-        cart_id,
-    )
-    .await
+    shipping: crate::CartShippingRuntime,
 }
 
-pub(crate) async fn admit_storefront_checkout_cart_with_shipping(
+pub(crate) fn storefront_checkout_admission_port(
     shipping: crate::CartShippingRuntime,
     db: DatabaseConnection,
-    context: PortContext,
-    cart_id: Uuid,
-) -> Result<AdmittedStorefrontCheckoutCart, PortError> {
-    let cart = shipping
-        .storefront_port(db.clone())
-        .read_storefront_cart(context, CartStorefrontReadRequest { cart_id })
-        .await?;
-    Ok(AdmittedStorefrontCheckoutCart { db, shipping, cart })
+) -> Arc<dyn StorefrontCheckoutAdmissionPort> {
+    Arc::new(NativeStorefrontCheckoutAdmission { db, shipping })
 }
 
-impl AdmittedStorefrontCheckoutCart {
-    pub fn cart(&self) -> &CartResponse {
+#[async_trait]
+impl StorefrontCheckoutAdmissionPort for NativeStorefrontCheckoutAdmission {
+    async fn admit_storefront_checkout_cart(
+        &self,
+        context: PortContext,
+        cart_id: Uuid,
+    ) -> Result<Box<dyn AdmittedStorefrontCheckoutCart>, PortError> {
+        let cart = self
+            .shipping
+            .storefront_port(self.db.clone())
+            .read_storefront_cart(context, CartStorefrontReadRequest { cart_id })
+            .await?;
+        Ok(Box::new(NativeAdmittedStorefrontCheckoutCart {
+            db: self.db.clone(),
+            shipping: self.shipping.clone(),
+            cart,
+        }))
+    }
+}
+
+impl AdmittedStorefrontCheckoutCart for NativeAdmittedStorefrontCheckoutCart {
+    fn cart(&self) -> &CartResponse {
         &self.cart
     }
 
-    pub fn bind_atomic_checkout(
-        self,
+    fn bind_atomic_checkout(
+        self: Box<Self>,
         input: UpdateCartContextInput,
         pricing_resolver: Arc<dyn AtomicCartCheckoutPricingResolver>,
     ) -> StorefrontCheckoutCartBinding {
-        let Self { db, shipping, cart } = self;
-        let atomic = wrap_binding(native::bind_in_process_atomic_cart_checkout_with_pricing(
+        let Self { db, shipping, cart } = *self;
+        let atomic = wrap_binding(native::bind_atomic_cart_checkout(
             shipping.cart_service(db.clone()),
             PrepareCartCheckoutSnapshotRequest {
                 cart_id: cart.id,
                 input,
             },
-            pricing_resolver,
+            Some(pricing_resolver),
         ));
         StorefrontCheckoutCartBinding {
             atomic,
@@ -201,21 +184,14 @@ impl AdmittedStorefrontCheckoutCart {
     }
 }
 
-pub fn in_process_atomic_cart_checkout_port(
-    db: DatabaseConnection,
-    prepare_request: PrepareCartCheckoutSnapshotRequest,
-) -> Arc<dyn CartCheckoutPort> {
-    bind_in_process_atomic_cart_checkout(db, prepare_request).port
-}
-
-fn wrap_binding(binding: native::AtomicCartCheckoutBinding) -> AtomicCartCheckoutBinding {
+fn wrap_binding(binding: native::NativeAtomicCartCheckoutBinding) -> AtomicCartCheckoutBinding {
     AtomicCartCheckoutBinding {
         port: Arc::new(GuardedAtomicCartCheckoutPort {
             inner: binding.port,
         }),
-        handle: AtomicCartCheckoutHandle {
+        handle: Arc::new(GuardedAtomicCartCheckoutHandle {
             inner: binding.handle,
-        },
+        }),
     }
 }
 

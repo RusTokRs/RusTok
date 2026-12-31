@@ -49,6 +49,13 @@ and makes injected clock/ID/event-writer infrastructure request-dependent.
 
 ## Primary Public Types and Operations
 
+The immutable artifact declaration and validation vocabulary is defined by
+[`rustok-modules-ports`](ports/README.md); the native service facade
+re-exports those same types for composition. Consumers of declarations alone
+should import the defining package. Publication, installation, build and
+policy decisions remain with the selected control-plane service.
+
+
 - `NativeReleaseInstallRegistry::approve` / `revoke` are trusted deployment
   operator operations on one immutable actor/target/build/admission/digest
   review with database-clock expiry and one-way withdrawal; no worker

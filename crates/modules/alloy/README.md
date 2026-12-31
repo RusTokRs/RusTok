@@ -19,6 +19,8 @@ migration identities and public helper paths remain.
 
 ## Interactions
 
+- Consumes the immutable release and descriptor contracts from `rustok-modules-ports`; the selected host retains publication and installed-policy authority.
+
 - Used by `apps/server` through generated module wiring from `rustok-module.toml`.
 - Used by `rustok-mcp` as the canonical Alloy capability backend.
 - Used by `rustok-core` for scripting-aware auth/domain integrations.

@@ -127,6 +127,8 @@ async fn builder(
         inventory.clone(),
         product.clone(),
         rustok_cart::in_process_marketplace_cart_snapshot_read_port(db),
+        crate::graphql_runtime::CommerceShippingOptionReadRuntime::unavailable()
+            .shipping_option_read_port(),
     );
     (builder, product, inventory)
 }

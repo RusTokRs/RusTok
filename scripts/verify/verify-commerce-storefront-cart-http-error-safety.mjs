@@ -88,8 +88,8 @@ for (const [value, label] of [
 }
 
 const mountedRuntime = between(runtime, "fn from_host(", "pub fn axum_router(", "mounted Commerce");
-for (const marker of ["shared_get::<std::sync::Arc<dyn CartStorefrontPort>>()",
-  '"CartStorefrontPort",', "cart_storefront_port,"]) {
+for (const marker of ["selected_cart_storefront_from_host(runtime)",
+  '"CartStorefrontPort"', "cart_storefront_port,"]) {
   requireText(mountedRuntime, marker, "required host-selected Cart provider");
 }
 for (const source of [controller, cartContext, mountedRuntime]) {

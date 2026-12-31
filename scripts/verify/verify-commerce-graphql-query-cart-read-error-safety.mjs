@@ -14,7 +14,7 @@ const failures = [];
 const paths = {
   query: 'crates/modules/rustok-commerce/src/graphql/query.rs',
   safeSource: 'crates/modules/rustok-commerce/src/graphql/safe_query/source.rs',
-  cartShim: 'crates/modules/rustok-commerce/src/graphql/safe_query/source/rustok_cart_shim.rs',
+  cartShim: 'crates/modules/rustok-commerce/src/graphql/safe_query/source/cart_read_boundary.rs',
   ownerPorts: 'crates/modules/rustok-cart/src/ports.rs',
   definingPorts: 'crates/modules/rustok-cart/ports/src/cart_contracts.rs',
   apiPorts: 'crates/libs/rustok-api/src/ports.rs',
@@ -78,15 +78,14 @@ if (intoMessageCount !== 2) {
 }
 
 for (const marker of [
-  '#[path = "source/rustok_cart_shim.rs"]',
-  'mod rustok_cart_shim;',
-  'use self::rustok_cart_shim as rustok_cart;',
+  '#[path = "source/cart_read_boundary.rs"]',
+  'mod cart_read_boundary;',
   'include!("../query.rs");',
 ]) requireText(safeSource, marker, `${paths.safeSource}: mounted cart facade`);
 
 for (const marker of [
   'use ::rustok_cart_ports::CartStorefrontPort as OwnerCartStorefrontPort;',
-  'use ::rustok_cart_ports::CartStorefrontReadRequest;',
+  'use ::rustok_cart_ports::{CartStorefrontReadRequest, validate_cart_storefront_response};',
   'inner: Arc<dyn OwnerCartStorefrontPort>',
   'pub(crate) fn contextual_cart_storefront_port(',
   'CartStorefrontQueryPort { inner }',
@@ -94,6 +93,11 @@ for (const marker of [
   '.read_storefront_cart(context, request)',
   'CartQueryPortError::new(error, diagnostic_context)',
 ]) requireText(cartShim, marker, `${paths.cartShim}: canonical owner delegation`);
+
+forbidText(safeSource, "rustok_cart_shim", "no pseudo-native Cart import");
+forbidText(cartShim, "::rustok_cart::", "portable Cart result");
+requireText(query, "use self::cart_read_boundary::contextual_cart_storefront_port;", "explicit query boundary");
+requireText(cartShim, "validate_cart_storefront_response(&scope, Some(expected_cart_id), &cart)", "exact selected response scope");
 
 for (const marker of [
   'pub(crate) code: String',

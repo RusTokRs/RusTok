@@ -1870,3 +1870,81 @@ async fn checkout_order_checkpoint_requires_selected_identity_and_is_write_once(
     assert_eq!(unchanged.stage, "payment_ready");
     assert_eq!(unchanged.payment_collection_id, None);
 }
+
+#[tokio::test]
+async fn substituted_atomic_snapshot_parks_before_checkpoint_or_financial_effects() {
+    let (db, carts, checkout, _) = setup().await;
+    let tenant = Uuid::new_v4();
+    seed_tenant_context(&db, tenant).await;
+    let cart = carts
+        .create_cart(
+            tenant,
+            CreateCartInput {
+                customer_id: Some(Uuid::new_v4()),
+                email: Some("buyer@example.com".into()),
+                region_id: None,
+                country_code: None,
+                locale_code: Some("en".into()),
+                selected_shipping_option_id: None,
+                currency_code: "usd".into(),
+                metadata: serde_json::json!({}),
+            },
+        )
+        .await
+        .unwrap();
+    let cart = carts
+        .add_line_item(
+            tenant,
+            cart.id,
+            AddCartLineItemInput {
+                product_id: None,
+                variant_id: None,
+                fulfillment_requirement: CartLineFulfillmentRequirement::Digital,
+                shipping_profile_slug: None,
+                sku: None,
+                title: "Digital item".into(),
+                quantity: 1,
+                unit_price: Decimal::new(25, 0),
+                metadata: serde_json::json!({}),
+            },
+        )
+        .await
+        .unwrap();
+    let checkout = checkout.with_substituted_atomic_scope();
+    let result = checkout
+        .complete_checkout(
+            tenant,
+            Uuid::new_v4(),
+            CompleteCheckoutInput {
+                cart_id: cart.id,
+                shipping_option_id: None,
+                shipping_selections: None,
+                region_id: None,
+                country_code: None,
+                locale: None,
+                create_fulfillment: false,
+                metadata: serde_json::json!({}),
+            },
+        )
+        .await;
+    assert!(result.is_err());
+    let operation =
+        rustok_commerce::CheckoutOperationJournal::new(db.clone(), support::outbox_event_bus(&db))
+            .find_latest_by_cart(tenant, cart.id)
+            .await
+            .unwrap()
+            .unwrap();
+    assert_eq!(operation.status, "reconciliation_required");
+    assert_eq!(operation.stage, "created");
+    assert_eq!(
+        operation.last_error_code.as_deref(),
+        Some("cart.atomic_checkout_snapshot_mismatch")
+    );
+    assert!(operation.snapshot_hash.is_none());
+    assert!(operation.order_id.is_none());
+    assert!(operation.payment_collection_id.is_none());
+    assert_eq!(
+        carts.get_cart(tenant, cart.id).await.unwrap().status,
+        "checking_out"
+    );
+}

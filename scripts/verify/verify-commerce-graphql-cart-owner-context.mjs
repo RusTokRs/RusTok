@@ -47,12 +47,6 @@ for (const [value, label] of [
   ['impl CartStorefrontPort for ContextualCartStorefrontPort', 'cart adapter implementation'],
   ['inner: Arc<dyn CartStorefrontPort>', 'owner port delegation'],
   ['Arc::new(ContextualCartStorefrontPort { inner })', 'wrapper retains the selected owner port'],
-  ['mod rustok_cart_shim {', 'cart import shim'],
-  ['use self::rustok_cart_shim as rustok_cart;', 'resolver cart shim alias'],
-  [
-    'pub(crate) use super::cart_storefront_owner_boundary::contextual_cart_storefront_port;',
-    'contextual constructor export',
-  ],
   ['include!("cart.rs");', 'unchanged resolver inclusion'],
 ]) {
   requireText(facade, value, label);
@@ -146,6 +140,10 @@ for (const value of [
   forbidText(cartBoundary, value, 'raw cart owner diagnostic');
 }
 
+forbidText(facade, "rustok_cart_shim", "no pseudo-native Cart import");
+forbidText(cartBoundary, "::rustok_cart::", "portable Cart result");
+requireText(cartBoundary, "validate_cart_storefront_response(&error_context, expected_cart_id, &cart)", "exact selected response scope");
+
 const projectionIndex = cartBoundary.indexOf(
   'let diagnostic_context = CartOwnerDiagnosticContext::from(context);',
 );
@@ -197,7 +195,7 @@ for (const value of [
 }
 
 for (const [value, label] of [
-  ['contextual_cart_storefront_port,', 'resolver diagnostic owner wrapper import'],
+  ['use self::cart_storefront_owner_boundary::contextual_cart_storefront_port;', 'explicit selected-owner decorator import'],
   ['.map_err(cart_port_error)?', 'existing cart public mapper callsites'],
   ['async fn create_storefront_cart(', 'create cart mutation'],
   ['async fn add_storefront_cart_line_item(', 'add line item mutation'],
@@ -218,9 +216,9 @@ for (const name of ["create_storefront_cart", "add_storefront_cart_line_item",
 }
 requireText(checkout, "selected_cart_storefront_port(ctx)?", "payment collection preparation uses the host Cart");
 forbidText(checkout, "in_process_cart_storefront_port(", "no local Cart fallback for payment collection");
-const selection = between(runtime, "fn selected_cart_storefront_port(", "fn payment_provider_registry_from_context(", "GraphQL Cart selection");
+const selection = between(runtime, "fn selected_cart_storefront_from_host(", "fn storefront_customer_context(", "GraphQL Cart selection");
 for (const marker of ["data_opt::<CommerceGraphqlRuntimeData>()", "data_opt::<GraphqlRuntimeInputs>()",
-  "shared_get::<Arc<dyn CartStorefrontPort>>()", '"CART_TEMPORARILY_UNAVAILABLE"']) {
+  "shared_get::<Option<SelectedCartStorefront>>()", "shared_get::<SelectedCartStorefront>()", '"CART_TEMPORARILY_UNAVAILABLE"']) {
   requireText(selection, marker, "host Cart selection or bounded failure");
 }
 forbidText(selection, "in_process_cart_storefront_port(", "no missing-provider database fallback");

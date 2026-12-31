@@ -13,7 +13,6 @@ use serde::de::{Error as _, MapAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize};
 use thiserror::Error;
 
-use crate::artifact::{canonical_schema_digest, parse_module_version_requirement};
 use crate::trust::is_sha256_digest;
 use crate::{
     ArtifactPermissionDescriptor, ArtifactReleaseRef, ArtifactSchemaDocument,
@@ -21,6 +20,7 @@ use crate::{
     ModuleRuntimeBinding, ModuleRuntimeBindingKind, ModuleStaticDistributionExecutorMode,
     ModuleStaticDistributionRelease, ModuleStaticDistributionReleaseStatus,
 };
+use rustok_modules_ports::{canonical_schema_digest, parse_module_version_requirement};
 
 /// Whether a definition is permanently active platform infrastructure or can
 /// be enabled for an installation scope.

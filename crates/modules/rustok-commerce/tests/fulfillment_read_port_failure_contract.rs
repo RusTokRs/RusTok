@@ -375,6 +375,7 @@ fn host_runtime_without_product_runtime(
         .with_shared_value(Some(pricing))
         .with_shared_value(Some(inventory.availability_port()))
         .with_shared_value(cart.storefront_port(db.clone()))
+        .with_shared_value(cart.storefront_checkout_admission_port(db.clone()))
         .with_shared_value(cart)
         .with_shared_value(CommercePaymentReadRuntime::new(rustok_payment_ports::PaymentAdminReadRuntime::new(rustok_payment::in_process_payment_admin_read_port(db.clone())), rustok_payment_ports::PaymentOrderReadRuntime::new(rustok_payment::in_process_payment_order_read_port(db.clone())), rustok_payment_ports::PaymentCartReadRuntime::new(rustok_payment::in_process_payment_cart_read_port(db.clone()))))
         .with_shared_value((|db: sea_orm::DatabaseConnection, registry: rustok_payment::providers::PaymentProviderRegistry| {
@@ -774,6 +775,7 @@ async fn mounted_product_command_absence_refuses_even_if_request_inputs_have_an_
 }
 
 struct RejectCartContextPatch {
+    substitute: std::sync::atomic::AtomicBool,
     inner: Arc<dyn rustok_cart::CartStorefrontPort>,
     calls: Mutex<Vec<(&'static str, Uuid, String)>>,
 }
@@ -789,7 +791,11 @@ impl rustok_cart::CartStorefrontPort for RejectCartContextPatch {
             .lock()
             .unwrap()
             .push(("read", request.cart_id, context.tenant_id.clone()));
-        self.inner.read_storefront_cart(context, request).await
+        let mut cart = self.inner.read_storefront_cart(context, request).await?;
+        if self.substitute.load(std::sync::atomic::Ordering::SeqCst) {
+            cart.id = Uuid::new_v4();
+        }
+        Ok(cart)
     }
 
     async fn create_storefront_cart(
@@ -883,6 +889,7 @@ async fn rest_cart_context_patch_reads_and_writes_through_the_same_host_cart_por
     let cart_owner =
         crate::support::native_cart_shipping_runtime(db.clone()).cart_service(db.clone());
     let selected = Arc::new(RejectCartContextPatch {
+        substitute: std::sync::atomic::AtomicBool::new(false),
         inner: crate::support::native_cart_shipping_runtime(db.clone()).storefront_port(db.clone()),
         calls: Mutex::new(Vec::new()),
     });
@@ -947,6 +954,7 @@ async fn graphql_cart_uses_the_mounted_port_and_never_falls_back_to_a_local_cart
     enable_module(&db, tenant_id, "cart").await;
     let (cart, token) = guest_cart_for_port_test(&db, tenant_id).await;
     let probe = Arc::new(RejectCartContextPatch {
+        substitute: std::sync::atomic::AtomicBool::new(false),
         inner: crate::support::native_cart_shipping_runtime(db.clone()).storefront_port(db.clone()),
         calls: Mutex::new(Vec::new()),
     });
@@ -988,7 +996,8 @@ async fn graphql_cart_uses_the_mounted_port_and_never_falls_back_to_a_local_cart
         cart.id,
     );
     let refused =
-        rustok_cart::with_guest_cart_request_scope(token.clone(), mounted.execute(patch)).await;
+        rustok_cart::with_guest_cart_request_scope(token.clone(), mounted.execute(patch.clone()))
+            .await;
     assert_eq!(refused.errors.len(), 1, "{:?}", refused.errors);
     assert!(!refused.errors[0].message.contains(OWNER_SENTINEL));
     assert_eq!(
@@ -1016,6 +1025,65 @@ async fn graphql_cart_uses_the_mounted_port_and_never_falls_back_to_a_local_cart
             .email
             .is_none()
     );
+
+    // A substituted response is not displayed or used to authorize a write.
+    probe
+        .substitute
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let foreign =
+        rustok_cart::with_guest_cart_request_scope(token.clone(), mounted.execute(read.clone()))
+            .await;
+    assert_eq!(foreign.errors.len(), 1);
+    assert_eq!(
+        foreign.errors[0]
+            .extensions
+            .as_ref()
+            .and_then(|ext| ext.get("code")),
+        Some(&async_graphql::Value::from("CART_OPERATION_FAILED"))
+    );
+    let rejected =
+        rustok_cart::with_guest_cart_request_scope(token.clone(), mounted.execute(patch)).await;
+    assert_eq!(rejected.errors.len(), 1);
+    assert_eq!(
+        probe
+            .calls
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|call| call.0 == "update")
+            .count(),
+        1
+    );
+
+    // Explicit absence dominates a stale bare owner on both raw and mounted paths.
+    let withdrawn = host_runtime(&db, Arc::new(ScriptedFulfillmentReadPort::recording()))
+        .with_shared_value(buyer_fixture_policy(&db))
+        .with_shared_value::<Arc<dyn rustok_cart::CartStorefrontPort>>(probe.clone())
+        .with_shared_value::<Option<Arc<dyn rustok_cart::CartStorefrontPort>>>(None);
+    let before = probe.calls.lock().unwrap().len();
+    assert!(matches!(
+        rustok_commerce::graphql_runtime::attach_schema_data(&GraphqlRuntimeInputs::new(
+            withdrawn.clone()
+        )),
+        Err(
+            rustok_commerce::graphql_runtime::CommerceGraphqlRuntimeError::MissingHostDependency(
+                "CartStorefrontPort"
+            )
+        )
+    ));
+    assert!(matches!(
+        rustok_commerce::controllers::axum_router(&withdrawn),
+        Err(
+            rustok_commerce::controllers::CommerceControllerError::MissingHostDependency(
+                "CartStorefrontPort"
+            )
+        )
+    ));
+    let raw = schema().data(GraphqlRuntimeInputs::new(withdrawn)).finish();
+    let refused =
+        rustok_cart::with_guest_cart_request_scope(token.clone(), raw.execute(read.clone())).await;
+    assert_eq!(refused.errors.len(), 1);
+    assert_eq!(probe.calls.lock().unwrap().len(), before);
 
     // Admission is selected but the actual Cart capability is absent.
     let unbound = schema()
@@ -1277,6 +1345,7 @@ async fn native_checkout_preparation_uses_the_host_cart_for_payment_and_delivery
     let request = request_context(tenant_id);
     let (cart, token) = guest_cart_for_port_test(&db, tenant_id).await;
     let probe = Arc::new(RejectCartContextPatch {
+        substitute: std::sync::atomic::AtomicBool::new(false),
         inner: crate::support::native_cart_shipping_runtime(db.clone()).storefront_port(db.clone()),
         calls: Mutex::new(Vec::new()),
     });

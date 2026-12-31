@@ -1,5 +1,14 @@
 # Commerce GraphQL cart read error safety
 
+Current selected-provider follow-up (2026-12-29): the typed Cart query
+boundary lives in `graphql/safe_query/source/cart_read_boundary.rs` rather
+than the historical Cart crate alias. It consumes defining portable Cart
+responses and validates exact tenant/Cart and nested ownership before
+returning a projection. The original review below retains its historical
+source references and error mapping. See
+[Commerce native Cart root removed](implementation-plan.md#commerce-native-cart-root-removed).
+
+
 Status: `source_closed_unvalidated`
 
 ## Scope

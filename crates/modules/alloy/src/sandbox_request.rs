@@ -29,7 +29,7 @@ pub trait AlloyImportedDraftPolicyProvider: Send + Sync {
     async fn resolve_policy(
         &self,
         tenant_id: Uuid,
-        parent_release: &rustok_modules::ArtifactReleaseRef,
+        parent_release: &rustok_modules_ports::ArtifactReleaseRef,
     ) -> Result<SandboxPolicy, AlloyImportedDraftPolicyError>;
 }
 
@@ -594,14 +594,14 @@ mod tests {
         async fn resolve_policy(
             &self,
             _tenant_id: Uuid,
-            _parent_release: &rustok_modules::ArtifactReleaseRef,
+            _parent_release: &rustok_modules_ports::ArtifactReleaseRef,
         ) -> Result<SandboxPolicy, AlloyImportedDraftPolicyError> {
             Ok(self.policy.clone())
         }
     }
 
-    fn parent_release() -> rustok_modules::ArtifactReleaseRef {
-        rustok_modules::ArtifactReleaseRef {
+    fn parent_release() -> rustok_modules_ports::ArtifactReleaseRef {
+        rustok_modules_ports::ArtifactReleaseRef {
             slug: "tax_rule".to_string(),
             version: "1.0.0".to_string(),
             digest: format!("sha256:{}", "a".repeat(64)),

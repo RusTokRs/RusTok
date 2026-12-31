@@ -28,6 +28,7 @@ pub trait CartCheckoutIdentityReadPort: Send + Sync {
     ) -> Result<CartCheckoutIdentity, PortError>;
 }
 
+mod atomic_checkout;
 mod cart_contracts;
 mod checkout_transaction;
 mod context_projection;
@@ -36,6 +37,7 @@ mod marketplace_snapshot;
 mod pricing;
 mod pricing_observation;
 mod snapshot;
+pub use atomic_checkout::*;
 pub use cart_contracts::*;
 pub use checkout_transaction::*;
 pub use context_projection::*;

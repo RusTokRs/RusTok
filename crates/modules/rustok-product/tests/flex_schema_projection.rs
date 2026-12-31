@@ -1084,10 +1084,15 @@ async fn verify_storefront_list_sql_cancels_under_lock(
     provider: &dyn ProductCatalogReadPort,
     context: PortContext,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    // The publication-day projection replaces COUNT on the default list,
-    // whereas a search still reads the filtered Product rows. Observe the
-    // actual relation-lock wait, not the rendered SQL shape of either path.
-    for search in [None, Some("Published fixture".to_owned())] {
+    // Observe the actual relation-lock wait for the publication first-page
+    // fast path, the nonzero-offset bucket seek and the filtered count path.
+    // Neither their rendered SQL nor the order of their statements is a
+    // stable contract.
+    for (search, page_number, per_page, expected_items) in [
+        (None, 1, 12, 2),
+        (None, 2, 1, 1),
+        (Some("Published fixture".to_owned()), 1, 12, 2),
+    ] {
         let list = FilteredPublishedProductsRequest {
             brand_id: None,
             locale: Some("en".into()),
@@ -1095,6 +1100,8 @@ async fn verify_storefront_list_sql_cancels_under_lock(
             public_channel_slug: Some("web".into()),
             query: StorefrontProductListQuery {
                 search,
+                page: page_number,
+                per_page,
                 ..Default::default()
             },
         };
@@ -1150,6 +1157,11 @@ async fn verify_storefront_list_sql_cancels_under_lock(
         assert_eq!(
             page.total, 2,
             "Product list did not recover after releasing the lock"
+        );
+        assert_eq!(
+            page.items.len(),
+            expected_items,
+            "Product list did not recover the requested page"
         );
     }
     Ok(())

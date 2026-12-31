@@ -3,9 +3,10 @@ use super::*;
 use crate::model::*;
 use rustok_core::RetentionPolicy;
 use rustok_modules::{
-    ArtifactReleaseRef, ModuleAuthoringBuildSubmission, ModuleBuildPublicationReceipt,
-    ModuleBuildSignatureAuthority, ModuleCommandContext, OciArtifactReference,
+    ModuleAuthoringBuildSubmission, ModuleBuildPublicationReceipt, ModuleBuildSignatureAuthority,
+    ModuleCommandContext, OciArtifactReference,
 };
+use rustok_modules_ports::ArtifactReleaseRef;
 use rustok_sandbox::{LocalSandboxScenarioComparison, LocalSandboxScenarioResult};
 use sea_orm::Database;
 use sea_orm_migration::prelude::SchemaManager;

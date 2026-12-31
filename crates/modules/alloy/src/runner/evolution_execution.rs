@@ -92,18 +92,18 @@ mod tests {
 
     use async_trait::async_trait;
     use rustok_modules::{
-        ArtifactReleaseRef, MODULE_BUILD_COMPONENT_TARGET, MODULE_BUILD_PROTOCOL_VERSION,
-        MODULE_BUILD_RUNTIME_ABI, MODULE_BUILD_SANDBOX_SCENARIO_PATH, MODULE_BUILD_WIT_VERSION,
-        MODULE_BUILD_WIT_WORLD, ModuleAuthoringBuildSubmission, ModuleBuildAuthoring,
-        ModuleBuildCompletedResult, ModuleBuildComponentInterface, ModuleBuildDependencyPolicy,
-        ModuleBuildEvidence, ModuleBuildLimits, ModuleBuildMetrics, ModuleBuildNetworkPolicy,
-        ModuleBuildNextAction, ModuleBuildOutcome, ModuleBuildProtocolError,
-        ModuleBuildPublicationReceipt, ModuleBuildRequest, ModuleBuildResult,
-        ModuleBuildResultReader, ModuleBuildScenario, ModuleBuildSignatureAuthority,
-        ModuleBuildSource, ModuleBuildToolchain, ModuleBuildValidationOutcome,
-        ModuleBuildValidationProfile, ModuleBuildValidationResult, ModuleBuildWitContract,
-        ModuleCommandContext, OciArtifactReference,
+        MODULE_BUILD_COMPONENT_TARGET, MODULE_BUILD_PROTOCOL_VERSION, MODULE_BUILD_RUNTIME_ABI,
+        MODULE_BUILD_SANDBOX_SCENARIO_PATH, MODULE_BUILD_WIT_VERSION, MODULE_BUILD_WIT_WORLD,
+        ModuleAuthoringBuildSubmission, ModuleBuildAuthoring, ModuleBuildCompletedResult,
+        ModuleBuildComponentInterface, ModuleBuildDependencyPolicy, ModuleBuildEvidence,
+        ModuleBuildLimits, ModuleBuildMetrics, ModuleBuildNetworkPolicy, ModuleBuildNextAction,
+        ModuleBuildOutcome, ModuleBuildProtocolError, ModuleBuildPublicationReceipt,
+        ModuleBuildRequest, ModuleBuildResult, ModuleBuildResultReader, ModuleBuildScenario,
+        ModuleBuildSignatureAuthority, ModuleBuildSource, ModuleBuildToolchain,
+        ModuleBuildValidationOutcome, ModuleBuildValidationProfile, ModuleBuildValidationResult,
+        ModuleBuildWitContract, ModuleCommandContext, OciArtifactReference,
     };
+    use rustok_modules_ports::ArtifactReleaseRef;
     use rustok_sandbox::{LocalSandboxScenarioComparison, LocalSandboxScenarioResult};
     use uuid::Uuid;
 

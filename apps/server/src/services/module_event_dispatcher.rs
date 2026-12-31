@@ -1450,12 +1450,40 @@ pub(super) fn materialize_prepared_runtime_extensions_with_host_providers(
             extensions.insert(binding);
         }
         extensions.insert(shipping.clone());
-        let storefront = extensions
-            .get::<Arc<dyn rustok_cart::CartStorefrontPort>>()
-            .cloned()
-            .or_else(|| runtime_ctx.shared_get::<Arc<dyn rustok_cart::CartStorefrontPort>>())
-            .unwrap_or_else(|| shipping.storefront_port(db.clone()));
-        extensions.insert(storefront);
+        type CheckoutAdmission = Arc<dyn rustok_cart::StorefrontCheckoutAdmissionPort>;
+        let checkout_admission = runtime_ctx
+            .shared_get::<Option<CheckoutAdmission>>()
+            .or_else(|| runtime_ctx.shared_get::<CheckoutAdmission>().map(Some))
+            .or_else(|| extensions.get::<Option<CheckoutAdmission>>().cloned())
+            .or_else(|| extensions.get::<CheckoutAdmission>().cloned().map(Some))
+            .unwrap_or_else(|| Some(shipping.storefront_checkout_admission_port(db.clone())));
+        extensions.insert(checkout_admission);
+        type Promotion = Arc<dyn rustok_cart::CartPromotionPort>;
+        let promotion = runtime_ctx
+            .shared_get::<Option<Promotion>>()
+            .or_else(|| runtime_ctx.shared_get::<Promotion>().map(Some))
+            .or_else(|| extensions.get::<Option<Promotion>>().cloned())
+            .or_else(|| extensions.get::<Promotion>().cloned().map(Some))
+            .unwrap_or_else(|| Some(shipping.promotion_port(db.clone())));
+        extensions.insert(promotion);
+        type Storefront = Arc<dyn rustok_cart::CartStorefrontPort>;
+        let storefront = runtime_ctx
+            .shared_get::<Option<Storefront>>()
+            .or_else(|| runtime_ctx.shared_get::<Storefront>().map(Some))
+            .or_else(|| extensions.get::<Option<Storefront>>().cloned())
+            .or_else(|| extensions.get::<Storefront>().cloned().map(Some))
+            .unwrap_or_else(|| Some(shipping.storefront_port(db.clone())));
+        extensions.insert(storefront.clone());
+        if let Some(port) = storefront {
+            extensions.insert(port);
+        }
+    }
+
+    #[cfg(feature = "mod-cart")]
+    if settings.runtime.is_registry_only() || !registry.contains("cart") {
+        extensions.insert(None::<Arc<dyn rustok_cart::StorefrontCheckoutAdmissionPort>>);
+        extensions.insert(None::<Arc<dyn rustok_cart::CartPromotionPort>>);
+        extensions.insert(None::<Arc<dyn rustok_cart::CartStorefrontPort>>);
     }
 
     #[cfg(feature = "mod-pricing")]

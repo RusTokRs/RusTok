@@ -88,6 +88,7 @@ impl CommerceShippingOptionReadRuntime {
         self.shipping_option_admin_reads.clone()
     }
 
+    #[cfg(test)]
     pub fn cart_shipping_runtime(&self) -> rustok_cart::CartShippingRuntime {
         rustok_cart::CartShippingRuntime::new(self.shipping_option_read_port())
     }
@@ -161,64 +162,28 @@ pub(crate) fn native_cart_region_tax_policy() -> rustok_cart::CartRegionTaxPolic
     )
 }
 
-/// A mounted host supplies the selected Cart/Fulfillment binding. Missing
-/// selection stays unavailable; no local Fulfillment service is constructed.
-pub fn cart_shipping_runtime_from_host(
+type SelectedCartPromotion = Arc<dyn rustok_cart_ports::CartPromotionPort>;
+
+pub fn selected_cart_promotion_from_host(
     host: &rustok_api::HostRuntimeContext,
-) -> rustok_cart::CartShippingRuntime {
-    if let Some(runtime) = host.shared_get::<rustok_cart::CartShippingRuntime>() {
-        if host
-            .shared_get::<Option<ShippingOptionReadBinding>>()
-            .is_some()
-        {
-            return selected_shipping_option_read_from_host(host)
-                .cart_shipping_runtime()
-                .with_region_tax_policy(runtime.region_tax_policy())
-                .with_tax_calculation_port(runtime.tax_calculation_port());
-        }
-        return runtime;
-    }
-    let runtime = selected_shipping_option_read_from_host(host)
-        .cart_shipping_runtime()
-        .with_region_tax_policy(
-            host.shared_get::<Option<rustok_cart::CartRegionTaxPolicyRuntime>>()
-                .unwrap_or_else(|| host.shared_get::<rustok_cart::CartRegionTaxPolicyRuntime>())
-                .unwrap_or_default(),
-        );
-    type TaxRead = Arc<dyn rustok_tax_ports::TaxCalculationPort>;
-    match host
-        .shared_get::<Option<TaxRead>>()
-        .unwrap_or_else(|| host.shared_get::<TaxRead>())
-    {
-        Some(tax) => runtime.with_tax_calculation_port(tax),
-        None => runtime,
-    }
+) -> Option<SelectedCartPromotion> {
+    host.shared_get::<Option<SelectedCartPromotion>>()
+        .unwrap_or_else(|| host.shared_get::<SelectedCartPromotion>())
 }
 
-pub(crate) fn cart_shipping_runtime_from_graphql_context(
+pub(crate) fn selected_cart_promotion_from_context(
     ctx: &Context<'_>,
-) -> rustok_cart::CartShippingRuntime {
-    if let Some(runtime) = ctx.data_opt::<CommerceGraphqlRuntimeData>() {
-        return runtime.cart_shipping_runtime.clone();
+) -> Option<SelectedCartPromotion> {
+    if let Some(mounted) = ctx.data_opt::<CommerceGraphqlRuntimeData>() {
+        return mounted.cart_promotion_port.clone();
     }
     if let Some(inputs) = ctx.data_opt::<GraphqlRuntimeInputs>() {
-        return cart_shipping_runtime_from_host(inputs.host());
+        return selected_cart_promotion_from_host(inputs.host());
     }
-    // Detached schemas explicitly supply their selected Cart capabilities.
-    // A legacy shipping-only binding does not grant Region or Tax authority.
-    if let Some(runtime) = ctx.data_opt::<rustok_cart::CartShippingRuntime>() {
-        if ctx
-            .data_opt::<Option<ShippingOptionReadBinding>>()
-            .is_some()
-        {
-            return shipping_option_read_runtime_from_context(ctx)
-                .cart_shipping_runtime()
-                .with_region_tax_policy(runtime.region_tax_policy())
-                .with_tax_calculation_port(runtime.tax_calculation_port());
-        }
-        return runtime.clone();
+    if let Some(selected) = ctx.data_opt::<Option<SelectedCartPromotion>>() {
+        return selected.clone();
     }
-    shipping_option_read_runtime_from_context(ctx).cart_shipping_runtime()
+    ctx.data_opt::<SelectedCartPromotion>().cloned()
 }
 
 /// Host-selected fulfillment lifecycle projection read port.
@@ -792,6 +757,30 @@ pub(crate) fn selected_checkout_payment_execution_from_context(
         .or_else(|| ctx.data_opt::<SelectedPaymentExecution>().cloned())
 }
 
+type CheckoutCartAdmission = Arc<dyn rustok_cart_ports::StorefrontCheckoutAdmissionPort>;
+
+pub(crate) fn selected_checkout_cart_admission_from_host(
+    host: &rustok_api::HostRuntimeContext,
+) -> Option<CheckoutCartAdmission> {
+    host.shared_get::<Option<CheckoutCartAdmission>>()
+        .unwrap_or_else(|| host.shared_get::<CheckoutCartAdmission>())
+}
+
+pub(crate) fn selected_checkout_cart_admission_from_context(
+    ctx: &Context<'_>,
+) -> Option<CheckoutCartAdmission> {
+    if let Some(mounted) = ctx.data_opt::<CommerceGraphqlRuntimeData>() {
+        return mounted.cart_checkout_admission.clone();
+    }
+    if let Some(inputs) = ctx.data_opt::<GraphqlRuntimeInputs>() {
+        return selected_checkout_cart_admission_from_host(inputs.host());
+    }
+    if let Some(selected) = ctx.data_opt::<Option<CheckoutCartAdmission>>() {
+        return selected.clone();
+    }
+    ctx.data_opt::<CheckoutCartAdmission>().cloned()
+}
+
 pub(crate) fn selected_checkout_cart_transaction_from_host(
     host: &rustok_api::HostRuntimeContext,
 ) -> Option<crate::CheckoutCartTransaction> {
@@ -1113,7 +1102,7 @@ pub(crate) fn selected_inventory_availability_port(
 /// explicit owner-owned in-process adapter when that capability is not composed.
 #[derive(Clone)]
 pub struct CommerceGraphqlRuntimeData {
-    cart_shipping_runtime: rustok_cart::CartShippingRuntime,
+    cart_promotion_port: Option<SelectedCartPromotion>,
     cart_storefront_port: Arc<dyn CartStorefrontPort>,
     customer_read_port: Option<Arc<dyn rustok_customer_ports::CustomerReadPort>>,
     storefront_languages: Option<StorefrontLanguages>,
@@ -1122,6 +1111,7 @@ pub struct CommerceGraphqlRuntimeData {
     payment_execution_port: Option<SelectedPaymentExecution>,
     payment_admission_fence: Option<crate::CheckoutPaymentAdmissionFence>,
     cart_transaction: Option<crate::CheckoutCartTransaction>,
+    cart_checkout_admission: Option<CheckoutCartAdmission>,
     payment_compensation_port: Option<SelectedPaymentCompensation>,
     #[cfg(feature = "marketplace-financial")]
     marketplace_financial_runtime: crate::MarketplaceFinancialRuntime,
@@ -1234,7 +1224,7 @@ pub fn attach_schema_data(
     let payment_command_runtime = selected_payment_command_runtime_from_host(inputs.host()).ok_or(
         CommerceGraphqlRuntimeError::MissingHostDependency("CommercePaymentCommandRuntime"),
     )?;
-    let cart_storefront_port = inputs.shared_get::<Arc<dyn CartStorefrontPort>>().ok_or(
+    let cart_storefront_port = selected_cart_storefront_from_host(inputs.host()).ok_or(
         CommerceGraphqlRuntimeError::MissingHostDependency("CartStorefrontPort"),
     )?;
     let order_read_runtime = selected_order_read_runtime_from_host(inputs.host()).ok_or(
@@ -1256,7 +1246,7 @@ pub fn attach_schema_data(
             "ProductCatalogCommandPort",
         ))?;
     Ok(CommerceGraphqlRuntimeData {
-        cart_shipping_runtime: cart_shipping_runtime_from_host(inputs.host()),
+        cart_promotion_port: selected_cart_promotion_from_host(inputs.host()),
         cart_storefront_port,
         customer_read_port: inputs.shared_get::<Arc<dyn rustok_customer_ports::CustomerReadPort>>(),
         storefront_languages: storefront_languages_from_host(inputs.host()),
@@ -1267,6 +1257,7 @@ pub fn attach_schema_data(
         payment_execution_port: selected_checkout_payment_execution_from_host(inputs.host()),
         payment_admission_fence: selected_checkout_payment_admission_fence_from_host(inputs.host()),
         cart_transaction: selected_checkout_cart_transaction_from_host(inputs.host()),
+        cart_checkout_admission: selected_checkout_cart_admission_from_host(inputs.host()),
         payment_compensation_port: selected_checkout_payment_compensation_from_host(inputs.host()),
         #[cfg(feature = "marketplace-financial")]
         marketplace_financial_runtime: inputs
@@ -1312,26 +1303,34 @@ pub fn attach_schema_data(
     })
 }
 
-/// Mounted and embedded schemas must provide the Cart owner via host composition.
-/// An embedded schema may supply the explicit runtime inputs instead of mounting
-/// all Commerce capabilities; neither path constructs a local Cart adapter here.
+type SelectedCartStorefront = Arc<dyn CartStorefrontPort>;
+
+pub(crate) fn selected_cart_storefront_from_host(
+    host: &rustok_api::HostRuntimeContext,
+) -> Option<SelectedCartStorefront> {
+    host.shared_get::<Option<SelectedCartStorefront>>()
+        .unwrap_or_else(|| host.shared_get::<SelectedCartStorefront>())
+}
+
+/// Mounted and embedded schemas use only the explicitly selected owner.
 pub(crate) fn selected_cart_storefront_port(
     ctx: &Context<'_>,
-) -> async_graphql::Result<Arc<dyn CartStorefrontPort>> {
-    ctx.data_opt::<CommerceGraphqlRuntimeData>()
-        .map(|runtime| runtime.cart_storefront_port.clone())
-        .or_else(|| {
-            ctx.data_opt::<GraphqlRuntimeInputs>()
-                .and_then(|inputs| inputs.shared_get::<Arc<dyn CartStorefrontPort>>())
+) -> async_graphql::Result<SelectedCartStorefront> {
+    let selected = if let Some(runtime) = ctx.data_opt::<CommerceGraphqlRuntimeData>() {
+        Some(runtime.cart_storefront_port.clone())
+    } else if let Some(inputs) = ctx.data_opt::<GraphqlRuntimeInputs>() {
+        selected_cart_storefront_from_host(inputs.host())
+    } else if let Some(selected) = ctx.data_opt::<Option<SelectedCartStorefront>>() {
+        selected.clone()
+    } else {
+        ctx.data_opt::<SelectedCartStorefront>().cloned()
+    };
+    selected.ok_or_else(|| {
+        async_graphql::Error::new("Cart is temporarily unavailable").extend_with(|_, extensions| {
+            extensions.set("code", "CART_TEMPORARILY_UNAVAILABLE");
+            extensions.set("retryable", true);
         })
-        .ok_or_else(|| {
-            async_graphql::Error::new("Cart is temporarily unavailable").extend_with(
-                |_, extensions| {
-                    extensions.set("code", "CART_TEMPORARILY_UNAVAILABLE");
-                    extensions.set("retryable", true);
-                },
-            )
-        })
+    })
 }
 
 pub(crate) fn storefront_customer_context(

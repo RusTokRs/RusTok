@@ -1,6 +1,6 @@
 use rustok_api::{PortError, PortErrorKind};
-use rustok_cart::AtomicCartCheckoutHandle;
 use rustok_cart_ports::CartCheckoutIdentityReadPort;
+use rustok_cart_ports::{AtomicCartCheckoutHandle, validate_atomic_checkout_snapshot};
 use rustok_core::events::TransactionalEventBus;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -60,7 +60,7 @@ pub type StagedCheckoutResult<T> = Result<T, StagedCheckoutError>;
 pub struct StagedCheckoutService {
     plan_builder: CheckoutPlanBuilder,
     pipeline: CheckoutStagePipeline,
-    atomic_cart_checkout: AtomicCartCheckoutHandle,
+    atomic_cart_checkout: Arc<dyn AtomicCartCheckoutHandle>,
     journal: CheckoutOperationJournal,
     lease_seconds: i64,
 }
@@ -69,7 +69,7 @@ impl StagedCheckoutService {
     pub fn new(
         plan_builder: CheckoutPlanBuilder,
         pipeline: CheckoutStagePipeline,
-        atomic_cart_checkout: AtomicCartCheckoutHandle,
+        atomic_cart_checkout: Arc<dyn AtomicCartCheckoutHandle>,
         db: sea_orm::DatabaseConnection,
         event_bus: TransactionalEventBus,
     ) -> Self {
@@ -194,7 +194,21 @@ impl StagedCheckoutService {
             )
             .await
         {
-            Ok(prepared) => prepared,
+            Ok(prepared) => {
+                if let Err(error) =
+                    validate_atomic_checkout_snapshot(&prepared, tenant_id, claimed.cart_id)
+                {
+                    return Err(self
+                        .persist_checkout_failure(
+                            tenant_id,
+                            claimed.id,
+                            lease_owner,
+                            checkout_port_error("prepare_atomic_cart_checkout", error),
+                        )
+                        .await);
+                }
+                prepared
+            }
             Err(error) => {
                 let no_lock_acquired = claimed.stage == CheckoutOperationStage::Created.as_str()
                     && claimed.attempt_count == 1
@@ -319,6 +333,8 @@ impl StagedCheckoutService {
             .await
             .map_err(|error| checkout_port_error("read_completed_cart_checkout", error))?;
         let operation = self.journal.get(tenant_id, operation_id).await?;
+        validate_atomic_checkout_snapshot(&prepared, tenant_id, operation.cart_id)
+            .map_err(|error| checkout_port_error("read_completed_cart_checkout", error))?;
         if operation.snapshot_hash.as_deref() != Some(prepared.snapshot_hash.as_str()) {
             return Err(CheckoutOperationError::Conflict(format!(
                 "completed checkout operation {} no longer matches the cart snapshot",
@@ -452,6 +468,11 @@ enum FailureDisposition {
 
 fn checkout_failure_disposition(error: &CheckoutError) -> FailureDisposition {
     match error {
+        CheckoutError::BoundaryFailure { code, .. }
+            if code == "cart.atomic_checkout_snapshot_mismatch" =>
+        {
+            FailureDisposition::ReconciliationRequired
+        }
         CheckoutError::BoundaryFailure {
             retryable: true, ..
         } => FailureDisposition::Retryable,
@@ -744,7 +765,7 @@ pub(crate) async fn read_completed_checkout(
     order_projection: Arc<dyn rustok_order_ports::CheckoutOrderProjectionReadPort>,
     fulfillment_port: Arc<dyn rustok_fulfillment_ports::CheckoutFulfillmentExecutionPort>,
     payment_execution: Arc<dyn rustok_payment_ports::CheckoutPaymentExecutionPort>,
-    atomic_cart: AtomicCartCheckoutHandle,
+    atomic_cart: Arc<dyn AtomicCartCheckoutHandle>,
     cart_port: Arc<dyn rustok_cart_ports::CartCheckoutPort>,
     tenant_id: Uuid,
     actor_id: Uuid,
@@ -772,6 +793,8 @@ pub(crate) async fn read_completed_checkout(
     let snapshot = atomic_cart
         .read_snapshot(tenant_id)
         .await
+        .map_err(|error| checkout_port_error("read_completed_cart_checkout", error))?;
+    validate_atomic_checkout_snapshot(&snapshot, tenant_id, input.cart_id)
         .map_err(|error| checkout_port_error("read_completed_cart_checkout", error))?;
     if operation.snapshot_hash.as_deref() != Some(snapshot.snapshot_hash.as_str()) {
         return Err(CheckoutOperationError::Conflict(

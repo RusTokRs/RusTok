@@ -109,19 +109,12 @@ impl CartShippingRuntime {
         crate::atomic_checkout_guard::bind_atomic_cart_checkout_for(self.cart_service(db), request)
     }
 
-    pub async fn admit_storefront_checkout_cart(
+    /// Compose the selected native checkout admission owner once at the host.
+    pub fn storefront_checkout_admission_port(
         &self,
         db: DatabaseConnection,
-        context: PortContext,
-        cart_id: uuid::Uuid,
-    ) -> Result<crate::AdmittedStorefrontCheckoutCart, PortError> {
-        crate::atomic_checkout_guard::admit_storefront_checkout_cart_with_shipping(
-            self.clone(),
-            db,
-            context,
-            cart_id,
-        )
-        .await
+    ) -> Arc<dyn rustok_cart_ports::StorefrontCheckoutAdmissionPort> {
+        crate::atomic_checkout_guard::storefront_checkout_admission_port(self.clone(), db)
     }
 }
 

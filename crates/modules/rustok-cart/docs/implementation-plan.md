@@ -2,6 +2,141 @@
 
 Last reviewed: 2026-08-01
 
+## Commerce native Cart root removed
+
+Commerce normal/build dependencies now contain `rustok-cart-ports` only;
+native Cart is a development dependency for explicit embedded fixtures.
+The GraphQL storefront mutation diagnostic decorator and query read boundary
+use the defining public Cart response type directly, without spoofing a
+native Cart crate alias. The shared defining validator refuses substituted
+tenant/Cart identity or foreign nested Cart ownership before the consumer
+projects a response or starts a subsequent operation. Create also verifies
+the returned customer binding. Existing typed error envelopes and guest
+capability admission remain unchanged.
+
+The host records the optional selected `CartStorefrontPort`; explicit
+withdrawal or missing Cart masks old registrations. Mounted GraphQL/HTTP
+admission fails when the mandatory selected capability is absent; raw GraphQL,
+native checkout and Cart storefront respect the same selection without
+constructing an owner locally. No new persistence or alternate executor.
+Locked normal/build Commerce graph excludes Cart in both standard and
+marketplace-financial profiles. The only Commerce owner root left is historical
+Flex DDL. The aggregate Commerce storefront also removes its unused direct
+native Cart dependency, retaining the Cart-owned UI transport. Canonical inventory: **71 owners / 44 ports / 97 public / 8 owner-root**.
+
+Verification: 727 scoped Rust cases passed (two ignored), including mounted
+GraphQL substituted-Cart rejection before mutation and stale-bare selection
+masked by explicit withdrawal in mounted GraphQL/HTTP and raw GraphQL.
+All 167 source regression fixtures, focused selected Cart GraphQL/query/HTTP
+and native storefront guards, strict Cart FBA and remediation passed.
+Locked standard and marketplace-financial normal/build inverse dependency
+graphs exclude native Cart; admin SSR also excludes it. The aggregate
+storefront retains only its Cart-owned UI package direct edge. Locked
+marketplace-financial production server and host selection regression test
+target compilation passed (existing unrelated Product Flex warnings only);
+host regression target was compiled, not executed.
+
+## Selected Cart promotion contract in GraphQL and admin SSR
+
+The host selects the existing defining `CartPromotionPort` once from the
+Cart owner, or an explicitly supplied adapter. Optional withdrawal and
+missing Cart module mask stale selections. GraphQL and native admin SSR both
+call the same bounded public consumer; neither reconstructs a native Cart
+shipping/Region/Tax runtime. The preview returns exact tenant, Cart,
+promotion scope, source and requested amount proof in the defining package,
+and the shared consumer rejects a substituted preview or write result.
+The preview wait and command wait are bounded by the context deadline.
+A failed or uncertain command is not automatically replayable, since this
+contract does not yet publish durable cross-request receipts. Each GraphQL
+invocation has a distinct key and actual authenticated actor. The admin
+SSR adapter checks exact tenant/actor scope and maps untrusted selected-owner
+error messages to static text without logging raw provider codes.
+
+The SSR direct dependency is now `rustok-cart-ports`; native Cart is only an
+explicit dev fixture in that package. The non-SSR module retains client
+server-function signatures, not a second unreachable server implementation.
+Its four original promotion tests are moved to the real SSR module, with
+a withdrawal case. Commerce still has native Cart storefront GraphQL
+adapters, so locked table counts remain 71 owners / 44 ports /
+97 public pairs / 9 owner-root pairs. No external deployment or PostgreSQL
+acceptance is claimed.
+
+Verification: 732 distinct scoped Rust cases passed (two ignored): 727
+Cart/Commerce cases and five actual SSR promotion tests. Previously unreachable
+fixture tests now run against the actual SSR entry point with the registered
+Fulfillment translation-journal migration. 164 source regression fixtures,
+focused owner/client/native transport guards, strict Cart FBA, architecture
+and remediation passed. Locked marketplace-financial server library and
+host test target compiled; the host regression was not executed. Hydrate WASM
+compiled. The broad domain runtime-smoke guard retains the pre-existing
+Inventory invocation-trace drift; no broad green result is claimed.
+
+## Checkout shipping read carrier cutover
+
+Commerce storefront checkout now carries only the host-selected
+`ShippingOptionReadPort` from the public Fulfillment binding. Native
+Cart shipping/Region/Tax composition remains in the Cart owner and is used
+through selected admission, rather than being reconstructed by checkout.
+Mounted REST, GraphQL and native storefront select the same public read
+runtime; an explicit absent binding masks stale registered readers. The
+checkout planner requires the shipping reader at construction alongside
+the selected Cart, Product and Inventory reads; no default native Cart
+carrier or later shipping setter remains. The HTTP runtime no longer
+stores `CartShippingRuntime`. Selection is independent of Cart write
+admission and does not grant a new Cart, Region or Tax authority.
+The regression invokes a selected external-style reader without owner
+tables and proves withdrawal does not call it or a stale bare binding.
+
+The remaining Cart root dependency includes admin promotion and storefront
+GraphQL adapter paths. Native owner composition remains in the host.
+Locked inventory remains 71 owners / 44 ports / 97 public pairs /
+9 owner-root pairs. No external deployment or PostgreSQL claim.
+
+Verification: 723 scoped Rust cases passed (two ignored), including the
+selected shipping refusal/withdrawal and existing mounted REST and GraphQL
+checkout paths. All 158 source-regression fixtures, focused checkout
+shipping/Region/Tax and Fulfillment storefront guards, strict Cart FBA,
+architecture/table and remediation checks passed. Locked marketplace-financial
+production server library check passed (only pre-existing Product Flex warnings).
+
+## Portable atomic checkout handle and selected admission
+
+The defining Cart ports package now owns the existing pricing callback
+and plan types, opaque `AtomicCartCheckoutHandle`, atomic lifecycle binding,
+admitted Cart binding and `StorefrontCheckoutAdmissionPort`. The guarded
+native Cart implementation is private; the obsolete unbound factories and
+the handle's native shipping/service escape are removed. The retained bound
+owner still prepares once under the durable checkout lease and materializes
+the exact owner response. No hash, pricing or lifecycle algorithm is changed.
+
+The server composes admission from the selected native Cart runtime, preserving
+explicit optional withdrawal and installed-module admission. Mounted REST/
+GraphQL and the native staged workflow use the selected capability. Commerce
+cannot recreate Cart from its local database when admission is unavailable.
+The admitted response must match exact tenant/Cart before buyer linkage or
+binding, and the returned handle must name that Cart. After prepare and on
+completed reads, the shared portable validator checks scope, status/locked
+coherence, snapshot totals and retained hash presence. A substituted
+prepared response after a possible owner write parks the operation for manual
+reconciliation rather than checkpointing the wrong Cart or automatically
+releasing a lock that was not proven. Exact completed recovery remains read-only.
+
+The remaining native Cart shipping/region/tax host runtime composition, general
+storefront/promotion transport adapters and guest capability utilities are
+distinct follow-up cuts. Locked declaration counts remain 71 owners /
+44 ports / 97 public pairs / 9 owner-root pairs. No independent deployed Cart
+or PostgreSQL acceptance is claimed.
+
+Verification: 726 distinct scoped Rust cases passed (two ignored), including
+32 native Cart unit, 69 Cart integration, two concurrency, one lifecycle,
+10 portable, 420 Commerce unit, 38 checkout, 56 mounted transport, 92 GraphQL
+and three remote consumer cases. New GraphQL withdrawal refuses admission
+before the journal; substituted native prepare proof parks at created with
+no Order/Payment binding. Actual Cart fixture checks substituted identity and
+inconsistent locked state. 132 source mutation fixtures and focused Cart,
+Commerce, architecture/table, strict FBA and remediation gates passed.
+Marketplace-financial production server compilation passed (existing Product Flex warnings only). All three real server Cart/Fulfillment host integration tests passed, including default native selection, exact selected external capability, explicit withdrawal precedence and missing Fulfillment behavior.
+
 ## Selected native Cart checkout transaction participant
 
 `rustok-cart-ports::CartCheckoutTransactionPort` defines both existing native
@@ -28,7 +163,19 @@ service/error imports remain at these two consumer sites.
 The Cart host runtime, atomic prepare handle, transport adapters and guest
 authorization boundary are distinct remaining cuts. Declaration counts remain
 71 owners / 44 ports / 97 public pairs / 9 owner-root pairs. Independent
-deployed Cart and PostgreSQL acceptance are not claimed. Verification pending.
+deployed Cart and PostgreSQL acceptance are not claimed.
+
+Verification: 725 distinct scoped Rust successes (two ignored), including three SQLite migration reconciliation smoke cases, 420
+Commerce library, 37 checkout, 56 mounted transport, 92 GraphQL and three
+remote consumer cases. The mounted withdrawal regression verifies zero
+Payment/Order/journal effects; exact retained intent replays without a reader.
+A substituted line proof creates no intent, and a substituted settlement
+response after a native Cart write rolls Cart, journal and admission Outbox
+back, followed by successful exact recovery. All 112 source mutation fixtures,
+focused compensation and Cart source guards, strict Cart FBA, architecture,
+table and remediation checks passed. The marketplace-financial production
+server library compiled (existing Product Flex warnings only); all three
+narrow migration reconciliation smoke cases passed.
 
 ## Cart identity and marketplace snapshot public selection
 

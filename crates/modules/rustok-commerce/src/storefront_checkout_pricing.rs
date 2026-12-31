@@ -1,10 +1,8 @@
 use async_trait::async_trait;
 use rust_decimal::Decimal;
 use rustok_api::{PortContext, PortError, PortErrorKind, normalize_locale_tag};
-use rustok_cart::{
-    AtomicCartCheckoutPricingResolver, CartCheckoutLineItemPricingUpdate, CartCheckoutPricingPlan,
-};
 use rustok_cart_ports::{
+    AtomicCartCheckoutPricingResolver, CartCheckoutLineItemPricingUpdate, CartCheckoutPricingPlan,
     CartPricingAdjustmentUpdate, CartResponse, PrepareCartCheckoutSnapshotRequest,
 };
 use rustok_pricing_ports::{

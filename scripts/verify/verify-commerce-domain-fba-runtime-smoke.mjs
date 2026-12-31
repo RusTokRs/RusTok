@@ -74,7 +74,7 @@ export function verifyCommerceDomainFbaRuntimeSmoke({ root = defaultRoot, module
   const cartCheckoutRuntimeSource = read('crates/modules/rustok-commerce/src/storefront_checkout_runtime.rs');
   const cartShippingOptionsSource = read('crates/modules/rustok-commerce/src/controllers/store/products.rs');
   const cartPromotionMutationSource = read('crates/modules/rustok-commerce/src/graphql/mutations/pricing.rs');
-  const cartPromotionNativeAdapterSource = read('crates/modules/rustok-commerce/admin/src/transport/native_server_adapter.rs')
+  const cartPromotionNativeAdapterSource = read('crates/modules/rustok-commerce/admin/src/transport/native_server_adapter_ssr.rs')
     .split('#[cfg(all(test, feature = "ssr"))]')[0];
   const checkoutPricingSource = read('crates/modules/rustok-commerce/src/storefront_checkout_pricing.rs');
   const graphqlMutationHelpersSource = read('crates/modules/rustok-commerce/src/graphql/mutations/helpers.rs');
@@ -232,9 +232,9 @@ export function verifyCommerceDomainFbaRuntimeSmoke({ root = defaultRoot, module
     }
   }
   for (const marker of [
-    '.promotion_port(',
-    '.read_cart_promotion_preview(',
-    '.apply_cart_promotion(',
+    'selected_cart_promotion_from_context(',
+    'cart_promotion_runtime::read_cart_promotion_preview(',
+    'cart_promotion_runtime::apply_cart_promotion(',
     'CartPromotionRequest',
   ]) {
     if (!cartPromotionMutationSource.includes(marker)) {
@@ -262,9 +262,9 @@ export function verifyCommerceDomainFbaRuntimeSmoke({ root = defaultRoot, module
     }
   }
   for (const marker of [
-    '.promotion_port(',
-    '.read_cart_promotion_preview(',
-    '.apply_cart_promotion(',
+    'selected_cart_promotion_from_host(',
+    'cart_promotion_runtime::read_cart_promotion_preview(',
+    'cart_promotion_runtime::apply_cart_promotion(',
     'CartPromotionRequest',
   ]) {
     if (!cartPromotionNativeAdapterSource.includes(marker)) {

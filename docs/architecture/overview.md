@@ -78,7 +78,7 @@ privileged host operation is a separate design and admission decision.
 | Remote provider | Configured owner client and authenticated service for specified operations, such as Product catalog reads. | Separate process and separate storage are independent choices. A read profile proves nothing about writes, events or migrations. |
 | WebAssembly guest | [SDK and WIT](../../crates/utils/rustok-module-sdk/docs/README.md) with validated host calls and explicit grants. | No direct native port registration. A sandboxed component can run in-process. |
 | Rhai | A supported [sandbox executor](../../crates/workers/rustok-sandbox/README.md) under policy, including worker execution where configured. | A worker failure cannot authorize unrestricted execution. A Rust package or WIT interface cannot be assumed available to a script. |
-| Artifact UI | The host interprets admitted [declarative contributions](../../crates/modules/rustok-modules/src/artifact.rs). | Verify individual surfaces and actions. A descriptor cannot install arbitrary native UI code. |
+| Artifact UI | The host interprets admitted [declarative contributions](../../crates/modules/rustok-modules/ports/src/artifact.rs). | Verify individual surfaces and actions. A descriptor cannot install arbitrary native UI code. |
 
 See the [author's capability matrix](../modules/module-authoring.md#select-an-extension-profile)
 for the actual operations and missing proofs. A background worker running

@@ -33,8 +33,8 @@ Leptos admin UI package for the `rustok-commerce` module.
 - Coexists with `rustok-product-admin` and `rustok-fulfillment-admin` during the current UI split while other ecommerce admin slices still move to their module-owned packages.
 - Consumes `shippingProfiles`, `shippingProfile`, `createShippingProfile`, `updateShippingProfile`, `deactivateShippingProfile`, and `reactivateShippingProfile`.
 - Consumes `orderChanges`, `applyOrderChange`, and `cancelOrderChange` for post-order operator actions instead of duplicating exchange/claim rules in the UI package.
-- Reuses `rustok-cart::CartService` for typed cart-promotion preview/apply transport with `orders:read` / `orders:update` permission gates instead of introducing a promotion-specific storage path.
-- Native order-change and cart-promotion adapters use `HostRuntimeContext` for DB access and its typed `TransactionalEventBus` handle for order lifecycle writes; the package has no host-framework runtime dependency.
+- Uses the host-selected `rustok-cart-ports::CartPromotionPort` for typed cart-promotion preview/apply transport with `orders:read` / `orders:update` permission gates instead of introducing a promotion-specific storage path.
+- Native order-change and cart-promotion adapters select public owner capabilities from `HostRuntimeContext`; the package has no host-framework runtime dependency.
 - Should remain compatible with the host `/modules/{module_slug}` contract and generic shell.
 - Reads the effective UI locale from `UiRouteContext.locale`; package-local translations must stay aligned with the host locale contract.
 

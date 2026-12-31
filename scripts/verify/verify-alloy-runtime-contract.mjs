@@ -585,7 +585,7 @@ hasAll(installation, [
   'valid_media_type_for(self.descriptor.payload_kind, &self.payload_media_type)',
   'fn valid_media_type_for(kind: ArtifactPayloadKind, media_type: &str)'
 ], 'durable artifact payload media type');
-const moduleArtifact = read('crates/modules/rustok-modules/src/artifact.rs');
+const moduleArtifact = read('crates/modules/rustok-modules/ports/src/artifact.rs');
 hasAll(moduleArtifact, [
   'pub fn supports_media_type(self, media_type: &str) -> bool',
   'MODULE_ARTIFACT_RHAI_SOURCE_MEDIA_TYPE | rustok_sandbox::RHAI_WORKSPACE_MEDIA_TYPE'

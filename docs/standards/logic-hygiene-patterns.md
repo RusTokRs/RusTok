@@ -2813,7 +2813,7 @@ let category = self.taxonomy()?
 * **Problem:** A panic on fallible runtime data can abort the current task or
   process depending on build settings and panic boundaries. A source match does
   not prove reachability: validate the caller's invariant and input provenance.
-  In [ArtifactRelease::fork](../../crates/modules/rustok-modules/src/artifact.rs),
+  In [ArtifactRelease::fork](../../crates/modules/rustok-modules/ports/src/artifact.rs),
   the publicly constructible and deserializable parent descriptor is parsed with
   `expect` although only the new descriptor is validated. In
   [transition view conversion](../../crates/modules/rustok-modules/src/transition_service.rs),

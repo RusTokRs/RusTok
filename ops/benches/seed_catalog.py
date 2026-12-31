@@ -157,7 +157,7 @@ def verify_details(db, rows):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("path", type=Path)
-    parser.add_argument("--rows", type=int, choices=[1000, 1_000_000, 100_000_000, 500_000_000], required=True)
+    parser.add_argument("--rows", type=int, choices=[100, 1000, 1_000_000, 100_000_000, 500_000_000], required=True)
     parser.add_argument("--cross-midnight", action="store_true",
                         help="Align the middle page across a UTC day boundary")
     parser.add_argument("--cards", action="store_true", help="Add English cards, media references and four offers per product")

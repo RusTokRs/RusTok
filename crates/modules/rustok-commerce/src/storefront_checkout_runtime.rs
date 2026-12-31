@@ -46,10 +46,11 @@ pub struct StorefrontCheckoutRuntime {
     payment_execution_port: Option<Arc<dyn CheckoutPaymentExecutionPort>>,
     payment_admission_fence: Option<crate::CheckoutPaymentAdmissionFence>,
     cart_transaction: Option<crate::CheckoutCartTransaction>,
+    cart_checkout_admission: Option<Arc<dyn rustok_cart_ports::StorefrontCheckoutAdmissionPort>>,
     payment_collection_port: Option<Arc<dyn PaymentCollectionPort>>,
     stored_channel_admission: Option<Arc<dyn ActiveChannelSelectionPort>>,
     event_bus: TransactionalEventBus,
-    cart_shipping_runtime: rustok_cart::CartShippingRuntime,
+    shipping_option_read_port: Arc<dyn ShippingOptionReadPort>,
     product_catalog_read_port: Option<Arc<dyn rustok_product_ports::ProductCatalogReadPort>>,
     #[cfg(feature = "marketplace-financial")]
     marketplace_financial: Option<crate::MarketplaceFinancialRuntime>,
@@ -59,17 +60,23 @@ impl StorefrontCheckoutRuntime {
     pub fn new(db: DatabaseConnection, event_bus: TransactionalEventBus) -> Self {
         // Detached callers select each capability explicitly; a local DB
         // does not grant authority over the shipping catalog.
-        Self::with_cart_runtime(db, event_bus, rustok_cart::CartShippingRuntime::default())
+        Self::with_shipping_option_read_port(
+            db,
+            event_bus,
+            crate::graphql_runtime::CommerceShippingOptionReadRuntime::unavailable()
+                .shipping_option_read_port(),
+        )
     }
 
     pub fn from_host_shipping_option_reader(
         host: &rustok_api::HostRuntimeContext,
         event_bus: TransactionalEventBus,
     ) -> Self {
-        let runtime = Self::with_cart_runtime(
+        let runtime = Self::with_shipping_option_read_port(
             host.db_clone(),
             event_bus,
-            crate::graphql_runtime::cart_shipping_runtime_from_host(host),
+            crate::graphql_runtime::selected_shipping_option_read_from_host(host)
+                .shipping_option_read_port(),
         )
         .with_product_catalog_read_port(crate::graphql_runtime::selected_product_read_from_host(
             host,
@@ -82,6 +89,9 @@ impl StorefrontCheckoutRuntime {
         .with_host_payment_compensation_port(host)
         .with_payment_admission_fence(
             crate::graphql_runtime::selected_checkout_payment_admission_fence_from_host(host),
+        )
+        .with_cart_checkout_admission(
+            crate::graphql_runtime::selected_checkout_cart_admission_from_host(host),
         )
         .with_cart_transaction(
             crate::graphql_runtime::selected_checkout_cart_transaction_from_host(host),
@@ -104,27 +114,14 @@ impl StorefrontCheckoutRuntime {
         runtime
     }
 
-    pub(crate) fn cart_shipping_runtime(&self) -> rustok_cart::CartShippingRuntime {
-        self.cart_shipping_runtime.clone()
+    pub(crate) fn selected_shipping_option_read_port(&self) -> Arc<dyn ShippingOptionReadPort> {
+        self.shipping_option_read_port.clone()
     }
 
     pub fn with_shipping_option_read_port(
         db: DatabaseConnection,
         event_bus: TransactionalEventBus,
         shipping_option_read_port: Arc<dyn ShippingOptionReadPort>,
-    ) -> Self {
-        Self::with_cart_runtime(
-            db,
-            event_bus,
-            // Shipping-only compatibility constructor grants no Region/Tax authority.
-            rustok_cart::CartShippingRuntime::new(shipping_option_read_port),
-        )
-    }
-
-    pub fn with_cart_runtime(
-        db: DatabaseConnection,
-        event_bus: TransactionalEventBus,
-        cart: rustok_cart::CartShippingRuntime,
     ) -> Self {
         Self {
             cart_storefront_port: None,
@@ -145,11 +142,12 @@ impl StorefrontCheckoutRuntime {
             payment_execution_port: None,
             payment_admission_fence: None,
             cart_transaction: None,
+            cart_checkout_admission: None,
             payment_collection_port: None,
             stored_channel_admission: None,
             db,
             event_bus,
-            cart_shipping_runtime: cart,
+            shipping_option_read_port,
             product_catalog_read_port: None,
             #[cfg(feature = "marketplace-financial")]
             marketplace_financial: None,
@@ -203,7 +201,8 @@ impl StorefrontCheckoutRuntime {
     /// Cart-dependent storefront operations use the host selection. Order refunds
     /// do not require Cart and missing Cart never falls back to a local adapter.
     pub fn with_host_cart_storefront_port(mut self, host: &rustok_api::HostRuntimeContext) -> Self {
-        self.cart_storefront_port = host.shared_get::<Arc<dyn CartStorefrontPort>>();
+        self.cart_storefront_port =
+            crate::graphql_runtime::selected_cart_storefront_from_host(host);
         self
     }
 
@@ -380,6 +379,20 @@ impl StorefrontCheckoutRuntime {
         )
     }
 
+    pub fn with_cart_checkout_admission(
+        mut self,
+        admission: Option<Arc<dyn rustok_cart_ports::StorefrontCheckoutAdmissionPort>>,
+    ) -> Self {
+        self.cart_checkout_admission = admission;
+        self
+    }
+
+    pub(crate) fn selected_cart_checkout_admission(
+        &self,
+    ) -> Option<Arc<dyn rustok_cart_ports::StorefrontCheckoutAdmissionPort>> {
+        self.cart_checkout_admission.clone()
+    }
+
     pub fn with_cart_transaction(mut self, port: Option<crate::CheckoutCartTransaction>) -> Self {
         self.cart_transaction = port;
         self
@@ -513,7 +526,7 @@ impl StorefrontCheckoutRuntime {
     }
 
     fn shipping_option_read_port(&self) -> &dyn ShippingOptionReadPort {
-        self.cart_shipping_runtime.reader_ref()
+        self.shipping_option_read_port.as_ref()
     }
 }
 
@@ -1243,103 +1256,107 @@ fn port_runtime_error(error: rustok_api::PortError) -> StorefrontCheckoutRuntime
 }
 
 #[cfg(test)]
-mod region_tax_selection_tests {
+mod shipping_selection_tests {
     use super::*;
-    use rustok_api::{HostRuntimeContext, PortError};
-    use rustok_region_ports::{
-        RegionTaxPolicy, RegionTaxPolicyProjection, RegionTaxPolicyReadRequest,
+    use rustok_api::{HostRuntimeContext, PortError, PortErrorKind};
+    use rustok_fulfillment_ports::{
+        ListAllShippingOptionProjectionsRequest, ListShippingOptionProjectionsRequest,
+        ReadShippingOptionProjectionRequest, ShippingOptionAdminReadPort,
+        ShippingOptionReadBinding, ShippingOptionResponse,
     };
-    use rustok_tax_ports::{TaxCalculationInput, TaxCalculationPort, TaxCalculationResult};
-    use sea_orm::TransactionTrait;
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
-    struct SelectedTax;
+    #[derive(Default)]
+    struct SelectedShipping(AtomicUsize);
+
     #[async_trait::async_trait]
-    impl TaxCalculationPort for SelectedTax {
-        async fn calculate_tax(
+    impl ShippingOptionReadPort for SelectedShipping {
+        async fn list_shipping_option_projections(
             &self,
             _: PortContext,
-            _: TaxCalculationInput,
-        ) -> Result<TaxCalculationResult, PortError> {
+            _: ListShippingOptionProjectionsRequest,
+        ) -> Result<Vec<ShippingOptionResponse>, PortError> {
+            self.0.fetch_add(1, Ordering::SeqCst);
             Err(PortError::unavailable(
-                "test.selected_tax",
-                "selected Tax refusal",
+                "test.selected_shipping",
+                "selected shipping refusal",
+            ))
+        }
+        async fn read_shipping_option_projection(
+            &self,
+            _: PortContext,
+            _: ReadShippingOptionProjectionRequest,
+        ) -> Result<ShippingOptionResponse, PortError> {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            Err(PortError::unavailable(
+                "test.selected_shipping",
+                "selected shipping refusal",
+            ))
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl ShippingOptionAdminReadPort for SelectedShipping {
+        async fn list_all_shipping_option_projections(
+            &self,
+            _: PortContext,
+            _: ListAllShippingOptionProjectionsRequest,
+        ) -> Result<Vec<ShippingOptionResponse>, PortError> {
+            Err(PortError::unavailable(
+                "test.selected_shipping",
+                "selected shipping refusal",
             ))
         }
     }
 
     #[tokio::test]
-    async fn native_checkout_reuses_cart_region_and_tax_selection() {
+    async fn checkout_shipping_uses_public_selection_and_respects_withdrawal() {
         let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
         let events = rustok_test_utils::mock_non_durable_event_bus();
-        let tenant = Uuid::new_v4();
-        let region = Uuid::new_v4();
-        let tax: Arc<dyn TaxCalculationPort> = Arc::new(SelectedTax);
-        // No Region tables: exactly the selected native transaction participant
-        // answers against the caller's transaction.
-        let policy = rustok_cart::CartRegionTaxPolicyRuntime::new(|_, context, request| {
-            Box::pin(async move {
-                Ok(Some(RegionTaxPolicyProjection {
-                    tenant_id: Uuid::parse_str(&context.tenant_id).unwrap(),
-                    region_id: request.region_id,
-                    channel_id: request.channel_id,
-                    policy: RegionTaxPolicy {
-                        provider_id: None,
-                        channel_provider_id: None,
-                        tax_rate: "7".parse().unwrap(),
-                        tax_included: false,
-                        country_rules: vec![],
-                    },
-                }))
+        let selected = Arc::new(SelectedShipping::default());
+        let stale = Arc::new(SelectedShipping::default());
+        let binding = ShippingOptionReadBinding {
+            storefront: selected.clone(),
+            admin: selected.clone(),
+        };
+        let host = HostRuntimeContext::new(db.clone())
+            .with_shared_value(ShippingOptionReadBinding {
+                storefront: stale.clone(),
+                admin: stale.clone(),
             })
-        });
-        let cart = rustok_cart::CartShippingRuntime::default()
-            .with_region_tax_policy(policy.clone())
-            .with_tax_calculation_port(tax.clone());
-        let host = HostRuntimeContext::new(db.clone()).with_shared_value(cart);
-        let selected =
-            StorefrontCheckoutRuntime::from_host_shipping_option_reader(&host, events.clone())
-                .cart_shipping_runtime();
-        assert!(Arc::ptr_eq(&selected.tax_calculation_port(), &tax));
-        let tx = db.begin().await.unwrap();
+            .with_shared_value(Some(binding));
         let context = PortContext::new(
-            tenant.to_string(),
+            Uuid::new_v4().to_string(),
             PortActor::service("checkout-test"),
             "en",
-            "region",
+            "shipping",
         );
-        let request = RegionTaxPolicyReadRequest {
-            region_id: region,
-            channel_id: None,
+        let request = ReadShippingOptionProjectionRequest {
+            shipping_option_id: Uuid::new_v4(),
+            requested_locale: Some("en".into()),
+            tenant_default_locale: Some("en".into()),
         };
-        let result = selected
-            .region_tax_policy()
-            .read_in(&tx, context.clone(), request.clone())
+        let checkout =
+            StorefrontCheckoutRuntime::from_host_shipping_option_reader(&host, events.clone());
+        let error = checkout
+            .selected_shipping_option_read_port()
+            .read_shipping_option_projection(context.clone(), request.clone())
             .await
-            .unwrap()
-            .unwrap();
-        assert_eq!(result.tenant_id, tenant);
-        assert_eq!(result.region_id, region);
-        assert_eq!(result.policy.tax_rate.to_string(), "7");
+            .unwrap_err();
+        assert_eq!(error.code, "test.selected_shipping");
+        assert_eq!(selected.0.load(Ordering::SeqCst), 1);
+        assert_eq!(stale.0.load(Ordering::SeqCst), 0);
 
-        // An explicitly absent individual selection is not replaced by an older
-        // bare provider when a full Cart runtime was not installed.
-        let absent = HostRuntimeContext::new(db.clone())
-            .with_shared_value(policy)
-            .with_shared_value(tax.clone())
-            .with_shared_value::<Option<rustok_cart::CartRegionTaxPolicyRuntime>>(None)
-            .with_shared_value::<Option<Arc<dyn TaxCalculationPort>>>(None);
-        let missing = StorefrontCheckoutRuntime::from_host_shipping_option_reader(&absent, events)
-            .cart_shipping_runtime();
-        assert!(!Arc::ptr_eq(&missing.tax_calculation_port(), &tax));
-        assert_eq!(
-            missing
-                .region_tax_policy()
-                .read_in(&tx, context, request)
-                .await
-                .unwrap_err()
-                .code,
-            "cart.region_policy_unavailable"
-        );
-        tx.rollback().await.unwrap();
+        let host = host.with_shared_value::<Option<ShippingOptionReadBinding>>(None);
+        let checkout = StorefrontCheckoutRuntime::from_host_shipping_option_reader(&host, events);
+        let error = checkout
+            .selected_shipping_option_read_port()
+            .read_shipping_option_projection(context, request)
+            .await
+            .unwrap_err();
+        assert_eq!(error.kind, PortErrorKind::Unavailable);
+        assert_eq!(error.code, "fulfillment.shipping_option_read_unavailable");
+        assert_eq!(selected.0.load(Ordering::SeqCst), 1);
+        assert_eq!(stale.0.load(Ordering::SeqCst), 0);
     }
 }

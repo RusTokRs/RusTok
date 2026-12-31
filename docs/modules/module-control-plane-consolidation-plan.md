@@ -4722,7 +4722,7 @@ uses an explicit UI trust boundary.
   rather than arbitrary JSON or executable host metadata; result/error
   presentation remains a host responsibility over canonical binding outcomes.
 - [x] Define one framework-neutral UI contribution schema and validate it with
-  bundled JSON Schema. `rustok-modules/contracts/ui-contribution.schema.json`
+  bundled JSON Schema. `rustok-modules/ports/contracts/ui-contribution.schema.json`
   is validated at descriptor admission in addition to strict typed decoding.
   The contract has no component source, markup, CSS, URL, iframe, query,
   authentication, or module-controlled locale fallback field. Leptos, Next,

@@ -17,7 +17,7 @@
 - Internationalization via `rustok-ui-i18n` with package-owned translations (`en`, `ru`).
 
 ## Domain Collaborations
-- Collaborates with `rustok-cart` for cart state snapshots and repricing on change.
+- Collaborates through the Cart-owned `rustok-cart-storefront` transport for cart state snapshots and repricing on change; no direct dependency on native Cart.
 - Collaborates with `rustok-pricing` for real-time tier and price list recalculation.
 - Cooperates with `rustok-fulfillment` for shipping options and delivery selection.
 - Coordinates with `rustok-payment-storefront` for payment collections.

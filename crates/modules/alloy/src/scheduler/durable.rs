@@ -513,8 +513,25 @@ mod tests {
                 .completed_at
                 .is_none()
         );
-        let migration = crate::migrations::migrations().pop().unwrap();
-        assert!(migration.down(&SchemaManager::new(&db)).await.is_err());
+        let migration = crate::migrations::migrations()
+            .into_iter()
+            .find(|migration| migration.name() == "m20261223_000012_add_alloy_cron_cursor")
+            .expect("cron cursor migration");
+        let error = migration
+            .down(&SchemaManager::new(&db))
+            .await
+            .expect_err("pending dispatch must block rollback");
+        assert_eq!(
+            error.to_string(),
+            sea_orm::DbErr::Custom("Alloy cron has unresolved execution claims".into()).to_string()
+        );
+        let retained = cursor::Entity::find_by_id((script.tenant_id, script.id))
+            .one(&db)
+            .await
+            .unwrap()
+            .expect("unresolved fence survives refused rollback");
+        assert_eq!(retained.execution_id, id);
+        assert!(retained.completed_at.is_none());
     }
 
     #[tokio::test]

@@ -30,6 +30,8 @@ pub const RUNTIME_DEPENDENCIES: &[&str] = &[
 ];
 
 #[cfg(feature = "server")]
+pub mod cart_promotion_runtime;
+#[cfg(feature = "server")]
 pub mod collection_membership;
 #[cfg(feature = "server")]
 mod collection_translation_changes;

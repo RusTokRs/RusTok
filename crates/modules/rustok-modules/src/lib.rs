@@ -5,7 +5,6 @@ pub mod module;
 #[cfg(test)]
 mod contract_tests;
 
-mod artifact;
 mod artifact_capability_router;
 mod artifact_cas;
 mod artifact_node_reconciliation;
@@ -368,22 +367,6 @@ pub use wave_rollout::{
     WaveRolloutCoordinator, WaveRolloutError, WaveRolloutState,
 };
 
-pub use artifact::{
-    ArtifactDataIndexField, ArtifactDataIndexValueType, ArtifactLocalizationCatalog,
-    ArtifactModuleKind, ArtifactOrigin, ArtifactPayloadKind, ArtifactPermissionDescriptor,
-    ArtifactPersistenceContract, ArtifactRelease, ArtifactReleaseDraft, ArtifactReleaseRef,
-    ArtifactSchemaDocument, ArtifactSourceLineage, ArtifactUiAuditPolicy, ArtifactUiContribution,
-    ArtifactUiContributionContent, ArtifactUiProjectionError,
-    MAX_MODULE_ARTIFACT_SOURCE_MANIFEST_BYTES, MODULE_ARTIFACT_DESCRIPTOR_SCHEMA_VERSION,
-    MODULE_ARTIFACT_RHAI_SOURCE_MEDIA_TYPE, MODULE_ARTIFACT_SIDECAR_MEDIA_TYPE,
-    MODULE_ARTIFACT_SOURCE_MANIFEST_FILE, MODULE_ARTIFACT_STATIC_PROMOTION_MEDIA_TYPE,
-    MODULE_ARTIFACT_WASM_COMPONENT_MEDIA_TYPE, ModuleArtifactDescriptor, ModuleArtifactError,
-    ModuleArtifactSourceManifest, ModuleArtifactSourceManifestError, ModuleBindingIdempotency,
-    ModuleDependencyConstraint, ModuleHttpBinding, ModuleHttpMethod, ModuleHttpStreamingPolicy,
-    ModuleRuntimeBinding, ModuleRuntimeBindingKind, ModuleScheduleBinding,
-    ModuleScheduleDeduplication, ModuleScheduleMisfirePolicy, ModuleScheduleOverlapPolicy,
-    canonical_artifact_descriptor_digest, canonical_schema_digest, schedule_binding_digest,
-};
 pub use artifact_capability_router::{
     ArtifactCapabilityBrokerResolver, ArtifactCapabilityBrokerResolverRouter,
     ArtifactCapabilityExecution, ArtifactCapabilityScope, ArtifactSqlEffectAuthorizer,
@@ -855,6 +838,22 @@ pub use runtime_handles::{
     SharedArtifactDeliveryTenantSource,
 };
 pub use rustok_build_source::SourceTreeFile;
+pub use rustok_modules_ports::{
+    ArtifactDataIndexField, ArtifactDataIndexValueType, ArtifactLocalizationCatalog,
+    ArtifactModuleKind, ArtifactOrigin, ArtifactPayloadKind, ArtifactPermissionDescriptor,
+    ArtifactPersistenceContract, ArtifactRelease, ArtifactReleaseDraft, ArtifactReleaseRef,
+    ArtifactSchemaDocument, ArtifactSourceLineage, ArtifactUiAuditPolicy, ArtifactUiContribution,
+    ArtifactUiContributionContent, ArtifactUiProjectionError,
+    MAX_MODULE_ARTIFACT_SOURCE_MANIFEST_BYTES, MODULE_ARTIFACT_DESCRIPTOR_SCHEMA_VERSION,
+    MODULE_ARTIFACT_RHAI_SOURCE_MEDIA_TYPE, MODULE_ARTIFACT_SIDECAR_MEDIA_TYPE,
+    MODULE_ARTIFACT_SOURCE_MANIFEST_FILE, MODULE_ARTIFACT_STATIC_PROMOTION_MEDIA_TYPE,
+    MODULE_ARTIFACT_WASM_COMPONENT_MEDIA_TYPE, ModuleArtifactDescriptor, ModuleArtifactError,
+    ModuleArtifactSourceManifest, ModuleArtifactSourceManifestError, ModuleBindingIdempotency,
+    ModuleDependencyConstraint, ModuleHttpBinding, ModuleHttpMethod, ModuleHttpStreamingPolicy,
+    ModuleRuntimeBinding, ModuleRuntimeBindingKind, ModuleScheduleBinding,
+    ModuleScheduleDeduplication, ModuleScheduleMisfirePolicy, ModuleScheduleOverlapPolicy,
+    canonical_artifact_descriptor_digest, canonical_schema_digest, schedule_binding_digest,
+};
 pub use schedule_delivery::{
     ARTIFACT_SCHEDULE_DELIVERY_WORKER, ArtifactScheduleDeliveryConfig,
     ArtifactScheduleDeliveryError, ArtifactScheduleDeliveryOutcome,

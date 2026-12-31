@@ -34,7 +34,7 @@ const files = commerceDomainModules.flatMap((module) => {
   'crates/modules/rustok-commerce/src/storefront_checkout_runtime.rs',
   'crates/modules/rustok-commerce/src/controllers/store/products.rs',
   'crates/modules/rustok-commerce/src/graphql/mutations/pricing.rs',
-  'crates/modules/rustok-commerce/admin/src/transport/native_server_adapter.rs',
+  'crates/modules/rustok-commerce/admin/src/transport/native_server_adapter_ssr.rs',
   'crates/modules/rustok-commerce/src/storefront_checkout_pricing.rs',
   'crates/modules/rustok-commerce/src/graphql/mutations/helpers.rs',
   'crates/modules/rustok-commerce/src/controllers/store/mod.rs',

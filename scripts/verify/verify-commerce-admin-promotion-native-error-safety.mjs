@@ -105,7 +105,7 @@ for (const marker of [
   ".with_idempotency_key(correlation_id.to_string())",
   "fn promotion_port_error(",
   'owner = "rustok_cart.promotion"',
-  "ServerFnError::new(error.message)",
+  "public_promotion_error_message(&error)",
 ]) {
   assertContains(safeAdapter, marker, `${safeAdapterPath}: missing preserved or safe promotion marker ${marker}`);
 }
@@ -171,7 +171,7 @@ for (const marker of [
   "locale_length = ?request_facts.locale_length",
   "effective_locale_length",
   "effective_channel_present",
-  "public_code = %error.code",
+  "owner_code_length = error.code.chars().count()",
   "error_kind = ?error.kind",
   "retryable = error.retryable",
   "PortErrorKind::Unavailable",
@@ -179,7 +179,7 @@ for (const marker of [
   "PortErrorKind::InvariantViolation",
   "tracing::error!",
   "tracing::warn!",
-  "ServerFnError::new(error.message)",
+  "public_promotion_error_message(&error)",
 ]) {
   assertContains(portErrorBody, marker, `${safeAdapterPath}: promotion owner mapper missing ${marker}`);
 }

@@ -142,20 +142,34 @@ pub async fn complete_storefront_checkout_input(
         auth.as_ref(),
         &idempotency_key,
     );
-    let admitted = runtime
-        .cart_shipping_runtime()
-        .admit_storefront_checkout_cart(runtime.db_clone(), cart_port_context.clone(), cart_id)
-        .await
-        .map_err(|error| {
-            map_owner_port_error(
-                &cart_port_context,
-                STOREFRONT_STAGED_CHECKOUT_CART_OWNER,
-                "read_storefront_cart",
-                error,
-                StorefrontStagedCheckoutRuntimeError::CartAccess,
-            )
-        })?;
+    let admission = runtime
+        .selected_cart_checkout_admission()
+        .ok_or(StorefrontStagedCheckoutRuntimeError::TemporarilyUnavailable)?;
+    let admitted = tokio::time::timeout(
+        Duration::from_millis(cart_port_context.deadline_ms.unwrap_or_default()),
+        admission.admit_storefront_checkout_cart(cart_port_context.clone(), cart_id),
+    )
+    .await
+    .map_err(|_| {
+        PortError::timeout(
+            "cart.checkout_admission_timeout",
+            "Cart checkout admission deadline exceeded",
+        )
+    })
+    .and_then(|result| result)
+    .map_err(|error| {
+        map_owner_port_error(
+            &cart_port_context,
+            STOREFRONT_STAGED_CHECKOUT_CART_OWNER,
+            "read_storefront_cart",
+            error,
+            StorefrontStagedCheckoutRuntimeError::CartAccess,
+        )
+    })?;
     let cart = admitted.cart();
+    if cart.tenant_id != tenant_id || cart.id != cart_id {
+        return Err(StorefrontStagedCheckoutRuntimeError::CartAccess);
+    }
 
     if checkout_input
         .locale
@@ -214,6 +228,9 @@ pub async fn complete_storefront_checkout_input(
         },
         pricing_resolver,
     );
+    if cart_binding.atomic.handle.cart_id() != cart_id {
+        return Err(StorefrontStagedCheckoutRuntimeError::CheckoutFailed);
+    }
     let (
         Some(inventory),
         Some(product_catalog_read_port),
@@ -255,8 +272,8 @@ pub async fn complete_storefront_checkout_input(
         inventory.availability_port(),
         product_catalog_read_port,
         cart_binding.marketplace_snapshot_read_port,
+        runtime.selected_shipping_option_read_port(),
     )
-    .with_shipping_option_read_port(runtime.cart_shipping_runtime().reader())
     .with_stored_channel_admission(runtime.stored_channel_admission());
     let pipeline = crate::CheckoutStagePipeline::new(
         runtime.db_clone(),

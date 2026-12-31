@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use ::rustok_api::{PortActorKind, PortContext, PortError, PortErrorKind};
 use ::rustok_cart_ports::CartStorefrontPort as OwnerCartStorefrontPort;
-use ::rustok_cart_ports::CartStorefrontReadRequest;
+use ::rustok_cart_ports::{CartStorefrontReadRequest, validate_cart_storefront_response};
 use ::uuid::Uuid;
 
 use super::super::query_error_boundary::{BoundaryError, QueryGraphqlMessage};
@@ -248,11 +248,17 @@ impl CartStorefrontQueryPort {
         &self,
         context: PortContext,
         request: CartStorefrontReadRequest,
-    ) -> Result<::rustok_cart::CartResponse, CartQueryPortError> {
+    ) -> Result<::rustok_cart_ports::CartResponse, CartQueryPortError> {
         let diagnostic_context = CartQueryDiagnosticContext::new(&context, &request.cart_id);
+        let expected_cart_id = request.cart_id;
+        let scope = context.clone();
         self.inner
             .read_storefront_cart(context, request)
             .await
+            .and_then(|cart| {
+                validate_cart_storefront_response(&scope, Some(expected_cart_id), &cart)?;
+                Ok(cart)
+            })
             .map_err(|error| CartQueryPortError::new(error, diagnostic_context))
     }
 }

@@ -15,7 +15,7 @@ rustdoc-args = ["--cfg", "docsrs"]
 [features]
 default = []
 hydrate = ["leptos/hydrate"]
-ssr = ["dep:tokio", "leptos/ssr", "dep:leptos_axum", "dep:rustok-cart", "dep:rustok-commerce", "dep:rustok-inventory", "dep:rustok-pricing", "dep:rustok-region", "rustok-api/server"]
+ssr = ["dep:tokio", "leptos/ssr", "dep:leptos_axum", "dep:rustok-commerce", "dep:rustok-inventory", "dep:rustok-pricing", "dep:rustok-region", "rustok-api/server"]
 
 [dependencies]
 rustok-ui.workspace = true
@@ -29,7 +29,6 @@ rustok-api = { workspace = true, default-features = false }
 
 rustok-ui-i18n.workspace = true
 rustok-cart-storefront.workspace = true
-rustok-cart = { workspace = true, optional = true }
 rustok-commerce = { workspace = true, optional = true, features = ["server"] }
 rustok-inventory = { workspace = true, optional = true }
 rustok-pricing = { workspace = true, optional = true }

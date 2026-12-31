@@ -1,10 +1,9 @@
 use async_trait::async_trait;
-use rust_decimal::Decimal;
 use rustok_api::{
     PLATFORM_FALLBACK_LOCALE, PortActor, PortCallPolicy, PortContext, PortError, PortErrorKind,
     normalize_locale_tag,
 };
-use sea_orm::DatabaseConnection;
+use rustok_cart_ports::AtomicCartCheckoutPricingResolver;
 use std::{
     sync::{Arc, Mutex},
     time::Duration,
@@ -17,43 +16,12 @@ use crate::checkout_snapshot::{
 };
 use crate::{
     CartCheckoutLifecycleRequest, CartCheckoutPort, CartCheckoutSnapshotRequest,
-    CartContextUpdateRequest, CartError, CartPricingAdjustmentUpdate, CartResponse, CartService,
-    CartStatus,
+    CartContextUpdateRequest, CartError, CartResponse, CartService, CartStatus,
 };
 
 const CHECKOUT_PRICING_CHANGED_PREFIX: &str = "checkout pricing snapshot changed:";
 
 type PreparedState = Arc<Mutex<Option<PreparedCartCheckoutSnapshot>>>;
-
-#[derive(Clone, Debug)]
-pub struct CartCheckoutLineItemPricingUpdate {
-    pub line_item_id: Uuid,
-    pub variant_id: Uuid,
-    pub quantity: i32,
-    pub unit_price: Decimal,
-    pub pricing_adjustment: Option<CartPricingAdjustmentUpdate>,
-}
-
-#[derive(Clone, Debug)]
-pub struct CartCheckoutPricingPlan {
-    pub currency_code: String,
-    pub effective_region_id: Option<Uuid>,
-    pub cart_channel_id: Option<Uuid>,
-    pub cart_channel_slug: Option<String>,
-    pub line_items: Vec<CartCheckoutLineItemPricingUpdate>,
-}
-
-/// Consumer-owned read boundary used by the cart checkout owner after the
-/// durable operation lease exists but before the cart compare-and-set lock.
-#[async_trait]
-pub trait AtomicCartCheckoutPricingResolver: Send + Sync {
-    async fn resolve_checkout_pricing(
-        &self,
-        tenant_id: Uuid,
-        cart: &CartResponse,
-        request: &PrepareCartCheckoutSnapshotRequest,
-    ) -> Result<CartCheckoutPricingPlan, PortError>;
-}
 
 /// Request-scoped adapter that preserves the existing `CartCheckoutPort`
 /// protocol while deferring persistence until the durable orchestration claim.
@@ -67,16 +35,16 @@ struct AtomicCartCheckoutPort {
 /// prepare command after the operation lease is claimed and before any order or
 /// provider side effect is allowed.
 #[derive(Clone)]
-pub(crate) struct AtomicCartCheckoutHandle {
+pub(crate) struct NativeAtomicCartCheckoutHandle {
     service: Arc<CartService>,
     prepare_request: PrepareCartCheckoutSnapshotRequest,
     pricing_resolver: Option<Arc<dyn AtomicCartCheckoutPricingResolver>>,
     prepared_state: PreparedState,
 }
 
-pub(crate) struct AtomicCartCheckoutBinding {
+pub(crate) struct NativeAtomicCartCheckoutBinding {
     pub port: Arc<dyn CartCheckoutPort>,
-    pub handle: AtomicCartCheckoutHandle,
+    pub handle: NativeAtomicCartCheckoutHandle,
 }
 
 impl AtomicCartCheckoutPort {
@@ -103,11 +71,7 @@ impl AtomicCartCheckoutPort {
     }
 }
 
-impl AtomicCartCheckoutHandle {
-    pub(crate) fn service(&self) -> CartService {
-        (*self.service).clone()
-    }
-
+impl NativeAtomicCartCheckoutHandle {
     pub fn cart_id(&self) -> Uuid {
         self.prepare_request.cart_id
     }
@@ -208,26 +172,11 @@ impl AtomicCartCheckoutHandle {
     }
 }
 
-pub(crate) fn bind_in_process_atomic_cart_checkout(
-    db: DatabaseConnection,
-    prepare_request: PrepareCartCheckoutSnapshotRequest,
-) -> AtomicCartCheckoutBinding {
-    bind_atomic_cart_checkout(CartService::new(db), prepare_request, None)
-}
-
-pub(crate) fn bind_in_process_atomic_cart_checkout_with_pricing(
-    service: CartService,
-    prepare_request: PrepareCartCheckoutSnapshotRequest,
-    pricing_resolver: Arc<dyn AtomicCartCheckoutPricingResolver>,
-) -> AtomicCartCheckoutBinding {
-    bind_atomic_cart_checkout(service, prepare_request, Some(pricing_resolver))
-}
-
 pub(crate) fn bind_atomic_cart_checkout(
     service: CartService,
     prepare_request: PrepareCartCheckoutSnapshotRequest,
     pricing_resolver: Option<Arc<dyn AtomicCartCheckoutPricingResolver>>,
-) -> AtomicCartCheckoutBinding {
+) -> NativeAtomicCartCheckoutBinding {
     let service = Arc::new(service);
     let prepared_state = Arc::new(Mutex::new(None));
     let port = Arc::new(AtomicCartCheckoutPort {
@@ -235,14 +184,14 @@ pub(crate) fn bind_atomic_cart_checkout(
         prepare_request: prepare_request.clone(),
         prepared_state: prepared_state.clone(),
     });
-    let handle = AtomicCartCheckoutHandle {
+    let handle = NativeAtomicCartCheckoutHandle {
         service,
         prepare_request,
         pricing_resolver,
         prepared_state,
     };
 
-    AtomicCartCheckoutBinding { port, handle }
+    NativeAtomicCartCheckoutBinding { port, handle }
 }
 
 #[async_trait]

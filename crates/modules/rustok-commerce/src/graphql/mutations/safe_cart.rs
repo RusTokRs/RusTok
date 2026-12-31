@@ -132,6 +132,7 @@ mod cart_storefront_owner_boundary {
         CartContextUpdateRequest, CartStorefrontAddLineItemRequest, CartStorefrontCreateRequest,
         CartStorefrontLineItemPricingRequest, CartStorefrontPort, CartStorefrontReadRequest,
         CartStorefrontRemoveLineItemRequest, CartStorefrontRepriceRequest,
+        validate_cart_storefront_response,
     };
     use rustok_api::{PortActorKind, PortContext, PortError};
 
@@ -262,9 +263,14 @@ mod cart_storefront_owner_boundary {
             &self,
             context: PortContext,
             request: CartStorefrontReadRequest,
-        ) -> Result<::rustok_cart::CartResponse, PortError> {
+        ) -> Result<::rustok_cart_ports::CartResponse, PortError> {
             let error_context = context.clone();
+            let expected_cart_id = Some(request.cart_id);
             let result = self.inner.read_storefront_cart(context, request).await;
+            let result = result.and_then(|cart| {
+                validate_cart_storefront_response(&error_context, expected_cart_id, &cart)?;
+                Ok(cart)
+            });
             retain_cart_owner_context(&error_context, "read_storefront_cart", result)
         }
 
@@ -272,9 +278,21 @@ mod cart_storefront_owner_boundary {
             &self,
             context: PortContext,
             request: CartStorefrontCreateRequest,
-        ) -> Result<::rustok_cart::CartResponse, PortError> {
+        ) -> Result<::rustok_cart_ports::CartResponse, PortError> {
             let error_context = context.clone();
+            let expected_cart_id = None;
+            let expected_customer = request.input.customer_id;
             let result = self.inner.create_storefront_cart(context, request).await;
+            let result = result.and_then(|cart| {
+                validate_cart_storefront_response(&error_context, expected_cart_id, &cart)?;
+                if cart.customer_id != expected_customer {
+                    return Err(PortError::invariant_violation(
+                        "cart.storefront_customer_mismatch",
+                        "Cart owner returned an unrelated customer",
+                    ));
+                }
+                Ok(cart)
+            });
             retain_cart_owner_context(&error_context, "create_storefront_cart", result)
         }
 
@@ -282,9 +300,14 @@ mod cart_storefront_owner_boundary {
             &self,
             context: PortContext,
             request: CartStorefrontAddLineItemRequest,
-        ) -> Result<::rustok_cart::CartResponse, PortError> {
+        ) -> Result<::rustok_cart_ports::CartResponse, PortError> {
             let error_context = context.clone();
+            let expected_cart_id = Some(request.cart_id);
             let result = self.inner.add_storefront_line_item(context, request).await;
+            let result = result.and_then(|cart| {
+                validate_cart_storefront_response(&error_context, expected_cart_id, &cart)?;
+                Ok(cart)
+            });
             retain_cart_owner_context(&error_context, "add_storefront_line_item", result)
         }
 
@@ -292,9 +315,14 @@ mod cart_storefront_owner_boundary {
             &self,
             context: PortContext,
             request: CartContextUpdateRequest,
-        ) -> Result<::rustok_cart::CartResponse, PortError> {
+        ) -> Result<::rustok_cart_ports::CartResponse, PortError> {
             let error_context = context.clone();
+            let expected_cart_id = Some(request.cart_id);
             let result = self.inner.update_storefront_context(context, request).await;
+            let result = result.and_then(|cart| {
+                validate_cart_storefront_response(&error_context, expected_cart_id, &cart)?;
+                Ok(cart)
+            });
             retain_cart_owner_context(&error_context, "update_storefront_context", result)
         }
 
@@ -302,12 +330,17 @@ mod cart_storefront_owner_boundary {
             &self,
             context: PortContext,
             request: CartStorefrontLineItemPricingRequest,
-        ) -> Result<::rustok_cart::CartResponse, PortError> {
+        ) -> Result<::rustok_cart_ports::CartResponse, PortError> {
             let error_context = context.clone();
+            let expected_cart_id = Some(request.cart_id);
             let result = self
                 .inner
                 .update_storefront_line_item_pricing(context, request)
                 .await;
+            let result = result.and_then(|cart| {
+                validate_cart_storefront_response(&error_context, expected_cart_id, &cart)?;
+                Ok(cart)
+            });
             retain_cart_owner_context(
                 &error_context,
                 "update_storefront_line_item_pricing",
@@ -319,12 +352,17 @@ mod cart_storefront_owner_boundary {
             &self,
             context: PortContext,
             request: CartStorefrontRemoveLineItemRequest,
-        ) -> Result<::rustok_cart::CartResponse, PortError> {
+        ) -> Result<::rustok_cart_ports::CartResponse, PortError> {
             let error_context = context.clone();
+            let expected_cart_id = Some(request.cart_id);
             let result = self
                 .inner
                 .remove_storefront_line_item(context, request)
                 .await;
+            let result = result.and_then(|cart| {
+                validate_cart_storefront_response(&error_context, expected_cart_id, &cart)?;
+                Ok(cart)
+            });
             retain_cart_owner_context(&error_context, "remove_storefront_line_item", result)
         }
 
@@ -332,12 +370,17 @@ mod cart_storefront_owner_boundary {
             &self,
             context: PortContext,
             request: CartStorefrontRepriceRequest,
-        ) -> Result<::rustok_cart::CartResponse, PortError> {
+        ) -> Result<::rustok_cart_ports::CartResponse, PortError> {
             let error_context = context.clone();
+            let expected_cart_id = Some(request.cart_id);
             let result = self
                 .inner
                 .reprice_storefront_line_items(context, request)
                 .await;
+            let result = result.and_then(|cart| {
+                validate_cart_storefront_response(&error_context, expected_cart_id, &cart)?;
+                Ok(cart)
+            });
             retain_cart_owner_context(&error_context, "reprice_storefront_line_items", result)
         }
     }
@@ -615,10 +658,6 @@ mod pricing_read_owner_boundary {
 
 pub(crate) use pricing_read_owner_boundary::contextual_pricing_read_port;
 
-mod rustok_cart_shim {
-    pub(crate) use super::cart_storefront_owner_boundary::contextual_cart_storefront_port;
-}
-
 mod rustok_pricing_shim {
     pub(crate) use super::pricing_read_owner_boundary::contextual_pricing_read_port;
     #[expect(
@@ -635,7 +674,6 @@ mod async_graphql_shim {
 }
 
 use self::async_graphql_shim as async_graphql;
-use self::rustok_cart_shim as rustok_cart;
 use self::rustok_pricing_shim as rustok_pricing;
 
 include!("cart.rs");

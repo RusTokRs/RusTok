@@ -43,7 +43,7 @@ const forbidText = (content, value, label) => {
 const pricingBoundary =
   facade
     .split("mod pricing_read_owner_boundary {")[1]
-    ?.split("mod rustok_cart_shim {")[0] ?? "";
+    ?.split("pub(crate) use pricing_read_owner_boundary::contextual_pricing_read_port;")[0] ?? "";
 
 for (const [value, label] of [
   ["mod pricing_read_owner_boundary {", "pricing owner boundary module"],

@@ -1,0 +1,23 @@
+[package]
+name = "rustok-modules-ports"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Portable immutable artifact contracts for RusToK Modules"
+
+[lints]
+workspace = true
+
+[dependencies]
+chrono.workspace = true
+chrono-tz.workspace = true
+cron = "0.17"
+semver = "1.0"
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+rustok-api.workspace = true
+rustok-sandbox.workspace = true
+jsonschema = { version = "=0.61.2", default-features = false }

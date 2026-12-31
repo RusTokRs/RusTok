@@ -1,6 +1,21 @@
 use super::*;
 use crate::ports::pricing::AsPricingConnection;
 
+// Keep visibility and sorting in SQL without decoding full product metadata for every card.
+#[derive(sea_orm::DerivePartialModel)]
+#[sea_orm(entity = "entities::product::Entity")]
+struct StorefrontCardRow {
+    id: Uuid,
+    status: entities::product::ProductStatus,
+    #[sea_orm(from_expr = "sea_orm::sea_query::Expr::cust(PRIMARY_IMAGE_ID)")]
+    primary_image_id: Option<Uuid>,
+    seller_id: Option<String>,
+    vendor: Option<String>,
+    product_type: Option<String>,
+    created_at: sea_orm::prelude::DateTimeWithTimeZone,
+    published_at: Option<sea_orm::prelude::DateTimeWithTimeZone>,
+}
+
 const MAX_PUBLISHED_PRODUCT_SCAN_LIMIT: u64 = 500;
 const MAX_EMBEDDED_PRICE_PRODUCTS: usize = 256;
 const MAX_EMBEDDED_PRICE_VARIANTS: u64 = 2048;
@@ -432,7 +447,9 @@ impl CatalogService {
                 let per_page = per_page.min(remaining);
                 let from_end = remaining - per_page;
                 let mut continuation = None;
-                let (offset, reverse) = if let Some(window) = publication {
+                let (offset, reverse) = if let Some(window) =
+                    publication.and_then(publication_days::PublicationWindow::bucket)
+                {
                     let seek = window.seek(
                         tx.get_database_backend(),
                         list_query.sort_direction,
@@ -497,6 +514,7 @@ impl CatalogService {
                 let mut products = ordered(query, reverse)
                     .offset(offset)
                     .limit(first)
+                    .into_partial_model::<StorefrontCardRow>()
                     .all(&tx)
                     .await?;
                 if reverse {
@@ -507,6 +525,7 @@ impl CatalogService {
                     products.extend(
                         ordered(next, false)
                             .limit(per_page - first)
+                            .into_partial_model::<StorefrontCardRow>()
                             .all(&tx)
                             .await?,
                     );
@@ -524,42 +543,28 @@ impl CatalogService {
                 .map(|product| product.id)
                 .collect::<Vec<_>>();
 
-            let translations = if product_ids.is_empty() {
+            let CardContent {
+                translations: translations_by_product,
+                tags: tag_attachments,
+            } = load_card_content(&tx, tenant_id, &product_ids, sql_deadline).await?;
+            // Image IDs are selected with the visible rows in this snapshot.
+            // Imageless pages need no additional media query.
+            let image_ids = products
+                .iter()
+                .filter_map(|p| p.primary_image_id)
+                .collect::<Vec<_>>();
+            let images = if image_ids.is_empty() {
                 Vec::new()
             } else {
                 configure_catalog_read_sql(&tx, sql_deadline).await?;
-                entities::product_translation::Entity::find()
-                    .filter(entities::product_translation::Column::TenantId.eq(tenant_id))
-                    .filter(
-                        entities::product_translation::Column::ProductId.is_in(product_ids.clone()),
-                    )
+                entities::product_image::Entity::find()
+                    .filter(entities::product_image::Column::Id.is_in(image_ids))
                     .all(&tx)
                     .await?
             };
-            let mut translations_by_product: HashMap<
-                Uuid,
-                Vec<entities::product_translation::Model>,
-            > = HashMap::new();
-            for translation in translations {
-                translations_by_product
-                    .entry(translation.product_id)
-                    .or_default()
-                    .push(translation);
-            }
-            configure_catalog_read_sql(&tx, sql_deadline).await?;
-            let tag_attachments = self
-                .load_product_tag_attachments(&tx, tenant_id, &product_ids)
-                .await?;
-            let media_summaries = self
-                .load_storefront_product_list_media(
-                    &tx,
-                    tenant_id,
-                    product_ids.as_slice(),
-                    locale,
-                    fallback_locale,
-                    sql_deadline,
-                )
-                .await?;
+            let media_summaries =
+                Self::project_card_images(&tx, images, locale, fallback_locale, sql_deadline)
+                    .await?;
             let price_from_by_product = if let Some(mut prices) = price_snapshot {
                 // Card prices are the same observation used to select the page.
                 product_ids
@@ -633,7 +638,11 @@ impl CatalogService {
             .into_iter()
             .map(|product| {
                 let translation = translations_by_product.get(&product.id).and_then(|items| {
-                    pick_public_product_translation(items.as_slice(), locale, fallback_locale)
+                    let (exact, default) =
+                        helpers::public_translation_rows(items, locale, fallback_locale, |row| {
+                            &row.locale
+                        });
+                    exact.or(default)
                 });
                 StorefrontProductListItem {
                     id: product.id,
@@ -1019,6 +1028,86 @@ pub(super) fn storefront_price_membership(
     }
 }
 
+struct CardCopy {
+    locale: String,
+    title: String,
+    handle: String,
+}
+
+#[derive(Default)]
+struct CardContent {
+    translations: HashMap<Uuid, Vec<CardCopy>>,
+    tags: Vec<entities::product_tag::Model>,
+}
+
+// Both relations are scoped by the same tenant and bounded page. UNION ALL
+// preserves each attachment once, without multiplying tags by locale count.
+async fn load_card_content(
+    tx: &sea_orm::DatabaseTransaction,
+    tenant_id: Uuid,
+    ids: &[Uuid],
+    deadline: Option<std::time::Instant>,
+) -> CommerceResult<CardContent> {
+    use sea_orm::{DbBackend, DbErr};
+    let mut content = CardContent::default();
+    if ids.is_empty() {
+        return Ok(content);
+    }
+    let backend = tx.get_database_backend();
+    let prefix = match backend {
+        DbBackend::Postgres => "$",
+        DbBackend::Sqlite => "?",
+        _ => return Err(DbErr::Custom("Unsupported catalog backend".into()).into()),
+    };
+    let keys = (2..=ids.len() + 1)
+        .map(|i| format!("{prefix}{i}"))
+        .collect::<Vec<_>>()
+        .join(",");
+    let scope = format!("tenant_id = {prefix}1 AND product_id IN ({keys})");
+    let sql = format!(
+        r#"
+        SELECT product_id, locale, title, handle, NULL AS term_id, NULL AS created_at
+        FROM product_translations WHERE {scope}
+        UNION ALL
+        SELECT product_id, NULL, NULL, NULL, term_id, created_at
+        FROM product_tags WHERE {scope}
+        ORDER BY product_id, created_at"#
+    );
+    let values = std::iter::once(tenant_id)
+        .chain(ids.iter().copied())
+        .map(sea_orm::Value::from);
+    configure_catalog_read_sql(tx, deadline).await?;
+    for row in tx
+        .query_all_raw(Statement::from_sql_and_values(backend, sql, values))
+        .await?
+    {
+        let product_id = row.try_get("", "product_id")?;
+        if let Some(term_id) = row.try_get::<Option<Uuid>>("", "term_id")? {
+            content.tags.push(entities::product_tag::Model {
+                tenant_id,
+                product_id,
+                term_id,
+                created_at: row.try_get("", "created_at")?,
+            });
+        } else {
+            content
+                .translations
+                .entry(product_id)
+                .or_default()
+                .push(CardCopy {
+                    locale: row.try_get("", "locale")?,
+                    title: row.try_get("", "title")?,
+                    handle: row.try_get("", "handle")?,
+                });
+        }
+    }
+    Ok(content)
+}
+
+const PRIMARY_IMAGE_ID: &str = "(SELECT candidate.id FROM product_images AS candidate
+    WHERE candidate.product_id = products.id
+    ORDER BY candidate.position ASC, candidate.id ASC LIMIT 1)";
+
 fn storefront_primary_images_query(
     tenant_id: Uuid,
     product_ids: &[Uuid],
@@ -1028,11 +1117,7 @@ fn storefront_primary_images_query(
     // Start from the bounded page of parent products. Each parent contributes
     // at most one image ID, using the existing (product_id, position) index.
     let primary_ids = Query::select()
-        .expr(Expr::cust(
-            "(SELECT candidate.id FROM product_images AS candidate
-              WHERE candidate.product_id = products.id
-              ORDER BY candidate.position ASC, candidate.id ASC LIMIT 1)",
-        ))
+        .expr(Expr::cust(PRIMARY_IMAGE_ID))
         .from(entities::product::Entity)
         .and_where(entities::product::Column::TenantId.eq(tenant_id))
         .and_where(entities::product::Column::Id.is_in(product_ids.iter().copied()))
@@ -1230,6 +1315,16 @@ impl CatalogService {
         let images = storefront_primary_images_query(tenant_id, product_ids)
             .all(conn)
             .await?;
+        Self::project_card_images(conn, images, locale, fallback_locale, sql_deadline).await
+    }
+
+    async fn project_card_images(
+        conn: &impl ConnectionTrait,
+        images: Vec<entities::product_image::Model>,
+        locale: &str,
+        fallback_locale: &str,
+        sql_deadline: Option<std::time::Instant>,
+    ) -> CommerceResult<HashMap<Uuid, StorefrontProductListImage>> {
         let image_ids = images.iter().map(|image| image.id).collect::<Vec<_>>();
         let translations = if image_ids.is_empty() {
             Vec::new()
