@@ -255,8 +255,8 @@ pub struct GqlArtifactReleaseRef {
     pub digest: String,
 }
 
-impl From<rustok_modules::ArtifactReleaseRef> for GqlArtifactReleaseRef {
-    fn from(release: rustok_modules::ArtifactReleaseRef) -> Self {
+impl From<rustok_modules_ports::ArtifactReleaseRef> for GqlArtifactReleaseRef {
+    fn from(release: rustok_modules_ports::ArtifactReleaseRef) -> Self {
         Self {
             slug: release.slug,
             version: release.version,

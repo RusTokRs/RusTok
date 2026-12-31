@@ -2373,6 +2373,26 @@ async fn planless_checkout_refuses_new_price_basis_and_locked_snapshot_prepare_n
         rustok_api::PortErrorKind::Conflict
     );
     let adopted = binding.handle.prepare(cart.tenant_id, true).await.unwrap();
+    rustok_cart_ports::validate_atomic_checkout_snapshot(&adopted, cart.tenant_id, cart.id)
+        .unwrap();
+    let mut substituted = adopted.clone();
+    substituted.cart.id = Uuid::new_v4();
+    assert_eq!(
+        rustok_cart_ports::validate_atomic_checkout_snapshot(&substituted, cart.tenant_id, cart.id)
+            .unwrap_err()
+            .code,
+        "cart.atomic_checkout_snapshot_mismatch"
+    );
+    let mut inconsistent = adopted.clone();
+    inconsistent.locked = false;
+    assert!(
+        rustok_cart_ports::validate_atomic_checkout_snapshot(
+            &inconsistent,
+            cart.tenant_id,
+            cart.id
+        )
+        .is_err()
+    );
     assert_eq!(adopted.status, "checking_out");
     assert_eq!(adopted.cart.locale_code, cart.locale_code);
     assert_eq!(

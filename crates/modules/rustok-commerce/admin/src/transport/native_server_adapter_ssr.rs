@@ -445,7 +445,7 @@ fn promotion_port_error(
                 locale_length = ?request_facts.locale_length,
                 effective_locale_length,
                 effective_channel_present,
-                public_code = %error.code,
+                owner_code_length = error.code.chars().count(),
                 public_message_present,
                 public_message_length,
                 error_kind = ?error.kind,
@@ -476,7 +476,7 @@ fn promotion_port_error(
                 locale_length = ?request_facts.locale_length,
                 effective_locale_length,
                 effective_channel_present,
-                public_code = %error.code,
+                owner_code_length = error.code.chars().count(),
                 public_message_present,
                 public_message_length,
                 error_kind = ?error.kind,
@@ -487,7 +487,9 @@ fn promotion_port_error(
         }
     }
 
-    ServerFnError::new(error.message)
+    ServerFnError::new(
+        rustok_commerce::cart_promotion_runtime::public_promotion_error_message(&error),
+    )
 }
 
 fn cart_promotion_request(
@@ -495,30 +497,34 @@ fn cart_promotion_request(
     payload: &CommerceCartPromotionDraft,
     line_item_id: Option<uuid::Uuid>,
     metadata: serde_json::Value,
-) -> Result<rustok_cart::CartPromotionRequest, ServerFnError> {
+) -> Result<rustok_cart_ports::CartPromotionRequest, ServerFnError> {
     let source_id = normalize_source_id(&payload.source_id)?;
     let (kind, amount) = match &payload.kind {
         CommerceCartPromotionKind::PercentageDiscount => {
             ensure_unused_decimal(&payload.amount, "amount")?;
             (
-                rustok_cart::CartPromotionKindRequest::PercentageDiscount,
+                rustok_cart_ports::CartPromotionKindRequest::PercentageDiscount,
                 parse_required_decimal(&payload.discount_percent, "discount_percent")?,
             )
         }
         CommerceCartPromotionKind::FixedDiscount => {
             ensure_unused_decimal(&payload.discount_percent, "discount_percent")?;
             (
-                rustok_cart::CartPromotionKindRequest::FixedDiscount,
+                rustok_cart_ports::CartPromotionKindRequest::FixedDiscount,
                 parse_required_decimal(&payload.amount, "amount")?,
             )
         }
     };
     let scope = match &payload.scope {
-        CommerceCartPromotionScope::Cart => rustok_cart::CartPromotionScopeRequest::Cart,
-        CommerceCartPromotionScope::LineItem => rustok_cart::CartPromotionScopeRequest::LineItem,
-        CommerceCartPromotionScope::Shipping => rustok_cart::CartPromotionScopeRequest::Shipping,
+        CommerceCartPromotionScope::Cart => rustok_cart_ports::CartPromotionScopeRequest::Cart,
+        CommerceCartPromotionScope::LineItem => {
+            rustok_cart_ports::CartPromotionScopeRequest::LineItem
+        }
+        CommerceCartPromotionScope::Shipping => {
+            rustok_cart_ports::CartPromotionScopeRequest::Shipping
+        }
     };
-    Ok(rustok_cart::CartPromotionRequest {
+    Ok(rustok_cart_ports::CartPromotionRequest {
         cart_id,
         line_item_id,
         scope,
@@ -546,30 +552,42 @@ async fn preview_cart_promotion_native_with_context(
         "orders:read required",
     )?;
 
+    if !tenant.is_active
+        || tenant.id.is_nil()
+        || auth.user_id.is_nil()
+        || auth.tenant_id != tenant.id
+        || request_context.is_some_and(|request| {
+            request.tenant_id != tenant.id
+                || request
+                    .user_id
+                    .is_some_and(|user_id| user_id != auth.user_id)
+        })
+    {
+        return Err(ServerFnError::new(
+            "Commerce promotion tenant/actor context is invalid",
+        ));
+    }
     let cart_id = parse_cart_id(&cart_id)?;
     let line_item_id = parse_optional_line_item_id(&payload.line_item_id, &payload.scope)?;
     let request = cart_promotion_request(cart_id, &payload, line_item_id, serde_json::Value::Null)?;
-    let preview = app_ctx
-        .shared_get::<rustok_cart::CartShippingRuntime>()
-        .unwrap_or_default()
-        .promotion_port(app_ctx.db_clone())
-        .read_cart_promotion_preview(
-            cart_promotion_port_context(tenant, auth, request_context, correlation_id, false),
-            request,
+    let preview = rustok_commerce::cart_promotion_runtime::read_cart_promotion_preview(
+        rustok_commerce::graphql_runtime::selected_cart_promotion_from_host(app_ctx),
+        cart_promotion_port_context(tenant, auth, request_context, correlation_id, false),
+        request,
+    )
+    .await
+    .map_err(|error| {
+        promotion_port_error(
+            error,
+            PREVIEW_CART_PROMOTION_OPERATION,
+            "read_cart_promotion_preview",
+            correlation_id,
+            tenant,
+            auth,
+            request_context,
+            cart_id,
         )
-        .await
-        .map_err(|error| {
-            promotion_port_error(
-                error,
-                PREVIEW_CART_PROMOTION_OPERATION,
-                "read_cart_promotion_preview",
-                correlation_id,
-                tenant,
-                auth,
-                request_context,
-                cart_id,
-            )
-        })?;
+    })?;
 
     Ok(map_cart_promotion_preview(payload.scope, preview))
 }
@@ -591,31 +609,43 @@ async fn apply_cart_promotion_native_with_context(
         "orders:update required",
     )?;
 
+    if !tenant.is_active
+        || tenant.id.is_nil()
+        || auth.user_id.is_nil()
+        || auth.tenant_id != tenant.id
+        || request_context.is_some_and(|request| {
+            request.tenant_id != tenant.id
+                || request
+                    .user_id
+                    .is_some_and(|user_id| user_id != auth.user_id)
+        })
+    {
+        return Err(ServerFnError::new(
+            "Commerce promotion tenant/actor context is invalid",
+        ));
+    }
     let cart_id = parse_cart_id(&cart_id)?;
     let line_item_id = parse_optional_line_item_id(&payload.line_item_id, &payload.scope)?;
     let metadata = parse_metadata_json(&payload.metadata_json)?;
     let request = cart_promotion_request(cart_id, &payload, line_item_id, metadata)?;
-    let cart = app_ctx
-        .shared_get::<rustok_cart::CartShippingRuntime>()
-        .unwrap_or_default()
-        .promotion_port(app_ctx.db_clone())
-        .apply_cart_promotion(
-            cart_promotion_port_context(tenant, auth, request_context, correlation_id, true),
-            request,
+    let cart = rustok_commerce::cart_promotion_runtime::apply_cart_promotion(
+        rustok_commerce::graphql_runtime::selected_cart_promotion_from_host(app_ctx),
+        cart_promotion_port_context(tenant, auth, request_context, correlation_id, true),
+        request,
+    )
+    .await
+    .map_err(|error| {
+        promotion_port_error(
+            error,
+            APPLY_CART_PROMOTION_OPERATION,
+            "apply_cart_promotion",
+            correlation_id,
+            tenant,
+            auth,
+            request_context,
+            cart_id,
         )
-        .await
-        .map_err(|error| {
-            promotion_port_error(
-                error,
-                APPLY_CART_PROMOTION_OPERATION,
-                "apply_cart_promotion",
-                correlation_id,
-                tenant,
-                auth,
-                request_context,
-                cart_id,
-            )
-        })?;
+    })?;
 
     Ok(map_cart_snapshot(cart))
 }
@@ -1181,14 +1211,14 @@ async fn cancel_order_change_native_with_context(
 
 fn map_cart_promotion_preview(
     scope: CommerceCartPromotionScope,
-    preview: rustok_cart::services::cart::CartPromotionPreview,
+    preview: rustok_cart_ports::CartPromotionPreview,
 ) -> CommerceCartPromotionPreview {
     CommerceCartPromotionPreview {
         kind: match preview.kind {
-            rustok_cart::services::cart::CartPromotionKind::PercentageDiscount => {
+            rustok_cart_ports::CartPromotionKind::PercentageDiscount => {
                 CommerceCartPromotionKind::PercentageDiscount
             }
-            rustok_cart::services::cart::CartPromotionKind::FixedDiscount => {
+            rustok_cart_ports::CartPromotionKind::FixedDiscount => {
                 CommerceCartPromotionKind::FixedDiscount
             }
         },
@@ -1201,7 +1231,7 @@ fn map_cart_promotion_preview(
     }
 }
 
-fn map_cart_snapshot(cart: rustok_cart::dto::CartResponse) -> CommerceAdminCartSnapshot {
+fn map_cart_snapshot(cart: rustok_cart_ports::CartResponse) -> CommerceAdminCartSnapshot {
     CommerceAdminCartSnapshot {
         id: cart.id.to_string(),
         currency_code: cart.currency_code,
@@ -2043,5 +2073,351 @@ mod tests {
             PortError::not_found("order.not_found", "raw owner secret"),
         );
         assert!(err.to_string().contains("not found"));
+    }
+}
+
+#[cfg(test)]
+mod promotion_tests {
+    use super::*;
+    use rustok_api::Permission;
+    use rustok_api::{AuthContext, HostRuntimeContext, TenantContext};
+    use rustok_cart::dto::{AddCartLineItemInput, CreateCartInput};
+    use rustok_fulfillment::FulfillmentService;
+    use rustok_fulfillment::dto::CreateShippingOptionInput;
+    use rustok_test_utils::db::setup_test_db;
+    use rustok_test_utils::mock_non_durable_event_bus;
+    use serde_json::json;
+
+    mod support {
+        include!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../rustok-cart/tests/support/mod.rs"
+        ));
+    }
+
+    fn test_app_context(db: sea_orm::DatabaseConnection) -> HostRuntimeContext {
+        HostRuntimeContext::new(db.clone())
+            .with_shared_value(Some(support::shipping_runtime(&db).promotion_port(db)))
+            .with_shared_value(mock_non_durable_event_bus())
+    }
+
+    fn test_tenant() -> TenantContext {
+        TenantContext {
+            id: uuid::Uuid::new_v4(),
+            slug: "acme".to_string(),
+            name: "Acme".to_string(),
+            domain: None,
+            settings: json!({}),
+            default_locale: "en".to_string(),
+            is_active: true,
+        }
+    }
+
+    fn auth_with_permissions(tenant_id: uuid::Uuid, permissions: Vec<Permission>) -> AuthContext {
+        AuthContext {
+            user_id: uuid::Uuid::new_v4(),
+            session_id: uuid::Uuid::new_v4(),
+            tenant_id,
+            permissions,
+            client_id: None,
+            scopes: vec![],
+            grant_type: "password".to_string(),
+        }
+    }
+
+    async fn seed_tenant_context(db: &sea_orm::DatabaseConnection, tenant: &TenantContext) {
+        rustok_test_host::insert_project(
+            db,
+            tenant.id,
+            &tenant.name,
+            &tenant.slug,
+            &tenant.default_locale,
+            tenant.domain.as_deref(),
+        )
+        .await
+        .expect("insert commerce project");
+    }
+
+    async fn create_shipping_option_for_cart(
+        db: &sea_orm::DatabaseConnection,
+        tenant_id: uuid::Uuid,
+    ) -> uuid::Uuid {
+        let service = FulfillmentService::new(db.clone());
+        let option = service
+            .create_shipping_option(
+                tenant_id,
+                CreateShippingOptionInput {
+                    provider_id: Some("manual".to_string()),
+                    amount: rust_decimal::Decimal::new(999, 2),
+                    currency_code: "EUR".to_string(),
+                    allowed_shipping_profile_slugs: Some(vec!["default".to_string()]),
+                    translations: vec![rustok_fulfillment::dto::ShippingOptionTranslationInput {
+                        locale: "en".to_string(),
+                        name: "Standard shipping".to_string(),
+                    }],
+                    metadata: json!({}),
+                },
+            )
+            .await
+            .expect("create shipping option");
+        option.id
+    }
+
+    async fn seed_cart_with_shipping(
+        db: &sea_orm::DatabaseConnection,
+        tenant: &TenantContext,
+    ) -> (uuid::Uuid, uuid::Uuid) {
+        support::ensure_cart_schema(db).await;
+        if db.get_database_backend() == sea_orm::DbBackend::Sqlite {
+            rustok_fulfillment::migrations::migrations()
+                .into_iter()
+                .find(|migration| {
+                    migration.name()
+                        == "m20260912_000118_add_shipping_option_translation_change_journal"
+                })
+                .expect("registered Fulfillment translation journal migration")
+                .up(&sea_orm_migration::SchemaManager::new(db))
+                .await
+                .expect("install Fulfillment translation journal fixture");
+        }
+        seed_tenant_context(db, tenant).await;
+
+        let cart_service = support::shipping_runtime(db).cart_service(db.clone());
+        let shipping_option_id = create_shipping_option_for_cart(db, tenant.id).await;
+        let cart = cart_service
+            .create_cart(
+                tenant.id,
+                CreateCartInput {
+                    customer_id: None,
+                    email: Some("cart@example.com".to_string()),
+                    region_id: None,
+                    country_code: Some("DE".to_string()),
+                    locale_code: Some("en".to_string()),
+                    selected_shipping_option_id: Some(shipping_option_id),
+                    currency_code: "EUR".to_string(),
+                    metadata: json!({}),
+                },
+            )
+            .await
+            .expect("create cart");
+        let cart = cart_service
+            .add_line_item(
+                tenant.id,
+                cart.id,
+                AddCartLineItemInput {
+                    product_id: None,
+                    variant_id: None,
+                    fulfillment_requirement:
+                        rustok_cart_ports::CartLineFulfillmentRequirement::Physical,
+                    shipping_profile_slug: Some("default".to_string()),
+                    sku: Some("SKU-1".to_string()),
+                    title: "Operator line".to_string(),
+                    quantity: 1,
+                    unit_price: rust_decimal::Decimal::new(1999, 2),
+                    metadata: json!({}),
+                },
+            )
+            .await
+            .expect("add line item");
+        (cart.id, cart.line_items[0].id)
+    }
+
+    #[tokio::test]
+    async fn withdrawn_promotion_refuses_before_native_cart_mutation() {
+        let db = setup_test_db().await;
+        let tenant = test_tenant();
+        let auth = auth_with_permissions(tenant.id, vec![Permission::ORDERS_UPDATE]);
+        let (cart_id, _) = seed_cart_with_shipping(&db, &tenant).await;
+        let native = support::shipping_runtime(&db);
+        let app = HostRuntimeContext::new(db.clone())
+            .with_shared_value(native.promotion_port(db.clone()))
+            .with_shared_value::<Option<Arc<dyn rustok_cart_ports::CartPromotionPort>>>(None);
+        let error = apply_cart_promotion_native_with_context(
+            &app,
+            &auth,
+            &tenant,
+            None,
+            "withdrawn-promotion",
+            cart_id.to_string(),
+            CommerceCartPromotionDraft {
+                kind: CommerceCartPromotionKind::FixedDiscount,
+                scope: CommerceCartPromotionScope::Shipping,
+                line_item_id: String::new(),
+                source_id: "must-not-apply".into(),
+                discount_percent: String::new(),
+                amount: "4.99".into(),
+                metadata_json: String::new(),
+            },
+        )
+        .await
+        .unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("Cart promotion is temporarily unavailable")
+        );
+        let stored = native
+            .cart_service(db)
+            .get_cart(tenant.id, cart_id)
+            .await
+            .unwrap();
+        assert!(stored.adjustments.is_empty());
+    }
+
+    #[tokio::test]
+    async fn preview_cart_promotion_native_with_context_supports_shipping_scope() {
+        let db = setup_test_db().await;
+        let app = test_app_context(db.clone());
+        let tenant = test_tenant();
+        let auth = auth_with_permissions(tenant.id, vec![Permission::ORDERS_READ]);
+        let (cart_id, _) = seed_cart_with_shipping(&db, &tenant).await;
+
+        let preview = preview_cart_promotion_native_with_context(
+            &app,
+            &auth,
+            &tenant,
+            None,
+            "promotion-fixture",
+            cart_id.to_string(),
+            CommerceCartPromotionDraft {
+                kind: CommerceCartPromotionKind::PercentageDiscount,
+                scope: CommerceCartPromotionScope::Shipping,
+                line_item_id: String::new(),
+                source_id: "promo-shipping-native".to_string(),
+                discount_percent: "50".to_string(),
+                amount: String::new(),
+                metadata_json: String::new(),
+            },
+        )
+        .await
+        .expect("preview shipping promotion");
+
+        assert_eq!(preview.kind, CommerceCartPromotionKind::PercentageDiscount);
+        assert_eq!(preview.scope, CommerceCartPromotionScope::Shipping);
+        assert_eq!(preview.line_item_id, None);
+        assert_eq!(preview.currency_code, "EUR");
+        assert_eq!(preview.base_amount, "9.99");
+        assert_eq!(preview.adjustment_amount, "4.99");
+        assert_eq!(preview.adjusted_amount, "5");
+    }
+
+    #[tokio::test]
+    async fn apply_cart_promotion_native_with_context_snapshots_shipping_adjustment() {
+        let db = setup_test_db().await;
+        let app = test_app_context(db.clone());
+        let tenant = test_tenant();
+        let auth = auth_with_permissions(tenant.id, vec![Permission::ORDERS_UPDATE]);
+        let (cart_id, _) = seed_cart_with_shipping(&db, &tenant).await;
+
+        let cart = apply_cart_promotion_native_with_context(
+            &app,
+            &auth,
+            &tenant,
+            None,
+            "promotion-fixture",
+            cart_id.to_string(),
+            CommerceCartPromotionDraft {
+                kind: CommerceCartPromotionKind::FixedDiscount,
+                scope: CommerceCartPromotionScope::Shipping,
+                line_item_id: String::new(),
+                source_id: "promo-shipping-native".to_string(),
+                discount_percent: String::new(),
+                amount: "4.99".to_string(),
+                metadata_json: "{\"campaign\":\"native-operator\"}".to_string(),
+            },
+        )
+        .await
+        .expect("apply shipping promotion");
+
+        assert_eq!(cart.shipping_total, "9.99");
+        assert_eq!(cart.adjustment_total, "4.99");
+        assert_eq!(cart.total_amount, "24.99");
+        assert_eq!(cart.adjustments.len(), 1);
+        let adjustment = &cart.adjustments[0];
+        assert_eq!(adjustment.source_type, "promotion");
+        assert_eq!(
+            adjustment.source_id.as_deref(),
+            Some("promo-shipping-native")
+        );
+        assert_eq!(adjustment.scope.as_deref(), Some("shipping"));
+        assert_eq!(adjustment.amount, "4.99");
+        assert_eq!(adjustment.currency_code, "EUR");
+        assert!(
+            adjustment
+                .metadata
+                .contains("\"campaign\":\"native-operator\"")
+        );
+        assert!(adjustment.metadata.contains("\"scope\":\"shipping\""));
+    }
+
+    #[tokio::test]
+    async fn preview_cart_promotion_native_with_context_rejects_missing_line_item_target() {
+        let db = setup_test_db().await;
+        let app = test_app_context(db);
+        let tenant = test_tenant();
+        let auth = auth_with_permissions(tenant.id, vec![Permission::ORDERS_READ]);
+
+        let error = preview_cart_promotion_native_with_context(
+            &app,
+            &auth,
+            &tenant,
+            None,
+            "promotion-fixture",
+            uuid::Uuid::new_v4().to_string(),
+            CommerceCartPromotionDraft {
+                kind: CommerceCartPromotionKind::FixedDiscount,
+                scope: CommerceCartPromotionScope::LineItem,
+                line_item_id: String::new(),
+                source_id: "promo-line-item".to_string(),
+                discount_percent: String::new(),
+                amount: "3.00".to_string(),
+                metadata_json: String::new(),
+            },
+        )
+        .await
+        .expect_err("line item scope must require line_item_id");
+
+        assert!(
+            error
+                .to_string()
+                .contains("line_item_id is required for line_item scope"),
+            "unexpected error: {error}"
+        );
+    }
+
+    #[tokio::test]
+    async fn apply_cart_promotion_native_with_context_enforces_orders_update_permission() {
+        let db = setup_test_db().await;
+        let app = test_app_context(db.clone());
+        let tenant = test_tenant();
+        let auth = auth_with_permissions(tenant.id, vec![Permission::ORDERS_READ]);
+        let (cart_id, _) = seed_cart_with_shipping(&db, &tenant).await;
+
+        let error = apply_cart_promotion_native_with_context(
+            &app,
+            &auth,
+            &tenant,
+            None,
+            "promotion-fixture",
+            cart_id.to_string(),
+            CommerceCartPromotionDraft {
+                kind: CommerceCartPromotionKind::FixedDiscount,
+                scope: CommerceCartPromotionScope::Shipping,
+                line_item_id: String::new(),
+                source_id: "promo-shipping-native".to_string(),
+                discount_percent: String::new(),
+                amount: "4.99".to_string(),
+                metadata_json: String::new(),
+            },
+        )
+        .await
+        .expect_err("orders:update must be required");
+
+        assert!(
+            error
+                .to_string()
+                .contains("Permission denied: orders:update required"),
+            "unexpected error: {error}"
+        );
     }
 }

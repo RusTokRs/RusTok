@@ -5,7 +5,7 @@ use std::collections::{BTreeSet, HashMap};
 use thiserror::Error;
 use url::Url;
 
-use crate::artifact::parse_module_version_requirement;
+use rustok_modules_ports::parse_module_version_requirement;
 use rustok_settings::{
     ModuleSettingSpec, ModuleSettingsValidationError, validate_module_settings_schema,
 };

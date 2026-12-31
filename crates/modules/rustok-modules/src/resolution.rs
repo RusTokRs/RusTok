@@ -15,11 +15,11 @@ use pubgrub::{
 use semver::{Version, VersionReq};
 use serde::{Deserialize, Serialize};
 
-use crate::artifact::parse_module_version_requirement;
 use crate::{
     ArtifactModuleKind, ModuleDependencyConstraint, ModuleDependencyLockGraph,
     ModuleDependencyLockNode,
 };
+use rustok_modules_ports::parse_module_version_requirement;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

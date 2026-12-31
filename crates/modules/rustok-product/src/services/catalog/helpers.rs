@@ -733,7 +733,7 @@ pub(crate) fn pick_public_product_translation<'a>(
     exact.or(default)
 }
 
-fn public_translation_rows<'a, T>(
+pub(super) fn public_translation_rows<'a, T>(
     rows: &'a [T],
     requested: &str,
     site_default: &str,

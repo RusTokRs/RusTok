@@ -2,8 +2,13 @@
 use super::*;
 use sea_orm::{DatabaseTransaction, DbBackend, DbErr, FromQueryResult, sea_query::Expr};
 
+pub(super) enum PublicationWindow {
+    First(i64),
+    Located(Bucket),
+}
+
 #[derive(FromQueryResult)]
-pub(super) struct PublicationWindow {
+pub(super) struct Bucket {
     total: i64,
     day_start: i64,
     span_seconds: i64,
@@ -20,10 +25,22 @@ pub(super) struct Seek {
 
 impl PublicationWindow {
     pub(super) fn total(&self) -> CommerceResult<u64> {
-        u64::try_from(self.total)
-            .map_err(|_| DbErr::Custom("Negative publication total".into()).into())
+        u64::try_from(match self {
+            Self::First(total) => *total,
+            Self::Located(bucket) => bucket.total,
+        })
+        .map_err(|_| DbErr::Custom("Negative publication total".into()).into())
     }
 
+    pub(super) fn bucket(self) -> Option<Bucket> {
+        match self {
+            Self::First(_) => None,
+            Self::Located(bucket) => Some(bucket),
+        }
+    }
+}
+
+impl Bucket {
     pub(super) fn seek(
         &self,
         backend: DbBackend,
@@ -127,6 +144,23 @@ pub(super) async fn locate(
         }
     }
     let channel = helpers::normalize_public_channel_slug(channel).unwrap_or_default();
+    // OFFSET 0 already starts on the correct index edge in either direction.
+    // Only the exact total is required; do not locate or re-read a boundary.
+    if offset == 0 {
+        let predicate = bucket_predicate(backend, &channel, 86400)?;
+        let sql = format!(
+            "SELECT CAST(COALESCE(SUM(items), 0) AS BIGINT) AS total FROM product_publication_days WHERE {predicate}"
+        );
+        let row = tx
+            .query_one_raw(Statement::from_sql_and_values(
+                backend,
+                sql,
+                [tenant_id.into(), channel.into()],
+            ))
+            .await?
+            .ok_or_else(|| DbErr::Custom("Missing publication total".into()))?;
+        return Ok(Some(PublicationWindow::First(row.try_get("", "total")?)));
+    }
     let order = match direction {
         StorefrontProductSortDirection::Asc => "ASC",
         StorefrontProductSortDirection::Desc => "DESC",
@@ -150,7 +184,7 @@ pub(super) async fn locate(
         day.day_count = hour.day_count;
         day.span_seconds = hour.span_seconds;
     }
-    Ok(Some(day))
+    Ok(Some(PublicationWindow::Located(day)))
 }
 
 async fn locate_bucket(
@@ -160,7 +194,7 @@ async fn locate_bucket(
     order: &str,
     offset: i64,
     within_day: Option<i64>,
-) -> CommerceResult<PublicationWindow> {
+) -> CommerceResult<Bucket> {
     let backend = tx.get_database_backend();
     let mut values = vec![tenant_id.into(), channel.to_owned().into(), offset.into()];
     let (span, bounds) = if let Some(start) = within_day {
@@ -179,36 +213,13 @@ async fn locate_bucket(
     } else {
         (86400, "")
     };
-    let (tenant, slug, position) = match backend {
-        DbBackend::Postgres => ("$1", "$2", "$3"),
-        DbBackend::Sqlite => ("?1", "?2", "?3"),
-        _ => return Err(DbErr::Custom("Unsupported publication index backend".into()).into()),
-    };
-    // Global visibility has exactly one counter per interval. Named channels
-    // combine two disjoint scopes and may have two rows at a boundary.
-    let scope = if channel.is_empty() {
-        format!("channel = {slug}")
+    let predicate = format!("{} {bounds}", bucket_predicate(backend, channel, span)?);
+    let position = if backend == DbBackend::Postgres {
+        "$3"
     } else {
-        format!("channel IN ('', {slug})")
+        "?3"
     };
-    let predicate = format!("tenant_id = {tenant} AND {scope} AND span_seconds = {span} {bounds}");
-    let sql = if offset == 0 && within_day.is_none() {
-        // No prefix needed. Find the first boundary with the exact total,
-        // then read only the counters at that boundary for the seek.
-        values.pop();
-        let edge = if order == "ASC" { "MIN" } else { "MAX" };
-        format!(
-            r#"WITH first_bucket AS (
-                SELECT {edge}(day_start) AS boundary, SUM(items) AS total
-                FROM product_publication_days WHERE {predicate}
-            )
-            SELECT boundary AS day_start, CAST({span} AS BIGINT) AS span_seconds,
-                   CAST(total AS BIGINT) AS total, CAST(0 AS BIGINT) AS preceding,
-                   CAST((SELECT SUM(items) FROM product_publication_days
-                         WHERE {predicate} AND day_start = boundary) AS BIGINT) AS day_count
-            FROM first_bucket WHERE boundary IS NOT NULL"#
-        )
-    } else {
+    let sql = {
         let buckets = if channel.is_empty() {
             format!("SELECT day_start, items AS n FROM product_publication_days WHERE {predicate}")
         } else {
@@ -233,15 +244,32 @@ async fn locate_bucket(
             FROM located HAVING COUNT(*) > 0"#
         )
     };
-    let row =
-        PublicationWindow::find_by_statement(Statement::from_sql_and_values(backend, sql, values))
-            .one(tx)
-            .await?;
-    Ok(row.unwrap_or(PublicationWindow {
+    let row = Bucket::find_by_statement(Statement::from_sql_and_values(backend, sql, values))
+        .one(tx)
+        .await?;
+    Ok(row.unwrap_or(Bucket {
         total: 0,
         preceding: 0,
         day_count: 0,
         day_start: 0,
         span_seconds: span,
     }))
+}
+
+fn bucket_predicate(backend: DbBackend, channel: &str, span: i64) -> CommerceResult<String> {
+    let (tenant, slug) = match backend {
+        DbBackend::Postgres => ("$1", "$2"),
+        DbBackend::Sqlite => ("?1", "?2"),
+        _ => return Err(DbErr::Custom("Unsupported publication index backend".into()).into()),
+    };
+    // Global visibility has exactly one counter per interval. Named channels
+    // combine two disjoint scopes and may have two rows at a boundary.
+    let scope = if channel.is_empty() {
+        format!("channel = {slug}")
+    } else {
+        format!("channel IN ('', {slug})")
+    };
+    Ok(format!(
+        "tenant_id = {tenant} AND {scope} AND span_seconds = {span}"
+    ))
 }

@@ -198,7 +198,7 @@ assertContains(commerceShippingPolicy, "is_shipping_option_compatible_with_profi
 assertContains(commerceShippingPolicy, "eq_ignore_ascii_case(currency_code)", commerceShippingPolicyPath + ": shared shipping-selection policy must enforce currency");
 assertContains(nativeServerFunctions, "shared_get::<TransactionalEventBus>()", `${nativeServerFunctionsPath}: fulfillment native server-functions adapter must receive the event bus through the host runtime context`);
 assertContains(commerceCheckoutRuntime, "host.db_clone()", `${commerceCheckoutRuntimePath}: selected checkout runtime receives DB from the host`);
-assertContains(commerceCheckoutRuntime, "cart_shipping_runtime_from_host(host)", `${commerceCheckoutRuntimePath}: selected checkout constructor retains the complete Cart runtime`);
+assertContains(commerceCheckoutRuntime, "selected_shipping_option_read_from_host(host)", `${commerceCheckoutRuntimePath}: checkout selects the public Fulfillment reader independently of Cart`);
 assertContains(commerceTransport, "select_shipping_option(", `${commerceTransportPath}: commerce SSR adapter must delegate shipping selection fallback policy to fulfillment owner facade`);
 assertContains(commerceTransport, "rustok_fulfillment_storefront::transport::select_shipping_option", `${commerceTransportPath}: commerce compatibility adapter must delegate to owner transport facade`);
 

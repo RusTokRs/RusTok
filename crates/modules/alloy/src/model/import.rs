@@ -3,7 +3,7 @@ use sha2::{Digest, Sha256};
 use thiserror::Error;
 use uuid::Uuid;
 
-use rustok_modules::{ArtifactPayloadKind, ArtifactRelease, ArtifactReleaseRef};
+use rustok_modules_ports::{ArtifactPayloadKind, ArtifactRelease, ArtifactReleaseRef};
 
 use super::{RhaiWorkspace, Script, ScriptTrigger, SourceProvenance};
 

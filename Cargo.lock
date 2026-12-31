@@ -177,6 +177,7 @@ dependencies = [
  "rustok-module-sdk",
  "rustok-module-template",
  "rustok-modules",
+ "rustok-modules-ports",
  "rustok-runtime",
  "rustok-sandbox",
  "rustok-telemetry",
@@ -14242,6 +14243,7 @@ dependencies = [
  "rustok-api",
  "rustok-auth-ui",
  "rustok-cart",
+ "rustok-cart-ports",
  "rustok-commerce",
  "rustok-core",
  "rustok-fulfillment",
@@ -14250,6 +14252,8 @@ dependencies = [
  "rustok-order-ports",
  "rustok-payment",
  "rustok-payment-ports",
+ "rustok-region",
+ "rustok-tax",
  "rustok-test-host",
  "rustok-test-utils",
  "rustok-ui-core",
@@ -14288,7 +14292,6 @@ dependencies = [
  "leptos-ui-routing",
  "leptos_axum",
  "rustok-api",
- "rustok-cart",
  "rustok-cart-storefront",
  "rustok-commerce",
  "rustok-fulfillment-storefront",
@@ -16432,6 +16435,7 @@ dependencies = [
  "rustok-events",
  "rustok-events-embedded",
  "rustok-modules",
+ "rustok-modules-ports",
  "rustok-outbox",
  "rustok-outbox-storage",
  "rustok-runtime",
@@ -16480,6 +16484,22 @@ dependencies = [
  "toml",
  "tracing",
  "uuid",
+]
+
+[[package]]
+name = "rustok-modules-ports"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "chrono-tz",
+ "cron",
+ "jsonschema",
+ "rustok-api",
+ "rustok-sandbox",
+ "semver",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
 ]
 
 [[package]]

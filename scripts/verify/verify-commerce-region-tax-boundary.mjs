@@ -10,6 +10,11 @@ export const files = {
   taxPorts: "crates/modules/rustok-tax/ports/Cargo.toml",
   runtime: "crates/modules/rustok-commerce/src/graphql_runtime.rs",
   http: "crates/modules/rustok-commerce/src/controllers/mod.rs",
+  restCheckout: "crates/modules/rustok-commerce/src/controllers/store/checkout.rs",
+  planner: "crates/modules/rustok-commerce/src/services/checkout_plan_builder.rs",
+  promotion: "crates/modules/rustok-commerce/src/cart_promotion_runtime.rs",
+  promotionGraphql: "crates/modules/rustok-commerce/src/graphql/mutations/pricing.rs",
+  promotionSsr: "crates/modules/rustok-commerce/admin/src/transport/native_server_adapter_ssr.rs",
   query: "crates/modules/rustok-commerce/src/graphql/query.rs",
   cart: "crates/modules/rustok-commerce/src/graphql/mutations/cart.rs",
   checkout: "crates/modules/rustok-commerce/src/graphql/mutations/checkout.rs",
@@ -45,10 +50,27 @@ export function verifyCommerceRegionTaxBoundary(source) {
   for (const key of ["regionPorts", "taxPorts"]) {
     for (const marker of ["sea-orm", "sqlx", "rustok-core", "rustok-region =", "rustok-tax ="]) forbid(key, marker);
   }
-  const detached = between(source.runtime, "fn cart_shipping_runtime_from_graphql_context(", "/// Host-selected fulfillment lifecycle");
-  need("detached", "ctx.data_opt::<rustok_cart::CartShippingRuntime>()", detached);
-  for (const marker of ["rustok_tax::", "rustok_region::", "native_cart_region_tax_policy()", "in_process_tax_calculation_port("])
+  const detached = between(source.runtime, "fn selected_cart_promotion_from_context(", "/// Host-selected fulfillment lifecycle");
+  need("detached", "ctx.data_opt::<Option<SelectedCartPromotion>>()", detached);
+  for (const marker of ["rustok_cart::", "rustok_tax::", "rustok_region::", "native_cart_region_tax_policy()", "in_process_tax_calculation_port("])
     forbid("detached", marker, detached);
+  forbid("manifest", 'dep:rustok-cart"', production);
+  forbid("manifest", "rustok-cart =", production);
+  need("manifest", "rustok-cart.workspace = true", source.manifest.split("[dev-dependencies]")[1]);
+  need("runtime", "host.shared_get::<Option<SelectedCartStorefront>>()");
+  need("dispatch", "shared_get::<Option<Storefront>>()");
+  need("runtime", "host.shared_get::<Option<SelectedCartPromotion>>()");
+  need("dispatch", "shared_get::<Option<Promotion>>()");
+  need("dispatch", "extensions.insert(promotion);");
+  need("promotionGraphql", "selected_cart_promotion_from_context(ctx)");
+  need("promotionSsr", "selected_cart_promotion_from_host(app_ctx)");
+  need("promotion", "validate_cart_promotion_preview(tenant, &request, &preview)");
+  need("promotion", "validate_cart_promotion_result(tenant, &request, &cart)");
+  need("promotion", "error.retryable = false");
+  for (const key of ["promotion", "promotionGraphql", "promotionSsr"]) {
+    forbid(key, "rustok_cart::", source[key].split("\n#[cfg(test)]\n")[0]);
+    forbid(key, "cart_shipping_runtime", source[key].split("\n#[cfg(test)]\n")[0]);
+  }
   need("runtime", "host.shared_get::<Option<RegionRead>>().unwrap_or_else(|| host.shared_get::<RegionRead>())");
   need("runtime", "return data.region_read_port.clone();");
   need("runtime", "ctx.data_opt::<Option<RegionRead>>()");
@@ -62,7 +84,16 @@ export function verifyCommerceRegionTaxBoundary(source) {
   need("journal", "runtime.selected_region_read_port()");
   for (const key of ["journal", "native", "query", "cart", "checkout", "context"])
     for (const marker of ["rustok_region::", "rustok_tax::", "RegionService::new("]) forbid(key, marker, source[key].split("\n#[cfg(test)]\n")[0]);
-  need("native", "cart_shipping_runtime_from_host(host)");
+  need("native", "selected_shipping_option_read_from_host(host)");
+  need("native", "selected_checkout_cart_admission_from_host(host)");
+  need("checkout", "shipping_option_read_runtime_from_context(ctx)");
+  need("restCheckout", "runtime.shipping_option_read_port()");
+  need("planner", "shipping_option_read_port: Arc<dyn ShippingOptionReadPort>");
+  forbid("planner", "rustok_cart::");
+  forbid("http", "cart_shipping_runtime:", source.http);
+  need("journal", "runtime.selected_shipping_option_read_port()");
+  for (const key of ["native", "checkout", "restCheckout", "journal"])
+    forbid(key, "cart_shipping_runtime", source[key].split("\n#[cfg(test)]\n")[0]);
   need("native", "selected_region_read_from_host(host)");
   need("fulfillment", "from_host_shipping_option_reader(");
   forbid("fulfillment", "StorefrontCheckoutRuntime::with_shipping_option_read_port(");

@@ -8,11 +8,11 @@ use std::collections::BTreeMap;
 use uuid::Uuid;
 use validator::Validate;
 
-use crate::atomic_checkout_port::{CartCheckoutLineItemPricingUpdate, CartCheckoutPricingPlan};
 use crate::checkout_snapshot::PrepareCartCheckoutSnapshotRequest;
 use crate::dto::{CartResponse, CartStatus, UpdateCartContextInput};
 use crate::entities;
 use crate::error::{CartError, CartResult};
+use rustok_cart_ports::{CartCheckoutLineItemPricingUpdate, CartCheckoutPricingPlan};
 
 use super::CartService;
 use super::helpers::{

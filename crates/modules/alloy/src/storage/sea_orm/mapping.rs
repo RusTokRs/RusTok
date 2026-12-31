@@ -1,6 +1,7 @@
 use chrono::{DateTime, Utc};
 use rustok_core::RetentionPolicy;
-use rustok_modules::{ArtifactReleaseRef, ModuleBuildPublicationReceipt};
+use rustok_modules::ModuleBuildPublicationReceipt;
+use rustok_modules_ports::ArtifactReleaseRef;
 use rustok_sandbox::LocalSandboxScenarioComparison;
 use sea_orm::entity::prelude::*;
 use sea_orm::sea_query::Expr;

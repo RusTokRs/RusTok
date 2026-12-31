@@ -80,6 +80,7 @@ members = [
     "crates/modules/rustok-media/cli",
     "crates/modules/rustok-backup/cli",
     "crates/modules/rustok-modules/cli",
+    "crates/modules/rustok-modules/ports",
     "crates/modules/rustok-profiles/cli",
     "crates/modules/rustok-profiles/ports",
     "crates/modules/rustok-auth/cli",
@@ -419,6 +420,7 @@ rustok-backup = { path = "crates/modules/rustok-backup" }
 rustok-backup-ports = { path = "crates/modules/rustok-backup/ports" }
 rustok-backup-admin = { path = "crates/modules/rustok-backup/admin", default-features = false }
 rustok-modules = { path = "crates/modules/rustok-modules", default-features = false }
+rustok-modules-ports = { path = "crates/modules/rustok-modules/ports" }
 rustok-events = { path = "crates/libs/rustok-events" }
 rustok-forms = { path = "crates/modules/rustok-forms" }
 rustok-forms-admin = { path = "crates/modules/rustok-forms/admin" }

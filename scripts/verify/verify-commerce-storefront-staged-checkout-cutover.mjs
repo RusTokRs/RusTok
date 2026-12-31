@@ -377,8 +377,10 @@ forbidText(
 );
 
 for (const operation of [
+  ".selected_cart_checkout_admission()",
   ".admit_storefront_checkout_cart(",
-  ".with_shipping_option_read_port(runtime.cart_shipping_runtime().reader())",
+  "cart.tenant_id != tenant_id || cart.id != cart_id",
+  "runtime.selected_shipping_option_read_port(),",
   "admitted.bind_atomic_checkout(",
   "cart_binding.identity_read_port",
   "let compensation = crate::CheckoutCompensationService::new(",
@@ -388,7 +390,8 @@ for (const operation of [
 forbidText(stagedRuntime, "cart_binding.recovery_port", "no buyer Cart port in compensation");
 for (const constructor of [
   "in_process_cart_storefront_port(",
-  "bind_in_process_atomic_cart_checkout_with_pricing(",
+  "bind_atomic_cart_checkout(",
+  ".admit_storefront_checkout_cart(runtime.db_clone()",
   "in_process_cart_checkout_identity_read_port(",
   "in_process_cart_checkout_port(",
 ]) {

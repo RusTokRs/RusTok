@@ -92,6 +92,39 @@ pub trait CartStorefrontPort: Send + Sync {
     ) -> Result<CartResponse, PortError>;
 }
 
+/// A storefront owner response must name the admitted tenant and Cart.
+pub fn validate_cart_storefront_response(
+    context: &PortContext,
+    expected_cart_id: Option<Uuid>,
+    cart: &CartResponse,
+) -> Result<(), PortError> {
+    let tenant_id = Uuid::parse_str(&context.tenant_id)
+        .ok()
+        .filter(|id| !id.is_nil());
+    if tenant_id != Some(cart.tenant_id)
+        || cart.id.is_nil()
+        || expected_cart_id.is_some_and(|id| id.is_nil() || id != cart.id)
+        || cart
+            .line_items
+            .iter()
+            .any(|line| line.cart_id != cart.id || line.id.is_nil())
+        || cart
+            .adjustments
+            .iter()
+            .any(|adjustment| adjustment.cart_id != cart.id || adjustment.id.is_nil())
+        || cart
+            .tax_lines
+            .iter()
+            .any(|line| line.cart_id != cart.id || line.id.is_nil())
+    {
+        return Err(PortError::invariant_violation(
+            "cart.storefront_response_mismatch",
+            "Cart owner returned an unrelated projection",
+        ));
+    }
+    Ok(())
+}
+
 /// Transport-neutral owner boundary for cart promotion preview and application.
 #[async_trait]
 pub trait CartPromotionPort: Send + Sync {
@@ -132,6 +165,69 @@ pub struct CartPromotionRequest {
     pub source_id: String,
     pub amount: rust_decimal::Decimal,
     pub metadata: serde_json::Value,
+}
+
+/// Bind a selected owner's preview to the exact request, before presenting it.
+pub fn validate_cart_promotion_preview(
+    tenant_id: Uuid,
+    request: &CartPromotionRequest,
+    preview: &crate::CartPromotionPreview,
+) -> Result<(), PortError> {
+    let kind_matches = matches!(
+        (&request.kind, &preview.kind),
+        (
+            CartPromotionKindRequest::PercentageDiscount,
+            crate::CartPromotionKind::PercentageDiscount
+        ) | (
+            CartPromotionKindRequest::FixedDiscount,
+            crate::CartPromotionKind::FixedDiscount
+        )
+    );
+    if tenant_id.is_nil()
+        || request.cart_id.is_nil()
+        || preview.tenant_id != tenant_id
+        || preview.cart_id != request.cart_id
+        || preview.scope != request.scope
+        || preview.line_item_id != request.line_item_id
+        || preview.source_id != request.source_id.trim()
+        || preview.requested_amount != request.amount
+        || !kind_matches
+        || preview.currency_code.len() != 3
+        || !preview
+            .currency_code
+            .bytes()
+            .all(|b| b.is_ascii_alphabetic())
+        || preview.base_amount < rust_decimal::Decimal::ZERO
+        || preview.adjustment_amount < rust_decimal::Decimal::ZERO
+        || preview.adjusted_amount < rust_decimal::Decimal::ZERO
+        || preview.adjustment_amount > preview.base_amount
+        || preview.adjusted_amount > preview.base_amount
+    {
+        return Err(PortError::invariant_violation(
+            "cart.promotion_preview_mismatch",
+            "Cart promotion preview does not match the request",
+        ));
+    }
+    Ok(())
+}
+
+/// A selected command result cannot substitute a different tenant or Cart.
+pub fn validate_cart_promotion_result(
+    tenant_id: Uuid,
+    request: &CartPromotionRequest,
+    cart: &CartResponse,
+) -> Result<(), PortError> {
+    if tenant_id.is_nil()
+        || request.cart_id.is_nil()
+        || cart.tenant_id != tenant_id
+        || cart.id != request.cart_id
+    {
+        return Err(PortError::invariant_violation(
+            "cart.promotion_result_mismatch",
+            "Cart promotion result does not match the request",
+        ));
+    }
+    Ok(())
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -196,4 +292,54 @@ pub struct CartCheckoutSnapshotRequest {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct CartCheckoutLifecycleRequest {
     pub cart_id: Uuid,
+}
+
+#[cfg(test)]
+mod promotion_proof_tests {
+    use super::*;
+    use crate::{CartPromotionKind, CartPromotionPreview};
+    use rust_decimal::Decimal;
+
+    #[test]
+    fn selected_promotion_preview_requires_exact_request_proof() {
+        let tenant = Uuid::new_v4();
+        let request = CartPromotionRequest {
+            cart_id: Uuid::new_v4(),
+            line_item_id: None,
+            scope: CartPromotionScopeRequest::Shipping,
+            kind: CartPromotionKindRequest::FixedDiscount,
+            source_id: "shipping-promo".into(),
+            amount: Decimal::ONE,
+            metadata: serde_json::Value::Null,
+        };
+        let preview = CartPromotionPreview {
+            tenant_id: tenant,
+            cart_id: request.cart_id,
+            scope: request.scope.clone(),
+            source_id: request.source_id.clone(),
+            requested_amount: request.amount,
+            kind: CartPromotionKind::FixedDiscount,
+            line_item_id: None,
+            currency_code: "EUR".into(),
+            base_amount: Decimal::from(2),
+            adjustment_amount: Decimal::ONE,
+            adjusted_amount: Decimal::ONE,
+        };
+        assert!(validate_cart_promotion_preview(tenant, &request, &preview).is_ok());
+        let mut foreign = preview.clone();
+        foreign.cart_id = Uuid::new_v4();
+        assert!(validate_cart_promotion_preview(tenant, &request, &foreign).is_err());
+        let mut foreign = preview.clone();
+        foreign.tenant_id = Uuid::new_v4();
+        assert!(validate_cart_promotion_preview(tenant, &request, &foreign).is_err());
+        let mut foreign = preview.clone();
+        foreign.scope = CartPromotionScopeRequest::Cart;
+        assert!(validate_cart_promotion_preview(tenant, &request, &foreign).is_err());
+        let mut foreign = preview.clone();
+        foreign.requested_amount = Decimal::from(2);
+        assert!(validate_cart_promotion_preview(tenant, &request, &foreign).is_err());
+        let mut foreign = preview;
+        foreign.source_id = "other".into();
+        assert!(validate_cart_promotion_preview(tenant, &request, &foreign).is_err());
+    }
 }

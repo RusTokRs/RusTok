@@ -433,7 +433,7 @@ fixture, Rust build and operating system on an isolated test volume.
 The generator refuses to overwrite a file and stops below 5 GiB free.
 A failed load may leave a partial file. Use a fresh path for another run.
 
-From the repository root, first use 1000 rows to validate the build and
+From the repository root, first use 100 or 1000 rows to validate the build and
 database driver. Repeat with 1000000 for a multi-day check or 100000000 or 500000000 for scale, using a fresh filename each time.
 
 ```sh

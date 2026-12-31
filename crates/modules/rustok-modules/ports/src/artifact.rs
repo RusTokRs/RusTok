@@ -17,14 +17,14 @@ use rustok_api::{
 };
 use rustok_sandbox::{CapabilityName, RHAI_SOURCE_MEDIA_TYPE, SandboxExecutorKind};
 
-pub(crate) fn valid_digest(value: &str) -> bool {
+fn valid_digest(value: &str) -> bool {
     value.len() == 71
         && value.starts_with("sha256:")
         && value[7..]
             .chars()
             .all(|character| character.is_ascii_hexdigit())
 }
-use crate::{artifact_schema::validates_ui_contribution, build::ModuleBuildRequest};
+use crate::ui_schema::validates_ui_contribution;
 
 /// The current immutable descriptor contract. Schema documents are bundled in
 /// v4 so no admission or execution path needs to resolve schemas from a
@@ -64,7 +64,7 @@ pub enum ModuleVersionRequirementError {
 /// means any version, while an empty or whitespace-only value is invalid.
 /// Host file formats that use omission for “any” must canonicalize that
 /// omission to `*` before constructing these contracts.
-pub(crate) fn parse_module_version_requirement(
+pub fn parse_module_version_requirement(
     value: &str,
 ) -> Result<VersionReq, ModuleVersionRequirementError> {
     if value.trim().is_empty() {
@@ -1212,15 +1212,17 @@ impl ModuleArtifactSourceManifest {
         Ok(Self { descriptor })
     }
 
-    pub fn validate_build_request(
+    pub fn validate_build_identity(
         &self,
-        request: &ModuleBuildRequest,
+        expected_module_slug: &str,
+        expected_version: &str,
+        runtime_abi: &str,
     ) -> Result<(), ModuleArtifactSourceManifestError> {
-        if self.descriptor.slug != request.expected_module_slug
-            || self.descriptor.version != request.expected_version
+        if self.descriptor.slug != expected_module_slug
+            || self.descriptor.version != expected_version
             || self.descriptor.payload_kind != ArtifactPayloadKind::WasmComponent
             || self.descriptor.module_kind != ArtifactModuleKind::Optional
-            || self.descriptor.runtime_abi != request.runtime_abi
+            || self.descriptor.runtime_abi != runtime_abi
             || self.descriptor.entrypoint != "run"
         {
             return Err(ModuleArtifactSourceManifestError::BuildIdentityMismatch);
@@ -1534,7 +1536,7 @@ fn valid_permission_key_suffix(value: &str) -> bool {
         })
 }
 
-pub(crate) fn valid_event_topic(value: &str) -> bool {
+pub fn valid_event_topic(value: &str) -> bool {
     if value.is_empty() || value.len() > 128 || value == "*" {
         return false;
     }
@@ -1591,7 +1593,7 @@ fn valid_ui_route(value: &str) -> bool {
 /// Matches one admitted exact or terminal-wildcard subscription against an
 /// exact platform event type. Callers must validate the delivered event type
 /// separately; wildcard syntax is never valid in a delivered envelope.
-pub(crate) fn event_topic_matches(subscription: &str, event_type: &str) -> bool {
+pub fn event_topic_matches(subscription: &str, event_type: &str) -> bool {
     subscription == event_type
         || subscription
             .strip_suffix(".*")
@@ -1622,7 +1624,7 @@ fn schedule_minimum_interval_satisfied(expression: &str) -> bool {
 /// Converts the admitted five-field minute cron form to the six-field parser
 /// form with an explicit zero-second prefix. Six-field descriptors already
 /// carry `second minute hour day month weekday` directly.
-pub(crate) fn schedule_cron_expression(value: &str) -> Option<String> {
+pub fn schedule_cron_expression(value: &str) -> Option<String> {
     let fields = value.split_whitespace().collect::<Vec<_>>();
     if !matches!(fields.len(), 5 | 6)
         || fields.iter().any(|field| {
@@ -1735,6 +1737,33 @@ pub fn canonical_schema_digest(schema: &Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn portable_release_identity_rejects_substitution() {
+        let mut release = ArtifactReleaseRef {
+            slug: "tax_rule".into(),
+            version: "1.2.3".into(),
+            digest: format!("sha256:{}", "a".repeat(64)),
+        };
+        assert!(release.validate().is_ok());
+        release.slug = "invalid slug".into();
+        assert!(matches!(
+            release.validate(),
+            Err(ModuleArtifactError::InvalidSlug(_))
+        ));
+        release.slug = "tax_rule".into();
+        release.version = "not-semver".into();
+        assert!(matches!(
+            release.validate(),
+            Err(ModuleArtifactError::InvalidVersion(_))
+        ));
+        release.version = "1.2.3".into();
+        release.digest = "sha256:short".into();
+        assert!(matches!(
+            release.validate(),
+            Err(ModuleArtifactError::InvalidDigest(_))
+        ));
+    }
 
     fn permission_localization(label: &str) -> ArtifactPermissionLocalization {
         ArtifactPermissionLocalization {

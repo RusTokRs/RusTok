@@ -311,10 +311,10 @@ impl CommerceCheckoutMutation {
             metadata: parse_optional_metadata(input.metadata.as_deref())?,
         };
         let runtime =
-            crate::storefront_checkout_runtime::StorefrontCheckoutRuntime::with_cart_runtime(
+            crate::storefront_checkout_runtime::StorefrontCheckoutRuntime::with_shipping_option_read_port(
                 db.clone(),
                 event_bus.clone(),
-                crate::graphql_runtime::cart_shipping_runtime_from_graphql_context(ctx),
+                crate::graphql_runtime::shipping_option_read_runtime_from_context(ctx).shipping_option_read_port(),
             )
             .with_checkout_order_lifecycle(
                 crate::graphql_runtime::selected_checkout_order_lifecycle_from_context(ctx),
@@ -349,6 +349,9 @@ impl CommerceCheckoutMutation {
             )
             .with_payment_execution_port(
                 crate::graphql_runtime::selected_checkout_payment_execution_from_context(ctx),
+            )
+            .with_cart_checkout_admission(
+                crate::graphql_runtime::selected_checkout_cart_admission_from_context(ctx),
             )
             .with_cart_transaction(
                 crate::graphql_runtime::selected_checkout_cart_transaction_from_context(ctx),

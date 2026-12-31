@@ -31,8 +31,8 @@ function fixture(options = {}) {
   );
   write(root, "crates/modules/rustok-commerce/src/storefront_checkout_runtime.rs", `
     struct StorefrontCheckoutRuntime { product_catalog_read_port: Option<Arc<dyn rustok_product_ports::ProductCatalogReadPort>> }
-    pub fn from_host_shipping_option_reader() { ${options.missingSelection ? "" : "host.shared_get::<Option<Arc<dyn rustok_product_ports::ProductCatalogReadPort>>>().flatten().with_product_catalog_read_port("} ${options.hostFallback ? "ProductCatalogReadRuntime::in_process" : ""} }
-    pub(crate) fn cart_shipping_runtime() {}
+    pub fn from_host_shipping_option_reader() { ${options.missingSelection ? "" : ".with_product_catalog_read_port(crate::graphql_runtime::selected_product_read_from_host(host))"} ${options.hostFallback ? "ProductCatalogReadRuntime::in_process" : ""} }
+    pub(crate) fn selected_shipping_option_read_port() {}
   `);
   write(
     root,

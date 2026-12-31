@@ -1,3 +1,4 @@
+use self::cart_read_boundary::contextual_cart_storefront_port;
 use self::{rustok_fulfillment_shim as rustok_fulfillment, rustok_pricing_shim as rustok_pricing};
 use super::query_error_boundary::{
     BoundaryError, order_query_port_error, payment_query_port_error,
@@ -10,7 +11,6 @@ use rustok_api::{
     AuthContext, RequestContext, TenantContext,
     graphql::{GraphQLError, GraphqlRuntimeInputs, require_module_enabled},
 };
-use rustok_cart::contextual_cart_storefront_port;
 use rustok_cart_ports::CartStorefrontReadRequest;
 use rustok_channel_ports::{CHANNEL_PUBLIC_OPTIONS_READ_CLAIM, ChannelPublicOptionsReadPort};
 use rustok_customer::read_customer_projection_by_user;

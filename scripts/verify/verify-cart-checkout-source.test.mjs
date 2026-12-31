@@ -23,3 +23,10 @@ test("read-only snapshot cannot revert to mutation", () =>
   mutate("local", "checkout_snapshot.rs", ".and_then(snapshot_from_cart)", ".abandon_cart(tenant_id, cart_id)"));
 test("atomic diagnostics cannot interpolate owner payload", () =>
   mutate("service", "atomic_checkout_guard.rs", "owner_message_length = error.message.len()", "error = ?error"));
+
+test("portable owner proof rejects removal of exact tenant identity", () =>
+  mutate("admission", "/ports/src/atomic_checkout.rs", "snapshot.cart.tenant_id != tenant_id", "false"));
+test("staged consumer cannot skip prepared snapshot validation", () =>
+  mutate("admission", "/services/staged_checkout.rs", "validate_atomic_checkout_snapshot(&prepared, tenant_id, claimed.cart_id)", "Ok(())"));
+test("mounted checkout requires selected admission", () =>
+  mutate("admission", "storefront_staged_checkout_runtime.rs", ".selected_cart_checkout_admission()", ".cart_shipping_runtime()"));

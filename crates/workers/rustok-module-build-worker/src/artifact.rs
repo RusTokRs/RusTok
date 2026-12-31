@@ -414,7 +414,11 @@ fn load_source_manifest(
     let source = ModuleArtifactSourceManifest::parse(&bytes)
         .map_err(|_| ArtifactDescriptorError::Invalid)?;
     source
-        .validate_build_request(request)
+        .validate_build_identity(
+            &request.expected_module_slug,
+            &request.expected_version,
+            &request.runtime_abi,
+        )
         .map_err(|_| ArtifactDescriptorError::Invalid)?;
     Ok(source)
 }

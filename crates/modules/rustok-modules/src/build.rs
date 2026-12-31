@@ -3904,11 +3904,27 @@ mod tests {
         .expect("serialize source manifest");
         let manifest =
             crate::ModuleArtifactSourceManifest::parse(&bytes).expect("parse source manifest");
-        assert!(manifest.validate_build_request(&request).is_ok());
+        assert!(
+            manifest
+                .validate_build_identity(
+                    &request.expected_module_slug,
+                    &request.expected_version,
+                    &request.runtime_abi
+                )
+                .is_ok()
+        );
 
         let mut mismatched = request;
         mismatched.expected_version = "2.0.0".to_string();
-        assert!(manifest.validate_build_request(&mismatched).is_err());
+        assert!(
+            manifest
+                .validate_build_identity(
+                    &mismatched.expected_module_slug,
+                    &mismatched.expected_version,
+                    &mismatched.runtime_abi
+                )
+                .is_err()
+        );
     }
 
     #[test]

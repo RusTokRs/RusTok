@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use rustok_modules::ArtifactReleaseRef;
+use rustok_modules_ports::ArtifactReleaseRef;
 
 use crate::model::{
     AlloyImportError, AlloyImportedDraftCommand, AlloyImportedDraftResult,
@@ -72,7 +72,7 @@ where
 #[cfg(test)]
 mod tests {
     use chrono::Utc;
-    use rustok_modules::{ArtifactOrigin, ArtifactRelease, ArtifactSourceLineage};
+    use rustok_modules_ports::{ArtifactOrigin, ArtifactRelease, ArtifactSourceLineage};
 
     use super::*;
     use crate::{
@@ -110,7 +110,7 @@ mod tests {
             path: crate::artifact::RHAI_MODULE_SOURCE_MANIFEST_PATH.to_string(),
             kind: RhaiWorkspaceFileKind::Policy,
             contents: serde_json::json!({
-                "schema_version": rustok_modules::MODULE_ARTIFACT_DESCRIPTOR_SCHEMA_VERSION,
+                "schema_version": rustok_modules_ports::MODULE_ARTIFACT_DESCRIPTOR_SCHEMA_VERSION,
                 "slug": "tax_rule",
                 "version": "1.0.0",
                 "payload_kind": "rhai",
@@ -237,6 +237,42 @@ mod tests {
             .expect_err("duplicate draft name must fail");
 
         assert_eq!(error, AlloyImportError::DraftNameConflict);
+    }
+
+    struct SubstitutingSourceProvider(AlloyPublishedRhaiSource);
+
+    #[async_trait]
+    impl AlloyPublishedRhaiSourceProvider for SubstitutingSourceProvider {
+        async fn load_published_rhai_source(
+            &self,
+            _release: &ArtifactReleaseRef,
+        ) -> Result<AlloyPublishedRhaiSource, AlloyImportError> {
+            Ok(self.0.clone())
+        }
+    }
+
+    #[tokio::test]
+    async fn selected_provider_cannot_substitute_a_release_or_create_a_draft() {
+        let source = published_source();
+        let mut release = source.release.descriptor.release_ref();
+        release.version = "2.0.0".into();
+        let storage = Arc::new(InMemoryStorage::new());
+        let importer = AlloyReleaseImporter::new(
+            storage.clone(),
+            Arc::new(SubstitutingSourceProvider(source)),
+        );
+        let command = AlloyPublishedReleaseImportCommand {
+            tenant_id: uuid::Uuid::new_v4(),
+            release,
+            draft_name: "imported_tax_rule".into(),
+            actor_id: "operator-42".into(),
+            idempotency_key: uuid::Uuid::new_v4(),
+        };
+        assert_eq!(
+            importer.import(command).await.expect_err("foreign release"),
+            AlloyImportError::IneligibleRelease,
+        );
+        assert!(storage.get_by_name("imported_tax_rule").await.is_err());
     }
 
     #[test]

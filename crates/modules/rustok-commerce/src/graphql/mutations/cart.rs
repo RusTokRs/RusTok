@@ -2,8 +2,8 @@ use async_graphql::{Context, Object, Result};
 use rustok_api::{AuthContext, RequestContext, TenantContext};
 use uuid::Uuid;
 
+use self::cart_storefront_owner_boundary::contextual_cart_storefront_port;
 use crate::StoreContextService;
-use rustok_cart::contextual_cart_storefront_port;
 use rustok_cart_ports::{
     CartStorefrontCreateRequest, CartStorefrontReadRequest, CartStorefrontRemoveLineItemRequest,
 };

@@ -11,6 +11,9 @@ const files = {
   snapshot: "crates/modules/rustok-cart/src/checkout_snapshot.rs",
   atomic: "crates/modules/rustok-cart/src/atomic_checkout_port.rs",
   guard: "crates/modules/rustok-cart/src/atomic_checkout_guard.rs",
+  publicAtomic: "crates/modules/rustok-cart/ports/src/atomic_checkout.rs",
+  staged: "crates/modules/rustok-commerce/src/services/staged_checkout.rs",
+  mounted: "crates/modules/rustok-commerce/src/storefront_staged_checkout_runtime.rs",
   ports: "crates/modules/rustok-cart/src/ports.rs",
   lib: "crates/modules/rustok-cart/src/lib.rs",
   checkout: "crates/modules/rustok-cart/src/services/cart/checkout.rs",
@@ -67,7 +70,13 @@ export function verifyCartCheckoutSource({ read, mode }) {
   refuse(s.snapshot, ["InProcessCartCheckoutPort", "pub trait CartCheckoutPort", "merge_checkout_order_metadata", ".abandon_cart(", ".complete_cart(", ".prepare_checkout("], "retired mutable snapshot adapter");
   refuse(s.ports, ["impl CartCheckoutPort for crate::CartService", "impl CartPromotionPort for crate::CartService", "pub fn in_process_cart_checkout_port", "pub fn in_process_cart_promotion_port"], "unguarded owner bypass");
   refuse(s.lib, ["pub mod atomic_checkout_port;", "pub mod checkout_snapshot;", "InProcessCartCheckoutPort"], "unwrapped executor export");
-  need(s.lib, ["pub use atomic_checkout_guard::{", "pub use promotion_guard::guarded_cart_promotion_port as in_process_cart_promotion_port"], "selected guarded composition");
+  need(s.lib, ["pub use rustok_cart_ports::{", "AtomicCartCheckoutHandle", "pub use promotion_guard::guarded_cart_promotion_port as in_process_cart_promotion_port"], "selected guarded composition");
+  need(s.publicAtomic, ["pub trait AtomicCartCheckoutHandle", "pub trait StorefrontCheckoutAdmissionPort", "pub handle: Arc<dyn AtomicCartCheckoutHandle>", "snapshot.cart.tenant_id != tenant_id", "snapshot.cart.id != cart_id", "snapshot.locked != (status == Some(CartStatus::CheckingOut))"], "portable admitted checkout proof");
+  need(s.guard, ["impl AtomicCartCheckoutHandle for GuardedAtomicCartCheckoutHandle", "impl StorefrontCheckoutAdmissionPort for NativeStorefrontCheckoutAdmission", "impl AdmittedStorefrontCheckoutCart for NativeAdmittedStorefrontCheckoutCart"], "single native owner");
+  refuse(s.guard, ["bind_in_process_atomic_cart_checkout(", "pub fn shipping_runtime("], "retired unbound helper");
+  need(s.staged, ["validate_atomic_checkout_snapshot(&prepared, tenant_id, claimed.cart_id)", "validate_atomic_checkout_snapshot(&snapshot, tenant_id, input.cart_id)", '"cart.atomic_checkout_snapshot_mismatch"'], "consumer validates owner proof");
+  need(s.mounted, [".selected_cart_checkout_admission()", "cart.tenant_id != tenant_id || cart.id != cart_id", "cart_binding.atomic.handle.cart_id() != cart_id"], "selected admission");
+  refuse(s.mounted, [".admit_storefront_checkout_cart(runtime.db_clone()", "in_process_atomic_cart_checkout_port("], "no synthesized native admission");
   need(readSnapshot, [".get_cart(tenant_id, cart_id)", ".and_then(snapshot_from_cart)"], "snapshot materialization");
   need(boundPrepare, [".prepare_checkout_with_pricing(", "allow_existing_lock"], "single active preparation");
   refuse(boundPrepare, [".begin_checkout(", ".update_context("], "split preparation");

@@ -126,7 +126,8 @@ pub(super) async fn buyer_scope(operation: &'static str) -> Result<BuyerScope, S
 pub(super) fn selected_cart_storefront_port(
     host: &rustok_api::HostRuntimeContext,
 ) -> Result<std::sync::Arc<dyn rustok_cart::CartStorefrontPort>, rustok_api::PortError> {
-    host.shared_get::<std::sync::Arc<dyn rustok_cart::CartStorefrontPort>>()
+    host.shared_get::<Option<std::sync::Arc<dyn rustok_cart::CartStorefrontPort>>>()
+        .unwrap_or_else(|| host.shared_get::<std::sync::Arc<dyn rustok_cart::CartStorefrontPort>>())
         .ok_or_else(|| {
             rustok_api::PortError::unavailable(
                 "cart.storefront_provider_missing",

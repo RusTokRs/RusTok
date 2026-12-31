@@ -10,7 +10,6 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use thiserror::Error;
 
-use crate::artifact::parse_module_version_requirement;
 use crate::installation::valid_digest;
 use crate::{
     ArtifactExecutionAdmission, ArtifactInstallationTarget, ArtifactPayloadKind,
@@ -18,6 +17,7 @@ use crate::{
     ModuleArtifactSecurityStatus, ModuleDefinitionCatalog, ModuleDefinitionKind,
     ModuleDefinitionSource, ModuleDependencyConstraint, ModuleInstallationScope,
 };
+use rustok_modules_ports::parse_module_version_requirement;
 
 /// A persisted tenant-level module enablement override.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

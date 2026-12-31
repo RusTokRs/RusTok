@@ -1,5 +1,26 @@
 # Implementation Plan for Alloy
 
+## Modules artifact declaration public contract (2026-12-30)
+
+Alloy's import, lineage persistence, Rhai descriptor preparation, authoring,
+GraphQL and release/evolution fixtures use the defining
+[`rustok-modules-ports`](../../rustok-modules/ports/README.md) types.
+The existing host-selected import provider is unchanged; the consumer checks
+exact release identity, ABI and source digest before persisting a draft.
+The selected-provider substitution regression covers a valid different release
+identity and asserts no draft is written. Staging, build control and live
+installed-parent policy remain to be migrated; no duplicate executor or
+descriptor schema is introduced.
+
+Verification: 138 Alloy and 30 portable contract unit tests passed (one
+ignored); the stale cron rollback fixture now selects the exact cursor
+migration and verifies the original unresolved fence survives rejection.
+Strict Modules FBA, locked owner table, Alloy runtime source guard and
+build-worker source isolation/production library check passed. Next cut:
+move the selected staging and build-control command/receipt contracts out
+of the Modules root, and verify installed-parent policy remains exact.
+
+
 ## Scope
 
 Alloy owns script and module authoring: source workspaces, drafts, revisions,

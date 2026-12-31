@@ -22,7 +22,7 @@ ssr = [
     "leptos/ssr",
   "rustok-auth-ui/ssr",
     "dep:leptos_axum",
-    "dep:rustok-cart",
+    "dep:rustok-cart-ports",
     "dep:rustok-core",
     "dep:rustok-order-ports",
     "dep:rustok-commerce",
@@ -38,7 +38,7 @@ leptos.workspace = true
 leptos_axum = { workspace = true, optional = true }
 rustok-auth-ui.workspace = true
 rustok-graphql.workspace = true
-rustok-cart = { workspace = true, optional = true }
+rustok-cart-ports = { workspace = true, optional = true }
 rustok-api = { workspace = true, optional = true, default-features = false }
 
 rustok-ui-i18n.workspace = true
@@ -63,6 +63,8 @@ rustok-test-host.workspace = true
 rustok-test-utils = { workspace = true, features = ["test-transport-fallback"] }
 chrono.workspace = true
 rustok-cart.workspace = true
+rustok-region.workspace = true
+rustok-tax.workspace = true
 rustok-fulfillment.workspace = true
 rustok-order = { workspace = true, features = ["server"] }
 sea-orm.workspace = true

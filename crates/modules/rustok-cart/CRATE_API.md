@@ -43,6 +43,17 @@ abandons a cart. The bound atomic lifecycle port cannot prepare a new cart or
 mutate its frozen context; only the admitted handle prepares after the
 durable lease. A cached prepared snapshot must prove both tenant and cart ID.
 
+## Atomic checkout admission and handle
+
+`rustok-cart-ports` owns the opaque atomic handle, pricing callback, admitted
+Cart binding and host-selected admission interface. The native factory is
+`CartShippingRuntime::storefront_checkout_admission_port`; it binds the single
+guarded native prepare/lifecycle, identity and marketplace readers from that
+Cart owner. No native service accessor is part of the public handle. Exact
+tenant/Cart and status/locked/money proof is checked by Commerce before a
+checkpoint or completed response; a substituted prepared result is not
+authority to release a Cart lock.
+
 ## Checkout transaction participant
 
 `rustok-cart-ports::CartCheckoutTransactionPort` is a native borrowed
@@ -74,7 +85,10 @@ of a retained operation does not require a new Cart read.
   - `CartShippingRuntime`: Compose the selected public shipping-option reader once and use it for Cart services, guarded storefront/checkout/promotion adapters, marketplace commands, and atomic checkout. Without an explicit selection, shipping-option operations fail closed.
 - **Atomic Checkout Capabilities**:
   - `AtomicCartCheckoutHandle`: Atomically prepares an active cart after the durable checkout lease; the bound lifecycle port can only adopt that prepared state. No public raw atomic adapter or mutable snapshot executor remains.
-  - `in_process_atomic_cart_checkout_port` & `bind_in_process_atomic_cart_checkout`: In-process composition hooks for checkout runtimes.
+  - `validate_cart_storefront_response` verifies tenant/Cart and nested ownership of selected storefront responses before projection or subsequent effects; Commerce imports these portable DTOs directly.
+  - Admin promotion selects `CartPromotionPort` in the host; defining preview scope includes tenant, Cart, source, kind and requested amount, with shared public validation.
+  - Commerce checkout carries the selected `ShippingOptionReadPort` directly; the native Cart runtime is not part of the planner or storefront checkout carrier.
+  - `CartShippingRuntime::storefront_checkout_admission_port`: Native host composition hook for the selected defining admission capability; no unbound standalone factory.
 - **Checkout Identity Read**
   - `rustok_cart_ports::CartCheckoutIdentityReadPort` confirms a retained cart ID in the
     tenant from `PortContext`. Authorized services use the `cart.checkout_identity.read`

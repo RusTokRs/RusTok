@@ -1,5 +1,7 @@
 # rustok-cart
 
+Checkout planning in Commerce consumes the host-selected public Fulfillment shipping reader directly; Cart retains native Region/Tax/shipping composition behind selected admission. Explicit provider withdrawal has no native fallback. Admin promotion in GraphQL and SSR likewise uses the selected public Cart promotion port, with exact request/response scope and bounded calls. Commerce normal/build now excludes the native Cart root; Cart owner composition is host-selected and GraphQL consumes defining portable response types.
+
 ## Purpose
 
 `rustok-cart` is the default cart submodule of the `Ecommerce` family.
@@ -32,6 +34,10 @@ Native Cart remains the only mutation authority.
 - Publish `CartCheckoutIdentityReadPort` in `rustok-cart-ports`. It confirms a cart ID
   in the requested tenant for internal checkout bindings. The port requires an internal
   service or system principal with `cart.checkout_identity.read` and returns the two IDs.
+- Publish the opaque atomic checkout handle, pricing callback and selected
+  storefront checkout admission in `rustok-cart-ports`. One admitted owner
+  binds preparation/lifecycle, identity and marketplace readers; no native
+  service escape or consumer-created fallback remains in checkout.
 - Publish the native borrowed-transaction checkout participant in
   `rustok-cart-ports`; the host selects it for exact line binding and settlement.
   Cart's owner lock and the caller's transaction/lease fence remain intact.

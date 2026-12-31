@@ -118,7 +118,7 @@ require(buyer, "scope.request.correlation_id.clone()", "actual correlation");
 require(buyer, "scope.request.locale.clone()", "actual locale");
 require(buyer, "request.user_id.is_some_and", "principal agreement");
 const selectCart = rustFunctionBody(buyer, "selected_cart_storefront_port");
-for (const marker of ["shared_get::<std::sync::Arc<dyn rustok_cart::CartStorefrontPort>>()",
+for (const marker of ["shared_get::<Option<std::sync::Arc<dyn rustok_cart::CartStorefrontPort>>>()", "shared_get::<std::sync::Arc<dyn rustok_cart::CartStorefrontPort>>()",
   "PortError::unavailable(", '"cart.storefront_provider_missing"']) {
   require(selectCart, marker, "host-selected Cart port");
 }
@@ -137,12 +137,12 @@ for (const [source, name] of nativeOwnerCalls) {
 forbid(selectCart, "in_process_cart_storefront_port(", "Cart selection has no implicit fallback");
 const composition = rustFunctionBody(serverComposition, "materialize_prepared_runtime_extensions_with_host_providers");
 for (const marker of ['#[cfg(feature = "mod-cart")]', 'registry.contains("cart")',
-  'get::<Arc<dyn rustok_cart::CartStorefrontPort>>()',
-  'runtime_ctx.shared_get::<Arc<dyn rustok_cart::CartStorefrontPort>>()',
+  'get::<Option<Storefront>>()',
+  'shared_get::<Option<Storefront>>()',
   'ShippingOptionReadBinding', '.contains("fulfillment")',
   'CartShippingRuntime::new(binding.storefront.clone())',
   'shipping.storefront_port(db.clone())',
-  'extensions.insert(storefront);']) {
+  'extensions.insert(storefront.clone());']) {
   require(composition, marker, "server-selected Cart provider registration");
 }
 
@@ -166,7 +166,8 @@ require(cartTax, "region_tax_policy.read_in(", "Cart reads Region via selected c
 forbid(cartTax, "RegionService::read_tax_policy_in_tx(", "Cart cannot invoke Region owner runtime directly");
 require(composition, 'registry.contains("region")', "Region owner must be installed before native Cart binding");
 require(composition, "with_region_tax_policy(region)", "selected Region tax policy reaches all Cart factories");
-require(buyer, "selected_region_read_from_host(&scope.host)", "native Cart create selects authoritative Region read contract");
+require(buyer, "StoreContextService::from_host(&scope.host)", "native Cart create selects the canonical StoreContext workflow");
+require(read("crates/modules/rustok-commerce/src/services/context.rs"), "selected_region_read_from_host(host)", "StoreContext selects authoritative Region read contract");
 forbid(buyer, "rustok_region::RegionService::new(", "native Cart cannot construct Region owner");
 
 require(cartNormalManifest, '"dep:rustok-tax-ports"', "Cart consumes the portable Tax contract");

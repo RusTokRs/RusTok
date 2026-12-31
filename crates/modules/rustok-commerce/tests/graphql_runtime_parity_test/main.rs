@@ -654,6 +654,34 @@ fn build_schema_with_checkout_lifecycle(
     projection: Option<Arc<dyn rustok_order_ports::CheckoutOrderProjectionReadPort>>,
     lifecycle: Option<rustok_order_ports::CheckoutOrderLifecycleBinding>,
 ) -> CommerceSchema {
+    build_schema_with_checkout_admission(
+        db,
+        tenant,
+        request_context,
+        auth,
+        region,
+        pricing_region,
+        execution,
+        settlement,
+        projection,
+        lifecycle,
+        None,
+    )
+}
+
+fn build_schema_with_checkout_admission(
+    db: &DatabaseConnection,
+    tenant: TenantContext,
+    request_context: RequestContext,
+    auth: Option<AuthContext>,
+    region: Option<Arc<dyn rustok_region::RegionReadPort>>,
+    pricing_region: Option<Arc<dyn rustok_region::RegionReadPort>>,
+    execution: Option<Arc<dyn rustok_fulfillment_ports::CheckoutFulfillmentExecutionPort>>,
+    settlement: Option<Arc<dyn rustok_order_ports::CheckoutOrderPaymentSettlementPort>>,
+    projection: Option<Arc<dyn rustok_order_ports::CheckoutOrderProjectionReadPort>>,
+    lifecycle: Option<rustok_order_ports::CheckoutOrderLifecycleBinding>,
+    admission_override: Option<Option<Arc<dyn rustok_cart_ports::StorefrontCheckoutAdmissionPort>>>,
+) -> CommerceSchema {
     let event_bus = mock_non_durable_event_bus();
     let cart_shipping = crate::support::native_cart_shipping_runtime(db.clone());
     // Explicit detached fixture composition. Product capabilities are no longer
@@ -793,7 +821,7 @@ fn build_schema_with_checkout_lifecycle(
             ),
         ))
         .with_shared_value(Some(rustok_test_host::storefront_languages(db.clone())))
-        .with_shared_value(cart_shipping.clone())
+        .with_shared_value(Some(cart_shipping.promotion_port(db.clone())))
         .with_shared_value(Some(product_read.read_port()))
         .with_shared_value(Some(product_read.storefront_detail_read_port()))
         .with_shared_value(product_read.schema_read_port())
@@ -819,6 +847,11 @@ fn build_schema_with_checkout_lifecycle(
             pricing_region,
         ))
         .with_shared_value(cart_shipping.storefront_port(db.clone()))
+        .with_shared_value(
+            admission_override.unwrap_or_else(|| {
+                Some(cart_shipping.storefront_checkout_admission_port(db.clone()))
+            }),
+        )
         .with_shared_value(rustok_customer::in_process_customer_read_port(db.clone()))
         .with_shared_value(rustok_inventory::in_process_inventory_checkout_ports(
             crate::product_reference::availability(&db.clone()),

@@ -21,6 +21,7 @@ pub struct StagedCheckoutFixture {
     inventory: InventoryCheckoutPorts,
     channel: Option<Arc<dyn rustok_channel_ports::ActiveChannelSelectionPort>>,
     payment_execution: Arc<dyn rustok_payment_ports::CheckoutPaymentExecutionPort>,
+    substitute_atomic_scope: bool,
 }
 impl StagedCheckoutFixture {
     pub fn new(
@@ -43,6 +44,7 @@ impl StagedCheckoutFixture {
             inventory,
             channel,
             payment_execution,
+            substitute_atomic_scope: false,
         }
     }
 
@@ -59,6 +61,15 @@ impl StagedCheckoutFixture {
         port: Arc<dyn rustok_payment_ports::CheckoutPaymentExecutionPort>,
     ) -> Self {
         self.payment_execution = port;
+        self
+    }
+
+    #[allow(
+        dead_code,
+        reason = "used by the checkout recovery fixture, not every shared fixture consumer"
+    )]
+    pub fn with_substituted_atomic_scope(mut self) -> Self {
+        self.substitute_atomic_scope = true;
         self
     }
 
@@ -96,8 +107,8 @@ impl StagedCheckoutFixture {
             self.inventory.availability_port(),
             self.product.clone(),
             rustok_cart::in_process_marketplace_cart_snapshot_read_port(self.db.clone()),
+            shipping.reader(),
         )
-        .with_shipping_option_read_port(shipping.reader())
         .with_stored_channel_admission(self.channel.clone());
         let pipeline = CheckoutStagePipeline::new(
             self.db.clone(),
@@ -124,10 +135,18 @@ impl StagedCheckoutFixture {
             Some(rustok_cart::in_process_cart_checkout_transaction_port()),
         )
         .with_stored_channel_admission(self.channel.clone());
+        let handle: Arc<dyn rustok_cart_ports::AtomicCartCheckoutHandle> =
+            if self.substitute_atomic_scope {
+                Arc::new(SubstitutedAtomicScope {
+                    inner: binding.handle,
+                })
+            } else {
+                binding.handle
+            };
         let staged = StagedCheckoutService::new(
             plan,
             pipeline,
-            binding.handle,
+            handle,
             self.db.clone(),
             self.events.clone(),
         )
@@ -157,5 +176,31 @@ pub fn checkout_error(error: RecoveringStagedCheckoutError) -> CheckoutError {
     match error {
         RecoveringStagedCheckoutError::Staged(StagedCheckoutError::Checkout(error)) => error,
         other => panic!("expected typed checkout planner failure, got {other:?}"),
+    }
+}
+
+struct SubstitutedAtomicScope {
+    inner: Arc<dyn rustok_cart_ports::AtomicCartCheckoutHandle>,
+}
+
+#[async_trait::async_trait]
+impl rustok_cart_ports::AtomicCartCheckoutHandle for SubstitutedAtomicScope {
+    fn cart_id(&self) -> Uuid {
+        self.inner.cart_id()
+    }
+    async fn prepare(
+        &self,
+        tenant_id: Uuid,
+        allow_existing_lock: bool,
+    ) -> Result<rustok_cart_ports::PreparedCartCheckoutSnapshot, rustok_api::PortError> {
+        let mut snapshot = self.inner.prepare(tenant_id, allow_existing_lock).await?;
+        snapshot.cart.id = Uuid::new_v4();
+        Ok(snapshot)
+    }
+    async fn read_snapshot(
+        &self,
+        tenant_id: Uuid,
+    ) -> Result<rustok_cart_ports::PreparedCartCheckoutSnapshot, rustok_api::PortError> {
+        self.inner.read_snapshot(tenant_id).await
     }
 }

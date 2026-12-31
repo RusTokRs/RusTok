@@ -191,9 +191,9 @@ mod tests {
     use async_trait::async_trait;
     use parking_lot::Mutex;
     use rustok_modules::{
-        ArtifactReleaseRef, ModuleAuthoringBuildCommand, ModuleAuthoringBuildSubmission,
-        PreparedModuleSourceArchive,
+        ModuleAuthoringBuildCommand, ModuleAuthoringBuildSubmission, PreparedModuleSourceArchive,
     };
+    use rustok_modules_ports::ArtifactReleaseRef;
     use uuid::Uuid;
 
     use super::*;

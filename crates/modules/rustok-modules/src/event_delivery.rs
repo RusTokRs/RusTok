@@ -4,6 +4,8 @@
 //! one at-least-once execution state machine per `(source event, immutable
 //! installation, binding)`, so it cannot be mistaken for a second event log.
 
+use rustok_modules_ports::{event_topic_matches, valid_event_topic};
+
 use std::{any::Any, sync::Arc};
 
 use async_trait::async_trait;
@@ -30,7 +32,6 @@ use crate::{
     ArtifactBindingDispatch, ArtifactInstallationTarget, ArtifactReleaseRef,
     ControlPlaneInfrastructure, ModuleArtifactDescriptor, ModuleRuntimeBinding,
     ModuleRuntimeBindingKind, SharedArtifactBindingExecutor, SharedArtifactDeliveryTenantSource,
-    artifact::{event_topic_matches, valid_event_topic},
     data::{configure_tenant_scope, uuid_from_row},
 };
 

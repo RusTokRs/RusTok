@@ -1,5 +1,26 @@
 # Implementation Plan for `rustok-modules`
 
+## Portable artifact declaration boundary (2026-12-30)
+
+`rustok-modules-ports` defines the existing immutable artifact descriptor,
+release identity, source lineage, schedule and source-manifest vocabulary,
+including the same bundled UI contribution schema. Alloy reads the defining
+types directly rather than importing them from the native control plane.
+The Modules runtime and build worker continue to use the one descriptor
+validator; build identity is checked against the selected slug, version and
+runtime ABI. No persistence or grant decisions moved into the public package.
+Native staging/build control and installed-parent resolution remain distinct
+owner authorities; the Alloy owner-root dependency is not yet removed.
+
+Verification: 30 portable contract tests and 138 Alloy library tests passed
+(one ignored). The build-worker library compiled against the exact manifest
+identity check; strict Modules FBA lint, locked dependency table, Alloy
+runtime static contract and build-worker isolation guards passed. The ports
+normal/build graph has no Modules runtime, SeaORM or SQLx, and the isolated
+ports library check passed. No live registry,
+deployed acceptance or PostgreSQL validation is claimed.
+
+
 ## Tenant assignment and native settings
 
 The [coordination plan](../../../../docs/architecture/settings.md#settings-implementation-plan)
@@ -2176,7 +2197,7 @@ cannot smuggle SQL, native migrations, object-store paths, or host handles into
 the control plane.
 
 Dynamic artifact UI is strict and declarative. The bundled
-`contracts/ui-contribution.schema.json` plus typed descriptor contract admit
+`ports/contracts/ui-contribution.schema.json` plus typed descriptor contract admit
 only host-rendered `admin_settings`, `admin_actions`, `admin_status`,
 `admin_help`, `admin_navigation`, `admin_table`, `admin_form`, and
 `storefront_slot` surfaces. Contributions have no executable component source,

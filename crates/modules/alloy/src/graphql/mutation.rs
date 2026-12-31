@@ -381,7 +381,7 @@ impl AlloyMutation {
         let result = AlloyReleaseImporter::new(runtime.storage.clone(), source.0)
             .import(AlloyPublishedReleaseImportCommand {
                 tenant_id: runtime.tenant_id,
-                release: rustok_modules::ArtifactReleaseRef {
+                release: rustok_modules_ports::ArtifactReleaseRef {
                     slug: input.release.slug,
                     version: input.release.version,
                     digest: input.release.digest,

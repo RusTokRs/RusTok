@@ -65,6 +65,15 @@ impl CartService {
             round_to_currency(base_amount - adjusted_amount, &cart.currency_code)?;
 
         Ok(CartPromotionPreview {
+            tenant_id: cart.tenant_id,
+            cart_id: cart.id,
+            scope: if line_item_id.is_some() {
+                crate::CartPromotionScopeRequest::LineItem
+            } else {
+                crate::CartPromotionScopeRequest::Cart
+            },
+            source_id,
+            requested_amount: discount_percent,
             kind: CartPromotionKind::PercentageDiscount,
             line_item_id,
             currency_code: cart.currency_code,
@@ -147,6 +156,15 @@ impl CartService {
         let adjusted_amount = round_to_currency(base_amount - amount, &cart.currency_code)?;
 
         Ok(CartPromotionPreview {
+            tenant_id: cart.tenant_id,
+            cart_id: cart.id,
+            scope: if line_item_id.is_some() {
+                crate::CartPromotionScopeRequest::LineItem
+            } else {
+                crate::CartPromotionScopeRequest::Cart
+            },
+            source_id,
+            requested_amount: amount,
             kind: CartPromotionKind::FixedDiscount,
             line_item_id,
             currency_code: cart.currency_code,
@@ -212,6 +230,11 @@ impl CartService {
             round_to_currency(base_amount - adjusted_amount, &cart.currency_code)?;
 
         Ok(CartPromotionPreview {
+            tenant_id: cart.tenant_id,
+            cart_id: cart.id,
+            scope: crate::CartPromotionScopeRequest::Shipping,
+            source_id,
+            requested_amount: discount_percent,
             kind: CartPromotionKind::PercentageDiscount,
             line_item_id: None,
             currency_code: cart.currency_code,
@@ -280,6 +303,11 @@ impl CartService {
         let adjusted_amount = round_to_currency(base_amount - amount, &cart.currency_code)?;
 
         Ok(CartPromotionPreview {
+            tenant_id: cart.tenant_id,
+            cart_id: cart.id,
+            scope: crate::CartPromotionScopeRequest::Shipping,
+            source_id,
+            requested_amount: amount,
             kind: CartPromotionKind::FixedDiscount,
             line_item_id: None,
             currency_code: cart.currency_code,

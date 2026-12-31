@@ -11,11 +11,11 @@ use rustok_sandbox::{
     RhaiBindingInput, SandboxContext, SandboxPayload, SandboxPolicy, SandboxRequest, SandboxSubject,
 };
 
-use crate::artifact::parse_module_version_requirement;
 use crate::{
     ArtifactPayloadKind, ArtifactReleaseRef, ModuleArtifactDescriptor, ModuleCommandContext,
     ModuleDependencyLockGraph, TrustEvidenceReference, TrustVerificationDecision,
 };
+use rustok_modules_ports::parse_module_version_requirement;
 
 use super::error::ModuleInstallationError;
 use super::helpers::{expected_media_types_for, valid_media_type_for, valid_repository_segment};

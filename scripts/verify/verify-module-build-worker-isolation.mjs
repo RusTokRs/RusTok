@@ -13,7 +13,7 @@ const outputOwnerPath = path.join(workerRoot, 'src/output.rs');
 const toolOwnerPath = path.join(workerRoot, 'src/tool.rs');
 const readinessProbePath = path.join(workerRoot, 'src/bin/rustok-module-build-worker-probe.rs');
 const artifactPath = path.join(workerRoot, 'src/artifact.rs');
-const artifactContractPath = path.join(root, 'crates/modules/rustok-modules/src/artifact.rs');
+const artifactContractPath = path.join(root, 'crates/modules/rustok-modules/ports/src/artifact.rs');
 const buildContractPath = path.join(root, 'crates/modules/rustok-modules/src/build.rs');
 const authoringPath = path.join(root, 'crates/modules/rustok-modules/src/authoring.rs');
 const authoringCliPath = path.join(root, 'crates/modules/rustok-modules/cli/src/lib.rs');
@@ -401,7 +401,10 @@ try {
     !artifactContract.includes('if !descriptor.artifact_digest.is_empty()') ||
     !artifactContract.includes('ModuleArtifactSourceManifestError::BuildDerivedDigest') ||
     !artifact.includes('ModuleArtifactSourceManifest::parse(&bytes)') ||
-    !artifact.includes('.validate_build_request(request)') ||
+    !artifact.includes('.validate_build_identity(') ||
+    !artifact.includes('&request.expected_module_slug') ||
+    !artifact.includes('&request.expected_version') ||
+    !artifact.includes('&request.runtime_abi') ||
     !artifact.includes('.write_new(DESCRIPTOR_OUTPUT_FILE, &bytes)') ||
     !artifact.includes('FinalizedDescriptor(descriptor)') ||
     !artifact.includes('descriptor.0') ||

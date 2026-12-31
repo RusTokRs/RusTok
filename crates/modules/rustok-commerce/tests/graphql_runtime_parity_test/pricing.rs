@@ -3145,3 +3145,92 @@ fn embedded_pricing_service(
     let product = rustok_product::ProductCatalogReadRuntime::in_process(db.clone(), events.clone());
     PricingService::new_with_product_catalog_read_runtime(db, events, product)
 }
+
+#[tokio::test]
+async fn admin_graphql_promotion_selects_public_provider_and_refuses_withdrawal() {
+    use rustok_cart_ports::{
+        CartPromotionKind, CartPromotionPort, CartPromotionPreview, CartPromotionRequest,
+        CartResponse,
+    };
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    struct Provider(AtomicUsize);
+    #[async_trait::async_trait]
+    impl CartPromotionPort for Provider {
+        async fn read_cart_promotion_preview(
+            &self,
+            ctx: PortContext,
+            req: CartPromotionRequest,
+        ) -> Result<CartPromotionPreview, PortError> {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            Ok(CartPromotionPreview {
+                tenant_id: Uuid::parse_str(&ctx.tenant_id).unwrap(),
+                cart_id: req.cart_id,
+                scope: req.scope,
+                source_id: req.source_id,
+                requested_amount: req.amount,
+                kind: CartPromotionKind::FixedDiscount,
+                line_item_id: req.line_item_id,
+                currency_code: "EUR".into(),
+                base_amount: Decimal::from(4),
+                adjustment_amount: Decimal::ONE,
+                adjusted_amount: Decimal::from(3),
+            })
+        }
+        async fn apply_cart_promotion(
+            &self,
+            _: PortContext,
+            _: CartPromotionRequest,
+        ) -> Result<CartResponse, PortError> {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            Err(PortError::unavailable(
+                "private.owner",
+                "private provider failure",
+            ))
+        }
+    }
+    let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
+    let tenant = Uuid::new_v4();
+    let cart = Uuid::new_v4();
+    let provider = Arc::new(Provider(AtomicUsize::new(0)));
+    let selected: Arc<dyn CartPromotionPort> = provider.clone();
+    for withdrawn in [false, true] {
+        let host = HostRuntimeContext::new(db.clone())
+            .with_shared_value(SharedModuleEffectivePolicyReader(Arc::new(
+                CommerceAvailable,
+            )))
+            .with_shared_value(selected.clone())
+            .with_shared_value(if withdrawn {
+                None
+            } else {
+                Some(selected.clone())
+            });
+        let schema = Schema::build(
+            CommerceQuery,
+            CommerceMutation::default(),
+            EmptySubscription,
+        )
+        .data(GraphqlRuntimeInputs::new(host))
+        .data(tenant_context(tenant))
+        .data(request_context(tenant, "en"))
+        .data(admin_order_auth_context(tenant))
+        .finish();
+        let mutation = format!(
+            r#"mutation {{
+          previewAdminCartPromotion(tenantId: "{tenant}", cartId: "{cart}", input: {{
+            kind: FIXED_DISCOUNT scope: SHIPPING sourceId: "selected" amount: "1"
+          }}) {{ adjustedAmount }}
+        }}"#
+        );
+        let response = schema.execute(Request::new(mutation)).await;
+        if withdrawn {
+            assert_eq!(response.errors.len(), 1);
+        } else {
+            assert!(response.errors.is_empty(), "{:?}", response.errors);
+            assert_eq!(
+                response.data.into_json().unwrap()["previewAdminCartPromotion"]["adjustedAmount"],
+                "3"
+            );
+        }
+        assert_eq!(provider.0.load(Ordering::SeqCst), 1);
+    }
+}

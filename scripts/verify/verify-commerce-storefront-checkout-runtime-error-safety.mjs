@@ -209,7 +209,7 @@ for (const marker of [
 }
 
 for (const marker of [
-  "shared_get::<Arc<dyn CartStorefrontPort>>()",
+  "selected_cart_storefront_from_host(host)",
   "runtime.cart_storefront_port()?",
   ".read_storefront_cart(context, CartStorefrontReadRequest { cart_id })",
   "cart.id != cart_id || cart.tenant_id != tenant_id",

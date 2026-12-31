@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use std::str::FromStr;
 use uuid::Uuid;
 
-use rustok_modules::ArtifactReleaseRef;
+use rustok_modules_ports::ArtifactReleaseRef;
 
 use super::trigger::ScriptTrigger;
 use super::{RhaiWorkspace, SourceProvenance};

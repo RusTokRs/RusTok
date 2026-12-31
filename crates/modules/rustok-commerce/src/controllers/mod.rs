@@ -28,7 +28,6 @@ pub struct CommerceHttpRuntime {
     db: DatabaseConnection,
     checkout_order_lifecycle: Option<rustok_order_ports::CheckoutOrderLifecycleBinding>,
     cart_storefront_port: std::sync::Arc<dyn CartStorefrontPort>,
-    cart_shipping_runtime: rustok_cart::CartShippingRuntime,
     customer_read_port: Option<std::sync::Arc<dyn rustok_customer_ports::CustomerReadPort>>,
     pricing_read_port: Option<std::sync::Arc<dyn rustok_pricing_ports::PricingReadPort>>,
     inventory_availability_port:
@@ -48,6 +47,8 @@ pub struct CommerceHttpRuntime {
         Option<std::sync::Arc<dyn rustok_order_ports::CheckoutOrderCompensationPort>>,
     payment_admission_fence: Option<crate::CheckoutPaymentAdmissionFence>,
     cart_transaction: Option<crate::CheckoutCartTransaction>,
+    cart_checkout_admission:
+        Option<std::sync::Arc<dyn rustok_cart_ports::StorefrontCheckoutAdmissionPort>>,
     payment_compensation_port:
         Option<std::sync::Arc<dyn rustok_payment_ports::CheckoutPaymentCompensationPort>>,
     payment_execution_port:
@@ -253,7 +254,7 @@ impl CommerceHttpRuntime {
         Self {
             checkout_order_lifecycle: Some(rustok_order::in_process_checkout_order_lifecycle_binding(db.clone(), event_bus.clone(), None)),
             cart_storefront_port: cart_shipping_runtime.storefront_port(db.clone()),
-            cart_shipping_runtime,
+            cart_checkout_admission: Some(cart_shipping_runtime.storefront_checkout_admission_port(db.clone())),
             customer_read_port: Some(rustok_customer::in_process_customer_read_port(db.clone())),
             storefront_languages: Some(rustok_test_host::storefront_languages(db.clone())),
             region_read_port: Some(rustok_region::in_process_region_read_port(db.clone())),
@@ -380,10 +381,6 @@ Some(rustok_region::in_process_region_read_port(db.clone())),
 
     fn cart_storefront_port(&self) -> std::sync::Arc<dyn CartStorefrontPort> {
         self.cart_storefront_port.clone()
-    }
-
-    fn cart_shipping_runtime(&self) -> rustok_cart::CartShippingRuntime {
-        self.cart_shipping_runtime.clone()
     }
 
     fn shipping_option_read_port(
@@ -590,11 +587,10 @@ impl CommerceHttpRuntime {
             CommerceControllerError::MissingHostDependency("TransactionalEventBus"),
         )?;
 
-        let cart_storefront_port = runtime
-            .shared_get::<std::sync::Arc<dyn CartStorefrontPort>>()
-            .ok_or(CommerceControllerError::MissingHostDependency(
-                "CartStorefrontPort",
-            ))?;
+        let cart_storefront_port =
+            crate::graphql_runtime::selected_cart_storefront_from_host(runtime).ok_or(
+                CommerceControllerError::MissingHostDependency("CartStorefrontPort"),
+            )?;
         #[cfg(test)]
         let fulfillment_provider_registry = runtime
             .shared_get::<FulfillmentProviderRegistry>()
@@ -681,7 +677,6 @@ impl CommerceHttpRuntime {
                 crate::graphql_runtime::selected_checkout_order_lifecycle_from_host(runtime),
             db: runtime.db_clone(),
             cart_storefront_port,
-            cart_shipping_runtime: crate::graphql_runtime::cart_shipping_runtime_from_host(runtime),
             customer_read_port: runtime
                 .shared_get::<std::sync::Arc<dyn rustok_customer_ports::CustomerReadPort>>(),
             checkout_inventory: crate::graphql_runtime::selected_checkout_inventory_from_host(
@@ -704,6 +699,8 @@ impl CommerceHttpRuntime {
             cart_transaction: crate::graphql_runtime::selected_checkout_cart_transaction_from_host(
                 runtime,
             ),
+            cart_checkout_admission:
+                crate::graphql_runtime::selected_checkout_cart_admission_from_host(runtime),
             payment_execution_port:
                 crate::graphql_runtime::selected_checkout_payment_execution_from_host(runtime),
             payment_compensation_port:

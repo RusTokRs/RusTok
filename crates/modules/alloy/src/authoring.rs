@@ -983,7 +983,7 @@ pub struct RedactedAlloyScript {
     pub version: u32,
     pub run_as_system: bool,
     pub permissions: Vec<String>,
-    pub parent_release: Option<rustok_modules::ArtifactReleaseRef>,
+    pub parent_release: Option<rustok_modules_ports::ArtifactReleaseRef>,
     pub source_digest: String,
     pub error_count: u32,
     pub created_at: String,
@@ -1027,7 +1027,7 @@ pub struct RedactedAlloySourceRevision {
     pub revision: u32,
     pub parent_revision: Option<u32>,
     pub source_digest: String,
-    pub parent_release: Option<rustok_modules::ArtifactReleaseRef>,
+    pub parent_release: Option<rustok_modules_ports::ArtifactReleaseRef>,
     pub created_at: String,
 }
 
@@ -1133,7 +1133,7 @@ pub struct RedactedRustComponentCandidate {
     pub script_id: Uuid,
     pub parent_revision: u32,
     pub parent_source_digest: String,
-    pub parent_release: rustok_modules::ArtifactReleaseRef,
+    pub parent_release: rustok_modules_ports::ArtifactReleaseRef,
     pub source_digest: String,
     pub scenario_digest: String,
     pub idempotency_key: Uuid,

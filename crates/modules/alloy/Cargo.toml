@@ -33,6 +33,7 @@ server = [
     "dep:rustok-runtime",
     "dep:rustok-module-template",
     "dep:rustok-modules",
+    "dep:rustok-modules-ports",
     "dep:rustok-sandbox",
     "dep:rustok-telemetry",
     "dep:rustok-web",
@@ -67,6 +68,7 @@ rustok-telemetry = { workspace = true, optional = true }
 rustok-sandbox = { workspace = true, features = ["rhai"], optional = true }
 rustok-build-source = { workspace = true, optional = true }
 rustok-modules = { workspace = true, optional = true }
+rustok-modules-ports = { workspace = true, optional = true }
 rustok-module-sdk = { workspace = true, optional = true }
 rustok-module-template = { workspace = true, optional = true }
 semver = { version = "1.0", optional = true }

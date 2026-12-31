@@ -65,18 +65,6 @@ impl CartService {
         self
     }
 
-    pub(crate) fn selected_region_tax_policy(&self) -> crate::CartRegionTaxPolicyRuntime {
-        self.region_tax_policy.clone()
-    }
-
-    pub(crate) fn selected_tax_calculation_port(&self) -> Arc<dyn TaxCalculationPort> {
-        self.tax_calculation_port.clone()
-    }
-
-    pub(crate) fn shipping_reader(&self) -> Arc<dyn ShippingOptionReadPort> {
-        self.shipping_option_read_port.clone()
-    }
-
     /// Selects the explicitly composed Tax provider.
     pub fn with_tax_calculation_port(
         mut self,

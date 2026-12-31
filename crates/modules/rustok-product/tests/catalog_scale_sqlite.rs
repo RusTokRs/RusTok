@@ -12,7 +12,7 @@ async fn open_fixture() -> Result<(sea_orm::DatabaseConnection, u64), Box<dyn st
     let rows: u64 = std::env::var("RUSTOK_CATALOG_ROWS")?.parse()?;
     assert!(matches!(
         rows,
-        1_000 | 1_000_000 | 100_000_000 | 500_000_000
+        100 | 1_000 | 1_000_000 | 100_000_000 | 500_000_000
     ));
     let mut options = ConnectOptions::new(format!("sqlite://{file}?mode=ro"));
     options.max_connections(1).sqlx_logging(false);
@@ -269,10 +269,10 @@ async fn catalog_pages_preserve_order_with_ties_and_hidden_products()
     assert!(empty.items.is_empty() && !empty.has_next);
     db.execute_unprepared(
         "WITH RECURSIVE seq(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM seq WHERE i < 12)
-         INSERT INTO products(id,tenant_id,status,metadata,created_at,updated_at,published_at,revision)
+         INSERT INTO products(id,tenant_id,status,metadata,created_at,updated_at,published_at,revision,seller_id,vendor,product_type)
          SELECT unhex(printf('%032x',i)),unhex(printf('%032x',CASE WHEN i=12 THEN 2 ELSE 1 END)),
          CASE WHEN i=11 THEN 'draft' ELSE 'active' END, '{}', datetime(1600000000+i%2,'unixepoch'), datetime(1600000000,'unixepoch'),
-         datetime(1600000000+i%3,'unixepoch'), 1 FROM seq"
+         datetime(1600000000+i%3,'unixepoch'), 1, 'shop-' || i, 'maker-' || i, 'physical' FROM seq"
     ).await?;
     for by in [
         StorefrontProductSortBy::CreatedAt,
@@ -304,6 +304,13 @@ async fn catalog_pages_preserve_order_with_ties_and_hidden_products()
                         .await?;
                     assert_eq!(actual.total, 10);
                     assert_eq!(actual.has_next, page * per_page < 10);
+                    for item in &actual.items {
+                        let id = item.id.as_u128();
+                        assert_eq!(item.seller_id, Some(format!("shop-{id}")));
+                        assert_eq!(item.vendor, Some(format!("maker-{id}")));
+                        assert_eq!(item.product_type.as_deref(), Some("physical"));
+                        assert!(item.published_at.is_some());
+                    }
                     let ids = actual.items.iter().map(|item| item.id.as_u128());
                     assert!(
                         ids.eq(expected
@@ -319,6 +326,85 @@ async fn catalog_pages_preserve_order_with_ties_and_hidden_products()
     }
     drop(service);
     db.close().await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn card_attachments_keep_locales_tags_and_primary_image_independent()
+-> Result<(), Box<dyn std::error::Error>> {
+    use rustok_api::{PortContext, PortError};
+    use rustok_product::entities::{product, product_image_translation};
+    use rustok_taxonomy_ports::{ReadTaxonomyTermNamesRequest, TaxonomyTermNamesReadPort};
+    use std::{collections::BTreeMap, sync::Arc};
+
+    struct Names;
+    #[async_trait::async_trait]
+    impl TaxonomyTermNamesReadPort for Names {
+        async fn read_term_names(
+            &self,
+            _: PortContext,
+            request: ReadTaxonomyTermNamesRequest,
+        ) -> Result<BTreeMap<Uuid, String>, PortError> {
+            assert_eq!(request.term_ids, [Uuid::from_u128(9), Uuid::from_u128(8)]);
+            Ok(request
+                .term_ids
+                .into_iter()
+                .map(|id| (id, id.as_u128().to_string()))
+                .collect())
+        }
+    }
+
+    let db = Database::connect("sqlite::memory:").await?;
+    let schema = Schema::new(DbBackend::Sqlite);
+    for table in [
+        schema.create_table_from_entity(product::Entity),
+        schema.create_table_from_entity(product_translation::Entity),
+        schema.create_table_from_entity(product_image::Entity),
+        schema.create_table_from_entity(product_image_translation::Entity),
+        schema.create_table_from_entity(product_tag::Entity),
+    ] {
+        db.execute(&table).await?;
+    }
+    db.execute_unprepared(r#"
+        INSERT INTO products(id,tenant_id,status,metadata,created_at,updated_at,published_at,revision)
+        VALUES (unhex(printf('%032x',1)),unhex(printf('%032x',1)),'active','{}',datetime(1,'unixepoch'),datetime(1,'unixepoch'),datetime(1,'unixepoch'),1);
+        INSERT INTO product_translations(id,product_id,tenant_id,locale,title,handle)
+        VALUES (randomblob(16),unhex(printf('%032x',1)),unhex(printf('%032x',1)),'en','Desk','desk'),
+               (randomblob(16),unhex(printf('%032x',1)),unhex(printf('%032x',1)),'pl','Biurko','biurko'),
+               (randomblob(16),unhex(printf('%032x',1)),randomblob(16),'fr','Foreign','foreign');
+        INSERT INTO product_tags(product_id,term_id,tenant_id,created_at)
+        SELECT unhex(printf('%032x',1)),unhex(printf('%032x',i)),CASE WHEN i=7 THEN randomblob(16) ELSE unhex(printf('%032x',1)) END, datetime(10-i,'unixepoch')
+        FROM (SELECT 7 AS i UNION ALL SELECT 8 UNION ALL SELECT 9);
+        INSERT INTO product_images(id,product_id,media_id,position)
+        VALUES (unhex(printf('%032x',1)),unhex(printf('%032x',1)),randomblob(16),1),
+               (unhex(printf('%032x',2)),unhex(printf('%032x',1)),randomblob(16),1);
+        INSERT INTO product_image_translations(id,image_id,locale,alt_text)
+        VALUES (randomblob(16),unhex(printf('%032x',1)),'en','Oak');
+    "#).await?;
+    let service = CatalogService::new(db, rustok_test_utils::mock_non_durable_event_bus())
+        .with_taxonomy_term_names_port(Arc::new(Names));
+    for (locale, title) in [("pl", "Biurko"), ("fr", "Desk")] {
+        let page = service
+            .list_published_products_with_locale_fallback(
+                Uuid::from_u128(1),
+                locale,
+                Some("en"),
+                None,
+                1,
+                48,
+            )
+            .await?;
+        assert_eq!(page.items.len(), 1);
+        let card = &page.items[0];
+        assert_eq!(card.title, title);
+        assert_eq!(card.tags, ["9", "8"]);
+        assert_eq!(
+            card.primary_image
+                .as_ref()
+                .and_then(|image| image.alt_text.as_deref()),
+            Some("Oak")
+        );
+    }
     Ok(())
 }
 

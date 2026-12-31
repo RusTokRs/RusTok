@@ -65,6 +65,7 @@ impl CheckoutPlanBuilder {
         inventory_availability_port: Arc<dyn InventoryReservationPort>,
         product_catalog_read_port: Arc<dyn ProductCatalogReadPort>,
         marketplace_snapshot_read_port: Arc<dyn MarketplaceCartSnapshotReadPort>,
+        shipping_option_read_port: Arc<dyn ShippingOptionReadPort>,
     ) -> Self {
         Self::with_selected_region(
             db,
@@ -73,6 +74,7 @@ impl CheckoutPlanBuilder {
             inventory_availability_port,
             product_catalog_read_port,
             marketplace_snapshot_read_port,
+            shipping_option_read_port,
         )
     }
 
@@ -83,6 +85,7 @@ impl CheckoutPlanBuilder {
         inventory_availability_port: Arc<dyn InventoryReservationPort>,
         product_catalog_read_port: Arc<dyn ProductCatalogReadPort>,
         marketplace_snapshot_read_port: Arc<dyn MarketplaceCartSnapshotReadPort>,
+        shipping_option_read_port: Arc<dyn ShippingOptionReadPort>,
     ) -> Self {
         Self {
             db: db.clone(),
@@ -90,7 +93,7 @@ impl CheckoutPlanBuilder {
             inventory_availability_port,
             product_catalog_read_port,
             marketplace_snapshot_read_port,
-            shipping_option_read_port: rustok_cart::CartShippingRuntime::default().reader(),
+            shipping_option_read_port,
             context_service: StoreContextService::with_selected_ports(
                 storefront_languages,
                 region_read_port,
@@ -103,14 +106,6 @@ impl CheckoutPlanBuilder {
         owner: Option<Arc<dyn rustok_channel_ports::ActiveChannelSelectionPort>>,
     ) -> Self {
         self.stored_channel_admission = owner;
-        self
-    }
-
-    pub fn with_shipping_option_read_port(
-        mut self,
-        shipping_option_read_port: Arc<dyn ShippingOptionReadPort>,
-    ) -> Self {
-        self.shipping_option_read_port = shipping_option_read_port;
         self
     }
 

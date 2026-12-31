@@ -40,6 +40,11 @@ pub enum CartPromotionKind {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct CartPromotionPreview {
+    pub tenant_id: Uuid,
+    pub cart_id: Uuid,
+    pub scope: crate::CartPromotionScopeRequest,
+    pub source_id: String,
+    pub requested_amount: Decimal,
     pub kind: CartPromotionKind,
     pub line_item_id: Option<Uuid>,
     pub currency_code: String,

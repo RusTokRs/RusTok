@@ -66,8 +66,8 @@ mod rustok_api_shim {
     }
 }
 
-#[path = "source/rustok_cart_shim.rs"]
-mod rustok_cart_shim;
+#[path = "source/cart_read_boundary.rs"]
+mod cart_read_boundary;
 #[path = "source/rustok_customer_shim.rs"]
 mod rustok_customer_shim;
 #[path = "source/rustok_fulfillment_shim.rs"]
@@ -80,7 +80,6 @@ mod rustok_pricing_shim;
 // fulfillment and pricing facades are aliased by the included query source itself.
 use self::async_graphql_shim as async_graphql;
 use self::rustok_api_shim as rustok_api;
-use self::rustok_cart_shim as rustok_cart;
 use self::rustok_customer_shim as rustok_customer;
 
 // The legacy region compatibility format is intercepted inside this boundary so the

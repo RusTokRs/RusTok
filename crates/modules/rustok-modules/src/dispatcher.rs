@@ -1,5 +1,7 @@
 //! Definition-aware dispatch for module runtime bindings.
 
+use rustok_modules_ports::{event_topic_matches, valid_event_topic};
+
 use async_trait::async_trait;
 use sea_orm::DatabaseConnection;
 use serde::{Deserialize, Serialize};
@@ -14,7 +16,6 @@ use crate::{
     ArtifactUiContributionContent, InstalledModuleArtifact, ModuleBindingIdempotency,
     ModuleDefinitionCatalog, ModuleDefinitionSource, ModuleHttpMethod, ModuleInstallationScope,
     ModuleRuntimeBinding, ModuleRuntimeBindingKind,
-    artifact::{event_topic_matches, valid_event_topic},
 };
 
 /// The v1 lifecycle binding set. Other binding classes are added to the same

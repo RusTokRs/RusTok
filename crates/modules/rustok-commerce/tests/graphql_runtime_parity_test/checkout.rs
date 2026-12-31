@@ -4054,7 +4054,58 @@ async fn storefront_graphql_checkout_reuses_cart_payment_collection_for_guest_ca
         Some(&async_graphql::Value::from("CART_REPRICE_FAILED"))
     );
 
+    let admission_withheld = build_schema_with_checkout_admission(
+        &db,
+        tenant_context(tenant_id),
+        request_context(tenant_id, "de"),
+        None,
+        Some(rustok_region::in_process_region_read_port(db.clone())),
+        Some(rustok_region::in_process_region_read_port(db.clone())),
+        Some(observed.clone()),
+        Some(
+            rustok_order::in_process_checkout_order_payment_settlement_port(
+                db.clone(),
+                mock_non_durable_event_bus(),
+            ),
+        ),
+        Some(
+            rustok_order::in_process_checkout_order_projection_read_port(
+                db.clone(),
+                mock_non_durable_event_bus(),
+                None,
+            ),
+        ),
+        Some(rustok_order::in_process_checkout_order_lifecycle_binding(
+            db.clone(),
+            mock_non_durable_event_bus(),
+            None,
+        )),
+        Some(None),
+    );
     let checkout_mutation = storefront_checkout_mutation(tenant_id, cart.id);
+    let denied = rustok_cart::with_guest_cart_request_scope(
+        guest_token.clone(),
+        admission_withheld.execute(Request::new(checkout_mutation.clone())),
+    )
+    .await;
+    assert_eq!(denied.errors.len(), 1, "{:?}", denied.errors);
+    assert_eq!(
+        denied.errors[0]
+            .extensions
+            .as_ref()
+            .and_then(|ext| ext.get("code")),
+        Some(&async_graphql::Value::from(
+            "checkout_temporarily_unavailable"
+        ))
+    );
+    assert!(
+        rustok_commerce::CheckoutOperationJournal::new(db.clone(), support::outbox_event_bus(&db))
+            .find_latest_by_cart(tenant_id, cart.id)
+            .await
+            .unwrap()
+            .is_none()
+    );
+
     let denied = rustok_cart::with_guest_cart_request_scope(
         guest_token.clone(),
         withheld.execute(Request::new(checkout_mutation.clone())),

@@ -74,7 +74,7 @@ if (/CatalogService::new|ProductCatalogReadRuntime|rustok_product::/.test(native
 for (const marker of ["product_catalog_read_port: Option<Arc<dyn rustok_product_ports::ProductCatalogReadPort>>", "crate::graphql_runtime::selected_product_read_from_host(", ".with_product_catalog_read_port("]) {
   requireText(checkoutRuntime, marker, "Commerce host-selected checkout Product port");
 }
-const hostConstructor = checkoutRuntime.slice(checkoutRuntime.indexOf("pub fn from_host_shipping_option_reader("), checkoutRuntime.indexOf("pub(crate) fn cart_shipping_runtime("));
+const hostConstructor = checkoutRuntime.slice(checkoutRuntime.indexOf("pub fn from_host_shipping_option_reader("), checkoutRuntime.indexOf("pub(crate) fn selected_shipping_option_read_port("));
 if (/ProductCatalogReadRuntime|CatalogService::new|unwrap_or_else/.test(hostConstructor)) failures.push("Commerce host-selected checkout must not fallback to Product runtime");
 if (/["']dep:rustok-product["']|^rustok-product\s*=/m.test(cargo)) failures.push("Order storefront SSR dependency must not import Product runtime");
 

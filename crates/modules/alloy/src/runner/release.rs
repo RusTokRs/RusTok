@@ -203,7 +203,8 @@ mod tests {
     use std::sync::{Arc, Mutex};
 
     use async_trait::async_trait;
-    use rustok_modules::{ArtifactReleaseRef, ModuleAlloyAuthoredStageResult};
+    use rustok_modules::ModuleAlloyAuthoredStageResult;
+    use rustok_modules_ports::ArtifactReleaseRef;
     use rustok_sandbox::SandboxPolicy;
     use uuid::Uuid;
 
@@ -220,7 +221,7 @@ mod tests {
             path: crate::artifact::RHAI_MODULE_SOURCE_MANIFEST_PATH.to_string(),
             kind: RhaiWorkspaceFileKind::Policy,
             contents: serde_json::json!({
-                "schema_version": rustok_modules::MODULE_ARTIFACT_DESCRIPTOR_SCHEMA_VERSION,
+                "schema_version": rustok_modules_ports::MODULE_ARTIFACT_DESCRIPTOR_SCHEMA_VERSION,
                 "slug": "tax_rule",
                 "version": "1.1.0",
                 "payload_kind": "rhai",

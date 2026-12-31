@@ -2,6 +2,20 @@
 
 Status: `source-complete / unvalidated`
 
+## Current selected-provider follow-up (2026-12-29)
+
+The original source-only evidence below describes the prior native-only
+boundary, not the current selected-provider behavior. The host now selects
+`rustok-cart-ports::CartPromotionPort` explicitly and withdrawal masks stale
+providers. The consumer shares its bounded calls and response-proof validation
+with GraphQL. A selected remote provider's error text and raw code are not
+trusted: SSR returns a static kind-based message and logs code/message length,
+kind and retryability only. An optional request context, when present, must
+match the authenticated tenant and actor. The client server-function signatures
+are unchanged. See the [current migration evidence](implementation-plan.md#selected-cart-promotion-contract-in-graphql-and-admin-ssr).
+
+## Original source-only review
+
 This slice hardens the mounted Commerce admin cart-promotion native server
 functions without changing request/response contracts, permission policy, owner
 calls, or cart-promotion behavior.

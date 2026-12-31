@@ -1,6 +1,6 @@
 use thiserror::Error;
 
-use rustok_modules::{
+use rustok_modules_ports::{
     ModuleArtifactDescriptor, ModuleArtifactSourceManifest, ModuleArtifactSourceManifestError,
 };
 use rustok_sandbox::{RhaiWorkspace, RhaiWorkspaceCapabilityError, RhaiWorkspaceError};
@@ -55,7 +55,7 @@ pub(crate) fn prepare_rhai_module_descriptor(
 
 #[cfg(test)]
 mod tests {
-    use rustok_modules::MODULE_ARTIFACT_DESCRIPTOR_SCHEMA_VERSION;
+    use rustok_modules_ports::MODULE_ARTIFACT_DESCRIPTOR_SCHEMA_VERSION;
     use rustok_sandbox::{RhaiWorkspace, RhaiWorkspaceFile, RhaiWorkspaceFileKind};
 
     use super::{
@@ -129,12 +129,12 @@ mod tests {
         let workspace = workspace("40 + 2", serde_json::json!([]));
 
         assert!(matches!(
-            rustok_modules::ModuleArtifactSourceManifest::parse(
+            rustok_modules_ports::ModuleArtifactSourceManifest::parse(
                 workspace.files[1].contents.as_bytes()
             )
             .expect("source manifest")
             .validate_rhai_release("different_module", "1.0.0", "src/main.rhai"),
-            Err(rustok_modules::ModuleArtifactSourceManifestError::RhaiReleaseIdentityMismatch)
+            Err(rustok_modules_ports::ModuleArtifactSourceManifestError::RhaiReleaseIdentityMismatch)
         ));
     }
 
@@ -164,7 +164,7 @@ mod tests {
         assert!(matches!(
             prepare_rhai_module_descriptor(&workspace),
             Err(AlloyArtifactError::SourceManifest(
-                rustok_modules::ModuleArtifactSourceManifestError::BuildDerivedDigest
+                rustok_modules_ports::ModuleArtifactSourceManifestError::BuildDerivedDigest
             ))
         ));
     }
