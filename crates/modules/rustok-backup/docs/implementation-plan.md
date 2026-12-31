@@ -648,7 +648,8 @@ and GraphQL parity, all three checkpoint dates/digests, tenant refusal,
 nil/unknown IDs, no state mutation, and strict malformed response refusal.
 The existing stock CLI fixture exercises the exact connected command,
 denied credential, missing/invalid IDs and substituted/authorizing response
-refusal. CI evidence remains pending. The paired Leptos/Next Admin history
+refusal. [Roundtrip 52552774902](https://github.com/RusTokRs/RusTok/actions/runs/52552774902) on `4497c3c` passed 38 exact targeted invocations, including real independent PostgreSQL GraphQL/native history parity and the actual stock CLI query, invalid/missing IDs, denied credentials, and forged response refusal. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52552774902/artifacts/18159755375). [Core 52552774907](https://github.com/RusTokRs/RusTok/actions/runs/52552774907) passed seven exact invocations and portable dependency boundary; [Admin 52552774900](https://github.com/RusTokRs/RusTok/actions/runs/52552774900) passed both owner jobs and all six existing Chromium regression cases (1.3 minutes), not the new recovery history view. [Redacted browser evidence](https://github.com/RusTokRs/RusTok/actions/runs/52552774900/artifacts/18162648115). Repository rules and global Rust formatting passed.
+The paired Leptos/Next Admin history
 view is explicitly deferred to the next UI increment and must use shared
 UI components; no connected recovery execution, live health or cutover is
 admitted by this observation.
