@@ -79,6 +79,8 @@ records static checks separately from required runtime evidence.
 ## Native fixture profile
 
 SSR tests that include Commerce's owner test support declare its Flex
-generation-schema and Tax adapter dependencies explicitly as dev
-dependencies. They do not require production Pricing Admin to link
+generation-schema, Tax adapter and the Fulfillment Admin / Inventory
+shipment port dependencies explicitly as dev dependencies. The shared
+fixture's typed native composition must compile independently. These
+dependencies do not require production Pricing Admin to link
 the Commerce fixture or its storage owners.
