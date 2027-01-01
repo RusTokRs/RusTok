@@ -608,6 +608,25 @@ fixtures to supply the exact Channel projection; actual independent
 projection engines and production admission remain separate gates. Record
 execution evidence separately.
 
+**Executed native Channel locale evidence, 2027-01-02.** PR
+[#4964](https://github.com/RusTokRs/RusTok/pull/4964), base `6887e87d`.
+The selected `--generated-public-mounted-api-tests-only` SQLite run on
+`6f59a277eb5754de529db7ba999df7694b6f50d8` (source snapshot
+`520cb24e4cd4fd1df7a5e97979e9756043a4167fc43cb1f50523314a9dc18572`)
+passed both named real GraphQL and mounted HTTP cases (2/2), including the
+title-response negative control. The raw-locale bypass returned null; the
+typed response decoder failed before the expected assertion and the matrix
+exited nonzero. On fixture-only head
+`83dbc338c63ec534c7fd29b218470871beb0df89`, the exact GraphQL case was rerun
+against the preserved generated snapshot with only the corresponding wire
+assertion amendment: positive passed, both disposable bypasses failed at
+their named assertions, and the restored original positive passed again.
+Four selected xtask renderer/preview/golden tests and two CLI preview
+controls passed. This is split exact-case evidence, not a successful rerun
+of the complete selected matrix on the amended head. PostgreSQL, independent
+remote projection engines, production host admission and general workspace
+suites were not run.
+
 **Generated FBA public mounted and independent remote increments.** The
 generated FBA storefront SSR detail case invokes the real Leptos server
 function and verifies exact localized response, publication/withdrawal,
