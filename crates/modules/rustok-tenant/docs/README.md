@@ -7,10 +7,12 @@ A tenant identifier selects a scope, not permission to access it. Auth/RBAC and
 each serving or background owner must enforce that scope independently.
 
 For [single-site deployments](../../../../docs/operations/tenant-runtime-profiles.md#production-single-tenant)
-the same owner enforces active status and stores the site language settings.
+the same owner enforces active status.
 The host pins the installation UUID and skips request-based routing. Both
 profiles use the [same CacheService path](../../../../apps/server/docs/CACHE_STAMPEDE_PROTECTION.md)
-for generation-checked resolution and locale settings. Changing the site
+for generation-checked resolution. [Channel owns language policy](../../../../DECISIONS/2027-01-01-channel-owned-language-policy.md);
+Tenant locale storage, commands and cache described below are current-runtime
+evidence pending the coordinated ownership cutover. Changing a Channel
 language does not require a new installation or a login form field.
 
 ## Root Tenant

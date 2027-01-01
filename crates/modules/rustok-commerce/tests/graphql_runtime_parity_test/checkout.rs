@@ -433,7 +433,7 @@ async fn admin_graphql_order_payment_and_fulfillment_surface_matches_runtime_ser
     let order_service = OrderService::new(db.clone(), mock_non_durable_event_bus())
         .with_native_runtime(Some(rustok_order::OrderServiceRuntime::new(
             None,
-            Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+            Some(rustok_test_utils::locale_policy::fixture_channel_locale_policy()),
         )));
     let payment_service = PaymentService::new(db.clone());
     let fulfillment_service = FulfillmentService::new(db.clone()).with_shipment_stock_port(
@@ -691,7 +691,7 @@ async fn admin_graphql_refund_surface_matches_runtime_services() {
     let order_service = OrderService::new(db.clone(), event_bus.clone()).with_native_runtime(Some(
         rustok_order::OrderServiceRuntime::new(
             None,
-            Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+            Some(rustok_test_utils::locale_policy::fixture_channel_locale_policy()),
         ),
     ));
     let payment_service = PaymentService::new(db.clone());
@@ -912,7 +912,7 @@ async fn admin_graphql_refund_query_hides_foreign_tenant_refund() {
     let order = OrderService::new(db.clone(), mock_non_durable_event_bus())
         .with_native_runtime(Some(rustok_order::OrderServiceRuntime::new(
             None,
-            Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+            Some(rustok_test_utils::locale_policy::fixture_channel_locale_policy()),
         )))
         .create_order(
             tenant_id,
@@ -1021,7 +1021,7 @@ async fn admin_graphql_refunds_list_ignores_foreign_tenant_payment_collection_fi
     let order = OrderService::new(db.clone(), mock_non_durable_event_bus())
         .with_native_runtime(Some(rustok_order::OrderServiceRuntime::new(
             None,
-            Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+            Some(rustok_test_utils::locale_policy::fixture_channel_locale_policy()),
         )))
         .create_order(
             tenant_id,
@@ -1128,7 +1128,7 @@ async fn admin_graphql_create_refund_rejects_foreign_tenant_payment_collection()
     let order = OrderService::new(db.clone(), mock_non_durable_event_bus())
         .with_native_runtime(Some(rustok_order::OrderServiceRuntime::new(
             None,
-            Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+            Some(rustok_test_utils::locale_policy::fixture_channel_locale_policy()),
         )))
         .create_order(
             tenant_id,
@@ -1215,7 +1215,7 @@ async fn admin_graphql_complete_refund_hides_foreign_tenant_refund() {
     let order = OrderService::new(db.clone(), mock_non_durable_event_bus())
         .with_native_runtime(Some(rustok_order::OrderServiceRuntime::new(
             None,
-            Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+            Some(rustok_test_utils::locale_policy::fixture_channel_locale_policy()),
         )))
         .create_order(
             tenant_id,
@@ -1319,7 +1319,7 @@ async fn admin_graphql_refunds_filter_normalizes_status_and_rejects_unknown_valu
     let order = OrderService::new(db.clone(), mock_non_durable_event_bus())
         .with_native_runtime(Some(rustok_order::OrderServiceRuntime::new(
             None,
-            Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+            Some(rustok_test_utils::locale_policy::fixture_channel_locale_policy()),
         )))
         .create_order(
             tenant_id,
@@ -1449,7 +1449,7 @@ async fn admin_graphql_refunds_filter_supports_order_id() {
     let order_service = OrderService::new(db.clone(), mock_non_durable_event_bus())
         .with_native_runtime(Some(rustok_order::OrderServiceRuntime::new(
             None,
-            Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+            Some(rustok_test_utils::locale_policy::fixture_channel_locale_policy()),
         )));
     let first_order = order_service
         .create_order(
@@ -1621,7 +1621,7 @@ async fn admin_graphql_order_query_exposes_typed_adjustments_and_totals() {
     let order = OrderService::new(db.clone(), mock_non_durable_event_bus())
         .with_native_runtime(Some(rustok_order::OrderServiceRuntime::new(
             None,
-            Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+            Some(rustok_test_utils::locale_policy::fixture_channel_locale_policy()),
         )))
         .create_order(
             tenant_id,
@@ -1744,7 +1744,7 @@ async fn admin_graphql_order_query_exposes_shipping_total_and_shipping_scoped_ad
     let actor_id = Uuid::new_v4();
     seed_tenant_context(&db, tenant_id).await;
 
-    let order = OrderService::new(db.clone(), mock_non_durable_event_bus()).with_native_runtime(Some(rustok_order::OrderServiceRuntime::new(None, Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()))))
+    let order = OrderService::new(db.clone(), mock_non_durable_event_bus()).with_native_runtime(Some(rustok_order::OrderServiceRuntime::new(None, Some(rustok_test_utils::locale_policy::fixture_channel_locale_policy()))))
         .create_order(
             tenant_id,
             actor_id,
@@ -1874,7 +1874,7 @@ async fn admin_graphql_order_query_exposes_tax_breakdown_with_provider_ids() {
     let order = OrderService::new(db.clone(), mock_non_durable_event_bus())
         .with_native_runtime(Some(rustok_order::OrderServiceRuntime::new(
             None,
-            Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+            Some(rustok_test_utils::locale_policy::fixture_channel_locale_policy()),
         )))
         .create_order(
             tenant_id,
@@ -2014,7 +2014,7 @@ async fn admin_graphql_return_decision_creates_completed_claim_order_change() {
     let order = OrderService::new(db.clone(), mock_non_durable_event_bus())
         .with_native_runtime(Some(rustok_order::OrderServiceRuntime::new(
             None,
-            Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+            Some(rustok_test_utils::locale_policy::fixture_channel_locale_policy()),
         )))
         .create_order(
             tenant_id,
@@ -2143,7 +2143,7 @@ async fn tracked_return_without_selected_stock_reference_refuses_before_order_ch
     let order_service = OrderService::new(db.clone(), mock_non_durable_event_bus())
         .with_native_runtime(Some(rustok_order::OrderServiceRuntime::new(
             None,
-            Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+            Some(rustok_test_utils::locale_policy::fixture_channel_locale_policy()),
         )));
     let order = order_service
         .create_order(
@@ -2281,7 +2281,7 @@ async fn admin_graphql_complete_return_with_exchange_helper() {
     let order_service = OrderService::new(db.clone(), mock_non_durable_event_bus())
         .with_native_runtime(Some(rustok_order::OrderServiceRuntime::new(
             None,
-            Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+            Some(rustok_test_utils::locale_policy::fixture_channel_locale_policy()),
         )));
     let order = order_service
         .create_order(
@@ -2407,7 +2407,7 @@ async fn admin_graphql_complete_return_with_claim_helper() {
     let order_service = OrderService::new(db.clone(), mock_non_durable_event_bus())
         .with_native_runtime(Some(rustok_order::OrderServiceRuntime::new(
             None,
-            Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+            Some(rustok_test_utils::locale_policy::fixture_channel_locale_policy()),
         )));
     let order = order_service
         .create_order(
@@ -2533,7 +2533,7 @@ async fn admin_graphql_create_fulfillment_supports_typed_manual_post_order_items
     let order = OrderService::new(db.clone(), mock_non_durable_event_bus())
         .with_native_runtime(Some(rustok_order::OrderServiceRuntime::new(
             None,
-            Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+            Some(rustok_test_utils::locale_policy::fixture_channel_locale_policy()),
         )))
         .create_order(
             tenant_id,
@@ -2646,7 +2646,7 @@ async fn admin_graphql_ship_and_deliver_support_partial_item_progress() {
     let order = OrderService::new(db.clone(), mock_non_durable_event_bus())
         .with_native_runtime(Some(rustok_order::OrderServiceRuntime::new(
             None,
-            Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+            Some(rustok_test_utils::locale_policy::fixture_channel_locale_policy()),
         )))
         .create_order(
             tenant_id,
@@ -2751,7 +2751,7 @@ async fn admin_graphql_reopen_fulfillment_restores_shipped_progress() {
     let order = OrderService::new(db.clone(), mock_non_durable_event_bus())
         .with_native_runtime(Some(rustok_order::OrderServiceRuntime::new(
             None,
-            Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+            Some(rustok_test_utils::locale_policy::fixture_channel_locale_policy()),
         )))
         .create_order(
             tenant_id,
@@ -2890,7 +2890,7 @@ async fn admin_graphql_reship_fulfillment_reopens_delivery_with_new_tracking() {
     let order = OrderService::new(db.clone(), mock_non_durable_event_bus())
         .with_native_runtime(Some(rustok_order::OrderServiceRuntime::new(
             None,
-            Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+            Some(rustok_test_utils::locale_policy::fixture_channel_locale_policy()),
         )))
         .create_order(
             tenant_id,
@@ -3045,7 +3045,7 @@ async fn storefront_graphql_customer_and_order_queries_match_customer_owned_read
         .await
         .expect("customer should be created");
 
-    let order = OrderService::new(db.clone(), mock_non_durable_event_bus()).with_native_runtime(Some(rustok_order::OrderServiceRuntime::new(None, Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()))))
+    let order = OrderService::new(db.clone(), mock_non_durable_event_bus()).with_native_runtime(Some(rustok_order::OrderServiceRuntime::new(None, Some(rustok_test_utils::locale_policy::fixture_channel_locale_policy()))))
         .create_order(
             tenant_id,
             user_id,
@@ -3200,7 +3200,7 @@ async fn storefront_graphql_refunds_query_returns_customer_order_refunds_only() 
     let order = OrderService::new(db.clone(), mock_non_durable_event_bus())
         .with_native_runtime(Some(rustok_order::OrderServiceRuntime::new(
             None,
-            Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+            Some(rustok_test_utils::locale_policy::fixture_channel_locale_policy()),
         )))
         .create_order(
             tenant_id,
@@ -3332,7 +3332,7 @@ async fn storefront_graphql_refunds_query_rejects_foreign_customer_order() {
         .await
         .expect("foreign customer should be created");
 
-    let order = OrderService::new(db.clone(), mock_non_durable_event_bus()).with_native_runtime(Some(rustok_order::OrderServiceRuntime::new(None, Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()))))
+    let order = OrderService::new(db.clone(), mock_non_durable_event_bus()).with_native_runtime(Some(rustok_order::OrderServiceRuntime::new(None, Some(rustok_test_utils::locale_policy::fixture_channel_locale_policy()))))
         .create_order(
             tenant_id,
             owner_user_id,
@@ -3493,7 +3493,7 @@ async fn storefront_graphql_refunds_query_normalizes_status_and_rejects_unknown_
     let order = OrderService::new(db.clone(), mock_non_durable_event_bus())
         .with_native_runtime(Some(rustok_order::OrderServiceRuntime::new(
             None,
-            Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+            Some(rustok_test_utils::locale_policy::fixture_channel_locale_policy()),
         )))
         .create_order(
             tenant_id,
@@ -3632,7 +3632,7 @@ async fn storefront_graphql_order_query_exposes_typed_adjustments_and_totals() {
     let order = OrderService::new(db.clone(), mock_non_durable_event_bus())
         .with_native_runtime(Some(rustok_order::OrderServiceRuntime::new(
             None,
-            Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+            Some(rustok_test_utils::locale_policy::fixture_channel_locale_policy()),
         )))
         .create_order(
             tenant_id,
@@ -3804,7 +3804,7 @@ async fn storefront_graphql_order_query_rejects_foreign_customer_access() {
     let order = OrderService::new(db.clone(), mock_non_durable_event_bus())
         .with_native_runtime(Some(rustok_order::OrderServiceRuntime::new(
             None,
-            Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+            Some(rustok_test_utils::locale_policy::fixture_channel_locale_policy()),
         )))
         .create_order(
             tenant_id,
@@ -4038,7 +4038,7 @@ async fn storefront_graphql_checkout_reuses_cart_payment_collection_for_guest_ca
                 mock_non_durable_event_bus(),
                 Some(rustok_order::OrderServiceRuntime::new(
                     None,
-                    Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+                    Some(rustok_test_utils::locale_policy::fixture_channel_locale_policy()),
                 )),
             ),
         ),
@@ -4058,7 +4058,7 @@ async fn storefront_graphql_checkout_reuses_cart_payment_collection_for_guest_ca
                 mock_non_durable_event_bus(),
                 Some(rustok_order::OrderServiceRuntime::new(
                     None,
-                    Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+                    Some(rustok_test_utils::locale_policy::fixture_channel_locale_policy()),
                 )),
             ),
         ),
@@ -4068,7 +4068,7 @@ async fn storefront_graphql_checkout_reuses_cart_payment_collection_for_guest_ca
                 mock_non_durable_event_bus(),
                 Some(rustok_order::OrderServiceRuntime::new(
                     None,
-                    Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+                    Some(rustok_test_utils::locale_policy::fixture_channel_locale_policy()),
                 )),
             ),
         ),
@@ -4168,7 +4168,7 @@ async fn storefront_graphql_checkout_reuses_cart_payment_collection_for_guest_ca
                 mock_non_durable_event_bus(),
                 Some(rustok_order::OrderServiceRuntime::new(
                     None,
-                    Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+                    Some(rustok_test_utils::locale_policy::fixture_channel_locale_policy()),
                 )),
             ),
         ),
@@ -4178,7 +4178,7 @@ async fn storefront_graphql_checkout_reuses_cart_payment_collection_for_guest_ca
                 mock_non_durable_event_bus(),
                 Some(rustok_order::OrderServiceRuntime::new(
                     None,
-                    Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+                    Some(rustok_test_utils::locale_policy::fixture_channel_locale_policy()),
                 )),
             ),
         ),
@@ -4187,7 +4187,7 @@ async fn storefront_graphql_checkout_reuses_cart_payment_collection_for_guest_ca
             mock_non_durable_event_bus(),
             Some(rustok_order::OrderServiceRuntime::new(
                 None,
-                Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+                Some(rustok_test_utils::locale_policy::fixture_channel_locale_policy()),
             )),
         )),
         Some(None),

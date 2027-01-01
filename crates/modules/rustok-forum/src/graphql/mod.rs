@@ -162,47 +162,6 @@ pub(crate) fn require_forum_permission<'a>(
     Ok(auth)
 }
 
-pub(crate) fn resolve_tenant_scope(
-    tenant: &rustok_api::TenantContext,
-    requested_tenant_id: Option<uuid::Uuid>,
-) -> async_graphql::Result<uuid::Uuid> {
-    if tenant.id.is_nil() {
-        return Err(
-            async_graphql::Error::new("Invalid tenant ID: tenant ID must not be nil")
-                .extend_with(|_, ext| ext.set("code", "BAD_USER_INPUT")),
-        );
-    }
-    match requested_tenant_id {
-        Some(requested_tenant_id) if requested_tenant_id.is_nil() => Err(
-            async_graphql::Error::new("Invalid tenant ID: tenant ID must not be nil")
-                .extend_with(|_, ext| ext.set("code", "BAD_USER_INPUT")),
-        ),
-        Some(requested_tenant_id) if requested_tenant_id != tenant.id => Err(
-            async_graphql::Error::new("Permission denied: tenant scope mismatch")
-                .extend_with(|_, ext| ext.set("code", "FORBIDDEN")),
-        ),
-        Some(requested_tenant_id) => Ok(requested_tenant_id),
-        None => Ok(tenant.id),
-    }
-}
-
-/// Preserve the published UUID argument errors before platform admission.
-fn engagement_storage<'a>(
-    ctx: &'a async_graphql::Context<'_>,
-    hint: uuid::Uuid,
-) -> async_graphql::Result<(rustok_api::StorageScope, &'a str)> {
-    request_storage(ctx, Some(hint))
-}
-
-fn request_storage<'a>(
-    ctx: &'a async_graphql::Context<'_>,
-    hint: Option<uuid::Uuid>,
-) -> async_graphql::Result<(rustok_api::StorageScope, &'a str)> {
-    let active = ctx.data::<rustok_api::TenantContext>()?;
-    resolve_tenant_scope(active, hint)?;
-    rustok_api::StorageScope::graphql(ctx, hint)
-}
-
 /// Resolve the Channel-owned storefront decision from the same host inputs
 /// as other owner providers. Route queries turn a denial into absence; content
 /// and read-state handlers reject it explicitly, for guests and signed-in users.

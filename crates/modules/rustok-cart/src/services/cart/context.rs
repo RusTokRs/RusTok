@@ -54,17 +54,41 @@ impl CartService {
     ) -> CartResult<CartResponse> {
         let CartContextUpdateRequest {
             cart_id,
+            expected_default_locale_revision,
             input,
             pricing_context,
             pricing,
         } = request;
         let input = normalize_context_input(input)?;
         let txn = self.db.begin().await?;
-        let policy =
-            super::selected_policy_on(self.locales.as_ref(), &txn, tenant_id, true).await?;
-        let (_, fallback) =
-            super::authoring_locale(policy, tenant_id, input.locale_code.as_deref())?;
+        let (observed, policy) =
+            super::observe_authoring_policy(self.locales.as_ref(), &txn, tenant_id, cart_id)
+                .await?;
         let cart = load_cart_for_update_in_tx(&txn, tenant_id, cart_id).await?;
+        super::verify_channel_binding(&observed, &cart)?;
+        if let Some(revision) = expected_default_locale_revision {
+            let exact_default = policy.as_ref().is_some_and(|proof| {
+                proof.configuration.revision == revision
+                    && input
+                        .locale_code
+                        .as_deref()
+                        .and_then(|tag| rustok_api::RuntimeLocale::new(tag).ok())
+                        .as_ref()
+                        == Some(&proof.configuration.policy.default_locale)
+            });
+            if !exact_default {
+                txn.rollback().await?;
+                return Err(CartError::PricingContextChanged);
+            }
+        }
+        let (_, fallback) = super::authoring_locale(
+            policy.as_ref(),
+            tenant_id,
+            cart.channel_id,
+            cart.channel_slug.as_deref(),
+            input.locale_code.as_deref(),
+            false,
+        )?;
         ensure_active(&cart.status, "update_context")?;
         pricing_context.verify_locked(&txn, &cart).await?;
         match pricing {

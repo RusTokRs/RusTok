@@ -296,6 +296,17 @@ async fn page_http_channel_admission_uses_the_host_provider_without_channel_tabl
                 resolution_trace: Vec::new(),
             }));
         request
+            .extensions_mut()
+            .insert(rustok_channel_ports::ChannelLocaleProjection {
+                tenant_id: tenant,
+                channel_id: channel,
+                slug: "web".into(),
+                is_active: true,
+                configuration: rustok_channel_ports::ChannelLocaleConfiguration::initial(
+                    rustok_api::RuntimeLocale::new("en").unwrap(),
+                ),
+            });
+        request
     };
     for (decision, expected) in [
         (Some(true), StatusCode::OK),
@@ -325,6 +336,30 @@ async fn page_http_channel_admission_uses_the_host_provider_without_channel_tabl
             );
         }
     }
+    let port: Arc<dyn rustok_channel_ports::ActiveChannelSelectionPort> =
+        Arc::new(ChannelDecision {
+            tenant,
+            channel,
+            enabled: true,
+        });
+    let app = controllers::axum_router(&host.clone().with_shared_value(port))?;
+    let mut denied = scoped_request(vec![Permission::PAGES_READ]);
+    denied
+        .extensions_mut()
+        .get_mut::<rustok_channel_ports::ChannelLocaleProjection>()
+        .unwrap()
+        .configuration = rustok_channel_ports::ChannelLocaleConfiguration::initial(
+        rustok_api::RuntimeLocale::new("fr")?,
+    );
+    assert_eq!(
+        app.clone().oneshot(denied).await?.status(),
+        StatusCode::NOT_FOUND
+    );
+    let mut missing = scoped_request(vec![Permission::PAGES_READ]);
+    missing
+        .extensions_mut()
+        .remove::<rustok_channel_ports::ChannelLocaleProjection>();
+    assert_ne!(app.oneshot(missing).await?.status(), StatusCode::OK);
     let author = controllers::axum_router(&host)?
         .oneshot(scoped_request(vec![
             Permission::PAGES_READ,

@@ -54,8 +54,9 @@ New native donors contribute a FlexDonorRegistry descriptor in a selected
 module hook. They cannot claim a different module's namespace or a historical
 identity. The selected storage provider rejects unknown donor identities before
 accessing storage. A FlexGenericDonorAdmissionPort<T> returns a scoped
-transaction with admitted exact locale and fallback from the host; donor
+transaction with the exact canonical authored locale and a neutral presentation
+fallback, independent of publication policy; donor
 operations additionally authorize the owner, verify the admission and storage
 proofs, and keep schema/owner/cleanup work atomic. No ORM type is imported by
-the port. This opt-in path is headless; the historical and standalone
-contracts are unchanged.
+the port. This opt-in path is headless; standalone language context is a separate
+cutover.

@@ -128,7 +128,7 @@ async fn inherited_authenticated_floor_guards_category_exact_page_and_tree_reads
     ForumCategoryVisibilityPolicyService::new(db.clone())
         .with_taxonomy_port(rustok_distribution::in_process_forum_taxonomy_port(db))
         .set(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             restricted_child,
             admin,
             SetForumCategoryVisibilityPolicyInput {

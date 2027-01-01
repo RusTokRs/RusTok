@@ -31,9 +31,6 @@ const ORDER_ENTITY_TYPE: &str = "order";
 const TOPIC_ENTITY_TYPE: &str = "topic";
 #[cfg(feature = "mod-flex")]
 type DonorValuesPort = SharedFlexAttachedValuesTransactionPort<DatabaseTransaction>;
-#[cfg(feature = "mod-flex")]
-type LocalesPort =
-    rustok_tenant_ports::SharedTenantLocalePolicyTransactionPort<DatabaseTransaction>;
 
 #[cfg(feature = "mod-taxonomy")]
 #[derive(Clone)]
@@ -667,7 +664,6 @@ pub struct FlexAttachedValuesGraphqlAdapter {
     db: DatabaseConnection,
     write_admission: AttachedWriteAdmission,
     donor_values: Option<DonorValuesPort>,
-    locales: Option<LocalesPort>,
     #[cfg(feature = "mod-taxonomy")]
     category: Option<CategoryFlexRuntime>,
     #[cfg(feature = "mod-accounting")]
@@ -685,11 +681,10 @@ pub struct FlexAttachedValuesGraphqlAdapter {
 impl FlexAttachedValuesGraphqlAdapter {
     /// Explicit detached adapter for isolated persistence and port fixtures.
     /// Serving local attached mutations must bind the host's lifecycle authority.
-    pub fn new(db: DatabaseConnection, locales: Option<LocalesPort>) -> Self {
+    pub fn new(db: DatabaseConnection) -> Self {
         Self {
             db,
             write_admission: AttachedWriteAdmission::Detached,
-            locales,
             donor_values: Some(flex::in_process_attached_values_transaction_port(
                 flex_ports::FlexDonorRegistry::owner_values([
                     ("auth", "user"),
@@ -720,12 +715,10 @@ impl FlexAttachedValuesGraphqlAdapter {
         db: DatabaseConnection,
         registry: Option<rustok_core::ModuleRegistry>,
         donors: flex_ports::FlexDonorRegistry,
-        locales: Option<LocalesPort>,
     ) -> Self {
         Self {
             db,
             write_admission: AttachedWriteAdmission::Serving(registry, donors),
-            locales,
             donor_values: None,
             #[cfg(feature = "mod-taxonomy")]
             category: None,
@@ -850,14 +843,7 @@ impl flex::graphql::AttachedValuesGraphqlPort for FlexAttachedValuesGraphqlAdapt
             .write_admission
             .begin(&self.db, tenant_id, entity_type, entity_id)
             .await?;
-        if let Err(error) = super::flex_registered_donor::admit_exact_locale_on(
-            self.locales.as_deref(),
-            &txn,
-            tenant_id,
-            locale,
-        )
-        .await
-        {
+        if let Err(error) = flex_ports::validate_exact_attached_locale(locale) {
             txn.rollback().await.map_err(|rollback| {
                 FlexError::Database(format!(
                     "{error}; Flex locale admission rollback failed: {rollback}"
@@ -1147,12 +1133,6 @@ mod local_write_admission_tests {
             .insert(&db)
             .await
             .unwrap();
-        db.execute_raw(sea_orm::Statement::from_sql_and_values(
-            sea_orm::DbBackend::Sqlite,
-            "INSERT INTO tenant_locales (id, tenant_id, locale, name, native_name, is_default, is_enabled, policy_revision)
-             SELECT ?1, id, default_locale, default_locale, default_locale, 1, 1, 1 FROM tenants WHERE id = ?2",
-            [Uuid::new_v4().into(), tenant.id.into()],
-        )).await.unwrap();
         let user = users::ActiveModel::new(tenant.id, "attached-receipt@example.com", "fixture")
             .insert(&db)
             .await
@@ -1177,20 +1157,64 @@ mod local_write_admission_tests {
         .insert(&db)
         .await
         .unwrap();
-        let adapter = FlexAttachedValuesGraphqlAdapter::new(
-            db.clone(),
-            Some(rustok_tenant::in_process_tenant_locale_policy_transaction_port()),
-        );
+        user_field_definitions::ActiveModel {
+            id: Set(Uuid::new_v4()),
+            tenant_id: Set(tenant.id),
+            field_key: Set("localized_nickname".into()),
+            field_type: Set("text".into()),
+            label: Set(json!({"en": "Localized nickname"})),
+            description: Set(None),
+            is_localized: Set(true),
+            is_required: Set(false),
+            default_value: Set(None),
+            validation: Set(None),
+            position: Set(1),
+            is_active: Set(true),
+            created_at: Set(now),
+            updated_at: Set(now),
+        }
+        .insert(&db)
+        .await
+        .unwrap();
+        let adapter = FlexAttachedValuesGraphqlAdapter::new(db.clone());
+        // No Tenant language configuration is seeded. A canonical script/region
+        // locale can author, while a non-runtime locale cannot change data.
+        let mut authoring = context(tenant.id);
+        authoring.locale = "sr-Latn-RS".into();
+        let mut invalid = authoring.clone();
+        invalid.locale = "und".into();
+        assert!(matches!(
+            adapter.update_values(invalid, USER_ENTITY_TYPE, user.id,
+                Some(json!({"nickname": "invalid"}))).await,
+            Err(AttachedValuesCommandError::Owner(error)) if error.code == "flex.attached_locale_invalid"
+        ));
         let first = adapter
             .update_values(
-                context(tenant.id),
+                authoring.clone(),
                 USER_ENTITY_TYPE,
                 user.id,
-                Some(json!({"nickname": "before"})),
+                Some(json!({"nickname": "before", "localized_nickname": "ime"})),
             )
             .await
             .unwrap();
-        assert_eq!(first, Some(json!({"nickname": "before"})));
+        assert_eq!(
+            first,
+            Some(json!({"nickname": "before", "localized_nickname": "ime"}))
+        );
+        assert_eq!(
+            adapter
+                .resolve_values(authoring.clone(), USER_ENTITY_TYPE, user.id, "en")
+                .await
+                .unwrap(),
+            first
+        );
+        assert_eq!(
+            adapter
+                .resolve_values(context(tenant.id), USER_ENTITY_TYPE, user.id, "en")
+                .await
+                .unwrap(),
+            Some(json!({"nickname": "before"}))
+        );
         // Simulate a storage invariant failure encountered only after the
         // donor write: returning an error must roll back every effect.
         db.execute_unprepared(
@@ -1224,7 +1248,7 @@ mod local_write_admission_tests {
         assert_eq!(stored_definition.field_type, "text");
         assert_eq!(
             adapter
-                .resolve_values(context(tenant.id), USER_ENTITY_TYPE, user.id, "en")
+                .resolve_values(authoring, USER_ENTITY_TYPE, user.id, "en")
                 .await
                 .unwrap(),
             first
@@ -1234,8 +1258,7 @@ mod local_write_admission_tests {
     #[tokio::test]
     async fn serving_local_writes_fail_before_storage_without_authority() {
         let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
-        let adapter =
-            FlexAttachedValuesGraphqlAdapter::new_governed(db, None, Default::default(), None);
+        let adapter = FlexAttachedValuesGraphqlAdapter::new_governed(db, None, Default::default());
         for entity_type in [
             USER_ENTITY_TYPE,
             #[cfg(feature = "mod-order")]
@@ -1300,7 +1323,6 @@ mod local_write_admission_tests {
                 .get::<flex_ports::FlexDonorRegistry>()
                 .cloned()
                 .unwrap_or_default(),
-            None,
         );
         let (txn, locked_user) = adapter
             .write_admission
@@ -1392,7 +1414,6 @@ mod local_write_admission_tests {
                 .get::<flex_ports::FlexDonorRegistry>()
                 .cloned()
                 .unwrap_or_default(),
-            None,
         );
 
         // Establish that the fixture admits inherited/default enablement before testing denial.
@@ -1500,7 +1521,7 @@ mod product_attached_values_tests {
     #[tokio::test]
     async fn missing_product_ports_fail_before_touching_local_storage() {
         let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
-        let adapter = FlexAttachedValuesGraphqlAdapter::new(db, None);
+        let adapter = FlexAttachedValuesGraphqlAdapter::new(db);
         let tenant = Uuid::new_v4();
         let id = Uuid::new_v4();
         let context = rustok_api::PortContext::new(

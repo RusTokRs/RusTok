@@ -1,9 +1,10 @@
 use sea_orm::{ColumnTrait, DatabaseConnection, DbBackend, EntityTrait, QueryFilter};
 use uuid::Uuid;
 
-use rustok_api::TenantLocale;
+use rustok_api::RuntimeLocale;
 use rustok_channel::homepage_assignments::{ChannelHomepages, HomepageEdit};
 use rustok_channel::{ChannelResponse, ChannelService};
+use rustok_channel_ports::ChannelLocaleConfiguration;
 use rustok_core::SecurityContext;
 use rustok_core::events::TransactionalEventBus;
 use rustok_pages::PageBuilderReviewedPublishRuntime;
@@ -29,7 +30,7 @@ pub async fn import_pages(
     let mut created = 0;
     let mut skipped = 0;
 
-    let locale = TenantLocale::new(locale)
+    let locale = RuntimeLocale::new(locale)
         .map_err(|error| StarterError::Validation(error.to_string()))?
         .into_inner();
     let locale = locale.as_str();
@@ -90,6 +91,32 @@ pub async fn import_pages(
             skipped += 1;
             continue;
         }
+
+        // Blueprint translations are independent inventory. Only exact
+        // languages already enabled by the selected Channel may be assigned
+        // as homepages; installing content never activates a publication
+        // language. Keep operator-cleared slots and historical retries intact.
+        let homepage_languages = if let Some(channel) = &homepage_channel {
+            let config = ChannelLocaleConfiguration::from_settings(&channel.settings)
+                .map_err(|error| StarterError::Validation(error.message))?;
+            let languages = std::iter::once(locale)
+                .chain(page.translations.keys().map(String::as_str))
+                .map(|tag| {
+                    RuntimeLocale::new(tag)
+                        .map_err(|error| StarterError::Validation(error.to_string()))
+                })
+                .collect::<StarterResult<Vec<_>>>()?
+                .into_iter()
+                .filter(|tag| config.policy.locales.contains(tag))
+                .map(RuntimeLocale::into_inner)
+                .collect::<Vec<_>>();
+            if languages.is_empty() {
+                return Err(StarterError::Validation("Starter homepage has no translation in an enabled Channel language; configure the Channel before importing".into()));
+            }
+            languages
+        } else {
+            Vec::new()
+        };
 
         let mut translations = vec![PageTranslationInput {
             locale: locale.to_owned(),
@@ -197,9 +224,7 @@ pub async fn import_pages(
         }
 
         if let Some(channel) = &homepage_channel {
-            for language in
-                std::iter::once(locale).chain(page.translations.keys().map(String::as_str))
-            {
+            for language in homepage_languages.iter().map(String::as_str) {
                 assign_homepage(
                     db,
                     &channels,

@@ -32,7 +32,7 @@ async fn manual_checkout_reconciliation_is_terminal_and_blocks_provider_executio
     let actor_id = Uuid::new_v4();
     let cart = CartService::new(db.clone())
         .with_locale_policy(Some(
-            rustok_test_utils::locale_policy::fixture_tenant_locale_policy(),
+            rustok_test_utils::locale_policy::fixture_channel_locale_policy(),
         ))
         .create_cart(
             tenant_id,
@@ -232,7 +232,7 @@ async fn manual_checkout_reconciliation_is_terminal_and_blocks_provider_executio
             event_bus,
             Some(rustok_order::OrderServiceRuntime::new(
                 None,
-                Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+                Some(rustok_test_utils::locale_policy::fixture_channel_locale_policy()),
             )),
         ),
         rustok_payment::in_process_checkout_payment_compensation_port(db),
@@ -263,7 +263,7 @@ async fn park_time_fence_reaches_provider_operations_before_the_collection_is_bo
     let tenant_id = Uuid::new_v4();
     let cart = CartService::new(db.clone())
         .with_locale_policy(Some(
-            rustok_test_utils::locale_policy::fixture_tenant_locale_policy(),
+            rustok_test_utils::locale_policy::fixture_channel_locale_policy(),
         ))
         .create_cart(
             tenant_id,
@@ -414,7 +414,7 @@ async fn compensation_resolves_the_collection_before_the_binding_is_written() {
     let tenant_id = Uuid::new_v4();
     let cart = CartService::new(db.clone())
         .with_locale_policy(Some(
-            rustok_test_utils::locale_policy::fixture_tenant_locale_policy(),
+            rustok_test_utils::locale_policy::fixture_channel_locale_policy(),
         ))
         .create_cart(
             tenant_id,

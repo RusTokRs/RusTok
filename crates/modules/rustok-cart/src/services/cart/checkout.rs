@@ -83,8 +83,13 @@ impl CartService {
         }
 
         let txn = self.db.begin().await?;
-        let policy =
-            super::selected_policy_on(self.locales.as_ref(), &txn, tenant_id, true).await?;
+        let (observed, policy) = super::observe_authoring_policy(
+            self.locales.as_ref(),
+            &txn,
+            tenant_id,
+            request.cart_id,
+        )
+        .await?;
         let now = Utc::now().fixed_offset();
         let claimed = entities::cart::Entity::update_many()
             .col_expr(
@@ -109,6 +114,10 @@ impl CartService {
         }
 
         let cart = load_cart_in_tx(&txn, tenant_id, request.cart_id).await?;
+        if let Err(error) = super::verify_channel_binding(&observed, &cart) {
+            txn.rollback().await?;
+            return Err(error);
+        }
         let line_items = entities::cart_line_item::Entity::find()
             .filter(entities::cart_line_item::Column::CartId.eq(cart.id))
             .limit((crate::MAX_PRICED_CART_LINES + 1) as u64)
@@ -137,11 +146,29 @@ impl CartService {
                 .map(normalize_locale_code)
                 .transpose()?,
         };
-        let (_, fallback) = super::authoring_locale(policy, tenant_id, locale_code.as_deref())?;
+        let (_, fallback) = match super::authoring_locale(
+            policy.as_ref(),
+            tenant_id,
+            cart.channel_id,
+            cart.channel_slug.as_deref(),
+            locale_code.as_deref(),
+            false,
+        ) {
+            Ok(admitted) => admitted,
+            Err(error) => {
+                txn.rollback().await?;
+                return Err(error);
+            }
+        };
 
         let preserve_price_basis = pricing_plan.is_none();
         if let Some(pricing_plan) = pricing_plan {
-            apply_checkout_pricing_plan(&txn, &cart, &line_items, &request, pricing_plan).await?;
+            if let Err(error) =
+                apply_checkout_pricing_plan(&txn, &cart, &line_items, &request, pricing_plan).await
+            {
+                txn.rollback().await?;
+                return Err(error);
+            }
         }
 
         let shipping_patch_requested = request.input.shipping_selections.is_some()
@@ -326,6 +353,21 @@ async fn apply_checkout_pricing_plan(
     {
         return Err(checkout_pricing_changed(
             "cart channel changed while resolving checkout prices",
+        ));
+    }
+
+    // The pricing resolver observed an effective language before the Cart
+    // lock. Recompute only the saved-first target from locked scope; no
+    // current default or caller preference may reinterpret its quotes.
+    let expected_locale = cart
+        .locale_code
+        .as_deref()
+        .or(request.input.locale_code.as_deref())
+        .map(normalize_locale_code)
+        .transpose()?;
+    if pricing_plan.effective_locale_code != expected_locale {
+        return Err(checkout_pricing_changed(
+            "effective locale changed while resolving checkout prices",
         ));
     }
 

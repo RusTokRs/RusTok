@@ -248,7 +248,6 @@ async fn assert_remote_failure_blocks_checkout(failure: RemoteFailure) {
     let event_bus = TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone())));
     let builder = CheckoutPlanBuilder::new(
         db.clone(),
-        rustok_test_host::storefront_languages(db.clone()),
         Arc::new(rustok_region::RegionService::new(db.clone())),
         rustok_inventory::in_process_inventory_reservation_port(
             crate::product_reference::availability(&db),
@@ -365,7 +364,6 @@ async fn selected_marketplace_reader_rejects_foreign_empty_proof_and_bounds_stal
         let event_bus = TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone())));
         let builder = CheckoutPlanBuilder::new(
             db.clone(),
-            rustok_test_host::storefront_languages(db.clone()),
             Arc::new(rustok_region::RegionService::new(db.clone())),
             rustok_inventory::in_process_inventory_reservation_port(
                 crate::product_reference::availability(&db),

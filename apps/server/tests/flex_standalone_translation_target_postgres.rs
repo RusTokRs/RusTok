@@ -300,7 +300,6 @@ async fn check_selected_journal(db: DatabaseConnection, slot: &str) -> TestResul
     let service = FlexStandaloneSeaOrmService::new(
         db.clone(),
         Arc::new(transactional_event_bus_from_context(&ctx)),
-        Some(rustok_tenant::in_process_tenant_locale_policy_transaction_port()),
     );
     let input = || CreateFlexSchemaCommand {
         slug: "selected_journal".into(),
@@ -310,16 +309,46 @@ async fn check_selected_journal(db: DatabaseConnection, slot: &str) -> TestResul
         settings: None,
         is_active: Some(true),
     };
-    assert!(service.create_schema(tenant, None, input()).await.is_err());
-    assert!(service.list_schemas(tenant).await?.is_empty());
+    assert!(
+        service
+            .create_schema(
+                tenant,
+                &rustok_api::RuntimeLocale::new("en").unwrap(),
+                None,
+                input()
+            )
+            .await
+            .is_err()
+    );
+    assert!(
+        service
+            .list_schemas(tenant, &rustok_api::RuntimeLocale::new("en").unwrap())
+            .await?
+            .is_empty()
+    );
     create_logical_slot(&db, slot).await?;
     db.execute_unprepared(&format!("CREATE PUBLICATION {slot}"))
         .await?;
     transport.initialize_checkpoint(slot).await?;
     // The local checkpoint alone is not writer admission. This fixture tests
     // the selected PostgreSQL writer, not a live broker's route enrollment.
-    assert!(service.create_schema(tenant, None, input()).await.is_err());
-    assert!(service.list_schemas(tenant).await?.is_empty());
+    assert!(
+        service
+            .create_schema(
+                tenant,
+                &rustok_api::RuntimeLocale::new("en").unwrap(),
+                None,
+                input()
+            )
+            .await
+            .is_err()
+    );
+    assert!(
+        service
+            .list_schemas(tenant, &rustok_api::RuntimeLocale::new("en").unwrap())
+            .await?
+            .is_empty()
+    );
     let bound = db
         .execute_unprepared(
             "UPDATE iggy_journal_checkpoint SET broker_route = repeat('a', 64)
@@ -327,8 +356,21 @@ async fn check_selected_journal(db: DatabaseConnection, slot: &str) -> TestResul
         )
         .await?;
     assert_eq!(bound.rows_affected(), 1);
-    let schema = service.create_schema(tenant, None, input()).await?;
-    assert_eq!(service.list_schemas(tenant).await?.len(), 1);
+    let schema = service
+        .create_schema(
+            tenant,
+            &rustok_api::RuntimeLocale::new("en").unwrap(),
+            None,
+            input(),
+        )
+        .await?;
+    assert_eq!(
+        service
+            .list_schemas(tenant, &rustok_api::RuntimeLocale::new("en").unwrap())
+            .await?
+            .len(),
+        1
+    );
     assert!(
         db.query_one_raw(Statement::from_sql_and_values(
             DbBackend::Postgres,
@@ -371,11 +413,11 @@ async fn run_contract(database: PostgresDatabase) -> TestResult<()> {
     let standalone = FlexStandaloneSeaOrmService::new(
         seed_connection.clone(),
         std::sync::Arc::new(rustok_outbox::OutboxTransport::new(seed_connection.clone())),
-        Some(rustok_tenant::in_process_tenant_locale_policy_transaction_port()),
     );
     let schema = standalone
         .create_schema(
             tenant_id,
+            &rustok_api::RuntimeLocale::new("en").unwrap(),
             Some(Uuid::new_v4()),
             CreateFlexSchemaCommand {
                 slug: "translation_evidence".to_string(),
@@ -390,6 +432,7 @@ async fn run_contract(database: PostgresDatabase) -> TestResult<()> {
     let entry = standalone
         .create_entry(
             tenant_id,
+            &rustok_api::RuntimeLocale::new("en").unwrap(),
             Some(Uuid::new_v4()),
             CreateFlexEntryCommand {
                 schema_id: schema.id,
@@ -408,6 +451,7 @@ async fn run_contract(database: PostgresDatabase) -> TestResult<()> {
     let journal_fixture_schema = standalone
         .create_schema(
             commit_order_tenant,
+            &rustok_api::RuntimeLocale::new("en").unwrap(),
             None,
             CreateFlexSchemaCommand {
                 slug: "commit_order_evidence".into(),
@@ -682,6 +726,7 @@ async fn run_contract(database: PostgresDatabase) -> TestResult<()> {
     standalone
         .update_schema(
             tenant_id,
+            &rustok_api::RuntimeLocale::new("en").unwrap(),
             Some(Uuid::new_v4()),
             schema.id,
             UpdateFlexSchemaCommand {
@@ -911,14 +956,11 @@ async fn verify_progress_uses_one_snapshot(database: &DatabaseConnection) -> Tes
     seed_tenant(database, tenant_id).await?;
     let ctx = support::outbox_test_context(database.clone(), RustokSettings::default());
     let events = rustok_server::services::event_bus::transactional_event_bus_from_context(&ctx);
-    let standalone = FlexStandaloneSeaOrmService::new(
-        database.clone(),
-        Arc::new(events.clone()),
-        Some(rustok_tenant::in_process_tenant_locale_policy_transaction_port()),
-    );
+    let standalone = FlexStandaloneSeaOrmService::new(database.clone(), Arc::new(events.clone()));
     let schema = standalone
         .create_schema(
             tenant_id,
+            &rustok_api::RuntimeLocale::new("en").unwrap(),
             None,
             CreateFlexSchemaCommand {
                 slug: "progress_snapshot".into(),
@@ -935,6 +977,7 @@ async fn verify_progress_uses_one_snapshot(database: &DatabaseConnection) -> Tes
         let entry = standalone
             .create_entry(
                 tenant_id,
+                &rustok_api::RuntimeLocale::new("en").unwrap(),
                 None,
                 CreateFlexEntryCommand {
                     schema_id: schema.id,

@@ -14,6 +14,9 @@ export const files = {
   runtime: c + "src/graphql_runtime.rs",
   http: c + "src/controllers/mod.rs",
   httpContext: c + "src/controllers/store/mod.rs",
+  httpPatch: c + "src/controllers/store/carts/shipping_owner_reads.rs",
+  cartOwner: "crates/modules/rustok-cart/src/services/cart/context.rs",
+  channel: "crates/modules/rustok-channel/ports/src/locale_policy.rs",
   cart: c + "src/graphql/mutations/cart.rs",
   checkout: c + "src/graphql/mutations/checkout.rs",
   query: c + "src/graphql/query.rs",
@@ -40,37 +43,47 @@ export function verifyCommerceTenantBoundary(s) {
   need("contract", "pub trait TenantReadPort");
   need("contract", "pub trait TenantLocalePolicyPort");
   need("contract", "pub struct TenantStorefrontReadBinding");
-  need("context", "storefront_languages: Option<StorefrontLanguages>");
-  need("context", "self.storefront_languages.as_ref().ok_or_else(");
-  need("context", "bounded_language_read(binding.0.read_locale_policy(");
-  need("context", "tokio::time::timeout(STORE_CONTEXT_PORT_TIMEOUT * 2, read)");
-  need("context", "policy.validate()");
-  need("adapter", "impl rustok_api::LocalePolicyPort for StorefrontPolicy");
-  need("adapter", "tenant.read_identity_mismatch");
-  need("adapter", "tenant.locale_policy_identity_mismatch");
-  need("adapter", "if !row.is_active");
-  need("host", "map(rustok_tenant::ports::storefront_languages)");
-  need("host", "extensions.insert(storefront_languages)");
-  need("context", "tenant.locale_policy_duplicate_locale");
-  need("context", "tenant.locale_policy_invalid_default");
-  need("runtime", "host.shared_get::<Option<StorefrontLanguages>>()");
-  need("runtime", "return data.storefront_languages.clone()");
-  need("runtime", "return storefront_languages_from_host(inputs.host())");
-  need("runtime", "ctx.data_opt::<Option<StorefrontLanguages>>()");
-  need("runtime", "storefront_languages: storefront_languages_from_host(inputs.host())");
+  need("context", "channel_locales: Option<SharedChannelLocalePolicyPort>");
+  need("context", "self.channel_locales.as_deref().ok_or_else(");
+  need("context", "selected.read_locale_policy(context, channel_id)");
+  need("context", "tokio::time::timeout(STORE_CONTEXT_PORT_TIMEOUT, selected.read_locale_policy(context, channel_id),");
+  need("context", ".authoring_locale_for(tenant_id, channel_id, channel_slug, requested.as_ref())");
+  need("context", "requested.is_none().then_some(proof.configuration.revision)");
+  need("channel", "self.verify_scope(tenant, channel, slug)?");
+  need("channel", "if !self.is_active");
+  need("channel", "if !policy.locales.contains(locale)");
+  need("host", "type ChannelLocales = rustok_channel_ports::SharedChannelLocalePolicyPort");
+  forbid("host", "map(rustok_tenant::ports::storefront_languages)");
+  need("runtime", "host.shared_get::<Option<SharedChannelLocalePolicyPort>>()");
+  need("runtime", "return data.channel_locales.clone()");
+  need("runtime", "return channel_locales_from_host(inputs.host())");
+  need("runtime", "ctx.data_opt::<Option<SharedChannelLocalePolicyPort>>()");
+  need("runtime", "channel_locales: channel_locales_from_host(inputs.host())");
   need("host", "shared_get::<Option<TenantBinding>>()");
   need("host", "extensions.insert(selected_tenant.clone())");
   need("host", "shared_get::<Option<SettingsRead>>()");
-  need("http", "storefront_languages: crate::graphql_runtime::storefront_languages_from_host(runtime)");
+  need("http", "channel_locales: crate::graphql_runtime::channel_locales_from_host(runtime)");
   need("httpContext", "StoreContextService::with_selected_ports(languages, region)");
-  for (const key of ["cart", "checkout", "query"]) need(key, "selected_storefront_languages(ctx)");
-  need("journal", "runtime.selected_storefront_languages()");
-  need("journal", "runtime.selected_storefront_languages()");
-  need("plan", "StoreContextService::with_selected_ports(storefront_languages, region_read_port,)");
-  need("staged", "runtime.selected_storefront_languages()");
-  need("native", "with_storefront_languages(crate::graphql_runtime::storefront_languages_from_host(host))");
-  need("native", "StoreContextService::with_selected_ports(runtime.storefront_languages.clone(),");
+  for (const key of ["cart", "checkout", "query"]) need(key, "selected_channel_locales(ctx)");
+  need("plan", "StoreContextService::with_selected_ports(None, region_read_port)");
+  need("plan", ".resolve_prepared_checkout_context(tenant_id, cart)");
+  need("context", "Prepared Channel Cart lacks its effective locale");
+  forbid("plan", "selected_storefront_languages()");
+  forbid("staged", "runtime.selected_storefront_languages()");
+  forbid("plan", "checkout_tenant_read_failed");
+  need("native", "with_channel_locales(crate::graphql_runtime::channel_locales_from_host(host))");
+  need("native", "StoreContextService::with_selected_ports(runtime.channel_locales.clone(),");
   need("buyer", "StoreContextService::from_host(&scope.host)");
+  need("buyer", "scope.request.channel_id, scope.request.channel_slug.as_deref()");
+  need("httpContext", ".unwrap_or_else(|| cart.locale_code.clone())");
+  need("httpPatch", ".resolve_cart_patch_context(");
+  need("httpPatch", "command.expected_default_locale_revision = revision");
+  need("cart", ".resolve_cart_patch_context(");
+  need("cart", "command.expected_default_locale_revision = revision");
+  need("cartOwner", "proof.configuration.revision == revision");
+  need("cartOwner", "Some(&proof.configuration.policy.default_locale)");
+  need("context", "cart.channel_id, cart.channel_slug.as_deref()");
+  for (const key of ["context","runtime","cart","checkout","query","native","http","httpPatch"]) forbid(key, "StorefrontLanguages");
   need("shop", "ChannelShopRoutes::TenantWithoutChannels if selected.is_none()");
   need("shop", "shared_get::<Option<Settings>>()");
   need("shop", 'settings.settings(tenant_id, "commerce")');

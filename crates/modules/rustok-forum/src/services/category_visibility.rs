@@ -5,16 +5,17 @@ use tracing::instrument;
 
 use chrono::Utc;
 use sea_orm::{
-    ActiveValue::{NotSet, Set},
-    ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait, QueryFilter, QueryOrder,
-    QuerySelect, TransactionTrait,
-    sea_query::OnConflict,
+    ColumnTrait, ConnectionTrait, DatabaseConnection, QueryFilter, QueryOrder, QuerySelect,
+    sea_query::{Alias, Expr, OnConflict, Query},
 };
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use rustok_api::{Action, Resource};
+use rustok_api::{
+    Action, Resource, StorageScope,
+    bound_table::{PARTITION, begin_storage_write},
+};
 use rustok_core::SecurityContext;
 
 use crate::dto::{MAX_FORUM_CATEGORY_TREE_DEPTH, MAX_FORUM_CATEGORY_TREE_NODES};
@@ -70,7 +71,7 @@ impl ForumCategoryVisibilityPolicyService {
 
     pub async fn get(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         category_id: Uuid,
         security: SecurityContext,
     ) -> ForumResult<ForumCategoryVisibilityPolicy> {
@@ -79,7 +80,7 @@ impl ForumCategoryVisibilityPolicyService {
             self.taxonomy_port.as_ref(),
             &self.db,
             (&self.db).into(),
-            tenant_id,
+            storage,
         )
         .await?
         .policy(category_id)
@@ -88,20 +89,20 @@ impl ForumCategoryVisibilityPolicyService {
     #[instrument(skip_all)]
     pub async fn set(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         category_id: Uuid,
         security: SecurityContext,
         input: SetForumCategoryVisibilityPolicyInput,
     ) -> ForumResult<ForumCategoryVisibilityPolicy> {
         enforce_scope(&security, Resource::ForumCategories, Action::Manage)?;
 
-        let txn = self.db.begin().await?;
-        super::category_audience::lock_category_tree_in_tx(&txn, tenant_id).await?;
+        let txn = begin_storage_write(&self.db).await?;
+        super::category_audience::lock_category_tree_in_tx(&txn, storage.for_adapter()).await?;
         let snapshot = CategoryVisibilitySnapshot::load_with_port(
             self.taxonomy_port.as_ref(),
             &txn,
             (&txn).into(),
-            tenant_id,
+            storage,
         )
         .await?;
         let current = snapshot.policy(category_id)?;
@@ -128,47 +129,52 @@ impl ForumCategoryVisibilityPolicyService {
             return Ok(current);
         }
 
-        let existing = forum_category_policy::Entity::find_by_id(category_id)
-            .filter(forum_category_policy::Column::TenantId.eq(tenant_id))
-            .one(&txn)
-            .await?;
-
-        if requested_override.is_some() || existing.is_some() {
-            forum_category_policy::Entity::insert(forum_category_policy::ActiveModel {
-                category_id: Set(category_id),
-                tenant_id: Set(tenant_id),
-                allows_topics: existing
-                    .as_ref()
-                    .map(|policy| Set(policy.allows_topics))
-                    .unwrap_or(NotSet),
-                visibility_override: Set(requested_override),
-                updated_at: Set(Utc::now().into()),
-            })
+        let mut query = Query::insert();
+        query
+            .into_table(forum_category_policy::Entity)
+            .columns(
+                [
+                    PARTITION,
+                    "category_id",
+                    "allows_topics",
+                    "visibility_override",
+                    "updated_at",
+                ]
+                .map(Alias::new),
+            )
+            .values([
+                Expr::val(storage.for_adapter()),
+                Expr::val(category_id),
+                Expr::val(true),
+                Expr::val(requested_override.map(ForumCategoryVisibility::as_str)),
+                Expr::val(Utc::now().fixed_offset()),
+            ])
+            .map_err(|error| sea_orm::DbErr::Custom(error.to_string()))?
             .on_conflict(
                 OnConflict::column(forum_category_policy::Column::CategoryId)
                     .update_columns([
-                        forum_category_policy::Column::TenantId,
                         forum_category_policy::Column::VisibilityOverride,
                         forum_category_policy::Column::UpdatedAt,
                     ])
+                    .action_and_where(storage.predicate::<forum_category_policy::Entity>())
                     .to_owned(),
-            )
-            .exec_without_returning(&txn)
-            .await?;
+            );
+        if txn.execute(&query).await?.rows_affected() != 1 {
+            return Err(ForumError::CategoryNotFound(category_id));
         }
 
         let result = CategoryVisibilitySnapshot::load_with_port(
             self.taxonomy_port.as_ref(),
             &txn,
             (&txn).into(),
-            tenant_id,
+            storage,
         )
         .await?
         .policy(category_id)?;
         publish_forum_projection_scope_on_postgres_in_tx(
             self.event_bus.as_ref(),
             &txn,
-            crate::services::storage_scope(tenant_id)?,
+            storage,
             security.user_id,
         )
         .await?;
@@ -178,7 +184,7 @@ impl ForumCategoryVisibilityPolicyService {
 
     pub(crate) async fn hidden_category_ids_for_viewer(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         is_authenticated: bool,
     ) -> ForumResult<Vec<Uuid>> {
         if is_authenticated {
@@ -189,7 +195,7 @@ impl ForumCategoryVisibilityPolicyService {
             self.taxonomy_port.as_ref(),
             &self.db,
             (&self.db).into(),
-            tenant_id,
+            storage,
         )
         .await?;
         let mut hidden = Vec::new();
@@ -207,13 +213,14 @@ impl ForumCategoryVisibilityPolicyService {
     /// Resolves one exact category without exposing whether a denied target exists.
     pub(crate) async fn is_category_visible_to_viewer(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         category_id: Uuid,
         is_authenticated: bool,
     ) -> ForumResult<bool> {
         if is_authenticated {
-            return Ok(forum_category::Entity::find_by_id(category_id)
-                .filter(forum_category::Column::TenantId.eq(tenant_id))
+            return Ok(storage
+                .rows::<forum_category::Entity>()
+                .filter(forum_category::Column::Id.eq(category_id))
                 .one(&self.db)
                 .await?
                 .is_some());
@@ -223,7 +230,7 @@ impl ForumCategoryVisibilityPolicyService {
             self.taxonomy_port.as_ref(),
             &self.db,
             (&self.db).into(),
-            tenant_id,
+            storage,
         )
         .await?;
         match snapshot.resolve(category_id) {
@@ -239,12 +246,11 @@ pub(crate) async fn is_category_public_to_anonymous_with_port<C: ConnectionTrait
     port: &dyn ForumTaxonomyPort,
     db: &C,
     taxonomy_connection: ForumTaxonomyConnection<'_>,
-    tenant_id: Uuid,
+    storage: StorageScope,
     category_id: Uuid,
 ) -> ForumResult<bool> {
     let snapshot =
-        CategoryVisibilitySnapshot::load_with_port(port, db, taxonomy_connection, tenant_id)
-            .await?;
+        CategoryVisibilitySnapshot::load_with_port(port, db, taxonomy_connection, storage).await?;
     match snapshot.resolve(category_id) {
         Ok(resolved) => Ok(resolved.effective_visibility == ForumCategoryVisibility::Public),
         Err(ForumError::CategoryNotFound(_)) => Ok(false),
@@ -262,13 +268,13 @@ impl CategoryVisibilitySnapshot {
         port: &dyn crate::ports::taxonomy::ForumTaxonomyPort,
         db: &C,
         taxonomy_connection: ForumTaxonomyConnection<'_>,
-        tenant_id: Uuid,
+        storage: StorageScope,
     ) -> ForumResult<Self>
     where
         C: ConnectionTrait,
     {
-        let categories = forum_category::Entity::find()
-            .filter(forum_category::Column::TenantId.eq(tenant_id))
+        let categories = storage
+            .rows::<forum_category::Entity>()
             .order_by_asc(forum_category::Column::Id)
             .limit(MAX_FORUM_CATEGORY_TREE_NODES + 1)
             .all(db)
@@ -281,15 +287,15 @@ impl CategoryVisibilitySnapshot {
 
         let category_ids = categories.iter().map(|c| c.id).collect::<Vec<_>>();
         let parents = port
-            .load_category_parents(taxonomy_connection, tenant_id, &category_ids)
+            .load_category_parents(taxonomy_connection, storage.for_adapter(), &category_ids)
             .await?;
         crate::services::category_hierarchy::validate_category_parent_projection(
             &category_ids,
             &parents,
         )?;
         let mut overrides = HashMap::new();
-        for policy in forum_category_policy::Entity::find()
-            .filter(forum_category_policy::Column::TenantId.eq(tenant_id))
+        for policy in storage
+            .rows::<forum_category_policy::Entity>()
             .all(db)
             .await?
         {

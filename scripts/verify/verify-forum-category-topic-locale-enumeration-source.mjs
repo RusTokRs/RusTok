@@ -20,18 +20,18 @@ function forbid(text, marker, label) {
 
 const files = {
   services: "crates/modules/rustok-forum/src/services/mod.rs",
-  categoryFacade: "crates/modules/rustok-forum/src/services/category_owner_locale_enumeration.rs",
-  topicRaw: "crates/modules/rustok-forum/src/services/topic_locale_enumeration.rs",
-  topicFacade: "crates/modules/rustok-forum/src/services/topic_facade_locale_enumeration.rs",
+  categoryFacade: "crates/modules/rustok-forum/src/services/category_owner.rs",
+  topicRaw: "crates/modules/rustok-forum/src/services/topic.rs",
+  topicFacade: "crates/modules/rustok-forum/src/services/topic_facade.rs",
   replyFacade: "crates/modules/rustok-forum/src/services/reply_facade.rs",
 };
 
 const source = Object.fromEntries(Object.entries(files).map(([key, path]) => [key, read(path)]));
 
 for (const marker of [
-  'include!("category_owner_locale_enumeration.rs");',
-  'include!("topic_locale_enumeration.rs");',
-  'include!("topic_facade_locale_enumeration.rs");',
+  'mod category_owner;',
+  'mod topic;',
+  'mod topic_facade;',
 ]) need(source.services, marker, "services module graph");
 forbid(
   source.services,
@@ -45,14 +45,11 @@ for (const marker of [
   "security.is_public_read()",
   "authenticated operator context",
   "Action::Manage",
-  "tenant_id.is_nil()",
+  "storage: StorageScope",
+  ".taxonomy_port",
   "!seen.insert(*category_id)",
-  "forum_category::Entity::find()",
-  "TaxonomyOwnerCategoryReader::new(self.db.clone())",
+  ".rows::<forum_category::Entity>()",
   ".load_scoped_categories(",
-  "TaxonomyOwnerCategoryReader::new",
-  "TaxonomyScopeType::Module",
-  'Some("forum")',
   "projection.available_locales",
   "Taxonomy Category projection is missing",
   "has no Taxonomy-owned locale translation",
@@ -66,6 +63,13 @@ for (const marker of [
   "self.inner.available_locales_for_categories",
 ]) forbid(source.categoryFacade, marker, "category Taxonomy locale API");
 
+const topicLocaleRaw = source.topicRaw.slice(
+  source.topicRaw.indexOf("pub const MAX_FORUM_TOPIC_LOCALE_ENUMERATION_IDS"),
+  source.topicRaw.indexOf("\n    pub", source.topicRaw.indexOf("pub(crate) async fn available_locales_for_topics(") + 1),
+);
+const topicLocaleFacade = source.topicFacade.slice(
+  source.topicFacade.indexOf("pub const MAX_FORUM_TOPIC_LOCALE_ENUMERATION_IDS"),
+);
 for (const marker of [
   "MAX_FORUM_TOPIC_LOCALE_ENUMERATION_IDS: usize = 512",
   "pub(crate) async fn available_locales_for_topics(",
@@ -75,7 +79,7 @@ for (const marker of [
   "load_translations_map_for_topics",
   "available_locales_from(",
   "has no stored locale translation",
-]) need(source.topicRaw, marker, "topic raw locale API");
+]) need(topicLocaleRaw, marker, "topic raw locale API");
 for (const marker of [
   "resolve_by_locale_with_fallback",
   ".get_with_locale_fallback(",
@@ -83,7 +87,7 @@ for (const marker of [
   "SubscriptionService",
   "Serialize",
   "Deserialize",
-]) forbid(source.topicRaw, marker, "topic raw locale API");
+]) forbid(topicLocaleRaw, marker, "topic raw locale API");
 
 for (const marker of [
   "MAX_FORUM_TOPIC_LOCALE_ENUMERATION_IDS",
@@ -92,9 +96,9 @@ for (const marker of [
   "authenticated operator context",
   "Action::Manage",
   ".available_locales_for_topics(",
-]) need(source.topicFacade, marker, "topic facade locale API");
+]) need(topicLocaleFacade, marker, "topic facade locale API");
 for (const marker of ["sea_orm", "crate::entities", "::Entity::find()", "Serialize", "Deserialize"]) {
-  forbid(source.topicFacade, marker, "topic facade locale API");
+  forbid(topicLocaleFacade, marker, "topic facade locale API");
 }
 
 

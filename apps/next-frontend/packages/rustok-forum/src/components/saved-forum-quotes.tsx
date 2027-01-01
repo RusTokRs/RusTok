@@ -7,7 +7,6 @@ import { getClientAuth } from '@/shared/lib/auth';
 import { fetchSavedForumQuote, type ForumSavedQuoteReference } from '../api/forum';
 
 interface Viewer {
-  tenantId?: string | null;
   tenantSlug?: string | null;
   ready: boolean;
   token: string;
@@ -16,7 +15,7 @@ interface Viewer {
 type Preview = NonNullable<Awaited<ReturnType<typeof fetchSavedForumQuote>>>;
 type State = { kind: 'loading' | 'unavailable' } | { kind: 'ready'; preview: Preview } | null;
 
-function SavedForumQuote({ reference, tenantId, tenantSlug, ready, token }: Viewer & {
+function SavedForumQuote({ reference, tenantSlug, ready, token }: Viewer & {
   reference: ForumSavedQuoteReference;
 }) {
   const forum = useTranslations('Forum');
@@ -42,7 +41,6 @@ function SavedForumQuote({ reference, tenantId, tenantSlug, ready, token }: View
     setState({ kind: 'loading' });
     try {
       const preview = await fetchSavedForumQuote(reference, {
-        tenantId: tenantId ?? undefined,
         tenantSlug: tenantSlug ?? undefined,
         token: token || undefined,
       });

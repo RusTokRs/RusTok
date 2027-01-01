@@ -244,3 +244,28 @@ work remains separate.
 - [SEO operations runbook](./operations-runbook.md)
 - [Host cache contract inventory](../../rustok-cache/docs/host-cache-inventory.md)
 - [Runtime parity fixtures](../../../../apps/next-frontend/contracts/seo/runtime-parity-fixtures.json)
+
+## Channel-owned public target language admission (2027-01-01)
+
+The runtime provider context carries a neutral, request-local
+`SiteLocaleAdmission` with exact project, Channel ID/slug and revision.
+HTTP, GraphQL and Leptos require the selected proof for scoped page-context
+requests; missing or substituted proof fails closed. The slug-only entry
+point is removed. The host gives the same selected policy to all transports;
+SEO does not acquire new Tenant or Channel package edges. Public target
+responses are checked against the exact fallback chain, and alternates
+against the enabled directory. Pages consumes that shared candidate
+implementation on its metadata and route reads, with exact public landing
+bindings for alternate links. Scoped explicit SEO metadata cannot change a
+canonical target language. Independent authoring retains its inventory.
+
+CodeGraph traces the next sitemap cut to `collect_sitemap_urls`, called
+by both generation and current-public rebuild; diagnostics and bulk have
+separate scan callers. Current persisted jobs and public files use tenant
+and path only. The owner cut must bind generation and file serving to the
+selected Channel identity and policy revision, keep background and live
+read scopes aligned, and reject stale/foreign files rather than serving
+another Channel's XML. Preserve the operator generation grant, job
+receipts and existing privacy refresh fences. Owner-specific Blog, Forum,
+Product and Taxonomy target fallback selection, sitemap, Translation and
+independent host language remain open. The grouped locked/offline local library packet passed 510 tests: 173 API, 159 Pages, 168 SEO and 10 shared target contract cases; zero failures/ignored. Focused SEO, Pages, Channel and host context source guards plus locked FBA table passed.

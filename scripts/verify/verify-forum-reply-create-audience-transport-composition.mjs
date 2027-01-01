@@ -165,16 +165,11 @@ for (const [source, label, commandMarker] of [
     requireText(source, marker, `${label} is missing ${marker}`);
   }
 }
-for (const marker of [
-  "tenant_id: Option<Uuid>",
-  "resolve_tenant_scope(tenant, tenant_id)?",
-]) {
-  requireText(
-    standardGraphqlCreate,
-    marker,
-    `standard GraphQL reply-create must derive optional tenant scope: ${marker}`,
-  );
-}
+requireText(
+  standardGraphqlCreate,
+  "rustok_api::StorageScope::graphql(ctx, None)?",
+  "standard GraphQL reply-create must use admitted storage",
+);
 
 for (const marker of [
   "audience_facts: Option<SharedForumAudienceFactsPort>",

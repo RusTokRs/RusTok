@@ -1,6 +1,6 @@
 use async_graphql::{Context, Enum, InputObject, Object, Result, SimpleObject};
+use rustok_api::Permission;
 use rustok_api::graphql::require_module_enabled;
-use rustok_api::{Permission, TenantContext};
 use sea_orm::DatabaseConnection;
 use uuid::Uuid;
 
@@ -60,7 +60,6 @@ impl ForumQuoteCommandMutation {
     async fn set_forum_topic_quotes(
         &self,
         ctx: &Context<'_>,
-        tenant_id: Option<Uuid>,
         topic_id: Uuid,
         input: SetForumQuoteRelationsInput,
     ) -> Result<GqlForumRelationSnapshot> {
@@ -71,8 +70,8 @@ impl ForumQuoteCommandMutation {
             &[Permission::FORUM_TOPICS_UPDATE],
             "Permission denied: forum_topics:update required",
         )?;
-        let tenant = ctx.data::<TenantContext>()?;
-        let tenant_id = super::resolve_tenant_scope(tenant, tenant_id)?;
+        let (storage, default_locale) = rustok_api::StorageScope::graphql(ctx, None)?;
+        let tenant_id = storage.for_adapter();
         let request = ctx.data_opt::<rustok_api::RequestContext>();
         let quote_context = topic_read_audience_port_context(
             ForumTopicReadTransport::Graphql,
@@ -83,7 +82,7 @@ impl ForumQuoteCommandMutation {
             request
                 .map(|r| r.locale.as_str())
                 .filter(|l| !l.trim().is_empty())
-                .unwrap_or(tenant.default_locale.as_str()),
+                .unwrap_or(default_locale),
         )?;
         let response = super::forum_graphql_runtime(ctx)
             .quote_command_service(db.clone())
@@ -104,7 +103,6 @@ impl ForumQuoteCommandMutation {
     async fn set_forum_reply_quotes(
         &self,
         ctx: &Context<'_>,
-        tenant_id: Option<Uuid>,
         reply_id: Uuid,
         input: SetForumQuoteRelationsInput,
     ) -> Result<GqlForumRelationSnapshot> {
@@ -115,8 +113,8 @@ impl ForumQuoteCommandMutation {
             &[Permission::FORUM_REPLIES_UPDATE],
             "Permission denied: forum_replies:update required",
         )?;
-        let tenant = ctx.data::<TenantContext>()?;
-        let tenant_id = super::resolve_tenant_scope(tenant, tenant_id)?;
+        let (storage, default_locale) = rustok_api::StorageScope::graphql(ctx, None)?;
+        let tenant_id = storage.for_adapter();
         let request = ctx.data_opt::<rustok_api::RequestContext>();
         let quote_context = topic_read_audience_port_context(
             ForumTopicReadTransport::Graphql,
@@ -127,7 +125,7 @@ impl ForumQuoteCommandMutation {
             request
                 .map(|r| r.locale.as_str())
                 .filter(|l| !l.trim().is_empty())
-                .unwrap_or(tenant.default_locale.as_str()),
+                .unwrap_or(default_locale),
         )?;
         let response = super::forum_graphql_runtime(ctx)
             .quote_command_service(db.clone())

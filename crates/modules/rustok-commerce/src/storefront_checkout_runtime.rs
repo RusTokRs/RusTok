@@ -33,7 +33,7 @@ pub struct StorefrontCheckoutRuntime {
     order_read_port: Option<Arc<dyn OrderReadPort>>,
     checkout_order_lifecycle: Option<rustok_order_ports::CheckoutOrderLifecycleBinding>,
     pricing_read_port: Option<Arc<dyn PricingReadPort>>,
-    storefront_languages: Option<rustok_api::StorefrontLanguages>,
+    channel_locales: Option<rustok_channel_ports::SharedChannelLocalePolicyPort>,
     region_read_port: Option<Arc<dyn RegionReadPort>>,
     checkout_inventory: Option<rustok_inventory_ports::InventoryCheckoutPorts>,
     fulfillment_execution_port:
@@ -81,7 +81,7 @@ impl StorefrontCheckoutRuntime {
         .with_product_catalog_read_port(crate::graphql_runtime::selected_product_read_from_host(
             host,
         ))
-        .with_storefront_languages(crate::graphql_runtime::storefront_languages_from_host(host))
+        .with_channel_locales(crate::graphql_runtime::channel_locales_from_host(host))
         .with_host_stored_channel_admission(Some(host))
         .with_payment_execution_port(
             crate::graphql_runtime::selected_checkout_payment_execution_from_host(host),
@@ -131,7 +131,7 @@ impl StorefrontCheckoutRuntime {
             order_read_port: None,
             checkout_order_lifecycle: None,
             pricing_read_port: None,
-            storefront_languages: None,
+            channel_locales: None,
             region_read_port: None,
             checkout_inventory: None,
             fulfillment_execution_port: None,
@@ -442,19 +442,15 @@ impl StorefrontCheckoutRuntime {
         self.payment_compensation_port.clone()
     }
 
-    pub(crate) fn selected_storefront_languages(&self) -> Option<rustok_api::StorefrontLanguages> {
-        self.storefront_languages.clone()
+    pub fn with_host_channel_locales(self, host: &rustok_api::HostRuntimeContext) -> Self {
+        self.with_channel_locales(crate::graphql_runtime::channel_locales_from_host(host))
     }
 
-    pub fn with_host_storefront_languages(self, host: &rustok_api::HostRuntimeContext) -> Self {
-        self.with_storefront_languages(crate::graphql_runtime::storefront_languages_from_host(host))
-    }
-
-    pub fn with_storefront_languages(
+    pub fn with_channel_locales(
         mut self,
-        languages: Option<rustok_api::StorefrontLanguages>,
+        languages: Option<rustok_channel_ports::SharedChannelLocalePolicyPort>,
     ) -> Self {
-        self.storefront_languages = languages;
+        self.channel_locales = languages;
         self
     }
 
@@ -737,6 +733,25 @@ pub async fn create_storefront_payment_collection(
         resolve_storefront_customer_id(runtime, tenant.id, request_context, auth.0.as_ref())
             .await?;
     ensure_storefront_cart_access(&cart, storefront_customer_id)?;
+    if let Some(existing) = read_reusable_payment_collection(
+        payment_read,
+        &cart,
+        request_context,
+        auth_context.as_ref(),
+    )
+    .await?
+    {
+        return Ok(existing);
+    }
+
+    let context = crate::StoreContextService::with_selected_ports(
+        runtime.channel_locales.clone(),
+        runtime.region_read_port.clone(),
+    )
+    .resolve_cart_context(tenant.id, &cart)
+    .await
+    .map_err(runtime_error)?;
+
     let mut pricing_context = storefront_cart_storefront_port_context(
         tenant.id,
         cart.id,
@@ -757,7 +772,7 @@ pub async fn create_storefront_payment_collection(
         email: cart.email.clone(),
         region_id: cart.region_id,
         country_code: cart.country_code.clone(),
-        locale_code: cart.locale_code.clone(),
+        locale_code: Some(context.locale.clone()),
         selected_shipping_option_id: cart.selected_shipping_option_id,
         shipping_selections: None,
     };
@@ -773,37 +788,6 @@ pub async fn create_storefront_payment_collection(
     ensure_storefront_cart_identity(&cart, tenant.id, command.cart_id)?;
 
     ensure_storefront_cart_access(&cart, storefront_customer_id)?;
-    if let Some(existing) = read_reusable_payment_collection(
-        payment_read,
-        &cart,
-        request_context,
-        auth_context.as_ref(),
-    )
-    .await?
-    {
-        return Ok(existing);
-    }
-
-    let context = crate::StoreContextService::with_selected_ports(
-        runtime.storefront_languages.clone(),
-        runtime.region_read_port.clone(),
-    )
-    .resolve_context(
-        tenant.id,
-        crate::dto::ResolveStoreContextInput {
-            region_id: cart.region_id,
-            country_code: cart.country_code.clone(),
-            locale: Some(resolve_requested_locale(
-                cart.locale_code.clone(),
-                Some(request_context.locale.as_str()),
-                tenant.default_locale.as_str(),
-            )),
-            currency_code: Some(cart.currency_code.clone()),
-        },
-    )
-    .await
-    .map_err(runtime_error)?;
-
     let collection = payment_command
         .create_or_reuse_collection(
             payment_port_context(&cart, request_context, auth_context.as_ref(), true),
@@ -878,8 +862,13 @@ pub async fn select_storefront_shipping_option(
     let storefront_customer_id =
         resolve_storefront_customer_id(runtime, tenant.id, request, auth.0.as_ref()).await?;
     ensure_storefront_cart_access(&cart, storefront_customer_id)?;
+    if cart.channel_id.is_some() && cart.locale_code.is_none() {
+        return Err(StorefrontCheckoutRuntimeError::new(
+            "Cart has no saved effective locale",
+        ));
+    }
     let country_changed = command.delivery_country.is_some();
-    let (region_id, country_code, locale_code, supplied_rates) =
+    let (requested_region, requested_country, supplied_rates) =
         if let Some(country) = command.delivery_country {
             let country = country.trim().to_ascii_uppercase();
             if country.len() != 2 || !country.bytes().all(|byte| byte.is_ascii_uppercase()) {
@@ -887,47 +876,46 @@ pub async fn select_storefront_shipping_option(
                     "Invalid delivery country",
                 ));
             }
-            let region =
-                crate::graphql_runtime::selected_region_read_from_host(host).ok_or_else(|| {
-                    port_runtime_error(rustok_api::PortError::unavailable(
-                        "commerce.storefront_region_provider_missing",
-                        "Storefront Region provider is unavailable",
-                    ))
-                })?;
-            let storefront = crate::StoreContextService::with_selected_ports(
-                runtime.storefront_languages.clone(),
-                Some(region),
-            )
-            .resolve_context(
-                tenant.id,
-                crate::dto::ResolveStoreContextInput {
-                    region_id: None,
-                    country_code: Some(country.clone()),
-                    locale: cart
-                        .locale_code
-                        .clone()
-                        .or_else(|| Some(request.locale.clone())),
-                    currency_code: Some(cart.currency_code.clone()),
-                },
-            )
-            .await
-            .map_err(|_| {
-                StorefrontCheckoutRuntimeError::new("Delivery country could not be applied")
-            })?;
-            (
-                storefront.region.map(|region| region.id),
-                Some(country),
-                Some(storefront.locale),
-                Vec::new(),
-            )
+            (None, Some(country), Vec::new())
         } else {
             (
                 cart.region_id,
                 cart.country_code.clone(),
-                cart.locale_code.clone(),
                 command.shipping_selections,
             )
         };
+    let storefront = crate::StoreContextService::with_selected_ports(
+        runtime.channel_locales.clone(),
+        crate::graphql_runtime::selected_region_read_from_host(host),
+    )
+    .resolve_context(
+        tenant.id,
+        cart.channel_id,
+        cart.channel_slug.as_deref(),
+        crate::dto::ResolveStoreContextInput {
+            region_id: if country_changed {
+                requested_region
+            } else {
+                None
+            },
+            country_code: if country_changed {
+                requested_country.clone()
+            } else {
+                None
+            },
+            locale: cart.locale_code.clone(),
+            currency_code: Some(cart.currency_code.clone()),
+        },
+    )
+    .await
+    .map_err(|_| StorefrontCheckoutRuntimeError::new("Delivery context could not be applied"))?;
+    let region_id = if country_changed {
+        storefront.region.as_ref().map(|region| region.id)
+    } else {
+        cart.region_id
+    };
+    let country_code = requested_country;
+    let locale_code = Some(storefront.locale.clone());
     let shipping_selections = supplied_rates
         .into_iter()
         .map(|selection| rustok_cart_ports::CartShippingSelectionInput {
@@ -968,7 +956,7 @@ pub async fn select_storefront_shipping_option(
                 .locale_code
                 .as_deref()
                 .or(Some(request.locale.as_str())),
-            Some(tenant.default_locale.as_str()),
+            Some(storefront.default_locale.as_str()),
             context.clone(),
             runtime.shipping_option_read_port(),
         )
@@ -1049,11 +1037,10 @@ fn payment_port_context(
     let actor = auth
         .map(|auth| PortActor::user(auth.user_id.to_string()))
         .unwrap_or_else(|| PortActor::service("rustok-commerce.storefront-payment-collection"));
-    let locale = resolve_requested_locale(
-        cart.locale_code.clone(),
-        Some(request.locale.as_str()),
-        rustok_api::PLATFORM_FALLBACK_LOCALE,
-    );
+    let locale = cart
+        .locale_code
+        .as_deref()
+        .unwrap_or(rustok_api::PLATFORM_FALLBACK_LOCALE);
     let mut context = PortContext::new(
         cart.tenant_id.to_string(),
         actor,
@@ -1219,30 +1206,6 @@ fn cart_context_metadata(
             "currency_code": context.currency_code,
             "selected_shipping_option_id": cart.selected_shipping_option_id,
             "email": cart.email,
-        }
-    })
-}
-
-fn resolve_requested_locale(
-    requested: Option<String>,
-    request_context_locale: Option<&str>,
-    tenant_default_locale: &str,
-) -> String {
-    normalize_optional(requested)
-        .or_else(|| {
-            request_context_locale.and_then(|value| normalize_optional(Some(value.to_string())))
-        })
-        .or_else(|| normalize_optional(Some(tenant_default_locale.to_string())))
-        .unwrap_or_default()
-}
-
-fn normalize_optional(value: Option<String>) -> Option<String> {
-    value.and_then(|value| {
-        let trimmed = value.trim();
-        if trimmed.is_empty() {
-            None
-        } else {
-            Some(trimmed.to_string())
         }
     })
 }

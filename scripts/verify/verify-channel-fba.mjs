@@ -85,11 +85,16 @@ if (!forumStorefrontSsr.includes('"dep:tokio"') || !/^tokio\s*=.*optional\s*=\s*
 }
 const navigation = read('crates/modules/rustok-navigation/src/services/channel_availability.rs');
 for (const marker of [
-  'tokio::time::timeout(Duration::from_secs(2), reader.0.resolve(tenant_id))',
-  'navigation.module_policy_timeout',
+  '.all_enabled_for(request, &["navigation"])',
+  'navigation.module_policy_unavailable',
   'public_menu_refuses_unresponsive_policy_even_without_channel',
 ]) {
   if (!navigation.includes(marker)) fail(`Navigation policy deadline missing ${marker}`);
+}
+const sharedPolicy = read('crates/libs/rustok-api/src/module_policy.rs');
+if (!sharedPolicy.includes('tokio::time::timeout(std::time::Duration::from_secs(2), self.0.resolve(tenant_id))') ||
+    !sharedPolicy.includes('self.all_enabled(request.tenant_id, modules).await')) {
+  fail('Navigation shared module-policy admission must retain its bounded read');
 }
 if (ports.includes('require_write_semantics()?')) fail('channel read port must not require write idempotency');
 if (!ports.includes('Serialize, Deserialize')) fail('channel FBA DTOs must be serializable');
@@ -127,25 +132,76 @@ const localeMiddleware = read('apps/server/src/middleware/locale.rs');
 const channelMiddleware = read('apps/server/src/middleware/channel.rs');
 const schemaTypes = read('apps/server/src/graphql/types.rs');
 const localeComposition = read('apps/server/src/services/module_event_dispatcher.rs');
-for (const marker of ['ChannelLocalePolicyPort', 'verify_replacement', 'expected_revision', 'CHANNEL_LOCALE_POLICY_KEY', 'channel.no_enabled_locales']) {
+for (const marker of ['ChannelLocalePolicyPort', 'verify_replacement', 'expected_revision', 'CHANNEL_LOCALE_POLICY_KEY', 'channel.locale_policy_missing', 'channel.locale_fallback_cycle']) {
   if (!localeContract.includes(marker)) fail('language policy contract drift: ' + marker);
 }
-if (!/self\s*\.locale_policies\s*\.read_locale_policy\(locale_context\)/.test(localeOwner)) {
-  fail('Channel must use the selected application language reader');
+if (localeOwner.includes('LocalePolicyPort;') || localeOwner.includes('validate_subset')) {
+  fail('Channel language owner must not depend on a Tenant language reader');
 }
-for (const marker of ['languages.validate()', 'validate_subset', 'begin_write_tx', 'load_channel_for_write', 'publish_index_refresh']) {
+for (const marker of ['request.policy.validate()', 'begin_write_tx', 'load_channel_for_write', 'publish_index_refresh']) {
   if (!localeOwner.includes(marker)) fail('language policy owner drift: ' + marker);
 }
 for (const marker of ['SharedChannelLocalePolicyPort', 'in_process_channel_locale_policy_port', 'runtime_ctx.shared_insert(locale_policies.clone())']) {
   if (!localeComposition.includes(marker)) fail('language policy selection drift: ' + marker);
 }
-if (!localeMiddleware.includes('provider.read_locale_policy(context)') ||
-    !localeMiddleware.includes('narrow_locale_snapshot') ||
-    !channelMiddleware.includes('.narrow(&ctx, &context)')) fail('host locale admission must use selected authorities');
+// The embedded participant is not a remote snapshot or a Tenant language fallback.
+for (const marker of ['ChannelLocalePolicyTransactionPort<T: Sync>', 'async fn read_in(', 'async fn read_for_authoring_in(', 'authoring_locale_for', 'channel.locale_authoring_disabled']) {
+  if (!localeContract.includes(marker)) fail('transaction language contract drift: ' + marker);
+}
+for (const marker of ['lock_active_storage_namespace(transaction, tenant_id)', 'query.lock_shared()', 'query.one(transaction)', 'result.verify_scope(tenant_id, channel_id, expected_slug)', 'expected_slug.or(context.channel.as_deref())']) {
+  if (!localeOwner.includes(marker) && !localeOwner.replace(/\s+/g, '').replace(/,\)/g, ')').includes(marker.replace(/\s+/g, ''))) fail('Channel transaction owner drift: ' + marker);
+}
+const transactionSelection = localeComposition.split('type ChannelTransactionLocales =')[1]?.split('type Locales =')[0] ?? '';
+if (!transactionSelection.includes('shared_get::<Option<ChannelTransactionLocales>>()') ||
+    !transactionSelection.includes('in_process_channel_locale_policy_transaction_port()') ||
+    !transactionSelection.includes('extensions.insert(channel_transaction_locales)') ||
+    transactionSelection.indexOf('shared_get::<Option<ChannelTransactionLocales>>()') > transactionSelection.indexOf('shared_get::<ChannelTransactionLocales>()')) {
+  fail('Channel transaction selection must preserve explicit withdrawal before a bare binding');
+}
+if (!localeMiddleware.includes('port.read_resolved_locale_policy(context, channel)') ||
+    !localeMiddleware.includes('channel_locale_snapshot') ||
+    !/SelectedDeliveryChannel\(\s*context\.id\s*,?\s*\)/.test(channelMiddleware) || !localeMiddleware.includes('resolve_selected_channel_locale')) fail('host locale admission must use selected authorities');
+const preparation = localeMiddleware.split('pub async fn prepare_locale(')[1]?.split('pub(crate) struct SelectedDeliveryChannel')[0] ?? '';
+if (!preparation.includes('resolve_request_locale_with_preferences(&parts, None)') ||
+    /read_tenant_locale_policy|get_tenant_locales_cached|read_channel_locale_projection/.test(preparation)) {
+  fail('language preferences must be parsed before routing without owner-policy I/O');
+}
+const graphqlController = read('apps/server/src/controllers/graphql.rs');
+if (!graphqlController.includes('resolve_ws_channel_locale_policy') ||
+    !graphqlController.includes('locale_policy.channel_projection().cloned()') ||
+    !localeMiddleware.includes('Self::Channel {') || !localeMiddleware.includes('read_channel_locale_projection(ctx, context')) {
+  fail('deferred channel language must bind and revalidate its own exact selected policy');
+}
+const publicLanguage = schemaTypes.split('async fn site_language_selection(')[1]?.split('async fn tenant_language_selection(')[0] ?? '';
+if (!publicLanguage.includes('ChannelLocaleProjection') || !publicLanguage.includes('SharedStaticModuleSettingsReader') ||
+    publicLanguage.includes('TenantService::new')) fail('delivery language query must consume admitted Channel proof and the selected Modules URL settings');
 if (!schemaTypes.includes('tenant_language_selection') || !schemaTypes.includes('read_channel_locale_configuration')) fail('tenant authoring and publication selectors must remain separate');
 if (!nativeAdapter.includes('channel_replace_locale_policy_native') || !transportFacade.includes('channel.admin.replace_locale_policy')) fail('language editor native/REST parity missing');
 const adminTable = read('crates/modules/rustok-channel/admin/src/ui/leptos/mod.rs');
 if (!adminTable.includes('rustok_grid_leptos::{DataGrid, GridColumnDef}') ||
     !adminTable.includes('ChannelLanguageEditor') || !adminTable.includes('default_language') ||
     !adminTable.includes('<ChannelCard')) fail('Channel table must retain language edit and selected detail card');
+// Homepage publication membership and profile CAS are owned by the same locked Channel row.
+{
+  const pages = read('crates/modules/rustok-pages/src/graphql/homepage_assignments.rs');
+  const assign = read('crates/modules/rustok-channel/src/homepage_assignments.rs');
+  const routing = read('crates/modules/rustok-channel/src/homepage_web_routing.rs');
+  const commands = read('crates/modules/rustok-channel/src/homepage_commands.rs');
+  const portable = read('crates/modules/rustok-channel/ports/src/homepage_write.rs');
+  for (const [body, marker] of [
+    [pages, 'shared_get::<Option<SharedChannelLocalePolicyPort>>()'],
+    [pages, 'proof.verify_scope(tenant_id, channel_id, expected_slug)'],
+    [pages, 'locale_policy_revision: observed.revision'],
+    [assign, 'ChannelLocaleConfiguration::from_settings(&row.settings)'],
+    [assign, 'revision != config.revision || observed != locales.as_slice()'],
+    [assign, 'homepage_policy_locales(&row, expected_locale_policy, Some(&locale))?'],
+    [routing, 'homepage_policy_locales(&row, expected_locale_policy, Some(&locale))?'],
+    [assign, 'if request.locales != locales'],
+    [routing, 'if request.locales != locales'],
+    [portable, 'locale_policy_revision: i64'],
+    [commands, 'Some((locale_policy_revision, &scope.locales))'],
+  ]) if (!body.replace(/\s+/g, '').replace(/,\)/g, ')').includes(marker.replace(/\s+/g, ''))) fail('homepage language boundary missing ' + marker);
+  if (pages.includes('Arc<dyn LocalePolicyPort>') || routing.includes('edit.site_locales')) fail('homepage may not use a competing language authority');
+  if ((commands.match(/Some\(\(locale_policy_revision, &scope\.locales\)\)/g) ?? []).length !== 2) fail('both homepage commands must carry revision and exact directory into the lock');
+}
 console.log('[verify-channel-fba] Channel FBA provider metadata, port semantics, static evidence and source-locked runtime fallback smoke are consistent');

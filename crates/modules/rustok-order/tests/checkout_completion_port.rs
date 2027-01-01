@@ -178,7 +178,7 @@ fn port(database: &TestDatabase) -> Arc<dyn CheckoutCompletionPort> {
         TransactionalEventBus::new(Arc::new(OutboxTransport::new(database.db.clone()))),
         Some(rustok_order::OrderServiceRuntime::new(
             None,
-            Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+            Some(rustok_test_utils::locale_policy::fixture_channel_locale_policy()),
         )),
     )
 }
@@ -261,7 +261,7 @@ async fn checkout_projection_requires_exact_stored_cart_and_order() {
         TransactionalEventBus::new(Arc::new(OutboxTransport::new(database.db.clone()))),
         Some(rustok_order::OrderServiceRuntime::new(
             None,
-            Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+            Some(rustok_test_utils::locale_policy::fixture_channel_locale_policy()),
         )),
     );
     let request = ReadCheckoutOrderProjectionRequest {
@@ -324,15 +324,16 @@ async fn selected_checkout_lifecycle_creates_once_and_confirms_exact_identity() 
     };
     let database = TestDatabase::new().await;
     let tenant_id = Uuid::new_v4();
+    support::seed_project(&database.db, tenant_id).await;
     let operation = Uuid::new_v4();
     let cart = Uuid::new_v4();
+    let channel_id = Uuid::new_v4();
     let snapshot_hash = "a".repeat(64);
     let binding = rustok_order::in_process_checkout_order_lifecycle_binding(
         database.db.clone(),
         rustok_test_utils::mock_non_durable_event_bus(),
         Some(rustok_order::OrderServiceRuntime::new(
-            None,
-            Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+            None, None, // The admitted checkout must not require a live language provider.
         )),
     );
     let mut input = CreateOrderInput {
@@ -353,17 +354,17 @@ async fn selected_checkout_lifecycle_creates_once_and_confirms_exact_identity() 
         }],
         adjustments: vec![],
         tax_lines: vec![],
-        metadata: json!({"checkout": {"operation_id": operation.to_string(), "snapshot_hash": snapshot_hash}}),
+        metadata: json!({"cart_context": {"locale": "sr-Latn-RS"}, "checkout": {"operation_id": operation.to_string(), "snapshot_hash": snapshot_hash}}),
     };
-    let hash = checkout_order_request_hash(&input, None, None).unwrap();
+    let hash = checkout_order_request_hash(&input, Some(channel_id), Some("shop")).unwrap();
     input.metadata["checkout"]["order_request_hash"] = json!(hash);
     let request = CreatePendingCheckoutOrderRequest {
         checkout_operation_id: operation,
         cart_id: cart,
         snapshot_hash,
         request_hash: hash,
-        channel_id: None,
-        channel_slug: None,
+        channel_id: Some(channel_id),
+        channel_slug: Some("shop".into()),
         input,
     };
     let context = write_context(tenant_id, operation);
@@ -378,11 +379,43 @@ async fn selected_checkout_lifecycle_creates_once_and_confirms_exact_identity() 
             .kind,
         PortErrorKind::Validation
     );
+    let mut missing_locale = request.clone();
+    missing_locale
+        .input
+        .metadata
+        .as_object_mut()
+        .unwrap()
+        .remove("cart_context");
+    missing_locale.request_hash =
+        checkout_order_request_hash(&missing_locale.input, Some(channel_id), Some("shop")).unwrap();
+    missing_locale.input.metadata["checkout"]["order_request_hash"] =
+        json!(missing_locale.request_hash);
+    assert_eq!(
+        binding
+            .commands()
+            .create_pending_checkout_order(context.clone(), missing_locale)
+            .await
+            .unwrap_err()
+            .kind,
+        PortErrorKind::Validation
+    );
     let created = binding
         .commands()
         .create_pending_checkout_order(context.clone(), request.clone())
         .await
         .unwrap();
+    let mut substituted_locale = created.clone();
+    substituted_locale.order.metadata["locale"] = json!("en");
+    assert_eq!(
+        rustok_order_ports::validate_checkout_order_creation_response(
+            tenant_id,
+            &request,
+            &substituted_locale
+        )
+        .unwrap_err()
+        .code,
+        "order.checkout_creation_locale_invalid"
+    );
     let mut substituted = created.clone();
     substituted.order.total_amount += Decimal::ONE;
     assert_eq!(
@@ -408,6 +441,7 @@ async fn selected_checkout_lifecycle_creates_once_and_confirms_exact_identity() 
         "order.checkout_creation_response_invalid"
     );
     assert_eq!(created.order.status, "pending");
+    assert_eq!(created.order.metadata["locale"], "sr-Latn-RS");
     assert_eq!(created.identity.source_cart_id, Some(cart));
     let replay = binding
         .commands()
@@ -415,6 +449,7 @@ async fn selected_checkout_lifecycle_creates_once_and_confirms_exact_identity() 
         .await
         .unwrap();
     assert_eq!(replay.order.id, created.order.id);
+    assert_eq!(replay.order.metadata["locale"], "sr-Latn-RS");
     let mut other_cart = request;
     other_cart.cart_id = Uuid::new_v4();
     assert_eq!(
@@ -459,4 +494,76 @@ async fn selected_checkout_lifecycle_creates_once_and_confirms_exact_identity() 
         .unwrap();
     assert_eq!(replay.id, confirmed.id);
     assert_eq!(replay.confirmed_at, confirmed.confirmed_at);
+}
+
+#[tokio::test]
+async fn completion_port_preserves_prepared_channel_locale_without_live_authority() {
+    use rustok_order_ports::{CreateOrderLineItemInput, OrderLineFulfillmentRequirement};
+    use sea_orm::{EntityTrait, PaginatorTrait};
+    let database = TestDatabase::new().await;
+    let tenant = Uuid::new_v4();
+    support::seed_project(&database.db, tenant).await;
+    let operation = Uuid::new_v4();
+    let port = in_process_checkout_completion_port(
+        database.db.clone(),
+        rustok_test_utils::mock_non_durable_event_bus(),
+        Some(rustok_order::OrderServiceRuntime::new(None, None)),
+    );
+    let context = write_context(tenant, operation);
+    let request = CompleteCheckoutPortRequest {
+        cart_id: Uuid::new_v4(),
+        customer_id: None,
+        payment_collection_id: None,
+        shipping_option_id: None,
+        channel_id: Some(Uuid::new_v4()),
+        channel_slug: Some("shop".into()),
+        locale: Some("en".into()), // display, never the frozen Cart locale
+        fallback_locale: None,
+        currency_code: "USD".into(),
+        shipping_total: Decimal::ZERO,
+        line_items: vec![CreateOrderLineItemInput {
+            product_id: None,
+            variant_id: None,
+            fulfillment_requirement: OrderLineFulfillmentRequirement::Digital,
+            shipping_profile_slug: None,
+            seller_id: None,
+            sku: None,
+            title: "Saved title".into(),
+            quantity: 1,
+            unit_price: Decimal::ONE,
+            metadata: json!({}),
+        }],
+        adjustments: vec![],
+        tax_lines: vec![],
+        metadata: json!({"cart_context": {"locale": "sr-Latn-RS"}}),
+    };
+    let mut invalid = request.clone();
+    invalid.metadata = json!({});
+    assert_eq!(
+        port.complete_checkout(context.clone(), invalid)
+            .await
+            .unwrap_err()
+            .kind,
+        PortErrorKind::Validation
+    );
+    assert_eq!(order::Entity::find().count(&database.db).await.unwrap(), 0);
+    let completed = port
+        .complete_checkout(context.clone(), request.clone())
+        .await
+        .unwrap();
+    let replay = port.complete_checkout(context, request).await.unwrap();
+    assert_eq!(completed, replay);
+    let row = order::Entity::find_by_id(completed.order_id)
+        .one(&database.db)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(row.metadata["locale"], "sr-Latn-RS");
+    let titles = rustok_order::entities::order_line_item_translation::Entity::find()
+        .all(&database.db)
+        .await
+        .unwrap();
+    assert_eq!(titles.len(), 1);
+    assert_eq!(titles[0].locale, "sr-Latn-RS");
+    assert_eq!(order::Entity::find().count(&database.db).await.unwrap(), 1);
 }

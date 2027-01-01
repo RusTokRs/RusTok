@@ -1,6 +1,6 @@
 use async_graphql::{Context, Object, Result};
 use rustok_api::graphql::{require_module_enabled, resolve_graphql_locale};
-use rustok_api::{AuthContext, RequestContext, TenantContext};
+use rustok_api::{AuthContext, RequestContext};
 use rustok_core::events::TransactionalEventBus;
 use rustok_core::security_context_from_access_token;
 use sea_orm::DatabaseConnection;
@@ -26,11 +26,10 @@ impl ForumStorefrontAudienceTopicQuery {
         &self,
         ctx: &Context<'_>,
         id: Uuid,
-        tenant_id: Option<Uuid>,
+
         locale: Option<String>,
     ) -> Result<Option<GqlForumTopic>> {
-        let (tenant_id, topic) =
-            load_storefront_audience_topic(ctx, id, tenant_id, locale.as_deref()).await?;
+        let (tenant_id, topic) = load_storefront_audience_topic(ctx, id, locale.as_deref()).await?;
         let Some(topic) = topic else {
             return Ok(None);
         };
@@ -68,11 +67,10 @@ impl ForumStorefrontAudienceTopicQuery {
         &self,
         ctx: &Context<'_>,
         id: Uuid,
-        tenant_id: Option<Uuid>,
+
         locale: Option<String>,
     ) -> Result<Option<String>> {
-        let (tenant_id, topic) =
-            load_storefront_audience_topic(ctx, id, tenant_id, locale.as_deref()).await?;
+        let (tenant_id, topic) = load_storefront_audience_topic(ctx, id, locale.as_deref()).await?;
         let Some(topic) = topic else {
             return Ok(None);
         };
@@ -91,11 +89,10 @@ impl ForumStorefrontAudienceTopicQuery {
         &self,
         ctx: &Context<'_>,
         id: Uuid,
-        tenant_id: Option<Uuid>,
+
         locale: Option<String>,
     ) -> Result<Option<String>> {
-        let (_, topic) =
-            load_storefront_audience_topic(ctx, id, tenant_id, locale.as_deref()).await?;
+        let (_, topic) = load_storefront_audience_topic(ctx, id, locale.as_deref()).await?;
         Ok(topic.and_then(|topic| topic.quote_revision_id))
     }
 }
@@ -103,7 +100,6 @@ impl ForumStorefrontAudienceTopicQuery {
 async fn load_storefront_audience_topic(
     ctx: &Context<'_>,
     id: Uuid,
-    requested_tenant_id: Option<Uuid>,
     requested_locale: Option<&str>,
 ) -> Result<(Uuid, Option<TopicResponse>)> {
     require_module_enabled(ctx, MODULE_SLUG).await?;
@@ -111,8 +107,8 @@ async fn load_storefront_audience_topic(
 
     let db = ctx.data::<DatabaseConnection>()?;
     let event_bus = ctx.data::<TransactionalEventBus>()?;
-    let tenant = ctx.data::<TenantContext>()?;
-    let tenant_id = super::resolve_tenant_scope(tenant, requested_tenant_id)?;
+    let (storage, default_locale) = rustok_api::StorageScope::graphql(ctx, None)?;
+    let tenant_id = storage.for_adapter();
     let locale = resolve_graphql_locale(ctx, requested_locale);
     let runtime = ctx
         .data_opt::<ForumGraphqlRuntimeData>()
@@ -137,7 +133,7 @@ async fn load_storefront_audience_topic(
                 security,
                 audience_context,
                 id,
-                Some(tenant.default_locale.as_str()),
+                Some(default_locale),
             )
             .await?
     } else {
@@ -146,7 +142,7 @@ async fn load_storefront_audience_topic(
                 tenant_id,
                 id,
                 locale.as_str(),
-                Some(tenant.default_locale.as_str()),
+                Some(default_locale),
                 public_channel_slug(ctx).as_deref(),
             )
             .await?

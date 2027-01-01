@@ -377,30 +377,31 @@ pub(super) async fn apply_cart_context_patch(
     storefront_port: &dyn CartStorefrontPort,
     shipping_option_read_port: &dyn ShippingOptionReadPort,
     stored_channel_admission: Option<&dyn ActiveChannelSelectionPort>,
-    languages: Option<rustok_api::StorefrontLanguages>,
+    languages: Option<rustok_channel_ports::SharedChannelLocalePolicyPort>,
     region: Option<std::sync::Arc<dyn rustok_region_ports::RegionReadPort>>,
     tenant_id: Uuid,
     request_context: &RequestContext,
     auth: Option<&AuthContext>,
-    tenant_default_locale: &str,
+    _tenant_default_locale: &str,
     cart: &CartResponse,
     patch: StoreCartContextPatch,
 ) -> HttpResult<StoreCartResponse> {
+    let reset = matches!(patch.locale, Some(None));
     let requested = super::super::requested_cart_context(cart, request_context, patch);
-
-    let context = super::super::resolve_context_with_region(
-        languages,
-        region.clone(),
-        tenant_id,
-        request_context,
-        crate::dto::ResolveStoreContextInput {
-            region_id: requested.region_id,
-            country_code: requested.country_code.clone(),
-            locale: requested.locale,
-            currency_code: Some(cart.currency_code.clone()),
-        },
-    )
-    .await?;
+    let (context, revision) = crate::StoreContextService::with_selected_ports(languages, region)
+        .resolve_cart_patch_context(
+            tenant_id,
+            cart,
+            crate::dto::ResolveStoreContextInput {
+                region_id: requested.region_id,
+                country_code: requested.country_code.clone(),
+                locale: requested.locale,
+                currency_code: Some(cart.currency_code.clone()),
+            },
+            reset,
+        )
+        .await
+        .map_err(|error| super::super::map_storefront_context_error(error, tenant_id))?;
 
     let input = UpdateCartContextInput {
         email: requested.email,
@@ -444,11 +445,11 @@ pub(super) async fn apply_cart_context_patch(
             currency_code: &target.currency_code,
             public_channel_slug: public_channel_slug.as_deref(),
             requested_locale: target.locale_code.as_deref(),
-            tenant_default_locale: Some(tenant_default_locale),
+            tenant_default_locale: Some(context.default_locale.as_str()),
         },
     )
     .await?;
-    let command =
+    let mut command =
         crate::storefront_checkout_pricing::prepare_storefront_cart_context_with_selected_pricing(
             pricing,
             write_context.clone(),
@@ -457,28 +458,29 @@ pub(super) async fn apply_cart_context_patch(
         )
         .await
         .map_err(rustok_web::port_error_to_http_error)?;
+    command.expected_default_locale_revision = revision;
     // Read the response options before the write, using the same Channel observation
     // as selection validation. No provider call is needed after Cart has committed.
     let options = if target.delivery_groups.is_empty() {
         Vec::new()
     } else {
-        let mut context = shipping_read_context(
+        let mut read_context = shipping_read_context(
             tenant_id,
             request_context,
             auth,
             cart.id,
             "shipping-options-list",
         );
-        context.channel = public_channel_slug.clone();
+        read_context.channel = public_channel_slug.clone();
         list_cart_shipping_options(
             shipping_option_read_port,
             tenant_id,
-            context,
+            read_context,
             target
                 .locale_code
                 .as_deref()
                 .unwrap_or(&request_context.locale),
-            tenant_default_locale,
+            context.default_locale.as_str(),
             cart.id,
         )
         .await?

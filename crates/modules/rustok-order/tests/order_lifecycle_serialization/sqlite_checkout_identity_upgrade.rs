@@ -15,7 +15,7 @@ async fn setup_legacy() -> (DatabaseConnection, OrderService) {
     let orders = OrderService::new(db.clone(), mock_non_durable_event_bus()).with_native_runtime(
         Some(rustok_order::OrderServiceRuntime::new(
             None,
-            Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+            Some(rustok_test_utils::locale_policy::fixture_channel_locale_policy()),
         )),
     );
     (db, orders)
@@ -48,6 +48,7 @@ async fn sqlite_exec(
 async fn checkout_identity_migration_preserves_legacy_binding_and_accepts_seaorm_enrichment() {
     let (db, orders) = setup_legacy().await;
     let tenant = Uuid::new_v4();
+    support::seed_project(&db, tenant).await;
     let actor = Uuid::new_v4();
     let operation_id = Uuid::new_v4();
     let cart = Uuid::new_v4();
@@ -176,6 +177,7 @@ async fn checkout_identity_migration_rolls_back_for_duplicates_and_invalid_legac
     for duplicate in [false, true] {
         let (db, orders) = setup_legacy().await;
         let tenant = Uuid::new_v4();
+        support::seed_project(&db, tenant).await;
         let actor = Uuid::new_v4();
         let first = orders
             .create_order(tenant, actor, order_input())

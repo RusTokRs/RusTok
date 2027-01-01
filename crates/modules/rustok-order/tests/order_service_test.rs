@@ -31,15 +31,15 @@ fn selected_order_service(db: sea_orm::DatabaseConnection) -> OrderService {
                 flex_ports::FlexDonorRegistry::owner_values([("order", "order")])
                     .expect("static fixture donor declarations"),
             )),
-            Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+            Some(rustok_test_utils::locale_policy::fixture_channel_locale_policy()),
         ),
     ))
 }
 
-async fn setup() -> OrderService {
+async fn setup() -> (sea_orm::DatabaseConnection, OrderService) {
     let db = setup_test_db().await;
     support::ensure_order_schema(&db).await;
-    selected_order_service(db)
+    (db.clone(), selected_order_service(db))
 }
 
 fn create_order_input() -> CreateOrderInput {
@@ -112,8 +112,9 @@ async fn insert_order_field_definition(
 
 #[tokio::test]
 async fn create_order_persists_snapshot_and_total() {
-    let service = setup().await;
+    let (db, service) = setup().await;
     let tenant_id = Uuid::new_v4();
+    support::seed_project(&db, tenant_id).await;
     let actor_id = Uuid::new_v4();
 
     let created = service
@@ -135,6 +136,7 @@ async fn order_tax_lines_insert_without_provider_id_use_region_default() {
     support::ensure_order_schema(&db).await;
     let service = selected_order_service(db.clone());
     let tenant_id = Uuid::new_v4();
+    support::seed_project(&db, tenant_id).await;
     let actor_id = Uuid::new_v4();
 
     let created = service
@@ -198,8 +200,9 @@ async fn order_tax_lines_insert_without_provider_id_use_region_default() {
 
 #[tokio::test]
 async fn create_order_persists_typed_adjustments_and_net_total() {
-    let service = setup().await;
+    let (db, service) = setup().await;
     let tenant_id = Uuid::new_v4();
+    support::seed_project(&db, tenant_id).await;
     let actor_id = Uuid::new_v4();
 
     let created = service
@@ -243,8 +246,9 @@ async fn create_order_persists_typed_adjustments_and_net_total() {
 
 #[tokio::test]
 async fn create_order_with_channel_persists_channel_snapshot() {
-    let service = setup().await;
+    let (db, service) = setup().await;
     let tenant_id = Uuid::new_v4();
+    support::seed_project(&db, tenant_id).await;
     let actor_id = Uuid::new_v4();
     let channel_id = Uuid::new_v4();
 
@@ -265,8 +269,9 @@ async fn create_order_with_channel_persists_channel_snapshot() {
 
 #[tokio::test]
 async fn order_lifecycle_transitions_persist_status_metadata() {
-    let service = setup().await;
+    let (db, service) = setup().await;
     let tenant_id = Uuid::new_v4();
+    support::seed_project(&db, tenant_id).await;
     let actor_id = Uuid::new_v4();
 
     let created = service
@@ -322,8 +327,9 @@ async fn order_lifecycle_transitions_persist_status_metadata() {
 
 #[tokio::test]
 async fn invalid_transition_is_rejected() {
-    let service = setup().await;
+    let (db, service) = setup().await;
     let tenant_id = Uuid::new_v4();
+    support::seed_project(&db, tenant_id).await;
     let actor_id = Uuid::new_v4();
 
     let created = service
@@ -353,8 +359,9 @@ async fn invalid_transition_is_rejected() {
 
 #[tokio::test]
 async fn post_order_command_replay_is_stable_and_conflicts_are_typed() {
-    let service = setup().await;
+    let (db, service) = setup().await;
     let tenant_id = Uuid::new_v4();
+    support::seed_project(&db, tenant_id).await;
     let actor_id = Uuid::new_v4();
     let order = service
         .create_order(tenant_id, actor_id, create_order_input())
@@ -450,8 +457,9 @@ async fn post_order_command_replay_is_stable_and_conflicts_are_typed() {
 
 #[tokio::test]
 async fn create_list_apply_and_cancel_order_changes() {
-    let service = setup().await;
+    let (db, service) = setup().await;
     let tenant_id = Uuid::new_v4();
+    support::seed_project(&db, tenant_id).await;
     let actor_id = Uuid::new_v4();
     let order = service
         .create_order(tenant_id, actor_id, create_order_input())
@@ -559,8 +567,9 @@ async fn create_list_apply_and_cancel_order_changes() {
 
 #[tokio::test]
 async fn order_change_rejects_invalid_payloads_and_transitions() {
-    let service = setup().await;
+    let (db, service) = setup().await;
     let tenant_id = Uuid::new_v4();
+    support::seed_project(&db, tenant_id).await;
     let actor_id = Uuid::new_v4();
     let order = service
         .create_order(tenant_id, actor_id, create_order_input())
@@ -637,8 +646,9 @@ async fn order_change_rejects_invalid_payloads_and_transitions() {
 
 #[tokio::test]
 async fn create_and_list_order_returns() {
-    let service = setup().await;
+    let (db, service) = setup().await;
     let tenant_id = Uuid::new_v4();
+    support::seed_project(&db, tenant_id).await;
     let actor_id = Uuid::new_v4();
     let created_order = service
         .create_order(tenant_id, actor_id, create_order_input())
@@ -705,8 +715,9 @@ async fn create_and_list_order_returns() {
 
 #[tokio::test]
 async fn create_order_return_rejects_duplicate_line_items_and_excess_quantity() {
-    let service = setup().await;
+    let (db, service) = setup().await;
     let tenant_id = Uuid::new_v4();
+    support::seed_project(&db, tenant_id).await;
     let actor_id = Uuid::new_v4();
     let order = service
         .create_order(tenant_id, actor_id, create_order_input())
@@ -775,8 +786,9 @@ async fn create_order_return_rejects_duplicate_line_items_and_excess_quantity() 
 
 #[tokio::test]
 async fn create_order_return_rejects_cumulative_quantity_above_ordered_quantity() {
-    let service = setup().await;
+    let (db, service) = setup().await;
     let tenant_id = Uuid::new_v4();
+    support::seed_project(&db, tenant_id).await;
     let actor_id = Uuid::new_v4();
     let order = service
         .create_order(tenant_id, actor_id, create_order_input())
@@ -834,8 +846,9 @@ async fn create_order_return_rejects_cumulative_quantity_above_ordered_quantity(
 
 #[tokio::test]
 async fn complete_order_return_rejects_unknown_resolution_type() {
-    let service = setup().await;
+    let (db, service) = setup().await;
     let tenant_id = Uuid::new_v4();
+    support::seed_project(&db, tenant_id).await;
     let actor_id = Uuid::new_v4();
     let order = service
         .create_order(tenant_id, actor_id, create_order_input())
@@ -880,8 +893,9 @@ async fn complete_order_return_rejects_unknown_resolution_type() {
 
 #[tokio::test]
 async fn complete_order_return_validates_resolution_link_requirements() {
-    let service = setup().await;
+    let (db, service) = setup().await;
     let tenant_id = Uuid::new_v4();
+    support::seed_project(&db, tenant_id).await;
     let actor_id = Uuid::new_v4();
     let order = service
         .create_order(tenant_id, actor_id, create_order_input())
@@ -944,8 +958,9 @@ async fn complete_order_return_validates_resolution_link_requirements() {
 
 #[tokio::test]
 async fn complete_order_return_supports_claim_resolution_with_order_change() {
-    let service = setup().await;
+    let (db, service) = setup().await;
     let tenant_id = Uuid::new_v4();
+    support::seed_project(&db, tenant_id).await;
     let actor_id = Uuid::new_v4();
     let order = service
         .create_order(tenant_id, actor_id, create_order_input())
@@ -1006,8 +1021,9 @@ async fn complete_order_return_supports_claim_resolution_with_order_change() {
 
 #[tokio::test]
 async fn list_order_returns_clamps_per_page_upper_bound_to_100() {
-    let service = setup().await;
+    let (db, service) = setup().await;
     let tenant_id = Uuid::new_v4();
+    support::seed_project(&db, tenant_id).await;
     let actor_id = Uuid::new_v4();
 
     let order = service
@@ -1052,8 +1068,9 @@ async fn list_order_returns_clamps_per_page_upper_bound_to_100() {
 
 #[tokio::test]
 async fn list_order_returns_clamps_pagination_bounds() {
-    let service = setup().await;
+    let (db, service) = setup().await;
     let tenant_id = Uuid::new_v4();
+    support::seed_project(&db, tenant_id).await;
     let actor_id = Uuid::new_v4();
 
     let order = service
@@ -1129,8 +1146,9 @@ async fn list_order_returns_clamps_pagination_bounds() {
 
 #[tokio::test]
 async fn list_order_returns_ignores_blank_status_filter() {
-    let service = setup().await;
+    let (db, service) = setup().await;
     let tenant_id = Uuid::new_v4();
+    support::seed_project(&db, tenant_id).await;
     let actor_id = Uuid::new_v4();
 
     let order = service
@@ -1174,9 +1192,11 @@ async fn list_order_returns_ignores_blank_status_filter() {
 
 #[tokio::test]
 async fn list_order_returns_applies_status_trim_and_tenant_isolation() {
-    let service = setup().await;
+    let (db, service) = setup().await;
     let tenant_a = Uuid::new_v4();
+    support::seed_project(&db, tenant_a).await;
     let tenant_b = Uuid::new_v4();
+    support::seed_project(&db, tenant_b).await;
     let actor_id = Uuid::new_v4();
 
     let order_a = service
@@ -1245,6 +1265,7 @@ async fn localized_order_custom_fields_resolve_from_attached_values() {
     support::ensure_order_schema(&db).await;
     let service = selected_order_service(db.clone());
     let tenant_id = Uuid::new_v4();
+    support::seed_project(&db, tenant_id).await;
     let actor_id = Uuid::new_v4();
     let now = Utc::now();
 
@@ -1330,6 +1351,7 @@ async fn exercise_embedded_flex_order_commands(db: sea_orm::DatabaseConnection) 
     support::ensure_order_schema(&db).await;
     let service = selected_order_service(db.clone());
     let tenant_id = Uuid::new_v4();
+    support::seed_project(&db, tenant_id).await;
     insert_order_field_definition(&db, tenant_id, "delivery_note", false, false, None, 0).await;
     insert_order_field_definition(&db, tenant_id, "gift_message", true, false, None, 1).await;
 
@@ -1433,7 +1455,7 @@ async fn exercise_embedded_flex_order_commands(db: sea_orm::DatabaseConnection) 
     let detached = OrderService::new(db.clone(), mock_non_durable_event_bus()).with_native_runtime(
         Some(rustok_order::OrderServiceRuntime::new(
             None,
-            Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+            Some(rustok_test_utils::locale_policy::fixture_channel_locale_policy()),
         )),
     );
     let mut localized_input = create_order_input();
@@ -1454,7 +1476,7 @@ async fn exercise_embedded_flex_order_commands(db: sea_orm::DatabaseConnection) 
                         .expect("static fixture donor declarations"),
                 ),
             ))),
-            Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+            Some(rustok_test_utils::locale_policy::fixture_channel_locale_policy()),
         )));
     assert!(
         forged_service
@@ -1752,6 +1774,7 @@ async fn create_order_applies_defaults_and_splits_localized_values() {
     support::ensure_order_schema(&db).await;
     let service = selected_order_service(db.clone());
     let tenant_id = Uuid::new_v4();
+    support::seed_project(&db, tenant_id).await;
     let actor_id = Uuid::new_v4();
 
     insert_order_field_definition(
@@ -1828,6 +1851,7 @@ async fn create_order_rejects_missing_required_custom_field() {
     support::ensure_order_schema(&db).await;
     let service = selected_order_service(db.clone());
     let tenant_id = Uuid::new_v4();
+    support::seed_project(&db, tenant_id).await;
     let actor_id = Uuid::new_v4();
 
     insert_order_field_definition(&db, tenant_id, "gift_message", true, true, None, 0).await;
@@ -1860,8 +1884,9 @@ async fn create_order_rejects_missing_required_custom_field() {
 
 #[tokio::test]
 async fn order_return_lifecycle_completes_and_rejects_second_transition() {
-    let service = setup().await;
+    let (db, service) = setup().await;
     let tenant_id = Uuid::new_v4();
+    support::seed_project(&db, tenant_id).await;
     let actor_id = Uuid::new_v4();
     let order = service
         .create_order(tenant_id, actor_id, create_order_input())
@@ -1931,8 +1956,9 @@ async fn order_return_lifecycle_completes_and_rejects_second_transition() {
 
 #[tokio::test]
 async fn order_return_lifecycle_cancels_and_show_is_tenant_scoped() {
-    let service = setup().await;
+    let (db, service) = setup().await;
     let tenant_id = Uuid::new_v4();
+    support::seed_project(&db, tenant_id).await;
     let other_tenant_id = Uuid::new_v4();
     let actor_id = Uuid::new_v4();
     let order = service
@@ -1992,8 +2018,9 @@ async fn order_return_lifecycle_cancels_and_show_is_tenant_scoped() {
 
 #[tokio::test]
 async fn cancel_order_trims_reason_and_normalizes_empty() {
-    let service = setup().await;
+    let (db, service) = setup().await;
     let tenant_id = Uuid::new_v4();
+    support::seed_project(&db, tenant_id).await;
     let actor_id = Uuid::new_v4();
 
     let order = service
@@ -2050,8 +2077,9 @@ async fn cancel_order_trims_reason_and_normalizes_empty() {
 
 #[tokio::test]
 async fn deliver_order_trims_signature_and_validates_bounds() {
-    let service = setup().await;
+    let (db, service) = setup().await;
     let tenant_id = Uuid::new_v4();
+    support::seed_project(&db, tenant_id).await;
     let actor_id = Uuid::new_v4();
 
     let order = service
@@ -2138,8 +2166,9 @@ async fn deliver_order_trims_signature_and_validates_bounds() {
 
 #[tokio::test]
 async fn mark_paid_and_ship_order_validate_bounds_and_trim() {
-    let service = setup().await;
+    let (db, service) = setup().await;
     let tenant_id = Uuid::new_v4();
+    support::seed_project(&db, tenant_id).await;
     let actor_id = Uuid::new_v4();
 
     let order = service
@@ -2253,8 +2282,9 @@ async fn mark_paid_and_ship_order_validate_bounds_and_trim() {
 
 #[tokio::test]
 async fn list_orders_matches_status_case_insensitively() {
-    let service = setup().await;
+    let (db, service) = setup().await;
     let tenant_id = Uuid::new_v4();
+    support::seed_project(&db, tenant_id).await;
     let actor_id = Uuid::new_v4();
 
     let order1 = service
@@ -2306,95 +2336,157 @@ async fn list_orders_matches_status_case_insensitively() {
 }
 
 #[tokio::test]
-async fn selected_native_tenant_policy_admits_order_authoring_and_default_title_snapshot() {
+async fn selected_native_channel_policy_admits_order_and_freezes_checkout_language() {
+    use rustok_channel::entities::channel;
+    use rustok_channel_ports::{
+        CHANNEL_LOCALE_POLICY_KEY, ChannelLocaleConfiguration, ChannelLocalePolicy,
+    };
     use rustok_order::entities::order_line_item_translation;
-    use sea_orm::PaginatorTrait;
+    use sea_orm::{PaginatorTrait, Schema};
     let db = setup_test_db().await;
     support::ensure_order_schema(&db).await;
-    rustok_test_host::create_project_schema(&db).await.unwrap();
     let tenant = Uuid::new_v4();
     let actor = Uuid::new_v4();
-    rustok_test_host::insert_project(
-        &db,
-        tenant,
-        "Order languages",
-        "order-languages",
-        "sr-Latn-RS",
-        None,
+    support::seed_project(&db, tenant).await;
+    let schema = Schema::new(db.get_database_backend());
+    db.execute_raw(
+        db.get_database_backend()
+            .build(&schema.create_table_from_entity(channel::Entity)),
     )
     .await
     .unwrap();
-    rustok_test_host::insert_language(&db, tenant, "sr-Latn-RS", "Serbian", "Srpski", true)
-        .await
-        .unwrap();
-    rustok_test_host::insert_language(&db, tenant, "fr", "French", "Français", false)
-        .await
-        .unwrap();
-    let selected = rustok_order::OrderServiceRuntime::new(
-        None,
-        Some(rustok_test_host::transaction_language_policy()),
-    );
+    let channel_id = Uuid::new_v4();
+    let sr = rustok_api::RuntimeLocale::new("sr-Latn-RS").unwrap();
+    let en = rustok_api::RuntimeLocale::new("en").unwrap();
+    let now = Utc::now().fixed_offset();
+    let config = ChannelLocaleConfiguration {
+        revision: 1,
+        policy: ChannelLocalePolicy {
+            default_locale: sr.clone(),
+            locales: vec![sr.clone(), en.clone()],
+            fallbacks: Default::default(),
+        },
+    };
+    channel::ActiveModel {
+        id: Set(channel_id),
+        tenant_id: Set(tenant),
+        slug: Set("shop".into()),
+        is_active: Set(true),
+        is_default: Set(true),
+        settings: Set(serde_json::json!({(CHANNEL_LOCALE_POLICY_KEY): config})),
+        created_at: Set(now),
+        updated_at: Set(now),
+    }
+    .insert(&db)
+    .await
+    .unwrap();
+    let native = rustok_channel::locale_policy::in_process_channel_locale_policy_transaction_port();
+    let selected = rustok_order::OrderServiceRuntime::new(None, Some(native));
     let service = selected.service(db.clone(), mock_non_durable_event_bus());
     let created = service
-        .create_order(tenant, actor, create_order_input())
+        .create_order_with_channel(
+            tenant,
+            actor,
+            create_order_input(),
+            Some(channel_id),
+            Some("shop".into()),
+        )
         .await
         .unwrap();
+    assert_eq!(created.metadata["locale"], "sr-Latn-RS");
     let rows = order_line_item_translation::Entity::find()
-        .filter(
-            order_line_item_translation::Column::OrderLineItemId
-                .is_in(created.line_items.iter().map(|row| row.id)),
-        )
         .all(&db)
         .await
         .unwrap();
     assert_eq!(rows.len(), created.line_items.len());
     assert!(rows.iter().all(|row| row.locale == "sr-Latn-RS"));
-    let read = service.get_order(tenant, created.id).await.unwrap();
-    assert_eq!(read.line_items.len(), created.line_items.len());
-    rustok_test_host::disable_language(&db, tenant, "fr")
+
+    let config = ChannelLocaleConfiguration {
+        revision: 2,
+        policy: ChannelLocalePolicy {
+            default_locale: en.clone(),
+            locales: vec![en],
+            fallbacks: Default::default(),
+        },
+    };
+    let mut row: channel::ActiveModel = channel::Entity::find_by_id(channel_id)
+        .one(&db)
         .await
-        .unwrap();
+        .unwrap()
+        .unwrap()
+        .into();
+    row.settings = Set(serde_json::json!({(CHANNEL_LOCALE_POLICY_KEY): config}));
+    row.update(&db).await.unwrap();
     let before = order::Entity::find().count(&db).await.unwrap();
-    let mut disabled = create_order_input();
-    disabled.metadata = serde_json::json!({"locale": "fr"});
-    assert!(matches!(
-        service.create_order(tenant, actor, disabled).await,
-        Err(OrderError::Validation(_))
-    ));
-    let mut unknown = create_order_input();
-    unknown.metadata = serde_json::json!({"locale": "und"});
-    assert!(matches!(
-        service.create_order(tenant, actor, unknown).await,
-        Err(OrderError::Validation(_))
-    ));
-    let mut malformed = create_order_input();
-    malformed.metadata = serde_json::json!({"locale": {"invalid": true}});
-    assert!(matches!(
-        service.create_order(tenant, actor, malformed).await,
-        Err(OrderError::Validation(_))
-    ));
-    let withheld = OrderService::new(db.clone(), mock_non_durable_event_bus());
-    let mut explicit = create_order_input();
-    explicit.metadata = serde_json::json!({"locale": "sr-Latn-RS"});
+    for metadata in [
+        serde_json::json!({"locale": "sr-Latn-RS"}),
+        serde_json::json!({"locale": "und"}),
+        serde_json::json!({"locale": {"invalid": true}}),
+    ] {
+        let mut input = create_order_input();
+        input.metadata = metadata;
+        assert!(matches!(
+            service
+                .create_order_with_channel(
+                    tenant,
+                    actor,
+                    input,
+                    Some(channel_id),
+                    Some("shop".into())
+                )
+                .await,
+            Err(OrderError::Validation(_))
+        ));
+    }
     assert!(
-        withheld
-            .create_order(tenant, actor, explicit)
+        service
+            .create_order_with_channel(
+                tenant,
+                actor,
+                create_order_input(),
+                Some(channel_id),
+                Some("foreign".into())
+            )
             .await
             .is_err()
     );
-    assert!(withheld.get_order(tenant, created.id).await.is_err());
-    assert_eq!(order::Entity::find().count(&db).await.unwrap(), before);
+    let withheld = OrderService::new(db.clone(), mock_non_durable_event_bus());
     assert!(
         withheld
-            .get_order_with_locale_fallback(tenant, created.id, "sr-Latn-RS", None)
+            .create_order_with_channel(
+                tenant,
+                actor,
+                create_order_input(),
+                Some(channel_id),
+                Some("shop".into())
+            )
             .await
-            .is_ok()
+            .is_err()
     );
-    let confirmed = service
-        .confirm_order(tenant, actor, created.id)
+    assert_eq!(order::Entity::find().count(&db).await.unwrap(), before);
+    assert_eq!(
+        withheld
+            .get_order(tenant, created.id)
+            .await
+            .unwrap()
+            .metadata["locale"],
+        "sr-Latn-RS"
+    );
+    assert_eq!(
+        withheld
+            .confirm_order(tenant, actor, created.id)
+            .await
+            .unwrap()
+            .id,
+        created.id
+    );
+    let mut explicit = create_order_input();
+    explicit.metadata = serde_json::json!({"locale":"sr-Latn-RS"});
+    let detached = withheld
+        .create_order(tenant, actor, explicit)
         .await
         .unwrap();
-    assert_eq!(confirmed.id, created.id);
+    assert_eq!(detached.metadata["locale"], "sr-Latn-RS");
     db.execute_raw(Statement::from_sql_and_values(
         DbBackend::Sqlite,
         "UPDATE tenants SET is_active = 0 WHERE id = ?1",
@@ -2403,10 +2495,10 @@ async fn selected_native_tenant_policy_admits_order_authoring_and_default_title_
     .await
     .unwrap();
     assert!(
-        service
+        withheld
             .create_order(tenant, actor, create_order_input())
             .await
             .is_err()
     );
-    assert_eq!(order::Entity::find().count(&db).await.unwrap(), before);
+    assert_eq!(order::Entity::find().count(&db).await.unwrap(), before + 1);
 }

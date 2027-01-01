@@ -54,6 +54,17 @@ before the new reader persists a checkpoint.
 
 The purpose of the module is to give the platform a unified typed SEO runtime: owner modules publish target records and safe fields for templates, and `rustok-seo` centrally builds effective metadata, bulk remediation, diagnostics and the public/storefront read-side.
 
+Public page-context REST, GraphQL and native Leptos use the neutral request-local
+`SiteLocaleAdmission` after verifying its exact Channel identity against the
+request. SEO does not import Channel or Tenant ports. Missing or substituted
+scoped proof is a configuration failure, not a new owner lookup. Target
+responses must stay inside the selected exact fallback chain; hreflang
+alternates must be enabled in that policy. Explicit SEO metadata can supply
+admitted fallback copy, but cannot replace the target's canonical locale.
+Pages uses the shared candidate grammar for metadata and exact landing
+bindings; other registered owners and persisted sitemap jobs still require
+their owner-specific language cutovers.
+
 ## Scope
 
 - canonical read contract `SeoPageContext = route + document`, where `route` handles locale/canonical/redirect/hreflang and `document` handles typed head metadata;

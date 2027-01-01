@@ -827,8 +827,8 @@ async fn ensure_target_ids_absent_in_tx(
                 "Forum import category target ID must not be nil".to_string(),
             ));
         }
-        if forum_category::Entity::find()
-            .filter(forum_category::Column::TenantId.eq(tenant_id))
+        if crate::services::storage_scope(tenant_id)?
+            .rows::<forum_category::Entity>()
             .filter(forum_category::Column::Id.is_in(category_ids))
             .one(txn)
             .await?

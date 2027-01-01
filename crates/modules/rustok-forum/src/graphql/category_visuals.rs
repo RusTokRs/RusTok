@@ -3,7 +3,6 @@ use std::time::Duration;
 use async_graphql::{Context, InputObject, MaybeUndefined, Object, Result, SimpleObject};
 use rustok_api::{
     Action, AuthContext, Permission, PortActor, PortContext, RequestContext, Resource,
-    TenantContext,
     graphql::{require_module_enabled, resolve_graphql_locale},
     has_effective_permission,
 };
@@ -24,7 +23,6 @@ impl ForumCategoryVisualQuery {
     async fn forum_category_visuals(
         &self,
         ctx: &Context<'_>,
-        tenant_id: Option<Uuid>,
         category_id: Uuid,
     ) -> Result<GqlForumCategoryVisuals> {
         require_module_enabled(ctx, "forum").await?;
@@ -34,12 +32,12 @@ impl ForumCategoryVisualQuery {
             &[Permission::FORUM_CATEGORIES_READ, Permission::TAXONOMY_READ],
             "Category presentation read permission required",
         )?;
-        let tenant = ctx.data::<TenantContext>()?;
-        let tenant_id = super::resolve_tenant_scope(tenant, tenant_id)?;
+        let (storage, _) = rustok_api::StorageScope::graphql(ctx, None)?;
+        let tenant_id = storage.for_adapter();
         let db = ctx.data::<DatabaseConnection>()?;
         let runtime = super::forum_graphql_runtime(ctx);
         let service = ForumCategoryVisualService::new(db.clone(), runtime.taxonomy_port());
-        let snapshot = service.read(tenant_id, category_id, auth).await?;
+        let snapshot = service.read(storage, category_id, auth).await?;
         Ok(present_visuals(
             tenant_id,
             snapshot,
@@ -57,7 +55,6 @@ impl ForumCategoryVisualMutation {
     async fn set_forum_category_visuals(
         &self,
         ctx: &Context<'_>,
-        tenant_id: Option<Uuid>,
         category_id: Uuid,
         input: SetForumCategoryVisualsInput,
     ) -> Result<GqlForumCategoryVisuals> {
@@ -71,8 +68,8 @@ impl ForumCategoryVisualMutation {
             ],
             "Category presentation update permission required",
         )?;
-        let tenant = ctx.data::<TenantContext>()?;
-        let tenant_id = super::resolve_tenant_scope(tenant, tenant_id)?;
+        let (storage, _) = rustok_api::StorageScope::graphql(ctx, None)?;
+        let tenant_id = storage.for_adapter();
         let db = ctx.data::<DatabaseConnection>()?;
         let runtime = super::forum_graphql_runtime(ctx);
         let service = ForumCategoryVisualService::new(db.clone(), runtime.taxonomy_port());
@@ -104,7 +101,7 @@ impl ForumCategoryVisualMutation {
             context = context.with_channel(channel.clone());
         }
         let scope = ForumCategoryVisualScope {
-            tenant_id,
+            storage,
             security: SecurityContext::from_permission_snapshot(
                 Some(auth.user_id),
                 &auth.permissions,

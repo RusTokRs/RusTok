@@ -338,6 +338,19 @@ impl PagesError {
         Self::PageNotFound(page_id)
     }
 
+    /// Internal routing distinction: an existing page is not visible in the
+    /// admitted channel/locale. Public transports still expose only not-found.
+    pub(crate) fn publication_not_visible() -> Self {
+        Self::Rich(Box::new(
+            RichError::new(ErrorKind::NotFound, "Page not found")
+                .with_error_code("PAGE_PUBLICATION_NOT_VISIBLE"),
+        ))
+    }
+
+    pub fn is_publication_not_visible(&self) -> bool {
+        matches!(self, Self::Rich(error) if error.error_code.as_deref() == Some("PAGE_PUBLICATION_NOT_VISIBLE"))
+    }
+
     pub fn duplicate_slug(slug: impl Into<String>, locale: impl Into<String>) -> Self {
         Self::DuplicateSlug {
             slug: slug.into(),

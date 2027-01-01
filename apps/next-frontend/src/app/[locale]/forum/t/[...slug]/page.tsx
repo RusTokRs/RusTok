@@ -75,7 +75,6 @@ async function resolveTopicId(
 export async function generateMetadata({ params }: TopicPageProps): Promise<Metadata> {
   const { locale, slug } = await params;
   const tenantSlug = getStorefrontTenantSlug();
-  const tenantId = getStorefrontTenantId();
 
   const { topicId } = await resolveTopicId(locale, slug, tenantSlug);
 
@@ -86,7 +85,6 @@ export async function generateMetadata({ params }: TopicPageProps): Promise<Meta
   }
 
   const topic = await fetchStorefrontTopic({
-    tenantId: tenantId ?? undefined,
     tenantSlug: tenantSlug ?? undefined,
     topicId,
     locale,
@@ -153,14 +151,12 @@ export default async function ForumTopicPage({ params, searchParams }: TopicPage
 
   const [topic, repliesData] = await Promise.all([
     fetchStorefrontTopic({
-      tenantId: tenantId ?? undefined,
       tenantSlug: tenantSlug ?? undefined,
       token,
       topicId,
       locale,
     }, storefrontGraphql),
     fetchStorefrontReplies({
-      tenantId: tenantId ?? undefined,
       tenantSlug: tenantSlug ?? undefined,
       token,
       topicId,

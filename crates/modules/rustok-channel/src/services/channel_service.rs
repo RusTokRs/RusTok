@@ -169,7 +169,7 @@ impl ChannelService {
         self
     }
 
-    /// Reuse a tenant's display fallback without changing the write locale.
+    /// Reuse the host presentation fallback without changing the write locale.
     /// The owner consumes only locale data, not a server transport extractor.
     pub fn with_name_fallback_locale(mut self, locale: impl Into<Option<TenantLocale>>) -> Self {
         if let Some(locale) = locale.into() {
@@ -178,15 +178,14 @@ impl ChannelService {
         self
     }
 
-    async fn write_locale(
-        &self,
-        db: &impl ConnectionTrait,
-        tenant_id: Uuid,
-    ) -> ChannelResult<RuntimeLocale> {
-        if let Some(locale) = &self.locale {
-            return Ok(locale.clone());
+    // Names are independent authoring inventory, not a publication grant.
+    // Detached/native provisioning uses the explicit platform presentation seed.
+    fn write_locale(&self) -> ChannelResult<RuntimeLocale> {
+        match &self.locale {
+            Some(locale) => Ok(locale.clone()),
+            None => RuntimeLocale::new(rustok_api::PLATFORM_FALLBACK_LOCALE)
+                .map_err(|error| ChannelError::Validation(error.to_string())),
         }
-        Ok(tenant_default_locale(db, tenant_id).await?.into())
     }
 
     async fn project_channel(
@@ -382,15 +381,21 @@ impl ChannelService {
             return Ok(());
         }
         let channel_id = generate_id();
+        let settings = initial_channel_language_settings(serde_json::json!({}))?;
         let txn = self.begin_lifecycle_tx(tenant_id).await?;
         let inserted = txn
             .execute_raw(Statement::from_sql_and_values(
                 txn.get_database_backend(),
-                "INSERT INTO channels (id, tenant_id, slug, is_active, is_default) \
-                 SELECT $1, $2, $3, TRUE, TRUE \
+                "INSERT INTO channels (id, tenant_id, slug, is_active, is_default, settings) \
+                 SELECT $1, $2, $3, TRUE, TRUE, $4 \
                  WHERE NOT EXISTS (SELECT 1 FROM channels WHERE tenant_id = $2) \
                  ON CONFLICT DO NOTHING",
-                [channel_id.into(), tenant_id.into(), "default".into()],
+                [
+                    channel_id.into(),
+                    tenant_id.into(),
+                    "default".into(),
+                    settings.into(),
+                ],
             ))
             .await?;
         if inserted.rows_affected() != 0 {
@@ -450,6 +455,7 @@ impl ChannelService {
             settings.remove(crate::homepage_assignments::HOMEPAGE_ASSIGNMENTS_KEY);
             settings.remove(rustok_channel_ports::CHANNEL_LOCALE_POLICY_KEY);
         }
+        let settings = initial_channel_language_settings(settings)?;
         let model = ChannelActiveModel {
             id: Set(generate_id()),
             tenant_id: Set(input.tenant_id),
@@ -472,7 +478,7 @@ impl ChannelService {
             }
         })?;
         let model = Self::claim_missing_default_after_write(&txn, model).await?;
-        let locale = self.write_locale(&txn, model.tenant_id).await?;
+        let locale = self.write_locale()?;
         check_expected_name_locale(&locale, expected_name_locale)?;
         set_channel_name(&txn, model.tenant_id, model.id, &locale, name.clone()).await?;
         self.publish_index_refresh(&txn, model.tenant_id, model.id, false)
@@ -526,7 +532,7 @@ impl ChannelService {
         let txn = self.begin_write_tx(tenant_id).await?;
         let channel = Self::load_channel_for_write(&txn, tenant_id, channel_id).await?;
         let name_change = if let Some(name) = name {
-            let locale = self.write_locale(&txn, tenant_id).await?;
+            let locale = self.write_locale()?;
             let current = current_name_for_edit(
                 &txn,
                 tenant_id,
@@ -1160,7 +1166,7 @@ impl ChannelService {
                 rustok_api::UNKNOWN_PROVENANCE_LOCALE,
             )
             .await?;
-        let locale = self.write_locale(&txn, tenant_id).await?;
+        let locale = self.write_locale()?;
         let split = |rows: Vec<(Uuid, String, String)>| {
             rows.into_iter()
                 .map(|(id, name, revision)| {
@@ -2008,7 +2014,7 @@ impl ChannelService {
             check_expected_name_locale(locale, expected_name_locale)?;
         }
         let txn = self.begin_lifecycle_tx(input.tenant_id).await?;
-        let locale = self.write_locale(&txn, input.tenant_id).await?;
+        let locale = self.write_locale()?;
         check_expected_name_locale(&locale, expected_name_locale)?;
 
         // Lock the current active set before any write can acquire the shared
@@ -2066,7 +2072,7 @@ impl ChannelService {
         let name = normalize_policy_set_name(name)?;
         let txn = self.begin_write_tx(tenant_id).await?;
         let model = Self::load_policy_for_write(&txn, tenant_id, policy_set_id).await?;
-        let locale = self.write_locale(&txn, tenant_id).await?;
+        let locale = self.write_locale()?;
         let exact = current_name_for_edit(
             &txn,
             tenant_id,
@@ -3212,16 +3218,6 @@ impl ChannelService {
     }
 }
 
-async fn tenant_default_locale(
-    db: &impl ConnectionTrait,
-    tenant_id: Uuid,
-) -> ChannelResult<TenantLocale> {
-    let locale = rustok_api::storage_namespace::read_namespace_default_locale_on(db, tenant_id)
-        .await?
-        .ok_or_else(|| ChannelError::Validation("Channel namespace does not exist".to_string()))?;
-    TenantLocale::new(&locale).map_err(|error| ChannelError::Validation(error.to_string()))
-}
-
 struct LocalizedName {
     locale: String,
     value: String,
@@ -3236,13 +3232,11 @@ fn name_display_source(name: Option<&LocalizedName>) -> ChannelNameDisplaySource
     }
 }
 
-async fn localized_names(
-    db: &impl ConnectionTrait,
-    tenant_id: Uuid,
+fn localized_names(
     requested: Option<&RuntimeLocale>,
     fallback: Option<&TenantLocale>,
     translations: Vec<(Uuid, String, String)>,
-) -> ChannelResult<HashMap<Uuid, LocalizedName>> {
+) -> HashMap<Uuid, LocalizedName> {
     let mut by_owner: HashMap<Uuid, Vec<(String, String)>> = HashMap::new();
     for (id, locale, value) in translations {
         if let Ok(locale) = RuntimeLocale::new(&locale) {
@@ -3253,34 +3247,26 @@ async fn localized_names(
         }
     }
     if by_owner.is_empty() {
-        return Ok(HashMap::new());
+        return HashMap::new();
     }
-    let fallback = match fallback {
-        Some(locale) => locale.clone(),
-        None => tenant_default_locale(db, tenant_id).await?,
-    };
-    let requested = requested.map_or(fallback.as_str(), RuntimeLocale::as_str);
-    Ok(by_owner
+    let fallback = fallback.map_or(rustok_api::PLATFORM_FALLBACK_LOCALE, TenantLocale::as_str);
+    let requested = requested.map_or(fallback, RuntimeLocale::as_str);
+    by_owner
         .into_iter()
         .filter_map(|(id, names)| {
-            resolve_by_locale_with_fallback(
-                &names,
-                requested,
-                Some(fallback.as_str()),
-                |(locale, _)| locale,
-            )
-            .item
-            .map(|(locale, name)| {
-                (
-                    id,
-                    LocalizedName {
-                        locale: locale.clone(),
-                        value: name.clone(),
-                    },
-                )
-            })
+            resolve_by_locale_with_fallback(&names, requested, Some(fallback), |(locale, _)| locale)
+                .item
+                .map(|(locale, name)| {
+                    (
+                        id,
+                        LocalizedName {
+                            locale: locale.clone(),
+                            value: name.clone(),
+                        },
+                    )
+                })
         })
-        .collect())
+        .collect()
 }
 
 async fn channel_names(
@@ -3304,7 +3290,7 @@ async fn channel_names(
                 .await?,
         );
     }
-    localized_names(db, tenant_id, requested, fallback, translations).await
+    Ok(localized_names(requested, fallback, translations))
 }
 
 async fn policy_names(
@@ -3328,7 +3314,7 @@ async fn policy_names(
                 .await?,
         );
     }
-    localized_names(db, tenant_id, requested, fallback, translations).await
+    Ok(localized_names(requested, fallback, translations))
 }
 
 fn check_expected_name_locale(actual: &RuntimeLocale, expected: Option<&str>) -> ChannelResult<()> {
@@ -3562,6 +3548,26 @@ pub(crate) fn normalize_channel_slug(raw: &str) -> ChannelResult<String> {
 /// or a bare scalar would only fail later, at read time, in whichever module
 /// happened to fetch the channel first. The size bound keeps a single JSONB
 /// document from becoming an unbounded write.
+/// Provision the explicit platform default language for a new Channel. This
+/// is only a creation seed; stored configurations are never inferred at read time.
+fn initial_channel_language_settings(
+    mut settings: serde_json::Value,
+) -> ChannelResult<serde_json::Value> {
+    let locale = RuntimeLocale::new(rustok_api::PLATFORM_FALLBACK_LOCALE)
+        .map_err(|error| ChannelError::Validation(error.to_string()))?;
+    let configuration = rustok_channel_ports::ChannelLocaleConfiguration::initial(locale);
+    let value = serde_json::to_value(configuration)
+        .map_err(|error| ChannelError::Validation(error.to_string()))?;
+    settings
+        .as_object_mut()
+        .ok_or_else(|| ChannelError::Validation("Channel settings must be an object".into()))?
+        .insert(
+            rustok_channel_ports::CHANNEL_LOCALE_POLICY_KEY.into(),
+            value,
+        );
+    Ok(settings)
+}
+
 pub(crate) fn normalize_channel_settings(
     settings: serde_json::Value,
 ) -> ChannelResult<serde_json::Value> {
@@ -4187,7 +4193,17 @@ mod tests {
             })
             .await
             .unwrap();
-        assert_eq!(channel.settings, settings);
+        // The owner now adds its explicit creation language policy; the
+        // original literal escape must still survive byte-for-byte.
+        assert_eq!(channel.settings["value"], settings["value"]);
+        assert_eq!(channel.settings.as_object().unwrap().len(), 2);
+        assert_eq!(
+            rustok_channel_ports::ChannelLocaleConfiguration::from_settings(&channel.settings)
+                .unwrap(),
+            rustok_channel_ports::ChannelLocaleConfiguration::initial(
+                rustok_api::RuntimeLocale::new(rustok_api::PLATFORM_FALLBACK_LOCALE).unwrap()
+            )
+        );
     }
 
     #[tokio::test]

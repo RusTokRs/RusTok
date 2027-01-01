@@ -95,7 +95,6 @@ function quoteBindings(opened) {
     replyTopic: { id: 'rendered-topic', title: 'Rendered' },
     openReply: () => opened,
     captureEditorSession: () => () => true,
-    tenantId: 'tenant-id',
     tenantSlug: 'shop',
     selectedText: 'selected text',
     normalizeQuoteText: (value) => value.replace(/\s+/g, ' ').trim(),
@@ -164,7 +163,6 @@ test('a pinned relation is emitted only after its exact published snapshot confi
   await (await quoteClick(b))();
   assert.equal(b.calls[0][0], 'snapshot');
   assert.deepEqual(b.calls[0][1], {
-    tenantId: 'tenant-id',
     tenantSlug: 'shop',
     token: 'signed',
     targetKind: 'REPLY',

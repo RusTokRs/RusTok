@@ -30,12 +30,12 @@ use rustok_cache::TenantCacheVersions;
 
 const TENANT_LOCALE_CACHE_TTL: Duration = Duration::from_secs(60);
 const TENANT_LOCALE_CACHE_MAX_WEIGHT_BYTES: u64 = 8 * 1024 * 1024;
-const TENANT_LOCALE_PORT_TIMEOUT: Duration = Duration::from_secs(2);
+const LOCALE_OWNER_PORT_TIMEOUT: Duration = Duration::from_secs(2);
 const TENANT_LOCALE_CACHE_READ_ATTEMPTS: usize = 3;
 const TENANT_LOCALE_CACHE_MAX_TENANT_VERSIONS: usize = 16 * 1024;
 
 #[derive(Debug, Clone)]
-struct TenantLocaleRecord {
+struct LocaleRecord {
     locale: String,
     is_enabled: bool,
     is_default: bool,
@@ -43,15 +43,15 @@ struct TenantLocaleRecord {
 }
 
 #[derive(Debug)]
-struct TenantLocaleSnapshot {
+struct LocaleSnapshot {
     default_locale: String,
-    locales: Vec<TenantLocaleRecord>,
+    locales: Vec<LocaleRecord>,
     publication: Option<Arc<SiteLanguageMetadata>>,
 }
 
-/// The language list and ordering come from the final request admission.
-/// These labels and the optional site-wide URL preference expire with the
-/// same Tenant snapshot, including after a module-settings TenantUpdated.
+/// Independent-authoring language labels and optional URL preference expire
+/// with that scope's Tenant cache snapshot until the remaining cutover.
+/// Selected Channel delivery attaches its verified owner projection instead.
 #[derive(Debug)]
 pub(crate) struct SiteLanguageMetadata {
     pub(crate) tenant_id: Uuid,
@@ -76,7 +76,7 @@ struct TenantLocaleCacheKey {
 
 #[derive(Clone)]
 struct TenantLocaleCache {
-    cache: SnapshotCache<TenantLocaleCacheKey, Arc<TenantLocaleSnapshot>>,
+    cache: SnapshotCache<TenantLocaleCacheKey, Arc<LocaleSnapshot>>,
     versions: TenantCacheVersions,
     hits: Arc<AtomicU64>,
     misses: Arc<AtomicU64>,
@@ -125,7 +125,7 @@ impl TenantLocaleCache {
         &self,
         ctx: &ServerRuntimeContext,
         tenant_id: Uuid,
-    ) -> Result<Arc<TenantLocaleSnapshot>, sea_orm::DbErr> {
+    ) -> Result<Arc<LocaleSnapshot>, sea_orm::DbErr> {
         self.get_or_load_with(
             tenant_id,
             || {
@@ -142,10 +142,10 @@ impl TenantLocaleCache {
         tenant_id: Uuid,
         cache_usable: impl Fn() -> bool,
         mut load: F,
-    ) -> Result<Arc<TenantLocaleSnapshot>, sea_orm::DbErr>
+    ) -> Result<Arc<LocaleSnapshot>, sea_orm::DbErr>
     where
         F: FnMut() -> Fut,
-        Fut: std::future::Future<Output = Result<TenantLocaleSnapshot, sea_orm::DbErr>>,
+        Fut: std::future::Future<Output = Result<LocaleSnapshot, sea_orm::DbErr>>,
     {
         for _ in 0..TENANT_LOCALE_CACHE_READ_ATTEMPTS {
             let before = self.tenant_version(tenant_id);
@@ -246,17 +246,14 @@ impl TenantLocaleCache {
     }
 }
 
-fn tenant_locale_entry_weight(
-    _key: &TenantLocaleCacheKey,
-    policy: &Arc<TenantLocaleSnapshot>,
-) -> u32 {
+fn tenant_locale_entry_weight(_key: &TenantLocaleCacheKey, policy: &Arc<LocaleSnapshot>) -> u32 {
     let mut weight = std::mem::size_of::<TenantLocaleCacheKey>()
-        .saturating_add(std::mem::size_of::<Arc<TenantLocaleSnapshot>>())
-        .saturating_add(std::mem::size_of::<TenantLocaleSnapshot>())
+        .saturating_add(std::mem::size_of::<Arc<LocaleSnapshot>>())
+        .saturating_add(std::mem::size_of::<LocaleSnapshot>())
         .saturating_add(policy.default_locale.len());
     for locale in &policy.locales {
         weight = weight
-            .saturating_add(std::mem::size_of::<TenantLocaleRecord>())
+            .saturating_add(std::mem::size_of::<LocaleRecord>())
             .saturating_add(locale.locale.len())
             .saturating_add(locale.fallback_locale.as_ref().map_or(0, String::len));
     }
@@ -287,33 +284,104 @@ fn tenant_locale_cache(ctx: &ServerRuntimeContext) -> Arc<TenantLocaleCache> {
     ctx.shared_get_or_insert_with(|| Arc::new(TenantLocaleCache::new(&service)))
 }
 
+/// Parse presentation preferences before authorization and routing. There is
+/// deliberately no language-policy I/O at this stage.
+pub async fn prepare_locale(request: Request, next: Next) -> Response {
+    let (mut parts, body) = request.into_parts();
+    let (resolved, preferences) = resolve_request_locale_with_preferences(&parts, None);
+    let provisional = resolved.effective_locale.clone();
+    parts.extensions.remove::<SelectedDeliveryChannel>();
+    parts.extensions.remove::<rustok_api::SiteLocaleAdmission>();
+    parts
+        .extensions
+        .remove::<rustok_channel_ports::ChannelLocaleProjection>();
+    parts.extensions.remove::<Arc<SiteLanguageMetadata>>();
+    parts.extensions.insert(DeliveryLocaleInput { preferences });
+    parts
+        .extensions
+        .insert(Locale::parse(&provisional).unwrap_or_default());
+    parts.extensions.insert(resolved);
+    let mut response = next.run(Request::from_parts(parts, body)).await;
+    // Early auth/routing responses have presentation preferences only.
+    if !response.headers().contains_key(CONTENT_LANGUAGE)
+        && let Ok(value) = HeaderValue::from_str(&provisional)
+    {
+        response.headers_mut().insert(CONTENT_LANGUAGE, value);
+    }
+    response
+}
+
+/// Set only on the actual host's selected delivery route, not on independent
+/// admin/authoring routes which may also have a default Channel identity.
+#[derive(Clone, Copy)]
+pub(crate) struct SelectedDeliveryChannel(pub Uuid);
+
+/// Resolve the operation's language exactly once, after Channel selection.
+/// The same finalizer also serves explicitly channel-independent routes.
 pub async fn resolve_locale(
     State(ctx): State<ServerRuntimeContext>,
     request: Request,
     next: Next,
 ) -> Result<Response, axum::http::StatusCode> {
     let (mut parts, body) = request.into_parts();
-    let tenant_context = parts.extensions.tenant_context();
-    let (mut resolved, preferences) = resolve_request_locale_with_preferences(
-        &parts,
-        tenant_context.map(|tenant| tenant.default_locale.as_str()),
-    );
-
-    tracing::debug!(
-        path_group = super::http_stack::trace_path_family(parts.uri.path()),
-        "locale::resolve_locale entry"
-    );
-    if let Some(tenant) = tenant_context {
-        let policy = match get_tenant_locales_cached(&ctx, tenant.id).await {
+    let (mut resolved, preferences) = match parts.extensions.remove::<DeliveryLocaleInput>() {
+        Some(input) => (
+            parts
+                .extensions
+                .remove::<rustok_api::request::ResolvedRequestLocale>()
+                .ok_or(axum::http::StatusCode::INTERNAL_SERVER_ERROR)?,
+            input.preferences,
+        ),
+        // An explicitly channel-independent router need not install the
+        // provisional middleware. The same finalizer parses its preferences.
+        None if parts.extensions.get::<SelectedDeliveryChannel>().is_none() => {
+            resolve_request_locale_with_preferences(&parts, None)
+        }
+        None => return Err(axum::http::StatusCode::INTERNAL_SERVER_ERROR),
+    };
+    let tenant_id = parts.extensions.tenant_context().map(|tenant| tenant.id);
+    parts.extensions.remove::<rustok_api::SiteLocaleAdmission>();
+    parts
+        .extensions
+        .remove::<rustok_channel_ports::ChannelLocaleProjection>();
+    parts.extensions.remove::<Arc<SiteLanguageMetadata>>();
+    if let Some(SelectedDeliveryChannel(id)) = parts.extensions.remove::<SelectedDeliveryChannel>()
+    {
+        let channel = parts
+            .extensions
+            .get::<crate::context::ChannelContextExtension>()
+            .map(|value| &value.0)
+            .filter(|channel| channel.id == id && Some(channel.tenant_id) == tenant_id)
+            .ok_or(axum::http::StatusCode::SERVICE_UNAVAILABLE)?;
+        let (effective, admission, proof) = resolve_selected_channel_locale(
+            &ctx,
+            channel,
+            &preferences,
+            ChannelLocaleRead::AdmittedHttp,
+        )
+        .await
+        .map_err(|_| axum::http::StatusCode::SERVICE_UNAVAILABLE)?;
+        resolved.effective_locale = effective;
+        let fallback = admission.default_locale().to_owned();
+        parts.extensions.insert(admission);
+        parts.extensions.insert(proof);
+        // Transitional request presentation carrier; never changes project
+        // binding or Tenant's stored configuration.
+        let presentation = parts
+            .extensions
+            .get_mut::<crate::context::TenantContextExtension>()
+            .ok_or(axum::http::StatusCode::INTERNAL_SERVER_ERROR)?;
+        presentation.0.default_locale = fallback;
+    } else if let Some(tenant_id) = tenant_id {
+        // Explicitly independent authoring path, pending its separate locale
+        // ownership cutover. Never entered on a failed selected Channel read.
+        let policy = match get_tenant_locales_cached(&ctx, tenant_id).await {
             Ok(snapshot) => snapshot,
             Err(_error) => {
-                tracing::error!(
-                    tenant_id = %tenant.id,
-                    error_code = "tenant_locale_cache_lookup_failed",
-                    "Tenant locale policy lookup failed"
-                );
+                tracing::error!(%tenant_id, error_code = "tenant_locale_cache_lookup_failed", "Independent authoring language lookup failed");
                 return Ok(
-                    HttpError::internal("Failed to resolve tenant locale policy").into_response(),
+                    HttpError::internal("Failed to resolve authoring locale policy")
+                        .into_response(),
                 );
             }
         };
@@ -321,48 +389,49 @@ pub async fn resolve_locale(
         resolved.effective_locale = effective;
         if let Some(metadata) = &policy.publication
             && parts.uri.path() == crate::controllers::graphql::GRAPHQL_HTTP_PATH
+            && parts
+                .extensions
+                .get::<crate::context::ChannelContextExtension>()
+                .is_none()
         {
             parts.extensions.insert(metadata.clone());
         }
-        parts.extensions.insert(DeliveryLocaleInput {
-            tenant_policy: policy,
-            preferences,
-        });
+        let fallback = admission.default_locale().to_owned();
         parts.extensions.insert(admission);
+        if let Some(presentation) = parts
+            .extensions
+            .get_mut::<crate::context::TenantContextExtension>()
+        {
+            presentation.0.default_locale = fallback;
+        }
     }
 
-    let locale = Locale::parse(&resolved.effective_locale).unwrap_or_default();
-    parts.extensions.insert(resolved.clone());
-    parts.extensions.insert(locale);
-
-    tracing::debug!(path_group = super::http_stack::trace_path_family(parts.uri.path()), effective_locale = %resolved.effective_locale, "locale::resolve_locale calling next");
-    let request = Request::from_parts(parts, body);
-    let mut response = next.run(request).await;
-    let language = response
-        .extensions_mut()
-        .remove::<DeliveryContentLanguage>()
-        .map(|value| value.0)
-        .or_else(|| HeaderValue::from_str(&resolved.effective_locale).ok());
-    if let Some(value) = language {
+    let effective = resolved.effective_locale.clone();
+    parts
+        .extensions
+        .insert(Locale::parse(&effective).unwrap_or_default());
+    parts.extensions.insert(resolved);
+    let mut response = next.run(Request::from_parts(parts, body)).await;
+    if let Ok(value) = HeaderValue::from_str(&effective) {
         response.headers_mut().insert(CONTENT_LANGUAGE, value);
     }
     Ok(response)
 }
 
-#[derive(Clone)]
-pub(crate) struct DeliveryContentLanguage(pub HeaderValue);
-
-/// The same immutable Tenant snapshot used to resolve Channel predicates.
+/// Request language preferences retained for selected Channel negotiation.
 #[derive(Clone)]
 pub(crate) struct DeliveryLocaleInput {
-    tenant_policy: Arc<TenantLocaleSnapshot>,
     preferences: RuntimeLocalePreferences,
 }
 pub(crate) async fn read_channel_locale_configuration(
     ctx: &ServerRuntimeContext,
     channel: &rustok_api::ChannelContext,
 ) -> Result<rustok_channel_ports::ChannelLocaleConfiguration, sea_orm::DbErr> {
-    channel_locale_configuration(ctx, channel, ChannelLocaleRead::Authoritative).await
+    Ok(
+        read_channel_locale_projection(ctx, channel, ChannelLocaleRead::Authoritative)
+            .await?
+            .configuration,
+    )
 }
 
 enum ChannelLocaleRead {
@@ -370,11 +439,11 @@ enum ChannelLocaleRead {
     Authoritative,
 }
 
-async fn channel_locale_configuration(
+async fn read_channel_locale_projection(
     ctx: &ServerRuntimeContext,
     channel: &rustok_api::ChannelContext,
     source: ChannelLocaleRead,
-) -> Result<rustok_channel_ports::ChannelLocaleConfiguration, sea_orm::DbErr> {
+) -> Result<rustok_channel_ports::ChannelLocaleProjection, sea_orm::DbErr> {
     use rustok_channel_ports::{CHANNEL_LOCALE_POLICY_READ_CLAIM, SharedChannelLocalePolicyPort};
     let port = ctx
         .shared_get::<Option<SharedChannelLocalePolicyPort>>()
@@ -389,9 +458,6 @@ async fn channel_locale_configuration(
             rustok_channel::locale_policy::in_process_channel_locale_policy_port(
                 ctx.db_clone(),
                 None,
-                rustok_tenant::application_locale_policy_port(Some(Arc::new(
-                    rustok_tenant::TenantService::new(ctx.db_clone()),
-                ))),
             )
         }))
     } else {
@@ -407,9 +473,9 @@ async fn channel_locale_configuration(
         format!("channel-locale:{}", channel.id),
     )
     .with_claim(CHANNEL_LOCALE_POLICY_READ_CLAIM)
-    .with_deadline(TENANT_LOCALE_PORT_TIMEOUT);
+    .with_deadline(LOCALE_OWNER_PORT_TIMEOUT);
     let proof = tokio::time::timeout(
-        TENANT_LOCALE_PORT_TIMEOUT,
+        LOCALE_OWNER_PORT_TIMEOUT,
         match source {
             ChannelLocaleRead::AdmittedHttp => port.read_resolved_locale_policy(context, channel),
             ChannelLocaleRead::Authoritative => port.read_locale_policy(context, channel.id),
@@ -428,80 +494,76 @@ async fn channel_locale_configuration(
             "Channel language policy is inactive".into(),
         ));
     }
-    Ok(proof.configuration)
+    Ok(proof)
 }
 
 impl DeliveryLocaleInput {
-    pub(crate) async fn narrow(
-        &self,
-        ctx: &ServerRuntimeContext,
-        channel: &rustok_api::ChannelContext,
-    ) -> Result<Option<(String, rustok_api::SiteLocaleAdmission)>, sea_orm::DbErr> {
-        let configuration =
-            channel_locale_configuration(ctx, channel, ChannelLocaleRead::AdmittedHttp).await?;
-        // Inheritance preserves the admission and language negotiated before
-        // Channel resolution. Do not rebuild the locale list or negotiate twice.
-        if configuration.policy.is_none() {
-            return Ok(None);
-        }
-        narrow_locale_snapshot(&self.tenant_policy, &self.preferences, &configuration).map(Some)
+    pub(crate) fn routing_preference(&self) -> Option<String> {
+        self.preferences.preferred_locale().map(str::to_owned)
     }
 }
 
-fn narrow_locale_snapshot(
-    policy: &TenantLocaleSnapshot,
+async fn resolve_selected_channel_locale(
+    ctx: &ServerRuntimeContext,
+    channel: &rustok_api::ChannelContext,
+    preferences: &RuntimeLocalePreferences,
+    source: ChannelLocaleRead,
+) -> Result<
+    (
+        String,
+        rustok_api::SiteLocaleAdmission,
+        rustok_channel_ports::ChannelLocaleProjection,
+    ),
+    sea_orm::DbErr,
+> {
+    let proof = read_channel_locale_projection(ctx, channel, source).await?;
+    let (locale, admission) = channel_locale_snapshot(preferences, &proof.configuration)?;
+    let admission = admission
+        .with_channel_policy(
+            rustok_api::ChannelPublicationScope {
+                tenant_id: proof.tenant_id,
+                channel_id: proof.channel_id,
+                slug: proof.slug.clone(),
+                revision: proof.configuration.revision,
+            },
+            proof.configuration.policy.fallbacks.clone(),
+        )
+        .map_err(|err| {
+            sea_orm::DbErr::Custom(format!(
+                "Channel publication admission unavailable [{}]",
+                err.code
+            ))
+        })?;
+    Ok((locale, admission, proof))
+}
+
+fn channel_locale_snapshot(
     preferences: &RuntimeLocalePreferences,
     configuration: &rustok_channel_ports::ChannelLocaleConfiguration,
 ) -> Result<(String, rustok_api::SiteLocaleAdmission), sea_orm::DbErr> {
-    use rustok_api::TenantLocale;
-    if configuration.policy.is_none() {
-        return Ok(locale_snapshot(policy, preferences));
-    }
-    let default = TenantLocale::new(&policy.default_locale)
-        .map_err(|_| sea_orm::DbErr::Custom("Invalid Tenant default".into()))?;
-    let mut enabled = policy
-        .locales
-        .iter()
-        .filter(|row| row.is_enabled)
-        .map(|row| TenantLocale::new(&row.locale))
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|_| sea_orm::DbErr::Custom("Invalid Tenant locales".into()))?;
-    if policy.locales.is_empty() {
-        enabled.push(default.clone());
-    }
-    let effective = configuration.effective(&enabled, &default).map_err(|err| {
+    configuration.validate().map_err(|err| {
         sea_orm::DbErr::Custom(format!(
             "Channel publication language unavailable [{}]",
             err.code
         ))
     })?;
-    let default_locale = effective.default_locale.into_inner();
-    let locales = effective
+    let policy = &configuration.policy;
+    let default_locale = policy.default_locale.as_str().to_owned();
+    let locales = policy
         .locales
         .iter()
-        .map(|locale| {
-            let name = locale.as_str().to_owned();
-            let fallback_locale = policy
-                .locales
-                .iter()
-                .find(|entry| entry.locale == name)
-                .and_then(|entry| entry.fallback_locale.clone())
-                .filter(|fallback| {
-                    effective
-                        .locales
-                        .iter()
-                        .any(|locale| locale.as_str() == fallback)
-                });
-            TenantLocaleRecord {
-                is_default: name == default_locale,
-                is_enabled: true,
-                locale: name,
-                fallback_locale,
-            }
+        .map(|locale| LocaleRecord {
+            is_default: locale == &policy.default_locale,
+            is_enabled: true,
+            locale: locale.as_str().to_owned(),
+            fallback_locale: policy
+                .fallbacks
+                .get(locale)
+                .map(|tag| tag.as_str().to_owned()),
         })
         .collect();
     Ok(locale_snapshot(
-        &TenantLocaleSnapshot {
+        &LocaleSnapshot {
             publication: None,
             default_locale,
             locales,
@@ -511,17 +573,17 @@ fn narrow_locale_snapshot(
 }
 
 fn locale_snapshot(
-    policy: &TenantLocaleSnapshot,
+    policy: &LocaleSnapshot,
     requested: &RuntimeLocalePreferences,
 ) -> (String, rustok_api::SiteLocaleAdmission) {
     let locales = &policy.locales;
-    let tenant_default = policy.default_locale.as_str();
+    let default_locale = policy.default_locale.as_str();
     // The default is independent of the requested language, including older
     // sites without explicit locale policy rows.
     let site_default = policy.default_locale.clone();
-    let effective = constrain_locale_to_tenant(requested, locales, tenant_default);
+    let effective = negotiate_locale(requested, locales, default_locale);
     let enabled: Vec<&str> = if locales.is_empty() {
-        vec![tenant_default]
+        vec![default_locale]
     } else {
         locales
             .iter()
@@ -536,7 +598,7 @@ fn locale_snapshot(
 async fn get_tenant_locales_cached(
     ctx: &ServerRuntimeContext,
     tenant_id: Uuid,
-) -> Result<Arc<TenantLocaleSnapshot>, sea_orm::DbErr> {
+) -> Result<Arc<LocaleSnapshot>, sea_orm::DbErr> {
     tenant_locale_cache(ctx).get_or_load(ctx, tenant_id).await
 }
 
@@ -580,9 +642,9 @@ pub(crate) async fn read_tenant_locale_policy(
         PLATFORM_FALLBACK_LOCALE,
         format!("tenant-locale-policy:{tenant_id}"),
     )
-    .with_deadline(TENANT_LOCALE_PORT_TIMEOUT);
+    .with_deadline(LOCALE_OWNER_PORT_TIMEOUT);
     let projection = tokio::time::timeout(
-        TENANT_LOCALE_PORT_TIMEOUT,
+        LOCALE_OWNER_PORT_TIMEOUT,
         provider.read_locale_policy(context),
     )
     .await
@@ -604,7 +666,7 @@ pub(crate) async fn read_tenant_locale_policy(
 async fn load_tenant_locales(
     ctx: &ServerRuntimeContext,
     tenant_id: Uuid,
-) -> Result<TenantLocaleSnapshot, sea_orm::DbErr> {
+) -> Result<LocaleSnapshot, sea_orm::DbErr> {
     let mut policy = read_tenant_locale_policy(ctx, tenant_id).await?;
     let publication = (ctx.settings().tenant.profile
         == crate::common::settings::TenantRuntimeProfile::SingleTenant)
@@ -633,14 +695,14 @@ async fn load_tenant_locales(
     Ok(snapshot)
 }
 
-fn snapshot_from_owner(policy: TenantLocalePolicyProjection) -> TenantLocaleSnapshot {
-    TenantLocaleSnapshot {
+fn snapshot_from_owner(policy: TenantLocalePolicyProjection) -> LocaleSnapshot {
+    LocaleSnapshot {
         publication: None,
         default_locale: policy.default_locale.into_inner(),
         locales: policy
             .locales
             .into_iter()
-            .map(|locale| TenantLocaleRecord {
+            .map(|locale| LocaleRecord {
                 locale: locale.locale.as_str().to_string(),
                 is_enabled: locale.is_enabled,
                 is_default: locale.is_default,
@@ -652,32 +714,47 @@ fn snapshot_from_owner(policy: TenantLocalePolicyProjection) -> TenantLocaleSnap
     }
 }
 
-/// A deferred transport must bind the owner policy and the local invalidation
-/// fence to the same read. Unlike HTTP, it retains the admission across calls.
-pub(crate) struct WsLocalePolicyLease {
-    policy: TenantLocalePolicyProjection,
-    local_version: u64,
+/// A deferred transport retains the exact selected owner and local fence.
+pub(crate) enum WsLocalePolicyLease {
+    Independent {
+        policy: TenantLocalePolicyProjection,
+        local_version: u64,
+    },
+    Channel {
+        context: Box<rustok_api::ChannelContext>,
+        policy: rustok_channel_ports::ChannelLocaleProjection,
+        local_version: u64,
+        cache: crate::middleware::channel::ChannelCacheInvalidator,
+    },
 }
 
 impl WsLocalePolicyLease {
-    pub(crate) async fn narrow(
-        &self,
-        ctx: &ServerRuntimeContext,
-        channel: &rustok_api::ChannelContext,
-        requested: Option<&str>,
-    ) -> Result<(String, rustok_api::SiteLocaleAdmission), sea_orm::DbErr> {
-        let configuration = read_channel_locale_configuration(ctx, channel).await?;
-        narrow_locale_snapshot(
-            &snapshot_from_owner(self.policy.clone()),
-            &RuntimeLocalePreferences::explicit(requested),
-            &configuration,
-        )
-    }
     pub(crate) fn is_current_locally(&self, ctx: &ServerRuntimeContext) -> bool {
-        ctx.shared_get::<Arc<TenantLocaleCache>>()
-            .is_some_and(|cache| {
-                cache.tenant_version(self.policy.tenant_id) == Some(self.local_version)
-            })
+        match self {
+            Self::Independent {
+                policy,
+                local_version,
+            } => ctx
+                .shared_get::<Arc<TenantLocaleCache>>()
+                .is_some_and(|cache| {
+                    cache.tenant_version(policy.tenant_id) == Some(*local_version)
+                }),
+            Self::Channel {
+                policy,
+                local_version,
+                cache,
+                ..
+            } => cache.tenant_version(policy.tenant_id) == Some(*local_version),
+        }
+    }
+
+    pub(crate) fn channel_projection(
+        &self,
+    ) -> Option<&rustok_channel_ports::ChannelLocaleProjection> {
+        match self {
+            Self::Channel { policy, .. } => Some(policy),
+            Self::Independent { .. } => None,
+        }
     }
 
     pub(crate) async fn revalidate(
@@ -685,24 +762,71 @@ impl WsLocalePolicyLease {
         ctx: &ServerRuntimeContext,
         remaining: Duration,
     ) -> Result<(), ()> {
-        let budget = remaining.min(TENANT_LOCALE_PORT_TIMEOUT);
+        let budget = remaining.min(LOCALE_OWNER_PORT_TIMEOUT);
         if budget.is_zero() || !self.is_current_locally(ctx) {
             return Err(());
         }
-        // The owner revision and the complete projection are checked together.
-        // Redis/event delivery and cache TTL are not durable policy authority.
-        let observed = tokio::time::timeout(
-            budget,
-            read_tenant_locale_policy(ctx, self.policy.tenant_id),
-        )
-        .await
-        .map_err(|_| ())?
-        .map_err(|_| ())?;
-        if observed != self.policy || !self.is_current_locally(ctx) {
+        // The complete selected owner projection is checked under the
+        // credential ceiling, independently of cache notification delivery.
+        let unchanged = match self {
+            Self::Independent { policy, .. } => {
+                let observed =
+                    tokio::time::timeout(budget, read_tenant_locale_policy(ctx, policy.tenant_id))
+                        .await
+                        .map_err(|_| ())?
+                        .map_err(|_| ())?;
+                observed == *policy
+            }
+            Self::Channel {
+                context, policy, ..
+            } => {
+                let observed = tokio::time::timeout(
+                    budget,
+                    read_channel_locale_projection(ctx, context, ChannelLocaleRead::Authoritative),
+                )
+                .await
+                .map_err(|_| ())?
+                .map_err(|_| ())?;
+                observed == *policy
+            }
+        };
+        if !unchanged || !self.is_current_locally(ctx) {
             return Err(());
         }
         Ok(())
     }
+}
+
+pub(crate) async fn resolve_ws_channel_locale_policy(
+    ctx: &ServerRuntimeContext,
+    channel: &rustok_api::ChannelContext,
+    preferences: &RuntimeLocalePreferences,
+) -> Result<(String, rustok_api::SiteLocaleAdmission, WsLocalePolicyLease), sea_orm::DbErr> {
+    let cache = crate::middleware::channel::channel_cache_invalidator(ctx);
+    for _ in 0..TENANT_LOCALE_CACHE_READ_ATTEMPTS {
+        let Some(local_version) = cache.tenant_version(channel.tenant_id) else {
+            break;
+        };
+        let (effective, admission, policy) = resolve_selected_channel_locale(
+            ctx,
+            channel,
+            preferences,
+            ChannelLocaleRead::Authoritative,
+        )
+        .await?;
+        let lease = WsLocalePolicyLease::Channel {
+            context: Box::new(channel.clone()),
+            policy,
+            local_version,
+            cache: cache.clone(),
+        };
+        if lease.is_current_locally(ctx) {
+            return Ok((effective, admission, lease));
+        }
+    }
+    Err(sea_orm::DbErr::Custom(
+        "Channel locale policy changed during deferred admission".into(),
+    ))
 }
 
 pub(crate) async fn resolve_ws_locale_policy(
@@ -721,7 +845,7 @@ pub(crate) async fn resolve_ws_locale_policy(
         }
         let (effective, admission) =
             locale_snapshot(&snapshot_from_owner(policy.clone()), preferences);
-        let lease = WsLocalePolicyLease {
+        let lease = WsLocalePolicyLease::Independent {
             policy,
             local_version,
         };
@@ -730,14 +854,14 @@ pub(crate) async fn resolve_ws_locale_policy(
         }
     }
     Err(sea_orm::DbErr::Custom(
-        "tenant locale policy changed during deferred admission".into(),
+        "Independent authoring locale policy changed during deferred admission".into(),
     ))
 }
 
-fn constrain_locale_to_tenant(
+fn negotiate_locale(
     preferences: &RuntimeLocalePreferences,
-    locales: &[TenantLocaleRecord],
-    tenant_default_locale: &str,
+    locales: &[LocaleRecord],
+    default_locale: &str,
 ) -> String {
     let locale_map = locales
         .iter()
@@ -756,8 +880,8 @@ fn constrain_locale_to_tenant(
             {
                 return record.locale.clone();
             }
-            if locales.is_empty() && preferences.matches_wildcard(tenant_default_locale) {
-                return tenant_default_locale.to_owned();
+            if locales.is_empty() && preferences.matches_wildcard(default_locale) {
+                return default_locale.to_owned();
             }
             continue;
         };
@@ -798,15 +922,15 @@ fn constrain_locale_to_tenant(
         return default_locale;
     }
 
-    if permitted(tenant_default_locale)
+    if permitted(default_locale)
         && locale_map
-            .get(tenant_default_locale)
+            .get(default_locale)
             .is_some_and(|record| record.is_enabled)
     {
-        return tenant_default_locale.to_string();
+        return default_locale.to_string();
     }
 
-    for candidate in rustok_api::build_locale_candidates([Some(tenant_default_locale)], true) {
+    for candidate in rustok_api::build_locale_candidates([Some(default_locale)], true) {
         if permitted(&candidate)
             && locale_map
                 .get(candidate.as_str())
@@ -827,7 +951,7 @@ fn constrain_locale_to_tenant(
     // Language negotiation is advisory: when every installed language is
     // excluded, serve the site default rather than making the site unusable.
     // Do not fabricate another language or change the admission snapshot.
-    rustok_api::RuntimeLocale::new(tenant_default_locale)
+    rustok_api::RuntimeLocale::new(default_locale)
         .map(rustok_api::RuntimeLocale::into_inner)
         .unwrap_or_else(|_| PLATFORM_FALLBACK_LOCALE.to_owned())
 }
@@ -844,28 +968,275 @@ pub async fn invalidate_all_tenant_locale_cache(ctx: &ServerRuntimeContext) {
 #[cfg(test)]
 mod tests {
     use super::{
-        TenantLocaleCache, TenantLocaleCacheKey, TenantLocaleCacheStats, TenantLocaleRecord,
-        TenantLocaleSnapshot, constrain_locale_to_tenant, locale_snapshot,
-        tenant_locale_entry_weight,
+        LocaleRecord, LocaleSnapshot, TenantLocaleCache, TenantLocaleCacheKey,
+        TenantLocaleCacheStats, locale_snapshot, negotiate_locale, tenant_locale_entry_weight,
     };
     use rustok_api::{locale::RuntimeLocalePreferences, request::ResolvedRequestLocale};
     use rustok_cache::CacheService;
     use std::sync::Arc;
     use uuid::Uuid;
 
+    #[tokio::test]
+    async fn selected_channel_locale_runtime_avoids_tenant_language_reads_and_binds_ws_lease() {
+        use crate::{
+            context::{OptionalChannel, TenantContextExtension},
+            services::server_runtime_context::ServerRuntimeContext,
+        };
+        use axum::{
+            Extension, Json, Router,
+            body::{Body, to_bytes},
+            http::{Request, StatusCode},
+            middleware as axum_middleware,
+            routing::get,
+        };
+        use rustok_api::{
+            PortActor, PortContext, RuntimeLocale, SiteLocaleAdmission, TenantContext,
+        };
+        use rustok_channel::{ChannelService, CreateChannelInput};
+        use rustok_channel_ports::{
+            CHANNEL_LOCALE_POLICY_WRITE_CLAIM, ChannelLocalePolicy, ChannelLocaleProjection,
+            ReplaceChannelLocalePolicy, SharedChannelLocalePolicyPort,
+        };
+        use rustok_migrations::SqliteTestMigrator;
+        use rustok_tenant_ports::TenantLocalePolicyPort;
+        use sea_orm::{ActiveModelTrait, Set};
+        use tower::ServiceExt;
+
+        async fn probe(
+            OptionalChannel(channel): OptionalChannel,
+            Extension(locale): Extension<ResolvedRequestLocale>,
+            Extension(admission): Extension<SiteLocaleAdmission>,
+            Extension(proof): Extension<ChannelLocaleProjection>,
+        ) -> Json<serde_json::Value> {
+            let scope = admission.channel_scope().expect("selected neutral proof");
+            assert_eq!(scope.tenant_id, proof.tenant_id);
+            assert_eq!(scope.channel_id, proof.channel_id);
+            assert_eq!(scope.slug, proof.slug);
+            assert_eq!(scope.revision, proof.configuration.revision);
+            assert!(
+                admission
+                    .exact_candidates(&locale.effective_locale)
+                    .iter()
+                    .all(|tag| proof
+                        .configuration
+                        .policy
+                        .locales
+                        .iter()
+                        .any(|enabled| enabled.as_str() == tag))
+            );
+            Json(serde_json::json!({
+                "channel": channel,
+                "effective": locale.effective_locale,
+                "default": admission.default_locale(),
+                "enabled": admission.enabled_locales().collect::<Vec<_>>(),
+                "proof": proof,
+            }))
+        }
+        let db = rustok_test_utils::db::setup_test_db_with_migrations::<SqliteTestMigrator>().await;
+        let tenant_id = Uuid::new_v4();
+        let now = chrono::Utc::now();
+        let owner_row = crate::models::tenants::ActiveModel {
+            id: Set(tenant_id),
+            name: Set("Channel locale test".into()),
+            slug: Set(format!("channel-locale-{tenant_id}")),
+            domain: Set(None),
+            settings: Set(serde_json::json!({})),
+            default_locale: Set("en".into()),
+            is_active: Set(true),
+            created_at: Set(now.into()),
+            updated_at: Set(now.into()),
+        }
+        .insert(&db)
+        .await
+        .unwrap();
+        let tenant = TenantContext {
+            id: owner_row.id,
+            name: owner_row.name,
+            slug: owner_row.slug,
+            domain: owner_row.domain,
+            settings: owner_row.settings,
+            default_locale: owner_row.default_locale,
+            is_active: owner_row.is_active,
+        };
+        let owner = ChannelService::new(db.clone());
+        let port =
+            rustok_channel::locale_policy::in_process_channel_locale_policy_port(db.clone(), None);
+        let write = || {
+            PortContext::new(
+                tenant_id.to_string(),
+                PortActor::user(Uuid::new_v4().to_string()),
+                "en",
+                "test-channel-locale",
+            )
+            .with_claim(CHANNEL_LOCALE_POLICY_WRITE_CLAIM)
+            .with_deadline(std::time::Duration::from_secs(3))
+        };
+        let tag = |raw| RuntimeLocale::new(raw).unwrap();
+        let mut configured = Vec::new();
+        for (slug, default, tags) in [
+            ("web-fr", "fr-FR", vec!["fr-FR", "fr"]),
+            ("mobile-sr", "sr-Latn-RS", vec!["sr-Latn-RS"]),
+        ] {
+            let channel = owner
+                .create_channel(CreateChannelInput {
+                    tenant_id,
+                    slug: slug.into(),
+                    name: slug.into(),
+                    settings: None,
+                })
+                .await
+                .unwrap();
+            let policy = ChannelLocalePolicy {
+                locales: tags.into_iter().map(tag).collect(),
+                default_locale: tag(default),
+                fallbacks: Default::default(),
+            };
+            let proof = port
+                .replace_publication_locale_policy(
+                    write(),
+                    channel.id,
+                    ReplaceChannelLocalePolicy {
+                        expected_revision: 0,
+                        policy,
+                    },
+                )
+                .await
+                .unwrap();
+            configured.push((slug, proof));
+        }
+        let ctx = ServerRuntimeContext::new(db, Default::default());
+        // Any attempted old preliminary Tenant language read would fail.
+        ctx.shared_insert::<Option<Arc<dyn TenantLocalePolicyPort>>>(None);
+        ctx.shared_insert::<Option<SharedChannelLocalePolicyPort>>(Some(port.clone()));
+        let router = Router::new()
+            .route("/probe", get(probe))
+            .layer(axum_middleware::from_fn_with_state(
+                ctx.clone(),
+                super::resolve_locale,
+            ))
+            .layer(axum_middleware::from_fn_with_state(
+                ctx.clone(),
+                crate::middleware::channel::resolve,
+            ))
+            .layer(axum_middleware::from_fn(super::prepare_locale));
+        let request = |slug: &str, accept: &str| {
+            let mut req = Request::builder()
+                .uri("/probe")
+                .header("x-channel-slug", slug)
+                .header("accept-language", accept)
+                .body(Body::empty())
+                .unwrap();
+            req.extensions_mut()
+                .insert(TenantContextExtension(tenant.clone()));
+            req
+        };
+        let mut ws_context = None;
+        for ((slug, proof), expected, accept) in [
+            (&configured[0], "fr", "en;q=1,fr;q=0.8"),
+            (&configured[1], "sr-Latn-RS", "en"),
+        ] {
+            let response = router.clone().oneshot(request(slug, accept)).await.unwrap();
+            assert_eq!(response.status(), StatusCode::OK);
+            assert_eq!(
+                response.headers().get("content-language").unwrap(),
+                expected
+            );
+            let json: serde_json::Value =
+                serde_json::from_slice(&to_bytes(response.into_body(), 65536).await.unwrap())
+                    .unwrap();
+            assert_eq!(json["effective"], expected);
+            assert_eq!(
+                json["default"],
+                proof.configuration.policy.default_locale.as_str()
+            );
+            assert_eq!(
+                serde_json::from_value::<ChannelLocaleProjection>(json["proof"].clone()).unwrap(),
+                *proof
+            );
+            let channel: rustok_api::ChannelContext =
+                serde_json::from_value(json["channel"].clone()).unwrap();
+            if ws_context.is_none() {
+                ws_context = Some(channel);
+            }
+        }
+        assert_eq!(super::tenant_locale_cache_stats(&ctx).await.db_queries, 0);
+        let channel = ws_context.unwrap();
+        let (_, admission, lease) = super::resolve_ws_channel_locale_policy(
+            &ctx,
+            &channel,
+            &RuntimeLocalePreferences::explicit(Some("fr")),
+        )
+        .await
+        .unwrap();
+        assert_eq!(admission.default_locale(), "fr-FR");
+        super::invalidate_tenant_locale_cache(&ctx, tenant_id).await;
+        assert!(lease.is_current_locally(&ctx));
+        assert!(
+            lease
+                .revalidate(&ctx, std::time::Duration::from_secs(2))
+                .await
+                .is_ok()
+        );
+        port.replace_publication_locale_policy(
+            write(),
+            channel.id,
+            ReplaceChannelLocalePolicy {
+                expected_revision: 1,
+                policy: ChannelLocalePolicy::single(tag("ja")),
+            },
+        )
+        .await
+        .unwrap();
+        // No notification: exact authoritative owner comparison still closes the lease.
+        assert!(
+            lease
+                .revalidate(&ctx, std::time::Duration::from_secs(2))
+                .await
+                .is_err()
+        );
+        let (_, admission, fresh) = super::resolve_ws_channel_locale_policy(
+            &ctx,
+            &channel,
+            &RuntimeLocalePreferences::explicit(None),
+        )
+        .await
+        .unwrap();
+        assert_eq!(admission.default_locale(), "ja");
+        crate::middleware::channel::invalidate_tenant_channel_cache_local(&ctx, tenant_id).await;
+        assert!(!fresh.is_current_locally(&ctx));
+        ctx.shared_insert::<Option<SharedChannelLocalePolicyPort>>(None);
+        assert_eq!(
+            router
+                .oneshot(request("web-fr", "en"))
+                .await
+                .unwrap()
+                .status(),
+            StatusCode::SERVICE_UNAVAILABLE
+        );
+        assert!(
+            super::resolve_ws_channel_locale_policy(
+                &ctx,
+                &channel,
+                &RuntimeLocalePreferences::explicit(None)
+            )
+            .await
+            .is_err()
+        );
+    }
+
     #[test]
     fn requested_locale_does_not_replace_the_site_default() {
-        let policy = TenantLocaleSnapshot {
+        let policy = LocaleSnapshot {
             publication: None,
             default_locale: "en".into(),
             locales: vec![
-                TenantLocaleRecord {
+                LocaleRecord {
                     locale: "en".into(),
                     is_enabled: true,
                     is_default: true,
                     fallback_locale: None,
                 },
-                TenantLocaleRecord {
+                LocaleRecord {
                     locale: "fr".into(),
                     is_enabled: true,
                     is_default: false,
@@ -878,7 +1249,7 @@ mod tests {
         assert_eq!(effective, "fr");
         assert_eq!(admission.default_locale(), "en");
 
-        let legacy = TenantLocaleSnapshot {
+        let legacy = LocaleSnapshot {
             publication: None,
             default_locale: "en".into(),
             locales: vec![],
@@ -896,20 +1267,20 @@ mod tests {
             tenant_id,
             version: 1,
         };
-        let short = Arc::new(TenantLocaleSnapshot {
+        let short = Arc::new(LocaleSnapshot {
             publication: None,
             default_locale: "en".into(),
-            locales: vec![TenantLocaleRecord {
+            locales: vec![LocaleRecord {
                 locale: "en".to_string(),
                 is_enabled: true,
                 is_default: true,
                 fallback_locale: None,
             }],
         });
-        let long = Arc::new(TenantLocaleSnapshot {
+        let long = Arc::new(LocaleSnapshot {
             publication: None,
             default_locale: "en".into(),
-            locales: vec![TenantLocaleRecord {
+            locales: vec![LocaleRecord {
                 locale: "x".repeat(512),
                 is_enabled: true,
                 is_default: false,
@@ -926,7 +1297,7 @@ mod tests {
                 tenant_id,
                 || true,
                 || async {
-                    Ok(TenantLocaleSnapshot {
+                    Ok(LocaleSnapshot {
                         publication: None,
                         default_locale: default.to_owned(),
                         locales: Vec::new(),
@@ -1021,7 +1392,7 @@ mod tests {
                     } else {
                         "fr"
                     };
-                    Ok(TenantLocaleSnapshot {
+                    Ok(LocaleSnapshot {
                         publication: None,
                         default_locale: default_locale.into(),
                         locales: vec![],
@@ -1046,7 +1417,7 @@ mod tests {
                 || true,
                 || async {
                     cache.invalidate_all().await;
-                    Ok(TenantLocaleSnapshot {
+                    Ok(LocaleSnapshot {
                         publication: None,
                         default_locale: "en".into(),
                         locales: vec![],
@@ -1071,7 +1442,7 @@ mod tests {
                 tenant_id,
                 || true,
                 || async {
-                    Ok(TenantLocaleSnapshot {
+                    Ok(LocaleSnapshot {
                         publication: None,
                         default_locale: "en".into(),
                         locales: vec![],
@@ -1088,7 +1459,7 @@ mod tests {
                     tenant_id,
                     || false,
                     || async {
-                        Ok(TenantLocaleSnapshot {
+                        Ok(LocaleSnapshot {
                             publication: None,
                             default_locale: expected.into(),
                             locales: vec![],
@@ -1114,7 +1485,7 @@ mod tests {
                 || ready.load(std::sync::atomic::Ordering::Relaxed),
                 || async {
                     let was_ready = ready.swap(false, std::sync::atomic::Ordering::Relaxed);
-                    Ok(TenantLocaleSnapshot {
+                    Ok(LocaleSnapshot {
                         publication: None,
                         default_locale: if was_ready { "en" } else { "fr" }.into(),
                         locales: vec![],
@@ -1136,7 +1507,7 @@ mod tests {
         };
 
         assert_eq!(
-            constrain_locale_to_tenant(
+            negotiate_locale(
                 &RuntimeLocalePreferences::explicit(resolved.requested_locale.as_deref()),
                 &[],
                 "en",
@@ -1152,13 +1523,13 @@ mod tests {
             effective_locale: "ru".to_string(),
         };
         let locales = vec![
-            TenantLocaleRecord {
+            LocaleRecord {
                 locale: "en".to_string(),
                 is_enabled: true,
                 is_default: true,
                 fallback_locale: None,
             },
-            TenantLocaleRecord {
+            LocaleRecord {
                 locale: "ru".to_string(),
                 is_enabled: true,
                 is_default: false,
@@ -1167,7 +1538,7 @@ mod tests {
         ];
 
         assert_eq!(
-            constrain_locale_to_tenant(
+            negotiate_locale(
                 &RuntimeLocalePreferences::explicit(resolved.requested_locale.as_deref()),
                 &locales,
                 "en",
@@ -1183,13 +1554,13 @@ mod tests {
             effective_locale: "de".to_string(),
         };
         let locales = vec![
-            TenantLocaleRecord {
+            LocaleRecord {
                 locale: "en".to_string(),
                 is_enabled: true,
                 is_default: true,
                 fallback_locale: None,
             },
-            TenantLocaleRecord {
+            LocaleRecord {
                 locale: "de".to_string(),
                 is_enabled: false,
                 is_default: false,
@@ -1198,7 +1569,7 @@ mod tests {
         ];
 
         assert_eq!(
-            constrain_locale_to_tenant(
+            negotiate_locale(
                 &RuntimeLocalePreferences::explicit(resolved.requested_locale.as_deref()),
                 &locales,
                 "en",
@@ -1213,7 +1584,7 @@ mod tests {
             requested_locale: Some("en-US".to_string()),
             effective_locale: "en-US".to_string(),
         };
-        let locales = vec![TenantLocaleRecord {
+        let locales = vec![LocaleRecord {
             locale: "en".to_string(),
             is_enabled: true,
             is_default: false,
@@ -1221,7 +1592,7 @@ mod tests {
         }];
 
         assert_eq!(
-            constrain_locale_to_tenant(
+            negotiate_locale(
                 &RuntimeLocalePreferences::explicit(resolved.requested_locale.as_deref()),
                 &locales,
                 "ru",
@@ -1232,18 +1603,18 @@ mod tests {
 
     #[test]
     fn ranked_browser_preferences_are_admitted_before_site_default() {
-        let policy = TenantLocaleSnapshot {
+        let policy = LocaleSnapshot {
             publication: None,
             default_locale: "en".into(),
             locales: ["en", "fr", "zh-Hant"]
                 .into_iter()
-                .map(|locale| TenantLocaleRecord {
+                .map(|locale| LocaleRecord {
                     locale: locale.into(),
                     is_enabled: true,
                     is_default: locale == "en",
                     fallback_locale: None,
                 })
-                .chain(std::iter::once(TenantLocaleRecord {
+                .chain(std::iter::once(LocaleRecord {
                     locale: "de".into(),
                     is_enabled: false,
                     is_default: false,
@@ -1283,18 +1654,18 @@ mod tests {
 
     #[test]
     fn tenant_negotiation_respects_exclusions_and_ranked_wildcards() {
-        let policy = TenantLocaleSnapshot {
+        let policy = LocaleSnapshot {
             publication: None,
             default_locale: "en".into(),
             locales: ["en", "fr", "fr-CA", "ru"]
                 .into_iter()
-                .map(|locale| TenantLocaleRecord {
+                .map(|locale| LocaleRecord {
                     locale: locale.into(),
                     is_enabled: true,
                     is_default: locale == "en",
                     fallback_locale: None,
                 })
-                .chain(std::iter::once(TenantLocaleRecord {
+                .chain(std::iter::once(LocaleRecord {
                     locale: "de".into(),
                     is_enabled: false,
                     is_default: false,
@@ -1326,12 +1697,12 @@ mod tests {
         for (requested, parent, generic) in
             [("zh-Hant-TW", "zh-Hant", "zh"), ("es-MX", "es-419", "es")]
         {
-            let policy = TenantLocaleSnapshot {
+            let policy = LocaleSnapshot {
                 publication: None,
                 default_locale: "en".into(),
                 locales: ["en", generic, parent]
                     .into_iter()
-                    .map(|locale| TenantLocaleRecord {
+                    .map(|locale| LocaleRecord {
                         locale: locale.into(),
                         is_enabled: true,
                         is_default: locale == "en",
@@ -1358,7 +1729,7 @@ mod tests {
             requested_locale: Some("fr".to_string()),
             effective_locale: "fr".to_string(),
         };
-        let locales = vec![TenantLocaleRecord {
+        let locales = vec![LocaleRecord {
             locale: "en".to_string(),
             is_enabled: true,
             is_default: false,
@@ -1366,7 +1737,7 @@ mod tests {
         }];
 
         assert_eq!(
-            constrain_locale_to_tenant(
+            negotiate_locale(
                 &RuntimeLocalePreferences::explicit(resolved.requested_locale.as_deref()),
                 &locales,
                 "en-US",
@@ -1382,19 +1753,19 @@ mod tests {
             effective_locale: "fr".to_string(),
         };
         let locales = vec![
-            TenantLocaleRecord {
+            LocaleRecord {
                 locale: "en".to_string(),
                 is_enabled: true,
                 is_default: true,
                 fallback_locale: None,
             },
-            TenantLocaleRecord {
+            LocaleRecord {
                 locale: "es".to_string(),
                 is_enabled: true,
                 is_default: false,
                 fallback_locale: None,
             },
-            TenantLocaleRecord {
+            LocaleRecord {
                 locale: "fr".to_string(),
                 is_enabled: false,
                 is_default: false,
@@ -1403,7 +1774,7 @@ mod tests {
         ];
 
         assert_eq!(
-            constrain_locale_to_tenant(
+            negotiate_locale(
                 &RuntimeLocalePreferences::explicit(resolved.requested_locale.as_deref()),
                 &locales,
                 "en",
@@ -1419,13 +1790,13 @@ mod tests {
             effective_locale: "zh".to_string(),
         };
         let locales = vec![
-            TenantLocaleRecord {
+            LocaleRecord {
                 locale: "fr".to_string(),
                 is_enabled: false,
                 is_default: true,
                 fallback_locale: None,
             },
-            TenantLocaleRecord {
+            LocaleRecord {
                 locale: "es".to_string(),
                 is_enabled: true,
                 is_default: false,
@@ -1434,7 +1805,7 @@ mod tests {
         ];
 
         assert_eq!(
-            constrain_locale_to_tenant(
+            negotiate_locale(
                 &RuntimeLocalePreferences::explicit(resolved.requested_locale.as_deref()),
                 &locales,
                 "de",
@@ -1449,7 +1820,7 @@ mod tests {
             requested_locale: Some("zh".to_string()),
             effective_locale: "zh".to_string(),
         };
-        let locales = vec![TenantLocaleRecord {
+        let locales = vec![LocaleRecord {
             locale: "fr".to_string(),
             is_enabled: false,
             is_default: true,
@@ -1457,7 +1828,7 @@ mod tests {
         }];
 
         assert_eq!(
-            constrain_locale_to_tenant(
+            negotiate_locale(
                 &RuntimeLocalePreferences::explicit(resolved.requested_locale.as_deref()),
                 &locales,
                 "it",
@@ -1479,32 +1850,20 @@ mod tests {
 
 #[cfg(test)]
 #[test]
-fn explicit_channel_language_scope_narrows_ranked_preferences_and_fallback() {
-    use rustok_api::TenantLocale;
+fn selected_channel_negotiates_its_own_ranked_preferences_and_fallback() {
+    use rustok_api::RuntimeLocale;
     use rustok_channel_ports::{ChannelLocaleConfiguration, ChannelLocalePolicy};
-    let tag = |value| TenantLocale::new(value).unwrap();
-    let mut policy = TenantLocaleSnapshot {
-        publication: None,
-        default_locale: "en".into(),
-        locales: ["en", "ru", "de", "sr-Latn-RS", "ga-IE"]
-            .into_iter()
-            .map(|locale| TenantLocaleRecord {
-                locale: locale.into(),
-                is_enabled: true,
-                is_default: locale == "en",
-                fallback_locale: Some("en".into()),
-            })
-            .collect(),
-    };
+    let tag = |value| RuntimeLocale::new(value).unwrap();
     let configured = ChannelLocaleConfiguration {
         revision: 1,
-        policy: Some(ChannelLocalePolicy {
+        policy: ChannelLocalePolicy {
             locales: vec![tag("ru"), tag("sr-Latn-RS")],
             default_locale: tag("ru"),
-        }),
+            fallbacks: [(tag("sr-Latn-RS"), tag("ru"))].into_iter().collect(),
+        },
     };
     let preferences = RuntimeLocalePreferences::from_accept_language("en;q=1,sr-Latn-RS;q=0.8");
-    let (locale, admission) = narrow_locale_snapshot(&policy, &preferences, &configured).unwrap();
+    let (locale, admission) = channel_locale_snapshot(&preferences, &configured).unwrap();
     assert_eq!(locale, "sr-Latn-RS");
     assert_eq!(admission.default_locale(), "ru");
     assert_eq!(
@@ -1512,8 +1871,7 @@ fn explicit_channel_language_scope_narrows_ranked_preferences_and_fallback() {
         ["ru", "sr-Latn-RS"]
     );
     assert_eq!(
-        narrow_locale_snapshot(
-            &policy,
+        channel_locale_snapshot(
             &RuntimeLocalePreferences::explicit(Some("ga-IE")),
             &configured
         )
@@ -1521,24 +1879,4 @@ fn explicit_channel_language_scope_narrows_ranked_preferences_and_fallback() {
         .0,
         "ru"
     );
-    policy
-        .locales
-        .iter_mut()
-        .find(|row| row.locale == "ru")
-        .unwrap()
-        .is_enabled = false;
-    assert_eq!(
-        narrow_locale_snapshot(&policy, &preferences, &configured)
-            .unwrap()
-            .1
-            .default_locale(),
-        "sr-Latn-RS"
-    );
-    policy
-        .locales
-        .iter_mut()
-        .find(|row| row.locale == "sr-Latn-RS")
-        .unwrap()
-        .is_enabled = false;
-    assert!(narrow_locale_snapshot(&policy, &preferences, &configured).is_err());
 }

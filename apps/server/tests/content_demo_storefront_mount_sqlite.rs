@@ -209,6 +209,33 @@ async fn setup_db(tenant_id: Uuid) -> TestResult<(DatabaseConnection, Uuid)> {
         .channel
         .id;
 
+    let languages =
+        rustok_channel::locale_policy::in_process_channel_locale_policy_port(db.clone(), None);
+    languages
+        .replace_publication_locale_policy(
+            rustok_api::PortContext::new(
+                tenant_id.to_string(),
+                rustok_api::PortActor::user(Uuid::new_v4().to_string()),
+                "en",
+                "starter-fixture-language",
+            )
+            .with_claim(rustok_channel_ports::CHANNEL_LOCALE_POLICY_WRITE_CLAIM)
+            .with_deadline(std::time::Duration::from_secs(2)),
+            channel_id,
+            rustok_channel_ports::ReplaceChannelLocalePolicy {
+                expected_revision: 0,
+                policy: rustok_channel_ports::ChannelLocalePolicy {
+                    default_locale: rustok_api::RuntimeLocale::new("en")?,
+                    locales: vec![
+                        rustok_api::RuntimeLocale::new("en")?,
+                        rustok_api::RuntimeLocale::new("ru")?,
+                    ],
+                    fallbacks: Default::default(),
+                },
+            },
+        )
+        .await?;
+
     Ok((db, channel_id))
 }
 
@@ -335,6 +362,25 @@ impl MountedFixture {
         request
             .extensions_mut()
             .insert(ChannelContextExtension(self.channel.clone()));
+        request
+            .extensions_mut()
+            .insert(rustok_channel_ports::ChannelLocaleProjection {
+                tenant_id: self.tenant.id,
+                channel_id: self.channel.id,
+                slug: self.channel.slug.clone(),
+                is_active: self.channel.is_active,
+                configuration: rustok_channel_ports::ChannelLocaleConfiguration {
+                    revision: 1,
+                    policy: rustok_channel_ports::ChannelLocalePolicy {
+                        locales: vec![
+                            rustok_api::RuntimeLocale::new("en")?,
+                            rustok_api::RuntimeLocale::new("ru")?,
+                        ],
+                        default_locale: rustok_api::RuntimeLocale::new("en")?,
+                        fallbacks: Default::default(),
+                    },
+                },
+            });
         request.extensions_mut().insert(SiteLocaleAdmission::new(
             ["en", "ru"],
             self.tenant.default_locale.clone(),

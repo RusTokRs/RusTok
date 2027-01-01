@@ -165,8 +165,30 @@ async fn setup_db() -> DatabaseConnection {
             .expect("audience fixture table");
         };
     }
-    audience_table!(forum_category);
-    audience_table!(forum_category_policy);
+    let mut category_table =
+        schema.create_table_from_entity(crate::entities::forum_category::Entity);
+    category_table.col(
+        sea_orm::sea_query::ColumnDef::new(sea_orm::sea_query::Alias::new(
+            rustok_api::bound_table::PARTITION,
+        ))
+        .uuid()
+        .not_null(),
+    );
+    db.execute_raw(sea_orm::DbBackend::Sqlite.build(&category_table))
+        .await
+        .unwrap();
+    let mut policy_table =
+        schema.create_table_from_entity(crate::entities::forum_category_policy::Entity);
+    policy_table.col(
+        sea_orm::sea_query::ColumnDef::new(sea_orm::sea_query::Alias::new(
+            rustok_api::bound_table::PARTITION,
+        ))
+        .uuid()
+        .not_null(),
+    );
+    db.execute_raw(sea_orm::DbBackend::Sqlite.build(&policy_table))
+        .await
+        .unwrap();
     audience_table!(forum_category_audience_policy);
     audience_table!(forum_category_audience_role);
     audience_table!(forum_category_audience_channel);
@@ -211,18 +233,23 @@ async fn insert_topic_source(db: &DatabaseConnection, tenant_id: Uuid, topic_id:
     let body = stored_document(body);
     let category_id = Uuid::new_v4();
     let now = Utc::now().into();
-    crate::entities::forum_category::ActiveModel {
-        id: Set(category_id),
-        tenant_id: Set(tenant_id),
-        moderated: Set(false),
-        topic_count: Set(0),
-        reply_count: Set(0),
-        created_at: Set(now),
-        updated_at: Set(now),
-    }
-    .insert(db)
-    .await
-    .expect("category fixture");
+    let category_tx = db.begin().await.unwrap();
+    rustok_api::StorageScope::try_from(tenant_id)
+        .expect("fixture storage")
+        .insert_on::<crate::entities::forum_category::Entity>(
+            &category_tx,
+            [crate::entities::forum_category::Model {
+                id: category_id,
+                moderated: false,
+                topic_count: 0,
+                reply_count: 0,
+                created_at: now,
+                updated_at: now,
+            }],
+        )
+        .await
+        .expect("category fixture");
+    category_tx.commit().await.unwrap();
     forum_topic::ActiveModel {
         id: Set(topic_id),
         tenant_id: Set(tenant_id),
@@ -739,18 +766,23 @@ async fn new_quotes_enforce_inherited_and_topic_audience_inside_owner_transactio
         .unwrap()
         .category_id;
     taxonomy.require_transaction = true;
-    forum_category::ActiveModel {
-        id: Set(taxonomy.parent),
-        tenant_id: Set(tenant),
-        moderated: Set(false),
-        topic_count: Set(0),
-        reply_count: Set(0),
-        created_at: Set(Utc::now().into()),
-        updated_at: Set(Utc::now().into()),
-    }
-    .insert(&db)
-    .await
-    .unwrap();
+    let category_tx = db.begin().await.unwrap();
+    rustok_api::StorageScope::try_from(tenant)
+        .expect("fixture storage")
+        .insert_on::<forum_category::Entity>(
+            &category_tx,
+            [forum_category::Model {
+                id: taxonomy.parent,
+                moderated: false,
+                topic_count: 0,
+                reply_count: 0,
+                created_at: Utc::now().into(),
+                updated_at: Utc::now().into(),
+            }],
+        )
+        .await
+        .unwrap();
+    category_tx.commit().await.unwrap();
     let allowed = Uuid::new_v4();
     let denied = Uuid::new_v4();
     let low_trust = Uuid::new_v4();

@@ -28,6 +28,9 @@ Distribution registers Tenant. Installer binds Root. Tenant owns project
 identity and lifecycle. Modules owns grants and effective module availability.
 The host enforces admission and binds infrastructure before dispatch.
 Domain owners define business operations and settings.
+Tenant has no Channel dependency and no language-policy authority; see
+[Channel-owned language policy](./2027-01-01-channel-owned-language-policy.md).
+The Core packaging decision does not establish an application-level dependency.
 
 ## Invariants
 

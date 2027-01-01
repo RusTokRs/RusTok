@@ -11,7 +11,7 @@ use async_graphql::{Context, Object, Result, SimpleObject};
 use prometheus::{IntCounterVec, Opts};
 use rustok_api::Permission;
 use rustok_api::{
-    RequestContext, TenantContext,
+    RequestContext,
     graphql::{require_module_enabled, resolve_graphql_locale},
 };
 use rustok_telemetry::metrics;
@@ -44,7 +44,6 @@ impl ForumCategoryTreeQuery {
     async fn forum_category_tree(
         &self,
         ctx: &Context<'_>,
-        tenant_id: Option<Uuid>,
         locale: Option<String>,
         fallback_locale: Option<String>,
     ) -> Result<GqlForumCategoryTree> {
@@ -55,10 +54,10 @@ impl ForumCategoryTreeQuery {
             &[Permission::FORUM_CATEGORIES_LIST],
             "Permission denied: forum_categories:list required",
         )?;
-        let tenant = ctx.data::<TenantContext>()?;
-        let tenant_id = super::resolve_tenant_scope(tenant, tenant_id)?;
+        let (storage, default_locale) = rustok_api::StorageScope::graphql(ctx, None)?;
+        let tenant_id = storage.for_adapter();
         let requested_locale = resolve_graphql_locale(ctx, locale.as_deref());
-        let fallback_locale = fallback_locale.unwrap_or_else(|| tenant.default_locale.clone());
+        let fallback_locale = fallback_locale.unwrap_or_else(|| default_locale.to_owned());
         let audience_context = category_read_audience_port_context(
             ForumCategoryReadTransport::Graphql,
             ForumCategoryReadOperation::CategoryTree,

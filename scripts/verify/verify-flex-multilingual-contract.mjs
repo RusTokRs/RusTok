@@ -121,42 +121,58 @@ expectNotContains(
   "tenants::Entity",
   "standalone locale policy must not read the Tenant table directly",
 );
-expectContains(
-  "apps/server/src/services/flex_standalone_service.rs",
-  "provider.read_on(txn, tenant_id)",
-  "selected locale provider must borrow the original transaction",
-);
-expectContains(
-  "apps/server/src/services/flex_standalone_service.rs",
-  ".into_validated_policy(tenant_id)",
-  "validate selected exact Tenant and default locale before effects",
-);
 const standaloneLocaleAdapter = readWorkspaceFile("apps/server/src/services/flex_standalone_service.rs");
-if ((standaloneLocaleAdapter.match(/self\.tenant_default_locale_on\(&txn, tenant_id\)/g) ?? []).length !== 8) {
-  failures.push("all eight standalone locale-dependent operations must use the selected transaction projection");
+if ((standaloneLocaleAdapter.match(/operation_locale: &rustok_api::RuntimeLocale/g) ?? []).length !== 8) {
+  failures.push("all eight standalone localized operations must receive the canonical explicit operation locale");
 }
+if ((standaloneLocaleAdapter.match(/operation_locale\.as_str\(\)/g) ?? []).length !== 8) {
+  failures.push("all eight standalone operations must use the selected language without recomputing policy");
+}
+expectContains("apps/server/src/services/flex_standalone_service.rs",
+  "lock_active_storage_namespace(&txn, tenant_id)", "detached write keeps the physical namespace fence");
+expectContains("apps/server/src/services/flex_standalone_service.rs",
+  "begin_governed_flex_write(", "serving writes keep the original Modules admission");
+expectContains("crates/modules/flex/src/standalone.rs",
+  "pub fn standalone_operation_locale(", "single canonical independent language selector");
+expectContains("apps/server/src/controllers/flex.rs",
+  "flex::standalone_operation_locale(query.locale.as_deref(), presentation)", "REST explicit operation language");
+expectContains("crates/modules/flex/src/graphql/mod.rs",
+  "crate::standalone_operation_locale(", "GraphQL explicit operation language");
 for (const consumer of [
+  "apps/server/src/services/flex_standalone_service.rs",
   "apps/server/src/controllers/flex.rs",
   "apps/server/src/graphql/schema.rs",
+  "apps/server/src/services/module_event_dispatcher.rs",
 ]) {
-  expectContains(consumer, "SharedTenantLocalePolicyTransactionPort<", "selected portable Tenant locale transaction binding");
-  expectNotContains(consumer, "in_process_tenant_locale_policy_transaction_port()", "consumer-local Tenant locale reconstruction");
+  expectNotContains(consumer, "SharedTenantLocalePolicyTransactionPort", "no Tenant language transaction dependency");
+  expectNotContains(consumer, "in_process_tenant_locale_policy_transaction_port()", "no Tenant writer reconstruction");
 }
 expectContains(
-  "apps/server/src/services/module_event_dispatcher.rs",
-  ".shared_get::<Option<Locales>>()",
-  "explicit locale provider withdrawal at host composition",
+  "apps/server/src/services/flex_registered_donor.rs",
+  "flex_ports::validate_exact_attached_locale(&context.locale)?",
+  "registered donor validates independent exact authoring locale",
+);
+expectNotContains(
+  "apps/server/src/services/flex_registered_donor.rs",
+  "SharedTenantLocalePolicyTransactionPort",
+  "registered donor does not require Tenant language policy",
 );
 expectContains(
-  "apps/server/src/services/flex_registered_donor.rs",
-  ".authoring_fallback_for(tenant_id, locale)",
-  "registered donor uses the shared exact authoring policy validation",
+  "xtask/src/scaffold/flex/tests.rs.in",
+  'validate_exact_attached_locale(&context.locale)',
+  "new donor fixtures exercise canonical locale, not a mutable language whitelist",
+);
+expectContains(
+  "xtask/src/scaffold/flex/tests.rs.in",
+  "admission.enabled.store(false",
+  "new donor fixtures retain provider admission withdrawal",
 );
 for (const path of [
   "apps/server/src/services/flex_attached_values.rs",
   "apps/server/src/services/effective_module_policy.rs",
 ]) {
-  expectContains(path, "flex_registered_donor::admit_exact_locale_on(", "mounted attached writes consume shared selected exact locale proof");
+  expectContains(path, "flex_ports::validate_exact_attached_locale(locale)", "mounted attached writes validate the exact independent operation locale");
+  expectNotContains(path, "SharedTenantLocalePolicyTransactionPort", "independent attached authoring must not depend on Tenant language authority");
 }
 expectContains(
   "crates/modules/rustok-product/src/services/catalog/attached_values.rs",
@@ -171,7 +187,7 @@ expectContains(
 const mountedUpdate = readWorkspaceFile("apps/server/src/services/flex_attached_values.rs")
   .split("impl flex::graphql::AttachedValuesGraphqlPort for FlexAttachedValuesGraphqlAdapter")[1]
   .split("async fn update_values(")[1].split("async fn delete_values(")[0];
-const localeAdmission = mountedUpdate.indexOf("admit_exact_locale_on(");
+const localeAdmission = mountedUpdate.indexOf("validate_exact_attached_locale(");
 if (!(mountedUpdate.indexOf(".begin(&self.db, tenant_id, entity_type, entity_id)") >= 0
     && mountedUpdate.indexOf(".begin(&self.db, tenant_id, entity_type, entity_id)") < localeAdmission
     && localeAdmission < mountedUpdate.indexOf(".update_in_tx(")
@@ -184,17 +200,19 @@ for (const forbidden of ["display_locale_on", "read_namespace_default_locale_on"
 }
 const orderCreate = readWorkspaceFile("crates/modules/rustok-order/src/services/order.rs")
   .split("async fn create_order_with_channel_internal(")[1].split("pub async fn get_order(")[0];
-const selectedAuthoring = orderCreate.indexOf("locale_policy_on(&txn, tenant_id, true)");
+const selectedAuthoring = orderCreate.indexOf(".creation_locale_on(");
 if (!(selectedAuthoring >= 0 && selectedAuthoring < orderCreate.indexOf("FieldSchemaGeneration::observe_in_tx(&txn)")
   && selectedAuthoring < orderCreate.indexOf("entities::order::ActiveModel"))) {
-  failures.push("Order must acquire the selected Tenant authoring fence before schema and owner writes");
+  failures.push("Order must acquire the selected Channel authoring fence before schema and owner writes");
 }
 expectContains("crates/modules/rustok-tenant/src/services/tenant_service.rs", ".lock_shared()", "Tenant authoring holds a shared parent fence");
 expectContains("crates/modules/rustok-tenant/src/services/tenant_service.rs", "lock_tenant_for_owner_write(txn, tenant_id)", "Tenant authoring uses SQLite writer fence");
+expectNotContains("crates/modules/rustok-order/Cargo.toml", "rustok-tenant-ports", "Order must not import Tenant language authority");
 for (const marker of [
-  "selected.read_for_authoring_on(txn, tenant_id)",
-  "selected.read_on(txn, tenant_id)",
-  ".authoring_fallback_for(tenant_id, &preferred_locale)",
+  "selected.read_for_authoring_in(txn, context, channel_id, channel_slug)",
+  "lock_active_storage_namespace(txn, tenant_id)",
+  ".authoring_locale_for(",
+  "checkout_identity.is_some()",
 ]) {
   expectContains("crates/modules/rustok-order/src/services/order.rs", marker, "Order selected locale proof");
 }
@@ -205,7 +223,8 @@ for (const file of [
 ]) {
   expectNotContains(file, "read_namespace_default_locale_on", "Cart must not read Tenant storage");
 }
-for (const marker of ["port.read_for_authoring_on(tx, tenant_id)", "port.read_on(tx, tenant_id)", ".authoring_fallback_for(tenant_id, &locale)"]) {
+expectNotContains("crates/modules/rustok-cart/Cargo.toml", "rustok-tenant-ports", "Cart must not import Tenant language authority");
+for (const marker of ["SharedChannelLocalePolicyTransactionPort", "lock_active_storage_namespace(tx, tenant_id)", "port.read_for_authoring_in(tx, context, channel_id, channel_slug)", "port.read_in(tx, context, channel_id, channel_slug)", "authoring_locale_for(", "verify_channel_binding"]) {
   expectContains("crates/modules/rustok-cart/src/locale_policy.rs", marker, "Cart uses shared selected language authority");
 }
 const cartAdapter = readWorkspaceFile("crates/modules/rustok-cart/src/services/cart.rs");
@@ -214,7 +233,9 @@ if (!(finishCart.indexOf(".response_on(") >= 0 && finishCart.indexOf(".response_
   failures.push("Cart must materialize the localized response before commit and roll back refused evidence");
 }
 for (const file of ["crates/modules/rustok-cart/src/services/cart.rs", "crates/modules/rustok-cart/src/services/marketplace_snapshot.rs"]) {
-  expectContains(file, "authoring_locale(policy, tenant_id,", "both Cart title writers use selected language proof");
+  expectContains(file, "authoring_locale(", "both Cart title writers use selected language proof");
+  expectContains(file, "observe_authoring_policy(", "Channel scope must be observed before Cart write lock");
+  expectContains(file, "verify_channel_binding(&observed, &cart)", "locked Cart scope must match observed Channel");
 }
 expectNotContains(
   "crates/modules/flex/src/attached.rs",

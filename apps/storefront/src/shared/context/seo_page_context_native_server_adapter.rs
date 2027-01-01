@@ -27,6 +27,9 @@ pub(crate) async fn resolve_seo_page_context(
             .await
             .ok();
 
+        let admission = leptos_axum::extract::<axum::Extension<rustok_api::SiteLocaleAdmission>>()
+            .await
+            .ok();
         let extensions = runtime
             .shared_get::<std::sync::Arc<ModuleRuntimeExtensions>>()
             .ok_or_else(|| {
@@ -38,13 +41,12 @@ pub(crate) async fn resolve_seo_page_context(
             rustok_seo::SeoRoutingService::from_runtime_extensions(runtime.db_clone(), &extensions)
                 .map_err(|err| ServerFnError::new(err.to_string()))?;
         let resolved = service
-            .resolve_page_context_for_channel(
+            .resolve_page_context_for_request(
                 &tenant,
                 locale.as_str(),
                 route.as_str(),
-                request_context
-                    .as_ref()
-                    .and_then(|context| context.channel_slug.as_deref()),
+                request_context.as_ref(),
+                admission.as_ref().map(|value| &value.0),
             )
             .await
             .map_err(|err| ServerFnError::new(err.to_string()))?;

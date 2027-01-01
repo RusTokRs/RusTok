@@ -227,6 +227,7 @@ async fn mixed_cart_creates_delivery_groups_and_uses_typed_shipping_selections()
         .update_context(
             tenant_id,
             rustok_cart::CartContextUpdateRequest {
+                expected_default_locale_revision: None,
                 cart_id: cart.id,
                 pricing_context: rustok_cart::CartPricingContextGuard::capture(&cart).unwrap(),
                 pricing: rustok_cart::CartContextPricing::Preserve,

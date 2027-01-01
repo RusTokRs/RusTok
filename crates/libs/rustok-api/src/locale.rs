@@ -71,11 +71,6 @@ pub trait LocalePolicyPort: Send + Sync {
     ) -> Result<LocalePolicy, crate::PortError>;
 }
 
-/// Language authority for an active storefront. Kept distinct from the
-/// general authoring policy so a withheld storefront cannot inherit it.
-#[derive(Clone)]
-pub struct StorefrontLanguages(pub std::sync::Arc<dyn LocalePolicyPort>);
-
 /// Select the highest-quality runtime-admissible locale using the shared HTTP parser.
 pub fn extract_locale_tag_from_header(header: Option<&str>) -> Option<String> {
     RuntimeLocalePreferences::from_accept_language(header?)
@@ -172,6 +167,8 @@ impl RuntimeLocalePreferences {
 }
 
 mod selection;
+mod site_admission;
+pub use site_admission::{ChannelPublicationScope, SiteLocaleAdmission};
 
 pub use selection::{
     ResolvedLocale, available_locales_from, normalize_locale_code, resolve_by_locale,

@@ -48,8 +48,9 @@ END
         "forced translation failure must make category creation fail"
     );
     assert!(
-        forum_category::Entity::find()
-            .filter(forum_category::Column::TenantId.eq(tenant_id))
+        rustok_api::StorageScope::try_from(tenant_id)
+            .expect("fixture storage")
+            .rows::<forum_category::Entity>()
             .all(&db)
             .await?
             .is_empty(),
@@ -283,8 +284,9 @@ END
         "a category must not be committed when its initial topic policy fails"
     );
     assert!(
-        forum_category::Entity::find()
-            .filter(forum_category::Column::TenantId.eq(tenant_id))
+        rustok_api::StorageScope::try_from(tenant_id)
+            .expect("fixture storage")
+            .rows::<forum_category::Entity>()
             .all(&db)
             .await?
             .is_empty(),
@@ -430,8 +432,10 @@ async fn load_category(
     tenant_id: Uuid,
     category_id: Uuid,
 ) -> TestResult<forum_category::Model> {
-    forum_category::Entity::find_by_id(category_id)
-        .filter(forum_category::Column::TenantId.eq(tenant_id))
+    rustok_api::StorageScope::try_from(tenant_id)
+        .expect("fixture storage")
+        .rows::<forum_category::Entity>()
+        .filter(forum_category::Column::Id.eq(category_id))
         .one(db)
         .await?
         .ok_or_else(|| std::io::Error::other(format!("category {category_id} is missing")))

@@ -52,11 +52,11 @@ The current target platform pattern:
 - base business tables store language-agnostic state
 - localized short texts live in `*_translations`
 - heavy localized content may live in `*_bodies`
-- tenant locale policy manages effective locale and fallback, but not ownership
-  of localized fields
-- `rustok-tenant` is the only write owner for `tenant_locales`; its revisioned
-  policy port enforces one enabled default, valid enabled fallbacks, no cycles,
-  compare-and-set replacement, and durable idempotency receipts
+- [Channel language policy](../../DECISIONS/2027-01-01-channel-owned-language-policy.md) manages delivery locale and fallback, not ownership
+  of localized fields or project isolation.
+- Current-runtime `tenant_locales` remains under its existing owner until the
+  coordinated Channel cutover; preserve revision/CAS, fallback integrity and
+  durable receipts during migration. It is not the accepted language authority.
 - locale storage follows a single normalized contract with a safe width of
   `VARCHAR(32)`
 - widening locale columns to `VARCHAR(32)` is considered a safe forward migration:

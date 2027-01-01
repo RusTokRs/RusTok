@@ -118,13 +118,18 @@ impl FlexQuery {
         entity_id: Uuid,
         preferred_locale: String,
     ) -> Result<AttachedValuesObject> {
-        let (tenant, auth, entity_type) =
+        let (_, auth, entity_type) =
             require_attached_access(ctx, Permission::FLEX_ENTRIES_READ, entity_type).await?;
         let runtime = runtime(ctx)?;
         let context = attached_values_context(&auth, preferred_locale, None);
         let values = runtime
             .attached_values()
-            .resolve_values(context, &entity_type, entity_id, &tenant.default_locale)
+            .resolve_values(
+                context,
+                &entity_type,
+                entity_id,
+                rustok_api::PLATFORM_FALLBACK_LOCALE,
+            )
             .await
             .map_err(map_flex_error)?;
 
@@ -136,25 +141,43 @@ impl FlexQuery {
     }
 
     /// List standalone Flex schemas for the authenticated tenant.
-    async fn flex_schemas(&self, ctx: &Context<'_>) -> Result<Vec<FlexSchemaObject>> {
+    async fn flex_schemas(
+        &self,
+        ctx: &Context<'_>,
+        locale: Option<String>,
+    ) -> Result<Vec<FlexSchemaObject>> {
         let (tenant, _) = require_access(ctx, Permission::FLEX_SCHEMAS_LIST).await?;
         let service = runtime(ctx)?.standalone_service();
 
-        crate::list_schemas(service.as_ref(), tenant.id)
-            .await
-            .map(|rows| rows.into_iter().map(FlexSchemaObject::from).collect())
-            .map_err(map_flex_error)
+        crate::list_schemas(
+            service.as_ref(),
+            tenant.id,
+            &super::standalone_locale(ctx, locale.as_deref())?,
+        )
+        .await
+        .map(|rows| rows.into_iter().map(FlexSchemaObject::from).collect())
+        .map_err(map_flex_error)
     }
 
     /// Find a single standalone Flex schema by id.
-    async fn flex_schema(&self, ctx: &Context<'_>, id: Uuid) -> Result<Option<FlexSchemaObject>> {
+    async fn flex_schema(
+        &self,
+        ctx: &Context<'_>,
+        id: Uuid,
+        locale: Option<String>,
+    ) -> Result<Option<FlexSchemaObject>> {
         let (tenant, _) = require_access(ctx, Permission::FLEX_SCHEMAS_READ).await?;
         let service = runtime(ctx)?.standalone_service();
 
-        crate::find_schema(service.as_ref(), tenant.id, id)
-            .await
-            .map(|row| row.map(FlexSchemaObject::from))
-            .map_err(map_flex_error)
+        crate::find_schema(
+            service.as_ref(),
+            tenant.id,
+            &super::standalone_locale(ctx, locale.as_deref())?,
+            id,
+        )
+        .await
+        .map(|row| row.map(FlexSchemaObject::from))
+        .map_err(map_flex_error)
     }
 
     /// List effective classification / AI-export policy for localized fields in one standalone schema.
@@ -167,15 +190,19 @@ impl FlexQuery {
     ) -> Result<Vec<StandaloneFieldPolicyObject>> {
         let (tenant, _) = require_access(ctx, Permission::FLEX_SCHEMAS_LIST).await?;
         let runtime = runtime(ctx)?;
-        let schema =
-            crate::find_schema(runtime.standalone_service().as_ref(), tenant.id, schema_id)
-                .await
-                .map_err(map_flex_error)?
-                .ok_or_else(|| {
-                    bad_user_input(format!(
-                        "standalone Flex schema `{schema_id}` was not found"
-                    ))
-                })?;
+        let schema = crate::find_schema(
+            runtime.standalone_service().as_ref(),
+            tenant.id,
+            &super::standalone_locale(ctx, None)?,
+            schema_id,
+        )
+        .await
+        .map_err(map_flex_error)?
+        .ok_or_else(|| {
+            bad_user_input(format!(
+                "standalone Flex schema `{schema_id}` was not found"
+            ))
+        })?;
         let field_keys = schema
             .fields_config
             .iter()
@@ -205,14 +232,20 @@ impl FlexQuery {
         &self,
         ctx: &Context<'_>,
         schema_id: Uuid,
+        locale: Option<String>,
     ) -> Result<Vec<FlexEntryObject>> {
         let (tenant, _) = require_access(ctx, Permission::FLEX_ENTRIES_LIST).await?;
         let service = runtime(ctx)?.standalone_service();
 
-        crate::list_entries(service.as_ref(), tenant.id, schema_id)
-            .await
-            .map(|rows| rows.into_iter().map(FlexEntryObject::from).collect())
-            .map_err(map_flex_error)
+        crate::list_entries(
+            service.as_ref(),
+            tenant.id,
+            &super::standalone_locale(ctx, locale.as_deref())?,
+            schema_id,
+        )
+        .await
+        .map(|rows| rows.into_iter().map(FlexEntryObject::from).collect())
+        .map_err(map_flex_error)
     }
 
     /// Find a single standalone Flex entry by id.
@@ -221,14 +254,21 @@ impl FlexQuery {
         ctx: &Context<'_>,
         schema_id: Uuid,
         id: Uuid,
+        locale: Option<String>,
     ) -> Result<Option<FlexEntryObject>> {
         let (tenant, _) = require_access(ctx, Permission::FLEX_ENTRIES_READ).await?;
         let service = runtime(ctx)?.standalone_service();
 
-        crate::find_entry(service.as_ref(), tenant.id, schema_id, id)
-            .await
-            .map(|row| row.map(FlexEntryObject::from))
-            .map_err(map_flex_error)
+        crate::find_entry(
+            service.as_ref(),
+            tenant.id,
+            &super::standalone_locale(ctx, locale.as_deref())?,
+            schema_id,
+            id,
+        )
+        .await
+        .map(|row| row.map(FlexEntryObject::from))
+        .map_err(map_flex_error)
     }
 }
 

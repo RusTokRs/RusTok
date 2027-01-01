@@ -452,10 +452,11 @@ fabricated; no live baseline/cutover before preflight/recovery. Tests/build/SQL/
 were not executed. Source/worker presence or initial enqueue is not Index or Product step-8 readiness.
 
 
-Storefront context uses the [host language policy](../../libs/rustok-api/src/locale.rs)
-alongside selected Region. HTTP, GraphQL, native Cart and staged checkout
-consume the same `StorefrontLanguages` binding. Embedded callers supply it
-explicitly. Fresh context resolution requires a selected provider. Persisted
-payment reuse does not depend on rereading it. Legacy Shop addresses use the
-already-published static module settings owner only after Channel confirms the
-tenant has no channels. Commerce never constructs the Tenant runtime.
+Storefront context uses the [selected Channel language contract](../rustok-channel/ports/src/locale_policy.rs)
+alongside selected Region. HTTP, GraphQL and native Cart resolve the exact
+admitted or saved Channel language before pricing. Explicit default reset
+carries the observed owner revision into the guarded Cart write. Independent
+operations use canonical operation language, and persisted checkout and
+payment reuse do not acquire a new language grant. Commerce never constructs
+the Tenant runtime. Legacy Shop addresses use the selected static module
+settings owner only after Channel confirms the project has no channels.

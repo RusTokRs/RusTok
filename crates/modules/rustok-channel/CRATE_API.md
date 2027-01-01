@@ -7,13 +7,28 @@
 
 `ChannelLocalePolicyPort` exposes selected read and revision-checked replace
 operations, with scope proofs and dedicated read/service and write/operator
-grants. Tenant supplies the enabled canonical identities. Channel stores
-only an optional ordered subset/default and revision in its reserved
-settings member; inheritance is explicit and other settings updates cannot
-overwrite it. Tenant changes are intersected at read time; no delete of
-translation data and no silent widening. Use the authenticated PATCH
-`/api/channels/{channel_id}/locale-policy` (or native admin adapter) for
-configuration. See the [ADR](../../../DECISIONS/2026-12-25-channel-language-policy.md).
+grants. Channel stores one explicit ordered language set, default, and
+fallback map in the reserved settings member. No Tenant language provider is
+needed. Missing policy, invalid default, foreign fallback or cyclic fallback
+fails closed; ordinary settings edits cannot overwrite the member. New
+channels persist a revision-zero single-language platform creation seed.
+Use authenticated PATCH `/api/channels/{channel_id}/locale-policy`
+(or the native admin adapter) to replace the complete policy by expected
+revision. The one-time owner migration preserves effective existing
+configurations and rejects invalid/empty settings atomically. Further host
+and consumer authoring migration remains open under the [Channel language ADR](../../../DECISIONS/2027-01-01-channel-owned-language-policy.md).
+
+The storage-neutral `ChannelLocalePolicyTransactionPort<T>` has a separate
+embedded owner adapter. `read_in` observes the exact Channel policy on the
+borrowed transaction for display, including an inactive retained Channel.
+`read_for_authoring_in` first locks the active base namespace, then the active
+Channel row on PostgreSQL (shared locks); SQLite reserves the writer without
+mutating a row before observing policy. `authoring_locale_for` verifies exact
+scope and explicit membership rather than negotiating a disabled language.
+A missing or withdrawn selected transaction provider is not replaced by a
+delivery snapshot or a Tenant policy. Bind before Cart/Order row locks, and
+rollback the caller transaction on failure. The host selection is separate
+from the ordinary HTTP/WS publication reader; consumer cutover remains pending.
 
 
 ## Platform Capability Bindings

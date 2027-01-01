@@ -186,16 +186,18 @@ pub async fn page_context_json(
     State(runtime): State<SeoHttpRuntime>,
     tenant: TenantContext,
     request: RequestContext,
+    admission: Option<axum::Extension<rustok_api::SiteLocaleAdmission>>,
     Query(query): Query<SeoPageContextQuery>,
 ) -> SeoHttpResult<Json<SeoPageContext>> {
     let service = runtime.service()?;
     let context = service
         .routing()
-        .resolve_page_context_for_channel(
+        .resolve_page_context_for_request(
             &tenant,
             request.locale.as_str(),
             query.route.as_str(),
-            request.channel_slug.as_deref(),
+            Some(&request),
+            admission.as_ref().map(|value| &value.0),
         )
         .await
         .map_err(map_seo_http_error)?

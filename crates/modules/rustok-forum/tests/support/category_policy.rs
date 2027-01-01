@@ -7,6 +7,7 @@ use rustok_forum::{
 };
 use sea_orm::{
     ActiveModelTrait, ActiveValue::Set, DatabaseConnection, EntityTrait, IntoActiveModel,
+    TransactionTrait,
 };
 use uuid::Uuid;
 
@@ -94,17 +95,21 @@ pub async fn seed_category(db: &DatabaseConnection, tenant_id: Uuid) -> TestResu
     // without requiring a Taxonomy adapter or Search publisher.
     let id = Uuid::new_v4();
     let now = chrono::Utc::now().fixed_offset();
-    forum_category::ActiveModel {
-        id: Set(id),
-        tenant_id: Set(tenant_id),
-        moderated: Set(false),
-        topic_count: Set(0),
-        reply_count: Set(0),
-        created_at: Set(now),
-        updated_at: Set(now),
-    }
-    .insert(db)
-    .await?;
+    let category_tx = db.begin().await?;
+    rustok_api::StorageScope::try_from(tenant_id)?
+        .insert_on::<forum_category::Entity>(
+            &category_tx,
+            [forum_category::Model {
+                id: id,
+                moderated: false,
+                topic_count: 0,
+                reply_count: 0,
+                created_at: now,
+                updated_at: now,
+            }],
+        )
+        .await?;
+    category_tx.commit().await?;
     Ok(id)
 }
 
@@ -143,7 +148,12 @@ async fn exercise_visibility_replay(db: &DatabaseConnection) -> TestResult<()> {
         visibility: ForumCategoryVisibility::Public,
     };
     let implicit = visibility
-        .set(tenant, category, admin.clone(), public.clone())
+        .set(
+            rustok_api::StorageScope::try_from(tenant).expect("fixture storage"),
+            category,
+            admin.clone(),
+            public.clone(),
+        )
         .await?;
     assert_eq!(implicit.configured_visibility, None);
     assert!(
@@ -168,7 +178,12 @@ async fn exercise_visibility_replay(db: &DatabaseConnection) -> TestResult<()> {
         .await?
         .ok_or_else(|| test_error("missing topic policy"))?;
     let replay = visibility
-        .set(tenant, category, admin.clone(), public)
+        .set(
+            rustok_api::StorageScope::try_from(tenant).expect("fixture storage"),
+            category,
+            admin.clone(),
+            public,
+        )
         .await?;
     assert_eq!(replay, implicit);
     assert_eq!(
@@ -183,7 +198,7 @@ async fn exercise_visibility_replay(db: &DatabaseConnection) -> TestResult<()> {
     let explicit = active.update(db).await?;
     let replay = visibility
         .set(
-            tenant,
+            rustok_api::StorageScope::try_from(tenant).expect("fixture storage"),
             category,
             admin,
             SetForumCategoryVisibilityPolicyInput {

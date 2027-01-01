@@ -1,12 +1,47 @@
 # Implementation plan for `rustok-channel`
 
+## Independent Channel language owner (2027-01-01)
+
+The [replacement ADR](../../../../DECISIONS/2027-01-01-channel-owned-language-policy.md)
+is implemented at the native policy boundary: exact scoped read, revision/CAS
+replace, independent declared languages/default and acyclic in-set fallback.
+No Tenant language provider or inheritance is used by the native command.
+The owner migration materializes prior effective policies in one transaction
+with a historical migration-order dependency only; fresh channels persist an
+explicit revision-zero creation seed. Generic settings edits retain the
+reserved policy, and existing translation rows are untouched. Delivery
+negotiation uses Channel's policy and routing predicates consume normalized
+request preferences. The Channel admin editor accepts canonical tags and
+fallback pairs through its existing REST/SSR owner command.
+
+The host now selects Channel before any delivery language-policy lookup and
+revalidates its exact projection on deferred connections. Native policy
+edits join the existing Channel resolution invalidation. Independent authoring,
+Channel name display fallback and Cart/Order/Flex selection remain pending under the
+[shared cutover plan](../../../../docs/research/fluid-backend-architecture-unified-plan.md#channel-language-ownership-cutover).
+Scoped locked/offline verification: 112 Channel and 8 portable Rust tests
+passed (including native independent-language/CAS, bootstrap, invalid fallback
+and real SQLite migration/rollback). The server `mod-commerce,mod-flex`,
+native Channel admin SSR and Tenant PostgreSQL concurrency fixture compiled.
+The Channel FBA source guard and locked table passed. Host follow-up: 26 distinct scoped server Rust cases passed, including
+mounted SQLite HTTP with the Tenant language authority explicitly withdrawn,
+independent Channel selection, GraphQL proof reuse, and WebSocket owner
+lease drift/invalidation regressions. The locked Commerce/Flex server
+library and channel-cache architecture fixture compiled. Six cache source guards passed; the
+separate pre-existing workflow trigger assertion is not runtime evidence.
+No PostgreSQL execution, deployed acceptance or live WebSocket transport
+connection was claimed.
+
 ## Channel language policy gap
+
+The [accepted replacement decision](../../../../DECISIONS/2027-01-01-channel-owned-language-policy.md)
+requires independent Channel language policy. Follow the [platform cutover](../../../../docs/research/fluid-backend-architecture-unified-plan.md#channel-language-ownership-cutover). The following is historical scope evidence for the superseded inherited/subset model, not the target acceptance gate.
 
 Discovered during Flex/FBA dynamic language acceptance (2026-12-25).
 The former mounted language selector returned all Tenant languages even with
 a selected Channel context; middleware also read a concrete TenantService.
 
-The [accepted owner decision](../../../../DECISIONS/2026-12-25-channel-language-policy.md)
+The [former owner decision](../../../../DECISIONS/2026-12-25-channel-language-policy.md)
 is now implemented at the native contract boundary: Channel's revisioned
 reserved policy settings member is either inherited or a selected subset with
 its own default. The typed owner command uses a selected Tenant locale port,
@@ -34,7 +69,14 @@ Mounted browser/WS behavior, channel-specific content fallback throughout
 all localized owners and a dedicated Next Channel management workspace have
 not yet been certified.
 
-Acceptance: five Tenant locales; one-language website, two-language store,
+Current transaction participant: `ChannelLocalePolicyTransactionPort<T>`
+exposes a snapshot-only read and an active namespace/Channel shared admission
+on the borrowed transaction. Exact authoring scope and membership are
+verified via `authoring_locale_for`; the host-selected binding may be withdrawn
+independently of the HTTP/WS read port. Cart/Order consumers still require
+cutover; see the [canonical sequence and current evidence](../../../../docs/research/fluid-backend-architecture-unified-plan.md#channel-language-ownership-cutover).
+
+Historical acceptance scenario (superseded): five Tenant locales; one-language website, two-language store,
 three-language mobile Channel (including a script/region variant), all
 authorized via selected Channel + Tenant FBA authorities and real mounted
 GraphQL/client requests. Installing a previously unconfigured Tenant locale

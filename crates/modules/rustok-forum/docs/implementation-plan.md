@@ -40,15 +40,17 @@ governs the incremental migration. Votes, subscriptions, subscription policy,
 topic read state, unread summaries, tag assignments, accepted solutions, their merge receipts,
 topic move, merge, split, fork, reply-range move and slug rename, the event
 journal, notification delivery, projection revisions, topic and category
-route resolution, and category create, update, archive, delete and restore use the
-[platform binding](./README.md#storage-binding).
+route resolution, and the Category service use the
+[platform binding](./README.md#storage-binding). Forum GraphQL fields derive
+the scope from the admitted request. The category owner uses it for membership,
+lifecycle, policy and the canonical Taxonomy hierarchy commands.
 The shared reader takes one ordered snapshot of live topic rows. The widget
 score correlates votes with the topic and its partition. The original
 database keys, event payloads and command identities remain in use.
 
-The remaining Forum owners still use explicit project identity. Topic,
-reply and category aggregates, their relations,
-projections and workers require coordinated migration with their consumers.
+Topic and Reply owner persistence, richer audience policies, import and export
+envelopes, and projection/worker adapters still need coordinated internal
+scope migration with their consumers.
 The current work has library compilation evidence. SQLite and PostgreSQL
 runtime checks for replay, concurrent writes, audience denial and isolation
 remain pending.

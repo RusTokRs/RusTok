@@ -581,7 +581,7 @@ fn build_schema_with_checkout_execution(
                 mock_non_durable_event_bus(),
                 Some(rustok_order::OrderServiceRuntime::new(
                     None,
-                    Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+                    Some(rustok_test_utils::locale_policy::fixture_channel_locale_policy()),
                 )),
             ),
         ),
@@ -613,7 +613,7 @@ fn build_schema_with_checkout_owners(
                 mock_non_durable_event_bus(),
                 Some(rustok_order::OrderServiceRuntime::new(
                     None,
-                    Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+                    Some(rustok_test_utils::locale_policy::fixture_channel_locale_policy()),
                 )),
             ),
         ),
@@ -646,7 +646,7 @@ fn build_schema_with_checkout_projection(
             mock_non_durable_event_bus(),
             Some(rustok_order::OrderServiceRuntime::new(
                 None,
-                Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+                Some(rustok_test_utils::locale_policy::fixture_channel_locale_policy()),
             )),
         )),
     )
@@ -772,7 +772,7 @@ fn build_schema_with_checkout_admission(
                 event_bus.clone(),
                 Some(rustok_order::OrderServiceRuntime::new(
                     None,
-                    Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+                    Some(rustok_test_utils::locale_policy::fixture_channel_locale_policy()),
                 )),
             ),
         )
@@ -786,7 +786,7 @@ fn build_schema_with_checkout_admission(
                 event_bus.clone(),
                 Some(rustok_order::OrderServiceRuntime::new(
                     None,
-                    Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+                    Some(rustok_test_utils::locale_policy::fixture_channel_locale_policy()),
                 )),
             ),
         )
@@ -839,7 +839,9 @@ fn build_schema_with_checkout_admission(
                 event_bus.clone(),
             ),
         ))
-        .with_shared_value(Some(rustok_test_host::storefront_languages(db.clone())))
+        .with_shared_value(Some(
+            rustok_test_utils::locale_policy::fixture_channel_locale_read_policy(),
+        ))
         .with_shared_value(Some(cart_shipping.promotion_port(db.clone())))
         .with_shared_value(Some(product_read.read_port()))
         .with_shared_value(Some(product_read.storefront_detail_read_port()))

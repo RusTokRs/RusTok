@@ -100,7 +100,6 @@ for (const surface of ['forum-section', 'topic-detail-view']) {
     assert.deepEqual(
       calls,
       ['a', 'b'].map((after) => ({
-        tenantId: 'tenant-id',
         tenantSlug: 'tenant-slug',
         token: 'signed',
         topicId: 'topic',

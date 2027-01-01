@@ -28,7 +28,18 @@ mod support;
 async fn setup() -> (DatabaseConnection, Uuid, Uuid) {
     let db = Database::connect("sqlite::memory:").await.unwrap();
     support::ensure_commerce_schema(&db).await;
-    (db, Uuid::new_v4(), Uuid::new_v4())
+    let tenant = Uuid::new_v4();
+    rustok_test_host::insert_project(
+        &db,
+        tenant,
+        "Order fixture",
+        &format!("order-{tenant}"),
+        "en",
+        None,
+    )
+    .await
+    .unwrap();
+    (db, tenant, Uuid::new_v4())
 }
 
 type CancellationOwner = std::sync::Arc<
@@ -44,7 +55,7 @@ fn embedded_orchestrator(db: &DatabaseConnection) -> OrderCancellationOrchestrat
                 mock_non_durable_event_bus(),
                 Some(rustok_order::OrderServiceRuntime::new(
                     None,
-                    Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+                    Some(rustok_test_utils::locale_policy::fixture_channel_locale_policy()),
                 )),
             ),
         ),
@@ -110,7 +121,7 @@ async fn create_order(db: &DatabaseConnection, tenant_id: Uuid, actor_id: Uuid) 
     OrderService::new(db.clone(), mock_non_durable_event_bus())
         .with_native_runtime(Some(rustok_order::OrderServiceRuntime::new(
             None,
-            Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+            Some(rustok_test_utils::locale_policy::fixture_channel_locale_policy()),
         )))
         .create_order(
             tenant_id,
@@ -291,7 +302,7 @@ async fn withheld_or_substituted_order_cancellation_has_no_peer_effects() {
             OrderService::new(db.clone(), mock_non_durable_event_bus())
                 .with_native_runtime(Some(rustok_order::OrderServiceRuntime::new(
                     None,
-                    Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy())
+                    Some(rustok_test_utils::locale_policy::fixture_channel_locale_policy())
                 )))
                 .get_order(tenant_id, order.id)
                 .await
@@ -324,7 +335,7 @@ async fn custom_order_runtime_cannot_enter_the_embedded_cancellation_saga() {
             events.clone(),
             Some(rustok_order::OrderServiceRuntime::new(
                 None,
-                Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+                Some(rustok_test_utils::locale_policy::fixture_channel_locale_policy()),
             )),
         ),
     );
@@ -354,7 +365,7 @@ async fn custom_order_runtime_cannot_enter_the_embedded_cancellation_saga() {
         OrderService::new(db.clone(), events)
             .with_native_runtime(Some(rustok_order::OrderServiceRuntime::new(
                 None,
-                Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy())
+                Some(rustok_test_utils::locale_policy::fixture_channel_locale_policy())
             )))
             .get_order(tenant_id, order.id)
             .await
@@ -403,7 +414,7 @@ async fn custom_order_runtime_cannot_enter_the_embedded_cancellation_saga() {
             mock_non_durable_event_bus(),
             Some(rustok_order::OrderServiceRuntime::new(
                 None,
-                Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+                Some(rustok_test_utils::locale_policy::fixture_channel_locale_policy()),
             )),
         ),
     );
@@ -610,7 +621,7 @@ async fn selected_pending_cancellation_refusal_leaves_order_fulfillment_and_paym
                 mock_non_durable_event_bus(),
                 Some(rustok_order::OrderServiceRuntime::new(
                     None,
-                    Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+                    Some(rustok_test_utils::locale_policy::fixture_channel_locale_policy()),
                 )),
             ),
         ),
@@ -645,7 +656,7 @@ async fn selected_pending_cancellation_refusal_leaves_order_fulfillment_and_paym
         OrderService::new(db.clone(), mock_non_durable_event_bus())
             .with_native_runtime(Some(rustok_order::OrderServiceRuntime::new(
                 None,
-                Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy())
+                Some(rustok_test_utils::locale_policy::fixture_channel_locale_policy())
             )))
             .get_order(tenant, order.id)
             .await
@@ -821,7 +832,7 @@ async fn selected_payment_scope_and_void_refusal_do_not_fall_back_to_native_paym
                     events,
                     Some(rustok_order::OrderServiceRuntime::new(
                         None,
-                        Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+                        Some(rustok_test_utils::locale_policy::fixture_channel_locale_policy()),
                     )),
                 ),
             ),
@@ -867,7 +878,7 @@ async fn selected_payment_scope_and_void_refusal_do_not_fall_back_to_native_paym
             OrderService::new(db.clone(), mock_non_durable_event_bus())
                 .with_native_runtime(Some(rustok_order::OrderServiceRuntime::new(
                     None,
-                    Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy())
+                    Some(rustok_test_utils::locale_policy::fixture_channel_locale_policy())
                 )))
                 .get_order(tenant, order.id)
                 .await

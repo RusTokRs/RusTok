@@ -93,19 +93,6 @@ async fn bootstrap(
     Ok(json_response(ChannelBootstrapResponse::<
         crate::context::ChannelContext,
     > {
-        tenant_locales: site_locales
-            .as_ref()
-            .map(|policy| {
-                policy
-                    .enabled_locales()
-                    .map(str::to_owned)
-                    .collect::<Vec<_>>()
-            })
-            .unwrap_or_else(|| vec![tenant.default_locale.clone()]),
-        tenant_default_locale: site_locales
-            .as_ref()
-            .map(|policy| policy.default_locale().to_owned())
-            .unwrap_or_else(|| tenant.default_locale.clone()),
         current_channel,
         channels: catalog.channels,
         channel_page: catalog.channel_page,

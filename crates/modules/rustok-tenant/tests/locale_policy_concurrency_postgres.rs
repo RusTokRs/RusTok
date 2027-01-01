@@ -582,7 +582,7 @@ fn outbox_service(db: DatabaseConnection) -> TenantService {
 /// Channel publication set, and disabling every locale fails closed.
 #[tokio::test]
 #[ignore = "requires isolated PostgreSQL database"]
-async fn postgres_live_tenant_language_policy_preserves_channel_subsets() -> TestResult<()> {
+async fn postgres_live_tenant_language_policy_does_not_mutate_channel_policy() -> TestResult<()> {
     use rustok_channel::{ChannelService, CreateChannelInput};
     use rustok_channel_ports::*;
     let test_db = PostgresTenantTestDb::setup("channel_locales")
@@ -600,15 +600,15 @@ async fn postgres_live_tenant_language_policy_preserves_channel_subsets() -> Tes
         let mut initial=vec![locale_entry("en",true,true,None),locale_entry("ru",false,true,None),locale_entry("de",false,true,None),locale_entry("fr",false,true,None),locale_entry("sr-Latn-RS",false,true,None)];
         let mut projection=tenant_owner.replace_locale_policy(locale_port_context(tenant.id,"channel-initial","tenant-operator"),ReplaceTenantLocalePolicyRequest{expected_revision:1,locales:initial.clone()}).await?;
         let owner=ChannelService::new(db.clone());
-        let channel_port=rustok_channel::locale_policy::in_process_channel_locale_policy_port(db.clone(),None,rustok_tenant::application_locale_policy_port(Some(tenant_owner.clone())));
+        let channel_port=rustok_channel::locale_policy::in_process_channel_locale_policy_port(db.clone(),None);
         let write=|| PortContext::new(tenant.id.to_string(),PortActor::user(Uuid::new_v4().to_string()),"en","channel-update").with_deadline(Duration::from_secs(5)).with_claim(CHANNEL_LOCALE_POLICY_WRITE_CLAIM);
         let read=|| PortContext::new(tenant.id.to_string(),PortActor::service("test"),"en","channel-read").with_deadline(Duration::from_secs(5)).with_claim(CHANNEL_LOCALE_POLICY_READ_CLAIM);
-        let tag=|raw:&str| TenantLocale::new(raw).unwrap();
+        let tag=|raw:&str| rustok_api::RuntimeLocale::new(raw).unwrap();
         let mut channels=Vec::new();
         for (slug,locales,default) in [("website",vec!["ru"],"ru"),("shop",vec!["ru","en"],"en"),("mobile",vec!["en","de","sr-Latn-RS"],"sr-Latn-RS")] {
             let channel=owner.create_channel(CreateChannelInput{tenant_id:tenant.id,slug:slug.into(),name:slug.into(),settings:None}).await?;
             let generation=rustok_channel::read_resolution_invalidation_generation(db).await?;
-            let request=ReplaceChannelLocalePolicy{expected_revision:0,policy:Some(ChannelLocalePolicy{locales:locales.into_iter().map(tag).collect(),default_locale:tag(default)})};
+            let request=ReplaceChannelLocalePolicy{expected_revision:0,policy:ChannelLocalePolicy{locales:locales.into_iter().map(tag).collect(),default_locale:tag(default),fallbacks:Default::default()}};
             let proof=channel_port.replace_publication_locale_policy(write(),channel.id,request.clone()).await?;
             proof.verify_replacement(tenant.id,channel.id,&request)?;
             assert!(rustok_channel::read_resolution_invalidation_generation(db).await?>generation);
@@ -616,24 +616,22 @@ async fn postgres_live_tenant_language_policy_preserves_channel_subsets() -> Tes
         }
         initial.push(locale_entry("ga-IE",false,true,None));
         projection=tenant_owner.replace_locale_policy(locale_port_context(tenant.id,"channel-add","tenant-operator"),ReplaceTenantLocalePolicyRequest{expected_revision:projection.revision,locales:initial.clone()}).await?;
-        let enabled=|policy:&rustok_tenant::TenantLocalePolicyProjection| policy.locales.iter().filter(|entry|entry.is_enabled).map(|entry|entry.locale.clone()).collect::<Vec<_>>();
         for (id,previous) in &channels {
-            let current=channel_port.read_locale_policy(read(),*id).await?;
-            assert_eq!(&current.configuration,previous);
-            assert!(!current.configuration.effective(&enabled(&projection),&projection.default_locale)?.locales.contains(&tag("ga-IE")));
+            assert_eq!(&channel_port.read_locale_policy(read(),*id).await?.configuration,previous);
         }
-        for entry in &mut initial {entry.is_default=entry.locale==tag("fr"); if entry.locale==tag("ru") || entry.locale==tag("sr-Latn-RS"){entry.is_enabled=false;}}
-        projection=tenant_owner.replace_locale_policy(locale_port_context(tenant.id,"channel-disable","tenant-operator"),ReplaceTenantLocalePolicyRequest{expected_revision:projection.revision,locales:initial.clone()}).await?;
-        assert!(channels[0].1.effective(&enabled(&projection),&projection.default_locale).is_err());
-        assert_eq!(channels[1].1.effective(&enabled(&projection),&projection.default_locale)?.locales,vec![tag("en")]);
-        assert_eq!(channels[2].1.effective(&enabled(&projection),&projection.default_locale)?.default_locale,tag("en"));
-        for entry in &mut initial {entry.is_enabled=true;}
-        projection=tenant_owner.replace_locale_policy(locale_port_context(tenant.id,"channel-restore","tenant-operator"),ReplaceTenantLocalePolicyRequest{expected_revision:projection.revision,locales:initial}).await?;
-        assert_eq!(channels[2].1.effective(&enabled(&projection),&projection.default_locale)?.default_locale,tag("sr-Latn-RS"));
-        assert!(channel_port.replace_publication_locale_policy(write(),channels[0].0,ReplaceChannelLocalePolicy{expected_revision:0,policy:None}).await.is_err());
-        let inherited=channel_port.replace_publication_locale_policy(write(),channels[0].0,ReplaceChannelLocalePolicy{expected_revision:1,policy:None}).await?;
-        assert_eq!(inherited.configuration.effective(&enabled(&projection),&projection.default_locale)?.default_locale,tag("fr"));
-        assert!(inherited.configuration.effective(&enabled(&projection),&projection.default_locale)?.locales.contains(&tag("ga-IE")));
+        for entry in &mut initial {
+            entry.is_default=entry.locale.as_str()=="fr";
+            if matches!(entry.locale.as_str(), "ru" | "sr-Latn-RS") {entry.is_enabled=false;}
+        }
+        let _ = tenant_owner.replace_locale_policy(locale_port_context(tenant.id,"channel-disable","tenant-operator"),ReplaceTenantLocalePolicyRequest{expected_revision:projection.revision,locales:initial}).await?;
+        for (id,previous) in &channels {
+            assert_eq!(&channel_port.read_locale_policy(read(),*id).await?.configuration,previous);
+        }
+        let request=ReplaceChannelLocalePolicy{expected_revision:1,policy:ChannelLocalePolicy::single(tag("is-IS"))};
+        let proof=channel_port.replace_publication_locale_policy(write(),channels[0].0,request.clone()).await?;
+        proof.verify_replacement(tenant.id,channels[0].0,&request)?;
+        assert_eq!(proof.configuration.policy.default_locale,tag("is-IS"));
+        assert_eq!(channel_port.read_locale_policy(read(),channels[1].0).await?.configuration,channels[1].1);
         Ok::<_,Box<dyn Error+Send+Sync>>(())
     }.await;
     let cleanup = test_db.cleanup().await;

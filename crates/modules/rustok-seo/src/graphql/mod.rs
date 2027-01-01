@@ -43,12 +43,15 @@ impl SeoQuery {
         require_module_enabled(ctx, MODULE_SLUG).await?;
         let tenant = ctx.data::<TenantContext>()?;
         let locale = resolve_graphql_locale(ctx, locale.as_deref());
-        let channel_slug = ctx
-            .data_opt::<RequestContext>()
-            .and_then(|request| request.channel_slug.as_deref());
         seo_service_from_graphql(ctx)?
             .routing()
-            .resolve_page_context_for_channel(tenant, locale.as_str(), route.as_str(), channel_slug)
+            .resolve_page_context_for_request(
+                tenant,
+                locale.as_str(),
+                route.as_str(),
+                ctx.data_opt::<RequestContext>(),
+                ctx.data_opt::<rustok_api::SiteLocaleAdmission>(),
+            )
             .await
             .map_err(map_seo_error)
     }
@@ -1123,21 +1126,35 @@ mod tests {
             .expect("restricted forum topic should be created");
 
         let runtime_extensions = test_runtime_extensions(db.clone());
+        let mut admitted_request = request_context(tenant_id, "en", Some("mobile"));
+        let channel_id = Uuid::new_v4();
+        admitted_request.channel_id = Some(channel_id);
+        let admission = rustok_api::SiteLocaleAdmission::new(["en"], "en".into())
+            .with_channel_policy(
+                rustok_api::ChannelPublicationScope {
+                    tenant_id,
+                    channel_id,
+                    slug: "mobile".into(),
+                    revision: 1,
+                },
+                Default::default(),
+            )
+            .unwrap();
         let schema = Schema::build(SeoQuery, EmptyMutation, EmptySubscription)
             .data(db.clone())
             .data(event_bus.clone())
             .data(runtime_extensions.clone())
             .data(tenant.clone())
-            .data(request_context(tenant_id, "en", Some("mobile")))
+            .data(admitted_request.clone())
             .finish();
 
-        let response = schema
-            .execute(Request::new(format!(
-                r#"
+        let query = format!(
+            r#"
                     query {{
-                        seoPageContext(route: "/modules/forum?category={}&topic={}") {{
+                        seoPageContext(route: "/modules/forum?category={}&topic={}", locale: "fr") {{
                             route {{
                                 targetKind
+                                effectiveLocale
                             }}
                             document {{
                                 title
@@ -1145,9 +1162,27 @@ mod tests {
                         }}
                     }}
                 "#,
-                category.id, topic.id
-            )))
+            category.id, topic.id
+        );
+        let missing = schema.execute(Request::new(query.clone())).await;
+        assert!(
+            !missing.errors.is_empty(),
+            "missing publication proof must fail closed"
+        );
+        let mut foreign_request = admitted_request;
+        foreign_request.channel_id = Some(Uuid::new_v4());
+        let foreign = schema
+            .execute(
+                Request::new(query.clone())
+                    .data(foreign_request)
+                    .data(admission.clone()),
+            )
             .await;
+        assert!(
+            !foreign.errors.is_empty(),
+            "foreign publication proof must fail closed"
+        );
+        let response = schema.execute(Request::new(query).data(admission)).await;
         assert!(
             response.errors.is_empty(),
             "restricted forum seoPageContext should not error: {:?}",
@@ -1160,6 +1195,7 @@ mod tests {
             .expect("graphql seo page context should serialize");
         assert_eq!(data["seoPageContext"]["route"]["targetKind"], "forum_topic");
         assert_eq!(data["seoPageContext"]["document"]["title"], "Mobile launch");
+        assert_eq!(data["seoPageContext"]["route"]["effectiveLocale"], "en");
 
         let no_channel_schema = Schema::build(SeoQuery, EmptyMutation, EmptySubscription)
             .data(db.clone())

@@ -29,7 +29,7 @@ async fn setup() -> (sea_orm::DatabaseConnection, OrderService) {
         OrderService::new(db, mock_non_durable_event_bus()).with_native_runtime(Some(
             rustok_order::OrderServiceRuntime::new(
                 None,
-                Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+                Some(rustok_test_utils::locale_policy::fixture_channel_locale_policy()),
             ),
         )),
     )
@@ -81,6 +81,7 @@ fn order_input() -> CreateOrderInput {
 async fn order_lifecycle_rejects_stale_and_reverse_transitions() {
     let (db, service) = setup().await;
     let tenant_id = Uuid::new_v4();
+    support::seed_project(&db, tenant_id).await;
     let actor_id = Uuid::new_v4();
 
     let order = service
@@ -218,18 +219,19 @@ async fn checkout_compensation_only_cancels_unpaid_orders_and_replays_once() {
     let service = OrderService::new(db.clone(), events.clone()).with_native_runtime(Some(
         rustok_order::OrderServiceRuntime::new(
             None,
-            Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+            Some(rustok_test_utils::locale_policy::fixture_channel_locale_policy()),
         ),
     ));
     let port = in_process_checkout_order_compensation_port(
-        db,
+        db.clone(),
         events,
         Some(rustok_order::OrderServiceRuntime::new(
             None,
-            Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+            Some(rustok_test_utils::locale_policy::fixture_channel_locale_policy()),
         )),
     );
     let tenant_id = Uuid::new_v4();
+    support::seed_project(&db, tenant_id).await;
     let actor_id = Uuid::new_v4();
     for confirmed in [false, true] {
         let (context, request) = checkout_order(&service, tenant_id, actor_id).await;
@@ -357,7 +359,7 @@ async fn embedded_checkout_effect_rolls_back_with_order_and_never_runs_on_replay
     let service = OrderService::new(db.clone(), events.clone()).with_native_runtime(Some(
         rustok_order::OrderServiceRuntime::new(
             None,
-            Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+            Some(rustok_test_utils::locale_policy::fixture_channel_locale_policy()),
         ),
     ));
     let effect = Arc::new(RecordingCompensationEffect::default());
@@ -367,7 +369,7 @@ async fn embedded_checkout_effect_rolls_back_with_order_and_never_runs_on_replay
         effect.clone(),
         Some(rustok_order::OrderServiceRuntime::new(
             None,
-            Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+            Some(rustok_test_utils::locale_policy::fixture_channel_locale_policy()),
         )),
     );
     db.execute_unprepared("CREATE TABLE checkout_effect_probe (operation_id TEXT PRIMARY KEY)")
@@ -385,6 +387,7 @@ async fn embedded_checkout_effect_rolls_back_with_order_and_never_runs_on_replay
         .unwrap()
     };
     let tenant = Uuid::new_v4();
+    support::seed_project(&db, tenant).await;
     let actor = Uuid::new_v4();
     let (context, request) = checkout_order(&service, tenant, actor).await;
     let id = request.expected_order_id.unwrap();
@@ -504,7 +507,7 @@ async fn postgres_checkout_compensation_cannot_cancel_after_payment_commits_unde
     let service = OrderService::new(db.clone(), events.clone()).with_native_runtime(Some(
         rustok_order::OrderServiceRuntime::new(
             None,
-            Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+            Some(rustok_test_utils::locale_policy::fixture_channel_locale_policy()),
         ),
     ));
     use rustok_order::{CheckoutOrderCompensationPort, InProcessCheckoutOrderCompensationPort};
@@ -516,11 +519,12 @@ async fn postgres_checkout_compensation_cannot_cancel_after_payment_commits_unde
             effect.clone(),
             Some(rustok_order::OrderServiceRuntime::new(
                 None,
-                Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+                Some(rustok_test_utils::locale_policy::fixture_channel_locale_policy()),
             )),
         ),
     );
     let tenant_id = Uuid::new_v4();
+    support::seed_project(&db, tenant_id).await;
     let actor_id = Uuid::new_v4();
     let (context, request) = checkout_order(&service, tenant_id, actor_id).await;
     let order_id = request.expected_order_id.unwrap();

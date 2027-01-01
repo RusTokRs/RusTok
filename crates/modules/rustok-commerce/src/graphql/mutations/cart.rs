@@ -32,11 +32,13 @@ impl CommerceCartMutation {
             resolve_optional_storefront_customer_id(ctx, tenant_id, ctx.data_opt::<AuthContext>())
                 .await?;
         let context = StoreContextService::with_selected_ports(
-            crate::graphql_runtime::selected_storefront_languages(ctx),
+            crate::graphql_runtime::selected_channel_locales(ctx),
             crate::graphql_runtime::selected_region_read_port(ctx),
         )
         .resolve_context(
             tenant_id,
+            request_context.channel_id,
+            request_context.channel_slug.as_deref(),
             crate::dto::ResolveStoreContextInput {
                 region_id: input.region_id,
                 country_code: input.country_code.clone(),
@@ -203,7 +205,6 @@ impl CommerceCartMutation {
     ) -> Result<GqlStoreCart> {
         super::super::require_storefront_cart_enabled(ctx).await?;
 
-        let tenant = ctx.data::<TenantContext>()?;
         let request_context = ctx.data::<RequestContext>()?;
         let tenant_id = current_tenant_scope(ctx, tenant_id, "Update storefront cart context")?;
         let customer_id =
@@ -237,8 +238,8 @@ impl CommerceCartMutation {
             async_graphql::MaybeUndefined::Undefined if region_was_explicit => None,
             async_graphql::MaybeUndefined::Undefined => cart.country_code.clone(),
         };
-        let requested_locale = maybe_undefined_or_existing(input.locale, cart.locale_code.clone())
-            .or_else(|| Some(request_context.locale.clone()));
+        let reset_locale = matches!(input.locale, async_graphql::MaybeUndefined::Null);
+        let requested_locale = maybe_undefined_or_existing(input.locale, cart.locale_code.clone());
         let requested_shipping_option_id = maybe_undefined_or_existing(
             input.selected_shipping_option_id,
             cart.selected_shipping_option_id,
@@ -259,18 +260,20 @@ impl CommerceCartMutation {
             async_graphql::MaybeUndefined::Undefined => None,
         };
 
-        let context = StoreContextService::with_selected_ports(
-            crate::graphql_runtime::selected_storefront_languages(ctx),
+        let (context, revision) = StoreContextService::with_selected_ports(
+            crate::graphql_runtime::selected_channel_locales(ctx),
             crate::graphql_runtime::selected_region_read_port(ctx),
         )
-        .resolve_context(
+        .resolve_cart_patch_context(
             tenant_id,
+            &cart,
             crate::dto::ResolveStoreContextInput {
                 region_id: requested_region_id,
                 country_code: requested_country_code.clone(),
                 locale: requested_locale,
                 currency_code: Some(cart.currency_code.clone()),
             },
+            reset_locale,
         )
         .await?;
         let context_input = crate::dto::UpdateCartContextInput {
@@ -312,12 +315,12 @@ impl CommerceCartMutation {
             &target.currency_code,
             public_channel_slug.as_deref(),
             target.locale_code.as_deref(),
-            Some(tenant.default_locale.as_str()),
+            Some(context.default_locale.as_str()),
         )
         .await?;
         let pricing =
             crate::graphql_runtime::selected_pricing_read_port(ctx).map(selected_pricing_context);
-        let command = crate::storefront_checkout_pricing::prepare_storefront_cart_context_with_selected_pricing(
+        let mut command = crate::storefront_checkout_pricing::prepare_storefront_cart_context_with_selected_pricing(
             pricing.as_deref(),
             write_context.clone(),
             &cart,
@@ -325,6 +328,7 @@ impl CommerceCartMutation {
         )
         .await
         .map_err(super::typed_reprice_helper::cart_context_preparation_error)?;
+        command.expected_default_locale_revision = revision;
         let options = if target.delivery_groups.is_empty() {
             Vec::new()
         } else {
@@ -336,7 +340,7 @@ impl CommerceCartMutation {
                     .locale_code
                     .as_deref()
                     .unwrap_or(&request_context.locale),
-                tenant.default_locale.as_str(),
+                context.default_locale.as_str(),
                 public_channel_slug.as_deref(),
             )
             .await?

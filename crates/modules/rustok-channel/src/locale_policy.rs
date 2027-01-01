@@ -1,13 +1,16 @@
 //! Selected Channel-owned locale policy persistence and command admission.
 use async_trait::async_trait;
-use rustok_api::LocalePolicyPort;
-use rustok_api::{PortActor, PortActorKind, PortContext, PortError};
+use rustok_api::{PortActorKind, PortContext, PortError};
 use rustok_channel_ports::{
     CHANNEL_LOCALE_POLICY_KEY, CHANNEL_LOCALE_POLICY_READ_CLAIM, CHANNEL_LOCALE_POLICY_WRITE_CLAIM,
-    ChannelLocaleConfiguration, ChannelLocalePolicyPort, ChannelLocaleProjection,
-    ReplaceChannelLocalePolicy, SharedChannelLocalePolicyPort,
+    ChannelLocaleConfiguration, ChannelLocalePolicyPort, ChannelLocalePolicyTransactionPort,
+    ChannelLocaleProjection, ReplaceChannelLocalePolicy, SharedChannelLocalePolicyPort,
+    SharedChannelLocalePolicyTransactionPort,
 };
-use sea_orm::{ActiveModelTrait, ActiveValue::Set, DatabaseConnection};
+use sea_orm::{
+    ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait, DatabaseConnection,
+    DatabaseTransaction, DbBackend, EntityTrait, QueryFilter, QuerySelect,
+};
 use std::{sync::Arc, time::Duration};
 use uuid::Uuid;
 
@@ -16,17 +19,14 @@ use crate::{ChannelError, ChannelService, SalesChannelIndexEventWriter, entities
 
 struct NativeLocalePolicies {
     owner: ChannelService,
-    locale_policies: Arc<dyn LocalePolicyPort>,
 }
 
 pub fn in_process_channel_locale_policy_port(
     db: DatabaseConnection,
     events: Option<SalesChannelIndexEventWriter>,
-    locale_policies: Arc<dyn LocalePolicyPort>,
 ) -> SharedChannelLocalePolicyPort {
     Arc::new(NativeLocalePolicies {
         owner: ChannelService::for_mutation(db, events),
-        locale_policies,
     })
 }
 
@@ -136,33 +136,7 @@ impl ChannelLocalePolicyPort for NativeLocalePolicies {
                     "Invalid expected revision",
                 ));
             }
-            if let Some(policy) = &request.policy {
-                policy.validate()?;
-                let locale_context = PortContext::new(
-                    tenant_id.to_string(),
-                    PortActor::service("rustok-channel.locale-policy"),
-                    &context.locale,
-                    &context.correlation_id,
-                )
-                .with_deadline(budget);
-                let languages = self
-                    .locale_policies
-                    .read_locale_policy(locale_context)
-                    .await?;
-                let enabled = if languages.locales.is_empty() && languages.revision >= 0 {
-                    // Older installations persisted only a default language.
-                    vec![languages.default_locale]
-                } else {
-                    languages.validate()?;
-                    languages
-                        .locales
-                        .into_iter()
-                        .filter(|entry| entry.is_enabled)
-                        .map(|entry| entry.locale)
-                        .collect()
-                };
-                policy.validate_subset(&enabled)?;
-            }
+            request.policy.validate()?;
             let txn = self
                 .owner
                 .begin_write_tx(tenant_id)
@@ -240,5 +214,122 @@ impl ChannelLocalePolicyPort for NativeLocalePolicies {
                 "Channel language policy write timed out; read current revision",
             )
         })?
+    }
+}
+
+/// The owner joins the caller's transaction, never its own database pool.
+pub fn in_process_channel_locale_policy_transaction_port()
+-> SharedChannelLocalePolicyTransactionPort<DatabaseTransaction> {
+    Arc::new(NativeChannelLocaleTransaction)
+}
+
+struct NativeChannelLocaleTransaction;
+
+impl NativeChannelLocaleTransaction {
+    async fn read_on(
+        transaction: &DatabaseTransaction,
+        context: PortContext,
+        channel_id: Uuid,
+        expected_slug: Option<&str>,
+        authoring: bool,
+    ) -> Result<ChannelLocaleProjection, PortError> {
+        let tenant_id = admit(&context, channel_id, false)?;
+        if context
+            .channel
+            .as_deref()
+            .zip(expected_slug)
+            .is_some_and(|(context_slug, requested)| context_slug != requested)
+        {
+            return Err(PortError::validation(
+                "channel.locale_policy_scope_invalid",
+                "Conflicting Channel scope in context",
+            ));
+        }
+        let expected_slug = expected_slug.or(context.channel.as_deref());
+        if let Some(slug) = expected_slug {
+            if rustok_channel_ports::normalize_channel_selection_slug(slug)? != slug {
+                return Err(PortError::validation(
+                    "channel.locale_policy_scope_invalid",
+                    "Exact canonical Channel slug required",
+                ));
+            }
+        }
+        let budget = Duration::from_millis(context.deadline_ms.unwrap_or_default());
+        tokio::time::timeout(budget, async {
+            if authoring {
+                // Parent first. The shared active namespace fence prevents
+                // deactivation/deletion; SQLite reserves its writer before reads.
+                if !rustok_api::storage_namespace::lock_active_storage_namespace(
+                    transaction,
+                    tenant_id,
+                )
+                .await
+                .map_err(|error| map_channel_error(error.into()))?
+                {
+                    return Err(PortError::forbidden(
+                        "channel.locale_namespace_unavailable",
+                        "Active storage namespace required",
+                    ));
+                }
+            }
+            let query = channel::Entity::find_by_id(channel_id)
+                .filter(channel::Column::TenantId.eq(tenant_id));
+            let query = if authoring {
+                query.filter(channel::Column::IsActive.eq(true))
+            } else {
+                query
+            };
+            let query = if authoring && transaction.get_database_backend() == DbBackend::Postgres {
+                query.lock_shared()
+            } else {
+                query
+            };
+            let row = query
+                .one(transaction)
+                .await
+                .map_err(|error| map_channel_error(error.into()))?
+                .ok_or_else(|| {
+                    PortError::not_found(
+                        "channel.locale_policy_unavailable",
+                        "Channel not found in the selected scope",
+                    )
+                })?;
+            let result = projection(row)?;
+            result.verify_scope(tenant_id, channel_id, expected_slug)?;
+            if authoring {
+                result.authoring_locale_for(tenant_id, channel_id, expected_slug, None)?;
+            }
+            Ok(result)
+        })
+        .await
+        .map_err(|_| {
+            PortError::timeout(
+                "channel.locale_policy_timeout",
+                "Channel transaction policy read timed out",
+            )
+        })?
+    }
+}
+
+#[async_trait]
+impl ChannelLocalePolicyTransactionPort<DatabaseTransaction> for NativeChannelLocaleTransaction {
+    async fn read_in(
+        &self,
+        transaction: &DatabaseTransaction,
+        context: PortContext,
+        channel_id: Uuid,
+        expected_slug: Option<&str>,
+    ) -> Result<ChannelLocaleProjection, PortError> {
+        Self::read_on(transaction, context, channel_id, expected_slug, false).await
+    }
+
+    async fn read_for_authoring_in(
+        &self,
+        transaction: &DatabaseTransaction,
+        context: PortContext,
+        channel_id: Uuid,
+        expected_slug: Option<&str>,
+    ) -> Result<ChannelLocaleProjection, PortError> {
+        Self::read_on(transaction, context, channel_id, expected_slug, true).await
     }
 }

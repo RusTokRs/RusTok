@@ -26,8 +26,8 @@ use crate::services::rbac::{can_read_non_public_pages, can_read_page_source, enf
 use super::helpers::{
     apply_public_page_channel_filter, available_locales, body_for_locale, body_for_locale_draft,
     is_page_visible_for_channel, merge_working_bodies, normalize_locale, normalize_slug,
-    page_body_response, page_translation_response, resolve_translation_record, status_to_storage,
-    storage_to_status,
+    page_body_response, page_translation_response, resolve_translation_candidates,
+    resolve_translation_record, status_to_storage, storage_to_status,
 };
 use super::persistence::begin_page_read_snapshot;
 use super::{PageResponseParts, PageService, WorkingBody};
@@ -74,15 +74,25 @@ impl PageSeoMetadata {
         channel_slugs: Vec<String>,
         locale: &str,
         fallback_locale: Option<&str>,
+        publication: Option<&crate::PagePublicationLocales>,
     ) -> PagesResult<Self> {
-        let resolved = resolve_translation_record(translations, locale, fallback_locale);
+        let resolved = match publication {
+            Some(policy) => {
+                resolve_translation_candidates(translations, locale, policy.candidates(locale))
+            }
+            None => resolve_translation_record(translations, locale, fallback_locale),
+        };
         Ok(Self {
             id: page.id,
             status: storage_to_status(&page.status)?,
             requested_locale: locale.to_owned(),
             effective_locale: resolved.effective_locale,
             translation: resolved.translation.map(page_translation_response),
-            translations: translations.iter().map(page_translation_response).collect(),
+            translations: translations
+                .iter()
+                .filter(|item| publication.is_none_or(|policy| policy.admits(&item.locale)))
+                .map(page_translation_response)
+                .collect(),
             channel_slugs,
         })
     }
@@ -118,6 +128,7 @@ impl PageService {
             page_id,
             locale,
             fallback_locale,
+            self.publication_locales.as_ref(),
         )
         .await?;
         snapshot.commit().await?;
@@ -142,7 +153,7 @@ impl PageService {
             .one(txn)
             .await?
             .ok_or_else(|| PagesError::page_not_found(page_id))?;
-        Self::load_working_page_response(txn, security, page, locale, None).await
+        Self::load_working_page_response(txn, security, page, locale, None, None).await
     }
 
     /// Read the working page within the caller's transaction. In a write
@@ -158,8 +169,16 @@ impl PageService {
         fallback_locale: Option<&str>,
     ) -> PagesResult<PageResponse> {
         let (locale, fallback_locale) = validate_page_read(security, locale, fallback_locale)?;
-        Self::load_readable_page_by_id(txn, tenant_id, security, page_id, locale, fallback_locale)
-            .await
+        Self::load_readable_page_by_id(
+            txn,
+            tenant_id,
+            security,
+            page_id,
+            locale,
+            fallback_locale,
+            None,
+        )
+        .await
     }
 
     async fn load_readable_page_by_id(
@@ -169,6 +188,7 @@ impl PageService {
         page_id: Uuid,
         locale: String,
         fallback_locale: Option<String>,
+        publication: Option<&crate::PagePublicationLocales>,
     ) -> PagesResult<PageResponse> {
         let page = page::Entity::find_by_id(page_id)
             .filter(page::Column::TenantId.eq(tenant_id))
@@ -180,7 +200,8 @@ impl PageService {
         {
             return Err(PagesError::forbidden("Permission denied"));
         }
-        Self::load_working_page_response(txn, security, page, locale, fallback_locale).await
+        Self::load_working_page_response(txn, security, page, locale, fallback_locale, publication)
+            .await
     }
 
     async fn load_working_page_response(
@@ -189,8 +210,15 @@ impl PageService {
         page: page::Model,
         locale: String,
         fallback_locale: Option<String>,
+        publication: Option<&crate::PagePublicationLocales>,
     ) -> PagesResult<PageResponse> {
         let channel_slugs = Self::load_channel_slugs(txn, page.tenant_id, page.id).await?;
+        if let Some(policy) = publication {
+            policy.verify_scope(page.tenant_id, policy.channel_slug())?;
+            if !is_page_visible_for_channel(&channel_slugs, policy.channel_slug()) {
+                return Err(PagesError::publication_not_visible());
+            }
+        }
         let translations = Self::load_translations(txn, page.tenant_id, page.id).await?;
         // Load working copies only for a principal who may save or publish them.
         let include_drafts = can_read_page_source(security, page.author_id);
@@ -214,6 +242,7 @@ impl PageService {
                 channel_slugs,
                 locale,
                 fallback_locale,
+                publication_locales: publication.cloned(),
             },
         )
         .await
@@ -390,6 +419,7 @@ impl PageService {
             slug,
             fallback_locale.as_deref(),
             visibility,
+            self.publication_locales.as_ref(),
         )
         .await?;
         snapshot.commit().await?;
@@ -404,7 +434,16 @@ impl PageService {
         slug: String,
         fallback_locale: Option<&str>,
         visibility: PublishedSlugVisibility<'_>,
+        publication: Option<&crate::PagePublicationLocales>,
     ) -> PagesResult<Option<PageResponse>> {
+        if let Some(policy) = publication {
+            let PublishedSlugVisibility::PublicChannel(channel_slug) = visibility else {
+                return Err(PagesError::validation(
+                    "Publication read requires public channel visibility",
+                ));
+            };
+            policy.verify_scope(tenant_id, channel_slug)?;
+        }
         let published_pages = page::Entity::find()
             .select_only()
             .column(page::Column::Id)
@@ -423,7 +462,14 @@ impl PageService {
             .filter(page_translation::Column::PageId.in_subquery(published_pages))
             .all(snapshot)
             .await?;
-        let resolved = resolve_translation_record(&candidates, &requested_locale, fallback_locale);
+        let resolved = match publication {
+            Some(policy) => resolve_translation_candidates(
+                &candidates,
+                &requested_locale,
+                policy.candidates(&requested_locale),
+            ),
+            None => resolve_translation_record(&candidates, &requested_locale, fallback_locale),
+        };
         let Some(translation) = resolved.translation else {
             return Ok(None);
         };
@@ -462,6 +508,7 @@ impl PageService {
                 channel_slugs,
                 locale: resolved.effective_locale.clone(),
                 fallback_locale: None,
+                publication_locales: publication.cloned(),
             },
         )
         .await?;
@@ -612,6 +659,20 @@ impl PageService {
             select = select.filter(page::Column::Template.eq(template));
         }
         select = apply_public_page_channel_filter(select, tenant_id, channel_slug);
+        if let Some(policy) = &self.publication_locales {
+            policy.verify_scope(tenant_id, channel_slug)?;
+            let candidates = policy.candidates(&locale);
+            if candidates.is_empty() {
+                return Ok((Vec::new(), 0));
+            }
+            let ids = page_translation::Entity::find()
+                .select_only()
+                .column(page_translation::Column::PageId)
+                .filter(page_translation::Column::TenantId.eq(tenant_id))
+                .filter(page_translation::Column::Locale.is_in(candidates))
+                .into_query();
+            select = select.filter(page::Column::Id.in_subquery(ids));
+        }
         self.page_list_from_select(
             tenant_id,
             select,
@@ -641,6 +702,7 @@ impl PageService {
             fallback_locale.as_deref(),
             page_number,
             per_page,
+            self.publication_locales.as_ref(),
         )
         .await?;
         snapshot.commit().await?;
@@ -655,6 +717,7 @@ impl PageService {
         fallback_locale: Option<&str>,
         page_number: u64,
         per_page: u64,
+        publication: Option<&crate::PagePublicationLocales>,
     ) -> PagesResult<(Vec<PageListItem>, u64)> {
         let per_page = normalize_page_list_size(per_page);
         // Keep the count, membership and projected fields in the same committed view,
@@ -669,8 +732,15 @@ impl PageService {
             return Ok((Vec::new(), total));
         }
         let pages = paginator.fetch_page(index).await?;
-        let items =
-            Self::page_list_items(snapshot, tenant_id, pages, locale, fallback_locale).await?;
+        let items = Self::page_list_items(
+            snapshot,
+            tenant_id,
+            pages,
+            locale,
+            fallback_locale,
+            publication,
+        )
+        .await?;
         Ok((items, total))
     }
 
@@ -681,6 +751,7 @@ impl PageService {
         pages: Vec<page::Model>,
         locale: &str,
         fallback_locale: Option<&str>,
+        publication: Option<&crate::PagePublicationLocales>,
     ) -> PagesResult<Vec<PageListItem>> {
         let page_ids: Vec<Uuid> = pages.iter().map(|item| item.id).collect();
         let translations_map = Self::load_translations_map(snapshot, tenant_id, &page_ids).await?;
@@ -690,7 +761,12 @@ impl PageService {
         let mut items = Vec::with_capacity(pages.len());
         for page in pages {
             let translations = translations_map.get(&page.id).cloned().unwrap_or_default();
-            let resolved = resolve_translation_record(&translations, locale, fallback_locale);
+            let resolved = match publication {
+                Some(policy) => {
+                    resolve_translation_candidates(&translations, locale, policy.candidates(locale))
+                }
+                None => resolve_translation_record(&translations, locale, fallback_locale),
+            };
             items.push(PageListItem {
                 id: page.id,
                 version: page.version,
@@ -730,6 +806,7 @@ impl PageService {
                 channels,
                 &locale,
                 Some(&fallback_locale),
+                self.publication_locales.as_ref(),
             )?)
         } else {
             None
@@ -828,6 +905,7 @@ impl PageService {
                     page_channels,
                     &locale,
                     Some(&fallback_locale),
+                    self.publication_locales.as_ref(),
                 )
             })
             .collect::<PagesResult<Vec<_>>>()?;
@@ -973,17 +1051,30 @@ impl PageService {
         conn: &C,
         security: &SecurityContext,
         page: page::Model,
-        translations: Vec<page_translation::Model>,
+        mut translations: Vec<page_translation::Model>,
         bodies: Vec<page_body::Model>,
         drafts: Vec<page_body_draft::Model>,
         include_drafts: bool,
         parts: PageResponseParts,
     ) -> PagesResult<PageResponse> {
-        let translation = resolve_translation_record(
-            &translations,
-            parts.locale.as_str(),
-            parts.fallback_locale.as_deref(),
-        );
+        let translation = if let Some(policy) = &parts.publication_locales {
+            translations.retain(|entry| policy.admits(&entry.locale));
+            let resolved = resolve_translation_candidates(
+                &translations,
+                &parts.locale,
+                policy.candidates(&parts.locale),
+            );
+            if resolved.translation.is_none() {
+                return Err(PagesError::publication_not_visible());
+            }
+            resolved
+        } else {
+            resolve_translation_record(
+                &translations,
+                &parts.locale,
+                parts.fallback_locale.as_deref(),
+            )
+        };
         // The body is the authoring document, not render authority: readers without source
         // authority get none, whatever the caller loaded. They render the published landing
         // artifact (`PageBuilderArtifactService::load_public_bound_artifact_with_fallback`).
@@ -1188,6 +1279,7 @@ mod snapshot_tests {
             "about".into(),
             Some("en"),
             PublishedSlugVisibility::PublicChannel(Some("web")),
+            None,
         )
         .await?
         .expect("French page in the original snapshot");
@@ -1207,9 +1299,10 @@ mod snapshot_tests {
         assert_eq!(old_by_id.version, old_page.version);
         assert_eq!(old_by_id.channel_slugs, old_page.channel_slugs);
 
-        let (items, total) =
-            PageService::page_list_from_snapshot(&snapshot, tenant_id, select, "fr", None, 1, 2)
-                .await?;
+        let (items, total) = PageService::page_list_from_snapshot(
+            &snapshot, tenant_id, select, "fr", None, 1, 2, None,
+        )
+        .await?;
         assert_eq!(total, 2);
         let old_item = items
             .iter()

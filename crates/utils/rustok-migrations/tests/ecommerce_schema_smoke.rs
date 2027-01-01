@@ -32,8 +32,8 @@ use rustok_region::dto::{CreateRegionInput, RegionTranslationInput};
 use rustok_region::services::RegionService;
 use rustok_test_utils::{db::setup_test_db_with_migrations, mock_non_durable_event_bus};
 use sea_orm_migration::sea_orm::{
-    ColumnTrait, ConnectionTrait, DatabaseBackend, DatabaseConnection, EntityTrait, PaginatorTrait,
-    QueryFilter, Statement,
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseBackend, DatabaseConnection,
+    EntityTrait, PaginatorTrait, QueryFilter, Statement,
 };
 use std::collections::BTreeSet;
 use std::str::FromStr;
@@ -45,7 +45,7 @@ fn selected_order_service(db: DatabaseConnection) -> OrderService {
             flex_ports::FlexDonorRegistry::owner_values([("order", "order")])
                 .expect("static Order donor definition"),
         )),
-        Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+        Some(rustok_test_utils::locale_policy::fixture_channel_locale_policy()),
     );
     runtime.service(db, mock_non_durable_event_bus())
 }
@@ -112,15 +112,19 @@ async fn region_and_store_context_services_resolve_currency_and_locales_on_migra
     let db = setup_test_db_with_migrations::<SqliteTestMigrator>().await;
     let region_service = RegionService::new(db.clone());
     let context_service = StoreContextService::new(
-        rustok_tenant::ports::storefront_languages(
-            rustok_tenant::in_process_tenant_storefront_binding(db.clone()),
-        ),
+        rustok_channel::locale_policy::in_process_channel_locale_policy_port(db.clone(), None),
         std::sync::Arc::new(RegionService::new(db.clone())),
     );
     let tenant_id = Uuid::new_v4();
     seed_tenant(&db, tenant_id).await;
-    seed_tenant_locale(&db, tenant_id, "en", true).await;
-    seed_tenant_locale(&db, tenant_id, "de", false).await;
+    let channel_id = Uuid::new_v4();
+    let now = chrono::Utc::now().fixed_offset();
+    rustok_channel::entities::channel::ActiveModel {
+        id: sea_orm::Set(channel_id), tenant_id: sea_orm::Set(tenant_id), slug: sea_orm::Set("shop".into()),
+        is_active: sea_orm::Set(true), is_default: sea_orm::Set(false),
+        settings: sea_orm::Set(serde_json::json!({"channel_locale_policy": {"revision": 1, "policy": {"default_locale": "en", "locales": ["en","de"], "fallbacks": {}}}})),
+        created_at: sea_orm::Set(now), updated_at: sea_orm::Set(now),
+    }.insert(&db).await.unwrap();
 
     let region = region_service
         .create_region(
@@ -145,6 +149,8 @@ async fn region_and_store_context_services_resolve_currency_and_locales_on_migra
     let context = context_service
         .resolve_context(
             tenant_id,
+            Some(channel_id),
+            Some("shop"),
             ResolveStoreContextInput {
                 region_id: Some(region.id),
                 country_code: None,
@@ -164,7 +170,7 @@ async fn region_and_store_context_services_resolve_currency_and_locales_on_migra
 async fn cart_service_supports_cart_lifecycle_on_migrated_schema() {
     let db = setup_test_db_with_migrations::<SqliteTestMigrator>().await;
     let service = CartService::new(db).with_locale_policy(Some(
-        rustok_test_utils::locale_policy::fixture_tenant_locale_policy(),
+        rustok_test_utils::locale_policy::fixture_channel_locale_policy(),
     ));
     let tenant_id = Uuid::new_v4();
 
@@ -658,31 +664,6 @@ async fn seed_tenant(db: &DatabaseConnection, tenant_id: Uuid) {
     ))
     .await
     .expect("failed to seed tenant");
-}
-
-async fn seed_tenant_locale(
-    db: &DatabaseConnection,
-    tenant_id: Uuid,
-    locale: &str,
-    is_default: bool,
-) {
-    db.execute_raw(Statement::from_sql_and_values(
-        DatabaseBackend::Sqlite,
-        "INSERT INTO tenant_locales (id, tenant_id, locale, name, native_name, is_default, is_enabled, fallback_locale, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)",
-        vec![
-            Uuid::new_v4().into(),
-            tenant_id.into(),
-            locale.into(),
-            locale.into(),
-            locale.into(),
-            is_default.into(),
-            true.into(),
-            sea_orm_migration::sea_orm::Value::String(None),
-        ],
-    ))
-    .await
-    .expect("failed to seed tenant locale");
 }
 
 fn create_product_input() -> CreateProductInput {

@@ -105,6 +105,7 @@ async fn graphql_handler(
     request_context: RequestContext,
     site_locales: Option<Extension<rustok_api::SiteLocaleAdmission>>,
     site_metadata: Option<Extension<Arc<crate::middleware::locale::SiteLanguageMetadata>>>,
+    channel_language: Option<Extension<rustok_channel_ports::ChannelLocaleProjection>>,
     admitted: Option<Extension<AdmittedHttpRbacScope>>,
     auth: Option<Extension<AuthContextExtension>>,
     principal: Option<Extension<AuthPrincipalContextExtension>>,
@@ -167,6 +168,9 @@ async fn graphql_handler(
     }
     if let Some(channel) = channel {
         request = request.data(channel);
+    }
+    if let Some(Extension(proof)) = channel_language {
+        request = request.data(proof);
     }
 
     let response = if let Some((mut auth, principal, scope)) = admission {
@@ -999,7 +1003,7 @@ fn ws_server_terminal_id(text: &str) -> Option<String> {
         .map(str::to_string)
 }
 
-/// Keep authorization, durable channel and tenant locale snapshots in one publication.
+/// Keep authorization, durable channel and the selected locale owner snapshot in one publication.
 struct WsConnectionLease {
     auth: WebSocketAuthLease,
     channel_generation: u64,
@@ -1146,8 +1150,10 @@ async fn build_ws_connection_data(
     let request_scope =
         RbacRequestScope::authenticated(&current_user, current_user.access_token_expires_at);
 
-    let (locale, site_locales, locale_policy) =
-        resolve_ws_locale(&runtime_ctx, &tenant_ctx, payload.locale.as_deref()).await?;
+    // Resolve Channel from the normalized request preference, not from an
+    // unrelated authoring policy. Only the selected authority is read below.
+    let preferences =
+        rustok_api::locale::RuntimeLocalePreferences::explicit(payload.locale.as_deref());
     let channel_facts = crate::middleware::channel::build_request_facts_for_context(
         tenant_ctx.id,
         &headers,
@@ -1156,8 +1162,8 @@ async fn build_ws_connection_data(
         runtime_ctx.settings(),
         current_user.oauth_app_id(),
         crate::middleware::channel::ChannelRequestLocales {
-            effective: Some(locale.clone()),
-            fallback: Some(site_locales.default_locale().to_owned()),
+            effective: preferences.preferred_locale().map(str::to_owned),
+            fallback: Some(rustok_api::PLATFORM_FALLBACK_LOCALE.to_owned()),
         },
     )
     .map_err(|status| {
@@ -1172,17 +1178,21 @@ async fn build_ws_connection_data(
             .await
             .map_err(|_| async_graphql::Error::new("Channel resolution failed"))?;
     ensure_ws_channel_tenant(channel.as_ref(), tenant_ctx.id)?;
-    let (locale, site_locales) = if let Some(selected) = channel.as_ref()
+    let (locale, site_locales, locale_policy) = if let Some(selected) = channel.as_ref()
         && !(current_user.principal_kind.is_direct_user()
             && selected.resolution_source == rustok_api::ChannelResolutionSource::Default)
     {
-        locale_policy
-            .narrow(&runtime_ctx, selected, payload.locale.as_deref())
-            .await
-            .map_err(|_| async_graphql::Error::new("Channel language policy unavailable"))?
+        crate::middleware::locale::resolve_ws_channel_locale_policy(
+            &runtime_ctx,
+            selected,
+            &preferences,
+        )
+        .await
+        .map_err(|_| async_graphql::Error::new("Channel language policy unavailable"))?
     } else {
-        (locale, site_locales)
+        resolve_ws_locale(&runtime_ctx, &tenant_ctx, payload.locale.as_deref()).await?
     };
+    let channel_language = locale_policy.channel_projection().cloned();
 
     let mut tenant_ctx = tenant_ctx;
     tenant_ctx.default_locale = site_locales.default_locale().to_owned();
@@ -1234,6 +1244,9 @@ async fn build_ws_connection_data(
     // Match HTTP: the system-message enum is a rendering projection only.
     data.insert(Locale::parse(&locale).unwrap_or_default());
     data.insert(site_locales);
+    if let Some(proof) = channel_language {
+        data.insert(proof);
+    }
     data.insert(request_context);
     data.insert(tenant_ctx);
     data.insert(auth_ctx);

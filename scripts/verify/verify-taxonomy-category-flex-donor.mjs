@@ -83,7 +83,7 @@ requireAll('crates/modules/flex/src/graphql/runtime.rs', [
 requireAll('crates/modules/flex/src/graphql/query.rs', [
   'async fn attached_values(',
   'Permission::FLEX_ENTRIES_READ',
-  '&tenant.default_locale',
+  'rustok_api::PLATFORM_FALLBACK_LOCALE',
   '.resolve_values(',
 ]);
 
@@ -302,9 +302,9 @@ const hostFixture = requireAll('apps/server/tests/taxonomy_category_flex_attache
   'with_postgres_database(&url, &name',
   'let db = fixture.connection();',
   'Migrator::up(&db, None).await?',
-  'FlexAttachedValuesGraphqlAdapter::new(db.clone(), Some(rustok_tenant::in_process_tenant_locale_policy_transaction_port()))',
-  'tenant.locale_disabled',
-  'flex.donor_locale_unavailable',
+  'FlexAttachedValuesGraphqlAdapter::new(db.clone())',
+  'flex.attached_locale_invalid',
+  'UPDATE tenant_locales SET is_enabled',
   'TaxonomyTermKind::Category',
   'TaxonomyTermKind::Tag',
   'other_tenant_id',

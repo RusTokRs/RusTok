@@ -33,63 +33,7 @@ pub struct ResolvedRequestLocale {
     pub effective_locale: String,
 }
 
-/// The enabled site locales captured by the host for public locale selection.
-/// The policy carries no writer and does not trigger a new owner lookup.
-#[derive(Clone, Debug)]
-pub struct SiteLocaleAdmission {
-    enabled: std::sync::Arc<[String]>,
-    default_locale: String,
-}
-
-impl SiteLocaleAdmission {
-    pub fn new<'a>(enabled: impl IntoIterator<Item = &'a str>, default_locale: String) -> Self {
-        Self {
-            enabled: enabled.into_iter().map(str::to_owned).collect(),
-            default_locale,
-        }
-    }
-
-    pub fn enabled_locales(&self) -> impl Iterator<Item = &str> {
-        self.enabled.iter().map(String::as_str)
-    }
-
-    /// The site's content default captured alongside the negotiated locale.
-    pub fn default_locale(&self) -> &str {
-        &self.default_locale
-    }
-
-    /// Validated default for owners without a dependency on server request types.
-    pub fn default_tenant_locale(&self) -> Option<crate::TenantLocale> {
-        crate::TenantLocale::new(&self.default_locale).ok()
-    }
-
-    /// Transport payload preferences cannot override a disabled site locale.
-    /// Without admission data, use the already-negotiated locale, not raw input.
-    pub fn resolve(
-        policy: Option<&Self>,
-        preference: Option<&str>,
-        negotiated: Option<&str>,
-        site_default: &str,
-    ) -> String {
-        if let Some(policy) = policy {
-            let enabled = |raw: &str| {
-                crate::RuntimeLocale::new(raw)
-                    .ok()
-                    .filter(|locale| policy.enabled.iter().any(|entry| entry == locale.as_str()))
-                    .map(crate::RuntimeLocale::into_inner)
-            };
-            return preference
-                .and_then(enabled)
-                .or_else(|| negotiated.and_then(enabled))
-                .unwrap_or_else(|| policy.default_locale.clone());
-        }
-        negotiated
-            .and_then(|locale| crate::RuntimeLocale::new(locale).ok())
-            .or_else(|| crate::RuntimeLocale::new(site_default).ok())
-            .map(crate::RuntimeLocale::into_inner)
-            .unwrap_or_else(|| PLATFORM_FALLBACK_LOCALE.to_string())
-    }
-}
+pub use crate::locale::{ChannelPublicationScope, SiteLocaleAdmission};
 
 impl<S: Send + Sync> FromRequestParts<S> for SiteLocaleAdmission {
     type Rejection = StatusCode;
@@ -100,32 +44,6 @@ impl<S: Send + Sync> FromRequestParts<S> for SiteLocaleAdmission {
             .get::<Self>()
             .cloned()
             .ok_or(StatusCode::INTERNAL_SERVER_ERROR)
-    }
-}
-
-#[cfg(test)]
-mod site_locale_admission_tests {
-    use super::SiteLocaleAdmission;
-
-    #[test]
-    fn public_locale_preferences_cannot_activate_a_disabled_language() {
-        let policy = SiteLocaleAdmission::new(["en", "ru"], "en".into());
-        assert_eq!(
-            SiteLocaleAdmission::resolve(Some(&policy), Some("fr"), Some("ru"), "en"),
-            "ru"
-        );
-        assert_eq!(
-            SiteLocaleAdmission::resolve(Some(&policy), Some("FR"), Some("fr"), "en"),
-            "en"
-        );
-        assert_eq!(
-            SiteLocaleAdmission::resolve(Some(&policy), Some("RU"), Some("en"), "en"),
-            "ru"
-        );
-        assert_eq!(
-            SiteLocaleAdmission::resolve(None, Some("fr"), Some("ru"), "en"),
-            "ru"
-        );
     }
 }
 

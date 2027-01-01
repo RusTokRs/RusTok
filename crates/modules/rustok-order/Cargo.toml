@@ -19,7 +19,7 @@ migrations = ["dep:async-trait", "dep:rustok-core", "dep:sea-orm-migration"]
 server = [
     "dep:flex-ports",
     "dep:rustok-order-ports",
-    "dep:rustok-tenant-ports",
+    "dep:rustok-channel-ports",
     "dep:tokio",
     "migrations",
     "dep:chrono",
@@ -43,7 +43,7 @@ server = [
 [dependencies]
 flex-ports = { workspace = true, optional = true }
 rustok-order-ports = { workspace = true, optional = true }
-rustok-tenant-ports = { workspace = true, optional = true }
+rustok-channel-ports = { workspace = true, optional = true }
 tokio = { workspace = true, optional = true }
 async-trait = { workspace = true, optional = true }
 chrono = { workspace = true, optional = true }
@@ -65,6 +65,7 @@ uuid = { workspace = true, optional = true }
 validator = { workspace = true, optional = true }
 
 [dev-dependencies]
+rustok-channel.workspace = true
 rustok-test-host.workspace = true
 flex = { workspace = true, features = ["attached"] }
 rustok-outbox.workspace = true

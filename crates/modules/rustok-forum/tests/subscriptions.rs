@@ -550,7 +550,7 @@ async fn topic_subscription_get_hides_denied_and_absent_topics_equally() {
     for id in [topic.id, Uuid::new_v4()] {
         let result = schema
             .execute(format!(
-                "mutation {{ clearForumTopicSubscription(tenantId: \"{tenant_id}\", topicId: \"{id}\") }}"
+                "mutation {{ clearForumTopicSubscription(topicId: \"{id}\") }}"
             ))
             .await;
         assert!(
@@ -655,7 +655,7 @@ async fn graphql_category_subscription_returns_post_write_flag_and_denies_hidden
     ] {
         let result = schema
             .execute(format!(
-                "mutation {{ {operation}(tenantId: \"{tenant_id}\", categoryId: \"{}\") \
+                "mutation {{ {operation}(categoryId: \"{}\") \
              {{ id name isSubscribed }} }}",
                 category.id,
             ))
@@ -686,8 +686,7 @@ async fn graphql_category_subscription_returns_post_write_flag_and_denies_hidden
         .expect("hide category from viewer");
     let result = schema
         .execute(format!(
-            "mutation {{ setForumCategorySubscription(tenantId: \"{tenant_id}\", \
-         categoryId: \"{}\") {{ id name isSubscribed }} }}",
+            "mutation {{ setForumCategorySubscription(categoryId: \"{}\") {{ id name isSubscribed }} }}",
             category.id,
         ))
         .await;

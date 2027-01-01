@@ -58,16 +58,17 @@ impl PagesQuery {
         let scope = storefront_assignment_scope(ctx, &[]).await?;
         let db = ctx.data::<DatabaseConnection>()?;
         let event_bus = ctx.data::<TransactionalEventBus>()?;
-        let locale = resolve_graphql_locale(ctx, locale.as_deref());
+        let locales = publication_locales(ctx, locale.as_deref())?;
         PageService::new(db.clone(), event_bus.clone())
             .with_homepage_channel_host(
                 ctx.data_opt::<GraphqlRuntimeInputs>()
                     .map(|inputs| inputs.host()),
             )
+            .with_publication_locales(&locales)
             .storefront_home_with_cache(
                 scope.tenant_id,
-                &locale,
-                &scope.default_locale,
+                locales.requested(),
+                locales.default_locale(),
                 scope.channel.as_ref(),
                 assigned_landing_cache(ctx),
             )
@@ -94,17 +95,18 @@ impl PagesQuery {
         let scope = storefront_assignment_scope(ctx, required).await?;
         let db = ctx.data::<DatabaseConnection>()?;
         let event_bus = ctx.data::<TransactionalEventBus>()?;
-        let locale = resolve_graphql_locale(ctx, locale.as_deref());
+        let locales = publication_locales(ctx, locale.as_deref())?;
         PageService::new(db.clone(), event_bus.clone())
             .with_homepage_channel_host(
                 ctx.data_opt::<GraphqlRuntimeInputs>()
                     .map(|inputs| inputs.host()),
             )
+            .with_publication_locales(&locales)
             .storefront_section_home_with_cache(
                 scope.tenant_id,
                 section,
-                &locale,
-                &scope.default_locale,
+                locales.requested(),
+                locales.default_locale(),
                 scope.channel.as_ref(),
                 assigned_landing_cache(ctx),
             )
@@ -122,16 +124,17 @@ impl PagesQuery {
         let scope = storefront_assignment_scope(ctx, &["commerce", "product"]).await?;
         let db = ctx.data::<DatabaseConnection>()?;
         let event_bus = ctx.data::<TransactionalEventBus>()?;
-        let locale = resolve_graphql_locale(ctx, locale.as_deref());
+        let locales = publication_locales(ctx, locale.as_deref())?;
         PageService::new(db.clone(), event_bus.clone())
             .with_homepage_channel_host(
                 ctx.data_opt::<GraphqlRuntimeInputs>()
                     .map(|inputs| inputs.host()),
             )
+            .with_publication_locales(&locales)
             .storefront_category_layout_with_cache(
                 scope.tenant_id,
-                &locale,
-                &scope.default_locale,
+                locales.requested(),
+                locales.default_locale(),
                 scope.channel.as_ref(),
                 assigned_landing_cache(ctx),
             )
@@ -160,19 +163,23 @@ impl PagesQuery {
         )?;
         let locale = resolve_graphql_locale(ctx, locale.as_deref());
 
-        let service = PageService::new(db.clone(), event_bus.clone());
+        let mut service = PageService::new(db.clone(), event_bus.clone());
+        let locale = if is_public_request(ctx) {
+            let locales = publication_locales(ctx, Some(&locale))?;
+            service = service.with_publication_locales(&locales);
+            locales.requested().to_owned()
+        } else {
+            locale
+        };
         let page = match service
-            .get_with_locale_fallback(
-                tenant_id,
-                security,
-                id,
-                &locale,
-                Some(tenant.default_locale.as_str()),
-            )
+            .get_with_locale_fallback(tenant_id, security, id, &locale, None)
             .await
         {
             Ok(page) => page,
             Err(crate::PagesError::PageNotFound(_)) => return Ok(None),
+            Err(error) if is_public_request(ctx) && error.is_publication_not_visible() => {
+                return Ok(None);
+            }
             // To a visitor an unpublished page does not exist; a permission error would
             // confirm that the id is taken.
             Err(crate::PagesError::Forbidden(_)) if is_public_request(ctx) => return Ok(None),
@@ -308,20 +315,22 @@ impl PagesQuery {
         let locale = resolve_graphql_locale(ctx, locale.as_deref());
 
         let service = PageService::new(db.clone(), event_bus.clone());
-        let fallback = Some(tenant.default_locale.as_str());
+        let fallback = None;
         let page = if can_read_non_public_pages(&security) {
             service
                 .get_by_slug_with_locale_fallback(tenant_id, security, &locale, &slug, fallback)
                 .await
         } else {
             let channel_slug = public_channel_slug(ctx);
+            let locales = publication_locales(ctx, Some(&locale))?;
             service
+                .with_publication_locales(&locales)
                 .get_public_by_slug_with_locale_fallback(
                     tenant_id,
                     security,
-                    &locale,
+                    locales.requested(),
                     &slug,
-                    fallback,
+                    Some(locales.default_locale()),
                     channel_slug.as_deref(),
                 )
                 .await
@@ -358,19 +367,8 @@ impl PagesQuery {
         });
 
         if is_public_request(ctx) {
-            // Mounted storefront requests use the negotiated locale. Detached
-            // callers without a request retain the tenant default.
-            let requested = filter
-                .locale
-                .as_deref()
-                .map(str::trim)
-                .filter(|locale| !locale.is_empty())
-                .or_else(|| {
-                    ctx.data_opt::<RequestContext>()
-                        .is_none()
-                        .then_some(tenant.default_locale.as_str())
-                });
-            let locale = resolve_graphql_locale(ctx, requested);
+            let locales = publication_locales(ctx, filter.locale.as_deref())?;
+            let locale = locales.requested().to_owned();
             return list_public_visible_pages(
                 db,
                 event_bus,
@@ -383,7 +381,7 @@ impl PagesQuery {
                     page: filter.page.unwrap_or(1),
                     per_page: filter.per_page.unwrap_or(20),
                 },
-                tenant.default_locale.as_str(),
+                &locales,
                 public_channel_slug(ctx).as_deref(),
             )
             .await;
@@ -561,7 +559,12 @@ pub(super) async fn published_landing(
     };
     let db = ctx.data::<DatabaseConnection>()?;
     let tenant = ctx.data::<TenantContext>()?;
+    let locales = publication_locales(ctx, Some(locale))?;
+    if !locales.admits(locale) {
+        return Ok(None);
+    }
     PageBuilderArtifactService::new(db.clone())
+        .with_publication_locales(Some(&locales))
         .with_cache(
             ctx.data_opt::<PagesGraphqlRuntimeData>()
                 .and_then(PagesGraphqlRuntimeData::cache)
@@ -571,7 +574,7 @@ pub(super) async fn published_landing(
             tenant.id,
             page.id,
             locale,
-            Some(tenant.default_locale.as_str()),
+            Some(locales.default_locale()),
             public_channel_slug(ctx).as_deref(),
         )
         .await
@@ -581,7 +584,6 @@ pub(super) async fn published_landing(
 
 struct StorefrontAssignmentScope {
     tenant_id: Uuid,
-    default_locale: String,
     channel: Option<crate::ChannelHomepageSelection>,
 }
 
@@ -635,11 +637,21 @@ async fn storefront_assignment_scope(
             slug,
             web_domain: web_target,
         });
-    Ok(StorefrontAssignmentScope {
-        tenant_id,
-        default_locale: tenant.default_locale.clone(),
-        channel,
-    })
+    Ok(StorefrontAssignmentScope { tenant_id, channel })
+}
+
+fn publication_locales(
+    ctx: &Context<'_>,
+    requested: Option<&str>,
+) -> Result<crate::PagePublicationLocales> {
+    crate::PagePublicationLocales::from_request(
+        ctx.data::<TenantContext>()?.id,
+        ctx.data_opt::<RequestContext>(),
+        ctx.data_opt::<rustok_api::ChannelContext>(),
+        ctx.data_opt::<rustok_channel_ports::ChannelLocaleProjection>(),
+        requested,
+    )
+    .map_err(map_pages_error)
 }
 
 fn assigned_landing_cache(ctx: &Context<'_>) -> Option<crate::PagesCacheReadRuntime> {
@@ -716,15 +728,15 @@ async fn list_public_visible_pages(
     event_bus: &TransactionalEventBus,
     tenant_id: Uuid,
     filter: crate::ListPagesFilter,
-    default_locale: &str,
+    locales: &crate::PagePublicationLocales,
     public_channel_slug: Option<&str>,
 ) -> Result<GqlPageList> {
-    let service = PageService::new(db.clone(), event_bus.clone());
+    let service = PageService::new(db.clone(), event_bus.clone()).with_publication_locales(locales);
     let (items, total) = service
         .list_public_visible_with_locale_fallback(
             tenant_id,
             filter,
-            Some(default_locale),
+            Some(locales.default_locale()),
             public_channel_slug,
         )
         .await

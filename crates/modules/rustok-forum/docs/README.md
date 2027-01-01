@@ -10,9 +10,9 @@ and its public reply documents.
 
 ## Storage binding
 
-The host admits the current project and caller before Forum votes and
-subscriptions. The GraphQL `tenantId` argument checks the admitted binding.
-REST subscription responses retain their published identity field.
+The host admits the current project and caller before dispatching Forum GraphQL
+operations. Resolvers use the admitted `StorageScope`. Clients send operation
+inputs and the shared transport handles routing and authentication.
 `VoteService`, `SubscriptionService`, both merge follow-up services and
 subscription reconciliation receive `rustok_api::StorageScope`.
 
@@ -91,6 +91,12 @@ subtree, lifecycle rows and invalidation. GraphQL accepts `categoryId` for
 archive and restore and `id` for delete. Archived routes and redirects become
 visible again after restore. A repeated archive or restore preserves the
 current state without publishing a new invalidation.
+
+The category owner uses `StorageScope` for selected reads, pagination, the tree,
+locale enumeration and hierarchy commands. Category membership, archive markers
+and topic policy rows use the platform partition. Taxonomy supplies the canonical
+parent, sibling order and localized copy through the selected owner port.
+The category tree writer serializes placement with lifecycle and policy changes.
 
 ### FORUM-21Q reply-branch fork owner
 

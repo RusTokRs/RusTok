@@ -91,7 +91,7 @@ impl CommerceShippingOptionReadRuntime {
     #[cfg(test)]
     pub fn cart_shipping_runtime(&self) -> rustok_cart::CartShippingRuntime {
         rustok_cart::CartShippingRuntime::new(self.shipping_option_read_port()).with_locale_policy(
-            Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+            Some(rustok_test_utils::locale_policy::fixture_channel_locale_policy()),
         )
     }
 }
@@ -154,7 +154,7 @@ pub(crate) fn native_cart_shipping_runtime(
 ) -> rustok_cart::CartShippingRuntime {
     rustok_cart::CartShippingRuntime::new(in_process_shipping_option_read_port(db))
         .with_locale_policy(Some(
-            rustok_test_utils::locale_policy::fixture_tenant_locale_policy(),
+            rustok_test_utils::locale_policy::fixture_channel_locale_policy(),
         ))
         .with_region_tax_policy(native_cart_region_tax_policy())
         .with_tax_calculation_port(rustok_tax::in_process_tax_calculation_port())
@@ -1032,27 +1032,27 @@ pub(crate) fn selected_channel_admission_port(ctx: &Context<'_>) -> Option<Chann
         .unwrap_or_else(|| ctx.data_opt::<ChannelAdmission>().cloned())
 }
 
-use rustok_api::StorefrontLanguages;
+use rustok_channel_ports::SharedChannelLocalePolicyPort;
 
 /// Use the host-selected storefront language policy.
 /// An explicit absent slot is authoritative; no native owner fallback.
-pub fn storefront_languages_from_host(
+pub fn channel_locales_from_host(
     host: &rustok_api::HostRuntimeContext,
-) -> Option<StorefrontLanguages> {
-    host.shared_get::<Option<StorefrontLanguages>>()
-        .unwrap_or_else(|| host.shared_get::<StorefrontLanguages>())
+) -> Option<SharedChannelLocalePolicyPort> {
+    host.shared_get::<Option<SharedChannelLocalePolicyPort>>()
+        .unwrap_or_else(|| host.shared_get::<SharedChannelLocalePolicyPort>())
 }
 
-pub(crate) fn selected_storefront_languages(ctx: &Context<'_>) -> Option<StorefrontLanguages> {
+pub(crate) fn selected_channel_locales(ctx: &Context<'_>) -> Option<SharedChannelLocalePolicyPort> {
     if let Some(data) = ctx.data_opt::<CommerceGraphqlRuntimeData>() {
-        return data.storefront_languages.clone();
+        return data.channel_locales.clone();
     }
     if let Some(inputs) = ctx.data_opt::<GraphqlRuntimeInputs>() {
-        return storefront_languages_from_host(inputs.host());
+        return channel_locales_from_host(inputs.host());
     }
-    ctx.data_opt::<Option<StorefrontLanguages>>()
+    ctx.data_opt::<Option<SharedChannelLocalePolicyPort>>()
         .cloned()
-        .unwrap_or_else(|| ctx.data_opt::<StorefrontLanguages>().cloned())
+        .unwrap_or_else(|| ctx.data_opt::<SharedChannelLocalePolicyPort>().cloned())
 }
 
 type RegionRead = Arc<dyn rustok_region_ports::RegionReadPort>;
@@ -1110,7 +1110,7 @@ pub struct CommerceGraphqlRuntimeData {
     cart_promotion_port: Option<SelectedCartPromotion>,
     cart_storefront_port: Arc<dyn CartStorefrontPort>,
     customer_read_port: Option<Arc<dyn rustok_customer_ports::CustomerReadPort>>,
-    storefront_languages: Option<StorefrontLanguages>,
+    channel_locales: Option<SharedChannelLocalePolicyPort>,
     region_read_port: Option<RegionRead>,
     stored_channel_admission: Option<ChannelAdmission>,
     payment_execution_port: Option<SelectedPaymentExecution>,
@@ -1254,7 +1254,7 @@ pub fn attach_schema_data(
         cart_promotion_port: selected_cart_promotion_from_host(inputs.host()),
         cart_storefront_port,
         customer_read_port: inputs.shared_get::<Arc<dyn rustok_customer_ports::CustomerReadPort>>(),
-        storefront_languages: storefront_languages_from_host(inputs.host()),
+        channel_locales: channel_locales_from_host(inputs.host()),
         region_read_port: selected_region_read_from_host(inputs.host()),
         stored_channel_admission: crate::storefront_channel::selected_channel_admission_from_host(
             inputs.host(),
@@ -1713,7 +1713,7 @@ mod product_port_selection_tests {
             events.clone(),
             Some(rustok_order::OrderServiceRuntime::new(
                 None,
-                Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+                Some(rustok_test_utils::locale_policy::fixture_channel_locale_policy()),
             )),
         );
         let post = rustok_order::in_process_order_post_order_command_port(db.clone(), events);
@@ -1755,7 +1755,7 @@ mod product_port_selection_tests {
             rustok_test_utils::mock_non_durable_event_bus(),
             Some(rustok_order::OrderServiceRuntime::new(
                 None,
-                Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+                Some(rustok_test_utils::locale_policy::fixture_channel_locale_policy()),
             )),
         );
         let host = rustok_api::HostRuntimeContext::new(db).with_shared_value(port.clone());
@@ -1796,7 +1796,7 @@ mod product_port_selection_tests {
             events.clone(),
             Some(rustok_order::OrderServiceRuntime::new(
                 None,
-                Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+                Some(rustok_test_utils::locale_policy::fixture_channel_locale_policy()),
             )),
         );
         let mut binding = rustok_order_ports::OrderCommerceBinding::default();
@@ -1829,7 +1829,7 @@ mod product_port_selection_tests {
             events.clone(),
             Some(rustok_order::OrderServiceRuntime::new(
                 None,
-                Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+                Some(rustok_test_utils::locale_policy::fixture_channel_locale_policy()),
             )),
         );
         let mut binding = rustok_order_ports::OrderCommerceBinding::default();
@@ -1863,7 +1863,7 @@ mod product_port_selection_tests {
             events.clone(),
             Some(rustok_order::OrderServiceRuntime::new(
                 None,
-                Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+                Some(rustok_test_utils::locale_policy::fixture_channel_locale_policy()),
             )),
         );
         let mut binding = rustok_order_ports::OrderCommerceBinding::default();

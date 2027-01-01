@@ -7,6 +7,7 @@ use rustok_forum::{
 };
 use rustok_outbox::OutboxModule;
 use rustok_taxonomy::TaxonomyModule;
+use sea_orm::TransactionTrait;
 use sea_orm::{
     ActiveModelTrait, ActiveValue::Set, ConnectOptions, ConnectionTrait, Database,
     DatabaseConnection,
@@ -112,7 +113,11 @@ async fn authenticated_visibility_inherits_and_cannot_be_broadened() {
         rustok_distribution::in_process_forum_taxonomy_port(db.clone()),
     );
     let default_policy = service
-        .get(tenant_id, grandchild, reader.clone())
+        .get(
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+            grandchild,
+            reader.clone(),
+        )
         .await
         .expect("missing overrides should resolve to public");
     assert_eq!(
@@ -124,7 +129,7 @@ async fn authenticated_visibility_inherits_and_cannot_be_broadened() {
 
     let child_policy = service
         .set(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             child,
             admin.clone(),
             SetForumCategoryVisibilityPolicyInput {
@@ -140,7 +145,11 @@ async fn authenticated_visibility_inherits_and_cannot_be_broadened() {
     assert_eq!(child_policy.effective_from_category_id, Some(child));
 
     let inherited = service
-        .get(tenant_id, grandchild, reader.clone())
+        .get(
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+            grandchild,
+            reader.clone(),
+        )
         .await
         .expect("grandchild should inherit the authenticated floor");
     assert_eq!(
@@ -151,7 +160,11 @@ async fn authenticated_visibility_inherits_and_cannot_be_broadened() {
     assert_eq!(inherited.effective_from_category_id, Some(child));
 
     let sibling_policy = service
-        .get(tenant_id, sibling, reader.clone())
+        .get(
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+            sibling,
+            reader.clone(),
+        )
         .await
         .expect("unrelated sibling should remain public");
     assert_eq!(
@@ -161,7 +174,7 @@ async fn authenticated_visibility_inherits_and_cannot_be_broadened() {
 
     let broaden_error = service
         .set(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             grandchild,
             admin.clone(),
             SetForumCategoryVisibilityPolicyInput {
@@ -187,7 +200,11 @@ async fn authenticated_visibility_inherits_and_cannot_be_broadened() {
         .await
         .expect("topic placement policy should update independently");
     let preserved = service
-        .get(tenant_id, child, reader.clone())
+        .get(
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+            child,
+            reader.clone(),
+        )
         .await
         .expect("topic policy write must preserve visibility");
     assert_eq!(
@@ -197,7 +214,7 @@ async fn authenticated_visibility_inherits_and_cannot_be_broadened() {
 
     service
         .set(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             child,
             admin.clone(),
             SetForumCategoryVisibilityPolicyInput {
@@ -208,7 +225,11 @@ async fn authenticated_visibility_inherits_and_cannot_be_broadened() {
         .expect("local override may clear beneath a public parent");
     assert_eq!(
         service
-            .get(tenant_id, grandchild, reader.clone())
+            .get(
+                rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+                grandchild,
+                reader.clone()
+            )
             .await
             .expect("cleared subtree should become public")
             .effective_visibility,
@@ -217,7 +238,7 @@ async fn authenticated_visibility_inherits_and_cannot_be_broadened() {
 
     service
         .set(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             root,
             admin.clone(),
             SetForumCategoryVisibilityPolicyInput {
@@ -227,7 +248,11 @@ async fn authenticated_visibility_inherits_and_cannot_be_broadened() {
         .await
         .expect("root should narrow the entire hierarchy");
     let root_inherited = service
-        .get(tenant_id, grandchild, reader.clone())
+        .get(
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+            grandchild,
+            reader.clone(),
+        )
         .await
         .expect("root floor should propagate");
     assert_eq!(root_inherited.effective_from_category_id, Some(root));
@@ -239,7 +264,7 @@ async fn authenticated_visibility_inherits_and_cannot_be_broadened() {
     assert!(
         service
             .set(
-                tenant_id,
+                rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
                 child,
                 admin.clone(),
                 SetForumCategoryVisibilityPolicyInput {
@@ -249,17 +274,30 @@ async fn authenticated_visibility_inherits_and_cannot_be_broadened() {
             .await
             .is_err()
     );
-    assert!(service.get(tenant_id, foreign, reader).await.is_err());
+    assert!(
+        service
+            .get(
+                rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+                foreign,
+                reader
+            )
+            .await
+            .is_err()
+    );
 
-    let direct_public_override = forum_category_policy::ActiveModel {
-        category_id: Set(sibling),
-        tenant_id: Set(tenant_id),
-        allows_topics: Set(true),
-        visibility_override: Set(Some(ForumCategoryVisibility::Public)),
-        updated_at: Set(Utc::now().into()),
-    }
-    .insert(&db)
-    .await
-    .expect_err("database must reject a broadening public override");
+    let policy_tx = db.begin().await.unwrap();
+    let direct_public_override = rustok_api::StorageScope::try_from(tenant_id)
+        .unwrap()
+        .insert_on::<forum_category_policy::Entity>(
+            &policy_tx,
+            [forum_category_policy::Model {
+                category_id: sibling,
+                allows_topics: true,
+                visibility_override: Some(ForumCategoryVisibility::Public),
+                updated_at: Utc::now().into(),
+            }],
+        )
+        .await
+        .expect_err("database must reject a broadening public override");
     assert!(direct_public_override.to_string().contains("must narrow"));
 }

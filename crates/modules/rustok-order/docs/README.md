@@ -2,14 +2,19 @@
 
 `rustok-order` is the default order submodule of the `ecommerce` family.
 
-Saved language snapshots take precedence for lifecycle projections. For
-missing snapshots and context-free reads, Order uses the selected Tenant
-locale-policy projection on the existing transaction. Fresh Order creation
-requires the selected Tenant authoring fence and a canonical enabled language
-before schema/row writes. Missing, foreign or malformed authority cannot
-authorize a new order or fabricate a default. Explicit contextual read
-requests retain their supplied locale and fallback; historical receipts and
-stored values are not rewritten when the language policy changes.
+[Channel-owned language policy](../../../../DECISIONS/2027-01-01-channel-owned-language-policy.md) separates publication language from storage admission.
+Fresh directly scoped Order creation pins the active physical namespace and
+the exact selected Channel language configuration in the same transaction.
+Independent creation accepts a canonical locale or the neutral platform seed,
+without requiring a language provider. Receipt-bound checkout creation
+consumes the immutable Cart language already bound to the request identity,
+not the current Channel policy. The canonical saved language is materialized
+with the Order snapshot and its localized line titles. Context-free reads
+and lifecycle transitions use that saved language; contextual reads preserve
+the caller's explicit locale and fallback. Withdrawal or a policy edit does
+not reauthorize or rewrite existing checkout evidence. Order depends only
+on the portable Channel language transaction contract, not Tenant or native
+Channel in its normal/build graph.
 
 ## Purpose
 

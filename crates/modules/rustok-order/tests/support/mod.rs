@@ -156,3 +156,10 @@ async fn create_entity_table(
         .await
         .expect("failed to create order test table");
 }
+
+/// Seed the real physical namespace, independently of language configuration.
+pub async fn seed_project(db: &DatabaseConnection, id: uuid::Uuid) {
+    rustok_test_host::insert_project(db, id, "Order fixture", &format!("order-{id}"), "en", None)
+        .await
+        .unwrap();
+}

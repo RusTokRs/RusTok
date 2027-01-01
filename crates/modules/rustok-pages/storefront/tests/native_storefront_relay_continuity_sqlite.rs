@@ -306,7 +306,7 @@ async fn reviewed_node_published_relay_preserves_the_immutable_artifact_cache() 
     let tenant = tenant_context(tenant_id);
     let channel = channel_context(&web);
 
-    let before_published_delivery = call_storefront(&app, &tenant, &channel).await?;
+    let before_published_delivery = call_storefront(&app, &tenant, &channel, "en").await?;
     assert_eq!(before_published_delivery.status, StatusCode::OK);
     assert_published_landing(&before_published_delivery.body, &fixture)?;
     let old_cache = cache.snapshot();
@@ -368,7 +368,7 @@ async fn reviewed_node_published_relay_preserves_the_immutable_artifact_cache() 
     assert!(after_published.keys.contains(&old_key));
     assert_eq!(after_published.put_keys.len(), 1);
 
-    let after_rotation = call_storefront(&app, &tenant, &channel).await?;
+    let after_rotation = call_storefront(&app, &tenant, &channel, "en").await?;
     assert_eq!(after_rotation.status, StatusCode::OK);
     assert_eq!(after_rotation.body, before_published_delivery.body);
     assert_published_landing(&after_rotation.body, &fixture)?;
@@ -381,6 +381,16 @@ async fn reviewed_node_published_relay_preserves_the_immutable_artifact_cache() 
     assert_eq!(metrics.success_total, 3);
     assert_eq!(metrics.failure_total, 0);
     assert_eq!(metrics.processed_total, 3);
+    let disabled = call_storefront(&app, &tenant, &channel, "en-GB").await?;
+    assert_eq!(disabled.status, StatusCode::OK);
+    let payload: serde_json::Value = serde_json::from_str(&disabled.body)?;
+    assert!(payload["selected_page"].is_null());
+    assert_eq!(payload["pages"]["total"], 0);
+    assert_eq!(
+        cache.snapshot().get_keys,
+        cached.get_keys,
+        "disabled language does not access cached HTML"
+    );
     Ok(())
 }
 
@@ -411,6 +421,7 @@ async fn call_storefront(
     app: &Router,
     tenant: &TenantContext,
     channel: &ChannelContext,
+    enabled_locale: &str,
 ) -> TestResult<ServerFnResponse> {
     let mut request = Request::builder()
         .method(Method::POST)
@@ -424,6 +435,17 @@ async fn call_storefront(
     request
         .extensions_mut()
         .insert(ChannelContextExtension(channel.clone()));
+    request
+        .extensions_mut()
+        .insert(rustok_channel_ports::ChannelLocaleProjection {
+            tenant_id: tenant.id,
+            channel_id: channel.id,
+            slug: channel.slug.clone(),
+            is_active: channel.is_active,
+            configuration: rustok_channel_ports::ChannelLocaleConfiguration::initial(
+                rustok_api::RuntimeLocale::new(enabled_locale)?,
+            ),
+        });
 
     let response = app.clone().oneshot(request).await?;
     let status = response.status();

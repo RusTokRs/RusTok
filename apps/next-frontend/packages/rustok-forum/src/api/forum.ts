@@ -155,8 +155,8 @@ export interface CreateForumTopicWithQuotesInput {
 }
 
 const STOREFRONT_CATEGORIES_QUERY = `
-  query StorefrontForumCategories($tenantId: UUID, $locale: String, $pagination: PaginationInput) {
-    forumStorefrontCategories(tenantId: $tenantId, locale: $locale, pagination: $pagination) {
+  query StorefrontForumCategories($locale: String, $pagination: PaginationInput) {
+    forumStorefrontCategories(locale: $locale, pagination: $pagination) {
       pageInfo { totalCount }
       items {
         id effectiveLocale name slug description icon color imageUrl coverUrl parentId topicCount replyCount
@@ -166,8 +166,8 @@ const STOREFRONT_CATEGORIES_QUERY = `
 `;
 
 const STOREFRONT_TOPICS_QUERY = `
-  query StorefrontForumAudienceTopics($tenantId: UUID, $categoryId: UUID, $locale: String, $after: String, $perPage: Int, $search: String, $order: ForumTopicListOrder, $solvedOnly: Boolean!, $tagId: UUID) {
-    forumStorefrontAudienceTopics(tenantId: $tenantId, categoryId: $categoryId, locale: $locale, after: $after, perPage: $perPage, search: $search, order: $order, solvedOnly: $solvedOnly, tagId: $tagId) {
+  query StorefrontForumAudienceTopics($categoryId: UUID, $locale: String, $after: String, $perPage: Int, $search: String, $order: ForumTopicListOrder, $solvedOnly: Boolean!, $tagId: UUID) {
+    forumStorefrontAudienceTopics(categoryId: $categoryId, locale: $locale, after: $after, perPage: $perPage, search: $search, order: $order, solvedOnly: $solvedOnly, tagId: $tagId) {
       nextCursor
       items {
         id coverUrl effectiveLocale categoryId authorId title slug status isPinned isLocked replyCount createdAt solutionReplyId voteScore tagTerms { id name }
@@ -177,8 +177,8 @@ const STOREFRONT_TOPICS_QUERY = `
 `;
 
 const STOREFRONT_UNREAD_TOPICS_QUERY = `
-  query StorefrontForumUnreadTopics($tenantId: UUID, $categoryId: UUID, $locale: String, $after: String, $limit: Int, $search: String, $order: ForumTopicListOrder, $solvedOnly: Boolean!, $tagId: UUID) {
-    forumStorefrontUnreadTopics(tenantId: $tenantId, categoryId: $categoryId, locale: $locale, after: $after, limit: $limit, unreadOnly: true, search: $search, order: $order, solvedOnly: $solvedOnly, tagId: $tagId) {
+  query StorefrontForumUnreadTopics($categoryId: UUID, $locale: String, $after: String, $limit: Int, $search: String, $order: ForumTopicListOrder, $solvedOnly: Boolean!, $tagId: UUID) {
+    forumStorefrontUnreadTopics(categoryId: $categoryId, locale: $locale, after: $after, limit: $limit, unreadOnly: true, search: $search, order: $order, solvedOnly: $solvedOnly, tagId: $tagId) {
       nextCursor
       items {
         id coverUrl effectiveLocale categoryId authorId title slug status isPinned isLocked replyCount createdAt
@@ -189,8 +189,8 @@ const STOREFRONT_UNREAD_TOPICS_QUERY = `
 `;
 
 const STOREFRONT_TOPIC_QUERY = `
-  query StorefrontForumTopic($tenantId: UUID, $id: UUID!, $locale: String) {
-    forumStorefrontAudienceTopic(tenantId: $tenantId, id: $id, locale: $locale) {
+  query StorefrontForumTopic($id: UUID!, $locale: String) {
+    forumStorefrontAudienceTopic(id: $id, locale: $locale) {
       id quoteRevisionId savedQuotes { targetKind targetId revisionId locale } effectiveLocale availableLocales categoryId authorId title slug
       body { document html }
       bodyPlainText status tagTerms { id name } isPinned isLocked replyCount solutionReplyId canManageSolution createdAt updatedAt canManageCover coverUrl
@@ -199,8 +199,8 @@ const STOREFRONT_TOPIC_QUERY = `
 `;
 
 const STOREFRONT_REPLIES_QUERY = `
-  query StorefrontForumReplies($tenantId: UUID, $topicId: UUID!, $locale: String, $after: String, $perPage: Int) {
-    forumStorefrontReplies(tenantId: $tenantId, topicId: $topicId, locale: $locale, after: $after, perPage: $perPage) {
+  query StorefrontForumReplies($topicId: UUID!, $locale: String, $after: String, $perPage: Int) {
+    forumStorefrontReplies(topicId: $topicId, locale: $locale, after: $after, perPage: $perPage) {
       nextCursor
       items {
         id quoteRevisionId savedQuotes { targetKind targetId revisionId locale } effectiveLocale topicId authorId
@@ -212,8 +212,8 @@ const STOREFRONT_REPLIES_QUERY = `
 `;
 
 const STOREFRONT_QUOTE_CONTENT_QUERY = `
-  query StorefrontForumQuoteContent($tenantId: UUID, $targetKind: GqlForumQuoteTargetKind!, $targetId: UUID!, $revisionId: String!, $locale: String!) {
-    forumQuoteContent(tenantId: $tenantId, targetKind: $targetKind, targetId: $targetId, revisionId: $revisionId, locale: $locale) {
+  query StorefrontForumQuoteContent($targetKind: GqlForumQuoteTargetKind!, $targetId: UUID!, $revisionId: String!, $locale: String!) {
+    forumQuoteContent(targetKind: $targetKind, targetId: $targetId, revisionId: $revisionId, locale: $locale) {
       targetKind targetId revisionId locale title contentPlainText content contentHtml
     }
   }
@@ -234,16 +234,16 @@ const STOREFRONT_MEMBER_CARDS_QUERY = `
 `;
 
 const MARK_TOPIC_READ_MUTATION = `
-  mutation MarkStorefrontForumTopicRead($tenantId: UUID, $topicId: UUID!, $locale: String) {
-    markForumStorefrontTopicRead(tenantId: $tenantId, topicId: $topicId, locale: $locale) {
+  mutation MarkStorefrontForumTopicRead($topicId: UUID!, $locale: String) {
+    markForumStorefrontTopicRead(topicId: $topicId, locale: $locale) {
       topicId
     }
   }
 `;
 
 const CREATE_REPLY_MUTATION = `
-  mutation CreateForumReplyWithQuotes($tenantId: UUID, $topicId: UUID!, $input: CreateForumReplyWithQuotesInput!) {
-    createForumReplyWithQuotes(tenantId: $tenantId, topicId: $topicId, input: $input) {
+  mutation CreateForumReplyWithQuotes($topicId: UUID!, $input: CreateForumReplyWithQuotesInput!) {
+    createForumReplyWithQuotes(topicId: $topicId, input: $input) {
       id quoteRevisionId savedQuotes { targetKind targetId revisionId locale } effectiveLocale topicId authorId
       content { document html }
       contentPlainText status parentReplyId isSolution createdAt updatedAt
@@ -252,8 +252,8 @@ const CREATE_REPLY_MUTATION = `
 `;
 
 const CREATE_TOPIC_MUTATION = `
-  mutation CreateForumTopicWithQuotes($tenantId: UUID, $input: CreateForumTopicWithQuotesInput!) {
-    createForumTopicWithQuotes(tenantId: $tenantId, input: $input) {
+  mutation CreateForumTopicWithQuotes($input: CreateForumTopicWithQuotesInput!) {
+    createForumTopicWithQuotes(input: $input) {
       id effectiveLocale categoryId authorId title slug status isPinned isLocked replyCount createdAt updatedAt tagTerms { id name }
     }
   }
@@ -273,7 +273,6 @@ function assertGraphqlResult(operation: string, result: GraphqlResponse<unknown>
 }
 
 export async function fetchStorefrontCategories(options: {
-  tenantId?: string;
   tenantSlug?: string;
   token?: string;
   locale?: string;
@@ -287,7 +286,7 @@ export async function fetchStorefrontCategories(options: {
     tenant: options.tenantSlug,
     token: options.token,
     variables: {
-      tenantId: options.tenantId,
+
       locale: options.locale,
       pagination: {
         offset: options.offset ?? 0,
@@ -303,7 +302,6 @@ export async function fetchStorefrontCategories(options: {
 
 /** Load the complete bounded, audience-visible category tree for navigation and posting. */
 export async function fetchAllStorefrontCategories(options: {
-  tenantId?: string;
   tenantSlug?: string;
   token?: string;
   locale?: string;
@@ -314,7 +312,6 @@ export async function fetchAllStorefrontCategories(options: {
 }
 
 export async function fetchStorefrontTopics(options: {
-  tenantId?: string;
   tenantSlug?: string;
   token?: string;
   categoryId?: string;
@@ -334,7 +331,7 @@ export async function fetchStorefrontTopics(options: {
     tenant: options.tenantSlug,
     token: options.token,
     variables: {
-      tenantId: options.tenantId,
+
       categoryId: options.categoryId,
       search: options.search,
       order: options.order,
@@ -358,7 +355,6 @@ export async function fetchStorefrontTopics(options: {
 
 /** Read-state is an authenticated owner page, not a filter of the public feed. */
 export async function fetchStorefrontUnreadTopics(options: {
-  tenantId?: string;
   tenantSlug?: string;
   token: string;
   categoryId?: string;
@@ -377,7 +373,7 @@ export async function fetchStorefrontUnreadTopics(options: {
     tenant: options.tenantSlug,
     token: options.token,
     variables: {
-      tenantId: options.tenantId,
+
       categoryId: options.categoryId,
       search: options.search,
       order: options.order,
@@ -394,7 +390,6 @@ export async function fetchStorefrontUnreadTopics(options: {
 }
 
 export async function fetchStorefrontTopic(options: {
-  tenantId?: string;
   tenantSlug?: string;
   token?: string;
   topicId: string;
@@ -407,7 +402,7 @@ export async function fetchStorefrontTopic(options: {
     tenant: options.tenantSlug,
     token: options.token,
     variables: {
-      tenantId: options.tenantId,
+
       id: options.topicId,
       locale: options.locale,
     },
@@ -418,7 +413,6 @@ export async function fetchStorefrontTopic(options: {
 }
 
 export async function fetchStorefrontReplies(options: {
-  tenantId?: string;
   tenantSlug?: string;
   token?: string;
   topicId: string;
@@ -434,7 +428,7 @@ export async function fetchStorefrontReplies(options: {
     tenant: options.tenantSlug,
     token: options.token,
     variables: {
-      tenantId: options.tenantId,
+
       topicId: options.topicId,
       locale: options.locale,
       after: options.after ?? null,
@@ -453,7 +447,6 @@ export async function fetchStorefrontReplies(options: {
 }
 
 export async function fetchStorefrontQuoteContent(options: {
-  tenantId?: string;
   tenantSlug?: string;
   token?: string;
   targetKind: "TOPIC" | "REPLY";
@@ -468,7 +461,7 @@ export async function fetchStorefrontQuoteContent(options: {
     tenant: options.tenantSlug,
     token: options.token,
     variables: {
-      tenantId: options.tenantId,
+
       targetKind: options.targetKind,
       targetId: options.targetId,
       revisionId: options.revisionId,
@@ -482,7 +475,7 @@ export async function fetchStorefrontQuoteContent(options: {
 /** Open only a saved reference, never a current revision or route locale. */
 export async function fetchSavedForumQuote(
   reference: ForumSavedQuoteReference,
-  context: { tenantId?: string; tenantSlug?: string; token?: string },
+  context: { tenantSlug?: string; token?: string },
 ): Promise<{ title: string | null; locale: string; view: RichTextView } | null> {
   if (
     (reference.targetKind !== "topic" && reference.targetKind !== "reply") ||
@@ -543,7 +536,6 @@ export async function fetchForumMemberCards(options: {
 }
 
 export async function changeForumTopicSolution(options: {
-  tenantId?: string;
   tenantSlug?: string;
   token: string;
   topicId: string;
@@ -552,16 +544,16 @@ export async function changeForumTopicSolution(options: {
 }): Promise<boolean> {
   const result = await storefrontGraphql<{ applied: boolean }>({
     query: options.clear
-      ? `mutation StorefrontRemoveForumAnswer($tenantId: UUID, $topicId: UUID!, $replyId: UUID!) {
-          applied: clearForumTopicSolution(tenantId: $tenantId, topicId: $topicId, expectedReplyId: $replyId)
+      ? `mutation StorefrontRemoveForumAnswer($topicId: UUID!, $replyId: UUID!) {
+          applied: clearForumTopicSolution(topicId: $topicId, expectedReplyId: $replyId)
         }`
-      : `mutation StorefrontAcceptForumAnswer($tenantId: UUID, $topicId: UUID!, $replyId: UUID!) {
-          applied: markForumTopicSolution(tenantId: $tenantId, topicId: $topicId, replyId: $replyId)
+      : `mutation StorefrontAcceptForumAnswer($topicId: UUID!, $replyId: UUID!) {
+          applied: markForumTopicSolution(topicId: $topicId, replyId: $replyId)
         }`,
     tenant: options.tenantSlug,
     token: options.token,
     variables: {
-      tenantId: options.tenantId,
+
       topicId: options.topicId,
       replyId: options.replyId,
     },
@@ -574,7 +566,6 @@ export async function changeForumTopicSolution(options: {
 }
 
 export async function markForumTopicRead(options: {
-  tenantId?: string;
   tenantSlug?: string;
   token: string;
   topicId: string;
@@ -585,7 +576,7 @@ export async function markForumTopicRead(options: {
     tenant: options.tenantSlug,
     token: options.token,
     variables: {
-      tenantId: options.tenantId,
+
       topicId: options.topicId,
       locale: options.locale,
     },
@@ -594,7 +585,6 @@ export async function markForumTopicRead(options: {
 }
 
 export async function createForumReply(options: {
-  tenantId?: string;
   tenantSlug?: string;
   token: string;
   topicId: string;
@@ -607,7 +597,7 @@ export async function createForumReply(options: {
     tenant: options.tenantSlug,
     token: options.token,
     variables: {
-      tenantId: options.tenantId,
+
       topicId: options.topicId,
       input: options.input,
     },
@@ -618,7 +608,6 @@ export async function createForumReply(options: {
 }
 
 export async function createForumTopic(options: {
-  tenantId?: string;
   tenantSlug?: string;
   token: string;
   input: CreateForumTopicWithQuotesInput;
@@ -630,7 +619,7 @@ export async function createForumTopic(options: {
     tenant: options.tenantSlug,
     token: options.token,
     variables: {
-      tenantId: options.tenantId,
+
       input: options.input,
     },
   });

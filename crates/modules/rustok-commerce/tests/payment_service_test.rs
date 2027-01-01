@@ -9,9 +9,19 @@ use uuid::Uuid;
 
 mod support;
 
-async fn setup() -> (CartService, PaymentService) {
+async fn setup(tenant_id: Uuid) -> (CartService, PaymentService) {
     let db = setup_test_db().await;
     support::ensure_commerce_schema(&db).await;
+    rustok_test_host::insert_project(
+        &db,
+        tenant_id,
+        "Payment fixture",
+        &format!("payment-{tenant_id}"),
+        "en",
+        None,
+    )
+    .await
+    .unwrap();
     (
         crate::support::native_cart_shipping_runtime(db.clone()).cart_service(db.clone()),
         PaymentService::new(db),
@@ -20,8 +30,8 @@ async fn setup() -> (CartService, PaymentService) {
 
 #[tokio::test]
 async fn payment_collection_reuse_by_cart_matches_storefront_retry_semantics() {
-    let (cart_service, payment_service) = setup().await;
     let tenant_id = Uuid::new_v4();
+    let (cart_service, payment_service) = setup(tenant_id).await;
 
     let cart = cart_service
         .create_cart(

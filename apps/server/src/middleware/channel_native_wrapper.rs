@@ -24,6 +24,7 @@ const NATIVE_CHANNEL_MUTATION_PATHS: &[&str] = &[
     "/api/fn/channel/create-channel",
     "/api/fn/channel/set-default",
     "/api/fn/channel/update-channel",
+    "/api/fn/channel/replace-locale-policy",
     "/api/fn/channel/set-active",
     "/api/fn/channel/delete-channel",
     "/api/fn/channel/create-target",
@@ -83,6 +84,9 @@ mod wrapper_tests {
     #[test]
     fn matcher_accepts_only_channel_mutation_server_functions() {
         assert!(is_native_channel_mutation("/api/fn/channel/create-channel"));
+        assert!(is_native_channel_mutation(
+            "/api/fn/channel/replace-locale-policy"
+        ));
         assert!(is_native_channel_mutation(
             "/api/fn/channel/delete-resolution-rule"
         ));

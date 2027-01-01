@@ -78,7 +78,11 @@ impl SeoService {
                 &self.target_runtime(),
                 SeoTargetLoadRequest {
                     tenant_id: tenant.id,
-                    default_locale: tenant.default_locale.as_str(),
+                    default_locale: if matches!(scope, SeoTargetLoadScope::PublicRoute) {
+                        self.delivery_default()
+                    } else {
+                        tenant.default_locale.as_str()
+                    },
                     locale,
                     target_id,
                     scope,
@@ -93,18 +97,42 @@ impl SeoService {
                 ))
             })?;
 
-        Ok(match record {
-            Some(record) => Some(
-                map_loaded_target_record(
-                    record,
-                    tenant.id,
-                    locale,
-                    self.media_asset_read_port.as_deref(),
-                )
-                .await,
-            ),
-            None => None,
-        })
+        let Some(record) =
+            record.and_then(|record| self.admit_target_record(scope, locale, record))
+        else {
+            return Ok(None);
+        };
+        Ok(Some(
+            map_loaded_target_record(
+                record,
+                tenant.id,
+                locale,
+                self.media_asset_read_port.as_deref(),
+            )
+            .await,
+        ))
+    }
+
+    fn admit_target_record(
+        &self,
+        scope: SeoTargetLoadScope,
+        locale: &str,
+        mut record: SeoLoadedTargetRecord,
+    ) -> Option<SeoLoadedTargetRecord> {
+        if matches!(scope, SeoTargetLoadScope::PublicRoute)
+            && let Some(policy) = &self.publication
+        {
+            if !policy
+                .exact_candidates(locale)
+                .contains(&record.effective_locale)
+            {
+                return None;
+            }
+            record
+                .alternates
+                .retain(|alternate| policy.admits(&alternate.locale));
+        }
+        Some(record)
     }
 
     /// Batched counterpart of [`Self::load_target_state_with_scope`]: one provider
@@ -140,7 +168,11 @@ impl SeoService {
                 &self.target_runtime(),
                 SeoTargetLoadTargetsRequest {
                     tenant_id: tenant.id,
-                    default_locale: tenant.default_locale.as_str(),
+                    default_locale: if matches!(scope, SeoTargetLoadScope::PublicRoute) {
+                        self.delivery_default()
+                    } else {
+                        tenant.default_locale.as_str()
+                    },
                     locale,
                     target_ids,
                     scope,
@@ -157,7 +189,9 @@ impl SeoService {
 
         let mut states = HashMap::with_capacity(records.len());
         for (target_id, record) in records {
-            if let Some(record) = record {
+            if let Some(record) =
+                record.and_then(|record| self.admit_target_record(scope, locale, record))
+            {
                 states.insert(
                     target_id,
                     map_loaded_target_record(
@@ -176,6 +210,7 @@ impl SeoService {
     pub(super) fn target_runtime(&self) -> SeoTargetRuntimeContext {
         SeoTargetRuntimeContext {
             runtime_extensions: self.runtime_extensions.clone(),
+            publication: self.publication.clone(),
             db: self.db.clone(),
             event_bus: self.event_bus.clone(),
             static_settings_reader: self.static_settings_reader.clone(),

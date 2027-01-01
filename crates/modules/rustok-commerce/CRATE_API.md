@@ -62,7 +62,7 @@
   projection from the Region owner inside the Cart transaction. Commerce
   fixtures apply Region migrations and create records through the owner service.
 - `StoreContextService` remains in `rustok-commerce` as the umbrella policy layer that resolves
-  region, currency and language context through Region and `rustok_api::StorefrontLanguages`.
+  region, currency and language context through Region and `rustok_channel_ports::SharedChannelLocalePolicyPort`.
 - `graphql`, `controllers`, and `state_machine` remain in `rustok-commerce` under explicit module paths.
 - `migrations()` exposes only umbrella-owned migrations that still remain in `rustok-commerce`.
   Product, pricing, and inventory migrations stay owned by their dedicated submodules.

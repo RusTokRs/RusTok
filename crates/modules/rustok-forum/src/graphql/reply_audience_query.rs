@@ -1,6 +1,6 @@
 use async_graphql::{Context, Object, Result};
 use rustok_api::{
-    AuthContext, Permission, RequestContext, TenantContext,
+    AuthContext, Permission, RequestContext,
     graphql::{require_module_enabled, resolve_graphql_locale},
 };
 use rustok_core::events::TransactionalEventBus;
@@ -30,7 +30,6 @@ impl ForumReplyAudienceQuery {
     async fn forum_audience_replies(
         &self,
         ctx: &Context<'_>,
-        tenant_id: Option<Uuid>,
         topic_id: Uuid,
         locale: Option<String>,
         after: Option<String>,
@@ -44,8 +43,8 @@ impl ForumReplyAudienceQuery {
         )?;
         let db = ctx.data::<DatabaseConnection>()?;
         let event_bus = ctx.data::<TransactionalEventBus>()?;
-        let tenant = ctx.data::<TenantContext>()?;
-        let tenant_id = super::resolve_tenant_scope(tenant, tenant_id)?;
+        let (storage, default_locale) = rustok_api::StorageScope::graphql(ctx, None)?;
+        let tenant_id = storage.for_adapter();
         let locale = resolve_graphql_locale(ctx, locale.as_deref());
         let requested_limit = per_page.map(|value| value.max(0) as u64);
         let context = reply_read_audience_port_context(
@@ -75,7 +74,7 @@ impl ForumReplyAudienceQuery {
                     after,
                     per_page,
                 },
-                Some(tenant.default_locale.as_str()),
+                Some(default_locale),
                 None,
             )
             .await?;
@@ -110,7 +109,7 @@ impl ForumReplyAudienceQuery {
         &self,
         ctx: &Context<'_>,
         topic_id: Uuid,
-        tenant_id: Option<Uuid>,
+
         locale: Option<String>,
         after: Option<String>,
         per_page: Option<i32>,
@@ -119,8 +118,8 @@ impl ForumReplyAudienceQuery {
         super::require_public_forum_channel_enabled(ctx).await?;
         let db = ctx.data::<DatabaseConnection>()?;
         let event_bus = ctx.data::<TransactionalEventBus>()?;
-        let tenant = ctx.data::<TenantContext>()?;
-        let tenant_id = super::resolve_tenant_scope(tenant, tenant_id)?;
+        let (storage, default_locale) = rustok_api::StorageScope::graphql(ctx, None)?;
+        let tenant_id = storage.for_adapter();
         let locale = resolve_graphql_locale(ctx, locale.as_deref());
         let requested_limit = per_page.map(|value| value.max(0) as u64);
         let runtime = super::forum_graphql_runtime(ctx);
@@ -152,7 +151,7 @@ impl ForumReplyAudienceQuery {
                     context,
                     topic_id,
                     filter,
-                    Some(tenant.default_locale.as_str()),
+                    Some(default_locale),
                     Some(&PUBLIC_REPLY_STATUSES),
                 )
                 .await?
@@ -162,7 +161,7 @@ impl ForumReplyAudienceQuery {
                     tenant_id,
                     topic_id,
                     filter,
-                    Some(tenant.default_locale.as_str()),
+                    Some(default_locale),
                     public_channel_slug(ctx).as_deref(),
                     Some(&PUBLIC_REPLY_STATUSES),
                 )
@@ -200,11 +199,10 @@ impl ForumReplyAudienceQuery {
         &self,
         ctx: &Context<'_>,
         id: Uuid,
-        tenant_id: Option<Uuid>,
+
         locale: Option<String>,
     ) -> Result<Option<String>> {
-        let (tenant_id, reply) =
-            load_visible_storefront_reply(ctx, id, tenant_id, locale.as_deref()).await?;
+        let (tenant_id, reply) = load_visible_storefront_reply(ctx, id, locale.as_deref()).await?;
         let Some(reply) = reply else {
             return Ok(None);
         };
@@ -221,11 +219,10 @@ impl ForumReplyAudienceQuery {
         &self,
         ctx: &Context<'_>,
         id: Uuid,
-        tenant_id: Option<Uuid>,
+
         locale: Option<String>,
     ) -> Result<Option<String>> {
-        let (_, reply) =
-            load_visible_storefront_reply(ctx, id, tenant_id, locale.as_deref()).await?;
+        let (_, reply) = load_visible_storefront_reply(ctx, id, locale.as_deref()).await?;
         Ok(reply.and_then(|reply| reply.quote_revision_id))
     }
 }
@@ -234,15 +231,14 @@ impl ForumReplyAudienceQuery {
 async fn load_visible_storefront_reply(
     ctx: &Context<'_>,
     id: Uuid,
-    requested_tenant_id: Option<Uuid>,
     requested_locale: Option<&str>,
 ) -> Result<(Uuid, Option<ReplyResponse>)> {
     require_module_enabled(ctx, MODULE_SLUG).await?;
     super::require_public_forum_channel_enabled(ctx).await?;
     let db = ctx.data::<DatabaseConnection>()?;
     let event_bus = ctx.data::<TransactionalEventBus>()?;
-    let tenant = ctx.data::<TenantContext>()?;
-    let tenant_id = super::resolve_tenant_scope(tenant, requested_tenant_id)?;
+    let (storage, default_locale) = rustok_api::StorageScope::graphql(ctx, None)?;
+    let tenant_id = storage.for_adapter();
     let locale = resolve_graphql_locale(ctx, requested_locale);
     let runtime = ctx
         .data_opt::<ForumGraphqlRuntimeData>()
@@ -265,7 +261,7 @@ async fn load_visible_storefront_reply(
                 forum_security(auth),
                 context,
                 id,
-                Some(tenant.default_locale.as_str()),
+                Some(default_locale),
                 Some(&PUBLIC_REPLY_STATUSES),
             )
             .await?
@@ -275,7 +271,7 @@ async fn load_visible_storefront_reply(
                 tenant_id,
                 id,
                 locale.as_str(),
-                Some(tenant.default_locale.as_str()),
+                Some(default_locale),
                 public_channel_slug(ctx).as_deref(),
                 Some(&PUBLIC_REPLY_STATUSES),
             )

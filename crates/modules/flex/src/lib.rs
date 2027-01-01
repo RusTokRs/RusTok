@@ -249,8 +249,9 @@ pub use standalone::{
     normalize_and_validate_standalone_entry, parse_standalone_fields_config,
     serialize_standalone_fields_config, split_standalone_entry_data,
     standalone_entry_view_from_source, standalone_localized_field_keys,
-    standalone_schema_view_from_source, update_entry, update_entry_with_event, update_schema,
-    update_schema_with_event, validate_create_entry_command, validate_create_schema_command,
+    standalone_operation_locale, standalone_schema_view_from_source, update_entry,
+    update_entry_with_event, update_schema, update_schema_with_event,
+    validate_create_entry_command, validate_create_schema_command,
     validate_optional_standalone_uuid, validate_standalone_uuid, validate_update_entry_command,
     validate_update_schema_command,
 };

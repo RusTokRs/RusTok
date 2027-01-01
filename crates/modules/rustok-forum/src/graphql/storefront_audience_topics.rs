@@ -9,7 +9,7 @@ use std::{
 use async_graphql::{Context, Object, Result};
 use prometheus::{IntCounterVec, Opts};
 use rustok_api::{
-    AuthContext, RequestContext, TenantContext,
+    AuthContext, RequestContext,
     graphql::{require_module_enabled, resolve_graphql_locale},
 };
 use rustok_core::SecurityContext;
@@ -48,7 +48,6 @@ impl ForumStorefrontAudienceTopicsQuery {
     async fn forum_storefront_audience_topics(
         &self,
         ctx: &Context<'_>,
-        tenant_id: Option<Uuid>,
         category_id: Option<Uuid>,
         locale: Option<String>,
         after: Option<String>,
@@ -63,8 +62,8 @@ impl ForumStorefrontAudienceTopicsQuery {
 
         let db = ctx.data::<DatabaseConnection>()?;
         let event_bus = ctx.data::<TransactionalEventBus>()?;
-        let tenant = ctx.data::<TenantContext>()?;
-        let tenant_id = super::resolve_tenant_scope(tenant, tenant_id)?;
+        let (storage, default_locale) = rustok_api::StorageScope::graphql(ctx, None)?;
+        let tenant_id = storage.for_adapter();
         let request = ctx.data_opt::<RequestContext>();
         let requested_limit = per_page.map(|value| value.max(0) as u64);
         let per_page = match requested_limit {
@@ -117,7 +116,7 @@ impl ForumStorefrontAudienceTopicsQuery {
                     ),
                     audience_context,
                     filter,
-                    Some(tenant.default_locale.as_str()),
+                    Some(default_locale),
                 )
                 .await?
         } else {
@@ -125,7 +124,7 @@ impl ForumStorefrontAudienceTopicsQuery {
                 .list_public_storefront_visible_with_locale_fallback(
                     tenant_id,
                     filter,
-                    Some(tenant.default_locale.as_str()),
+                    Some(default_locale),
                     request.and_then(|request| request.channel_slug.as_deref()),
                 )
                 .await?

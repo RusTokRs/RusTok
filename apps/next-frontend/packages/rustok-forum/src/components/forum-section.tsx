@@ -170,7 +170,6 @@ export function ForumSection({
     const request = ++categoriesRequest.current;
     try {
       const data = await fetchAllStorefrontCategories({
-        tenantId: tenantId ?? undefined,
         tenantSlug: tenantSlug ?? undefined,
         token: token || undefined,
         locale,
@@ -224,7 +223,6 @@ export function ForumSection({
     setTopicsError(null);
     try {
       const options = {
-        tenantId: tenantId ?? undefined,
         tenantSlug: tenantSlug ?? undefined,
         categoryId: selectedCategoryId ?? undefined,
         locale,
@@ -263,11 +261,11 @@ export function ForumSection({
     try {
       const [topicData, repliesData] = await Promise.all([
         fetchStorefrontTopic({
-          tenantId: tenantId ?? undefined, tenantSlug: tenantSlug ?? undefined,
+          tenantSlug: tenantSlug ?? undefined,
           token: token || undefined, topicId, locale,
         }),
         fetchStorefrontReplies({
-          tenantId: tenantId ?? undefined, tenantSlug: tenantSlug ?? undefined,
+          tenantSlug: tenantSlug ?? undefined,
           token: token || undefined, topicId, locale,
         }),
       ]);
@@ -278,7 +276,7 @@ export function ForumSection({
       const page = replyId ? await loadThreadReplyPages({
         ...repliesData, replyId, isCurrent,
         loadPage: (after) => fetchStorefrontReplies({
-          tenantId: tenantId ?? undefined, tenantSlug: tenantSlug ?? undefined,
+          tenantSlug: tenantSlug ?? undefined,
           token: token || undefined, topicId, locale, after,
         }),
         onError: () => setDetailsError(forum('errorLoad')),
@@ -311,7 +309,7 @@ export function ForumSection({
           setDetailsError(forum('errorLoad'));
         } : undefined,
         loadPage: (after) => fetchStorefrontReplies({
-          tenantId: tenantId ?? undefined, tenantSlug: tenantSlug ?? undefined,
+          tenantSlug: tenantSlug ?? undefined,
           token: token || undefined, topicId: selectedTopicId, locale, after,
         }),
       });
@@ -369,7 +367,7 @@ export function ForumSection({
     setIsMarkingRead(true);
     try {
       await markForumTopicRead({
-        tenantId: tenantId ?? undefined, tenantSlug: tenantSlug ?? undefined,
+        tenantSlug: tenantSlug ?? undefined,
         token, topicId, locale,
       });
       if (viewerKeyRef.current !== viewerKey) return;
@@ -449,7 +447,6 @@ export function ForumSection({
   );
   const listingComposer = (
     <Composer
-      tenantId={tenantId ?? undefined}
       tenantSlug={tenantSlug ?? undefined}
       locale={locale}
       categories={categories}
@@ -608,7 +605,7 @@ export function ForumSection({
 
           {/* The same route-owned editor can place a new-topic form or float a preview reply. */}
           {slots.newTopic ? createPortal(<div lang={locale}>{listingComposer}</div>, slots.newTopic) : listingComposer}
-          <QuoteTooltip key={JSON.stringify([detailKey, locale])} tenantId={tenantId ?? undefined} tenantSlug={tenantSlug ?? undefined}
+          <QuoteTooltip key={JSON.stringify([detailKey, locale])} tenantSlug={tenantSlug ?? undefined}
             replyTopic={selectedTopic && canReplyToTopic(selectedTopic)
               ? { id: selectedTopic.id, title: selectedTopic.title } : null} />
         </section>

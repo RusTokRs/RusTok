@@ -102,8 +102,8 @@ impl ForumReadModelService {
             });
         }
 
-        let categories = forum_category::Entity::find()
-            .filter(forum_category::Column::TenantId.eq(tenant_id))
+        let categories = crate::services::storage_scope(tenant_id)?
+            .rows::<forum_category::Entity>()
             .order_by_asc(forum_category::Column::Id)
             .limit(MAX_FORUM_CATEGORY_TREE_NODES + 1)
             .all(&self.db)
@@ -724,7 +724,10 @@ impl ForumReadModelService {
                 self.db.clone(),
             )
             .with_taxonomy_port(self.taxonomy_port.clone())
-            .hidden_category_ids_for_viewer(tenant_id, viewer.is_authenticated())
+            .hidden_category_ids_for_viewer(
+                super::storage_scope(tenant_id)?,
+                viewer.is_authenticated(),
+            )
             .await?;
 
         let mut base = forum_topic::Entity::find()

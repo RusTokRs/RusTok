@@ -42,31 +42,25 @@ pub const MODULE_SLUG: &str = "commerce";
 
 fn map_storefront_context_error(error: StoreContextError, tenant_id: Uuid) -> HttpError {
     let (status, code, message, error_kind) = match &error {
-        StoreContextError::TenantNotFound(_) => (
-            StatusCode::NOT_FOUND,
-            "commerce_store_context_not_found",
-            "Store context was not found".to_string(),
-            "tenant_not_found",
-        ),
         StoreContextError::Validation(_) | StoreContextError::CurrencyRegionMismatch { .. } => (
             StatusCode::BAD_REQUEST,
             "commerce_store_context_invalid",
             "Store context request is invalid".to_string(),
             "validation",
         ),
-        StoreContextError::TenantBoundary {
+        StoreContextError::ChannelBoundary {
             retryable: true, ..
         } => (
             StatusCode::SERVICE_UNAVAILABLE,
             "commerce_store_context_unavailable",
             "Store context is temporarily unavailable".to_string(),
-            "tenant_boundary",
+            "channel_boundary",
         ),
-        StoreContextError::TenantBoundary { .. } => (
+        StoreContextError::ChannelBoundary { .. } => (
             StatusCode::INTERNAL_SERVER_ERROR,
             "commerce_store_context_failed",
             "Store context could not be resolved safely".to_string(),
-            "tenant_boundary",
+            "channel_boundary",
         ),
         StoreContextError::RegionBoundary {
             retryable: true, ..
@@ -260,17 +254,15 @@ pub fn axum_router() -> axum::Router<super::CommerceHttpRuntime> {
 }
 
 async fn resolve_context_with_region(
-    languages: Option<rustok_api::StorefrontLanguages>,
+    languages: Option<rustok_channel_ports::SharedChannelLocalePolicyPort>,
     region: Option<std::sync::Arc<dyn rustok_region_ports::RegionReadPort>>,
     tenant_id: Uuid,
-    request_context: &RequestContext,
-    mut input: ResolveStoreContextInput,
+    channel_id: Option<Uuid>,
+    channel_slug: Option<&str>,
+    input: ResolveStoreContextInput,
 ) -> HttpResult<StoreContextResponse> {
-    if input.locale.is_none() {
-        input.locale = Some(request_context.locale.clone());
-    }
     StoreContextService::with_selected_ports(languages, region)
-        .resolve_context(tenant_id, input)
+        .resolve_context(tenant_id, channel_id, channel_slug, input)
         .await
         .map_err(|error| map_storefront_context_error(error, tenant_id))
 }
@@ -604,7 +596,7 @@ pub(crate) struct ResolvedStoreLineItemInput {
 
 pub(crate) fn requested_cart_context(
     cart: &CartResponse,
-    request_context: &RequestContext,
+    _request_context: &RequestContext,
     patch: StoreCartContextPatch,
 ) -> RequestedCartContext {
     let region_was_explicit = patch.region_id.is_some();
@@ -617,10 +609,7 @@ pub(crate) fn requested_cart_context(
             None if region_was_explicit => None,
             None => cart.country_code.clone(),
         },
-        locale: patch
-            .locale
-            .unwrap_or_else(|| cart.locale_code.clone())
-            .or_else(|| Some(request_context.locale.clone())),
+        locale: patch.locale.unwrap_or_else(|| cart.locale_code.clone()),
         selected_shipping_option_id: patch
             .selected_shipping_option_id
             .unwrap_or(cart.selected_shipping_option_id),

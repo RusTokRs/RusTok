@@ -199,8 +199,10 @@ async fn assert_placement(
     use rustok_forum::entities::forum_category;
     use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
 
-    let _model = forum_category::Entity::find_by_id(category_id)
-        .filter(forum_category::Column::TenantId.eq(tenant_id))
+    let _model = rustok_api::StorageScope::try_from(tenant_id)
+        .expect("fixture storage")
+        .rows::<forum_category::Entity>()
+        .filter(forum_category::Column::Id.eq(category_id))
         .one(db)
         .await?
         .ok_or_else(|| test_error(format!("missing category {category_id}")))?;

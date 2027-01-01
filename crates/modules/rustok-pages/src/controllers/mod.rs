@@ -1,6 +1,6 @@
 // use anyhow removed
 use axum::{
-    Json,
+    Extension, Json,
     body::Body,
     extract::{Path, Query, State},
     http::{HeaderMap, StatusCode, header},
@@ -96,6 +96,7 @@ pub async fn get_page(
     tenant: TenantContext,
     auth: AuthContext,
     request_context: RequestContext,
+    publication: Option<Extension<rustok_channel_ports::ChannelLocaleProjection>>,
     Query(params): Query<GetPageParams>,
 ) -> HttpResult<Json<PageResponse>> {
     ensure_pages_permission(&auth, Permission::PAGES_READ)?;
@@ -118,19 +119,29 @@ pub async fn get_page(
         .unwrap_or_else(|| request_context.locale.clone());
 
     let service = &runtime.service;
-    let fallback = Some(tenant.default_locale.as_str());
+    let fallback = None;
     let page = if is_author {
         service
             .get_by_slug_with_locale_fallback(tenant.id, security, &locale, &slug, fallback)
             .await
     } else {
+        let locales = crate::PagePublicationLocales::from_request(
+            tenant.id,
+            Some(&request_context),
+            None,
+            publication.as_ref().map(|p| &p.0),
+            Some(&locale),
+        )
+        .map_err(map_pages_error)?;
         service
+            .clone()
+            .with_publication_locales(&locales)
             .get_public_by_slug_with_locale_fallback(
                 tenant.id,
                 security,
-                &locale,
+                locales.requested(),
                 &slug,
-                fallback,
+                Some(locales.default_locale()),
                 request_context.channel_slug.as_deref(),
             )
             .await
@@ -158,6 +169,7 @@ pub async fn get_page_artifact(
     State(runtime): State<PagesHttpRuntime>,
     tenant: TenantContext,
     request_context: RequestContext,
+    publication: Option<Extension<rustok_channel_ports::ChannelLocaleProjection>>,
     Path(id): Path<Uuid>,
     Query(params): Query<GetPageArtifactParams>,
     headers: HeaderMap,
@@ -170,13 +182,22 @@ pub async fn get_page_artifact(
             "Artifact locale must be a valid normalized locale tag",
         )
     })?;
+    let locales = crate::PagePublicationLocales::from_request(
+        tenant.id,
+        Some(&request_context),
+        None,
+        publication.as_ref().map(|p| &p.0),
+        Some(&locale),
+    )
+    .map_err(map_pages_error)?;
     let artifact = PageBuilderArtifactService::new(runtime.service.database().clone())
+        .with_publication_locales(Some(&locales))
         .with_cache(runtime.cache().cloned())
         .load_public_bound_artifact_with_fallback(
             tenant.id,
             id,
-            &locale,
-            Some(tenant.default_locale.as_str()),
+            locales.requested(),
+            Some(locales.default_locale()),
             request_context.channel_slug.as_deref(),
         )
         .await

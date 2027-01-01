@@ -689,33 +689,30 @@ pub async fn list_shipping_options(
                         )
                     })?;
             (
-                super::resolve_context_with_region(
-                    runtime.storefront_languages.clone(),
+                crate::StoreContextService::with_selected_ports(
+                    runtime.channel_locales.clone(),
                     runtime.region_read_port.clone(),
-                    tenant.id,
-                    &request_context,
-                    crate::dto::ResolveStoreContextInput {
-                        region_id: cart.region_id,
-                        country_code: cart.country_code.clone(),
-                        locale: cart.locale_code.clone(),
-                        currency_code: Some(cart.currency_code.clone()),
-                    },
                 )
-                .await?,
+                .resolve_cart_context(tenant.id, &cart)
+                .await
+                .map_err(|error| super::map_storefront_context_error(error, tenant.id))?,
                 saved_channel,
                 required_shipping_profiles,
             )
         } else {
             (
                 super::resolve_context_with_region(
-                    runtime.storefront_languages.clone(),
+                    runtime.channel_locales.clone(),
                     runtime.region_read_port.clone(),
                     tenant.id,
-                    &request_context,
+                    request_context.channel_id,
+                    request_context.channel_slug.as_deref(),
                     crate::dto::ResolveStoreContextInput {
                         region_id: query.region_id,
                         country_code: query.country_code,
-                        locale: query.locale,
+                        locale: query
+                            .locale
+                            .or_else(|| Some(request_context.locale.clone())),
                         currency_code: query.currency_code,
                     },
                 )

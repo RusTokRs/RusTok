@@ -49,7 +49,6 @@ for (const [name, constant, resultKey] of [
       };
     });
     const options = {
-      tenantId: 'tenant',
       tenantSlug: 'shop',
       token: 'signed',
       categoryId: 'category',
@@ -67,6 +66,7 @@ for (const [name, constant, resultKey] of [
       'preserve owner order and contents',
     );
     for (const { query, tenant, token, variables } of calls) {
+      assert.doesNotMatch(query, /tenantId/);
       assert.match(query, /\$order: ForumTopicListOrder/);
       for (const field of ['search', 'order', 'solvedOnly', 'tagId'])
         assert.ok(query.includes(`${field}: $${field}`));
@@ -75,7 +75,6 @@ for (const [name, constant, resultKey] of [
       assert.deepEqual(
         { ...variables, after: undefined },
         {
-          tenantId: 'tenant',
           categoryId: 'category',
           locale: 'ru',
           after: undefined,
@@ -130,7 +129,6 @@ test('fetchStorefrontQuoteContent pins an exact target revision and locale', asy
     },
   );
   const options = {
-    tenantId: 'tenant',
     tenantSlug: 'shop',
     token: 'signed',
     targetKind: 'REPLY',
@@ -142,7 +140,6 @@ test('fetchStorefrontQuoteContent pins an exact target revision and locale', asy
   assert.equal(calls[0].tenant, 'shop');
   assert.equal(calls[0].token, 'signed');
   assert.deepEqual(calls[0].variables, {
-    tenantId: 'tenant',
     targetKind: 'REPLY',
     targetId: 'reply',
     revisionId: '7',

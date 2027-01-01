@@ -4,7 +4,7 @@ use std::{sync::Arc, time::Duration};
 use async_graphql::{Context, FieldError, Result};
 use rustok_api::{
     AuthContext, AuthPrincipalKind, HostRuntimeContext, Permission, PortActor, PortContext,
-    PortError, PortErrorKind, RequestContext, TenantContext, TenantLocale,
+    PortError, PortErrorKind, RequestContext, RuntimeLocale, TenantContext,
     graphql::{GraphQLError, GraphqlRuntimeInputs},
     has_any_effective_permission,
 };
@@ -66,10 +66,10 @@ pub(super) fn admitted_context(ctx: &Context<'_>) -> Result<PortContext> {
     } else {
         PortActor::user(auth.user_id.to_string())
     };
-    let locale = TenantLocale::new(
+    let locale = RuntimeLocale::new(
         request
             .map(|r| r.locale.as_str())
-            .unwrap_or(&tenant.default_locale),
+            .unwrap_or(rustok_api::PLATFORM_FALLBACK_LOCALE),
     )
     .map_err(|_| unavailable())?;
     // The workspace is tenant-scoped, not tied to the operator's route channel.
@@ -192,7 +192,6 @@ pub(super) async fn workspace(
 mod tests {
     use super::*;
     use async_graphql::{EmptyMutation, EmptySubscription, Schema, value};
-    use rustok_api::{LocalePolicy, LocalePolicyEntry, LocalePolicyPort};
     use rustok_api::{
         ModuleEffectivePolicyDecisionView, ModuleEffectivePolicySelectionSource,
         ModuleEffectivePolicyView, PortActorKind,
@@ -203,6 +202,10 @@ mod tests {
     };
     use rustok_channel_ports::{
         ChannelHomepageAssignmentRow, ChannelHomepageChannelOption, ChannelHomepageTargetOption,
+    };
+    use rustok_channel_ports::{
+        ChannelLocaleConfiguration, ChannelLocalePolicy, ChannelLocalePolicyPort,
+        ChannelLocaleProjection, ReplaceChannelLocalePolicy, SharedChannelLocalePolicyPort,
     };
     use std::sync::Mutex;
 
@@ -269,25 +272,31 @@ mod tests {
         }
     }
     #[async_trait::async_trait]
-    impl LocalePolicyPort for FixturePolicy {
+    impl ChannelLocalePolicyPort for FixturePolicy {
         async fn read_locale_policy(
             &self,
             context: PortContext,
-        ) -> std::result::Result<LocalePolicy, PortError> {
+            channel_id: Uuid,
+        ) -> std::result::Result<ChannelLocaleProjection, PortError> {
             assert_eq!(context.tenant_id, self.0.to_string());
-            let locale = TenantLocale::new("en").unwrap();
-            Ok(LocalePolicy {
-                revision: 2,
-                default_locale: locale.clone(),
-                locales: vec![LocalePolicyEntry {
-                    locale,
-                    is_enabled: true,
-                    is_default: true,
-                    name: "English".into(),
-                    native_name: "English".into(),
-                    fallback_locale: None,
-                }],
+            Ok(ChannelLocaleProjection {
+                tenant_id: self.0,
+                channel_id,
+                slug: "web".into(),
+                is_active: true,
+                configuration: ChannelLocaleConfiguration {
+                    revision: 2,
+                    policy: ChannelLocalePolicy::single(RuntimeLocale::new("en").unwrap()),
+                },
             })
+        }
+        async fn replace_publication_locale_policy(
+            &self,
+            _: PortContext,
+            _: Uuid,
+            _: ReplaceChannelLocalePolicy,
+        ) -> std::result::Result<ChannelLocaleProjection, PortError> {
+            panic!("read-only fixture")
         }
     }
 
@@ -369,7 +378,7 @@ mod tests {
         );
         let owner = Arc::new(fixture(tenant, channel, target, page));
         let selected: HomepageAdmin = owner.clone();
-        let locales: Arc<dyn LocalePolicyPort> = Arc::new(FixturePolicy(tenant));
+        let locales: SharedChannelLocalePolicyPort = Arc::new(FixturePolicy(tenant));
         let host = HostRuntimeContext::new(db.clone())
             .with_shared_value(Some(selected))
             .with_shared_value(locales)

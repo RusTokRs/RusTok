@@ -176,15 +176,13 @@ channel-nameFallback-missing = Названия для языка { $locale } е
 channel-name-openTranslation = Открыть в модуле переводов
 
 channel-languages-title = Языки публикации
-channel-languages-inherit = Наследовать языки сайта
-channel-languages-default = Язык по умолчанию и резервный
+channel-languages-tags = Коды языков (через запятую)
+channel-languages-default = Язык по умолчанию
+channel-languages-fallbacks = Резервные языки (например, fr-CA=fr)
 channel-languages-save = Сохранить языки
-channel-languages-invalid = Выберите разрешённые языки и основной язык из списка
+channel-languages-invalid = Укажите допустимые языки, основной язык и резервные языки
 channel-languages-saved = Языки канала сохранены
-channel-languages-disabled = отключён на сайте
 
-channel-languages-inherited = Наследуются
-channel-languages-explicit = Выбраны
 
 channel-table-status = Статус
 channel-table-actions = Действия
