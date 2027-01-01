@@ -107,7 +107,12 @@ END
     let persisted = load_category(&db, tenant_id, category.id).await?;
     assert!(!persisted.moderated);
     let category_view = service
-        .get(tenant_id, admin_security(), category.id, "en")
+        .get(
+            rustok_api::StorageScope::try_from(tenant_id)?,
+            admin_security(),
+            category.id,
+            "en",
+        )
         .await?;
     assert_eq!(category_view.position, 3);
     assert!(
@@ -165,7 +170,12 @@ END
     let persisted = load_category(&db, tenant_id, category.id).await?;
     assert!(!persisted.moderated);
     let category_view = service
-        .get(tenant_id, admin_security(), category.id, "en")
+        .get(
+            rustok_api::StorageScope::try_from(tenant_id)?,
+            admin_security(),
+            category.id,
+            "en",
+        )
         .await?;
     assert_eq!(category_view.position, 3);
     assert!(
@@ -293,7 +303,11 @@ END
         .await?;
     assert!(
         !service
-            .topic_policy(tenant_id, category.id, admin_security())
+            .topic_policy(
+                rustok_api::StorageScope::try_from(tenant_id)?,
+                category.id,
+                admin_security()
+            )
             .await?
             .allows_topics
     );
@@ -338,12 +352,21 @@ END
     let persisted = load_category(&db, tenant_id, category.id).await?;
     assert!(!persisted.moderated);
     let category_view = service
-        .get(tenant_id, admin_security(), category.id, "en")
+        .get(
+            rustok_api::StorageScope::try_from(tenant_id)?,
+            admin_security(),
+            category.id,
+            "en",
+        )
         .await?;
     assert_eq!(category_view.name, "Original category");
     assert!(
         !service
-            .topic_policy(tenant_id, category.id, admin_security())
+            .topic_policy(
+                rustok_api::StorageScope::try_from(tenant_id)?,
+                category.id,
+                admin_security()
+            )
             .await?
             .allows_topics,
         "the old topic policy must survive the failed update"
@@ -361,13 +384,22 @@ END
         )
         .await?;
     let updated = service
-        .get(tenant_id, admin_security(), category.id, "en")
+        .get(
+            rustok_api::StorageScope::try_from(tenant_id)?,
+            admin_security(),
+            category.id,
+            "en",
+        )
         .await?;
     assert_eq!(updated.name, "Changed category");
     assert!(updated.moderated);
     assert!(
         service
-            .topic_policy(tenant_id, category.id, admin_security())
+            .topic_policy(
+                rustok_api::StorageScope::try_from(tenant_id)?,
+                category.id,
+                admin_security()
+            )
             .await?
             .allows_topics
     );

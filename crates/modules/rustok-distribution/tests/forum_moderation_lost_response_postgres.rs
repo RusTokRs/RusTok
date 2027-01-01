@@ -145,6 +145,7 @@ async fn postgres_native_forum_category_binding_uses_taxonomy_placement() -> Tes
 
 async fn exercise_native_category_binding(database: &TestDatabase) -> TestResult<()> {
     let tenant_id = Uuid::new_v4();
+    let storage = rustok_api::StorageScope::try_from(tenant_id)?;
     let admin_id = Uuid::new_v4();
     let admin = SecurityContext::new(UserRole::Admin, Some(admin_id));
     let db = &database.db;
@@ -176,36 +177,24 @@ async fn exercise_native_category_binding(database: &TestDatabase) -> TestResult
         moderated: false,
     };
     let root = categories
-        .create(
-            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
-            admin.clone(),
-            input("root", None, 0),
-        )
+        .create(storage, admin.clone(), input("root", None, 0))
         .await?;
     let first = categories
-        .create(
-            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
-            admin.clone(),
-            input("first", Some(root.id), 0),
-        )
+        .create(storage, admin.clone(), input("first", Some(root.id), 0))
         .await?;
     let second = categories
-        .create(
-            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
-            admin.clone(),
-            input("second", Some(root.id), 0),
-        )
+        .create(storage, admin.clone(), input("second", Some(root.id), 0))
         .await?;
     // Insertion at zero shifts the first sibling in canonical Taxonomy.
     let initial_first = categories
-        .get(tenant_id, admin.clone(), first.id, "en")
+        .get(storage, admin.clone(), first.id, "en")
         .await?;
     assert_eq!(initial_first.position, 1);
     assert_eq!(second.position, 0);
 
     let reordered = categories
         .reorder_siblings(
-            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+            storage,
             admin.clone(),
             ReorderCategorySiblingsInput {
                 parent_id: Some(root.id),
@@ -223,7 +212,7 @@ async fn exercise_native_category_binding(database: &TestDatabase) -> TestResult
     );
     let moved = categories
         .move_category(
-            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+            storage,
             second.id,
             admin.clone(),
             MoveCategoryInput {
@@ -242,13 +231,13 @@ async fn exercise_native_category_binding(database: &TestDatabase) -> TestResult
     let read = CategoryService::new(peer.clone())
         .with_taxonomy_port(in_process_forum_taxonomy_port(peer.clone()));
     let second_read = read
-        .get_with_locale_fallback(tenant_id, admin.clone(), second.id, "fr-CA", Some("en"))
+        .get_with_locale_fallback(storage, admin.clone(), second.id, "fr-CA", Some("en"))
         .await?;
     assert_eq!(second_read.parent_id, None);
     assert_eq!(second_read.position, 1);
     assert_eq!(second_read.effective_locale, "en");
     assert_eq!(second_read.slug, "second");
-    let first_read = read.get(tenant_id, admin.clone(), first.id, "en").await?;
+    let first_read = read.get(storage, admin.clone(), first.id, "en").await?;
     assert_eq!(first_read.parent_id, Some(root.id));
     assert_eq!(first_read.position, 0);
     assert_eq!(
@@ -260,9 +249,14 @@ async fn exercise_native_category_binding(database: &TestDatabase) -> TestResult
         1
     );
     assert!(
-        read.get(Uuid::new_v4(), admin, second.id, "en")
-            .await
-            .is_err()
+        read.get(
+            rustok_api::StorageScope::try_from(Uuid::new_v4())?,
+            admin,
+            second.id,
+            "en"
+        )
+        .await
+        .is_err()
     );
     Ok(())
 }

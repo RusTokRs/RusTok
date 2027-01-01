@@ -1235,10 +1235,15 @@ restarting the database and a new Core process restored readiness and login.
 ```sh
 python3 scripts/verify/verify-digital-keys-pilot.py \
   --pg-bin /path/to/postgresql/bin \
-  --core-readiness-binary target/debug/rustok-server
+  --core-readiness-binary target/debug/rustok-server \
+  --managed-lease-test /path/to/postgres_base_distribution_import \
+  --native-tls-fixture /path/to/disposable-mtls
 ```
 
-This Core fixture does not create an owner rollout or switch traffic.
+The compiled fixture initializes the mandatory Backup owner in an independent
+disposable PostgreSQL control cluster. The initial standalone readiness
+phase does not create an owner rollout or switch traffic; the managed
+assignment phase uses the same explicit Backup binding.
 Separately, native protocol v2 now carries the owner database's sampled
 lease clock and expiry. The agent bounds local preparation and offline
 process observation by the remaining lease on a monotonic clock. It

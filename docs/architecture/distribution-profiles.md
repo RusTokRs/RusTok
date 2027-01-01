@@ -370,7 +370,17 @@ Digital Case; it does not admit a signed native installation.
 The same run then exercises the matching receipt. It checks that the returned
 deployment receipt matches the signed fixture bundle, the selected binary's
 digest and the Active role's health evidence, and that the deployment receipt
-ID and checksum match what the installer persisted. Keep the
+ID and checksum match what the installer persisted. The stock fixture starts
+without cached bytes; the actual installer stages the artifact, and the
+agent's materialization and the cache must both match the Active role digest.
+The independent pilot runner rejects a result without this evidence. It
+administers the disposable PostgreSQL cluster through its authenticated
+loopback TCP connection, with Unix sockets disabled and ambient libpq
+settings removed. The mandatory Backup owner has its own independently
+initialized and physically pinned PostgreSQL control cluster in the pilot.
+Its complete control binding is passed explicitly to the managed serving
+roles (first install and successor/recovery), not to diagnostic candidates.
+Keep the
 [content distribution production scenario](../../crates/utils/rustok-installer/docs/implementation-plan.md#first-production-distribution-scenario)
 open until it has its own evidence; neither pilot substitutes for it.
 

@@ -360,6 +360,9 @@ impl Fixture {
         Ok(())
     }
 
+    /// Run the actual agent supervisor against the caller's existing layout.
+    /// Only the caller may arrange artifact staging; stock apply must supply
+    /// the cache itself, while an agent-only test may explicitly seed it.
     pub(super) async fn verify_supervised<F, Fut>(
         &self,
         owner: impl ModuleStaticDistributionAgentPort + 'static,
@@ -373,9 +376,6 @@ impl Fixture {
         Fut: std::future::Future<Output = Result<(), Box<dyn Error + Send + Sync>>>,
     {
         self.with_controller(owner, |endpoint, _tls, node| async move {
-            let staged = layout.deployment_cache_entry(&self.digest)?;
-            fs::create_dir_all(staged.parent().ok_or("staging parent missing")?)?;
-            fs::copy(&self.executable, staged)?;
             let private = TcpListener::bind("127.0.0.1:0").await?;
             let ingress = TcpListener::bind("127.0.0.1:0").await?;
             let child_port = private.local_addr()?.port();
@@ -489,6 +489,7 @@ impl Fixture {
             "tenant",
             "rbac",
             "translation",
+            "backup",
             "modules",
             "events",
             "iggy_connector",

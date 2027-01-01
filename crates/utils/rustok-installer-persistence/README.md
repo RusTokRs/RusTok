@@ -282,8 +282,18 @@ same assignment over mTLS, materializes the exact bytes and performs its
 offline startup probe, durably reporting Prepared. Health and serving are
 still unobserved. A supplied binary is never overwritten. The process-only
 shell fixture remains the lightweight test
-when no image is supplied. The separate stock CLI branch is still the managed
-serving pilot, not part of the bounded preparation proof.
+when no image is supplied. The separate stock CLI branch is the managed
+serving pilot, not part of the bounded preparation proof. It starts with an
+empty digest-addressed artifact cache; the independent supervisor never
+copies the selected image into it. The real stock CLI must stage the exact
+signed bytes and the agent must materialize the same digest before the owner
+can report Active. The pilot verifies the cache, materialization, durable
+health/deploy receipt, HTTP and authenticated administrator, and repeat-apply
+refusal while the incumbent remains serving. Agent-only fixtures explicitly
+stage their own bytes at their own call sites. The pilot initializes Backup's
+real independent control ledger in a separate physical PostgreSQL cluster
+through the ignored `initialize_native_pilot_backup_control` fixture; the
+stock apply never initializes it and there is no synthetic health substitute.
 
 ## Fixed installation identity
 

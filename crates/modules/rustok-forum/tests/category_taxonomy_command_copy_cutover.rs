@@ -14,7 +14,9 @@ type TestResult<T> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
 #[tokio::test]
 async fn canonical_category_commands_do_not_write_legacy_translation_mirror() -> TestResult<()> {
     let db = setup().await?;
-    let service = CategoryService::new(db.clone());
+    let service = CategoryService::new(db.clone()).with_taxonomy_port(
+        rustok_distribution::in_process_forum_taxonomy_port(db.clone()),
+    );
     let reader = TaxonomyOwnerCategoryReader::new(db.clone());
     let tenant_id = Uuid::new_v4();
 
@@ -102,7 +104,14 @@ async fn canonical_category_commands_do_not_write_legacy_translation_mirror() ->
     assert_eq!(support_after_reorder.position, 1);
     assert_eq!(support_after_reorder.slug, "help-support");
 
-    let public = service.get(tenant_id, admin(), support.id, "en").await?;
+    let public = service
+        .get(
+            rustok_api::StorageScope::try_from(tenant_id)?,
+            admin(),
+            support.id,
+            "en",
+        )
+        .await?;
     assert_eq!(public.name, "Help & Support");
     assert_eq!(public.slug, "help-support");
 
@@ -111,10 +120,14 @@ async fn canonical_category_commands_do_not_write_legacy_translation_mirror() ->
 
 #[test]
 fn category_owner_writes_have_no_legacy_translation_dependency() {
-    const ADAPTER: &str = include_str!("../src/services/category_taxonomy_sync.rs");
+    const PORT_CALLS: &str = include_str!("../src/services/category_taxonomy_sync.rs");
+    const ADAPTER: &str = include_str!("../../rustok-distribution/src/forum_taxonomy_port.rs");
     const CATEGORY: &str = include_str!("../src/services/category.rs");
 
+    assert!(!PORT_CALLS.contains("forum_category_translation"));
     assert!(!ADAPTER.contains("forum_category_translation"));
+    assert!(PORT_CALLS.contains("port.load_category_locale_copy_in_tx"));
+    assert!(PORT_CALLS.contains("port.sync_category_copy_in_tx"));
     assert!(!CATEGORY.contains("forum_category_translation"));
     assert!(ADAPTER.contains("load_module_category_locale_copy_in_tx"));
     assert!(ADAPTER.contains("sync_module_category_with_owned_aliases_in_tx"));

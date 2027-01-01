@@ -19,7 +19,13 @@ pub async fn exercise_category_subtree_lifecycle(db: &DatabaseConnection) -> Tes
     let existing_topic_id = Uuid::new_v4();
     insert_topic(db, existing_topic_id, tenant_id, child_id).await?;
 
-    let service = CategoryService::new(db.clone());
+    let service = CategoryService::new(db.clone())
+        .with_taxonomy_port(rustok_distribution::in_process_forum_taxonomy_port(
+            db.clone(),
+        ))
+        .with_event_bus(rustok_core::events::TransactionalEventBus::new(
+            std::sync::Arc::new(rustok_outbox::OutboxTransport::new(db.clone())),
+        ));
     let security = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
     let archived = service
         .archive_subtree(storage, child_id, security.clone())
@@ -33,7 +39,7 @@ pub async fn exercise_category_subtree_lifecycle(db: &DatabaseConnection) -> Tes
 
     let tree = service
         .tree(
-            tenant_id,
+            storage,
             security.clone(),
             CategoryTreeQuery {
                 locale: Some("en".to_string()),
@@ -104,7 +110,7 @@ pub async fn exercise_category_subtree_lifecycle(db: &DatabaseConnection) -> Tes
             db.get_database_backend(),
             "INSERT INTO forum_category_lifecycle \
              (category_id, tenant_id, archived_at, updated_at) \
-             VALUES (?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)",
+             VALUES ($1, $2, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)",
             [root_id.into(), tenant_id.into()],
         ))
         .await;
@@ -116,7 +122,7 @@ pub async fn exercise_category_subtree_lifecycle(db: &DatabaseConnection) -> Tes
     let partial_restore = db
         .execute_raw(Statement::from_sql_and_values(
             db.get_database_backend(),
-            "DELETE FROM forum_category_lifecycle WHERE category_id = ?",
+            "DELETE FROM forum_category_lifecycle WHERE category_id = $1",
             [grandchild_id.into()],
         ))
         .await;
@@ -127,7 +133,7 @@ pub async fn exercise_category_subtree_lifecycle(db: &DatabaseConnection) -> Tes
             db.get_database_backend(),
             "INSERT INTO forum_category_lifecycle \
              (category_id, tenant_id, archived_at, updated_at) \
-             VALUES (?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)",
+             VALUES ($1, $2, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)",
             [root_id.into(), foreign_tenant_id.into()],
         ))
         .await;
@@ -142,15 +148,37 @@ pub async fn exercise_category_subtree_lifecycle(db: &DatabaseConnection) -> Tes
 
     db.execute_raw(Statement::from_sql_and_values(
         db.get_database_backend(),
-        "DELETE FROM taxonomy_category_hierarchy WHERE tenant_id = ? AND term_id = ?",
+        "DELETE FROM taxonomy_category_hierarchy WHERE tenant_id = $1 AND term_id = $2",
         [tenant_id.into(), grandchild_id.into()],
     ))
     .await?;
 
-    assert_validation_contains(
-        service.archive_subtree(storage, root_id, security).await,
-        "Forum Category Taxonomy hierarchy read failed",
-    )?;
+    let error = service
+        .archive_subtree(storage, root_id, security)
+        .await
+        .expect_err("missing authoritative Taxonomy placement must stop archive");
+    assert!(
+        matches!(
+            error,
+            ForumError::CapabilityFailure {
+                capability: "taxonomy",
+                ref source_code,
+                retryable: false,
+                ..
+            } if source_code == "taxonomy.conflict"
+        ),
+        "unexpected hierarchy admission error: {error:?}"
+    );
+    use rustok_forum::entities::forum_category_lifecycle;
+    use sea_orm::PaginatorTrait;
+    assert_eq!(
+        storage
+            .rows::<forum_category_lifecycle::Entity>()
+            .count(db)
+            .await?,
+        0,
+        "failed hierarchy admission must not archive any category"
+    );
 
     Ok(())
 }
@@ -164,7 +192,13 @@ async fn seed_category(
     slug: &str,
 ) -> TestResult<Uuid> {
     use rustok_forum::CreateCategoryInput;
-    let service = CategoryService::new(db.clone());
+    let service = CategoryService::new(db.clone())
+        .with_taxonomy_port(rustok_distribution::in_process_forum_taxonomy_port(
+            db.clone(),
+        ))
+        .with_event_bus(rustok_core::events::TransactionalEventBus::new(
+            std::sync::Arc::new(rustok_outbox::OutboxTransport::new(db.clone())),
+        ));
     let security = SecurityContext::system();
     let category = service
         .create(

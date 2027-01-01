@@ -618,7 +618,7 @@ fn validate_serving_environment(environment: &BTreeMap<String, String>) -> Resul
     {
         return Err("managed Core requires the trusted supervisor public key".into());
     }
-    candidate::validate_environment(&shared)
+    candidate::validate_managed_environment(&shared)
 }
 
 fn validate_first_install(

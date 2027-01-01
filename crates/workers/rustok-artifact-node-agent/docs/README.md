@@ -288,9 +288,23 @@ To also exercise pre-provisioned `rustok-cli install apply`, provide the
 Core CLI in `RUSTOK_STOCK_INSTALL_CLI_BINARY`, the real controller in
 `RUSTOK_PREPARED_CORE_TEST_CONTROLLER`, and a separate installer TLS
 identity (`allowed.crt`, `allowed.key`, `allowed.sha256`) in the fixture
-directory. The managed executor uses its own `executor.*` identity. The
-pilot creates and tears down a disposable PostgreSQL cluster; it does not
-accept an ambient database URI.
+directory. The managed executor uses its own `executor.*` identity. Stock
+apply must populate an initially empty, digest-addressed instance cache;
+the independent agent materializes the installer-produced bytes and only
+then reports Active. The runner requires explicit cache/materialization
+evidence in addition to the matching durable deployment receipt. The
+pilot creates and tears down a disposable PostgreSQL cluster; both database
+administration and the installed Core use the isolated IPv4 loopback TCP
+endpoint with the fixture's SCRAM credential. Unix sockets are disabled;
+ambient libpq settings and database URIs are not accepted. The pilot
+also provisions a physically separate PostgreSQL control cluster for the
+mandatory Backup module and initializes the real owner ledger. Managed first
+install and successor/recovery allow exactly the complete four-variable
+Backup control binding (`RUSTOK_BACKUP_CONTROL_DATABASE_URL`, database name,
+system identifier, database OID). The non-serving candidate receives none
+of those credentials; no backup worker/vault/restore authority is admitted.
+An absent control binding still degrades the Backup owner, and the native
+supervisor does not promote a degraded Core to Healthy or Active.
 For a stock-only Digital Case run, select the Digital Case CLI and server,
 then use `--digital-case-install-binary` with `--managed-lease-test` and
 `--native-tls-fixture`. That mode does not rebuild the demo or simulate

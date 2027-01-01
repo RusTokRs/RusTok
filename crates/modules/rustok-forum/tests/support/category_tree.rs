@@ -12,11 +12,17 @@ pub async fn exercise_category_tree_read_model(db: &DatabaseConnection) -> TestR
     let tenant_a = Uuid::new_v4();
     let tenant_b = Uuid::new_v4();
 
-    let service = CategoryService::new(db.clone());
+    let service = CategoryService::new(db.clone())
+        .with_taxonomy_port(rustok_distribution::in_process_forum_taxonomy_port(
+            db.clone(),
+        ))
+        .with_event_bus(rustok_core::events::TransactionalEventBus::new(
+            std::sync::Arc::new(rustok_outbox::OutboxTransport::new(db.clone())),
+        ));
     let admin_user_id = Uuid::new_v4();
     db.execute_raw(Statement::from_sql_and_values(
         db.get_database_backend(),
-        "INSERT INTO users (id, tenant_id) VALUES (?, ?)",
+        "INSERT INTO users (id, tenant_id) VALUES ($1, $2)",
         [admin_user_id.into(), tenant_a.into()],
     ))
     .await?;
@@ -71,7 +77,7 @@ pub async fn exercise_category_tree_read_model(db: &DatabaseConnection) -> TestR
     let foreign_root = seed_category(db, tenant_b, None, 0, "Foreign", "primary", false).await?;
     let tree = service
         .tree(
-            tenant_a,
+            rustok_api::StorageScope::try_from(tenant_a)?,
             security.clone(),
             CategoryTreeQuery {
                 locale: Some("ru".to_string()),
@@ -120,7 +126,7 @@ pub async fn exercise_category_tree_read_model(db: &DatabaseConnection) -> TestR
 
     let empty = service
         .tree(
-            Uuid::new_v4(),
+            rustok_api::StorageScope::try_from(Uuid::new_v4())?,
             security.clone(),
             CategoryTreeQuery::default(),
         )
@@ -165,7 +171,7 @@ pub async fn exercise_category_tree_read_model(db: &DatabaseConnection) -> TestR
         .await?;
     let deterministic_fallback = service
         .tree(
-            deterministic_fallback_tenant,
+            rustok_api::StorageScope::try_from(deterministic_fallback_tenant)?,
             security_deterministic,
             CategoryTreeQuery {
                 locale: Some("zh".to_string()),
@@ -186,13 +192,13 @@ pub async fn exercise_category_tree_read_model(db: &DatabaseConnection) -> TestR
         db.get_database_backend(),
         "INSERT INTO forum_categories \
             (id, tenant_id, moderated, topic_count, reply_count) \
-         VALUES (?, ?, FALSE, 0, 0)",
+         VALUES ($1, $2, FALSE, 0, 0)",
         [unbound_category_id.into(), unbound_tenant.into()],
     ))
     .await?;
     let unbound_error = service
         .tree(
-            unbound_tenant,
+            rustok_api::StorageScope::try_from(unbound_tenant)?,
             security.clone(),
             CategoryTreeQuery {
                 locale: Some("en".to_string()),
@@ -208,7 +214,7 @@ pub async fn exercise_category_tree_read_model(db: &DatabaseConnection) -> TestR
         Ok(()) => {
             let depth_error = service
                 .tree(
-                    deep_tenant,
+                    rustok_api::StorageScope::try_from(deep_tenant)?,
                     security.clone(),
                     CategoryTreeQuery {
                         locale: Some("en".to_string()),
@@ -233,7 +239,7 @@ pub async fn exercise_category_tree_read_model(db: &DatabaseConnection) -> TestR
     seed_oversized_tree(db, oversized_tenant).await?;
     let size_error = service
         .tree(
-            oversized_tenant,
+            rustok_api::StorageScope::try_from(oversized_tenant)?,
             security,
             CategoryTreeQuery {
                 locale: Some("en".to_string()),
@@ -276,7 +282,7 @@ async fn seed_oversized_tree(db: &DatabaseConnection, tenant_id: Uuid) -> TestRe
             db.get_database_backend(),
             "INSERT INTO forum_categories \
                 (id, tenant_id, moderated, topic_count, reply_count) \
-             VALUES (?, ?, FALSE, 0, 0)",
+             VALUES ($1, $2, FALSE, 0, 0)",
             [category_id.into(), tenant_id.into()],
         ))
         .await?;
@@ -335,7 +341,13 @@ async fn seed_category(
     moderated: bool,
 ) -> TestResult<Uuid> {
     use rustok_forum::CreateCategoryInput;
-    let service = CategoryService::new(db.clone());
+    let service = CategoryService::new(db.clone())
+        .with_taxonomy_port(rustok_distribution::in_process_forum_taxonomy_port(
+            db.clone(),
+        ))
+        .with_event_bus(rustok_core::events::TransactionalEventBus::new(
+            std::sync::Arc::new(rustok_outbox::OutboxTransport::new(db.clone())),
+        ));
     let security = SecurityContext::system();
     let category = service
         .create(
