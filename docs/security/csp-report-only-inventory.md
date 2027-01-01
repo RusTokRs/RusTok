@@ -117,8 +117,14 @@ bootstrap and NProgress runtime have been removed. The focused production-host
 browser suite checks persisted/system theme and slow-route loading with a
 fixture public login-options endpoint; this is not an enforced CSP or
 authenticated dashboard acceptance run. The next-themes framework bootstrap
-still requires an explicit document nonce; remaining library interaction
-styles must be verified under the actual enforced policy.
+still requires an explicit document nonce. Sonner 2.0.8 also ships a runtime
+stylesheet with toast-scoped transition suppression and dynamically positions
+visible toasts with style props. This is a separate known CSP blocker: the
+shell test distinguishes the initially loaded Sonner stylesheet from a global
+next-themes transition suppressor and rejects any added or modified style
+through system-theme switches. No CSP exception is registered for Sonner;
+its stylesheet delivery and actual toast interactions must be remediated and
+verified under the enforced policy.
 
 ### Classic admin boundary
 

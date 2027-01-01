@@ -51,32 +51,69 @@ test('persisted user theme is class-only across a full reload', async ({ page })
 });
 
 test('system theme switches update browser chrome without injected transition styles', async ({ page }) => {
-  await page.emulateMedia({ colorScheme: 'light' });
+  // Starting dark forces the host metadata effect to run: SSR meta is light.
+  await page.emulateMedia({ colorScheme: 'dark' });
   await page.addInitScript(() => {
     localStorage.setItem('theme', 'system');
-    document.addEventListener('DOMContentLoaded', () => {
-      const injected: string[] = [];
-      document.documentElement.dataset.injectedThemeStyles = '0';
-      new MutationObserver(records => {
-        for (const record of records) {
-          for (const added of record.addedNodes) {
-            if (added instanceof HTMLStyleElement && /transition\s*:\s*none/i.test(added.textContent ?? '')) {
-              injected.push(added.textContent ?? '');
-            }
-          }
+    const observed: string[] = [];
+    const lastText = new WeakMap<HTMLStyleElement, string>();
+    const recordStyle = (style: HTMLStyleElement) => {
+      const css = style.textContent ?? '';
+      if (css && lastText.get(style) !== css) {
+        lastText.set(style, css);
+        observed.push(css);
+      }
+    };
+    const observeStyles = (records: MutationRecord[]) => {
+      for (const mutation of records) {
+        for (const node of [...mutation.addedNodes, ...mutation.removedNodes]) {
+          if (node instanceof HTMLStyleElement) recordStyle(node);
+          else if (node instanceof Element) node.querySelectorAll('style').forEach(recordStyle);
         }
-        document.documentElement.dataset.injectedThemeStyles = String(injected.length);
-      }).observe(document.head, { childList: true });
+      }
+      document.querySelectorAll('style').forEach(recordStyle);
+      const root = document.documentElement;
+      if (root) {
+        root.dataset.observedRuntimeStyles = JSON.stringify(observed);
+      }
+    };
+    new MutationObserver(observeStyles).observe(document, {
+      childList: true,
+      subtree: true,
+      characterData: true
     });
   });
+  const observedStyles = async () => {
+    const text = await page.locator('html').getAttribute('data-observed-runtime-styles');
+    if (text === null) throw new Error('Runtime stylesheet observer did not initialize');
+    return JSON.parse(text) as string[];
+  };
   await page.goto('/auth/sign-in');
+  await expect(page.getByRole('heading', { name: 'Sign in to admin' })).toBeVisible();
+  await assertScheme(page, 'dark');
+
+  const initialStyles = await observedStyles();
+  // Sonner 2.0.8 ships a pre-existing runtime stylesheet with toast-local
+  // transition:none rules, not next-themes' global transition suppressor.
+  // This is evidence of a separate strict-CSP blocker, not an allowlist.
+  const transitionStyles = initialStyles.filter(css => /transition\s*:\s*none/i.test(css));
+  for (const css of transitionStyles) {
+    expect(css, 'Unclassified runtime transition stylesheet').toContain('[data-sonner-toast]');
+    expect(css, 'Unclassified runtime transition stylesheet').toContain('[data-sonner-toaster]');
+    expect(css, 'Global theme-transition suppression must never be injected').not.toMatch(/\*,\s*\*::before,\s*\*::after\s*\{/);
+  }
+  if (transitionStyles.length) {
+    console.log('Existing Sonner runtime stylesheet observed before theme switching; strict admin CSP remains open.');
+  }
+
+  await page.emulateMedia({ colorScheme: 'light' });
   await assertScheme(page, 'light');
   await page.emulateMedia({ colorScheme: 'dark' });
   await assertScheme(page, 'dark');
-  await page.emulateMedia({ colorScheme: 'light' });
-  await assertScheme(page, 'light');
-  await expect(page.locator('html')).toHaveAttribute('data-injected-theme-styles', '0');
   await expect(page.locator('html')).not.toHaveClass(/\btheme-switching\b/);
+  // Retain every observed style element (even if removed); any extra or
+  // modified stylesheet introduced by either switch fails the test.
+  expect(await observedStyles(), 'Theme switch introduced runtime styles').toEqual(initialStyles);
 });
 
 test('slow route streams a native indeterminate progress control and removes it when ready', async ({ page }) => {
