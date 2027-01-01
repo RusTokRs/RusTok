@@ -5,7 +5,7 @@
 > [Implementation](../../../../docs/UI/module-package-implementation.md) |
 > [Verification](../../../../docs/UI/module-package-verification.md)
 
-Leptos storefront UI package for the `rustok-forum` module.
+Leptos storefront UI package for the `rustok-forum` module. The shared GraphQL transport handles routing and admission for reads, posting and read-state commands.
 
 ## Category and discussion pages
 

@@ -129,7 +129,6 @@ pub struct HomepageWebEdit {
     /// None leaves the section unchanged; an empty string removes the override.
     pub blog_segment: Option<String>,
     pub forum_segment: Option<String>,
-    pub site_locales: Vec<String>,
 }
 
 impl ChannelHomepages {
@@ -222,6 +221,12 @@ impl ChannelService {
         if query.one(&txn).await?.is_none() {
             return Err(ChannelError::NotFound(
                 request.target_id.unwrap_or(request.channel_id),
+            ));
+        }
+        let locales = crate::homepage_assignments::homepage_policy_locales(&channel, None, None)?;
+        if request.locales != locales {
+            return Err(ChannelError::Conflict(
+                "Channel language policy changed; reload the workspace".into(),
             ));
         }
         let profile = ChannelHomepages::from_channel_settings(&channel.settings)?;
@@ -320,7 +325,7 @@ impl ChannelService {
     ) -> ChannelResult<ChannelHomepages> {
         let txn = self.begin_write_tx(tenant_id).await?;
         match self
-            .set_homepage_web_routing_in_tx(&txn, tenant_id, channel_id, edit)
+            .set_homepage_web_routing_in_tx(&txn, tenant_id, channel_id, edit, None)
             .await
         {
             Ok(profile) => {
@@ -340,11 +345,12 @@ impl ChannelService {
         tenant_id: Uuid,
         channel_id: Uuid,
         edit: HomepageWebEdit,
+        expected_locale_policy: Option<(i64, &[String])>,
     ) -> ChannelResult<ChannelHomepages> {
         let locale = TenantLocale::new(&edit.locale)
             .map_err(|_| ChannelError::Validation("invalid routing locale".into()))?
             .into_inner();
-        if edit.expected_revision < 0 || !edit.site_locales.contains(&locale) {
+        if edit.expected_revision < 0 {
             return Err(ChannelError::Validation(
                 "invalid routing edit scope".into(),
             ));
@@ -353,6 +359,11 @@ impl ChannelService {
         if !row.is_active {
             return Err(ChannelError::InactiveChannel(channel_id));
         }
+        let site_locales = crate::homepage_assignments::homepage_policy_locales(
+            &row,
+            expected_locale_policy,
+            Some(&locale),
+        )?;
         let web_targets = Self::attached_homepage_web_targets(txn, tenant_id, channel_id).await?;
         if web_targets.is_empty() || edit.target_id.is_some_and(|id| !web_targets.contains(&id)) {
             // Match the former GraphQL preflight's NotFound semantics at the
@@ -375,21 +386,21 @@ impl ChannelService {
             &mut routing.shop_segments,
             &locale,
             edit.segment,
-            &edit.site_locales,
+            &site_locales,
             DEFAULT_SHOP_SEGMENT,
         )?;
         apply_segment_edit(
             &mut routing.blog_segments,
             &locale,
             edit.blog_segment,
-            &edit.site_locales,
+            &site_locales,
             DEFAULT_BLOG_SEGMENT,
         )?;
         apply_segment_edit(
             &mut routing.forum_segments,
             &locale,
             edit.forum_segment,
-            &edit.site_locales,
+            &site_locales,
             DEFAULT_FORUM_SEGMENT,
         )?;
         profile.retain_attached_web_targets(&web_targets);
@@ -407,13 +418,13 @@ impl ChannelService {
         let collision = match edit.target_id {
             Some(id) => profile
                 .effective_web_routing(Some(id))
-                .has_collision(&locale, &edit.site_locales),
+                .has_collision(&locale, &site_locales),
             None => {
-                profile.web.has_collision(&locale, &edit.site_locales)
+                profile.web.has_collision(&locale, &site_locales)
                     || profile.web_targets.keys().any(|&id| {
                         profile
                             .effective_web_routing(Some(id))
-                            .has_collision(&locale, &edit.site_locales)
+                            .has_collision(&locale, &site_locales)
                     })
             }
         };

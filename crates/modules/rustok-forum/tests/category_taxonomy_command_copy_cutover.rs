@@ -102,7 +102,14 @@ async fn canonical_category_commands_do_not_write_legacy_translation_mirror() ->
     assert_eq!(support_after_reorder.position, 1);
     assert_eq!(support_after_reorder.slug, "help-support");
 
-    let public = service.get(tenant_id, admin(), support.id, "en").await?;
+    let public = service
+        .get(
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+            admin(),
+            support.id,
+            "en",
+        )
+        .await?;
     assert_eq!(public.name, "Help & Support");
     assert_eq!(public.slug, "help-support");
 

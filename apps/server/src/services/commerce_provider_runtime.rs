@@ -3787,7 +3787,7 @@ mod native_order_payment_bindings_tests {
             events.clone(),
             Some(rustok_order::OrderServiceRuntime::new(
                 None,
-                Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+                Some(rustok_test_utils::locale_policy::fixture_channel_locale_policy()),
             )),
         );
         let port: Cancellation = rustok_order::in_process_order_cancellation_transaction_port(
@@ -3795,7 +3795,7 @@ mod native_order_payment_bindings_tests {
             events,
             Some(rustok_order::OrderServiceRuntime::new(
                 None,
-                Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+                Some(rustok_test_utils::locale_policy::fixture_channel_locale_policy()),
             )),
         );
         let selected = attach_commerce_provider_registries(
@@ -3880,7 +3880,7 @@ mod native_order_payment_bindings_tests {
             events,
             Some(rustok_order::OrderServiceRuntime::new(
                 None,
-                Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+                Some(rustok_test_utils::locale_policy::fixture_channel_locale_policy()),
             )),
         );
         let selected_default =

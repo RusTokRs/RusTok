@@ -1375,96 +1375,73 @@ pub(super) fn ChannelCard(
 pub(super) fn ChannelLanguageEditor(
     channel_id: String,
     configuration: rustok_channel_ports::ChannelLocaleConfiguration,
-    tenant_locales: Vec<String>,
-    tenant_default_locale: String,
     token: Option<String>,
     tenant: Option<String>,
     set_feedback: WriteSignal<Option<String>>,
     set_error: WriteSignal<Option<String>>,
     mutation_gate: MutationGate,
 ) -> impl IntoView {
-    use rustok_api::TenantLocale;
+    use rustok_api::RuntimeLocale;
     use rustok_channel_ports::{ChannelLocalePolicy, ReplaceChannelLocalePolicy};
     let ui_locale = use_context::<UiRouteContext>().unwrap_or_default().locale;
-    let inherited = RwSignal::new(configuration.policy.is_none());
-    let chosen_default = RwSignal::new(
+    let summary = configuration
+        .policy
+        .locales
+        .iter()
+        .map(|tag| tag.as_str())
+        .collect::<Vec<_>>()
+        .join(", ");
+    let selected = RwSignal::new(summary.clone());
+    let default = RwSignal::new(configuration.policy.default_locale.into_inner());
+    let fallbacks = RwSignal::new(
         configuration
             .policy
-            .as_ref()
-            .map(|policy| policy.default_locale.as_str().to_owned())
-            .unwrap_or(tenant_default_locale),
-    );
-    let selected = configuration
-        .policy
-        .as_ref()
-        .map(|policy| {
-            policy
-                .locales
-                .iter()
-                .map(|tag| tag.as_str().to_owned())
-                .collect::<Vec<_>>()
-        })
-        .unwrap_or_else(|| tenant_locales.clone());
-    let mut options = selected.clone();
-    // Keep the stored fallback order; append new Tenant choices without
-    // silently reordering already configured or retained disabled languages.
-    for tag in &tenant_locales {
-        if !options.contains(tag) {
-            options.push(tag.clone());
-        }
-    }
-    let choices = StoredValue::new(
-        options
-            .into_iter()
-            .map(|tag| {
-                let checked = selected.contains(&tag);
-                let enabled = tenant_locales.contains(&tag);
-                (tag, RwSignal::new(checked), enabled)
-            })
-            .collect::<Vec<_>>(),
+            .fallbacks
+            .iter()
+            .map(|(a, b)| format!("{a}={b}"))
+            .collect::<Vec<_>>()
+            .join(", "),
     );
     let busy = RwSignal::new(false);
     let revision = configuration.revision;
     let message_locale = ui_locale.clone();
     let submit = move |event: SubmitEvent| {
         event.prevent_default();
-        let policy = if inherited.get_untracked() {
-            None
-        } else {
-            let collected = choices
-                .get_value()
-                .into_iter()
-                .filter(|(_, checked, _)| checked.get_untracked())
-                .map(|(tag, _, enabled)| {
-                    if enabled {
-                        TenantLocale::new(tag).ok()
-                    } else {
-                        None
-                    }
-                })
-                .collect::<Option<Vec<_>>>();
-            let default = TenantLocale::new(chosen_default.get_untracked()).ok();
-            let (Some(locales), Some(default_locale)) = (collected, default) else {
-                set_error.set(Some(t(
-                    message_locale.as_deref(),
-                    "channel.languages.invalid",
-                    "Choose enabled languages and an included default",
-                )));
-                return;
-            };
+        let parse = |raw: &str| RuntimeLocale::new(raw.trim()).ok();
+        let policy = (|| {
+            let locales = selected
+                .get_untracked()
+                .split(',')
+                .map(parse)
+                .collect::<Option<Vec<_>>>()?;
+            let default_locale = parse(&default.get_untracked())?;
+            let mut rules = std::collections::BTreeMap::new();
+            for pair in fallbacks
+                .get_untracked()
+                .split(',')
+                .map(str::trim)
+                .filter(|p| !p.is_empty())
+            {
+                let (a, b) = pair.split_once('=')?;
+                if rules.insert(parse(a)?, parse(b)?).is_some() {
+                    return None;
+                }
+            }
             let policy = ChannelLocalePolicy {
                 locales,
                 default_locale,
+                fallbacks: rules,
             };
-            if policy.validate().is_err() {
-                set_error.set(Some(t(
-                    message_locale.as_deref(),
-                    "channel.languages.invalid",
-                    "Choose enabled languages and an included default",
-                )));
-                return;
-            }
+            policy.validate().ok()?;
             Some(policy)
+        })();
+        let Some(policy) = policy else {
+            set_error.set(Some(t(
+                message_locale.as_deref(),
+                "channel.languages.invalid",
+                "Choose valid languages, default and fallbacks",
+            )));
+            return;
         };
         let Some(mutation) = mutation_gate.begin(busy) else {
             return;
@@ -1496,72 +1473,20 @@ pub(super) fn ChannelLanguageEditor(
             }
         });
     };
-    let retained_label = t(
-        ui_locale.as_deref(),
-        "channel.languages.disabled",
-        "disabled in Tenant",
-    );
-    let default_label = t(
-        ui_locale.as_deref(),
-        "channel.languages.default",
-        "Default and fallback language",
-    );
-    let configured_summary = selected
-        .iter()
-        .map(|tag| {
-            if tenant_locales.contains(tag) {
-                tag.clone()
-            } else {
-                format!("{tag} ({retained_label})")
-            }
-        })
-        .collect::<Vec<_>>()
-        .join(", ");
-    let mode_label = if configuration.policy.is_none() {
-        t(
-            ui_locale.as_deref(),
-            "channel.languages.inherited",
-            "Inherited",
-        )
-    } else {
-        t(
-            ui_locale.as_deref(),
-            "channel.languages.explicit",
-            "Selected",
-        )
-    };
-    let title = t(
-        ui_locale.as_deref(),
-        "channel.languages.title",
-        "Publication languages",
-    );
     view! {
         <details class="rounded-lg border p-2">
-            <summary class="cursor-pointer text-sm font-medium">
-                {title} {": "} {configured_summary}
-                <span class="ml-2 text-muted-foreground">{"("}{mode_label}{")"}</span>
-            </summary>
+            <summary class="cursor-pointer text-sm font-medium">{t(ui_locale.as_deref(), "channel.languages.title", "Publication languages")} {": "} {summary}</summary>
             <form class="mt-3 space-y-3" on:submit=submit>
-            <label class="flex items-center gap-2 text-sm">
-                <Checkbox checked=inherited.read_only() set_checked=inherited.write_only() />
-                {t(ui_locale.as_deref(), "channel.languages.inherit", "Inherit Tenant languages")}
-            </label>
-            <Show when=move || !inherited.get()>
-                <div class="flex flex-wrap gap-3">
-                    {choices.get_value().into_iter().map(|(tag, checked, enabled)| {
-                        let label = if enabled { tag } else { format!("{tag} ({retained_label})") };
-                        view! { <label class="flex items-center gap-2 text-sm"><Checkbox checked=checked.read_only() set_checked=checked.write_only() />{label}</label> }
-                    }).collect_view()}
-                </div>
-                <Select aria_label=default_label.clone() value=chosen_default.read_only()
-                    set_value=chosen_default.write_only()
-                    options=Signal::derive(move || choices.get_value().into_iter()
-                        .filter(|(_, checked, enabled)| *enabled && checked.get())
-                        .map(|(tag, _, _)| SelectOption::new(tag.clone(), tag)).collect()) />
-            </Show>
-            <Button r#type="submit" disabled=move || mutation_gate.blocked()>
-                {t(ui_locale.as_deref(), "channel.languages.save", "Save languages")}
-            </Button>
+                <label class="block text-sm">{t(ui_locale.as_deref(), "channel.languages.tags", "Language tags (comma separated)")}
+                    <Input value=selected.read_only() set_value=selected.write_only() aria_label=t(ui_locale.as_deref(), "channel.languages.tags", "Language tags (comma separated)") />
+                </label>
+                <label class="block text-sm">{t(ui_locale.as_deref(), "channel.languages.default", "Default language")}
+                    <Input value=default.read_only() set_value=default.write_only() aria_label=t(ui_locale.as_deref(), "channel.languages.default", "Default language") />
+                </label>
+                <label class="block text-sm">{t(ui_locale.as_deref(), "channel.languages.fallbacks", "Fallbacks (e.g. fr-CA=fr)")}
+                    <Input value=fallbacks.read_only() set_value=fallbacks.write_only() aria_label=t(ui_locale.as_deref(), "channel.languages.fallbacks", "Fallbacks (e.g. fr-CA=fr)") />
+                </label>
+                <Button r#type="submit" disabled=move || mutation_gate.blocked()>{t(ui_locale.as_deref(), "channel.languages.save", "Save languages")}</Button>
             </form>
         </details>
     }

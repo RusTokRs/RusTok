@@ -193,7 +193,7 @@ fn cart_context_patch_clears_country_when_region_is_explicitly_cleared() {
 }
 
 #[test]
-fn cart_context_patch_can_clear_individual_fields_and_falls_back_to_request_locale() {
+fn cart_context_patch_can_clear_individual_fields_and_preserves_default_reset() {
     let region_id = Uuid::new_v4();
     let shipping_option_id = Uuid::new_v4();
     let mut cart = sample_cart(None);
@@ -221,7 +221,7 @@ fn cart_context_patch_can_clear_individual_fields_and_falls_back_to_request_loca
             email: None,
             region_id: Some(region_id),
             country_code: None,
-            locale: Some("en".to_string()),
+            locale: None,
             selected_shipping_option_id: None,
             shipping_selections: None,
         }

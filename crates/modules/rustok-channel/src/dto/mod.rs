@@ -270,8 +270,6 @@ pub struct ChannelAdminCatalog {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ChannelBootstrapResponse<C> {
-    pub tenant_locales: Vec<String>,
-    pub tenant_default_locale: String,
     pub current_channel: Option<C>,
     pub channels: Vec<ChannelDetailResponse>,
     pub channel_page: ChannelAdminPage,

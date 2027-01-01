@@ -195,6 +195,22 @@ async fn page_lists_apply_the_same_bounds_to_authors_and_visitors() -> TestResul
     });
     page::Entity::insert_many(rows).exec(&db).await?;
 
+    for id in 1_u128..=102 {
+        rustok_pages::entities::page_translation::ActiveModel {
+            id: Set(Uuid::new_v4()),
+            tenant_id: Set(tenant_id),
+            page_id: Set(Uuid::from_u128(id)),
+            locale: Set("en".into()),
+            title: Set(format!("Page {id}")),
+            slug: Set(format!("page-{id}")),
+            meta_title: Set(None),
+            meta_description: Set(None),
+            revision: Set(1),
+        }
+        .insert(&db)
+        .await?;
+    }
+
     let author = auth(tenant_id, role_permissions(&UserRole::Manager));
     let query = r#"query Pages($page: Int!, $size: Int!) {
       pages(filter: { page: $page, perPage: $size }) { total items { id } }
@@ -382,6 +398,87 @@ async fn public_page_by_slug_ranks_only_locales_visible_in_the_channel() -> Test
     }
     let response = execute(&schema(&db, tenant_id, None, None), query, json!({})).await?;
     assert!(response["pageBySlug"].is_null());
+    Ok(())
+}
+
+#[tokio::test]
+async fn public_pages_never_deliver_disabled_channel_languages() -> TestResult<()> {
+    let tenant_id = Uuid::new_v4();
+    let db = setup_db(tenant_id).await?;
+    let fixture = create_reviewed_published_page(&db, event_bus(&db), tenant_id).await?;
+    enable_pages_module(&db, tenant_id).await?;
+    let schema = schema(&db, tenant_id, Some("web"), None);
+    let channel_id = fixture_channel_id("web").unwrap();
+    let query = r#"query($id: UUID!) {
+        bySlug: pageBySlug(slug: "home", locale: "en") { id effectiveLocale landing { locale } }
+        byId: page(id: $id, locale: "en") { id effectiveLocale landing { locale } }
+        pages(filter: {locale: "en"}) { total items { id effectiveLocale } }
+    }"#;
+    let proof = fixture_language_policy(tenant_id, channel_id, "web", &["fr"], "fr");
+    let response = schema
+        .execute(
+            GraphqlRequest::new(query)
+                .variables(Variables::from_json(json!({"id":fixture.page_id})))
+                .data(proof.clone()),
+        )
+        .await;
+    assert!(response.errors.is_empty(), "{:?}", response.errors);
+    let data = response.data.into_json()?;
+    assert!(data["bySlug"].is_null());
+    assert!(data["byId"].is_null());
+    assert_eq!(data["pages"]["total"], 0);
+    // A translated metadata record does not make a disabled artifact readable.
+    // Real English binding remains present, even when the French metadata is selected.
+    rustok_pages::entities::page_translation::ActiveModel {
+        id: Set(Uuid::new_v4()),
+        tenant_id: Set(tenant_id),
+        page_id: Set(fixture.page_id),
+        locale: Set("fr".into()),
+        title: Set("Accueil".into()),
+        slug: Set("home".into()),
+        meta_title: Set(None),
+        meta_description: Set(None),
+        revision: Set(1),
+    }
+    .insert(&db)
+    .await?;
+    let response = schema
+        .execute(
+            GraphqlRequest::new(query)
+                .variables(Variables::from_json(json!({"id":fixture.page_id})))
+                .data(proof),
+        )
+        .await;
+    assert!(response.errors.is_empty(), "{:?}", response.errors);
+    let data = response.data.into_json()?;
+    assert_eq!(data["bySlug"]["effectiveLocale"], "fr");
+    assert_eq!(data["byId"]["effectiveLocale"], "fr");
+    assert!(data["bySlug"]["landing"].is_null());
+    assert!(data["byId"]["landing"].is_null());
+    assert_eq!(data["pages"]["total"], 1);
+
+    // Even with an enabled regional locale, a disabled base tag/platform seed
+    // cannot be selected. The exact published English artifact stays stored.
+    let proof = fixture_language_policy(tenant_id, channel_id, "web", &["en-GB"], "en-GB");
+    let response = schema
+        .execute(
+            GraphqlRequest::new(query)
+                .variables(Variables::from_json(json!({"id":fixture.page_id})))
+                .data(proof),
+        )
+        .await;
+    assert!(response.errors.is_empty(), "{:?}", response.errors);
+    assert!(response.data.into_json()?["byId"].is_null());
+    let mut foreign = fixture_language_policy(tenant_id, channel_id, "web", &["en"], "en");
+    foreign.channel_id = Uuid::new_v4();
+    let response = schema
+        .execute(
+            GraphqlRequest::new(query)
+                .variables(Variables::from_json(json!({"id":fixture.page_id})))
+                .data(foreign),
+        )
+        .await;
+    assert!(!response.errors.is_empty());
     Ok(())
 }
 
@@ -1874,6 +1971,19 @@ fn schema_with_host(
         locale: "en".to_string(),
         correlation_id: "pages-public-landing".to_string(),
     });
+    let builder = if let Some((slug, id)) =
+        channel_slug.and_then(|slug| fixture_channel_id(slug).map(|id| (slug, id)))
+    {
+        builder.data(fixture_language_policy(
+            tenant_id,
+            id,
+            slug,
+            &["en", "fr", "en-GB"],
+            "en",
+        ))
+    } else {
+        builder
+    };
     let builder = match cache {
         Some(cache) => {
             builder.data(PagesGraphqlRuntimeData::default().with_cache_read_runtime(cache))
@@ -1883,6 +1993,32 @@ fn schema_with_host(
     match auth {
         Some(auth) => builder.data(auth).finish(),
         None => builder.finish(),
+    }
+}
+
+fn fixture_language_policy(
+    tenant_id: Uuid,
+    channel_id: Uuid,
+    slug: &str,
+    locales: &[&str],
+    default: &str,
+) -> rustok_channel_ports::ChannelLocaleProjection {
+    rustok_channel_ports::ChannelLocaleProjection {
+        tenant_id,
+        channel_id,
+        slug: slug.into(),
+        is_active: true,
+        configuration: rustok_channel_ports::ChannelLocaleConfiguration {
+            revision: 1,
+            policy: rustok_channel_ports::ChannelLocalePolicy {
+                locales: locales
+                    .iter()
+                    .map(|tag| rustok_api::RuntimeLocale::new(tag).unwrap())
+                    .collect(),
+                default_locale: rustok_api::RuntimeLocale::new(default).unwrap(),
+                fallbacks: Default::default(),
+            },
+        },
     }
 }
 

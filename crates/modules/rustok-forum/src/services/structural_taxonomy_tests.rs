@@ -39,7 +39,17 @@ async fn fixture() -> (DatabaseConnection, TestTaxonomy, forum_topic::Model) {
     db.execute_raw(DatabaseBackend::Sqlite.build(&lifecycle_table))
         .await
         .unwrap();
-    table!(forum_category_policy);
+    let mut policy_table = schema.create_table_from_entity(forum_category_policy::Entity);
+    policy_table.col(
+        sea_orm::sea_query::ColumnDef::new(sea_orm::sea_query::Alias::new(
+            rustok_api::bound_table::PARTITION,
+        ))
+        .uuid()
+        .not_null(),
+    );
+    db.execute_raw(DatabaseBackend::Sqlite.build(&policy_table))
+        .await
+        .unwrap();
     table!(forum_topic_channel_access);
     table!(forum_reply);
     table!(forum_solution);
@@ -73,18 +83,23 @@ async fn fixture() -> (DatabaseConnection, TestTaxonomy, forum_topic::Model) {
     port.tenant = tenant;
     port.category = category;
     port.require_transaction = true;
-    forum_category::ActiveModel {
-        id: Set(port.parent),
-        tenant_id: Set(tenant),
-        moderated: Set(false),
-        topic_count: Set(0),
-        reply_count: Set(0),
-        created_at: Set(chrono::Utc::now().into()),
-        updated_at: Set(chrono::Utc::now().into()),
-    }
-    .insert(&db)
-    .await
-    .unwrap();
+    let category_tx = db.begin().await.unwrap();
+    rustok_api::StorageScope::try_from(tenant)
+        .expect("fixture storage")
+        .insert_on::<forum_category::Entity>(
+            &category_tx,
+            [forum_category::Model {
+                id: port.parent,
+                moderated: false,
+                topic_count: 0,
+                reply_count: 0,
+                created_at: chrono::Utc::now().into(),
+                updated_at: chrono::Utc::now().into(),
+            }],
+        )
+        .await
+        .unwrap();
+    category_tx.commit().await.unwrap();
     let topic = forum_topic::Entity::find_by_id(topic)
         .one(&db)
         .await
@@ -373,18 +388,21 @@ async fn tombstone_snapshot_reads_selected_base_and_richer_ancestor_in_writer_tr
         let (db, port, topic) = fixture().await;
         let txn = db.begin().await.unwrap();
         if base_floor {
-            forum_category_policy::ActiveModel {
-                category_id: Set(port.parent),
-                tenant_id: Set(port.tenant),
-                allows_topics: Set(true),
-                visibility_override: Set(Some(
-                    crate::visibility::ForumCategoryVisibility::Authenticated,
-                )),
-                updated_at: Set(chrono::Utc::now().into()),
-            }
-            .insert(&txn)
-            .await
-            .unwrap();
+            rustok_api::StorageScope::try_from(port.tenant)
+                .unwrap()
+                .insert_on::<forum_category_policy::Entity>(
+                    &txn,
+                    [forum_category_policy::Model {
+                        category_id: port.parent,
+                        allows_topics: true,
+                        visibility_override: Some(
+                            crate::visibility::ForumCategoryVisibility::Authenticated,
+                        ),
+                        updated_at: chrono::Utc::now().into(),
+                    }],
+                )
+                .await
+                .unwrap();
         } else {
             forum_category_audience_policy::ActiveModel {
                 tenant_id: Set(port.tenant),

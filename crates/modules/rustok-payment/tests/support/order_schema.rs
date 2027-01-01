@@ -30,10 +30,22 @@ pub async fn ensure_order_schema(db: &DatabaseConnection) {
                 .not_null()
                 .default("en"),
         )
+        .col(
+            sea_orm::sea_query::ColumnDef::new(sea_orm::sea_query::Alias::new("is_active"))
+                .boolean()
+                .not_null()
+                .default(true),
+        )
+        .col(
+            sea_orm::sea_query::ColumnDef::new(sea_orm::sea_query::Alias::new("updated_at"))
+                .timestamp_with_time_zone()
+                .not_null()
+                .default(sea_orm::sea_query::Expr::current_timestamp()),
+        )
         .to_owned();
     db.execute_raw(builder.build(&tenants_table))
         .await
-        .expect("tenants table should be created for locale resolution");
+        .expect("physical Order namespace table should exist");
 
     for statement in [
         schema.create_table_from_entity(order::Entity),

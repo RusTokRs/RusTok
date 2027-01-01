@@ -166,11 +166,7 @@ impl CategoryService {
         enforce_scope(&security, Resource::ForumCategories, access.action())?;
         if !self
             .visibility
-            .is_category_visible_to_viewer(
-                storage.for_adapter(),
-                category_id,
-                !security.is_public_read(),
-            )
+            .is_category_visible_to_viewer(storage, category_id, !security.is_public_read())
             .await?
         {
             return Err(ForumError::CategoryNotFound(category_id));
@@ -211,7 +207,7 @@ impl CategoryService {
         enforce_scope(&security, Resource::ForumCategories, Action::List)?;
         let hidden_category_ids = self
             .visibility
-            .hidden_category_ids_for_viewer(storage.for_adapter(), !security.is_public_read())
+            .hidden_category_ids_for_viewer(storage, !security.is_public_read())
             .await?;
         self.tree_read
             .read_with_hidden_categories(storage, query, &hidden_category_ids, security.user_id)
@@ -367,7 +363,7 @@ impl CategoryService {
         enforce_scope(&security, Resource::ForumCategories, Action::List)?;
         let hidden_category_ids = self
             .visibility
-            .hidden_category_ids_for_viewer(storage.for_adapter(), !security.is_public_read())
+            .hidden_category_ids_for_viewer(storage, !security.is_public_read())
             .await?;
         self.read
             .list_paginated_with_locale_fallback_and_hidden_categories(
@@ -397,7 +393,7 @@ impl CategoryService {
         enforce_scope(&security, Resource::ForumCategories, Action::List)?;
         let hidden_category_ids = self
             .visibility
-            .hidden_category_ids_for_viewer(storage.for_adapter(), !security.is_public_read())
+            .hidden_category_ids_for_viewer(storage, !security.is_public_read())
             .await?;
         self.read
             .list_keyset_with_locale_fallback_and_hidden_categories(
@@ -416,14 +412,14 @@ impl CategoryService {
 
     pub(crate) async fn adjust_counters_in_tx(
         txn: &DatabaseTransaction,
-        tenant_id: Uuid,
+        storage: StorageScope,
         category_id: Uuid,
         topic_delta: i32,
         reply_delta: i32,
     ) -> ForumResult<()> {
         category::CategoryService::adjust_counters_in_tx(
             txn,
-            tenant_id,
+            storage,
             category_id,
             topic_delta,
             reply_delta,

@@ -21,12 +21,11 @@ pub use error::TenantError;
 pub use module::TenantModule;
 pub use ports::{
     PortActor, PortCallPolicy, PortContext, PortError, PortErrorKind,
-    ReplaceTenantLocalePolicyRequest, SharedTenantLocalePolicyTransactionPort, TenantLocale,
-    TenantLocalePolicyEntry, TenantLocalePolicyPort, TenantLocalePolicyProjection,
-    TenantLocalePolicyTransactionPort, TenantReadFactory, TenantReadPort, TenantReadProjection,
-    TenantReadRequest, TenantReadSelector, TenantStorefrontReadBinding,
-    application_locale_policy_port, in_process_tenant_locale_policy_transaction_port,
-    in_process_tenant_storefront_binding, in_process_tenant_storefront_ports,
+    ReplaceTenantLocalePolicyRequest, TenantLocale, TenantLocalePolicyEntry,
+    TenantLocalePolicyPort, TenantLocalePolicyProjection, TenantReadFactory, TenantReadPort,
+    TenantReadProjection, TenantReadRequest, TenantReadSelector, TenantStorefrontReadBinding,
+    application_locale_policy_port, in_process_tenant_storefront_binding,
+    in_process_tenant_storefront_ports,
 };
 pub use services::{TenantService, TenantStatusProjection};
 

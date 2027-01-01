@@ -219,6 +219,8 @@ pub async fn resolve(
     // Only this resolution may attach the Channel context for the admitted
     // tenant. A pre-existing extension must not survive a miss or bypass.
     req.extensions_mut().remove::<ChannelContextExtension>();
+    req.extensions_mut()
+        .remove::<crate::middleware::locale::SelectedDeliveryChannel>();
     tracing::debug!(
         path_group = crate::middleware::http_stack::trace_path_family(req.uri().path()),
         "channel::resolve entry"
@@ -248,50 +250,15 @@ pub async fn resolve(
         return Err(axum::http::StatusCode::MISDIRECTED_REQUEST);
     }
     let selected_channel_id = context.as_ref().map(|context| context.id);
-    let mut delivery_locale = None;
     if let Some(context) = context {
-        // Channel resolution is deliberately final. Narrow only the delivery
-        // locale, without running Channel predicates a second time.
-        if let Some(input) = parts
-            .extensions
-            .remove::<crate::middleware::locale::DeliveryLocaleInput>()
-            && !authoring_locale_scope(&parts, &context, required_web_host.is_some())
-        {
-            if let Some((locale, admission)) = input
-                .narrow(&ctx, &context)
-                .await
-                .map_err(|_| axum::http::StatusCode::SERVICE_UNAVAILABLE)?
-            {
-                let resolved = parts
-                    .extensions
-                    .get_mut::<ResolvedRequestLocale>()
-                    .ok_or(axum::http::StatusCode::INTERNAL_SERVER_ERROR)?;
-                resolved.effective_locale = locale.clone();
-                parts.extensions.insert(admission);
-                parts
-                    .extensions
-                    .insert(rustok_core::i18n::Locale::parse(&locale).unwrap_or_default());
-                delivery_locale = axum::http::HeaderValue::from_str(&locale).ok();
-            }
-            // Presentation fallback comes from the same locale snapshot as
-            // the response, including when the Channel inherits site policy.
-            let default_locale = parts
+        // The locale finalizer performs the only authoritative negotiation
+        // after this exact route is fixed. Never resolve Channel twice.
+        if !authoring_locale_scope(&parts, &context, required_web_host.is_some()) {
+            parts
                 .extensions
-                .get::<rustok_api::SiteLocaleAdmission>()
-                .ok_or(axum::http::StatusCode::INTERNAL_SERVER_ERROR)?
-                .default_locale();
-            let current = parts
-                .extensions
-                .tenant_context()
-                .ok_or(axum::http::StatusCode::INTERNAL_SERVER_ERROR)?;
-            if current.default_locale != default_locale {
-                let fallback = default_locale.to_owned();
-                let presentation = parts
-                    .extensions
-                    .get_mut::<crate::context::TenantContextExtension>()
-                    .ok_or(axum::http::StatusCode::INTERNAL_SERVER_ERROR)?;
-                presentation.0.default_locale = fallback;
-            }
+                .insert(crate::middleware::locale::SelectedDeliveryChannel(
+                    context.id,
+                ));
         }
         parts.extensions.insert(ChannelContextExtension(context));
     }
@@ -301,7 +268,7 @@ pub async fn resolve(
         path_group = crate::middleware::http_stack::trace_path_family(req.uri().path()),
         "channel::resolve calling next"
     );
-    let mut response = ARTIFACT_CHANNEL_REQUEST
+    let response = ARTIFACT_CHANNEL_REQUEST
         .scope(
             ArtifactChannelRequest {
                 facts,
@@ -310,11 +277,6 @@ pub async fn resolve(
             next.run(req),
         )
         .await;
-    if let Some(locale) = delivery_locale {
-        response
-            .extensions_mut()
-            .insert(crate::middleware::locale::DeliveryContentLanguage(locale));
-    }
     Ok(response)
 }
 
@@ -487,17 +449,18 @@ fn build_request_facts(
         settings,
         oauth_app_id,
         ChannelRequestLocales {
-            effective: extensions
-                .get::<ResolvedRequestLocale>()
-                .map(|resolved| resolved.effective_locale.clone()),
+            effective: match extensions.get::<crate::middleware::locale::DeliveryLocaleInput>() {
+                Some(input) => input.routing_preference(),
+                None => extensions
+                    .get::<ResolvedRequestLocale>()
+                    .map(|resolved| resolved.effective_locale.clone()),
+            },
+            // Channel routing labels use neutral presentation preferences,
+            // not a Tenant language-policy default.
             fallback: extensions
                 .get::<rustok_api::SiteLocaleAdmission>()
                 .map(|policy| policy.default_locale().to_owned())
-                .or_else(|| {
-                    extensions
-                        .tenant_context()
-                        .map(|tenant| tenant.default_locale.clone())
-                }),
+                .or_else(|| Some(rustok_api::PLATFORM_FALLBACK_LOCALE.to_owned())),
         },
     )
 }
@@ -892,6 +855,10 @@ pub async fn invalidate_tenant_channel_cache(ctx: &ServerRuntimeContext, tenant_
 pub(crate) struct ChannelCacheInvalidator(Arc<ChannelResolutionCache>);
 
 impl ChannelCacheInvalidator {
+    pub(crate) fn tenant_version(&self, tenant_id: Uuid) -> Option<u64> {
+        self.0.tenant_version(tenant_id)
+    }
+
     pub(crate) async fn invalidate_all(&self) {
         self.0.invalidate_all().await;
     }

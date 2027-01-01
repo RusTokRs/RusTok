@@ -73,6 +73,16 @@ pub fn CartCheckoutHandoffCard() {}
   writeFixtureFile(root, "crates/modules/rustok-cart/contracts/evidence/storefront-graphql-error-safety-source-review.json", readFileSync(path.join(repoRoot, "crates/modules/rustok-cart/contracts/evidence/storefront-graphql-error-safety-source-review.json"), "utf8"));
   const providerComposition = "apps/server/src/services/module_event_dispatcher.rs";
   writeFixtureFile(root, providerComposition, readFileSync(path.join(repoRoot, providerComposition), "utf8"));
+  for (const file of [
+    "crates/modules/rustok-cart/Cargo.toml",
+    "crates/modules/rustok-cart/src/shipping_runtime.rs",
+    "crates/modules/rustok-cart/src/services/cart.rs",
+    "crates/modules/rustok-cart/src/services/cart/helpers.rs",
+    "crates/modules/rustok-cart/src/services/marketplace_snapshot.rs",
+    "crates/modules/rustok-commerce/src/services/context.rs",
+  ]) writeFixtureFile(root, file, readFileSync(path.join(repoRoot, file), "utf8"));
+  const commerceCustomer = "crates/modules/rustok-commerce/src/storefront_customer.rs";
+  writeFixtureFile(root, commerceCustomer, readFileSync(path.join(repoRoot, commerceCustomer), "utf8"));
   const commerceShipping = "crates/modules/rustok-commerce/src/storefront_shipping.rs";
   writeFixtureFile(root, commerceShipping, readFileSync(path.join(repoRoot, commerceShipping), "utf8"));
   for (const file of pricedWritePaths) {
@@ -216,7 +226,7 @@ test("server must publish the Cart port for the native consumer", () => {
   withTempFixture({
     mutation: [
       "apps/server/src/services/module_event_dispatcher.rs",
-      (source) => source.replace("extensions.insert(storefront);", "drop(storefront);"),
+      (source) => source.replace("extensions.insert(storefront.clone());", "drop(storefront.clone());"),
     ],
   }, (result) => {
     assert.notEqual(result.status, 0);

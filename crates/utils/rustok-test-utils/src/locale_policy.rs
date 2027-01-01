@@ -1,85 +1,101 @@
-//! Explicit language authority for detached owner fixtures without Tenant storage.
-use rustok_tenant_ports::{
-    PortError, SharedTenantLocalePolicyTransactionPort, TenantLocale, TenantLocalePolicyEntry,
-    TenantLocalePolicyProjection, TenantLocalePolicyTransactionPort,
-};
+//! Explicit selected Channel language fixture for detached owner tests.
+use rustok_api::PortError;
 use std::sync::Arc;
 use uuid::Uuid;
 
-struct FixturePolicy {
-    default: TenantLocale,
-    entries: Vec<TenantLocalePolicyEntry>,
+/// Explicitly selected Channel-language fixture for detached Cart integration
+/// tests. Real native scope and withdrawal are tested against Channel rows.
+struct FixtureChannelPolicy;
+
+#[async_trait::async_trait]
+impl<T: Sync> rustok_channel_ports::ChannelLocalePolicyTransactionPort<T> for FixtureChannelPolicy {
+    async fn read_in(
+        &self,
+        _: &T,
+        context: rustok_api::PortContext,
+        channel_id: Uuid,
+        slug: Option<&str>,
+    ) -> Result<rustok_channel_ports::ChannelLocaleProjection, PortError> {
+        use rustok_channel_ports::{
+            ChannelLocaleConfiguration, ChannelLocalePolicy, ChannelLocaleProjection,
+        };
+        let tenant_id = context
+            .tenant_id
+            .parse::<Uuid>()
+            .map_err(|_| PortError::validation("fixture.tenant", "Tenant required"))?;
+        let locale =
+            |tag| rustok_api::RuntimeLocale::new(tag).expect("valid fixture runtime locale");
+        let proof = ChannelLocaleProjection {
+            tenant_id,
+            channel_id,
+            slug: slug
+                .or(context.channel.as_deref())
+                .unwrap_or("fixture-channel")
+                .into(),
+            is_active: true,
+            configuration: ChannelLocaleConfiguration {
+                revision: 1,
+                policy: ChannelLocalePolicy {
+                    default_locale: locale("en"),
+                    locales: [
+                        "en", "ru", "ru-RU", "de", "de-DE", "fr", "fr-FR", "ar", "en-US", "pl-PL",
+                        "pt-BR",
+                    ]
+                    .into_iter()
+                    .map(locale)
+                    .collect(),
+                    fallbacks: Default::default(),
+                },
+            },
+        };
+        proof.verify_scope(tenant_id, channel_id, slug)?;
+        Ok(proof)
+    }
+
+    async fn read_for_authoring_in(
+        &self,
+        transaction: &T,
+        context: rustok_api::PortContext,
+        channel_id: Uuid,
+        slug: Option<&str>,
+    ) -> Result<rustok_channel_ports::ChannelLocaleProjection, PortError> {
+        self.read_in(transaction, context, channel_id, slug).await
+    }
 }
 
-impl FixturePolicy {
-    fn project(&self, tenant_id: Uuid) -> Result<TenantLocalePolicyProjection, PortError> {
-        if tenant_id.is_nil() {
-            return Err(PortError::validation("fixture.tenant", "Tenant required"));
-        }
-        Ok(TenantLocalePolicyProjection {
-            tenant_id,
-            revision: 1,
-            default_locale: self.default.clone(),
-            locales: self.entries.clone(),
-        })
-    }
+pub fn fixture_channel_locale_policy<T: Sync>()
+-> rustok_channel_ports::SharedChannelLocalePolicyTransactionPort<T> {
+    Arc::new(FixtureChannelPolicy)
 }
 
 #[async_trait::async_trait]
-impl<T: Sync> TenantLocalePolicyTransactionPort<T> for FixturePolicy {
-    async fn read_on(
+impl rustok_channel_ports::ChannelLocalePolicyPort for FixtureChannelPolicy {
+    async fn read_locale_policy(
         &self,
-        _: &T,
-        tenant_id: Uuid,
-    ) -> Result<TenantLocalePolicyProjection, PortError> {
-        self.project(tenant_id)
+        context: rustok_api::PortContext,
+        channel_id: Uuid,
+    ) -> Result<rustok_channel_ports::ChannelLocaleProjection, PortError> {
+        rustok_channel_ports::ChannelLocalePolicyTransactionPort::read_in(
+            self,
+            &(),
+            context,
+            channel_id,
+            None,
+        )
+        .await
     }
-    async fn read_for_authoring_on(
+    async fn replace_publication_locale_policy(
         &self,
-        _: &T,
-        tenant_id: Uuid,
-    ) -> Result<TenantLocalePolicyProjection, PortError> {
-        self.project(tenant_id)
+        _: rustok_api::PortContext,
+        _: Uuid,
+        _: rustok_channel_ports::ReplaceChannelLocalePolicy,
+    ) -> Result<rustok_channel_ports::ChannelLocaleProjection, PortError> {
+        Err(PortError::forbidden(
+            "fixture.read_only",
+            "Fixture language policy is read-only",
+        ))
     }
 }
-
-pub fn selected_fixture_policy<T: Sync>(
-    default_locale: &str,
-    enabled: &[&str],
-) -> SharedTenantLocalePolicyTransactionPort<T> {
-    let default = TenantLocale::new(default_locale).expect("valid fixture default");
-    let mut entries = vec![TenantLocalePolicyEntry {
-        locale: default.clone(),
-        name: default_locale.into(),
-        native_name: default_locale.into(),
-        is_default: true,
-        is_enabled: true,
-        fallback_locale: None,
-    }];
-    for locale in enabled {
-        let language = TenantLocale::new(locale).expect("valid fixture language");
-        if language == default || entries.iter().any(|entry| entry.locale == language) {
-            continue;
-        }
-        entries.push(TenantLocalePolicyEntry {
-            locale: language,
-            name: (*locale).into(),
-            native_name: (*locale).into(),
-            is_default: false,
-            is_enabled: true,
-            fallback_locale: None,
-        });
-    }
-    Arc::new(FixturePolicy { default, entries })
-}
-
-/// Conventional detached Commerce/Order tests. Tests of language policy must
-/// select a scoped, independently configured provider instead.
-pub fn fixture_tenant_locale_policy<T: Sync>() -> SharedTenantLocalePolicyTransactionPort<T> {
-    selected_fixture_policy(
-        "en",
-        &[
-            "ru", "ru-RU", "de", "de-DE", "fr", "fr-FR", "ar", "en-US", "pl-PL", "pt-BR",
-        ],
-    )
+pub fn fixture_channel_locale_read_policy() -> rustok_channel_ports::SharedChannelLocalePolicyPort {
+    Arc::new(FixtureChannelPolicy)
 }

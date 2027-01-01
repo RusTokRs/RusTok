@@ -372,7 +372,7 @@ impl TopicService {
         if topic.status != TopicStatus::Archived {
             CategoryService::adjust_counters_in_tx(
                 &txn,
-                tenant_id,
+                crate::services::storage_scope(tenant_id)?,
                 topic.category_id,
                 -1,
                 -public_reply_count,
@@ -587,7 +587,7 @@ impl TopicService {
             UserStatsService::adjust_topic_count_in_tx(&txn, tenant_id, topic.author_id, 1).await?;
             CategoryService::adjust_counters_in_tx(
                 &txn,
-                tenant_id,
+                crate::services::storage_scope(tenant_id)?,
                 topic.category_id,
                 1,
                 public_reply_count as i32,

@@ -444,22 +444,14 @@ pub(crate) fn blog_scheduled_publish_admission(
 #[cfg(all(feature = "mod-product", feature = "mod-flex"))]
 pub(crate) struct ProductFlexWriteAdmission {
     registry: ModuleRegistry,
-    locales: Option<
-        rustok_tenant_ports::SharedTenantLocalePolicyTransactionPort<sea_orm::DatabaseTransaction>,
-    >,
 }
 
 #[cfg(all(feature = "mod-product", feature = "mod-flex"))]
 impl ProductFlexWriteAdmission {
     pub(crate) fn shared(
         registry: ModuleRegistry,
-        locales: Option<
-            rustok_tenant_ports::SharedTenantLocalePolicyTransactionPort<
-                sea_orm::DatabaseTransaction,
-            >,
-        >,
     ) -> Arc<dyn rustok_product::services::catalog::ProductAttachedValuesWriteAdmission> {
-        Arc::new(Self { registry, locales })
+        Arc::new(Self { registry })
     }
 }
 
@@ -511,13 +503,7 @@ impl rustok_product::services::catalog::ProductAttachedValuesWriteAdmission
             return Err(denied());
         }
         if let Some(locale) = authoring_locale {
-            super::flex_registered_donor::admit_exact_locale_on(
-                self.locales.as_deref(),
-                transaction,
-                tenant_id,
-                locale,
-            )
-            .await?;
+            flex_ports::validate_exact_attached_locale(locale)?;
         }
         Ok(())
     }
@@ -532,6 +518,37 @@ async fn product_flex_write_admission_checks_both_live_module_decisions() {
     use rustok_test_utils::db::setup_test_db_with_migrations;
     use sea_orm::{ActiveModelTrait, EntityTrait, Set, TransactionTrait};
 
+    // This test exercises static policy admission, not the co-requisite
+    // providers' persistence. Keep their real package identity/dependency
+    // declarations even in the mod-product-only compilation profile.
+    struct PolicyModule {
+        slug: &'static str,
+        dependencies: &'static [&'static str],
+    }
+    impl rustok_core::MigrationSource for PolicyModule {
+        fn migrations(&self) -> Vec<Box<dyn sea_orm_migration::MigrationTrait>> {
+            vec![]
+        }
+    }
+    #[async_trait]
+    impl rustok_core::RusToKModule for PolicyModule {
+        fn slug(&self) -> &'static str {
+            self.slug
+        }
+        fn name(&self) -> &'static str {
+            self.slug
+        }
+        fn description(&self) -> &'static str {
+            "Static policy fixture"
+        }
+        fn version(&self) -> &'static str {
+            "0.1.0"
+        }
+        fn dependencies(&self) -> &[&'static str] {
+            self.dependencies
+        }
+    }
+
     let db = setup_test_db_with_migrations::<SqliteTestMigrator>().await;
     let tenant = tenants::ActiveModel::new("Product Flex", "product-flex")
         .insert(&db)
@@ -541,8 +558,20 @@ async fn product_flex_write_admission_checks_both_live_module_decisions() {
         .register(flex::FlexModule)
         .register(rustok_events_module::EventsModule)
         .register(rustok_taxonomy::TaxonomyModule)
-        .register(rustok_product::ProductModule);
-    let admission = ProductFlexWriteAdmission::shared(registry, None);
+        .register(rustok_product::ProductModule)
+        .register(PolicyModule {
+            slug: "region",
+            dependencies: &[],
+        })
+        .register(PolicyModule {
+            slug: "pricing",
+            dependencies: &["product", "region"],
+        })
+        .register(PolicyModule {
+            slug: "inventory",
+            dependencies: &["events", "product"],
+        });
+    let admission = ProductFlexWriteAdmission::shared(registry.clone());
 
     let txn = db.begin().await.unwrap();
     assert_eq!(
@@ -557,16 +586,51 @@ async fn product_flex_write_admission_checks_both_live_module_decisions() {
 
     let mut manifest: crate::modules::ModulesManifest =
         toml::from_str(include_str!("../../../../modules.toml")).unwrap();
-    manifest
-        .modules
-        .retain(|slug, _| matches!(slug.as_str(), "flex" | "taxonomy" | "events" | "product"));
-    manifest.settings.default_enabled = vec!["flex".into(), "taxonomy".into(), "product".into()];
+    manifest.modules.retain(|slug, _| {
+        matches!(
+            slug.as_str(),
+            "flex" | "taxonomy" | "events" | "product" | "region" | "pricing" | "inventory"
+        )
+    });
+    manifest.settings.default_enabled = [
+        "flex",
+        "taxonomy",
+        "product",
+        "region",
+        "pricing",
+        "inventory",
+    ]
+    .into_iter()
+    .map(str::to_owned)
+    .collect();
     let snapshot = PlatformCompositionService::manifest_snapshot_json(&manifest).unwrap();
     ModuleControlPlane::new(db.clone())
         .composition()
         .ensure_active_snapshot(&snapshot, "product-flex-test")
         .await
         .unwrap();
+
+    let txn = db.begin().await.unwrap();
+    let (_, policy, _) =
+        lock_static_module_policy_snapshot_in_transaction(&db, &txn, &registry, tenant.id)
+            .await
+            .expect("valid Product policy fixture with co-requisites");
+    assert!(policy.decision("product").enabled);
+    txn.rollback().await.unwrap();
+    let txn = db.begin().await.unwrap();
+    admission
+        .admit_in_transaction(&db, &txn, tenant.id, Some("sr-Latn-RS"))
+        .await
+        .unwrap();
+    assert_eq!(
+        admission
+            .admit_in_transaction(&db, &txn, tenant.id, Some("und"))
+            .await
+            .unwrap_err()
+            .code,
+        "flex.attached_locale_invalid"
+    );
+    txn.rollback().await.unwrap();
 
     for slug in ["flex", "product"] {
         let txn = db.begin().await.unwrap();

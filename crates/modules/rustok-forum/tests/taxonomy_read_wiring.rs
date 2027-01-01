@@ -63,7 +63,17 @@ async fn fixture_with_permissions(
             .unwrap();
         };
     }
-    table!(forum_category);
+    let mut category_table = schema.create_table_from_entity(forum_category::Entity);
+    category_table.col(
+        sea_orm::sea_query::ColumnDef::new(sea_orm::sea_query::Alias::new(
+            rustok_api::bound_table::PARTITION,
+        ))
+        .uuid()
+        .not_null(),
+    );
+    db.execute_raw(sea_orm::DbBackend::Sqlite.build(&category_table))
+        .await
+        .unwrap();
     let mut lifecycle_table = schema.create_table_from_entity(forum_category_lifecycle::Entity);
     lifecycle_table.col(
         sea_orm::sea_query::ColumnDef::new(sea_orm::sea_query::Alias::new(
@@ -75,7 +85,17 @@ async fn fixture_with_permissions(
     db.execute_raw(DatabaseBackend::Sqlite.build(&lifecycle_table))
         .await
         .unwrap();
-    table!(forum_category_policy);
+    let mut policy_table = schema.create_table_from_entity(forum_category_policy::Entity);
+    policy_table.col(
+        sea_orm::sea_query::ColumnDef::new(sea_orm::sea_query::Alias::new(
+            rustok_api::bound_table::PARTITION,
+        ))
+        .uuid()
+        .not_null(),
+    );
+    db.execute_raw(DatabaseBackend::Sqlite.build(&policy_table))
+        .await
+        .unwrap();
     table!(forum_category_subscription);
     table!(forum_category_audience_policy);
     table!(forum_category_audience_role);
@@ -96,18 +116,23 @@ async fn fixture_with_permissions(
     table!(forum_topic_audience_user);
     table!(forum_reply);
     for id in [port.parent, port.category] {
-        forum_category::ActiveModel {
-            id: Set(id),
-            tenant_id: Set(port.tenant),
-            moderated: Set(false),
-            topic_count: Set(0),
-            reply_count: Set(0),
-            created_at: Set(chrono::Utc::now().into()),
-            updated_at: Set(chrono::Utc::now().into()),
-        }
-        .insert(&db)
-        .await
-        .unwrap();
+        let category_tx = db.begin().await.unwrap();
+        rustok_api::StorageScope::try_from(port.tenant)
+            .expect("fixture storage")
+            .insert_on::<forum_category::Entity>(
+                &category_tx,
+                [forum_category::Model {
+                    id: id,
+                    moderated: false,
+                    topic_count: 0,
+                    reply_count: 0,
+                    created_at: chrono::Utc::now().into(),
+                    updated_at: chrono::Utc::now().into(),
+                }],
+            )
+            .await
+            .unwrap();
+        category_tx.commit().await.unwrap();
     }
     db.execute_unprepared(
         "CREATE TABLE tenant_modules (allowed BOOLEAN NOT NULL DEFAULT TRUE, tenant_id TEXT, module_slug TEXT, enabled INTEGER)",
@@ -271,16 +296,21 @@ async fn category_redirect_rejects_a_provider_target_outside_the_storage_scope()
 async fn anonymous_route_still_hides_a_child_of_an_authenticated_category() {
     let port = TestTaxonomy::new();
     let (db, schema) = fixture(&port, true).await;
-    forum_category_policy::ActiveModel {
-        category_id: Set(port.parent),
-        tenant_id: Set(port.tenant),
-        allows_topics: Set(true),
-        visibility_override: Set(Some(rustok_forum::ForumCategoryVisibility::Authenticated)),
-        updated_at: Set(chrono::Utc::now().into()),
-    }
-    .insert(&db)
-    .await
-    .unwrap();
+    let policy_tx = db.begin().await.unwrap();
+    rustok_api::StorageScope::try_from(port.tenant)
+        .unwrap()
+        .insert_on::<forum_category_policy::Entity>(
+            &policy_tx,
+            [forum_category_policy::Model {
+                category_id: port.parent,
+                allows_topics: true,
+                visibility_override: Some(rustok_forum::ForumCategoryVisibility::Authenticated),
+                updated_at: chrono::Utc::now().into(),
+            }],
+        )
+        .await
+        .unwrap();
+    policy_tx.commit().await.unwrap();
     let response = schema.execute("{ result: forumStorefrontCategoryRoute(locale: \"en\", slug: \"help\") { disposition } }").await;
     assert!(response.errors.is_empty(), "{:?}", response.errors);
     assert_eq!(
@@ -440,16 +470,21 @@ async fn malformed_provider_hierarchy_is_a_failure_even_behind_a_local_visibilit
         let mut port = original.clone();
         port.parent_projection = Some(parents);
         let (db, schema) = fixture(&port, true).await;
-        forum_category_policy::ActiveModel {
-            category_id: Set(child),
-            tenant_id: Set(port.tenant),
-            allows_topics: Set(true),
-            visibility_override: Set(Some(rustok_forum::ForumCategoryVisibility::Authenticated)),
-            updated_at: Set(chrono::Utc::now().into()),
-        }
-        .insert(&db)
-        .await
-        .unwrap();
+        let policy_tx = db.begin().await.unwrap();
+        rustok_api::StorageScope::try_from(port.tenant)
+            .unwrap()
+            .insert_on::<forum_category_policy::Entity>(
+                &policy_tx,
+                [forum_category_policy::Model {
+                    category_id: child,
+                    allows_topics: true,
+                    visibility_override: Some(rustok_forum::ForumCategoryVisibility::Authenticated),
+                    updated_at: chrono::Utc::now().into(),
+                }],
+            )
+            .await
+            .unwrap();
+        policy_tx.commit().await.unwrap();
         let response = schema.execute("{ result: forumStorefrontCategoryRoute(locale: \"en\", slug: \"help\") { disposition } }").await;
         assert_eq!(
             response.errors.len(),
@@ -464,7 +499,7 @@ async fn malformed_provider_hierarchy_is_a_failure_even_behind_a_local_visibilit
             .with_taxonomy_port(Arc::new(port.clone()));
         let result = service
             .list_paginated_with_locale_fallback(
-                port.tenant,
+                rustok_api::StorageScope::try_from(port.tenant).expect("fixture storage"),
                 rustok_core::SecurityContext::public_read(),
                 "en",
                 1,
@@ -501,7 +536,7 @@ async fn duplicate_or_foreign_category_tree_metadata_returns_validation_instead_
             rustok_forum::CategoryService::new(db).with_taxonomy_port(Arc::new(port.clone()));
         let result = service
             .tree(
-                port.tenant,
+                rustok_api::StorageScope::try_from(port.tenant).expect("fixture storage"),
                 rustok_core::SecurityContext::public_read(),
                 rustok_forum::CategoryTreeQuery {
                     locale: Some("en".into()),
@@ -527,7 +562,7 @@ async fn provider_failure_after_policy_write_uses_same_transaction_and_rolls_bac
         .with_taxonomy_port(Arc::new(port.clone()));
     let result = service
         .set(
-            port.tenant,
+            rustok_api::StorageScope::try_from(port.tenant).expect("fixture storage"),
             port.category,
             rustok_core::SecurityContext::system(),
             rustok_forum::SetForumCategoryVisibilityPolicyInput {

@@ -23,7 +23,7 @@ use validator::Validate;
 
 use crate::dto::{
     CompleteCheckoutInput, CreateOrderAdjustmentInput, CreateOrderInput, CreateOrderLineItemInput,
-    CreateOrderTaxLineInput, ResolveStoreContextInput,
+    CreateOrderTaxLineInput,
 };
 use crate::storefront_channel::{
     is_metadata_visible_for_public_channel, normalize_public_channel_slug,
@@ -60,7 +60,6 @@ pub struct CheckoutPlanBuilder {
 impl CheckoutPlanBuilder {
     pub fn new(
         db: DatabaseConnection,
-        storefront_languages: rustok_api::StorefrontLanguages,
         region_read_port: Arc<dyn rustok_region_ports::RegionReadPort>,
         inventory_availability_port: Arc<dyn InventoryReservationPort>,
         product_catalog_read_port: Arc<dyn ProductCatalogReadPort>,
@@ -69,7 +68,6 @@ impl CheckoutPlanBuilder {
     ) -> Self {
         Self::with_selected_region(
             db,
-            Some(storefront_languages),
             Some(region_read_port),
             inventory_availability_port,
             product_catalog_read_port,
@@ -80,7 +78,6 @@ impl CheckoutPlanBuilder {
 
     pub(crate) fn with_selected_region(
         db: DatabaseConnection,
-        storefront_languages: Option<rustok_api::StorefrontLanguages>,
         region_read_port: Option<Arc<dyn rustok_region_ports::RegionReadPort>>,
         inventory_availability_port: Arc<dyn InventoryReservationPort>,
         product_catalog_read_port: Arc<dyn ProductCatalogReadPort>,
@@ -94,10 +91,7 @@ impl CheckoutPlanBuilder {
             product_catalog_read_port,
             marketplace_snapshot_read_port,
             shipping_option_read_port,
-            context_service: StoreContextService::with_selected_ports(
-                storefront_languages,
-                region_read_port,
-            ),
+            context_service: StoreContextService::with_selected_ports(None, region_read_port),
         }
     }
 
@@ -150,18 +144,12 @@ impl CheckoutPlanBuilder {
             return Err(CheckoutError::EmptyCart(cart.id));
         }
         super::checkout_catalog::variant_demands(cart)?;
-        if self
-            .context_service
-            .selected_storefront_languages()
-            .is_none()
-        {
-            return Err(CheckoutError::BoundaryFailure {
-                stage: "resolve_context",
-                kind: PortErrorKind::Unavailable,
-                code: "commerce.checkout_tenant_read_failed".into(),
-                message: "Checkout tenant context could not be resolved".into(),
-                retryable: true,
-            });
+        // A scoped Checkout cannot substitute the caller or platform locale
+        // for an absent prepared Cart language.
+        if cart.channel_id.is_some() && cart.locale_code.is_none() {
+            return Err(CheckoutError::Validation(
+                "Prepared Channel Cart lacks its effective locale".into(),
+            ));
         }
 
         let marketplace_snapshot_context = marketplace_snapshot_context(
@@ -201,26 +189,9 @@ impl CheckoutPlanBuilder {
             .await?;
         let context = self
             .context_service
-            .resolve_context(
-                tenant_id,
-                ResolveStoreContextInput {
-                    region_id: cart.region_id.or(input.region_id),
-                    country_code: cart.country_code.clone().or(input.country_code.clone()),
-                    locale: cart.locale_code.clone().or(input.locale.clone()),
-                    currency_code: Some(cart.currency_code.clone()),
-                },
-            )
+            .resolve_prepared_checkout_context(tenant_id, cart)
             .await
             .map_err(|error| match error {
-                super::StoreContextError::TenantBoundary {
-                    kind, retryable, ..
-                } => CheckoutError::BoundaryFailure {
-                    stage: "resolve_context",
-                    kind,
-                    code: "commerce.checkout_tenant_read_failed".into(),
-                    message: "Checkout tenant context could not be resolved".into(),
-                    retryable,
-                },
                 super::StoreContextError::RegionBoundary {
                     kind, retryable, ..
                 } => CheckoutError::BoundaryFailure {
@@ -232,12 +203,13 @@ impl CheckoutPlanBuilder {
                 },
                 other => stage_error("resolve_context")(other),
             })?;
+
         self.validate_delivery_groups(
             tenant_id,
             actor_id,
             cart,
             context.locale.as_str(),
-            Some(context.default_locale.as_str()),
+            Some(rustok_api::PLATFORM_FALLBACK_LOCALE),
             public_channel_slug.as_deref(),
         )
         .await?;

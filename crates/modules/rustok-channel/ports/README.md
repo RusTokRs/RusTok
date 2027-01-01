@@ -56,6 +56,19 @@ module list. The unscoped request requires no Channel provider. GraphQL and
 native storefront enabled-module lists return only Module Manager/Tenant
 policy; no Channel allow/deny can change that list.
 
+## Embedded language policy
+
+`ChannelLocalePolicyTransactionPort<T>` reads the exact selected owner policy
+on an existing transaction. `read_in` supplies display evidence only;
+`read_for_authoring_in` pins the active storage scope and Channel until the
+caller's commit or rollback. The latter requires a bounded service read claim
+and exact Channel UUID and optional canonical slug. Consumers verify the
+scope and explicit language using `authoring_locale_for`, which rejects an
+inactive, invalid, foreign or disabled policy without renegotiating the locale.
+This is not a remote transport or a new language owner. Historical receipts
+do not acquire new language admission, and independent translations do not
+need a Channel publication grant.
+
 ## Storefront language URLs
 
 `ChannelLocalePrefixReadPort` returns only the selected Channel or verified Web
@@ -202,8 +215,14 @@ admission, mutate assignments, or claim command replay support.
 `ChannelHomepageAdminWritePort` is a separate, host-selected capability with a
 `channel:homepage_admin:write` claim, trusted tenant/principal, positive
 bounded deadline and stable caller operation key. The stable `ChannelHomepageCommand`
-is immutable; fresh `ChannelHomepageCommandAdmission` (locally admitted locale
-cohort, section or routing permissions) is separate from the receipt identity.
+is immutable; fresh `ChannelHomepageCommandAdmission` carries the globally
+selected Channel policy revision and exact ordered enabled locale directory,
+plus section/routing permission evidence. It is separate from the receipt
+identity. Before either fresh command changes profile settings, the owner
+compares the exact locale evidence on the locked Channel row with the
+current owner configuration. A stale or substituted directory cannot grant
+publication; Web route collision checks use that locked configuration.
+Historical completed replay never depends on a subsequent locale edit.
 `observe_homepage_command` returns only an exact saved result/failure; an absent
 or in-progress observation is not permission to mutate and not proof of rollback.
 `execute_homepage_command` atomically commits the settings CAS, owner side

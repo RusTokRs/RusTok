@@ -132,8 +132,10 @@ async fn split_topic_moves_replies_and_updates_category_counter() {
     assert_eq!(target_trans.title, "Forked thread");
     assert_eq!(target_trans.slug, Some("forked-thread".to_string()));
 
-    let cat = forum_category::Entity::find_by_id(category.id)
-        .filter(forum_category::Column::TenantId.eq(tenant_id))
+    let cat = rustok_api::StorageScope::try_from(tenant_id)
+        .expect("fixture storage")
+        .rows::<forum_category::Entity>()
+        .filter(forum_category::Column::Id.eq(category.id))
         .one(&db)
         .await
         .expect("query category")

@@ -721,7 +721,7 @@ async fn validate_equal_access_in_tx(
         port,
         txn,
         txn.into(),
-        storage.for_adapter(),
+        storage,
         source.category_id,
     )
     .await?;
@@ -729,7 +729,7 @@ async fn validate_equal_access_in_tx(
         port,
         txn,
         txn.into(),
-        storage.for_adapter(),
+        storage,
         target.category_id,
     )
     .await?;

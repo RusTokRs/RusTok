@@ -210,6 +210,36 @@ impl ChannelHomepageReadPort for ChannelService {
     }
 }
 
+/// The same Channel row supplies both the profile CAS and publication
+/// policy. No caller-supplied directory can grant an unsupported language.
+pub(crate) fn homepage_policy_locales(
+    row: &channel::Model,
+    expected: Option<(i64, &[String])>,
+    locale: Option<&str>,
+) -> ChannelResult<Vec<String>> {
+    let config = rustok_channel_ports::ChannelLocaleConfiguration::from_settings(&row.settings)
+        .map_err(|error| ChannelError::Validation(error.message))?;
+    let locales: Vec<String> = config
+        .policy
+        .locales
+        .iter()
+        .map(|value| value.as_str().to_owned())
+        .collect();
+    if let Some((revision, observed)) = expected {
+        if revision != config.revision || observed != locales.as_slice() {
+            return Err(ChannelError::Conflict(
+                "Channel language policy changed; reload the workspace".into(),
+            ));
+        }
+    }
+    if locale.is_some_and(|locale| !locales.iter().any(|enabled| enabled == locale)) {
+        return Err(ChannelError::Validation(
+            "Homepage language is not enabled on this Channel".into(),
+        ));
+    }
+    Ok(locales)
+}
+
 impl ChannelService {
     async fn read_homepage_snapshot(
         &self,
@@ -393,6 +423,12 @@ impl ChannelService {
                 return Err(ChannelError::NotFound(target_id));
             }
         }
+        let locales = homepage_policy_locales(&row, None, None)?;
+        if request.locales != locales {
+            return Err(ChannelError::Conflict(
+                "Channel language policy changed; reload the workspace".into(),
+            ));
+        }
         let profile = ChannelHomepages::from_channel_settings(&row.settings)?;
         let snapshot = profile.project_homepage_workspace(tenant_id, request);
         txn.commit().await?;
@@ -409,7 +445,7 @@ impl ChannelService {
     ) -> ChannelResult<ChannelHomepages> {
         let txn = self.begin_write_tx(tenant_id).await?;
         match self
-            .set_homepage_assignment_in_tx(&txn, tenant_id, channel_id, edit)
+            .set_homepage_assignment_in_tx(&txn, tenant_id, channel_id, edit, None)
             .await
         {
             Ok(profile) => {
@@ -429,6 +465,7 @@ impl ChannelService {
         tenant_id: Uuid,
         channel_id: Uuid,
         edit: HomepageEdit,
+        expected_locale_policy: Option<(i64, &[String])>,
     ) -> ChannelResult<ChannelHomepages> {
         let locale = TenantLocale::new(&edit.locale)
             .map_err(|_| ChannelError::Validation("invalid homepage locale".into()))?
@@ -445,6 +482,7 @@ impl ChannelService {
         if !row.is_active {
             return Err(ChannelError::InactiveChannel(channel_id));
         }
+        homepage_policy_locales(&row, expected_locale_policy, Some(&locale))?;
         if let Some(target_id) = edit.target_id {
             let target = channel_target::Entity::find_by_id(target_id)
                 .filter(channel_target::Column::TenantId.eq(tenant_id))

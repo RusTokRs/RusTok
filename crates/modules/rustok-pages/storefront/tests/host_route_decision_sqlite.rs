@@ -134,7 +134,10 @@ async fn registered_host_route_decision_respects_admission_aliases_and_terminal_
 
     let fallback = call_route(&app, &tenant, &channel_context, "company", "fr").await?;
     assert_eq!(fallback.status, StatusCode::OK);
-    assert!(fallback.body.contains("canonical"));
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&fallback.body)?["disposition"],
+        "redirect"
+    );
     assert!(fallback.body.contains(&page_id.to_string()));
     assert!(!fallback.body.contains(&restricted.id.to_string()));
 
@@ -213,6 +216,25 @@ async fn call_route(
     request
         .extensions_mut()
         .insert(ChannelContextExtension(channel.clone()));
+    request
+        .extensions_mut()
+        .insert(rustok_channel_ports::ChannelLocaleProjection {
+            tenant_id: tenant.id,
+            channel_id: channel.id,
+            slug: channel.slug.clone(),
+            is_active: channel.is_active,
+            configuration: rustok_channel_ports::ChannelLocaleConfiguration {
+                revision: 1,
+                policy: rustok_channel_ports::ChannelLocalePolicy {
+                    locales: vec![
+                        rustok_api::RuntimeLocale::new("en")?,
+                        rustok_api::RuntimeLocale::new("fr")?,
+                    ],
+                    default_locale: rustok_api::RuntimeLocale::new("en")?,
+                    fallbacks: Default::default(),
+                },
+            },
+        });
 
     let response = app.clone().oneshot(request).await?;
     let status = response.status();

@@ -46,11 +46,52 @@ impl SeoService {
         locale: &str,
         route: &str,
     ) -> SeoResult<Option<SeoPageContext>> {
-        self.resolve_page_context_for_channel(tenant, locale, route, None)
+        self.resolve_page_context_inner_entry(tenant, locale, route, None)
             .await
     }
 
-    pub async fn resolve_page_context_for_channel(
+    pub async fn resolve_page_context_for_request(
+        &self,
+        tenant: &TenantContext,
+        locale: &str,
+        route: &str,
+        request: Option<&rustok_api::RequestContext>,
+        admission: Option<&rustok_api::SiteLocaleAdmission>,
+    ) -> SeoResult<Option<SeoPageContext>> {
+        if request.is_some_and(|request| request.tenant_id != tenant.id) {
+            return Err(SeoError::configuration("SEO publication scope mismatch"));
+        }
+        let channel_slug = request.and_then(|request| request.channel_slug.as_deref());
+        let scoped = request
+            .is_some_and(|request| request.channel_id.is_some() || request.channel_slug.is_some());
+        if scoped {
+            let Some(admission) = admission.filter(|admission| {
+                request.is_some_and(|request| admission.matches_request(request))
+            }) else {
+                return Err(SeoError::configuration(
+                    "SEO publication language unavailable",
+                ));
+            };
+            let mut service = self.clone();
+            service.publication = Some(admission.clone());
+            let locale = rustok_api::SiteLocaleAdmission::resolve(
+                Some(admission),
+                Some(locale),
+                request.map(|request| request.locale.as_str()),
+                admission.default_locale(),
+            );
+            return service
+                .resolve_page_context_inner_entry(tenant, &locale, route, channel_slug)
+                .await;
+        }
+        if admission.is_some_and(|admission| admission.channel_scope().is_some()) {
+            return Err(SeoError::configuration("SEO publication scope mismatch"));
+        }
+        self.resolve_page_context_inner_entry(tenant, locale, route, None)
+            .await
+    }
+
+    async fn resolve_page_context_inner_entry(
         &self,
         tenant: &TenantContext,
         locale: &str,
@@ -61,7 +102,7 @@ impl SeoService {
             return Ok(None);
         }
 
-        let locale = super::normalize_effective_locale(locale, tenant.default_locale.as_str())?;
+        let locale = super::normalize_effective_locale(locale, self.delivery_default())?;
         let route = super::normalize_route(route)?;
         let mut context = self
             .resolve_page_context_inner(tenant, locale.as_str(), route.as_str(), channel_slug)
@@ -291,7 +332,7 @@ impl SeoService {
                 target_id,
                 requested_locale
                     .as_deref()
-                    .unwrap_or(tenant.default_locale.as_str()),
+                    .unwrap_or(self.delivery_default()),
                 channel_slug,
             )
             .await?
@@ -328,7 +369,7 @@ impl SeoService {
                     &self.target_runtime(),
                     SeoTargetRouteResolveRequest {
                         tenant_id: tenant.id,
-                        default_locale: tenant.default_locale.as_str(),
+                        default_locale: self.delivery_default(),
                         locale,
                         route,
                         channel_slug,
@@ -369,12 +410,29 @@ impl SeoService {
         );
 
         if let Some(explicit) = explicit {
-            let translation = resolve_by_locale_with_fallback(
-                explicit.translations.as_slice(),
-                state.effective_locale.as_str(),
-                Some(tenant.default_locale.as_str()),
-                |item| item.locale.as_str(),
-            );
+            let translation = if let Some(policy) = &self.publication {
+                let item = policy
+                    .exact_candidates(&state.effective_locale)
+                    .iter()
+                    .find_map(|locale| {
+                        explicit
+                            .translations
+                            .iter()
+                            .find(|item| item.locale == *locale)
+                    });
+                // An SEO metadata overlay cannot replace the target's canonical route locale.
+                rustok_api::locale::ResolvedLocale {
+                    item,
+                    effective_locale: state.effective_locale.clone(),
+                }
+            } else {
+                resolve_by_locale_with_fallback(
+                    explicit.translations.as_slice(),
+                    state.effective_locale.as_str(),
+                    Some(tenant.default_locale.as_str()),
+                    |item| item.locale.as_str(),
+                )
+            };
             let effective_translation = translation.item.cloned();
             let effective_locale = translation.effective_locale;
 
@@ -514,7 +572,11 @@ impl SeoService {
                         with_x_default(
                             state.alternates,
                             settings.x_default_locale.as_deref(),
-                            tenant.default_locale.as_str(),
+                            self.publication
+                                .as_ref()
+                                .map_or(tenant.default_locale.as_str(), |policy| {
+                                    policy.default_locale()
+                                }),
                         )
                     } else {
                         Vec::new()
@@ -615,7 +677,11 @@ impl SeoService {
                     with_x_default(
                         state.alternates,
                         settings.x_default_locale.as_deref(),
-                        tenant.default_locale.as_str(),
+                        self.publication
+                            .as_ref()
+                            .map_or(tenant.default_locale.as_str(), |policy| {
+                                policy.default_locale()
+                            }),
                     )
                 } else {
                     Vec::new()
@@ -1469,8 +1535,55 @@ mod tests {
             "restricted forum topic should stay hidden without request channel",
         );
 
+        let channel_id = Uuid::new_v4();
+        let request = rustok_api::RequestContext {
+            tenant_id,
+            user_id: None,
+            channel_id: Some(channel_id),
+            channel_slug: Some("mobile".into()),
+            channel_resolution_source: None,
+            locale: "en".into(),
+            correlation_id: "seo-test".into(),
+        };
+        let admission = rustok_api::SiteLocaleAdmission::new(["en"], "en".into())
+            .with_channel_policy(
+                rustok_api::ChannelPublicationScope {
+                    tenant_id,
+                    channel_id,
+                    slug: "mobile".into(),
+                    revision: 1,
+                },
+                Default::default(),
+            )
+            .unwrap();
+        assert!(
+            service
+                .resolve_page_context_for_request(&tenant, "en", &route, Some(&request), None)
+                .await
+                .is_err()
+        );
+        let mut foreign = request.clone();
+        foreign.channel_id = Some(Uuid::new_v4());
+        assert!(
+            service
+                .resolve_page_context_for_request(
+                    &tenant,
+                    "en",
+                    &route,
+                    Some(&foreign),
+                    Some(&admission)
+                )
+                .await
+                .is_err()
+        );
         let with_channel = service
-            .resolve_page_context_for_channel(&tenant, "en", route.as_str(), Some(" MOBILE "))
+            .resolve_page_context_for_request(
+                &tenant,
+                "fr",
+                route.as_str(),
+                Some(&request),
+                Some(&admission),
+            )
             .await
             .expect("forum SEO route with channel should resolve")
             .expect("restricted forum topic should resolve for matching channel");

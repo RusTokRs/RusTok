@@ -113,7 +113,7 @@ const graphql = source.graphql.split("async fn create_forum_category(")[1]
 for (const marker of [
   "storage: StorageScope",
   "begin_storage_write(&self.db)",
-  ".insert_legacy_on::<forum_category::Entity>",
+  ".insert_on::<forum_category::Entity>",
   ".filter(storage.predicate::<forum_category::Entity>())",
   /upsert_category_topic_policy_in_tx\(\s*&txn,\s*storage,/,
   /taxonomy_sync::sync_category_copy_in_tx\(\s*&\*self\.port,\s*&txn,\s*storage,/,

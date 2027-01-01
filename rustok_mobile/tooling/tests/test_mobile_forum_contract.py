@@ -164,7 +164,7 @@ def test_next_client_semantics_and_copy_are_the_reference() -> None:
     api = read(NEXT_API)
     for marker in (
         "query StorefrontForumCategories(",
-        "forumStorefrontCategories(tenantId: $tenantId, locale: $locale, pagination: $pagination)",
+        "forumStorefrontCategories(locale: $locale, pagination: $pagination)",
         "forumStorefrontAudienceTopics(",
         "id effectiveLocale categoryId authorId title slug status isPinned isLocked replyCount createdAt solutionReplyId voteScore",
         "forumStorefrontAudienceTopic(",
@@ -260,9 +260,9 @@ def test_next_client_semantics_and_copy_are_the_reference() -> None:
 def test_next_composer_and_read_receipt_are_the_reference() -> None:
     api = read(NEXT_API)
     for marker in (
-        "createForumTopicWithQuotes(tenantId: $tenantId, input: $input)",
-        "createForumReplyWithQuotes(tenantId: $tenantId, topicId: $topicId, input: $input)",
-        "markForumStorefrontTopicRead(tenantId: $tenantId, topicId: $topicId, locale: $locale)",
+        "createForumTopicWithQuotes(input: $input)",
+        "createForumReplyWithQuotes(topicId: $topicId, input: $input)",
+        "markForumStorefrontTopicRead(topicId: $topicId, locale: $locale)",
         "result.data?.createForumTopicWithQuotes ?? null",
         "result.data?.createForumReplyWithQuotes ?? null",
     ):

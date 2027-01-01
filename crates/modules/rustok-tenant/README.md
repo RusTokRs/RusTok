@@ -24,8 +24,9 @@ Tenant routing domain is not a list of the tenant's storefront domains.
   and `JobContextFactory`. Webhooks require an active, exact route. Jobs
   restore their original identity, including inactive projects, without
   granting permission to resume execution.
-- Adapt a selected storefront binding into `rustok_api::StorefrontLanguages`.
-  A missing binding stays unavailable even when general language reads work.
+- Project selected project language settings for the remaining platform
+  administration consumers. Channel owns delivery language; neither
+  Commerce nor independent Flex authoring uses a Tenant language grant.
 - Manage tenant creation, reads, metadata updates and active state, including routing-domain lookup. There is no hard-delete command.
 - Own concurrent-idempotent installer/bootstrap tenant provisioning through
   `TenantService::ensure_tenant`.
@@ -49,17 +50,12 @@ Tenant routing domain is not a list of the tenant's storefront domains.
 - Tenant resolver invariants for `header`/`host`/`subdomain` resolution and disabled/not-found
   semantics are covered in `apps/server/tests/tenant_resolver_invariants_test.rs`.
 - Exposes `TenantReadPort` (`tenant.read_projection`) for transport-neutral read projections by tenant id, slug, or domain with shared `rustok_api::PortContext`/`PortError` deadline semantics.
-- Publishes `TenantLocalePolicyPort` to the platform. The host binds
-  `application_locale_policy_port` for Pages, Channel and Translation. It
-  checks project identity before exposing language settings. Tenant language
-  configuration is a Tenant admin command guarded by `tenants:manage`.
-  Its revision and idempotency receipts prevent conflicting updates.
-- `apps/server` locale middleware consumes `TenantLocalePolicyPort`; it does not
-  query `tenant_locales` directly.
-  The selected Tenant projection provides the tenant-wide authoring set.
-  [Channel publication policy](../rustok-channel/docs/implementation-plan.md#channel-language-policy-gap)
-  narrows delivery to its own subset/default without owning or mutating Tenant
-  languages; adding a Tenant locale does not widen explicit channels.
+- **Language ownership cutover:** [Channel owns language policy](../../../DECISIONS/2027-01-01-channel-owned-language-policy.md).
+  Tenant owns project identity and isolation, not the language set or default.
+  Existing Tenant language ports, admin command, locale rows, receipts and host
+  adapters are current-runtime evidence pending removal, not application
+  dependencies to extend. Preserve historical data and project admission
+  until the coordinated Channel cutover is verified.
 - The `apps/server` resolver supplies the selector, generation and owner port. One runtime `CacheService` handles storage and coalescing for every tenant profile.
 - Installer/bootstrap calls to `TenantService::ensure_tenant` use the same creation
   transaction and `tenant.created` event contract as ordinary tenant creation;

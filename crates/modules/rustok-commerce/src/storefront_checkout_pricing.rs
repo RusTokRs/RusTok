@@ -59,8 +59,17 @@ impl AtomicCartCheckoutPricingResolver for StorefrontCheckoutPricingResolver {
         pricing_cart.region_id = effective_region_id;
         pricing_cart.locale_code = cart
             .locale_code
-            .clone()
-            .or_else(|| request.input.locale_code.clone());
+            .as_deref()
+            .or(request.input.locale_code.as_deref())
+            .map(rustok_cart_ports::normalize_locale_code)
+            .transpose()
+            .map_err(|_| {
+                PortError::validation(
+                    "commerce.cart_pricing_locale_invalid",
+                    "Invalid checkout Cart locale",
+                )
+            })?;
+        cart_pricing_context(self.context.clone(), &pricing_cart)?;
         let mut line_items = Vec::new();
 
         for line_item in &cart.line_items {
@@ -96,6 +105,7 @@ impl AtomicCartCheckoutPricingResolver for StorefrontCheckoutPricingResolver {
             effective_region_id,
             cart_channel_id: cart.channel_id,
             cart_channel_slug,
+            effective_locale_code: pricing_cart.locale_code,
             line_items,
         })
     }
@@ -103,8 +113,9 @@ impl AtomicCartCheckoutPricingResolver for StorefrontCheckoutPricingResolver {
 
 /// Read one authoritative Cart line quote through the already-selected Pricing owner.
 ///
-/// Saved Cart selectors replace page context, including an explicitly global Cart. Missing
-/// Cart locale inherits the admitted caller locale, never a fabricated language. Caller actor,
+/// Saved Cart selectors replace page context, including an explicitly global Cart. A
+/// Channel Cart must carry the effective persisted pricing locale; detached absence
+/// uses only the neutral presentation seed. Caller actor,
 /// claims, roles, correlation, trace, causation, key and deadline are otherwise unchanged.
 /// This observes prices; it neither authorizes Cart access nor reserves money or stock.
 pub async fn read_storefront_cart_line_quote(
@@ -299,6 +310,7 @@ pub(crate) async fn prepare_storefront_cart_context_with_selected_pricing(
         )
     })??;
     Ok(rustok_cart_ports::CartContextUpdateRequest {
+        expected_default_locale_revision: None,
         cart_id: cart.id,
         input,
         pricing_context,
@@ -335,7 +347,22 @@ pub(crate) fn cart_pricing_context(
             "Saved Cart channel is invalid; restore the Cart context before repricing",
         ));
     }
-    let locale = cart.locale_code.as_deref().unwrap_or(&context.locale);
+    if cart.channel_slug.is_some() && cart.channel_id.is_none() {
+        return Err(PortError::validation(
+            "commerce.cart_pricing_channel_invalid",
+            "Cart Channel must have an exact ID",
+        ));
+    }
+    if cart.channel_id.is_some() && cart.locale_code.is_none() {
+        return Err(PortError::validation(
+            "commerce.cart_pricing_locale_invalid",
+            "Select and price an effective Cart Channel locale before quoting",
+        ));
+    }
+    let locale = cart
+        .locale_code
+        .as_deref()
+        .unwrap_or(rustok_api::PLATFORM_FALLBACK_LOCALE);
     context.locale = normalize_locale_tag(locale).ok_or_else(|| {
         PortError::validation(
             "commerce.cart_pricing_locale_invalid",
@@ -744,11 +771,15 @@ mod tests {
     }
 
     #[test]
-    fn missing_cart_locale_inherits_caller_but_malformed_saved_locale_refuses() {
+    fn channel_cart_requires_saved_locale_and_detached_cart_uses_neutral_seed() {
         let (context, mut cart, line_id) = cart_fixture();
         cart.locale_code = None;
+        let error = build_cart_quote_input(context.clone(), &cart, line_id, 3).unwrap_err();
+        assert_eq!(error.code, "commerce.cart_pricing_locale_invalid");
+        cart.channel_id = None;
+        cart.channel_slug = None;
         let (actual, _) = build_cart_quote_input(context.clone(), &cart, line_id, 3).unwrap();
-        assert_eq!(actual.locale, "fr");
+        assert_eq!(actual.locale, rustok_api::PLATFORM_FALLBACK_LOCALE);
         for saved in ["", "??"] {
             cart.locale_code = Some(saved.into());
             let error = build_cart_quote_input(context.clone(), &cart, line_id, 3).unwrap_err();

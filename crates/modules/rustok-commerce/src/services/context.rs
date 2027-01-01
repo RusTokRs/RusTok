@@ -1,13 +1,13 @@
 use std::{sync::Arc, time::Duration};
 
 use rustok_api::{
-    PLATFORM_FALLBACK_LOCALE, PortActor, PortContext, PortError, PortErrorKind, TenantLocale,
+    PLATFORM_FALLBACK_LOCALE, PortActor, PortContext, PortError, PortErrorKind, RuntimeLocale,
 };
 use thiserror::Error;
 use tracing::instrument;
 use uuid::Uuid;
 
-use rustok_api::StorefrontLanguages;
+use rustok_channel_ports::{CHANNEL_LOCALE_POLICY_READ_CLAIM, SharedChannelLocalePolicyPort};
 use rustok_region_ports::RegionResponse;
 use rustok_region_ports::{RegionReadPort, RegionReadRequest, RegionReadSelector};
 
@@ -29,34 +29,10 @@ pub(crate) async fn bounded_region_read<T>(
         })?
 }
 
-async fn bounded_language_read<T>(
-    read: impl std::future::Future<Output = Result<T, PortError>>,
-) -> Result<T, PortError> {
-    // The platform may perform two sequential reads, each with the supplied budget.
-    let timeout = || {
-        PortError::timeout(
-            "commerce.tenant_read_deadline_exceeded",
-            "Storefront languages exceeded the read deadline",
-        )
-    };
-    tokio::time::timeout(STORE_CONTEXT_PORT_TIMEOUT * 2, read)
-        .await
-        .map_err(|_| timeout())?
-        .map_err(|error| {
-            if error.kind == PortErrorKind::Timeout && error.code == "port.deadline_exceeded" {
-                timeout()
-            } else {
-                error
-            }
-        })
-}
-
 pub type StoreContextResult<T> = Result<T, StoreContextError>;
 
 #[derive(Debug, Error)]
 pub enum StoreContextError {
-    #[error("tenant {0} not found")]
-    TenantNotFound(Uuid),
     #[error("validation failed: {0}")]
     Validation(String),
     #[error(
@@ -67,8 +43,8 @@ pub enum StoreContextError {
         region_currency_code: String,
         region_id: Uuid,
     },
-    #[error("tenant boundary `{code}` failed: {message}")]
-    TenantBoundary {
+    #[error("channel boundary `{code}` failed: {message}")]
+    ChannelBoundary {
         code: String,
         message: String,
         kind: PortErrorKind,
@@ -86,58 +62,58 @@ pub enum StoreContextError {
 }
 
 pub struct StoreContextService {
-    storefront_languages: Option<StorefrontLanguages>,
+    channel_locales: Option<SharedChannelLocalePolicyPort>,
     region_read_port: Option<Arc<dyn RegionReadPort>>,
 }
 
 impl StoreContextService {
-    pub fn new(languages: StorefrontLanguages, region_read_port: Arc<dyn RegionReadPort>) -> Self {
+    pub fn new(
+        languages: SharedChannelLocalePolicyPort,
+        region_read_port: Arc<dyn RegionReadPort>,
+    ) -> Self {
         Self::with_selected_ports(Some(languages), Some(region_read_port))
     }
 
     /// Only the composition root selects the storefront language provider.
     pub fn with_selected_ports(
-        storefront_languages: Option<StorefrontLanguages>,
+        channel_locales: Option<SharedChannelLocalePolicyPort>,
         region_read_port: Option<Arc<dyn RegionReadPort>>,
     ) -> Self {
         Self {
-            storefront_languages,
+            channel_locales,
             region_read_port,
         }
     }
 
     pub fn from_host(host: &rustok_api::HostRuntimeContext) -> Self {
         Self::with_selected_ports(
-            crate::graphql_runtime::storefront_languages_from_host(host),
+            crate::graphql_runtime::channel_locales_from_host(host),
             crate::graphql_runtime::selected_region_read_from_host(host),
         )
     }
 
-    pub(crate) fn selected_storefront_languages(&self) -> Option<StorefrontLanguages> {
-        self.storefront_languages.clone()
-    }
-
-    /// Read the current default from the admitted storefront policy.
-    pub async fn load_default_locale(&self, tenant_id: Uuid) -> StoreContextResult<String> {
-        let (default_locale, _) = self.load_language_context(tenant_id).await?;
-        Ok(default_locale)
-    }
-
+    /// Frozen Cart selection never uses the page's presentation preferences.
     pub(crate) async fn resolve_cart_context(
         &self,
         tenant_id: Uuid,
         cart: &crate::dto::CartResponse,
-        request_locale: &str,
     ) -> StoreContextResult<StoreContextResponse> {
+        if cart.tenant_id != tenant_id
+            || cart.id.is_nil()
+            || (cart.channel_id.is_some() && cart.locale_code.is_none())
+        {
+            return Err(StoreContextError::Validation(
+                "Cart has no valid saved language scope".into(),
+            ));
+        }
         self.resolve_context(
             tenant_id,
+            cart.channel_id,
+            cart.channel_slug.as_deref(),
             ResolveStoreContextInput {
                 region_id: cart.region_id,
                 country_code: cart.country_code.clone(),
-                locale: cart
-                    .locale_code
-                    .clone()
-                    .or_else(|| Some(request_locale.to_owned())),
+                locale: cart.locale_code.clone(),
                 currency_code: Some(cart.currency_code.clone()),
             },
         )
@@ -148,29 +124,151 @@ impl StoreContextService {
     pub async fn resolve_context(
         &self,
         tenant_id: Uuid,
+        channel_id: Option<Uuid>,
+        channel_slug: Option<&str>,
         input: ResolveStoreContextInput,
     ) -> StoreContextResult<StoreContextResponse> {
-        let (default_locale, available_locales) = self.load_language_context(tenant_id).await?;
+        self.resolve_context_observed(tenant_id, channel_id, channel_slug, input)
+            .await
+            .map(|(context, _)| context)
+    }
 
-        let admitted_locale = input
+    pub(crate) async fn resolve_cart_patch_context(
+        &self,
+        tenant_id: Uuid,
+        cart: &crate::dto::CartResponse,
+        input: ResolveStoreContextInput,
+        reset: bool,
+    ) -> StoreContextResult<(StoreContextResponse, Option<i64>)> {
+        if cart.tenant_id != tenant_id
+            || cart.id.is_nil()
+            || (cart.channel_id.is_some() && input.locale.is_none() && !reset)
+        {
+            return Err(StoreContextError::Validation(
+                "Cart has no valid saved language scope; explicitly select or reset language"
+                    .into(),
+            ));
+        }
+        self.resolve_context_observed(
+            tenant_id,
+            cart.channel_id,
+            cart.channel_slug.as_deref(),
+            input,
+        )
+        .await
+    }
+
+    /// A default reset carries the exact owner revision into the guarded
+    /// Cart transaction. Explicit/prior effective locales are independently
+    /// revalidated under that fence without drifting to a newer default.
+    pub(crate) async fn resolve_context_observed(
+        &self,
+        tenant_id: Uuid,
+        channel_id: Option<Uuid>,
+        channel_slug: Option<&str>,
+        input: ResolveStoreContextInput,
+    ) -> StoreContextResult<(StoreContextResponse, Option<i64>)> {
+        if tenant_id.is_nil()
+            || channel_id.is_some_and(|id| id.is_nil())
+            || (channel_id.is_none() && channel_slug.is_some())
+        {
+            return Err(StoreContextError::Validation(
+                "Exact storefront storage and Channel scope required".into(),
+            ));
+        }
+        let requested = input
             .locale
             .as_deref()
-            .map(normalize_locale)
-            .transpose()?
-            .filter(|locale| available_locales.contains(locale));
-        let locale = admitted_locale
-            .clone()
-            .unwrap_or_else(|| default_locale.clone());
-
+            .map(RuntimeLocale::new)
+            .transpose()
+            .map_err(|error| StoreContextError::Validation(error.to_string()))?;
+        let (locale, default_locale, available_locales, revision) =
+            if let Some(channel_id) = channel_id {
+                let selected = self.channel_locales.as_deref().ok_or_else(|| {
+                    map_channel_port_error(PortError::unavailable(
+                        "commerce.storefront_channel_locale_provider_missing",
+                        "Selected Channel locale authority is unavailable",
+                    ))
+                })?;
+                let mut context = store_context_port_context(
+                    tenant_id,
+                    PLATFORM_FALLBACK_LOCALE,
+                    "channel-locale-policy",
+                )
+                .with_claim(CHANNEL_LOCALE_POLICY_READ_CLAIM);
+                if let Some(slug) = channel_slug {
+                    context = context.with_channel(slug);
+                }
+                let proof = tokio::time::timeout(
+                    STORE_CONTEXT_PORT_TIMEOUT,
+                    selected.read_locale_policy(context, channel_id),
+                )
+                .await
+                .map_err(|_| {
+                    map_channel_port_error(PortError::timeout(
+                        "commerce.channel_locale_deadline_exceeded",
+                        "Channel locale policy exceeded its deadline",
+                    ))
+                })?
+                .map_err(map_channel_port_error)?;
+                let locale = proof
+                    .authoring_locale_for(tenant_id, channel_id, channel_slug, requested.as_ref())
+                    .map_err(|error| {
+                        if error.kind == PortErrorKind::Validation {
+                            StoreContextError::Validation(error.message)
+                        } else {
+                            map_channel_port_error(error)
+                        }
+                    })?;
+                let policy = &proof.configuration.policy;
+                let revision = requested.is_none().then_some(proof.configuration.revision);
+                (
+                    locale.as_str().to_owned(),
+                    policy.default_locale.as_str().to_owned(),
+                    policy
+                        .locales
+                        .iter()
+                        .map(|locale| locale.as_str().to_owned())
+                        .collect(),
+                    revision,
+                )
+            } else {
+                let locale = requested
+                    .map(|locale| locale.as_str().to_owned())
+                    .unwrap_or_else(|| PLATFORM_FALLBACK_LOCALE.to_owned());
+                (locale.clone(), locale.clone(), vec![locale], None)
+            };
         let region = self
             .resolve_region(
                 tenant_id,
                 &input,
-                admitted_locale.as_deref(),
-                &default_locale,
+                Some(&locale),
+                if channel_id.is_some() {
+                    &default_locale
+                } else {
+                    PLATFORM_FALLBACK_LOCALE
+                },
             )
             .await?;
-        let currency_code = match (input.currency_code.as_deref(), region.as_ref()) {
+        let currency_code =
+            Self::resolve_currency(input.currency_code.as_deref(), region.as_ref())?;
+        Ok((
+            StoreContextResponse {
+                region,
+                locale,
+                default_locale,
+                available_locales,
+                currency_code,
+            },
+            revision,
+        ))
+    }
+
+    fn resolve_currency(
+        requested: Option<&str>,
+        region: Option<&RegionResponse>,
+    ) -> StoreContextResult<Option<String>> {
+        let currency_code = match (requested, region) {
             (Some(currency_code), Some(region)) => {
                 let normalized = normalize_currency(currency_code)?;
                 if normalized != region.currency_code {
@@ -186,12 +284,53 @@ impl StoreContextService {
             (None, Some(region)) => Some(region.currency_code.clone()),
             (None, None) => None,
         };
+        Ok(currency_code)
+    }
 
+    /// The Cart owner has already admitted and persisted the exact language
+    /// and pricing basis. Do not renegotiate it against a live publication
+    /// policy, a request preference, or a Tenant default.
+    pub(crate) async fn resolve_prepared_checkout_context(
+        &self,
+        tenant_id: Uuid,
+        cart: &crate::dto::CartResponse,
+    ) -> StoreContextResult<StoreContextResponse> {
+        if cart.tenant_id != tenant_id || cart.id.is_nil() {
+            return Err(StoreContextError::Validation(
+                "Prepared Cart scope is invalid".into(),
+            ));
+        }
+        if cart.channel_id.is_some() && cart.locale_code.is_none() {
+            return Err(StoreContextError::Validation(
+                "Prepared Channel Cart lacks its effective locale".into(),
+            ));
+        }
+        let locale = cart
+            .locale_code
+            .as_deref()
+            .map(rustok_api::RuntimeLocale::new)
+            .transpose()
+            .map_err(|error| StoreContextError::Validation(error.to_string()))?
+            .map(|locale| locale.as_str().to_owned())
+            .unwrap_or_else(|| PLATFORM_FALLBACK_LOCALE.to_owned());
+        let input = ResolveStoreContextInput {
+            region_id: cart.region_id,
+            country_code: cart.country_code.clone(),
+            locale: Some(locale.clone()),
+            currency_code: Some(cart.currency_code.clone()),
+        };
+        let region = self
+            .resolve_region(tenant_id, &input, Some(&locale), PLATFORM_FALLBACK_LOCALE)
+            .await?;
+        let currency_code =
+            Self::resolve_currency(input.currency_code.as_deref(), region.as_ref())?;
+        // Persist the existing wire/receipt shape. The completed operation
+        // has exactly one admitted language, not a new live channel directory.
         Ok(StoreContextResponse {
             region,
+            default_locale: locale.clone(),
+            available_locales: vec![locale.clone()],
             locale,
-            default_locale,
-            available_locales,
             currency_code,
         })
     }
@@ -267,59 +406,6 @@ impl StoreContextService {
         }
         Ok(region)
     }
-
-    async fn load_language_context(
-        &self,
-        tenant_id: Uuid,
-    ) -> StoreContextResult<(String, Vec<String>)> {
-        if tenant_id.is_nil() {
-            return Err(StoreContextError::Validation(
-                "Tenant ID must not be nil".into(),
-            ));
-        }
-        let binding = self.storefront_languages.as_ref().ok_or_else(|| {
-            map_tenant_port_error(
-                tenant_id,
-                PortError::unavailable(
-                    "commerce.storefront_tenant_provider_missing",
-                    "Storefront Tenant provider is unavailable",
-                ),
-            )
-        })?;
-        let policy = bounded_language_read(binding.0.read_locale_policy(
-            store_context_port_context(tenant_id, PLATFORM_FALLBACK_LOCALE, "locale-policy"),
-        ))
-        .await
-        .map_err(|error| map_tenant_port_error(tenant_id, error))?;
-        // Preserve the owner's legacy zero-revision projection with no rows,
-        // but never manufacture an enabled default for a populated policy.
-        if policy.revision == 0 && policy.locales.is_empty() {
-            let default_locale = policy.default_locale.into_inner();
-            return Ok((default_locale.clone(), vec![default_locale]));
-        }
-        policy
-            .validate()
-            .map_err(|err| StoreContextError::TenantBoundary {
-                code: if err.code == "locale.duplicate_language" {
-                    "tenant.locale_policy_duplicate_locale"
-                } else {
-                    "tenant.locale_policy_invalid_default"
-                }
-                .into(),
-                message: err.message,
-                kind: err.kind,
-                retryable: err.retryable,
-            })?;
-        let default_locale = policy.default_locale.into_inner();
-        let available_locales = policy
-            .locales
-            .into_iter()
-            .filter(|locale| locale.is_enabled)
-            .map(|locale| locale.locale.into_inner())
-            .collect();
-
-        Ok((default_locale, available_locales))
-    }
 }
 
 fn store_context_port_context(tenant_id: Uuid, locale: &str, operation: &str) -> PortContext {
@@ -332,16 +418,12 @@ fn store_context_port_context(tenant_id: Uuid, locale: &str, operation: &str) ->
     .with_deadline(STORE_CONTEXT_PORT_TIMEOUT)
 }
 
-fn map_tenant_port_error(tenant_id: Uuid, error: PortError) -> StoreContextError {
-    if error.kind == PortErrorKind::NotFound {
-        StoreContextError::TenantNotFound(tenant_id)
-    } else {
-        StoreContextError::TenantBoundary {
-            code: error.code,
-            message: error.message,
-            kind: error.kind,
-            retryable: error.retryable,
-        }
+fn map_channel_port_error(error: PortError) -> StoreContextError {
+    StoreContextError::ChannelBoundary {
+        code: error.code,
+        message: error.message,
+        kind: error.kind,
+        retryable: error.retryable,
     }
 }
 
@@ -352,12 +434,6 @@ fn map_region_port_error(error: PortError) -> StoreContextError {
         kind: error.kind,
         retryable: error.retryable,
     }
-}
-
-fn normalize_locale(value: &str) -> StoreContextResult<String> {
-    TenantLocale::new(value)
-        .map(TenantLocale::into_inner)
-        .map_err(|error| StoreContextError::Validation(error.to_string()))
 }
 
 fn normalize_currency(value: &str) -> StoreContextResult<String> {

@@ -298,24 +298,34 @@ mod tests {
         }
     }
     #[async_trait::async_trait]
-    impl rustok_api::LocalePolicyPort for FreshOwner {
+    impl rustok_channel_ports::ChannelLocalePolicyPort for FreshOwner {
         async fn read_locale_policy(
             &self,
-            _: PortContext,
-        ) -> std::result::Result<rustok_api::LocalePolicy, PortError> {
-            let locale = rustok_api::TenantLocale::new("en").unwrap();
-            Ok(rustok_api::LocalePolicy {
-                revision: 1,
-                default_locale: locale.clone(),
-                locales: vec![rustok_api::LocalePolicyEntry {
-                    locale,
-                    name: "English".into(),
-                    native_name: "English".into(),
-                    is_default: true,
-                    is_enabled: true,
-                    fallback_locale: None,
-                }],
+            context: PortContext,
+            channel_id: Uuid,
+        ) -> std::result::Result<rustok_channel_ports::ChannelLocaleProjection, PortError> {
+            assert_eq!(context.tenant_id, self.tenant.to_string());
+            assert_eq!(channel_id, self.channel);
+            Ok(rustok_channel_ports::ChannelLocaleProjection {
+                tenant_id: self.tenant,
+                channel_id,
+                slug: "web".into(),
+                is_active: true,
+                configuration: rustok_channel_ports::ChannelLocaleConfiguration {
+                    revision: 1,
+                    policy: rustok_channel_ports::ChannelLocalePolicy::single(
+                        rustok_api::RuntimeLocale::new("en").unwrap(),
+                    ),
+                },
             })
+        }
+        async fn replace_publication_locale_policy(
+            &self,
+            _: PortContext,
+            _: Uuid,
+            _: rustok_channel_ports::ReplaceChannelLocalePolicy,
+        ) -> std::result::Result<rustok_channel_ports::ChannelLocaleProjection, PortError> {
+            panic!("read-only fixture")
         }
     }
     #[async_trait::async_trait]
@@ -365,8 +375,13 @@ mod tests {
                         page_id,
                         ..
                     },
-                    ChannelHomepageCommandAdmission::Assign { locales, sections },
+                    ChannelHomepageCommandAdmission::Assign {
+                        locale_policy_revision,
+                        locales,
+                        sections,
+                    },
                 ) => {
+                    assert_eq!(locale_policy_revision, 1);
                     assert_eq!(locales, ["en"]);
                     assert_eq!(sections, ["site"]);
                     assert!(page_id.is_none());
@@ -401,12 +416,14 @@ mod tests {
                         ..
                     },
                     ChannelHomepageCommandAdmission::WebRouting {
+                        locale_policy_revision,
                         locales,
                         can_edit_shop_urls,
                         ..
                     },
                 ) => {
                     assert_eq!(locales, ["en"]);
+                    assert_eq!(locale_policy_revision, 1);
                     assert!(!can_edit_shop_urls);
                     let scope = rustok_channel_ports::ChannelHomepageWebWorkspaceReadRequest {
                         channel_id,
@@ -458,7 +475,7 @@ mod tests {
         });
         let write: HomepageWrite = owner.clone();
         let active: Arc<dyn rustok_channel_ports::ActiveChannelSelectionPort> = owner.clone();
-        let locale: Arc<dyn rustok_api::LocalePolicyPort> = owner.clone();
+        let locale: rustok_channel_ports::SharedChannelLocalePolicyPort = owner.clone();
         let host = HostRuntimeContext::new(db.clone())
             .with_shared_value(Some(write))
             .with_shared_value(active)

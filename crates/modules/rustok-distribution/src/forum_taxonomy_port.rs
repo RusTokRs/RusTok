@@ -157,7 +157,7 @@ impl ForumTaxonomyPort for NativeForumTaxonomyPort {
             return self
                 .taxonomy
                 .set_module_category_visuals(
-                    scope.tenant_id,
+                    scope.storage.for_adapter(),
                     &scope.security,
                     target,
                     input,
@@ -170,7 +170,7 @@ impl ForumTaxonomyPort for NativeForumTaxonomyPort {
         }
         self.taxonomy
             .set_module_category_visuals(
-                scope.tenant_id,
+                scope.storage.for_adapter(),
                 &scope.security,
                 target,
                 input,

@@ -124,6 +124,7 @@ pub struct PageService {
     pub(super) event_bus: TransactionalEventBus,
     pub(super) homepage_channel:
         Option<std::sync::Arc<dyn rustok_channel_ports::ChannelHomepageReadPort>>,
+    pub(super) publication_locales: Option<crate::PagePublicationLocales>,
     builder_computations: super::builder_computations::BuilderComputations,
     scenario_release: Option<super::scenario_release_binding::SelectedScenarioRelease>,
     module_settings: Option<rustok_api::SharedStaticModuleSettingsReader>,
@@ -136,11 +137,19 @@ impl PageService {
             db,
             event_bus,
             homepage_channel: None,
+            publication_locales: None,
             builder_computations: Default::default(),
             scenario_release: None,
             module_settings: None,
             module_settings_tx: None,
         }
+    }
+
+    /// Bind the exact publication snapshot for a mounted read. Authoring and
+    /// owner-internal inventory access remain independent.
+    pub fn with_publication_locales(mut self, locales: &crate::PagePublicationLocales) -> Self {
+        self.publication_locales = Some(locales.clone());
+        self
     }
 
     /// Select static source verification and document rendering independently.
@@ -199,6 +208,7 @@ impl PageService {
 }
 
 pub(super) struct PageResponseParts {
+    pub(super) publication_locales: Option<crate::PagePublicationLocales>,
     pub(super) channel_slugs: Vec<String>,
     pub(super) locale: String,
     pub(super) fallback_locale: Option<String>,

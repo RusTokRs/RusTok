@@ -323,7 +323,9 @@ fn host_runtime_without_product_runtime(
     event_bus: &rustok_core::events::TransactionalEventBus,
 ) -> HostRuntimeContext {
     let host = HostRuntimeContext::new(db.clone())
-        .with_shared_value(Some(rustok_test_host::storefront_languages(db.clone())))
+        .with_shared_value(Some(
+            rustok_test_utils::locale_policy::fixture_channel_locale_read_policy(),
+        ))
         .with_shared_value(event_bus.clone());
     #[cfg(feature = "marketplace-financial")]
     let host = {
@@ -406,9 +408,9 @@ fn host_runtime_without_product_runtime(
             rustok_order::in_process_order_read_port(db.clone(), event_bus.clone()), None,
         ))
         .with_shared_value(rustok_fulfillment::in_process_checkout_fulfillment_execution_port(db.clone()))
-        .with_shared_value(rustok_order::in_process_checkout_order_payment_settlement_port(db.clone(), event_bus.clone(), Some(rustok_order::OrderServiceRuntime::new(None, Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy())))))
-        .with_shared_value(rustok_order::in_process_checkout_order_projection_read_port(db.clone(), event_bus.clone(), Some(rustok_order::OrderServiceRuntime::new(None, Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy())))))
-        .with_shared_value(rustok_order::in_process_checkout_order_lifecycle_binding(db.clone(), event_bus.clone(), Some(rustok_order::OrderServiceRuntime::new(None, Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy())))))
+        .with_shared_value(rustok_order::in_process_checkout_order_payment_settlement_port(db.clone(), event_bus.clone(), Some(rustok_order::OrderServiceRuntime::new(None, Some(rustok_test_utils::locale_policy::fixture_channel_locale_policy())))))
+        .with_shared_value(rustok_order::in_process_checkout_order_projection_read_port(db.clone(), event_bus.clone(), Some(rustok_order::OrderServiceRuntime::new(None, Some(rustok_test_utils::locale_policy::fixture_channel_locale_policy())))))
+        .with_shared_value(rustok_order::in_process_checkout_order_lifecycle_binding(db.clone(), event_bus.clone(), Some(rustok_order::OrderServiceRuntime::new(None, Some(rustok_test_utils::locale_policy::fixture_channel_locale_policy())))))
         .with_shared_value(rustok_fulfillment_ports::FulfillmentAdminCreateCommandRuntime::new(
             rustok_fulfillment::in_process_fulfillment_admin_create_command_port(
                 db.clone(), rustok_fulfillment::providers::FulfillmentProviderRegistry::with_manual_provider(),
@@ -418,7 +420,7 @@ fn host_runtime_without_product_runtime(
             db.clone(),
             event_bus.clone(),
         )))
-        .with_shared_value(rustok_order_ports::OrderAdminCommandRuntime::new(rustok_order::in_process_order_admin_command_port_with_runtime(db.clone(), event_bus.clone(), Some(rustok_order::OrderServiceRuntime::new(None, Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()))))))
+        .with_shared_value(rustok_order_ports::OrderAdminCommandRuntime::new(rustok_order::in_process_order_admin_command_port_with_runtime(db.clone(), event_bus.clone(), Some(rustok_order::OrderServiceRuntime::new(None, Some(rustok_test_utils::locale_policy::fixture_channel_locale_policy()))))))
         .with_shared_value(rustok_order_ports::OrderPostOrderCommandRuntime::new(rustok_order::in_process_order_post_order_command_port(db.clone(), event_bus.clone())))
         .with_shared_value(rustok_payment_ports::PaymentOrderReadRuntime::new(rustok_payment::in_process_payment_order_read_port(db.clone())))
         .with_shared_value(rustok_payment_ports::PaymentCartReadRuntime::new(rustok_payment::in_process_payment_cart_read_port(db.clone())))
@@ -474,7 +476,9 @@ async fn commerce_graphql_requires_host_selected_payment_reads_and_commands() {
     let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
     let registry = PaymentProviderRegistry::with_manual_provider();
     let host = HostRuntimeContext::new(db.clone())
-        .with_shared_value(Some(rustok_test_host::storefront_languages(db.clone())))
+        .with_shared_value(Some(
+            rustok_test_utils::locale_policy::fixture_channel_locale_read_policy(),
+        ))
         .with_shared_value(registry);
     let inputs = GraphqlRuntimeInputs::new(host.clone());
     assert!(matches!(
@@ -511,7 +515,9 @@ async fn commerce_graphql_requires_host_selected_cart_port() {
     let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
     let registry = PaymentProviderRegistry::with_manual_provider();
     let host = HostRuntimeContext::new(db.clone())
-        .with_shared_value(Some(rustok_test_host::storefront_languages(db.clone())))
+        .with_shared_value(Some(
+            rustok_test_utils::locale_policy::fixture_channel_locale_read_policy(),
+        ))
         .with_shared_value(registry.clone())
         .with_shared_value(CommercePaymentReadRuntime::new(
             rustok_payment_ports::PaymentAdminReadRuntime::new(
@@ -1089,7 +1095,9 @@ async fn graphql_cart_uses_the_mounted_port_and_never_falls_back_to_a_local_cart
     let unbound = schema()
         .data(GraphqlRuntimeInputs::new(
             HostRuntimeContext::new(db.clone())
-                .with_shared_value(Some(rustok_test_host::storefront_languages(db.clone())))
+                .with_shared_value(Some(
+                    rustok_test_utils::locale_policy::fixture_channel_locale_read_policy(),
+                ))
                 .with_shared_value(buyer_fixture_policy(&db)),
         ))
         .finish();
@@ -1190,12 +1198,38 @@ async fn native_delivery_country_uses_selected_region_and_never_falls_back() {
     seed_tenant(&db, tenant_id).await;
     let tenant = tenant_context(tenant_id);
     let request = request_context(tenant_id);
-    let (cart, token) = guest_cart_for_port_test(&db, tenant_id).await;
+    let channel_id = Uuid::new_v4();
+    let (metadata, token) = rustok_cart::prepare_guest_cart_metadata(None, json!({}));
+    let cart = crate::support::native_cart_shipping_runtime(db.clone())
+        .cart_service(db.clone())
+        .create_cart_with_channel(
+            tenant_id,
+            rustok_cart::CreateCartInput {
+                customer_id: None,
+                email: None,
+                region_id: None,
+                country_code: None,
+                locale_code: Some("ru-RU".into()),
+                selected_shipping_option_id: None,
+                currency_code: "EUR".into(),
+                metadata,
+            },
+            Some(channel_id),
+            Some("saved-shop".into()),
+        )
+        .await
+        .unwrap();
+    seed_selected_channel_for_locale_test(&db, tenant_id, channel_id).await;
     let region = seed_native_germany_region(&db, tenant_id).await;
     let base = || {
         HostRuntimeContext::new(db.clone())
-            .with_shared_value(Some(rustok_test_host::storefront_languages(db.clone())))
+            .with_shared_value(Some(
+                rustok_test_utils::locale_policy::fixture_channel_locale_read_policy(),
+            ))
             .with_shared_value(buyer_fixture_policy(&db))
+            .with_shared_value(
+                rustok_channel::ports::in_process_channel_reference_runtime(db.clone()).2,
+            )
             .with_shared_value(crate::support::native_cart_shipping_runtime(db.clone()))
             .with_shared_value(
                 crate::support::native_cart_shipping_runtime(db.clone())
@@ -1208,7 +1242,7 @@ async fn native_delivery_country_uses_selected_region_and_never_falls_back() {
         let runtime =
             StorefrontCheckoutRuntime::from_host_shipping_option_reader(&host, events.clone())
                 .with_host_cart_storefront_port(&host)
-                .with_host_storefront_languages(&host)
+                .with_host_channel_locales(&host)
                 .with_host_pricing_read_port(&host)
                 .with_host_region_read_port(&host);
         let token = token.clone();
@@ -1268,13 +1302,13 @@ async fn native_delivery_country_uses_selected_region_and_never_falls_back() {
     let refused = run(
         base()
             .with_shared_value::<Arc<dyn RegionReadPort>>(withheld_tenant_region.clone())
-            .with_shared_value(None::<rustok_api::StorefrontLanguages>),
+            .with_shared_value(None::<rustok_channel_ports::SharedChannelLocalePolicyPort>),
         Some("DE"),
     )
     .await;
     assert!(
         refused.is_err(),
-        "withdrawn Tenant must refuse address edit"
+        "withdrawn Channel must refuse address edit"
     );
     assert!(withheld_tenant_region.calls.lock().unwrap().is_empty());
     let mut foreign = region.clone();
@@ -1350,7 +1384,9 @@ async fn native_checkout_preparation_uses_the_host_cart_for_payment_and_delivery
         calls: Mutex::new(Vec::new()),
     });
     let host = HostRuntimeContext::new(db.clone())
-        .with_shared_value(Some(rustok_test_host::storefront_languages(db.clone())))
+        .with_shared_value(Some(
+            rustok_test_utils::locale_policy::fixture_channel_locale_read_policy(),
+        ))
         .with_shared_value(buyer_fixture_policy(&db))
         .with_shared_value::<Arc<dyn rustok_cart::CartStorefrontPort>>(probe.clone())
         .with_shared_value(rustok_region::in_process_region_read_port(db.clone()))
@@ -1380,7 +1416,7 @@ async fn native_checkout_preparation_uses_the_host_cart_for_payment_and_delivery
 
     let runtime = unbound
         .with_host_cart_storefront_port(&host)
-        .with_host_storefront_languages(&host)
+        .with_host_channel_locales(&host)
         .with_host_payment_ports(&host);
     let read = rustok_cart::with_guest_cart_request_scope(
         token.clone(),
@@ -1575,9 +1611,10 @@ async fn native_payment_preparation_requires_selected_region_only_for_fresh_scop
     let request = request_context(tenant_id);
     let region = seed_native_germany_region(&db, tenant_id).await;
     let (metadata, token) = rustok_cart::prepare_guest_cart_metadata(None, json!({}));
+    let channel_id = Uuid::new_v4();
     let cart = crate::support::native_cart_shipping_runtime(db.clone())
         .cart_service(db.clone())
-        .create_cart(
+        .create_cart_with_channel(
             tenant_id,
             rustok_cart::CreateCartInput {
                 customer_id: None,
@@ -1589,12 +1626,16 @@ async fn native_payment_preparation_requires_selected_region_only_for_fresh_scop
                 currency_code: "EUR".into(),
                 metadata,
             },
+            Some(channel_id),
+            Some("saved-shop".into()),
         )
         .await
         .unwrap();
     let payment = Arc::new(RefusingNativePayment::default());
     let base = HostRuntimeContext::new(db.clone())
-        .with_shared_value(Some(rustok_test_host::storefront_languages(db.clone())))
+        .with_shared_value(Some(
+            rustok_test_utils::locale_policy::fixture_channel_locale_read_policy(),
+        ))
         .with_shared_value(
             crate::support::native_cart_shipping_runtime(db.clone()).storefront_port(db.clone()),
         )
@@ -1606,7 +1647,7 @@ async fn native_payment_preparation_requires_selected_region_only_for_fresh_scop
     let run = |host: HostRuntimeContext| {
         let runtime = StorefrontCheckoutRuntime::new(db.clone(), mock_non_durable_event_bus())
             .with_host_cart_storefront_port(&host)
-            .with_host_storefront_languages(&host)
+            .with_host_channel_locales(&host)
             .with_host_payment_ports(&host)
             .with_host_pricing_read_port(&host)
             .with_host_region_read_port(&host);
@@ -1663,11 +1704,11 @@ async fn native_payment_preparation_requires_selected_region_only_for_fresh_scop
     let refused = run(base
         .clone()
         .with_shared_value::<Arc<dyn RegionReadPort>>(withheld_tenant_region.clone())
-        .with_shared_value(None::<rustok_api::StorefrontLanguages>))
+        .with_shared_value(None::<rustok_channel_ports::SharedChannelLocalePolicyPort>))
     .await;
     assert!(
         refused.is_err(),
-        "withdrawn Tenant must refuse fresh payment"
+        "withdrawn Channel must refuse fresh payment"
     );
     assert!(withheld_tenant_region.calls.lock().unwrap().is_empty());
     assert!(payment.0.lock().unwrap().is_empty());
@@ -1734,9 +1775,10 @@ async fn native_payment_preparation_requires_selected_region_only_for_fresh_scop
         )
         .await
         .unwrap();
-    let reused = run(base.with_shared_value(None::<rustok_api::StorefrontLanguages>))
-        .await
-        .expect("reuse must not depend on fresh Tenant or Region availability");
+    let reused =
+        run(base.with_shared_value(None::<rustok_channel_ports::SharedChannelLocalePolicyPort>))
+            .await
+            .expect("reuse must not depend on fresh Channel or Region availability");
     assert_eq!(reused.id, existing.id);
     assert_eq!(payment.0.lock().unwrap().len(), 1);
 }
@@ -1764,7 +1806,9 @@ async fn native_payment_preparation_reads_selected_storage_and_never_falls_back_
     let (cart, token) = guest_cart_for_port_test(&db, tenant_id).await;
     let refusal = Arc::new(RefusingNativePayment::default());
     let host = HostRuntimeContext::new(db.clone())
-        .with_shared_value(Some(rustok_test_host::storefront_languages(db.clone())))
+        .with_shared_value(Some(
+            rustok_test_utils::locale_policy::fixture_channel_locale_read_policy(),
+        ))
         .with_shared_value(
             crate::support::native_cart_shipping_runtime(db.clone()).storefront_port(db.clone()),
         )
@@ -1774,7 +1818,7 @@ async fn native_payment_preparation_reads_selected_storage_and_never_falls_back_
         .with_shared_value(native_checkout_test_pricing(&db));
     let runtime = StorefrontCheckoutRuntime::new(db.clone(), mock_non_durable_event_bus())
         .with_host_cart_storefront_port(&host)
-        .with_host_storefront_languages(&host)
+        .with_host_channel_locales(&host)
         .with_host_payment_ports(&host)
         .with_host_pricing_read_port(&host);
     let command = || StorefrontPaymentCollectionCommand {
@@ -2002,7 +2046,7 @@ async fn native_refund_summary_uses_selected_owners_only_after_order_admission()
     let order = OrderService::new(order_db.clone(), event_bus.clone())
         .with_native_runtime(Some(rustok_order::OrderServiceRuntime::new(
             None,
-            Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+            Some(rustok_test_utils::locale_policy::fixture_channel_locale_policy()),
         )))
         .create_order(
             tenant_id,
@@ -2036,7 +2080,9 @@ async fn native_refund_summary_uses_selected_owners_only_after_order_admission()
         calls: Mutex::new(vec![]),
     });
     let host = HostRuntimeContext::new(db.clone())
-        .with_shared_value(Some(rustok_test_host::storefront_languages(db.clone())))
+        .with_shared_value(Some(
+            rustok_test_utils::locale_policy::fixture_channel_locale_read_policy(),
+        ))
         .with_shared_value(CommerceOrderReadRuntime::new(
             rustok_order::in_process_order_read_port(order_db, event_bus.clone()),
         ));
@@ -2156,7 +2202,7 @@ async fn manual_fulfillment_uses_selected_order_owner_storage() {
     let local_service = OrderService::new(commerce_db.clone(), mock_non_durable_event_bus())
         .with_native_runtime(Some(rustok_order::OrderServiceRuntime::new(
             None,
-            Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+            Some(rustok_test_utils::locale_policy::fixture_channel_locale_policy()),
         )));
     let (local_order, _) = create_exchange_test_order(&local_service, tenant_id, operator).await;
     // Selected Order storage is separate and does not contain this real local Order.
@@ -2770,7 +2816,7 @@ async fn graphql_list_and_latest_by_order_apply_the_same_deadline_contract() {
     let order = OrderService::new(db.clone(), mock_non_durable_event_bus())
         .with_native_runtime(Some(rustok_order::OrderServiceRuntime::new(
             None,
-            Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+            Some(rustok_test_utils::locale_policy::fixture_channel_locale_policy()),
         )))
         .create_order(
             tenant_id,
@@ -3113,7 +3159,7 @@ async fn assert_return_completion_rejects_mismatched_refund(
         OrderService::new(db.clone(), mock_non_durable_event_bus())
             .with_native_runtime(Some(rustok_order::OrderServiceRuntime::new(
                 None,
-                Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy())
+                Some(rustok_test_utils::locale_policy::fixture_channel_locale_policy())
             )))
             .get_return(tenant_id, return_id)
             .await
@@ -3143,7 +3189,7 @@ async fn return_refund_uses_selected_shipping_and_payment_owners_and_replays_sel
     let orders = OrderService::new(db.clone(), mock_non_durable_event_bus()).with_native_runtime(
         Some(rustok_order::OrderServiceRuntime::new(
             None,
-            Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+            Some(rustok_test_utils::locale_policy::fixture_channel_locale_policy()),
         )),
     );
     let payments = PaymentService::new(db.clone());
@@ -3630,7 +3676,7 @@ async fn graphql_exchange_retry_recovers_lost_refund_reply_without_switching_pay
     let orders = OrderService::new(db.clone(), mock_non_durable_event_bus()).with_native_runtime(
         Some(rustok_order::OrderServiceRuntime::new(
             None,
-            Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+            Some(rustok_test_utils::locale_policy::fixture_channel_locale_policy()),
         )),
     );
     let (order, change) = create_exchange_test_order(&orders, tenant_id, actor_id).await;
@@ -3752,7 +3798,7 @@ async fn rest_exchange_retry_cannot_change_refund_before_payment_reserves_it() {
     let orders = OrderService::new(db.clone(), mock_non_durable_event_bus()).with_native_runtime(
         Some(rustok_order::OrderServiceRuntime::new(
             None,
-            Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+            Some(rustok_test_utils::locale_policy::fixture_channel_locale_policy()),
         )),
     );
     let (order, change) = create_exchange_test_order(&orders, tenant_id, actor_id).await;
@@ -4139,7 +4185,7 @@ async fn shipment_status_uses_selected_fulfillment_truth_and_refuses_incomplete_
     let orders = OrderService::new(db.clone(), events.clone()).with_native_runtime(Some(
         rustok_order::OrderServiceRuntime::new(
             None,
-            Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+            Some(rustok_test_utils::locale_policy::fixture_channel_locale_policy()),
         ),
     ));
     let (order, _) = create_exchange_test_order(&orders, tenant_id, actor).await;
@@ -4283,7 +4329,7 @@ async fn shipment_status_uses_selected_fulfillment_truth_and_refuses_incomplete_
             events,
             Some(rustok_order::OrderServiceRuntime::new(
                 None,
-                Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+                Some(rustok_test_utils::locale_policy::fixture_channel_locale_policy()),
             )),
         ),
         selected.clone(),
@@ -4708,7 +4754,7 @@ async fn reconciliation_queue_uses_selected_fulfillment_and_rejects_unscoped_res
     let orders = OrderService::new(db.clone(), mock_non_durable_event_bus()).with_native_runtime(
         Some(rustok_order::OrderServiceRuntime::new(
             None,
-            Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+            Some(rustok_test_utils::locale_policy::fixture_channel_locale_policy()),
         )),
     );
     let (order, _) = create_exchange_test_order(&orders, tenant_id, user_id).await;
@@ -5376,7 +5422,7 @@ async fn embedded_fulfillment_buyer_moves_from_local_customer_to_the_order() {
     let orders = OrderService::new(db.clone(), mock_non_durable_event_bus()).with_native_runtime(
         Some(rustok_order::OrderServiceRuntime::new(
             None,
-            Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+            Some(rustok_test_utils::locale_policy::fixture_channel_locale_policy()),
         )),
     );
     let fulfillment = rustok_fulfillment::services::FulfillmentService::new(db.clone());
@@ -5777,7 +5823,7 @@ mod selected_order_query_projection {
         let order = OrderService::new(db.clone(), events.clone())
             .with_native_runtime(Some(rustok_order::OrderServiceRuntime::new(
                 None,
-                Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+                Some(rustok_test_utils::locale_policy::fixture_channel_locale_policy()),
             )))
             .create_order(
                 tenant_id,
@@ -5962,7 +6008,7 @@ async fn selected_order_commands_do_not_reconstruct_withdrawn_owner() {
         events.clone(),
         Some(rustok_order::OrderServiceRuntime::new(
             None,
-            Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+            Some(rustok_test_utils::locale_policy::fixture_channel_locale_policy()),
         )),
     );
     let post = rustok_order::in_process_order_post_order_command_port(db.clone(), events.clone());
@@ -6370,4 +6416,143 @@ mod selected_payment_query_projection {
             );
         }
     }
+}
+
+async fn seed_selected_channel_for_locale_test(
+    db: &DatabaseConnection,
+    tenant: Uuid,
+    channel: Uuid,
+) {
+    use sea_orm::ActiveModelTrait;
+    let now = chrono::Utc::now().fixed_offset();
+    rustok_channel::entities::channel::ActiveModel {
+        id: sea_orm::Set(channel),
+        tenant_id: sea_orm::Set(tenant),
+        slug: sea_orm::Set("saved-shop".into()),
+        is_active: sea_orm::Set(true),
+        is_default: sea_orm::Set(false),
+        settings: sea_orm::Set(json!({})),
+        created_at: sea_orm::Set(now),
+        updated_at: sea_orm::Set(now),
+    }
+    .insert(db)
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn rest_and_graphql_cart_reset_use_saved_channel_not_page_language() {
+    use rustok_channel_ports::{
+        CHANNEL_LOCALE_POLICY_KEY, ChannelLocaleConfiguration, ChannelLocalePolicy,
+    };
+    use sea_orm::ActiveModelTrait;
+    let db = setup_test_db().await;
+    support::ensure_commerce_schema(&db).await;
+    let tenant = Uuid::new_v4();
+    seed_tenant(&db, tenant).await;
+    enable_module(&db, tenant, "cart").await;
+    let channel_id = Uuid::new_v4();
+    let now = chrono::Utc::now().fixed_offset();
+    let sr = rustok_api::RuntimeLocale::new("sr-Latn-RS").unwrap();
+    let en = rustok_api::RuntimeLocale::new("en").unwrap();
+    rustok_channel::entities::channel::ActiveModel {
+        id: sea_orm::Set(channel_id), tenant_id: sea_orm::Set(tenant),
+        slug: sea_orm::Set("saved-shop".into()), is_active: sea_orm::Set(true), is_default: sea_orm::Set(false),
+        settings: sea_orm::Set(json!({(CHANNEL_LOCALE_POLICY_KEY): ChannelLocaleConfiguration {
+            revision: 7, policy: ChannelLocalePolicy {
+                default_locale: sr.clone(), locales: vec![sr, en], fallbacks: Default::default(),
+            },
+        }})),
+        created_at: sea_orm::Set(now), updated_at: sea_orm::Set(now),
+    }.insert(&db).await.unwrap();
+    let cart_runtime = support::native_cart_shipping_runtime(db.clone()).with_locale_policy(Some(
+        rustok_channel::locale_policy::in_process_channel_locale_policy_transaction_port(),
+    ));
+    let owner = cart_runtime.cart_service(db.clone());
+    let (metadata, token) = rustok_cart::prepare_guest_cart_metadata(None, json!({}));
+    let cart = owner
+        .create_cart_with_channel(
+            tenant,
+            rustok_cart::CreateCartInput {
+                customer_id: None,
+                email: None,
+                region_id: None,
+                country_code: None,
+                locale_code: Some("en".into()),
+                selected_shipping_option_id: None,
+                currency_code: "EUR".into(),
+                metadata,
+            },
+            Some(channel_id),
+            Some("saved-shop".into()),
+        )
+        .await
+        .unwrap();
+    let host = host_runtime(&db, Arc::new(ScriptedFulfillmentReadPort::recording()))
+        .with_shared_value(Some(
+            rustok_channel::locale_policy::in_process_channel_locale_policy_port(db.clone(), None),
+        ))
+        .with_shared_value(
+            rustok_channel::ports::in_process_channel_reference_runtime(db.clone()).2,
+        )
+        .with_shared_value(cart_runtime.storefront_port(db.clone()))
+        .with_shared_value(buyer_fixture_policy(&db));
+    let app = rustok_commerce::controllers::axum_router(&host)
+        .unwrap()
+        .layer(Extension(TenantContextExtension(tenant_context(tenant))))
+        .layer(Extension(ResolvedRequestLocale {
+            requested_locale: Some("ru-RU".into()),
+            effective_locale: "ru-RU".into(),
+        }));
+    let response = rustok_cart::with_guest_cart_request_scope(
+        token.clone(),
+        app.oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(format!("/store/carts/{}", cart.id))
+                .header("content-type", "application/json")
+                .body(Body::from(r#"{"locale":null}"#))
+                .unwrap(),
+        ),
+    )
+    .await
+    .unwrap();
+    let status = response.status();
+    let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    assert_eq!(
+        owner
+            .get_cart(tenant, cart.id)
+            .await
+            .unwrap()
+            .locale_code
+            .as_deref(),
+        Some("sr-latn-rs")
+    );
+
+    let schema = Schema::build(
+        CommerceQuery,
+        CommerceMutation::default(),
+        EmptySubscription,
+    )
+    .data(db.clone())
+    .data(mock_non_durable_event_bus())
+    .data(tenant_context(tenant))
+    .data(request_context(tenant))
+    .data(GraphqlRuntimeInputs::new(host))
+    .finish();
+    for fields in [
+        r#"locale: "en""#,
+        "locale: null",
+        r#"email: "buyer@example.com""#,
+    ] {
+        let response = rustok_cart::with_guest_cart_request_scope(token.clone(), schema.execute(format!(
+            r#"mutation {{ updateStorefrontCartContext(cartId: "{}", input: {{{}}}) {{ context {{ locale }} }} }}"#,
+            cart.id, fields,
+        ))).await;
+        assert!(response.errors.is_empty(), "{:?}", response.errors);
+    }
+    let saved = owner.get_cart(tenant, cart.id).await.unwrap();
+    assert_eq!(saved.locale_code.as_deref(), Some("sr-latn-rs"));
+    assert_eq!(saved.email.as_deref(), Some("buyer@example.com"));
 }

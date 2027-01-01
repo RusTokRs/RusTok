@@ -113,6 +113,15 @@ async fn localized_channel_and_policy_names_keep_exact_translations_and_fallback
     let db = setup_channel_db().await;
     let tenant = Uuid::new_v4();
     seed_tenant(&db, tenant, "localized").await;
+    // Independent names use the explicit authoring/presentation context, not
+    // the former Tenant language default, even during native provisioning.
+    db.execute_raw(Statement::from_sql_and_values(
+        db.get_database_backend(),
+        "UPDATE tenants SET default_locale = 'ru' WHERE id = ?",
+        [tenant.into()],
+    ))
+    .await
+    .unwrap();
     let base = selected_channel_service(db.clone());
     let channel = create_channel(&db, tenant, "web").await;
     let policy = base
@@ -161,7 +170,7 @@ async fn localized_channel_and_policy_names_keep_exact_translations_and_fallback
         german
             .get_channel(channel.id)
             .await
-            .expect("tenant fallback")
+            .expect("platform presentation fallback")
             .name,
         "web"
     );
@@ -169,7 +178,7 @@ async fn localized_channel_and_policy_names_keep_exact_translations_and_fallback
         german
             .get_resolution_policy_set(policy.id)
             .await
-            .expect("tenant fallback")
+            .expect("platform presentation fallback")
             .name,
         "Default policy"
     );
@@ -216,7 +225,7 @@ async fn localized_channel_and_policy_names_keep_exact_translations_and_fallback
         [tenant.into(), channel.id.into()],
     ))
     .await
-    .expect("remove user-authored tenant fallback");
+    .expect("remove user-authored presentation fallback");
     assert_eq!(
         german
             .get_channel(channel.id)
@@ -1277,7 +1286,9 @@ async fn channel_settings_must_be_a_json_object() {
         )
         .await
         .expect("an object-shaped settings patch should be accepted");
-    assert_eq!(accepted.settings, json!({ "theme": "dark" }));
+    let mut expected = channel.settings.clone();
+    expected["theme"] = json!("dark");
+    assert_eq!(accepted.settings, expected);
 }
 
 #[tokio::test]

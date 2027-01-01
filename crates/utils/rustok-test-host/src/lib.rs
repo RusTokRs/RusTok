@@ -59,12 +59,6 @@ pub fn graphql_request(
         })
 }
 
-pub fn storefront_languages(db: DatabaseConnection) -> rustok_api::StorefrontLanguages {
-    rustok_tenant::ports::storefront_languages(rustok_tenant::in_process_tenant_storefront_binding(
-        db,
-    ))
-}
-
 pub fn project_table(schema: &Schema) -> TableCreateStatement {
     schema.create_table_from_entity(tenant::Entity)
 }
@@ -80,12 +74,6 @@ pub async fn create_project_schema(db: &DatabaseConnection) -> Result<(), DbErr>
         db.execute_raw(backend.build(&table)).await?;
     }
     Ok(())
-}
-
-/// Real Tenant owner transaction policy selected by a detached host fixture.
-pub fn transaction_language_policy()
--> rustok_tenant::SharedTenantLocalePolicyTransactionPort<sea_orm::DatabaseTransaction> {
-    rustok_tenant::in_process_tenant_locale_policy_transaction_port()
 }
 
 pub fn language_policy(db: DatabaseConnection) -> std::sync::Arc<dyn rustok_api::LocalePolicyPort> {

@@ -97,51 +97,6 @@ impl TenantLocalePolicyProjection {
         policy.validate()?;
         Ok(policy)
     }
-
-    /// Prove an exact authoring language against the selected policy and
-    /// return its admitted display fallback. Historical stored locale tags
-    /// do not grant permission to author new content in that language.
-    pub fn authoring_fallback_for(
-        self,
-        tenant_id: Uuid,
-        requested: &str,
-    ) -> Result<TenantLocale, PortError> {
-        if !rustok_api::RuntimeLocale::new(requested)
-            .is_ok_and(|locale| locale.as_str() == requested)
-        {
-            return Err(PortError::validation(
-                "tenant.locale_not_canonical",
-                "Authoring locale must be canonical",
-            ));
-        }
-        let policy = self.into_validated_policy(tenant_id)?;
-        let entry = policy
-            .locales
-            .iter()
-            .find(|entry| entry.is_enabled && entry.locale.as_str() == requested)
-            .ok_or_else(|| {
-                PortError::validation(
-                    "tenant.locale_disabled",
-                    "Locale is not enabled for this tenant",
-                )
-            })?;
-        let fallback = entry
-            .fallback_locale
-            .as_ref()
-            .unwrap_or(&policy.default_locale);
-        if entry.fallback_locale.as_ref() == Some(&entry.locale)
-            || !policy
-                .locales
-                .iter()
-                .any(|candidate| candidate.is_enabled && &candidate.locale == fallback)
-        {
-            return Err(PortError::invariant_violation(
-                "tenant.locale_fallback_invalid",
-                "Invalid locale fallback",
-            ));
-        }
-        Ok(fallback.clone())
-    }
 }
 
 /// Atomic replacement command for the locale-policy aggregate.
@@ -159,27 +114,6 @@ pub trait TenantLocalePolicyPort: Send + Sync {
         context: PortContext,
     ) -> Result<TenantLocalePolicyProjection, PortError>;
 }
-
-/// Native owner projection on a caller-owned transaction. The caller must hold
-/// the Tenant parent fence when locale admission must remain stable to commit.
-#[async_trait]
-pub trait TenantLocalePolicyTransactionPort<T: Sync>: Send + Sync {
-    async fn read_on(
-        &self,
-        tx: &T,
-        tenant_id: Uuid,
-    ) -> Result<TenantLocalePolicyProjection, PortError>;
-
-    /// Acquire the live Tenant authoring fence on the caller's transaction
-    /// before projecting language policy. The owner retains the fence until
-    /// the caller commits; a read-only provider cannot grant authoring.
-    async fn read_for_authoring_on(
-        &self,
-        tx: &T,
-        tenant_id: Uuid,
-    ) -> Result<TenantLocalePolicyProjection, PortError>;
-}
-pub type SharedTenantLocalePolicyTransactionPort<T> = Arc<dyn TenantLocalePolicyTransactionPort<T>>;
 
 /// Selected storefront tenant admission and revisioned locale authority.
 /// The composition root binds both capabilities; an absent binding does not
@@ -215,46 +149,6 @@ mod locale_projection_tests {
                 fallback_locale: None,
             }],
         }
-    }
-
-    #[test]
-    fn exact_authoring_requires_enabled_language_and_valid_fallback() {
-        let tenant = Uuid::new_v4();
-        let mut policy = projection(tenant);
-        let locale = TenantLocale::new("fr").unwrap();
-        policy.locales.push(TenantLocalePolicyEntry {
-            locale: locale.clone(),
-            name: "French".into(),
-            native_name: "Français".into(),
-            is_default: false,
-            is_enabled: true,
-            fallback_locale: None,
-        });
-        assert_eq!(
-            policy.clone().authoring_fallback_for(tenant, "fr").unwrap(),
-            policy.default_locale
-        );
-        assert!(policy.clone().authoring_fallback_for(tenant, "FR").is_err());
-        assert!(
-            policy
-                .clone()
-                .authoring_fallback_for(tenant, "und")
-                .is_err()
-        );
-        assert!(policy.clone().authoring_fallback_for(tenant, "ar").is_err());
-        assert!(
-            policy
-                .clone()
-                .authoring_fallback_for(Uuid::new_v4(), "fr")
-                .is_err()
-        );
-        policy.locales[1].is_enabled = false;
-        assert!(policy.clone().authoring_fallback_for(tenant, "fr").is_err());
-        policy.locales[1].is_enabled = true;
-        policy.locales[1].fallback_locale = Some(locale);
-        assert!(policy.clone().authoring_fallback_for(tenant, "fr").is_err());
-        policy.locales[1].fallback_locale = Some(TenantLocale::new("ar").unwrap());
-        assert!(policy.authoring_fallback_for(tenant, "fr").is_err());
     }
 
     #[test]

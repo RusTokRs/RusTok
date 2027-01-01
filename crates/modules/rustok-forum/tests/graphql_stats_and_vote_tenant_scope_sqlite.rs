@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use async_graphql::{EmptySubscription, Schema};
+use async_graphql::{EmptySubscription, Request, Schema};
 use rustok_api::{AuthContext, Permission, TenantContext};
 use rustok_forum::{ForumMutation, ForumQuery};
 use rustok_outbox::{OutboxTransport, TransactionalEventBus};
@@ -55,6 +55,22 @@ async fn stats_and_vote_commands_reject_foreign_tenants_before_read_or_write() {
     }
 
     let bus = TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone())));
+    let auth = AuthContext {
+        user_id,
+        session_id: Uuid::new_v4(),
+        tenant_id,
+        permissions: vec![
+            Permission::FORUM_TOPICS_READ,
+            Permission::FORUM_REPLIES_READ,
+        ],
+        client_id: None,
+        scopes: Vec::new(),
+        grant_type: "user".into(),
+    };
+    let foreign_auth = AuthContext {
+        tenant_id: foreign_id,
+        ..auth.clone()
+    };
     let schema = Schema::build(
         ForumQuery::default(),
         ForumMutation::default(),
@@ -71,18 +87,7 @@ async fn stats_and_vote_commands_reject_foreign_tenants_before_read_or_write() {
         default_locale: "en".into(),
         is_active: true,
     })
-    .data(AuthContext {
-        user_id,
-        session_id: Uuid::new_v4(),
-        tenant_id,
-        permissions: vec![
-            Permission::FORUM_TOPICS_READ,
-            Permission::FORUM_REPLIES_READ,
-        ],
-        client_id: None,
-        scopes: Vec::new(),
-        grant_type: "user".into(),
-    })
+    .data(auth.clone())
     .finish();
 
     // These commands acknowledge completion rather than materializing a
@@ -101,6 +106,10 @@ async fn stats_and_vote_commands_reject_foreign_tenants_before_read_or_write() {
             .find(|line| line.trim_start().starts_with(&format!("{name}(")))
             .unwrap_or_else(|| panic!("{name} missing from GraphQL mutation contract"));
         assert!(
+            !signature.contains("tenantId:"),
+            "{name} must use request storage"
+        );
+        assert!(
             signature.trim_end().ends_with(": Boolean!"),
             "{name} must return a non-null acknowledgement, found {signature}"
         );
@@ -112,31 +121,29 @@ async fn stats_and_vote_commands_reject_foreign_tenants_before_read_or_write() {
         .find(|line| line.trim_start().starts_with("clearForumTopicSolution("))
         .expect("clear solution signature");
     assert!(clear_signature.contains("expectedReplyId: UUID"));
-    assert!(!clear_signature.contains("tenantId: UUID!"));
+    assert!(!clear_signature.contains("tenantId:"));
 
-    let own = schema.execute(format!(
-        "{{ forumUserStats(tenantId: \"{tenant_id}\", userId: \"{user_id}\") {{ topicCount }} }}"
-    )).await;
+    let stats_query = format!("{{ forumUserStats(userId: \"{user_id}\") {{ topicCount }} }}");
+    let own = schema.execute(&stats_query).await;
     assert!(own.errors.is_empty(), "own stats errors: {:?}", own.errors);
     assert_eq!(
         own.data.into_json().unwrap()["forumUserStats"]["topicCount"],
         3
     );
 
-    let foreign_stats = schema.execute(format!(
-        "{{ forumUserStats(tenantId: \"{foreign_id}\", userId: \"{user_id}\") {{ topicCount }} }}"
-    )).await;
+    let foreign_stats = schema
+        .execute(Request::new(stats_query).data(foreign_auth.clone()))
+        .await;
     assert_eq!(foreign_stats.data, async_graphql::Value::Null);
     assert_eq!(foreign_stats.errors.len(), 1);
     assert!(
         foreign_stats.errors[0]
             .message
-            .contains("tenant scope mismatch")
+            .contains("Storage admission changed")
     );
 
-    // No Forum vote, topic, reply or settings tables exist in this fixture.
-    // Explicit-tenant vote and solution commands must reject a foreign
-    // tenant before consulting any vote, topic, reply or settings table.
+    // The request's routed scope and authenticated actor must agree before
+    // a command consults any owner tables.
     for (mutation, target, args) in [
         ("clearForumTopicVote", "topicId", ""),
         ("clearForumTopicSolution", "topicId", ""),
@@ -150,10 +157,13 @@ async fn stats_and_vote_commands_reject_foreign_tenants_before_read_or_write() {
         ("setForumReplyVote", "replyId", ", value: 1"),
     ] {
         let response = schema
-            .execute(format!(
-                "mutation {{ {mutation}(tenantId: \"{foreign_id}\", {target}: \"{}\"{args}) }}",
-                Uuid::new_v4(),
-            ))
+            .execute(
+                Request::new(format!(
+                    "mutation {{ {mutation}({target}: \"{}\"{args}) }}",
+                    Uuid::new_v4(),
+                ))
+                .data(foreign_auth.clone()),
+            )
             .await;
         assert_eq!(response.data, async_graphql::Value::Null, "{mutation}");
         assert_eq!(
@@ -163,7 +173,9 @@ async fn stats_and_vote_commands_reject_foreign_tenants_before_read_or_write() {
             response.errors
         );
         assert!(
-            response.errors[0].message.contains("tenant scope mismatch"),
+            response.errors[0]
+                .message
+                .contains("Storage admission changed"),
             "{mutation}: {:?}",
             response.errors
         );

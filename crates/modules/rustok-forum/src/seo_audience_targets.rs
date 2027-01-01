@@ -786,6 +786,7 @@ mod tests {
         let reader = SharedStaticModuleSettingsReader(Arc::new(ForumReading(false)));
         let runtime = SeoTargetRuntimeContext {
             runtime_extensions: Default::default(),
+            publication: None,
             event_bus: TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone()))),
             db,
             static_settings_reader: Some(reader),
@@ -865,6 +866,7 @@ mod tests {
         let db = Database::connect("sqlite::memory:").await.unwrap();
         let mut runtime = SeoTargetRuntimeContext {
             runtime_extensions: Default::default(),
+            publication: None,
             event_bus: TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone()))),
             db,
             static_settings_reader: Some(SharedStaticModuleSettingsReader(Arc::new(ForumReading(

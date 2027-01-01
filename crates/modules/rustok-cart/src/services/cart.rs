@@ -31,7 +31,10 @@ use crate::dto::{AddCartLineItemInput, CartResponse, CreateCartInput, SetCartAdj
 use crate::entities;
 use crate::error::{CartError, CartResult};
 
-use crate::locale_policy::{CartLocalePolicy, authoring_locale, selected_policy_on};
+use crate::locale_policy::{
+    CartLocalePolicy, authoring_locale, create_policy_on, observe_authoring_policy,
+    verify_channel_binding,
+};
 use helpers::*;
 
 #[derive(Clone)]
@@ -73,7 +76,7 @@ impl CartService {
             Some(locale) => locale,
             None => {
                 selected_default =
-                    crate::locale_policy::default_locale_on(self.locales.as_ref(), txn, tenant_id)
+                    crate::locale_policy::default_locale_on(self.locales.as_ref(), txn, &cart)
                         .await?;
                 selected_default.as_str()
             }
@@ -197,8 +200,31 @@ impl CartService {
             .filter(|value| !value.is_empty());
 
         let txn = self.db.begin().await?;
-        let policy = selected_policy_on(self.locales.as_ref(), &txn, tenant_id, true).await?;
-        let (_, fallback) = authoring_locale(policy, tenant_id, locale_code.as_deref())?;
+        let policy = create_policy_on(
+            self.locales.as_ref(),
+            &txn,
+            tenant_id,
+            channel_id,
+            channel_slug.as_deref(),
+        )
+        .await?;
+        let (effective, fallback) = authoring_locale(
+            policy.as_ref(),
+            tenant_id,
+            channel_id,
+            channel_slug.as_deref(),
+            locale_code.as_deref(),
+            true,
+        )?;
+        // Creation has no previous quote. Materialize the admitted Channel
+        // locale before any pricing observation; do not change detached scope.
+        let locale_code = if channel_id.is_some() {
+            Some(normalize_locale_code(&effective)?)
+        } else {
+            locale_code
+        };
+        // Preserve the admitted ID-only selector when no slug was supplied.
+        // The exact Channel UUID is sufficient and must not be replaced by page scope.
         let cart_id = generate_id();
         let now = Utc::now();
 
@@ -332,8 +358,10 @@ impl CartService {
         }
 
         let txn = self.db.begin().await?;
-        let policy = selected_policy_on(self.locales.as_ref(), &txn, tenant_id, true).await?;
+        let (observed, policy) =
+            observe_authoring_policy(self.locales.as_ref(), &txn, tenant_id, cart_id).await?;
         let cart = load_cart_for_update_in_tx(&txn, tenant_id, cart_id).await?;
+        verify_channel_binding(&observed, &cart)?;
         ensure_active(&cart.status, "add_line_item")?;
         // The guard is checked under the same row lock as insertion, not in a transport
         // preflight that could race a region/locale/context update during Pricing IO.
@@ -345,7 +373,14 @@ impl CartService {
             pricing::line_total(input.quantity, input.unit_price, &cart.currency_code)?;
         let now = Utc::now();
         let metadata = sanitize_line_item_metadata(input.metadata);
-        let (locale, fallback) = authoring_locale(policy, tenant_id, cart.locale_code.as_deref())?;
+        let (locale, fallback) = authoring_locale(
+            policy.as_ref(),
+            tenant_id,
+            cart.channel_id,
+            cart.channel_slug.as_deref(),
+            cart.locale_code.as_deref(),
+            false,
+        )?;
         let line_item_id = generate_id();
         let title = input.title.trim().to_string();
         if title.is_empty() {

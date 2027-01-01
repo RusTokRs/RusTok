@@ -175,7 +175,8 @@ Next owner-operation traces in this row:
   Legacy home and section assignments use the ordinary Modules reader
   after Channel confirms no assignment. Disabled and absent rows select
   no legacy assignment. Unavailable providers remain errors.
-- Pages reads enabled languages via `rustok_api::LocalePolicyPort`.
+- Pages reads the exact selected Channel publication policy via `SharedChannelLocalePolicyPort`.
+  Fresh homepage commands carry its revision and locale directory under the Channel owner lock.
   The host checks project identity and respects provider withdrawal. Pages
   enforces its deadline and checks revision, unique locale entries and
   the enabled default before languages enter the
@@ -1043,3 +1044,54 @@ selected binary checks were not run here. No actual PostgreSQL,
 browser, deployed host or remote-provider acceptance claimed.
 Architecture declaration guard, table, focused source checks, CodeGraph,
 remediation and formatting passed.
+
+
+## Channel-owned homepage language admission (2027-01-01)
+
+Homepage page options, assignment workspace and Web routing no longer
+consume the Tenant-backed general language provider. Pages selects the
+exact operator-target Channel, checks its active validated locale
+configuration and compares the verified slug for page options and linked
+publication. Fresh commands carry the exact revision and ordered language
+directory; the owner checks them under the same Channel profile CAS lock.
+No direct native homepage edit can publish a disabled language. Web route
+collision calculations use the locked owner's actual language list.
+Read workspaces verify that their directory still equals the Channel's
+current list. Completed receipt replay is observed before fresh checks
+and does not reacquire a language grant. Independent page translation
+inventory remains owner-local. Public Pages delivery fallback and generic
+host publication-language context remain a separate next cut.
+Starter retains independent translation inventory and assigns only the
+intersection of its exact translations and enabled Channel languages.
+It does not enable publication languages or resurrect cleared slots.
+Verification recorded in the unified FBA plan.
+
+## Channel-owned public delivery language selection (2027-01-01)
+
+Mounted REST, GraphQL and Leptos storefront reads select language evidence
+from the host's exact Channel locale projection, not Tenant presentation
+defaults. The request-scoped snapshot proves tenant, channel ID, slug,
+revisioned enabled languages and configured fallbacks. Missing/foreign
+proof fails closed. Independent requests use explicit presentation and
+the neutral platform seed, not a Tenant language whitelist. The owner
+uses that same snapshot for slug/ID metadata, filtered list membership
+before pagination, published artifact selection and assigned home/section
+reads. No disabled primary/base/region language can be introduced by an
+implicit fallback; exact inventory remains available to authoring. The
+SEO route provider now has a separate request-context cut documented below.
+Verified evidence: 207 scoped Rust successes, including
+real SQLite REST/GraphQL and native storefront route/admission/cache cases.
+The selected embedded server and affected integration targets compile.
+Focused source guards, the locked FBA table and documentation passed.
+See the unified FBA plan for remaining SEO/Translation work.
+
+## Channel-owned SEO route language admission (2027-01-01)
+
+The Pages public route/metadata provider consumes the same neutral selected
+publication admission as the host SEO service. It rejects missing, foreign
+or disabled language selection before loading public metadata, uses the
+shared exact fallback order, filters alternate translation rows before
+looking up their immutable bindings, and derives text/images only from the
+selected effective locale's exact artifact. Independent editor and bulk
+inventory remain available. Scoped sitemap generation and stored-file
+identity remain a distinct owner/host boundary. Verified 159 Pages library tests, including published SQLite SEO target regression, in a 510-case grouped API/Pages/SEO/registry packet with no failures. Focused source guards and locked table passed.

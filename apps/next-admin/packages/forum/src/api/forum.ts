@@ -83,15 +83,14 @@ export async function fetchForumHistoricalQuote(
   )
     return null;
   const query = `
-    query ForumAdminHistoricalQuote($tenantId: UUID, $targetKind: GqlForumQuoteTargetKind!, $targetId: UUID!, $revisionId: String!, $locale: String!) {
-      forumQuoteContentOwner(tenantId: $tenantId, targetKind: $targetKind, targetId: $targetId, revisionId: $revisionId, locale: $locale) {
+    query ForumAdminHistoricalQuote($targetKind: GqlForumQuoteTargetKind!, $targetId: UUID!, $revisionId: String!, $locale: String!) {
+      forumQuoteContentOwner(targetKind: $targetKind, targetId: $targetId, revisionId: $revisionId, locale: $locale) {
         targetKind targetId revisionId locale title contentPlainText
       }
     }
   `;
   const data = await graphqlRequest<
     {
-      tenantId?: string | null;
       targetKind: string;
       targetId: string;
       revisionId: string;
@@ -101,7 +100,6 @@ export async function fetchForumHistoricalQuote(
   >(
     query,
     {
-      tenantId: opts.tenantId,
       targetKind,
       targetId: reference.targetId,
       revisionId,
@@ -310,19 +308,19 @@ export async function getForumTopic(
   locale?: string
 ): Promise<ForumTopicDetail | null> {
   const query = `
-    query ForumTopic($tenantId: UUID, $id: UUID!, $locale: String) {
-      forumTopic(tenantId: $tenantId, id: $id, locale: $locale) {
+    query ForumTopic($id: UUID!, $locale: String) {
+      forumTopic(id: $id, locale: $locale) {
         ${FORUM_TOPIC_FIELDS}
       }
     }
   `;
 
   const data = await graphqlRequest<
-    { tenantId?: string | null; id: string; locale?: string },
+    { id: string; locale?: string },
     { forumTopic: ForumTopicDetail | null }
   >(
     query,
-    { tenantId: opts.tenantId, id, locale },
+    { id, locale },
     undefined,
     opts.tenantSlug,
     { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId }
@@ -336,17 +334,17 @@ export async function createForumTopic(
   opts: GqlOpts = {}
 ): Promise<ForumTopicDetail> {
   const mutation = `
-    mutation CreateForumTopic($tenantId: UUID, $input: CreateForumTopicInput!) {
-      createForumTopic(tenantId: $tenantId, input: $input) {
+    mutation CreateForumTopic($input: CreateForumTopicInput!) {
+      createForumTopic(input: $input) {
         ${FORUM_TOPIC_FIELDS}
       }
     }
   `;
 
   const data = await graphqlRequest<
-    { tenantId?: string | null; input: CreateForumTopicInput },
+    { input: CreateForumTopicInput },
     { createForumTopic: ForumTopicDetail }
-  >(mutation, { tenantId: opts.tenantId, input }, undefined, opts.tenantSlug, {
+  >(mutation, { input }, undefined, opts.tenantSlug, {
     tenantId: opts.tenantId,
     expectedSessionId: opts.expectedSessionId
   });
@@ -360,8 +358,8 @@ export async function updateForumTopic(
   opts: GqlOpts = {}
 ): Promise<ForumTopicDetail> {
   const mutation = `
-    mutation UpdateForumTopic($tenantId: UUID, $id: UUID!, $input: UpdateForumTopicInput!) {
-      updateForumTopic(tenantId: $tenantId, id: $id, input: $input) {
+    mutation UpdateForumTopic($id: UUID!, $input: UpdateForumTopicInput!) {
+      updateForumTopic(id: $id, input: $input) {
         ${FORUM_TOPIC_FIELDS}
       }
     }
@@ -369,14 +367,13 @@ export async function updateForumTopic(
 
   const data = await graphqlRequest<
     {
-      tenantId?: string | null;
       id: string;
       input: UpdateForumTopicInput;
     },
     { updateForumTopic: ForumTopicDetail }
   >(
     mutation,
-    { tenantId: opts.tenantId, id, input },
+    { id, input },
     undefined,
     opts.tenantSlug,
     { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId }
@@ -603,8 +600,8 @@ export async function createForumReply(
   opts: GqlOpts = {}
 ): Promise<string> {
   const mutation = `
-    mutation CreateForumReply($tenantId: UUID, $topicId: UUID!, $input: CreateForumReplyInput!) {
-      createForumReply(tenantId: $tenantId, topicId: $topicId, input: $input) {
+    mutation CreateForumReply($topicId: UUID!, $input: CreateForumReplyInput!) {
+      createForumReply(topicId: $topicId, input: $input) {
         id
       }
     }
@@ -612,14 +609,13 @@ export async function createForumReply(
 
   const data = await graphqlRequest<
     {
-      tenantId?: string | null;
       topicId: string;
       input: CreateForumReplyInput;
     },
     { createForumReply: { id: string } }
   >(
     mutation,
-    { tenantId: opts.tenantId, topicId, input },
+    { topicId, input },
     undefined,
     opts.tenantSlug,
     { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId }
@@ -1335,17 +1331,17 @@ export async function pinForumTopic(
   opts: GqlOpts = {}
 ): Promise<boolean> {
   const mutation = `
-    mutation PinForumTopic($tenantId: UUID, $id: UUID!, $pinned: Boolean!) {
-      pinForumTopic(tenantId: $tenantId, id: $id, pinned: $pinned)
+    mutation PinForumTopic($id: UUID!, $pinned: Boolean!) {
+      pinForumTopic(id: $id, pinned: $pinned)
     }
   `;
 
   const data = await graphqlRequest<
-    { tenantId?: string | null; id: string; pinned: boolean },
+    { id: string; pinned: boolean },
     { pinForumTopic: boolean }
   >(
     mutation,
-    { tenantId: opts.tenantId, id, pinned },
+    { id, pinned },
     undefined,
     opts.tenantSlug,
     { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId }
@@ -1360,17 +1356,17 @@ export async function lockForumTopic(
   opts: GqlOpts = {}
 ): Promise<boolean> {
   const mutation = `
-    mutation LockForumTopic($tenantId: UUID, $id: UUID!, $locked: Boolean!) {
-      lockForumTopic(tenantId: $tenantId, id: $id, locked: $locked)
+    mutation LockForumTopic($id: UUID!, $locked: Boolean!) {
+      lockForumTopic(id: $id, locked: $locked)
     }
   `;
 
   const data = await graphqlRequest<
-    { tenantId?: string | null; id: string; locked: boolean },
+    { id: string; locked: boolean },
     { lockForumTopic: boolean }
   >(
     mutation,
-    { tenantId: opts.tenantId, id, locked },
+    { id, locked },
     undefined,
     opts.tenantSlug,
     { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId }
@@ -1384,15 +1380,15 @@ export async function closeForumTopic(
   opts: GqlOpts = {}
 ): Promise<boolean> {
   const mutation = `
-    mutation CloseForumTopic($tenantId: UUID, $id: UUID!) {
-      closeForumTopic(tenantId: $tenantId, id: $id)
+    mutation CloseForumTopic($id: UUID!) {
+      closeForumTopic(id: $id)
     }
   `;
 
   const data = await graphqlRequest<
-    { tenantId?: string | null; id: string },
+    { id: string },
     { closeForumTopic: boolean }
-  >(mutation, { tenantId: opts.tenantId, id }, undefined, opts.tenantSlug, {
+  >(mutation, { id }, undefined, opts.tenantSlug, {
     tenantId: opts.tenantId,
     expectedSessionId: opts.expectedSessionId
   });
@@ -1405,15 +1401,15 @@ export async function reopenForumTopic(
   opts: GqlOpts = {}
 ): Promise<boolean> {
   const mutation = `
-    mutation ReopenForumTopic($tenantId: UUID, $id: UUID!) {
-      reopenForumTopic(tenantId: $tenantId, id: $id)
+    mutation ReopenForumTopic($id: UUID!) {
+      reopenForumTopic(id: $id)
     }
   `;
 
   const data = await graphqlRequest<
-    { tenantId?: string | null; id: string },
+    { id: string },
     { reopenForumTopic: boolean }
-  >(mutation, { tenantId: opts.tenantId, id }, undefined, opts.tenantSlug, {
+  >(mutation, { id }, undefined, opts.tenantSlug, {
     tenantId: opts.tenantId,
     expectedSessionId: opts.expectedSessionId
   });
@@ -1426,15 +1422,15 @@ export async function deleteForumTopic(
   opts: GqlOpts = {}
 ): Promise<boolean> {
   const mutation = `
-    mutation DeleteForumTopic($tenantId: UUID, $id: UUID!) {
-      deleteForumTopic(tenantId: $tenantId, id: $id)
+    mutation DeleteForumTopic($id: UUID!) {
+      deleteForumTopic(id: $id)
     }
   `;
 
   const data = await graphqlRequest<
-    { tenantId?: string | null; id: string },
+    { id: string },
     { deleteForumTopic: boolean }
-  >(mutation, { tenantId: opts.tenantId, id }, undefined, opts.tenantSlug, {
+  >(mutation, { id }, undefined, opts.tenantSlug, {
     tenantId: opts.tenantId,
     expectedSessionId: opts.expectedSessionId
   });
@@ -1447,15 +1443,15 @@ export async function restoreForumTopic(
   opts: GqlOpts = {}
 ): Promise<boolean> {
   const mutation = `
-    mutation RestoreForumTopic($tenantId: UUID, $id: UUID!) {
-      restoreForumTopic(tenantId: $tenantId, id: $id)
+    mutation RestoreForumTopic($id: UUID!) {
+      restoreForumTopic(id: $id)
     }
   `;
 
   const data = await graphqlRequest<
-    { tenantId?: string | null; id: string },
+    { id: string },
     { restoreForumTopic: boolean }
-  >(mutation, { tenantId: opts.tenantId, id }, undefined, opts.tenantSlug, {
+  >(mutation, { id }, undefined, opts.tenantSlug, {
     tenantId: opts.tenantId,
     expectedSessionId: opts.expectedSessionId
   });
@@ -1468,15 +1464,15 @@ export async function deleteForumReply(
   opts: GqlOpts = {}
 ): Promise<boolean> {
   const mutation = `
-    mutation DeleteForumReply($tenantId: UUID, $id: UUID!) {
-      deleteForumReply(tenantId: $tenantId, id: $id)
+    mutation DeleteForumReply($id: UUID!) {
+      deleteForumReply(id: $id)
     }
   `;
 
   const data = await graphqlRequest<
-    { tenantId?: string | null; id: string },
+    { id: string },
     { deleteForumReply: boolean }
-  >(mutation, { tenantId: opts.tenantId, id }, undefined, opts.tenantSlug, {
+  >(mutation, { id }, undefined, opts.tenantSlug, {
     tenantId: opts.tenantId,
     expectedSessionId: opts.expectedSessionId
   });
@@ -1489,15 +1485,15 @@ export async function restoreForumReply(
   opts: GqlOpts = {}
 ): Promise<boolean> {
   const mutation = `
-    mutation RestoreForumReply($tenantId: UUID, $id: UUID!) {
-      restoreForumReply(tenantId: $tenantId, id: $id)
+    mutation RestoreForumReply($id: UUID!) {
+      restoreForumReply(id: $id)
     }
   `;
 
   const data = await graphqlRequest<
-    { tenantId?: string | null; id: string },
+    { id: string },
     { restoreForumReply: boolean }
-  >(mutation, { tenantId: opts.tenantId, id }, undefined, opts.tenantSlug, {
+  >(mutation, { id }, undefined, opts.tenantSlug, {
     tenantId: opts.tenantId,
     expectedSessionId: opts.expectedSessionId
   });
@@ -1511,17 +1507,17 @@ export async function approveForumReply(
   opts: GqlOpts = {}
 ): Promise<boolean> {
   const mutation = `
-    mutation ApproveForumReply($tenantId: UUID, $replyId: UUID!, $topicId: UUID!) {
-      approveForumReply(tenantId: $tenantId, replyId: $replyId, topicId: $topicId)
+    mutation ApproveForumReply($replyId: UUID!, $topicId: UUID!) {
+      approveForumReply(replyId: $replyId, topicId: $topicId)
     }
   `;
 
   const data = await graphqlRequest<
-    { tenantId?: string | null; replyId: string; topicId: string },
+    { replyId: string; topicId: string },
     { approveForumReply: boolean }
   >(
     mutation,
-    { tenantId: opts.tenantId, replyId, topicId },
+    { replyId, topicId },
     undefined,
     opts.tenantSlug,
     { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId }
@@ -1536,17 +1532,17 @@ export async function rejectForumReply(
   opts: GqlOpts = {}
 ): Promise<boolean> {
   const mutation = `
-    mutation RejectForumReply($tenantId: UUID, $replyId: UUID!, $topicId: UUID!) {
-      rejectForumReply(tenantId: $tenantId, replyId: $replyId, topicId: $topicId)
+    mutation RejectForumReply($replyId: UUID!, $topicId: UUID!) {
+      rejectForumReply(replyId: $replyId, topicId: $topicId)
     }
   `;
 
   const data = await graphqlRequest<
-    { tenantId?: string | null; replyId: string; topicId: string },
+    { replyId: string; topicId: string },
     { rejectForumReply: boolean }
   >(
     mutation,
-    { tenantId: opts.tenantId, replyId, topicId },
+    { replyId, topicId },
     undefined,
     opts.tenantSlug,
     { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId }
@@ -1587,11 +1583,11 @@ export async function readForumCategoryVisuals(
   opts: GqlOpts
 ) {
   const data = await graphqlRequest<
-    { tenantId?: string | null; categoryId: string },
+    { categoryId: string },
     { forumCategoryVisuals: ForumCategoryVisuals }
   >(
-    'query ForumCategoryVisuals($tenantId: UUID, $categoryId: UUID!) { forumCategoryVisuals(tenantId: $tenantId, categoryId: $categoryId) { tenantId categoryId imageMediaId coverMediaId revision canEdit canChoose canPreview } }',
-    { tenantId: opts.tenantId, categoryId },
+    'query ForumCategoryVisuals($categoryId: UUID!) { forumCategoryVisuals(categoryId: $categoryId) { tenantId categoryId imageMediaId coverMediaId revision canEdit canChoose canPreview } }',
+    { categoryId },
     undefined,
     opts.tenantSlug,
     { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId }
@@ -1616,11 +1612,11 @@ export async function saveForumCategoryVisuals(
     coverMediaId
   };
   const data = await graphqlRequest<
-    { tenantId?: string | null; categoryId: string; input: typeof input },
+    { categoryId: string; input: typeof input },
     { setForumCategoryVisuals: ForumCategoryVisuals }
   >(
-    'mutation SetForumCategoryVisuals($tenantId: UUID, $categoryId: UUID!, $input: SetForumCategoryVisualsInput!) { setForumCategoryVisuals(tenantId: $tenantId, categoryId: $categoryId, input: $input) { tenantId categoryId imageMediaId coverMediaId revision canEdit canChoose canPreview } }',
-    { tenantId: opts.tenantId, categoryId, input },
+    'mutation SetForumCategoryVisuals($categoryId: UUID!, $input: SetForumCategoryVisualsInput!) { setForumCategoryVisuals(categoryId: $categoryId, input: $input) { tenantId categoryId imageMediaId coverMediaId revision canEdit canChoose canPreview } }',
+    { categoryId, input },
     undefined,
     opts.tenantSlug,
     { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId }

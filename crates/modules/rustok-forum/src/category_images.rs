@@ -13,7 +13,7 @@ use rustok_media_ports::{MediaPublicImageAsset, MediaPublicImageProvider};
 use uuid::Uuid;
 
 use crate::{CategoryTreeNode, ForumError, ForumResult, ForumTaxonomyPort};
-use sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter};
+use sea_orm::{ColumnTrait, DatabaseConnection, QueryFilter};
 use std::sync::Arc;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -34,7 +34,7 @@ pub struct ForumCategoryVisualWrite {
 /// A verified host caller and selected Media/Events capabilities. No client
 /// can provide a provider, delivery URL, tenant or actor through the command.
 pub struct ForumCategoryVisualScope {
-    pub tenant_id: Uuid,
+    pub storage: rustok_api::StorageScope,
     pub security: SecurityContext,
     pub media: Option<MediaPublicImageProvider>,
     pub context: PortContext,
@@ -43,7 +43,7 @@ pub struct ForumCategoryVisualScope {
 
 impl ForumCategoryVisualScope {
     pub async fn confirms_media(&self, tenant_id: Uuid, media_id: Uuid) -> bool {
-        if tenant_id != self.tenant_id || media_id.is_nil() {
+        if !self.storage.matches(tenant_id) || media_id.is_nil() {
             return false;
         }
         let Some(provider) = self.media.as_ref() else {
@@ -71,17 +71,12 @@ impl ForumCategoryVisualService {
 
     async fn admit(
         &self,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         category_id: Uuid,
         auth: &AuthContext,
         action: Action,
     ) -> ForumResult<SecurityContext> {
-        if tenant_id.is_nil()
-            || auth.tenant_id != tenant_id
-            || !auth.is_human_user_principal()
-            || auth.user_id.is_nil()
-            || category_id.is_nil()
-        {
+        if !storage.matches_actor(auth) || !auth.is_human_user_principal() || category_id.is_nil() {
             return Err(ForumError::forbidden("Invalid category presentation scope"));
         }
         let security =
@@ -95,8 +90,9 @@ impl ForumCategoryVisualService {
                 "Category presentation permission denied",
             ));
         }
-        crate::entities::forum_category::Entity::find_by_id(category_id)
-            .filter(crate::entities::forum_category::Column::TenantId.eq(tenant_id))
+        storage
+            .rows::<crate::entities::forum_category::Entity>()
+            .filter(crate::entities::forum_category::Column::Id.eq(category_id))
             .one(&self.db)
             .await?
             .ok_or(ForumError::CategoryNotFound(category_id))?;
@@ -105,15 +101,13 @@ impl ForumCategoryVisualService {
 
     pub async fn read(
         &self,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         category_id: Uuid,
         auth: &AuthContext,
     ) -> ForumResult<ForumCategoryVisualSnapshot> {
-        let security = self
-            .admit(tenant_id, category_id, auth, Action::Read)
-            .await?;
+        let security = self.admit(storage, category_id, auth, Action::Read).await?;
         self.taxonomy
-            .read_category_visuals(tenant_id, category_id, security)
+            .read_category_visuals(storage.for_adapter(), category_id, security)
             .await
     }
 
@@ -125,10 +119,11 @@ impl ForumCategoryVisualService {
         input: ForumCategoryVisualWrite,
     ) -> ForumResult<ForumCategoryVisualSnapshot> {
         let security = self
-            .admit(scope.tenant_id, category_id, auth, Action::Update)
+            .admit(scope.storage, category_id, auth, Action::Update)
             .await?;
         if scope.security.user_id != security.user_id
-            || Uuid::parse_str(&scope.context.tenant_id).ok() != Some(scope.tenant_id)
+            || !Uuid::parse_str(&scope.context.tenant_id)
+                .is_ok_and(|scope_id| scope.storage.matches(scope_id))
             || scope.context.actor.kind != PortActorKind::User
             || Uuid::parse_str(&scope.context.actor.id).ok() != Some(auth.user_id)
             || input.expected_revision < 0

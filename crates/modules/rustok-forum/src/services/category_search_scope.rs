@@ -41,7 +41,7 @@ fn collect_active_visible_nodes(
 
 use std::collections::{HashMap, HashSet};
 
-use sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, QueryOrder, QuerySelect};
+use sea_orm::{ColumnTrait, DatabaseConnection, QueryFilter, QueryOrder, QuerySelect};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use uuid::Uuid;
@@ -117,8 +117,9 @@ impl ForumSearchCategoryScopeService {
             });
         }
 
-        let categories = forum_category::Entity::find()
-            .filter(forum_category::Column::TenantId.eq(tenant_id))
+        let storage = super::storage_scope(tenant_id)?;
+        let categories = storage
+            .rows::<forum_category::Entity>()
             .order_by_asc(forum_category::Column::Id)
             .limit(MAX_FORUM_CATEGORY_TREE_NODES + 1)
             .all(&self.db)
@@ -147,7 +148,7 @@ impl ForumSearchCategoryScopeService {
                 .iter()
                 .map(|id| (*id, parent_by_id.get(id).copied().flatten())),
         )?;
-        let archived_category_ids = super::storage_scope(tenant_id)?
+        let archived_category_ids = storage
             .rows::<forum_category_lifecycle::Entity>()
             .filter(forum_category_lifecycle::Column::CategoryId.is_in(tenant_category_ids))
             .all(&self.db)
@@ -157,7 +158,7 @@ impl ForumSearchCategoryScopeService {
             .collect::<HashSet<_>>();
         let hidden_category_ids = self
             .visibility
-            .hidden_category_ids_for_viewer(tenant_id, !security.is_public_read())
+            .hidden_category_ids_for_viewer(storage, !security.is_public_read())
             .await?
             .into_iter()
             .collect::<HashSet<_>>();

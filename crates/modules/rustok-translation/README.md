@@ -13,7 +13,7 @@ machine-translation orchestration.
   Owners such as Taxonomy can require stronger grants for this tenant-wide
   operation than for editorial discovery.
 - Own a revisioned required-target-locale subset validated through the
-  Tenant-owned locale-policy port.
+  currently selected Tenant-owned locale-policy port, pending the [Channel-owned language cutover](../../../DECISIONS/2027-01-01-channel-owned-language-policy.md).
 - Own tenant-scoped, locale-pair glossaries with hierarchical owner/resource/
   field scope, versioned concept snapshots, preferred/allowed/forbidden/
   do-not-translate variants, compare-and-set lifecycle changes, and durable

@@ -54,7 +54,7 @@ async fn storefront_page_route_native(
     #[cfg(feature = "ssr")]
     {
         use leptos::prelude::expect_context;
-        use rustok_api::{HostRuntimeContext, PLATFORM_FALLBACK_LOCALE, build_locale_candidates};
+        use rustok_api::HostRuntimeContext;
         use rustok_core::SecurityContext;
         use rustok_core::events::TransactionalEventBus;
         use rustok_pages::PageStatus;
@@ -90,10 +90,7 @@ async fn storefront_page_route_native(
         {
             return Err(ServerFnError::new("Invalid Pages request scope"));
         }
-        let (tenant_id, fallback_locale) = (
-            tenant_context.id,
-            normalize_tenant_fallback_locale(&tenant_context.default_locale),
-        );
+        let tenant_id = tenant_context.id;
 
         if !rustok_pages::pages_module_available_from_host(&runtime_ctx, tenant_id)
             .await
@@ -122,20 +119,21 @@ async fn storefront_page_route_native(
             ));
         }
 
-        let requested_locale = locale
-            .as_deref()
-            .map(str::trim)
-            .filter(|value| !value.is_empty())
-            .or_else(|| request_context.as_ref().map(|ctx| ctx.locale.as_str()))
-            .unwrap_or(fallback_locale.as_str());
-        let locale_candidates = build_locale_candidates(
-            [
-                Some(requested_locale),
-                Some(fallback_locale.as_str()),
-                Some(PLATFORM_FALLBACK_LOCALE),
-            ],
-            true,
-        );
+        let proof = leptos_axum::extract::<rustok_pages::PageChannelLanguageProof>()
+            .await
+            .map_err(|_| ServerFnError::new("Pages publication language unavailable"))?;
+        let locales = rustok_pages::PagePublicationLocales::from_request(
+            tenant_id,
+            request_context.as_ref(),
+            selected_channel.as_ref(),
+            proof.0.as_ref(),
+            locale.as_deref(),
+        )
+        .map_err(ServerFnError::new)?;
+        let requested_route_locale = locale.as_deref().and_then(rustok_api::normalize_locale_tag);
+        let requested_locale = locales.requested();
+        let fallback_locale = locales.default_locale();
+        let locale_candidates = locales.candidates(requested_locale);
         let channel_id = request_context
             .as_ref()
             .and_then(|request| request.channel_id)
@@ -176,7 +174,11 @@ async fn storefront_page_route_native(
                     "Pages canonical or redirect route decision is missing its canonical target",
                 )
             })?;
+            if !locales.admits(&canonical.locale) {
+                continue;
+            }
             let page = match PageService::new(runtime_ctx.db_clone(), event_bus.clone())
+                .with_publication_locales(&locales)
                 .get_with_locale_fallback(
                     tenant_id,
                     SecurityContext::public_read(),
@@ -187,6 +189,7 @@ async fn storefront_page_route_native(
                 .await
             {
                 Ok(page) => page,
+                Err(error) if error.is_publication_not_visible() => continue,
                 Err(PagesError::PageNotFound(_)) | Err(PagesError::Forbidden(_)) => {
                     return Ok(StorefrontPageRouteDecision::terminal(
                         StorefrontPageRouteDisposition::NotFound,
@@ -208,11 +211,12 @@ async fn storefront_page_route_native(
             // A storefront route renders only the published landing. A published page without
             // one in any candidate locale has nothing to render, so its route does not exist.
             let has_landing = PageBuilderArtifactService::new(runtime_ctx.db_clone())
+                .with_publication_locales(Some(&locales))
                 .has_public_bound_artifact_with_fallback(
                     tenant_id,
                     canonical.page_id,
                     canonical.locale.as_str(),
-                    Some(fallback_locale.as_str()),
+                    Some(fallback_locale),
                     public_channel_slug.as_deref(),
                 )
                 .await
@@ -224,7 +228,10 @@ async fn storefront_page_route_native(
             }
 
             let disposition = if resolution.disposition == PageRouteDisposition::Redirect
-                || candidate_locale != requested_locale
+                || candidate_locale
+                    != requested_route_locale
+                        .as_deref()
+                        .unwrap_or(requested_locale)
             {
                 StorefrontPageRouteDisposition::Redirect
             } else {
@@ -258,16 +265,6 @@ fn page_error_code(error: &rustok_pages::PagesError) -> Option<&str> {
     match error {
         rustok_pages::PagesError::Rich(error) => error.error_code.as_deref(),
         _ => None,
-    }
-}
-
-#[cfg(feature = "ssr")]
-fn normalize_tenant_fallback_locale(value: &str) -> String {
-    let value = value.trim();
-    if value.is_empty() {
-        rustok_api::PLATFORM_FALLBACK_LOCALE.to_string()
-    } else {
-        value.to_string()
     }
 }
 

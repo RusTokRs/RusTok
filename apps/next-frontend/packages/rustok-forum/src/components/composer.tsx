@@ -24,7 +24,6 @@ import {
 } from '../api/forum';
 
 interface ComposerProps {
-  tenantId?: string;
   tenantSlug?: string;
   locale: string;
   categories?: ForumCategoryListItem[];
@@ -35,7 +34,6 @@ interface ComposerProps {
 }
 
 export function Composer({
-  tenantId,
   tenantSlug,
   locale,
   categories = [],
@@ -210,7 +208,6 @@ export function Composer({
     try {
       if (state.mode === 'reply' && state.topicId) {
         const replyResult = await createForumReply({
-          tenantId,
           tenantSlug,
           token: auth.token,
           topicId: state.topicId,
@@ -243,7 +240,6 @@ export function Composer({
         }
 
         const topicResult = await createForumTopic({
-          tenantId,
           tenantSlug,
           token: auth.token,
           input: {

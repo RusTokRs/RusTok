@@ -405,6 +405,17 @@ async fn call_storefront(
     request
         .extensions_mut()
         .insert(ChannelContextExtension(channel.clone()));
+    request
+        .extensions_mut()
+        .insert(rustok_channel_ports::ChannelLocaleProjection {
+            tenant_id: tenant.id,
+            channel_id: channel.id,
+            slug: channel.slug.clone(),
+            is_active: channel.is_active,
+            configuration: rustok_channel_ports::ChannelLocaleConfiguration::initial(
+                rustok_api::RuntimeLocale::new("en")?,
+            ),
+        });
     request.extensions_mut().insert(ResolvedRequestLocale {
         requested_locale: Some("en".to_string()),
         effective_locale: "en".to_string(),

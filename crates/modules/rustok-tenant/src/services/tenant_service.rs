@@ -836,38 +836,6 @@ impl TenantService {
         )
     }
 
-    /// Admit a caller-owned localized write before any lower-ranked owner
-    /// row locks. Concurrent authors share the parent fence on PostgreSQL;
-    /// locale replacement and tenant deactivation require its exclusive lock.
-    pub(crate) async fn read_locale_policy_for_authoring_on(
-        txn: &DatabaseTransaction,
-        tenant_id: Uuid,
-    ) -> TenantResult<TenantLocalePolicyProjection> {
-        if tenant_id.is_nil() {
-            return Err(TenantError::Validation(
-                "tenant id cannot be nil UUID".into(),
-            ));
-        }
-        let tenant = match txn.get_database_backend() {
-            DbBackend::Sqlite => lock_tenant_for_owner_write(txn, tenant_id).await?.model,
-            DbBackend::Postgres | DbBackend::MySql => tenant::Entity::find_by_id(tenant_id)
-                .lock_shared()
-                .one(txn)
-                .await?
-                .ok_or(TenantError::NotFound)?,
-            backend => {
-                return Err(DbErr::Custom(format!(
-                    "unsupported Tenant authoring fence: {backend:?}"
-                ))
-                .into());
-            }
-        };
-        if !tenant.is_active {
-            return Err(TenantError::Validation("tenant is inactive".into()));
-        }
-        Self::read_locale_policy_on(txn, tenant_id).await
-    }
-
     #[instrument(skip(self, request), fields(tenant_id = %tenant_id, idempotency_key = %idempotency_key))]
     pub(crate) async fn replace_locale_policy_owned(
         &self,

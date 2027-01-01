@@ -70,6 +70,10 @@ pub mod openapi;
 #[cfg(feature = "server")]
 pub mod provider_health_binding;
 #[cfg(feature = "server")]
+mod publication_locales;
+#[cfg(feature = "server")]
+pub use publication_locales::{PageChannelLanguageProof, PagePublicationLocales};
+#[cfg(feature = "server")]
 pub mod search_projection;
 #[cfg(test)]
 #[cfg(feature = "server")]

@@ -2,8 +2,8 @@
 
 A development dependency for fixtures that need real platform data or
 registration. Use `create_project_schema`, `insert_project` and
-`insert_language` for language fixtures. AI consumes `language_policy`
-and Commerce consumes `storefront_languages`. The `server` feature
+`insert_language` for language fixtures. AI consumes `language_policy`; Commerce language fixtures select Channel
+policy or an independent explicit locale. The `server` feature
 provides `bound_table` for service fixtures on an isolated test database.
 Bind two handles to distinct projects on the same connection to exercise
 data separation. The optional `graphql` feature

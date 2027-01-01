@@ -238,19 +238,12 @@ pub fn build_schema(dependencies: GraphqlSchemaDependencies) -> crate::error::Re
     let _ = field_definition_cache;
     #[cfg(feature = "mod-flex")]
     let flex_runtime = {
-        type Locales = rustok_tenant_ports::SharedTenantLocalePolicyTransactionPort<
-            sea_orm::DatabaseTransaction,
-        >;
-        let locales = graphql_runtime_inputs
-            .shared_get::<Option<Locales>>()
-            .unwrap_or_else(|| graphql_runtime_inputs.shared_get());
         let attached_values = FlexAttachedValuesGraphqlAdapter::new_governed(
             db.clone(),
             graphql_runtime_inputs.shared_get::<rustok_core::ModuleRegistry>(),
             graphql_runtime_inputs
                 .shared_get::<flex_ports::FlexDonorRegistry>()
                 .unwrap_or_default(),
-            locales.clone(),
         )
         .with_donor_values_port(graphql_runtime_inputs.shared_get());
         #[cfg(feature = "mod-taxonomy")]
@@ -276,7 +269,7 @@ pub fn build_schema(dependencies: GraphqlSchemaDependencies) -> crate::error::Re
                 .and_then(|runtime| {
                     let admission = graphql_runtime_inputs
                         .shared_get::<rustok_core::ModuleRegistry>()
-                        .map(|registry| crate::services::effective_module_policy::ProductFlexWriteAdmission::shared(registry, locales.clone()));
+                        .map(|registry| crate::services::effective_module_policy::ProductFlexWriteAdmission::shared(registry));
                     runtime
                         .attached_values_write_port(admission)
                         .map(|port| (runtime.profile(), port))
@@ -287,7 +280,6 @@ pub fn build_schema(dependencies: GraphqlSchemaDependencies) -> crate::error::Re
                 db.clone(),
                 Arc::new(transactional_event_bus.clone()),
                 graphql_runtime_inputs.shared_get::<rustok_core::ModuleRegistry>(),
-                locales,
             )),
             db.clone(),
             build_governed_field_def_registry(

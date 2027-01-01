@@ -94,11 +94,11 @@ async fn run_contract(database: PostgresDatabase) -> TestResult<()> {
     let standalone = FlexStandaloneSeaOrmService::new(
         db.clone(),
         std::sync::Arc::new(rustok_outbox::OutboxTransport::new(db.clone())),
-        Some(rustok_tenant::in_process_tenant_locale_policy_transaction_port()),
     );
     let schema = standalone
         .create_schema(
             tenant_id,
+            &rustok_api::RuntimeLocale::new("en").unwrap(),
             Some(actor_id),
             CreateFlexSchemaCommand {
                 slug: "policy_evidence".to_string(),
@@ -113,6 +113,7 @@ async fn run_contract(database: PostgresDatabase) -> TestResult<()> {
     let entry = standalone
         .create_entry(
             tenant_id,
+            &rustok_api::RuntimeLocale::new("en").unwrap(),
             Some(actor_id),
             CreateFlexEntryCommand {
                 schema_id: schema.id,
@@ -339,7 +340,14 @@ async fn run_contract(database: PostgresDatabase) -> TestResult<()> {
 
     // The explicit online proof may tighten a constraint only when every exact
     // persisted value still conforms. A failed proof leaves the entire config intact.
-    let before_checked = standalone.find_schema(tenant_id, schema.id).await?.unwrap();
+    let before_checked = standalone
+        .find_schema(
+            tenant_id,
+            &rustok_api::RuntimeLocale::new("en").unwrap(),
+            schema.id,
+        )
+        .await?
+        .unwrap();
     let mut too_strict = eligible_definition();
     too_strict.validation = Some(rustok_core::field_schema::ValidationRule {
         min: Some(100.0),
@@ -348,6 +356,7 @@ async fn run_contract(database: PostgresDatabase) -> TestResult<()> {
     let blocked = standalone
         .update_schema(
             tenant_id,
+            &rustok_api::RuntimeLocale::new("en").unwrap(),
             Some(actor_id),
             schema.id,
             UpdateFlexSchemaCommand {
@@ -358,7 +367,14 @@ async fn run_contract(database: PostgresDatabase) -> TestResult<()> {
         )
         .await;
     assert!(blocked.is_err());
-    let after_blocked = standalone.find_schema(tenant_id, schema.id).await?.unwrap();
+    let after_blocked = standalone
+        .find_schema(
+            tenant_id,
+            &rustok_api::RuntimeLocale::new("en").unwrap(),
+            schema.id,
+        )
+        .await?
+        .unwrap();
     assert_eq!(
         serde_json::to_value(&before_checked.fields_config)?,
         serde_json::to_value(&after_blocked.fields_config)?
@@ -372,6 +388,7 @@ async fn run_contract(database: PostgresDatabase) -> TestResult<()> {
         standalone
             .update_schema(
                 tenant_id,
+                &rustok_api::RuntimeLocale::new("en").unwrap(),
                 Some(actor_id),
                 schema.id,
                 UpdateFlexSchemaCommand {
@@ -385,6 +402,7 @@ async fn run_contract(database: PostgresDatabase) -> TestResult<()> {
     standalone
         .update_schema(
             tenant_id,
+            &rustok_api::RuntimeLocale::new("en").unwrap(),
             Some(actor_id),
             schema.id,
             UpdateFlexSchemaCommand {
@@ -399,6 +417,7 @@ async fn run_contract(database: PostgresDatabase) -> TestResult<()> {
     let rejected = standalone
         .update_schema(
             tenant_id,
+            &rustok_api::RuntimeLocale::new("en").unwrap(),
             Some(actor_id),
             schema.id,
             UpdateFlexSchemaCommand {
@@ -416,7 +435,12 @@ async fn run_contract(database: PostgresDatabase) -> TestResult<()> {
         "persisted text must not be silently reinterpreted as JSON"
     );
     let before_archive = standalone
-        .find_entry(tenant_id, schema.id, entry.id)
+        .find_entry(
+            tenant_id,
+            &rustok_api::RuntimeLocale::new("en").unwrap(),
+            schema.id,
+            entry.id,
+        )
         .await?
         .unwrap();
     assert_eq!(
@@ -429,6 +453,7 @@ async fn run_contract(database: PostgresDatabase) -> TestResult<()> {
     standalone
         .update_schema(
             tenant_id,
+            &rustok_api::RuntimeLocale::new("en").unwrap(),
             Some(actor_id),
             schema.id,
             UpdateFlexSchemaCommand {
@@ -440,6 +465,7 @@ async fn run_contract(database: PostgresDatabase) -> TestResult<()> {
     standalone
         .update_entry(
             tenant_id,
+            &rustok_api::RuntimeLocale::new("en").unwrap(),
             Some(actor_id),
             schema.id,
             entry.id,
@@ -457,7 +483,12 @@ async fn run_contract(database: PostgresDatabase) -> TestResult<()> {
     let retained_data: Value = retained.try_get("", "data")?;
     assert_eq!(retained_data[FIELD_KEY], json!("Governed standalone entry"));
     let live_view = standalone
-        .find_entry(tenant_id, schema.id, entry.id)
+        .find_entry(
+            tenant_id,
+            &rustok_api::RuntimeLocale::new("en").unwrap(),
+            schema.id,
+            entry.id,
+        )
         .await?
         .unwrap();
     assert!(
@@ -515,15 +546,11 @@ fn graphql_schema(db: DatabaseConnection) -> FlexPolicySchema {
         Arc::new(FlexStandaloneSeaOrmService::new(
             db.clone(),
             std::sync::Arc::new(rustok_outbox::OutboxTransport::new(db.clone())),
-            Some(rustok_tenant::in_process_tenant_locale_policy_transaction_port()),
         )),
         db.clone(),
         FieldDefRegistry::new(),
         Arc::new(UncachedFieldDefinitions),
-        Arc::new(FlexAttachedValuesGraphqlAdapter::new(
-            db.clone(),
-            Some(rustok_tenant::in_process_tenant_locale_policy_transaction_port()),
-        )),
+        Arc::new(FlexAttachedValuesGraphqlAdapter::new(db.clone())),
     );
 
     Schema::build(FlexQuery, FlexMutation, EmptySubscription)

@@ -1,12 +1,12 @@
 # Tenant and Channel language policy
 
 - Date: 2026-12-25
-- Decision status: Accepted
-- Implementation status: In progress
+- Decision status: Superseded
+- Implementation status: Not applicable
 - Owners: Tenant, Channel, server runtime
 - Extends: [Channel resolution pipeline](./2026-03-27-channel-resolution-pipeline-and-typed-policies.md), [Multilingual content contract](./2026-03-28-multilingual-content-contract.md), [Contract-first Fluid Architecture](./2026-12-13-contract-first-fluid-architecture.md)
 - Supersedes: None
-- Superseded by: None
+- Superseded by: [Channel-owned language policy and transparent tenancy](./2027-01-01-channel-owned-language-policy.md)
 
 ## Context
 

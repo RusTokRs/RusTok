@@ -94,10 +94,7 @@ async fn run_contract(database: PostgresDatabase) -> TestResult<()> {
     let category_id = create_category(&db, tenant_id).await?;
     create_localized_definition(&db, tenant_id).await?;
 
-    let values = FlexAttachedValuesGraphqlAdapter::new(
-        db.clone(),
-        Some(rustok_tenant::in_process_tenant_locale_policy_transaction_port()),
-    );
+    let values = FlexAttachedValuesGraphqlAdapter::new(db.clone());
     values
         .update_values(
             read_context(tenant_id, "seed-attached-values"),
@@ -373,15 +370,11 @@ fn graphql_schema(db: DatabaseConnection) -> FlexPolicySchema {
         Arc::new(FlexStandaloneSeaOrmService::new(
             db.clone(),
             std::sync::Arc::new(rustok_outbox::OutboxTransport::new(db.clone())),
-            Some(rustok_tenant::in_process_tenant_locale_policy_transaction_port()),
         )),
         db.clone(),
         field_registry,
         Arc::new(UncachedFieldDefinitions),
-        Arc::new(FlexAttachedValuesGraphqlAdapter::new(
-            db.clone(),
-            Some(rustok_tenant::in_process_tenant_locale_policy_transaction_port()),
-        )),
+        Arc::new(FlexAttachedValuesGraphqlAdapter::new(db.clone())),
     );
 
     Schema::build(FlexQuery, FlexMutation, EmptySubscription)

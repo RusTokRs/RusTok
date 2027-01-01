@@ -33,7 +33,7 @@ pub async fn exercise_category_subtree_lifecycle(db: &DatabaseConnection) -> Tes
 
     let tree = service
         .tree(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             security.clone(),
             CategoryTreeQuery {
                 locale: Some("en".to_string()),

@@ -30,7 +30,7 @@ async fn admin_payment_collections_transport_lists_collections_with_pagination_a
     let order_service = OrderService::new(db.clone(), mock_non_durable_event_bus())
         .with_native_runtime(Some(rustok_order::OrderServiceRuntime::new(
             None,
-            Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+            Some(rustok_test_utils::locale_policy::fixture_channel_locale_policy()),
         )));
     let payment_service = PaymentService::new(db.clone());
     let first_order = order_service
@@ -192,7 +192,7 @@ async fn admin_refunds_transport_creates_completes_cancels_and_lists_refunds() {
     let order_service = OrderService::new(db.clone(), mock_non_durable_event_bus())
         .with_native_runtime(Some(rustok_order::OrderServiceRuntime::new(
             None,
-            Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+            Some(rustok_test_utils::locale_policy::fixture_channel_locale_policy()),
         )));
     let payment_service = PaymentService::new(db.clone());
     let order = order_service
@@ -438,7 +438,7 @@ async fn admin_refund_transport_hides_foreign_tenant_refund() {
     let order = OrderService::new(db.clone(), mock_non_durable_event_bus())
         .with_native_runtime(Some(rustok_order::OrderServiceRuntime::new(
             None,
-            Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+            Some(rustok_test_utils::locale_policy::fixture_channel_locale_policy()),
         )))
         .create_order(
             tenant_id,
@@ -543,7 +543,7 @@ async fn admin_refunds_transport_list_ignores_foreign_tenant_payment_collection_
     let order = OrderService::new(db.clone(), mock_non_durable_event_bus())
         .with_native_runtime(Some(rustok_order::OrderServiceRuntime::new(
             None,
-            Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+            Some(rustok_test_utils::locale_policy::fixture_channel_locale_policy()),
         )))
         .create_order(
             tenant_id,
@@ -658,7 +658,7 @@ async fn admin_refunds_transport_create_rejects_foreign_tenant_payment_collectio
     let order = OrderService::new(db.clone(), mock_non_durable_event_bus())
         .with_native_runtime(Some(rustok_order::OrderServiceRuntime::new(
             None,
-            Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+            Some(rustok_test_utils::locale_policy::fixture_channel_locale_policy()),
         )))
         .create_order(
             tenant_a,
@@ -802,7 +802,7 @@ async fn admin_refunds_transport_accepts_case_insensitive_status_filter() {
     let order = OrderService::new(db.clone(), mock_non_durable_event_bus())
         .with_native_runtime(Some(rustok_order::OrderServiceRuntime::new(
             None,
-            Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+            Some(rustok_test_utils::locale_policy::fixture_channel_locale_policy()),
         )))
         .create_order(
             tenant_id,
@@ -905,7 +905,7 @@ async fn admin_refunds_transport_supports_order_id_filter() {
     let order_service = OrderService::new(db.clone(), mock_non_durable_event_bus())
         .with_native_runtime(Some(rustok_order::OrderServiceRuntime::new(
             None,
-            Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+            Some(rustok_test_utils::locale_policy::fixture_channel_locale_policy()),
         )));
     let first_order = order_service
         .create_order(
@@ -1092,7 +1092,7 @@ async fn admin_payment_collection_transport_authorizes_captures_and_reads_detail
     let order = OrderService::new(db.clone(), mock_non_durable_event_bus())
         .with_native_runtime(Some(rustok_order::OrderServiceRuntime::new(
             None,
-            Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+            Some(rustok_test_utils::locale_policy::fixture_channel_locale_policy()),
         )))
         .create_order(
             tenant_id,

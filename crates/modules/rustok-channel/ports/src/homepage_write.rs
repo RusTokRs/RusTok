@@ -43,10 +43,12 @@ pub enum ChannelHomepageCommand {
 #[serde(tag = "operation", rename_all = "snake_case")]
 pub enum ChannelHomepageCommandAdmission {
     Assign {
+        locale_policy_revision: i64,
         locales: Vec<String>,
         sections: Vec<String>,
     },
     WebRouting {
+        locale_policy_revision: i64,
         locales: Vec<String>,
         can_edit_shop_urls: bool,
         can_edit_blog_segment: bool,
@@ -176,10 +178,15 @@ impl ChannelHomepageCommandAdmission {
         let (channel_id, target_id, _, locale) = command.scope();
         match (self, command) {
             (
-                Self::Assign { locales, sections },
+                Self::Assign {
+                    locale_policy_revision,
+                    locales,
+                    sections,
+                },
                 ChannelHomepageCommand::Assign { section, .. },
             ) => {
-                if locales.len() > super::MAX_HOMEPAGE_WORKSPACE_ENTRIES
+                if *locale_policy_revision < 0
+                    || locales.len() > super::MAX_HOMEPAGE_WORKSPACE_ENTRIES
                     || sections.len() > super::CHANNEL_HOMEPAGE_SECTIONS.len()
                     || !locales.iter().any(|l| l == locale)
                     || !sections.contains(section)
@@ -196,6 +203,7 @@ impl ChannelHomepageCommandAdmission {
             }
             (
                 Self::WebRouting {
+                    locale_policy_revision,
                     locales,
                     can_edit_blog_segment,
                     can_edit_forum_segment,
@@ -207,7 +215,8 @@ impl ChannelHomepageCommandAdmission {
                     ..
                 },
             ) => {
-                if locales.len() > super::MAX_HOMEPAGE_WORKSPACE_ENTRIES
+                if *locale_policy_revision < 0
+                    || locales.len() > super::MAX_HOMEPAGE_WORKSPACE_ENTRIES
                     || !locales.iter().any(|l| l == locale)
                     || (blog_segment.is_some() && !can_edit_blog_segment)
                     || (forum_segment.is_some() && !can_edit_forum_segment)

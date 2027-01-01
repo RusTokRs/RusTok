@@ -96,7 +96,12 @@ impl TopicService {
             ));
         }
 
-        CategoryService::ensure_exists_in_tx(txn, tenant_id, prepared.record.category_id).await?;
+        CategoryService::ensure_exists_in_tx(
+            txn,
+            crate::services::storage_scope(tenant_id)?,
+            prepared.record.category_id,
+        )
+        .await?;
         let prepared_custom_fields = self
             .prepare_topic_custom_fields_for_create(
                 txn,
@@ -199,8 +204,14 @@ impl TopicService {
         )
         .await?;
 
-        CategoryService::adjust_counters_in_tx(txn, tenant_id, prepared.record.category_id, 1, 0)
-            .await?;
+        CategoryService::adjust_counters_in_tx(
+            txn,
+            crate::services::storage_scope(tenant_id)?,
+            prepared.record.category_id,
+            1,
+            0,
+        )
+        .await?;
         UserStatsService::adjust_topic_count_in_tx(txn, tenant_id, author_id, 1).await?;
 
         if write_event_mode
@@ -260,7 +271,7 @@ async fn reconcile_finalized_import_topic_aggregates_in_tx(
     })?;
     CategoryService::adjust_counters_in_tx(
         txn,
-        topic.tenant_id,
+        crate::services::storage_scope(topic.tenant_id)?,
         topic.category_id,
         -1,
         reply_delta,
@@ -2084,7 +2095,12 @@ impl TopicService {
         create_audience
             .require_in_tx(&txn, tenant_id, input.category_id, &security, context)
             .await?;
-        CategoryService::ensure_exists_in_tx(&txn, tenant_id, input.category_id).await?;
+        CategoryService::ensure_exists_in_tx(
+            &txn,
+            crate::services::storage_scope(tenant_id)?,
+            input.category_id,
+        )
+        .await?;
         super::category_lifecycle::ensure_category_tree_target_is_active_in_tx(
             self.taxonomy_port.as_ref(),
             &txn,
@@ -2201,7 +2217,14 @@ impl TopicService {
             &normalized_tags,
         )
         .await?;
-        CategoryService::adjust_counters_in_tx(&txn, tenant_id, input.category_id, 1, 0).await?;
+        CategoryService::adjust_counters_in_tx(
+            &txn,
+            crate::services::storage_scope(tenant_id)?,
+            input.category_id,
+            1,
+            0,
+        )
+        .await?;
         UserStatsService::adjust_topic_count_in_tx(&txn, tenant_id, security.user_id, 1).await?;
 
         // A held topic is not a publication. The moderation owner emits this

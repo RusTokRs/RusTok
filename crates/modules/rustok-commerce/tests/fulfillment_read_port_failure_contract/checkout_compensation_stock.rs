@@ -347,7 +347,7 @@ impl StockRecoveryProof {
         let order = OrderService::new(db.clone(), support::outbox_event_bus(db))
             .with_native_runtime(Some(rustok_order::OrderServiceRuntime::new(
                 None,
-                Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+                Some(rustok_test_utils::locale_policy::fixture_channel_locale_policy()),
             )))
             .get_order(tenant_id, order_id)
             .await

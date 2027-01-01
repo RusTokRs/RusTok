@@ -126,57 +126,6 @@ impl TenantReadPort for crate::TenantService {
     }
 }
 
-/// A storefront must admit the exact active project before reading its
-/// current language revision. Never use the admission row's cached default.
-pub fn storefront_languages(
-    binding: TenantStorefrontReadBinding,
-) -> rustok_api::StorefrontLanguages {
-    rustok_api::StorefrontLanguages(std::sync::Arc::new(StorefrontPolicy(binding)))
-}
-
-struct StorefrontPolicy(TenantStorefrontReadBinding);
-
-#[async_trait]
-impl rustok_api::LocalePolicyPort for StorefrontPolicy {
-    async fn read_locale_policy(
-        &self,
-        context: PortContext,
-    ) -> Result<rustok_api::LocalePolicy, PortError> {
-        context.require_policy(PortCallPolicy::read())?;
-        let expected = parse_context_tenant_id(&context)?;
-        let budget = std::time::Duration::from_millis(context.deadline_ms.unwrap_or_default());
-        let read = self.0.tenant.read_tenant(
-            context.clone(),
-            TenantReadRequest {
-                selector: TenantReadSelector::Id(expected),
-                include_inactive: false,
-            },
-        );
-        let row = tokio::time::timeout(budget, read).await.map_err(|_| {
-            PortError::timeout("port.deadline_exceeded", "Storefront admission timed out")
-        })??;
-        if row.id != expected {
-            return Err(PortError::invariant_violation(
-                "tenant.read_identity_mismatch",
-                "Unexpected storefront identity",
-            ));
-        }
-        if !row.is_active {
-            return Err(PortError::not_found(
-                "tenant.inactive",
-                "Storefront unavailable",
-            ));
-        }
-        read_languages(
-            self.0.locales.as_ref(),
-            context,
-            expected,
-            "tenant.locale_policy_identity_mismatch",
-        )
-        .await
-    }
-}
-
 /// Project the host-selected owner into application language settings.
 /// An explicitly withheld provider stays unavailable even on an embedded host.
 pub fn application_locale_policy_port(
@@ -454,40 +403,6 @@ fn map_tenant_error(error: crate::TenantError) -> PortError {
     }
 }
 
-struct NativeTenantLocalePolicy;
-pub fn in_process_tenant_locale_policy_transaction_port()
--> SharedTenantLocalePolicyTransactionPort<sea_orm::DatabaseTransaction> {
-    std::sync::Arc::new(NativeTenantLocalePolicy)
-}
-#[async_trait]
-impl TenantLocalePolicyTransactionPort<sea_orm::DatabaseTransaction> for NativeTenantLocalePolicy {
-    async fn read_on(
-        &self,
-        tx: &sea_orm::DatabaseTransaction,
-        tenant_id: Uuid,
-    ) -> Result<TenantLocalePolicyProjection, PortError> {
-        crate::TenantService::read_locale_policy_on(tx, tenant_id)
-            .await
-            .map_err(|error| {
-                tracing::warn!(%error, "Tenant locale transaction projection unavailable");
-                PortError::unavailable(
-                    "tenant.locale_policy_unavailable",
-                    "Tenant locale policy unavailable",
-                )
-            })
-    }
-
-    async fn read_for_authoring_on(
-        &self,
-        tx: &sea_orm::DatabaseTransaction,
-        tenant_id: Uuid,
-    ) -> Result<TenantLocalePolicyProjection, PortError> {
-        crate::TenantService::read_locale_policy_for_authoring_on(tx, tenant_id)
-            .await
-            .map_err(map_tenant_error)
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -567,59 +482,6 @@ mod tests {
                     restored.unwrap_err().kind,
                     PortErrorKind::InvariantViolation
                 );
-            }
-        }
-    }
-
-    #[tokio::test]
-    async fn storefront_requires_active_identity_and_the_current_policy_for_that_identity() {
-        struct Languages(Uuid);
-        #[async_trait]
-        impl TenantLocalePolicyPort for Languages {
-            async fn read_locale_policy(
-                &self,
-                _: PortContext,
-            ) -> Result<TenantLocalePolicyProjection, PortError> {
-                Ok(TenantLocalePolicyProjection {
-                    tenant_id: self.0,
-                    revision: 0,
-                    default_locale: TenantLocale::new("fr").unwrap(),
-                    locales: vec![],
-                })
-            }
-        }
-        let id = Uuid::new_v4();
-        let other = Uuid::new_v4();
-        for (response, active, policy, error) in [
-            (other, true, id, Some("tenant.read_identity_mismatch")),
-            (id, false, id, Some("tenant.inactive")),
-            (
-                id,
-                true,
-                other,
-                Some("tenant.locale_policy_identity_mismatch"),
-            ),
-            (id, true, id, None),
-        ] {
-            let admission = std::sync::Arc::new(SelectedReader {
-                id: response,
-                active,
-                request: TenantReadRequest {
-                    selector: TenantReadSelector::Id(id),
-                    include_inactive: false,
-                },
-            });
-            let provider = storefront_languages(TenantStorefrontReadBinding::new(
-                admission,
-                std::sync::Arc::new(Languages(policy)),
-            ));
-            let context = PortContext::new(id.to_string(), PortActor::system(), "en", "store")
-                .with_deadline(std::time::Duration::from_secs(1));
-            let result = provider.0.read_locale_policy(context).await;
-            if let Some(code) = error {
-                assert_eq!(result.unwrap_err().code, code);
-            } else {
-                assert_eq!(result.unwrap().default_locale.as_str(), "fr");
             }
         }
     }

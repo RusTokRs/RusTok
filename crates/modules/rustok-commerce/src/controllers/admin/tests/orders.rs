@@ -30,7 +30,7 @@ async fn admin_order_transport_returns_order_with_payment_and_fulfillment() {
     let order = OrderService::new(db.clone(), mock_non_durable_event_bus())
         .with_native_runtime(Some(rustok_order::OrderServiceRuntime::new(
             None,
-            Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+            Some(rustok_test_utils::locale_policy::fixture_channel_locale_policy()),
         )))
         .create_order(
             tenant_id,
@@ -217,7 +217,7 @@ async fn admin_order_transport_returns_typed_adjustments_and_totals() {
     let order = OrderService::new(db.clone(), mock_non_durable_event_bus())
         .with_native_runtime(Some(rustok_order::OrderServiceRuntime::new(
             None,
-            Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+            Some(rustok_test_utils::locale_policy::fixture_channel_locale_policy()),
         )))
         .create_order(
             tenant_id,
@@ -335,7 +335,7 @@ async fn admin_order_transport_returns_shipping_total_and_shipping_scoped_adjust
     let order = OrderService::new(db.clone(), mock_non_durable_event_bus())
         .with_native_runtime(Some(rustok_order::OrderServiceRuntime::new(
             None,
-            Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+            Some(rustok_test_utils::locale_policy::fixture_channel_locale_policy()),
         )))
         .create_order(
             tenant_id,
@@ -455,7 +455,7 @@ async fn admin_orders_transport_lists_orders_with_pagination_and_status_filter()
     let service = OrderService::new(db.clone(), mock_non_durable_event_bus()).with_native_runtime(
         Some(rustok_order::OrderServiceRuntime::new(
             None,
-            Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+            Some(rustok_test_utils::locale_policy::fixture_channel_locale_policy()),
         )),
     );
     let first_order = service
@@ -643,7 +643,7 @@ async fn admin_order_lifecycle_transport_marks_paid_ships_delivers_and_reads_det
     let service = OrderService::new(db.clone(), mock_non_durable_event_bus()).with_native_runtime(
         Some(rustok_order::OrderServiceRuntime::new(
             None,
-            Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+            Some(rustok_test_utils::locale_policy::fixture_channel_locale_policy()),
         )),
     );
     let order = service
@@ -806,7 +806,7 @@ async fn admin_order_lifecycle_transport_cancels_order() {
     let service = OrderService::new(db.clone(), mock_non_durable_event_bus()).with_native_runtime(
         Some(rustok_order::OrderServiceRuntime::new(
             None,
-            Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+            Some(rustok_test_utils::locale_policy::fixture_channel_locale_policy()),
         )),
     );
     let order = service

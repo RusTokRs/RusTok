@@ -82,8 +82,10 @@ async fn forum_category_tree_and_mutation_responses_use_taxonomy_canonical_data(
     assert_eq!(updated.icon.as_deref(), Some("headphones"));
     assert_eq!(updated.color.as_deref(), Some("#445566"));
 
-    let legacy_category = forum_category::Entity::find_by_id(support.id)
-        .filter(forum_category::Column::TenantId.eq(tenant_id))
+    let legacy_category = rustok_api::StorageScope::try_from(tenant_id)
+        .expect("fixture storage")
+        .rows::<forum_category::Entity>()
+        .filter(forum_category::Column::Id.eq(support.id))
         .one(&db)
         .await?
         .expect("Forum policy row remains");
@@ -93,7 +95,7 @@ async fn forum_category_tree_and_mutation_responses_use_taxonomy_canonical_data(
 
     let tree = service
         .tree(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             admin(),
             CategoryTreeQuery {
                 locale: Some("fr-CA".to_string()),
@@ -132,7 +134,7 @@ async fn forum_category_tree_and_mutation_responses_use_taxonomy_canonical_data(
         .await?;
     let missing_binding = service
         .tree(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             admin(),
             CategoryTreeQuery {
                 locale: Some("en".to_string()),

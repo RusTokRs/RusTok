@@ -43,18 +43,21 @@ async fn finalized_import_reconciles_archived_thread_but_keeps_nonarchived_count
         let now = Utc::now();
         let txn = db.begin().await.unwrap();
 
-        forum_category::ActiveModel {
-            id: Set(category),
-            tenant_id: Set(tenant),
-            moderated: Set(false),
-            topic_count: Set(0),
-            reply_count: Set(0),
-            created_at: Set(now.into()),
-            updated_at: Set(now.into()),
-        }
-        .insert(&txn)
-        .await
-        .unwrap();
+        rustok_api::StorageScope::try_from(tenant)
+            .expect("fixture storage")
+            .insert_on::<forum_category::Entity>(
+                &txn,
+                [forum_category::Model {
+                    id: category,
+                    moderated: false,
+                    topic_count: 0,
+                    reply_count: 0,
+                    created_at: now.into(),
+                    updated_at: now.into(),
+                }],
+            )
+            .await
+            .unwrap();
 
         // One unrelated open topic and reply share the reply author. Its
         // contribution must survive reconciliation of the imported thread.
@@ -76,9 +79,15 @@ async fn finalized_import_reconciles_archived_thread_but_keeps_nonarchived_count
             .insert(&txn)
             .await
             .unwrap();
-            CategoryService::adjust_counters_in_tx(&txn, tenant, category, 1, 0)
-                .await
-                .unwrap();
+            CategoryService::adjust_counters_in_tx(
+                &txn,
+                crate::services::storage_scope(tenant).unwrap(),
+                category,
+                1,
+                0,
+            )
+            .await
+            .unwrap();
             UserStatsService::adjust_topic_count_in_tx(&txn, tenant, Some(author), 1)
                 .await
                 .unwrap();
@@ -99,9 +108,15 @@ async fn finalized_import_reconciles_archived_thread_but_keeps_nonarchived_count
             TopicService::adjust_reply_count_in_tx(&txn, tenant, id, 1)
                 .await
                 .unwrap();
-            CategoryService::adjust_counters_in_tx(&txn, tenant, category, 0, 1)
-                .await
-                .unwrap();
+            CategoryService::adjust_counters_in_tx(
+                &txn,
+                crate::services::storage_scope(tenant).unwrap(),
+                category,
+                0,
+                1,
+            )
+            .await
+            .unwrap();
             UserStatsService::adjust_reply_count_in_tx(&txn, tenant, Some(reply_author), 1)
                 .await
                 .unwrap();

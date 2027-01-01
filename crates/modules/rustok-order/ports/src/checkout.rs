@@ -289,6 +289,47 @@ pub fn validate_checkout_order_economics_response(
     Ok(())
 }
 
+/// Resolve the immutable prepared language before any Order write. The Cart
+/// context is the admitted snapshot, not a current publication preference.
+pub fn checkout_order_snapshot_locale(
+    metadata: &Value,
+    channel_id: Option<Uuid>,
+) -> Result<rustok_api::RuntimeLocale, PortError> {
+    let value = metadata
+        .get("cart_context")
+        .and_then(Value::as_object)
+        .and_then(|context| context.get("locale"))
+        .or_else(|| metadata.get("locale"))
+        .or_else(|| metadata.get("locale_code"))
+        .or_else(|| {
+            metadata
+                .get("context")
+                .and_then(|context| context.get("locale"))
+        })
+        .or_else(|| {
+            metadata
+                .get("store_context")
+                .and_then(|context| context.get("locale"))
+        });
+    let tag = match value {
+        Some(value) => value.as_str().ok_or_else(|| {
+            PortError::validation(
+                "checkout.order_locale_invalid",
+                "Prepared checkout language must be a string",
+            )
+        })?,
+        None if channel_id.is_some() => {
+            return Err(PortError::validation(
+                "checkout.order_locale_required",
+                "Prepared checkout must carry its saved language",
+            ));
+        }
+        None => rustok_api::PLATFORM_FALLBACK_LOCALE,
+    };
+    rustok_api::RuntimeLocale::new(tag)
+        .map_err(|error| PortError::validation("checkout.order_locale_invalid", error.to_string()))
+}
+
 pub fn validate_checkout_order_creation_response(
     tenant_id: Uuid,
     request: &CreatePendingCheckoutOrderRequest,
@@ -319,6 +360,37 @@ pub fn validate_checkout_order_creation_response(
             "order.checkout_creation_response_invalid",
             "checkout Order creation response does not match the requested identity",
         ));
+    }
+    let expected_locale =
+        checkout_order_snapshot_locale(&request.input.metadata, request.channel_id)?;
+    // The same immutable effective locale is retained in the owner snapshot.
+    // Historical detached requests without an explicit language do not prove
+    // a particular locale; still validate any scoped or explicit evidence.
+    if request.channel_id.is_some()
+        || request.input.metadata.get("cart_context").is_some()
+        || request.input.metadata.get("locale").is_some()
+        || request.input.metadata.get("locale_code").is_some()
+    {
+        let saved_locale = checkout_order_snapshot_locale(&order.metadata, order.channel_id)
+            .map_err(|_| {
+                PortError::invariant_violation(
+                    "order.checkout_creation_locale_invalid",
+                    "Order language evidence is missing or invalid",
+                )
+            })?;
+        let materialized = order.metadata.get("locale").map(|value| {
+            value
+                .as_str()
+                .and_then(|tag| rustok_api::RuntimeLocale::new(tag).ok())
+        });
+        if saved_locale != expected_locale
+            || materialized.is_some_and(|value| value.as_ref() != Some(&expected_locale))
+        {
+            return Err(PortError::invariant_violation(
+                "order.checkout_creation_locale_invalid",
+                "Order language evidence differs from the prepared checkout",
+            ));
+        }
     }
     validate_checkout_order_economics_response(&request.input, order)
 }

@@ -30,23 +30,19 @@ for (const preset of [rootManifest, exampleManifest, read('modules.marketplace.t
 }
 
 for (const marker of [
-  'storefront_languages: Option<StorefrontLanguages>',
-  'bounded_language_read(',
-  '.read_locale_policy(',
-  'policy.validate()',
-  'policy.default_locale.into_inner()',
-  '.filter(|locale| locale.is_enabled)',
-  'TenantLocale::new(value)',
-  'tenant.locale_policy_invalid_default',
-  '.filter(|locale| available_locales.contains(locale))',
-  'requested_locale: admitted_locale.map(str::to_string)',
-  'StoreContextError::TenantBoundary',
+  'channel_locales: Option<SharedChannelLocalePolicyPort>',
+  'selected.read_locale_policy(context, channel_id)',
+  '.authoring_locale_for(tenant_id, channel_id, channel_slug, requested.as_ref())',
+  'map(RuntimeLocale::new)',
+  'requested.is_none().then_some(proof.configuration.revision)',
+  'StoreContextError::ChannelBoundary',
 ]) {
-  if (!context.replace(/\s+/g, '').includes(marker.replace(/\s+/g, ''))) fail(`commerce tenant locale owner boundary missing ${marker}`);
+  if (!context.replace(/\s+/g, '').includes(marker.replace(/\s+/g, ''))) fail(`commerce Channel locale owner boundary missing ${marker}`);
 }
 
 for (const forbidden of [
   'in_process_tenant_storefront_ports(',
+  'StorefrontLanguages',
   'TenantService::new(',
   'tenant.default_locale',
   'tenant.locale_policy_default_mismatch',
@@ -61,15 +57,13 @@ for (const forbidden of [
 }
 
 for (const marker of [
-  'resolve_context_uses_owner_canonical_locale_tags',
-  'resolve_context_uses_current_policy_after_a_tenant_default_switch',
-  'resolve_context_rejects_foreign_or_invalid_locale_policy',
-  'locale: Some("pt_br".to_string())',
-  'assert_eq!(resolved.locale, "pt-BR")',
-  'rustok_test_host::insert_language(',
-  'rustok_test_host::disable_language(',
+  'exact_channel_language_is_independent_of_tenant_and_other_channels',
+  'selected_channel_proof_refuses_foreign_inactive_and_invalid_policy',
+  'explicit_withdrawal_masks_bare_channel_provider_and_stalled_provider_is_bounded',
+  'sr_latn_rs',
+  'CHANNEL_LOCALE_POLICY_KEY',
 ]) {
-  if (!tests.includes(marker)) fail(`commerce tenant locale runtime regression missing ${marker}`);
+  if (!tests.includes(marker)) fail(`commerce Channel locale runtime regression missing ${marker}`);
 }
 
 if (!support.includes('rustok_test_host::create_project_schema(')) {
@@ -85,14 +79,12 @@ for (const marker of [
 }
 
 for (const marker of [
-  'Status: `source_only`',
   'Severity: `P1`',
-  '`StorefrontLanguages`',
-  '`LocalePolicyPort`',
-  '`pt_br -> pt-BR`',
+  '`SharedChannelLocalePolicyPort`',
+  'explicit null',
   'does not promote Commerce FBA/FFA status',
 ]) {
-  if (!evidence.includes(marker)) fail(`commerce tenant locale evidence missing ${marker}`);
+  if (!evidence.includes(marker)) fail(`commerce channel locale evidence missing ${marker}`);
 }
 
 console.log('[verify-commerce-tenant-locale-boundary] Commerce consumes host-provided language settings with canonical locale semantics');

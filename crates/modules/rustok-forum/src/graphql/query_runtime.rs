@@ -1,7 +1,7 @@
 use async_graphql::{Context, Object, Result};
 use rustok_api::Permission;
 use rustok_api::{
-    AuthContext, RequestContext, TenantContext,
+    AuthContext, RequestContext,
     graphql::{PaginationInput, require_module_enabled, resolve_graphql_locale},
 };
 use rustok_core::SecurityContext;
@@ -38,7 +38,6 @@ impl ForumContentQuery {
     async fn forum_categories(
         &self,
         ctx: &Context<'_>,
-        tenant_id: Option<Uuid>,
         locale: Option<String>,
         #[graphql(default)] pagination: PaginationInput,
     ) -> Result<ForumCategoryConnection> {
@@ -49,8 +48,8 @@ impl ForumContentQuery {
             &[Permission::FORUM_CATEGORIES_LIST],
             "Permission denied: forum_categories:list required",
         )?;
-        let tenant = ctx.data::<TenantContext>()?;
-        let tenant_id = super::resolve_tenant_scope(tenant, tenant_id)?;
+        let (storage, default_locale) = rustok_api::StorageScope::graphql(ctx, None)?;
+        let tenant_id = storage.for_adapter();
         let locale = resolve_graphql_locale(ctx, locale.as_deref());
         let requested_limit = pagination.requested_limit();
         let (offset, limit) =
@@ -76,7 +75,7 @@ impl ForumContentQuery {
                 audience_context,
                 page_number,
                 per_page,
-                Some(tenant.default_locale.as_str()),
+                Some(default_locale),
             )
             .await?;
         metrics::record_read_path_query(
@@ -111,7 +110,6 @@ impl ForumContentQuery {
     async fn forum_topics(
         &self,
         ctx: &Context<'_>,
-        tenant_id: Option<Uuid>,
         category_id: Option<Uuid>,
         locale: Option<String>,
         after: Option<String>,
@@ -129,8 +127,8 @@ impl ForumContentQuery {
             &[Permission::FORUM_TOPICS_LIST],
             "Permission denied: forum_topics:list required",
         )?;
-        let tenant = ctx.data::<TenantContext>()?;
-        let tenant_id = super::resolve_tenant_scope(tenant, tenant_id)?;
+        let (storage, default_locale) = rustok_api::StorageScope::graphql(ctx, None)?;
+        let tenant_id = storage.for_adapter();
         let requested_limit = per_page.map(|value| value.max(0) as u64);
         let per_page = match requested_limit {
             Some(value) => crate::dto::bounded_forum_read_limit(Some(value)),
@@ -174,7 +172,7 @@ impl ForumContentQuery {
                 SecurityContext::from_permission_snapshot(Some(auth.user_id), &auth.permissions),
                 audience_context,
                 filter,
-                Some(tenant.default_locale.as_str()),
+                Some(default_locale),
             )
             .await?;
         metrics::record_read_path_query(
@@ -193,7 +191,7 @@ impl ForumContentQuery {
             tenant_id,
             topics.iter().map(|topic| topic.author_id),
             locale.as_str(),
-            Some(tenant.default_locale.as_str()),
+            Some(default_locale),
         )
         .await?;
         let items = topics
@@ -220,7 +218,7 @@ impl ForumContentQuery {
         &self,
         ctx: &Context<'_>,
         id: Uuid,
-        tenant_id: Option<Uuid>,
+
         locale: Option<String>,
     ) -> Result<Option<GqlForumCategory>> {
         require_module_enabled(ctx, MODULE_SLUG).await?;
@@ -230,8 +228,8 @@ impl ForumContentQuery {
             &[Permission::FORUM_CATEGORIES_READ],
             "Permission denied: forum_categories:read required",
         )?;
-        let tenant = ctx.data::<TenantContext>()?;
-        let tenant_id = super::resolve_tenant_scope(tenant, tenant_id)?;
+        let (storage, default_locale) = rustok_api::StorageScope::graphql(ctx, None)?;
+        let tenant_id = storage.for_adapter();
         let locale = resolve_graphql_locale(ctx, locale.as_deref());
         let audience_context = category_read_audience_port_context(
             ForumCategoryReadTransport::Graphql,
@@ -248,7 +246,7 @@ impl ForumContentQuery {
                 SecurityContext::from_permission_snapshot(Some(auth.user_id), &auth.permissions),
                 audience_context,
                 id,
-                Some(tenant.default_locale.as_str()),
+                Some(default_locale),
             )
             .await
         {
@@ -264,7 +262,7 @@ impl ForumContentQuery {
         &self,
         ctx: &Context<'_>,
         id: Uuid,
-        tenant_id: Option<Uuid>,
+
         locale: Option<String>,
     ) -> Result<Option<GqlForumTopic>> {
         require_module_enabled(ctx, MODULE_SLUG).await?;
@@ -275,8 +273,8 @@ impl ForumContentQuery {
             &[Permission::FORUM_TOPICS_READ],
             "Permission denied: forum_topics:read required",
         )?;
-        let tenant = ctx.data::<TenantContext>()?;
-        let tenant_id = super::resolve_tenant_scope(tenant, tenant_id)?;
+        let (storage, default_locale) = rustok_api::StorageScope::graphql(ctx, None)?;
+        let tenant_id = storage.for_adapter();
         let locale = resolve_graphql_locale(ctx, locale.as_deref());
         let audience_context = topic_read_audience_port_context(
             ForumTopicReadTransport::Graphql,
@@ -294,7 +292,7 @@ impl ForumContentQuery {
                 SecurityContext::from_permission_snapshot(Some(auth.user_id), &auth.permissions),
                 audience_context,
                 id,
-                Some(tenant.default_locale.as_str()),
+                Some(default_locale),
             )
             .await
         {
@@ -307,7 +305,7 @@ impl ForumContentQuery {
             tenant_id,
             [topic.author_id],
             locale.as_str(),
-            Some(tenant.default_locale.as_str()),
+            Some(default_locale),
         )
         .await?;
         let author_profile = topic
@@ -319,7 +317,6 @@ impl ForumContentQuery {
     async fn forum_replies(
         &self,
         ctx: &Context<'_>,
-        tenant_id: Option<Uuid>,
         topic_id: Uuid,
         locale: Option<String>,
         after: Option<String>,
@@ -333,8 +330,8 @@ impl ForumContentQuery {
             &[Permission::FORUM_REPLIES_LIST],
             "Permission denied: forum_replies:list required",
         )?;
-        let tenant = ctx.data::<TenantContext>()?;
-        let tenant_id = super::resolve_tenant_scope(tenant, tenant_id)?;
+        let (storage, default_locale) = rustok_api::StorageScope::graphql(ctx, None)?;
+        let tenant_id = storage.for_adapter();
         let requested_limit = per_page.map(|value| value.max(0) as u64);
         let per_page = match requested_limit {
             Some(value) => crate::dto::bounded_forum_read_limit(Some(value)),
@@ -368,7 +365,7 @@ impl ForumContentQuery {
                 audience_context,
                 topic_id,
                 filter,
-                Some(tenant.default_locale.as_str()),
+                Some(default_locale),
                 None,
             )
             .await?;
@@ -388,7 +385,7 @@ impl ForumContentQuery {
             tenant_id,
             replies.iter().map(|reply| reply.author_id),
             locale.as_str(),
-            Some(tenant.default_locale.as_str()),
+            Some(default_locale),
         )
         .await?;
         let items = replies
@@ -414,7 +411,6 @@ impl ForumContentQuery {
     async fn forum_user_stats(
         &self,
         ctx: &Context<'_>,
-        tenant_id: Uuid,
         user_id: Uuid,
     ) -> Result<GqlForumUserStats> {
         require_module_enabled(ctx, MODULE_SLUG).await?;
@@ -424,8 +420,8 @@ impl ForumContentQuery {
             &[Permission::FORUM_TOPICS_READ],
             "Permission denied: forum_topics:read required",
         )?;
-        let tenant = ctx.data::<TenantContext>()?;
-        let tenant_id = super::resolve_tenant_scope(tenant, Some(tenant_id))?;
+        let (storage, _) = rustok_api::StorageScope::graphql(ctx, None)?;
+        let tenant_id = storage.for_adapter();
         let stats = UserStatsService::new(db.clone())
             .get(
                 tenant_id,
@@ -455,15 +451,14 @@ impl ForumContentQuery {
     async fn forum_storefront_categories(
         &self,
         ctx: &Context<'_>,
-        tenant_id: Option<Uuid>,
         locale: Option<String>,
         #[graphql(default)] pagination: PaginationInput,
     ) -> Result<ForumCategoryConnection> {
         require_module_enabled(ctx, MODULE_SLUG).await?;
         super::require_public_forum_channel_enabled(ctx).await?;
         let db = ctx.data::<DatabaseConnection>()?;
-        let tenant = ctx.data::<TenantContext>()?;
-        let tenant_id = super::resolve_tenant_scope(tenant, tenant_id)?;
+        let (storage, default_locale) = rustok_api::StorageScope::graphql(ctx, None)?;
+        let tenant_id = storage.for_adapter();
         let locale = resolve_graphql_locale(ctx, locale.as_deref());
         let requested_limit = pagination.requested_limit();
         let (offset, limit) =
@@ -492,7 +487,7 @@ impl ForumContentQuery {
                     audience_context,
                     page_number,
                     per_page,
-                    Some(tenant.default_locale.as_str()),
+                    Some(default_locale),
                 )
                 .await?
         } else {
@@ -502,7 +497,7 @@ impl ForumContentQuery {
                     &locale,
                     page_number,
                     per_page,
-                    Some(tenant.default_locale.as_str()),
+                    Some(default_locale),
                 )
                 .await?
         };
@@ -559,14 +554,13 @@ impl ForumContentQuery {
     async fn forum_storefront_category_tree(
         &self,
         ctx: &Context<'_>,
-        tenant_id: Option<Uuid>,
         locale: Option<String>,
     ) -> Result<GqlForumCategoryTree> {
         require_module_enabled(ctx, MODULE_SLUG).await?;
         super::require_public_forum_channel_enabled(ctx).await?;
         let db = ctx.data::<DatabaseConnection>()?;
-        let tenant = ctx.data::<TenantContext>()?;
-        let tenant_id = super::resolve_tenant_scope(tenant, tenant_id)?;
+        let (storage, default_locale) = rustok_api::StorageScope::graphql(ctx, None)?;
+        let tenant_id = storage.for_adapter();
         let locale = resolve_graphql_locale(ctx, locale.as_deref());
         let service = forum_runtime(ctx).category_audience_read_service(db.clone());
 
@@ -590,7 +584,7 @@ impl ForumContentQuery {
                     audience_context,
                     CategoryTreeQuery {
                         locale: Some(locale.clone()),
-                        fallback_locale: Some(tenant.default_locale.clone()),
+                        fallback_locale: Some(default_locale.to_owned()),
                     },
                 )
                 .await?
@@ -599,7 +593,7 @@ impl ForumContentQuery {
                 .tree_public_storefront_visible_with_locale_fallback(
                     tenant_id,
                     locale.as_str(),
-                    Some(tenant.default_locale.as_str()),
+                    Some(default_locale),
                 )
                 .await?
         };
@@ -637,7 +631,7 @@ impl ForumContentQuery {
         &self,
         ctx: &Context<'_>,
         topic_id: Uuid,
-        tenant_id: Option<Uuid>,
+
         locale: Option<String>,
         after: Option<String>,
         per_page: Option<i32>,
@@ -646,8 +640,8 @@ impl ForumContentQuery {
         super::require_public_forum_channel_enabled(ctx).await?;
         let db = ctx.data::<DatabaseConnection>()?;
         let event_bus = ctx.data::<TransactionalEventBus>()?;
-        let tenant = ctx.data::<TenantContext>()?;
-        let tenant_id = super::resolve_tenant_scope(tenant, tenant_id)?;
+        let (storage, default_locale) = rustok_api::StorageScope::graphql(ctx, None)?;
+        let tenant_id = storage.for_adapter();
         let requested_limit = per_page.map(|value| value.max(0) as u64);
         let per_page = match requested_limit {
             Some(value) => crate::dto::bounded_forum_read_limit(Some(value)),
@@ -685,7 +679,7 @@ impl ForumContentQuery {
                     audience_context,
                     topic_id,
                     filter,
-                    Some(tenant.default_locale.as_str()),
+                    Some(default_locale),
                     Some(&PUBLIC_REPLY_STATUSES),
                 )
                 .await?
@@ -695,7 +689,7 @@ impl ForumContentQuery {
                     tenant_id,
                     topic_id,
                     filter,
-                    Some(tenant.default_locale.as_str()),
+                    Some(default_locale),
                     public_channel_slug(ctx).as_deref(),
                     Some(&PUBLIC_REPLY_STATUSES),
                 )
@@ -717,7 +711,7 @@ impl ForumContentQuery {
             tenant_id,
             replies.iter().map(|reply| reply.author_id),
             locale.as_str(),
-            Some(tenant.default_locale.as_str()),
+            Some(default_locale),
         )
         .await?;
         let items = replies

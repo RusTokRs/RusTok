@@ -179,8 +179,10 @@ async fn merge_topics_moves_replies_and_updates_category_counters() {
     assert_eq!(target_replies[0].position, 1);
     assert_eq!(target_replies[1].position, 2);
 
-    let cat_b = forum_category::Entity::find_by_id(category_b.id)
-        .filter(forum_category::Column::TenantId.eq(tenant_id))
+    let cat_b = rustok_api::StorageScope::try_from(tenant_id)
+        .expect("fixture storage")
+        .rows::<forum_category::Entity>()
+        .filter(forum_category::Column::Id.eq(category_b.id))
         .one(&db)
         .await
         .expect("query category B")

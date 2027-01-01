@@ -149,7 +149,11 @@ impl ForumCategoryAudienceVisibilityService {
 
         if !ForumCategoryVisibilityPolicyService::new(self.db.clone())
             .with_taxonomy_port(self.taxonomy_port.clone())
-            .is_category_visible_to_viewer(tenant_id, category_id, viewer.is_authenticated())
+            .is_category_visible_to_viewer(
+                super::storage_scope(tenant_id)?,
+                category_id,
+                viewer.is_authenticated(),
+            )
             .await?
         {
             return Ok(false);

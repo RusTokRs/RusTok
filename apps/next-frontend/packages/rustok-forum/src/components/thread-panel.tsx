@@ -196,7 +196,7 @@ export function ThreadPanel({
           <SavedForumQuotes
             key={JSON.stringify([topic.id, topic.quoteRevisionId, topic.effectiveLocale, tenantId, tenantSlug, quoteViewerToken])}
             references={topic.savedQuotes}
-            tenantId={tenantId} tenantSlug={tenantSlug} ready={quoteViewerReady} token={quoteViewerToken}
+            tenantSlug={tenantSlug} ready={quoteViewerReady} token={quoteViewerToken}
           />
 
           {/* Tags */}
@@ -283,7 +283,7 @@ export function ThreadPanel({
                   <SavedForumQuotes
                     key={JSON.stringify([reply.id, reply.quoteRevisionId, reply.effectiveLocale, tenantId, tenantSlug, quoteViewerToken])}
                     references={reply.savedQuotes}
-                    tenantId={tenantId} tenantSlug={tenantSlug} ready={quoteViewerReady} token={quoteViewerToken}
+                    tenantSlug={tenantSlug} ready={quoteViewerReady} token={quoteViewerToken}
                   />
                 </article>;
               })}

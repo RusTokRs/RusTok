@@ -398,6 +398,7 @@ mod tests {
         let post_id = create_draft_post(&db, &event_bus, tenant_id, "seo-draft").await;
         let runtime = SeoTargetRuntimeContext {
             runtime_extensions: Default::default(),
+            publication: None,
             db: db.clone(),
             event_bus: event_bus.clone(),
             static_settings_reader: None,

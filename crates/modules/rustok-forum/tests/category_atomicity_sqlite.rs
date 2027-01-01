@@ -48,8 +48,9 @@ END
         "forced translation failure must make category creation fail"
     );
     assert!(
-        forum_category::Entity::find()
-            .filter(forum_category::Column::TenantId.eq(tenant_id))
+        rustok_api::StorageScope::try_from(tenant_id)
+            .expect("fixture storage")
+            .rows::<forum_category::Entity>()
             .all(&db)
             .await?
             .is_empty(),
@@ -107,7 +108,12 @@ END
     let persisted = load_category(&db, tenant_id, category.id).await?;
     assert!(!persisted.moderated);
     let category_view = service
-        .get(tenant_id, admin_security(), category.id, "en")
+        .get(
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+            admin_security(),
+            category.id,
+            "en",
+        )
         .await?;
     assert_eq!(category_view.position, 3);
     assert!(
@@ -165,7 +171,12 @@ END
     let persisted = load_category(&db, tenant_id, category.id).await?;
     assert!(!persisted.moderated);
     let category_view = service
-        .get(tenant_id, admin_security(), category.id, "en")
+        .get(
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+            admin_security(),
+            category.id,
+            "en",
+        )
         .await?;
     assert_eq!(category_view.position, 3);
     assert!(
@@ -273,8 +284,9 @@ END
         "a category must not be committed when its initial topic policy fails"
     );
     assert!(
-        forum_category::Entity::find()
-            .filter(forum_category::Column::TenantId.eq(tenant_id))
+        rustok_api::StorageScope::try_from(tenant_id)
+            .expect("fixture storage")
+            .rows::<forum_category::Entity>()
             .all(&db)
             .await?
             .is_empty(),
@@ -293,7 +305,11 @@ END
         .await?;
     assert!(
         !service
-            .topic_policy(tenant_id, category.id, admin_security())
+            .topic_policy(
+                rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+                category.id,
+                admin_security()
+            )
             .await?
             .allows_topics
     );
@@ -338,12 +354,21 @@ END
     let persisted = load_category(&db, tenant_id, category.id).await?;
     assert!(!persisted.moderated);
     let category_view = service
-        .get(tenant_id, admin_security(), category.id, "en")
+        .get(
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+            admin_security(),
+            category.id,
+            "en",
+        )
         .await?;
     assert_eq!(category_view.name, "Original category");
     assert!(
         !service
-            .topic_policy(tenant_id, category.id, admin_security())
+            .topic_policy(
+                rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+                category.id,
+                admin_security()
+            )
             .await?
             .allows_topics,
         "the old topic policy must survive the failed update"
@@ -361,13 +386,22 @@ END
         )
         .await?;
     let updated = service
-        .get(tenant_id, admin_security(), category.id, "en")
+        .get(
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+            admin_security(),
+            category.id,
+            "en",
+        )
         .await?;
     assert_eq!(updated.name, "Changed category");
     assert!(updated.moderated);
     assert!(
         service
-            .topic_policy(tenant_id, category.id, admin_security())
+            .topic_policy(
+                rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+                category.id,
+                admin_security()
+            )
             .await?
             .allows_topics
     );
@@ -398,8 +432,10 @@ async fn load_category(
     tenant_id: Uuid,
     category_id: Uuid,
 ) -> TestResult<forum_category::Model> {
-    forum_category::Entity::find_by_id(category_id)
-        .filter(forum_category::Column::TenantId.eq(tenant_id))
+    rustok_api::StorageScope::try_from(tenant_id)
+        .expect("fixture storage")
+        .rows::<forum_category::Entity>()
+        .filter(forum_category::Column::Id.eq(category_id))
         .one(db)
         .await?
         .ok_or_else(|| std::io::Error::other(format!("category {category_id} is missing")))

@@ -177,15 +177,13 @@ channel-nameFallback-missing = No name in { $locale } yet. The displayed name is
 channel-name-openTranslation = Open in Translation
 
 channel-languages-title = Publication languages
-channel-languages-inherit = Inherit Tenant languages
-channel-languages-default = Default and fallback language
+channel-languages-tags = Language tags (comma separated)
+channel-languages-default = Default language
+channel-languages-fallbacks = Fallbacks (e.g. fr-CA=fr)
 channel-languages-save = Save languages
-channel-languages-invalid = Choose enabled languages and an included default
+channel-languages-invalid = Choose valid languages, default and fallbacks
 channel-languages-saved = Channel languages saved
-channel-languages-disabled = disabled in Tenant
 
-channel-languages-inherited = Inherited
-channel-languages-explicit = Selected
 
 channel-table-status = Status
 channel-table-actions = Actions

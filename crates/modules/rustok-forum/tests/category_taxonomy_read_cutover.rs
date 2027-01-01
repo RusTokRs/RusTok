@@ -42,8 +42,10 @@ async fn forum_category_get_and_list_read_canonical_taxonomy_copy_and_presentati
         )
         .await?;
 
-    let legacy_category = forum_category::Entity::find_by_id(support.id)
-        .filter(forum_category::Column::TenantId.eq(tenant_id))
+    let legacy_category = rustok_api::StorageScope::try_from(tenant_id)
+        .expect("fixture storage")
+        .rows::<forum_category::Entity>()
+        .filter(forum_category::Column::Id.eq(support.id))
         .one(&db)
         .await?
         .expect("legacy Forum policy row must remain");
@@ -52,7 +54,13 @@ async fn forum_category_get_and_list_read_canonical_taxonomy_copy_and_presentati
     legacy_category.update(&db).await?;
 
     let category = service
-        .get_with_locale_fallback(tenant_id, admin(), support.id, "fr-CA", Some("en"))
+        .get_with_locale_fallback(
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+            admin(),
+            support.id,
+            "fr-CA",
+            Some("en"),
+        )
         .await?;
     assert_eq!(category.id, support.id);
     assert_eq!(category.effective_locale, "en");
@@ -69,7 +77,14 @@ async fn forum_category_get_and_list_read_canonical_taxonomy_copy_and_presentati
     assert!(category.moderated);
 
     let (items, total) = service
-        .list_paginated_with_locale_fallback(tenant_id, admin(), "fr-CA", 1, 100, Some("en"))
+        .list_paginated_with_locale_fallback(
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+            admin(),
+            "fr-CA",
+            1,
+            100,
+            Some("en"),
+        )
         .await?;
     assert_eq!(total, 2);
     let support_item = items

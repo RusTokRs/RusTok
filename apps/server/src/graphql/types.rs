@@ -50,14 +50,47 @@ pub struct SiteLanguageSelection {
 
 #[ComplexObject]
 impl Tenant {
-    /// Public language options for the resolved site. Only the Tenant admin
-    /// command can change the policy; consumers do not receive disabled rows.
+    /// Public language options for the resolved delivery surface. A selected
+    /// Channel owns its configured languages and default.
     async fn site_language_selection(&self, ctx: &Context<'_>) -> Result<SiteLanguageSelection> {
         use rustok_api::{PortActor, PortContext};
-        use rustok_tenant::TenantService;
-        let db = ctx.data::<DatabaseConnection>()?;
         let runtime =
             ctx.data::<crate::services::server_runtime_context::ServerRuntimeContext>()?;
+        let channel_proof = ctx.data_opt::<rustok_channel_ports::ChannelLocaleProjection>();
+        if let Some(proof) = channel_proof {
+            let channel = ctx
+                .data_opt::<rustok_api::ChannelContext>()
+                .ok_or_else(|| {
+                    <async_graphql::Error as GraphQLError>::internal_error(
+                        "Channel language scope missing",
+                    )
+                })?;
+            let admission = ctx
+                .data_opt::<rustok_api::SiteLocaleAdmission>()
+                .ok_or_else(|| {
+                    <async_graphql::Error as GraphQLError>::internal_error(
+                        "Channel language admission missing",
+                    )
+                })?;
+            if channel.tenant_id != self.id
+                || !channel.is_active
+                || !proof.is_active
+                || proof
+                    .verify_scope(self.id, channel.id, Some(&channel.slug))
+                    .is_err()
+                || admission.default_locale() != proof.configuration.policy.default_locale.as_str()
+                || !admission.enabled_locales().eq(proof
+                    .configuration
+                    .policy
+                    .locales
+                    .iter()
+                    .map(|tag| tag.as_str()))
+            {
+                return Err(<async_graphql::Error as GraphQLError>::internal_error(
+                    "Channel language scope mismatch",
+                ));
+            }
+        }
         let delivery = ctx
             .data_opt::<std::sync::Arc<crate::middleware::locale::SiteLanguageMetadata>>()
             .zip(ctx.data_opt::<rustok_api::SiteLocaleAdmission>());
@@ -70,17 +103,39 @@ impl Tenant {
                 "Site language scope mismatch",
             ));
         }
+        // Site-wide URL defaults belong to the selected Modules settings
+        // capability, not Tenant's native service or its language cache.
         let read_prefix = || async {
-            TenantService::new(db.clone())
-                .find_tenant_module(self.id, "channel")
-                .await
-                .map(|module| {
-                    module
-                        .filter(|record| record.enabled != Some(false))
-                        .is_some_and(|record| {
-                            rustok_api::request::hide_storefront_locale_prefix(&record.settings)
-                        })
-                })
+            type Reader = rustok_api::SharedStaticModuleSettingsReader;
+            let unavailable = || {
+                rustok_api::PortError::unavailable(
+                    "channel.url_settings_unavailable",
+                    "Channel URL preference unavailable",
+                )
+            };
+            let host = crate::services::host_runtime::host_runtime_context_from_context(runtime)
+                .map_err(|_| unavailable())?;
+            let reader = host
+                .shared_get::<Option<Reader>>()
+                .unwrap_or_else(|| host.shared_get::<Reader>())
+                .ok_or_else(unavailable)?;
+            let snapshot = tokio::time::timeout(
+                std::time::Duration::from_secs(2),
+                reader.settings(self.id, "channel"),
+            )
+            .await
+            .map_err(|_| unavailable())??;
+            if snapshot
+                .as_ref()
+                .is_some_and(|record| !record.settings.is_object())
+            {
+                return Err(unavailable());
+            }
+            Ok(snapshot
+                .filter(|record| record.enabled != Some(false))
+                .is_some_and(|record| {
+                    rustok_api::request::hide_storefront_locale_prefix(&record.settings)
+                }))
         };
         let prefix = match delivery {
             Some((metadata, _)) => metadata
@@ -136,10 +191,30 @@ impl Tenant {
         } else {
             global_hide_locale_prefix
         };
+        if let Some(proof) = channel_proof {
+            return Ok(channel_language_selection(
+                &proof.configuration.policy,
+                hide_locale_prefix,
+            ));
+        }
         if let Some((metadata, admission)) = delivery {
             return Ok(delivery_language_selection(
                 metadata,
                 admission,
+                hide_locale_prefix,
+            ));
+        }
+        if let Some(channel) = ctx.data_opt::<rustok_api::ChannelContext>() {
+            let configuration =
+                crate::middleware::locale::read_channel_locale_configuration(runtime, channel)
+                    .await
+                    .map_err(|_| {
+                        <async_graphql::Error as GraphQLError>::internal_error(
+                            "Channel language selection is unavailable",
+                        )
+                    })?;
+            return Ok(channel_language_selection(
+                &configuration.policy,
                 hide_locale_prefix,
             ));
         }
@@ -151,18 +226,7 @@ impl Tenant {
                     "Site language selection is temporarily unavailable",
                 )
             })?;
-        let configuration = if let Some(channel) = ctx.data_opt::<rustok_api::ChannelContext>() {
-            crate::middleware::locale::read_channel_locale_configuration(runtime, channel)
-                .await
-                .map_err(|_| {
-                    <async_graphql::Error as GraphQLError>::internal_error(
-                        "Channel language selection is unavailable",
-                    )
-                })?
-        } else {
-            rustok_channel_ports::ChannelLocaleConfiguration::default()
-        };
-        language_selection(policy, configuration, hide_locale_prefix)
+        tenant_language_selection(policy, hide_locale_prefix)
     }
 
     /// Tenant-wide language options for authoring; never narrowed by a publication channel.
@@ -176,11 +240,29 @@ impl Tenant {
                     "Tenant language selection is unavailable",
                 )
             })?;
-        language_selection(
-            policy,
-            rustok_channel_ports::ChannelLocaleConfiguration::default(),
-            false,
-        )
+        tenant_language_selection(policy, false)
+    }
+}
+
+fn channel_language_selection(
+    policy: &rustok_channel_ports::ChannelLocalePolicy,
+    hide_locale_prefix: bool,
+) -> SiteLanguageSelection {
+    SiteLanguageSelection {
+        default_locale: policy.default_locale.as_str().to_owned(),
+        hide_locale_prefix,
+        enabled_languages: policy
+            .locales
+            .iter()
+            .map(|locale| {
+                let tag = locale.as_str().to_owned();
+                EnabledSiteLanguage {
+                    locale: tag.clone(),
+                    name: tag.clone(),
+                    native_name: tag,
+                }
+            })
+            .collect(),
     }
 }
 
@@ -207,46 +289,44 @@ fn delivery_language_selection(
     }
 }
 
-fn language_selection(
+fn tenant_language_selection(
     policy: rustok_tenant_ports::TenantLocalePolicyProjection,
-    configuration: rustok_channel_ports::ChannelLocaleConfiguration,
     hide_locale_prefix: bool,
 ) -> Result<SiteLanguageSelection> {
-    let mut enabled = policy
-        .locales
-        .iter()
-        .filter(|row| row.is_enabled)
-        .map(|row| row.locale.clone())
-        .collect::<Vec<_>>();
-    if policy.locales.is_empty() {
-        enabled.push(policy.default_locale.clone());
+    // Independent (still Tenant-backed) authoring is pending the coordinated
+    // host cutover. Do not weaken its existing default-only/validated semantics.
+    if policy.locales.is_empty() && policy.revision >= 0 {
+        let tag = policy.default_locale.into_inner();
+        return Ok(SiteLanguageSelection {
+            default_locale: tag.clone(),
+            hide_locale_prefix,
+            enabled_languages: vec![EnabledSiteLanguage {
+                locale: tag.clone(),
+                name: tag.clone(),
+                native_name: tag,
+            }],
+        });
     }
-    let effective = configuration
-        .effective(&enabled, &policy.default_locale)
-        .map_err(|_| {
-            <async_graphql::Error as GraphQLError>::internal_error(
-                "Publication language selection is unavailable",
-            )
-        })?;
+    let scope = policy.tenant_id;
+    let policy = policy.into_validated_policy(scope).map_err(|_| {
+        <async_graphql::Error as GraphQLError>::internal_error(
+            "Authoring language selection is unavailable",
+        )
+    })?;
+    let enabled_languages = policy
+        .locales
+        .into_iter()
+        .filter(|row| row.is_enabled)
+        .map(|row| EnabledSiteLanguage {
+            locale: row.locale.into_inner(),
+            name: row.name,
+            native_name: row.native_name,
+        })
+        .collect();
     Ok(SiteLanguageSelection {
-        default_locale: effective.default_locale.into_inner(),
+        default_locale: policy.default_locale.into_inner(),
         hide_locale_prefix,
-        enabled_languages: effective
-            .locales
-            .into_iter()
-            .map(|locale| {
-                let row = policy.locales.iter().find(|entry| entry.locale == locale);
-                EnabledSiteLanguage {
-                    name: row
-                        .map_or_else(|| locale.as_str().to_owned(), |entry| entry.name.clone()),
-                    native_name: row.map_or_else(
-                        || locale.as_str().to_owned(),
-                        |entry| entry.native_name.clone(),
-                    ),
-                    locale: locale.into_inner(),
-                }
-            })
-            .collect(),
+        enabled_languages,
     })
 }
 
@@ -2137,6 +2217,87 @@ mod tests {
                 .errors
                 .is_empty()
         );
+    }
+
+    #[tokio::test]
+    async fn selected_channel_locale_graphql_uses_exact_admitted_projection() {
+        use crate::graphql::queries::RootQuery;
+        use crate::services::server_runtime_context::ServerRuntimeContext;
+        use async_graphql::{EmptyMutation, EmptySubscription, Request, Schema};
+        use rustok_api::{
+            ChannelContext, ChannelResolutionSource, RuntimeLocale, SiteLocaleAdmission,
+            TenantContext,
+        };
+        use rustok_channel_ports::{
+            ChannelLocaleConfiguration, ChannelLocalePolicy, ChannelLocaleProjection,
+            SharedChannelLocalePolicyPort,
+        };
+        use uuid::Uuid;
+
+        let db = sea_orm::DatabaseConnection::default();
+        let tenant_id = Uuid::new_v4();
+        let channel_id = Uuid::new_v4();
+        let runtime = ServerRuntimeContext::new(db.clone(), Default::default());
+        runtime.shared_insert::<Option<SharedChannelLocalePolicyPort>>(None);
+        runtime.shared_insert::<Option<std::sync::Arc<dyn rustok_tenant_ports::TenantLocalePolicyPort>>>(None);
+        let channel = ChannelContext {
+            id: channel_id,
+            tenant_id,
+            slug: "web".into(),
+            name: "Web".into(),
+            is_active: true,
+            status: "active".into(),
+            target_type: None,
+            target_value: None,
+            settings: serde_json::json!({}),
+            resolution_source: ChannelResolutionSource::Default,
+            resolution_trace: vec![],
+        };
+        let schema = Schema::build(RootQuery, EmptyMutation, EmptySubscription)
+            .data(runtime)
+            .data(db)
+            .data(channel)
+            .data(TenantContext {
+                id: tenant_id,
+                name: "Site".into(),
+                slug: "site".into(),
+                domain: None,
+                settings: serde_json::json!({}),
+                default_locale: "fr".into(),
+                is_active: true,
+            })
+            .data(SiteLocaleAdmission::new(["fr", "sr-Latn-RS"], "fr".into()))
+            .finish();
+        let tag = |raw| RuntimeLocale::new(raw).unwrap();
+        let proof = ChannelLocaleProjection {
+            tenant_id,
+            channel_id,
+            slug: "web".into(),
+            is_active: true,
+            configuration: ChannelLocaleConfiguration {
+                revision: 7,
+                policy: ChannelLocalePolicy {
+                    locales: vec![tag("fr"), tag("sr-Latn-RS")],
+                    default_locale: tag("fr"),
+                    fallbacks: Default::default(),
+                },
+            },
+        };
+        let request = |proof| {
+            Request::new("{ currentTenant { siteLanguageSelection { defaultLocale enabledLanguages { locale } } } }").data(proof)
+        };
+        let result = schema.execute(request(proof.clone())).await;
+        assert!(result.errors.is_empty(), "{:?}", result.errors);
+        assert_eq!(
+            result.data.into_json().unwrap()["currentTenant"]["siteLanguageSelection"],
+            serde_json::json!({"defaultLocale":"fr","enabledLanguages":[{"locale":"fr"},{"locale":"sr-Latn-RS"}]})
+        );
+        let mut foreign = proof.clone();
+        foreign.channel_id = Uuid::new_v4();
+        assert!(!schema.execute(request(foreign)).await.errors.is_empty());
+        let mut substituted = proof;
+        substituted.configuration.policy = ChannelLocalePolicy::single(tag("en"));
+        assert!(!schema.execute(request(substituted)).await.errors.is_empty());
     }
 
     #[test]

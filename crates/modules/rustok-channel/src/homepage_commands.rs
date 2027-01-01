@@ -117,7 +117,11 @@ impl ChannelService {
                     section,
                     page_id,
                 },
-                ChannelHomepageCommandAdmission::Assign { locales, sections },
+                ChannelHomepageCommandAdmission::Assign {
+                    locale_policy_revision,
+                    locales,
+                    sections,
+                },
             ) => {
                 let scope = ChannelHomepageWorkspaceReadRequest {
                     channel_id: *channel_id,
@@ -137,6 +141,7 @@ impl ChannelService {
                             section: section.clone(),
                             page_id: *page_id,
                         },
+                        Some((locale_policy_revision, &scope.locales)),
                     )
                     .await
                     .map_err(project_channel_error)?;
@@ -155,6 +160,7 @@ impl ChannelService {
                     hide_locale_prefix,
                 },
                 ChannelHomepageCommandAdmission::WebRouting {
+                    locale_policy_revision,
                     locales,
                     can_edit_shop_urls,
                     ..
@@ -182,8 +188,8 @@ impl ChannelService {
                             blog_segment: blog_segment.clone(),
                             forum_segment: forum_segment.clone(),
                             hide_locale_prefix: *hide_locale_prefix,
-                            site_locales: scope.locales.clone(),
                         },
+                        Some((locale_policy_revision, &scope.locales)),
                     )
                     .await
                     .map_err(project_channel_error)?;

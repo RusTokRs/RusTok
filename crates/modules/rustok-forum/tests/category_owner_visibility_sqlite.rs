@@ -125,7 +125,7 @@ async fn inherited_authenticated_floor_guards_category_exact_page_and_tree_reads
 
     ForumCategoryVisibilityPolicyService::new(db)
         .set(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             restricted_child,
             admin,
             SetForumCategoryVisibilityPolicyInput {
@@ -139,7 +139,7 @@ async fn inherited_authenticated_floor_guards_category_exact_page_and_tree_reads
         matches!(
             categories
                 .get_with_locale_fallback(
-                    tenant_id,
+                    rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
                     public.clone(),
                     restricted_child,
                     "en",
@@ -153,7 +153,7 @@ async fn inherited_authenticated_floor_guards_category_exact_page_and_tree_reads
     assert_eq!(
         categories
             .get_with_locale_fallback(
-                tenant_id,
+                rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
                 authenticated.clone(),
                 restricted_grandchild,
                 "en",
@@ -166,7 +166,14 @@ async fn inherited_authenticated_floor_guards_category_exact_page_and_tree_reads
     );
 
     let (public_page, public_total) = categories
-        .list_paginated_with_locale_fallback(tenant_id, public.clone(), "en", 1, 20, Some("en"))
+        .list_paginated_with_locale_fallback(
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+            public.clone(),
+            "en",
+            1,
+            20,
+            Some("en"),
+        )
         .await
         .expect("public category page should resolve");
     assert_eq!(public_total, 2);
@@ -180,7 +187,7 @@ async fn inherited_authenticated_floor_guards_category_exact_page_and_tree_reads
 
     let (authenticated_page, authenticated_total) = categories
         .list_paginated_with_locale_fallback(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             authenticated.clone(),
             "en",
             1,
@@ -200,7 +207,7 @@ async fn inherited_authenticated_floor_guards_category_exact_page_and_tree_reads
 
     let public_tree = categories
         .tree(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             public,
             CategoryTreeQuery {
                 locale: Some("en".into()),
@@ -219,7 +226,7 @@ async fn inherited_authenticated_floor_guards_category_exact_page_and_tree_reads
 
     let authenticated_tree = categories
         .tree(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             authenticated,
             CategoryTreeQuery {
                 locale: Some("en".into()),

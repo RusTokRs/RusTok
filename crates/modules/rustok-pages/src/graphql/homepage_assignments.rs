@@ -3,7 +3,6 @@ use async_graphql::{
     Context, ErrorExtensions, FieldError, InputObject, MaybeUndefined, Object, Result,
     SimpleObject, Value,
 };
-use rustok_api::LocalePolicyPort;
 use rustok_api::{
     AuthContext, ChannelContext, HostRuntimeContext, Permission, PortActor, PortContext,
     RequestContext, SiteLocaleAdmission, TenantContext,
@@ -14,10 +13,12 @@ use rustok_api::{
 };
 use rustok_channel_ports::{
     ActiveChannelSelection, ActiveChannelSelectionPort, CHANNEL_ACTIVE_SELECTION_CLAIM,
-    CHANNEL_HOMEPAGE_SECTIONS as SECTIONS, ChannelHomepageCommand, ChannelHomepageCommandAdmission,
-    ChannelHomepageCommandResult, ChannelHomepageWebWorkspaceReadRequest,
-    ChannelHomepageWebWorkspaceSnapshot, ChannelHomepageWorkspaceReadRequest, ChannelSelection,
-    DEFAULT_BLOG_SEGMENT, DEFAULT_FORUM_SEGMENT, resolve_verified_active_selection,
+    CHANNEL_HOMEPAGE_SECTIONS as SECTIONS, CHANNEL_LOCALE_POLICY_READ_CLAIM,
+    ChannelHomepageCommand, ChannelHomepageCommandAdmission, ChannelHomepageCommandResult,
+    ChannelHomepageWebWorkspaceReadRequest, ChannelHomepageWebWorkspaceSnapshot,
+    ChannelHomepageWorkspaceReadRequest, ChannelLocaleProjection, ChannelSelection,
+    DEFAULT_BLOG_SEGMENT, DEFAULT_FORUM_SEGMENT, SharedChannelLocalePolicyPort,
+    resolve_verified_active_selection,
 };
 use sea_orm::DatabaseConnection;
 use std::{sync::Arc, time::Duration};
@@ -267,7 +268,7 @@ impl HomepageAssignmentsQuery {
         target_id: Option<Uuid>,
     ) -> Result<HomepageWebWorkspace> {
         let (tenant_id, _) = authorize(ctx).await?;
-        let scope = web_workspace_scope(ctx, tenant_id).await?;
+        let scope = web_workspace_scope(ctx, tenant_id, channel_id).await?;
         let snapshot = super::homepage_admin_read::web_workspace(
             ctx,
             ChannelHomepageWebWorkspaceReadRequest {
@@ -296,7 +297,11 @@ impl HomepageAssignmentsQuery {
             .map(GraphqlRuntimeInputs::host);
         let channel = read_page_options_channel(host, tenant_id, channel_id).await?;
         let locale = normalize_locale(&locale).map_err(super::map_pages_error)?;
-        if !enabled_locales(ctx, tenant_id).await?.contains(&locale) {
+        if !enabled_locales(ctx, tenant_id, channel_id, Some(&channel.slug))
+            .await?
+            .locales
+            .contains(&locale)
+        {
             return Err(<FieldError as GraphQLError>::bad_user_input(
                 "Homepage language is unavailable",
             ));
@@ -323,7 +328,9 @@ impl HomepageAssignmentsQuery {
         target_id: Option<Uuid>,
     ) -> Result<HomepageWorkspace> {
         let (tenant_id, _) = authorize(ctx).await?;
-        let locales = enabled_locales(ctx, tenant_id).await?;
+        let locales = enabled_locales(ctx, tenant_id, channel_id, None)
+            .await?
+            .locales;
         let sections = available_sections(ctx).await?;
         let snapshot = super::homepage_admin_read::workspace(
             ctx,
@@ -398,7 +405,7 @@ impl HomepageAssignmentsMutation {
             (result, None)
         } else {
             let fresh = async {
-                let scope = web_workspace_scope(ctx, tenant_id).await?;
+                let scope = web_workspace_scope(ctx, tenant_id, input.channel_id).await?;
                 let (blog_segment, forum_segment) = match &command {
                     ChannelHomepageCommand::WebRouting {
                         blog_segment,
@@ -422,6 +429,13 @@ impl HomepageAssignmentsMutation {
                     .execute(
                         &command,
                         ChannelHomepageCommandAdmission::WebRouting {
+                            locale_policy_revision: scope.locale_policy_revision.ok_or_else(
+                                || {
+                                    <FieldError as GraphQLError>::internal_error(
+                                        "Channel locale evidence is unavailable",
+                                    )
+                                },
+                            )?,
                             locales: scope.locales.clone(),
                             can_edit_shop_urls: scope.can_edit_shop_urls,
                             can_edit_blog_segment: scope.can_edit_blog_segment,
@@ -482,7 +496,9 @@ impl HomepageAssignmentsMutation {
                     .data_opt::<GraphqlRuntimeInputs>()
                     .map(GraphqlRuntimeInputs::host);
                 let channel = read_page_options_channel(host, tenant_id, input.channel_id).await?;
-                let locales = enabled_locales(ctx, tenant_id).await?;
+                let observed =
+                    enabled_locales(ctx, tenant_id, input.channel_id, Some(&channel.slug)).await?;
+                let locales = observed.locales;
                 let sections = available_sections(ctx).await?;
                 if !locales.contains(&locale)
                     || !sections.iter().any(|section| section.key == input.section)
@@ -515,6 +531,7 @@ impl HomepageAssignmentsMutation {
                     .execute(
                         &command,
                         ChannelHomepageCommandAdmission::Assign {
+                            locale_policy_revision: observed.revision,
                             locales,
                             sections: sections.into_iter().map(|section| section.key).collect(),
                         },
@@ -559,6 +576,7 @@ impl HomepageAssignmentsMutation {
 }
 
 struct WebWorkspaceScope {
+    locale_policy_revision: Option<i64>,
     locales: Vec<String>,
     global_hide_locale_prefix: bool,
     can_edit_routing: bool,
@@ -567,9 +585,15 @@ struct WebWorkspaceScope {
     can_edit_forum_segment: bool,
 }
 
-async fn web_workspace_scope(ctx: &Context<'_>, tenant_id: Uuid) -> Result<WebWorkspaceScope> {
-    let locales = enabled_locales(ctx, tenant_id).await?;
-    web_workspace_scope_for_locales(ctx, tenant_id, locales).await
+async fn web_workspace_scope(
+    ctx: &Context<'_>,
+    tenant_id: Uuid,
+    channel_id: Uuid,
+) -> Result<WebWorkspaceScope> {
+    let observed = enabled_locales(ctx, tenant_id, channel_id, None).await?;
+    let mut scope = web_workspace_scope_for_locales(ctx, tenant_id, observed.locales).await?;
+    scope.locale_policy_revision = Some(observed.revision);
+    Ok(scope)
 }
 
 async fn web_workspace_scope_for_locales(
@@ -602,6 +626,7 @@ async fn web_workspace_scope_for_locales(
                 rustok_api::request::hide_storefront_locale_prefix(&record.settings)
             });
     Ok(WebWorkspaceScope {
+        locale_policy_revision: None,
         locales,
         global_hide_locale_prefix,
         can_edit_routing,
@@ -747,49 +772,74 @@ async fn read_page_options_channel(
     })
 }
 
-async fn enabled_locales(ctx: &Context<'_>, tenant_id: Uuid) -> Result<Vec<String>> {
+struct HomepageLocaleObservation {
+    revision: i64,
+    locales: Vec<String>,
+}
+
+async fn enabled_locales(
+    ctx: &Context<'_>,
+    tenant_id: Uuid,
+    channel_id: Uuid,
+    expected_slug: Option<&str>,
+) -> Result<HomepageLocaleObservation> {
     let host = ctx
         .data_opt::<GraphqlRuntimeInputs>()
         .map(GraphqlRuntimeInputs::host);
-    read_enabled_homepage_locales(host, tenant_id).await
+    read_enabled_homepage_locales(host, tenant_id, channel_id, expected_slug).await
 }
 
 async fn read_enabled_homepage_locales(
     host: Option<&HostRuntimeContext>,
     tenant_id: Uuid,
-) -> Result<Vec<String>> {
-    let unavailable =
-        || <FieldError as GraphQLError>::internal_error("Enabled site languages are unavailable");
-    if tenant_id.is_nil() {
+    channel_id: Uuid,
+    expected_slug: Option<&str>,
+) -> Result<HomepageLocaleObservation> {
+    let unavailable = || {
+        <FieldError as GraphQLError>::internal_error("Enabled Channel languages are unavailable")
+    };
+    if tenant_id.is_nil() || channel_id.is_nil() {
         return Err(unavailable());
     }
-    // Operator locale authority is independent of the storefront-specific pair.
-    type Locales = Arc<dyn LocalePolicyPort>;
     let selected = host
         .and_then(|host| {
-            host.shared_get::<Option<Locales>>()
-                .unwrap_or_else(|| host.shared_get::<Locales>())
+            host.shared_get::<Option<SharedChannelLocalePolicyPort>>()
+                .unwrap_or_else(|| host.shared_get::<SharedChannelLocalePolicyPort>())
         })
         .ok_or_else(unavailable)?;
     let budget = Duration::from_secs(2);
-    let context = PortContext::new(
+    let mut context = PortContext::new(
         tenant_id.to_string(),
         PortActor::service("pages.homepages"),
         rustok_api::PLATFORM_FALLBACK_LOCALE,
-        format!("pages-homepages:{tenant_id}"),
+        format!("pages-homepages:{channel_id}"),
     )
+    .with_claim(CHANNEL_LOCALE_POLICY_READ_CLAIM)
     .with_deadline(budget);
-    let policy = tokio::time::timeout(budget, selected.read_locale_policy(context))
-        .await
-        .map_err(|_| unavailable())?
+    if let Some(slug) = expected_slug {
+        context = context.with_channel(slug);
+    }
+    let proof: ChannelLocaleProjection =
+        tokio::time::timeout(budget, selected.read_locale_policy(context, channel_id))
+            .await
+            .map_err(|_| unavailable())?
+            .map_err(|_| unavailable())?;
+    proof
+        .verify_scope(tenant_id, channel_id, expected_slug)
         .map_err(|_| unavailable())?;
-    policy.validate().map_err(|_| unavailable())?;
-    Ok(policy
-        .locales
-        .into_iter()
-        .filter(|row| row.is_enabled)
-        .map(|row| row.locale.into_inner())
-        .collect())
+    if !proof.is_active {
+        return Err(unavailable());
+    }
+    Ok(HomepageLocaleObservation {
+        revision: proof.configuration.revision,
+        locales: proof
+            .configuration
+            .policy
+            .locales
+            .iter()
+            .map(|locale| locale.as_str().to_owned())
+            .collect(),
+    })
 }
 
 async fn available_sections(ctx: &Context<'_>) -> Result<Vec<HomepageSection>> {
@@ -947,87 +997,98 @@ mod homepage_page_options_channel_tests {
 #[cfg(test)]
 mod homepage_locale_tests {
     use super::*;
-    use rustok_api::{LocalePolicy, LocalePolicyEntry};
-    use rustok_api::{PortError, TenantLocale};
+    use rustok_api::{PortError, RuntimeLocale};
+    use rustok_channel_ports::{
+        ChannelLocaleConfiguration, ChannelLocalePolicy, ChannelLocalePolicyPort,
+        ReplaceChannelLocalePolicy,
+    };
 
-    struct LocaleOwner(Uuid, LocalePolicy);
+    struct LocaleOwner(ChannelLocaleProjection);
     #[async_trait::async_trait]
-    impl LocalePolicyPort for LocaleOwner {
+    impl ChannelLocalePolicyPort for LocaleOwner {
         async fn read_locale_policy(
             &self,
             context: PortContext,
-        ) -> std::result::Result<LocalePolicy, PortError> {
-            assert_eq!(context.tenant_id, self.0.to_string());
+            _: Uuid,
+        ) -> std::result::Result<ChannelLocaleProjection, PortError> {
             assert_eq!(context.deadline_ms, Some(2000));
-            Ok(self.1.clone())
+            assert!(
+                context
+                    .claims
+                    .contains(&CHANNEL_LOCALE_POLICY_READ_CLAIM.to_string())
+            );
+            Ok(self.0.clone())
         }
-    }
-
-    fn entry(locale: &str, is_default: bool, is_enabled: bool) -> LocalePolicyEntry {
-        LocalePolicyEntry {
-            locale: TenantLocale::new(locale).unwrap(),
-            name: locale.into(),
-            native_name: locale.into(),
-            is_default,
-            is_enabled,
-            fallback_locale: None,
+        async fn replace_publication_locale_policy(
+            &self,
+            _: PortContext,
+            _: Uuid,
+            _: ReplaceChannelLocalePolicy,
+        ) -> std::result::Result<ChannelLocaleProjection, PortError> {
+            panic!("Homepage read must not mutate Channel locale policy")
         }
     }
 
     #[tokio::test]
-    async fn homepage_languages_select_exact_tenant_policy_and_reject_invalid_evidence() {
+    async fn homepage_languages_select_exact_channel_policy_and_reject_invalid_evidence() {
         let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
-        let tenant_id = Uuid::new_v4();
-        let policy = LocalePolicy {
-            revision: 3,
-            default_locale: TenantLocale::new("en").unwrap(),
-            locales: vec![
-                entry("en", true, true),
-                entry("fr", false, true),
-                entry("ru", false, false),
-            ],
+        let (tenant_id, channel_id) = (Uuid::new_v4(), Uuid::new_v4());
+        let sr = RuntimeLocale::new("sr-Latn-RS").unwrap();
+        let en = RuntimeLocale::new("en").unwrap();
+        let proof = ChannelLocaleProjection {
+            tenant_id,
+            channel_id,
+            slug: "saved-shop".into(),
+            is_active: true,
+            configuration: ChannelLocaleConfiguration {
+                revision: 3,
+                policy: ChannelLocalePolicy {
+                    default_locale: sr.clone(),
+                    locales: vec![sr, en],
+                    fallbacks: Default::default(),
+                },
+            },
         };
-        let selected: Arc<dyn LocalePolicyPort> = Arc::new(LocaleOwner(tenant_id, policy.clone()));
+        let selected: SharedChannelLocalePolicyPort = Arc::new(LocaleOwner(proof.clone()));
         let host = HostRuntimeContext::new(db.clone()).with_shared_value(selected);
-        assert_eq!(
-            read_enabled_homepage_locales(Some(&host), tenant_id)
+        let observed =
+            read_enabled_homepage_locales(Some(&host), tenant_id, channel_id, Some("saved-shop"))
                 .await
-                .unwrap(),
-            ["en", "fr"]
-        );
+                .unwrap();
+        assert_eq!(observed.locales, ["sr-Latn-RS", "en"]);
+        assert_eq!(observed.revision, 3);
         assert!(
-            read_enabled_homepage_locales(None, tenant_id)
+            read_enabled_homepage_locales(Some(&host), tenant_id, Uuid::new_v4(), None)
                 .await
                 .is_err()
         );
-        let withheld = host.with_shared_value(None::<Arc<dyn LocalePolicyPort>>);
         assert!(
-            read_enabled_homepage_locales(Some(&withheld), tenant_id)
+            read_enabled_homepage_locales(Some(&host), tenant_id, channel_id, Some("page-channel"))
                 .await
                 .is_err()
         );
-        for invalid in [
-            LocalePolicy {
-                revision: -1,
-                ..policy.clone()
-            },
-            LocalePolicy {
-                locales: vec![entry("en", true, false)],
-                ..policy.clone()
-            },
-            LocalePolicy {
-                locales: vec![entry("en", true, true), entry("en", true, true)],
-                ..policy.clone()
-            },
-            LocalePolicy {
-                locales: vec![entry("en", true, true), entry("fr", true, true)],
-                ..policy.clone()
-            },
-        ] {
-            let selected: Arc<dyn LocalePolicyPort> = Arc::new(LocaleOwner(tenant_id, invalid));
+        assert!(
+            read_enabled_homepage_locales(None, tenant_id, channel_id, None)
+                .await
+                .is_err()
+        );
+        let withheld = host.with_shared_value(None::<SharedChannelLocalePolicyPort>);
+        assert!(
+            read_enabled_homepage_locales(Some(&withheld), tenant_id, channel_id, None)
+                .await
+                .is_err()
+        );
+        let mut inactive = proof.clone();
+        inactive.is_active = false;
+        let mut foreign = proof.clone();
+        foreign.tenant_id = Uuid::new_v4();
+        let mut invalid = proof.clone();
+        invalid.configuration.policy.locales.clear();
+        for invalid in [inactive, foreign, invalid] {
+            let selected: SharedChannelLocalePolicyPort = Arc::new(LocaleOwner(invalid));
             let host = HostRuntimeContext::new(db.clone()).with_shared_value(Some(selected));
             assert!(
-                read_enabled_homepage_locales(Some(&host), tenant_id)
+                read_enabled_homepage_locales(Some(&host), tenant_id, channel_id, None)
                     .await
                     .is_err()
             );

@@ -15,13 +15,11 @@ use crate::model::{
     StorefrontForumCreatedReply, StorefrontForumCreatedTopic,
 };
 
-const CREATE_STOREFRONT_FORUM_TOPIC_MUTATION: &str = "mutation CreateStorefrontForumTopic($tenantId: UUID, $input: CreateForumTopicWithQuotesInput!) { createForumTopicWithQuotes(tenantId: $tenantId, input: $input) { id slug } }";
-const CREATE_STOREFRONT_FORUM_REPLY_MUTATION: &str = "mutation CreateStorefrontForumReply($tenantId: UUID, $topicId: UUID!, $input: CreateForumReplyWithQuotesInput!) { createForumReplyWithQuotes(tenantId: $tenantId, topicId: $topicId, input: $input) { id topicId } }";
+const CREATE_STOREFRONT_FORUM_TOPIC_MUTATION: &str = "mutation CreateStorefrontForumTopic($input: CreateForumTopicWithQuotesInput!) { createForumTopicWithQuotes(input: $input) { id slug } }";
+const CREATE_STOREFRONT_FORUM_REPLY_MUTATION: &str = "mutation CreateStorefrontForumReply($topicId: UUID!, $input: CreateForumReplyWithQuotesInput!) { createForumReplyWithQuotes(topicId: $topicId, input: $input) { id topicId } }";
 
 #[derive(Debug, Serialize)]
 struct CreateTopicVariables {
-    #[serde(rename = "tenantId")]
-    tenant_id: Option<String>,
     input: CreateTopicGraphqlInput,
 }
 
@@ -38,8 +36,6 @@ struct CreateTopicGraphqlInput {
 
 #[derive(Debug, Serialize)]
 struct CreateReplyVariables {
-    #[serde(rename = "tenantId")]
-    tenant_id: Option<String>,
     #[serde(rename = "topicId")]
     topic_id: String,
     input: CreateReplyGraphqlInput,
@@ -124,7 +120,6 @@ pub async fn create_storefront_topic_graphql(
         scope,
         CREATE_STOREFRONT_FORUM_TOPIC_MUTATION,
         CreateTopicVariables {
-            tenant_id: None,
             input: CreateTopicGraphqlInput {
                 locale: draft.locale,
                 category_id: draft.category_id,
@@ -157,7 +152,6 @@ pub async fn create_storefront_reply_graphql(
         scope,
         CREATE_STOREFRONT_FORUM_REPLY_MUTATION,
         CreateReplyVariables {
-            tenant_id: None,
             topic_id: draft.topic_id,
             input: CreateReplyGraphqlInput {
                 locale: draft.locale,

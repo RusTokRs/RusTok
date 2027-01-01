@@ -69,7 +69,7 @@ test('a failed receipt retries only on demand, then succeeds without duplicate w
   let calls = 0;
   const bindings = readBindings(async (options) => {
     assert.equal(options.token, 'token');
-    assert.equal(options.tenantId, 'tenant-id');
+    assert.equal(options.tenantSlug, 'tenant');
     assert.equal(options.topicId, 'topic-a');
     if (++calls === 1) throw new Error('offline');
   });
@@ -165,7 +165,6 @@ test('category failure can be retried through the same tenant-scoped owner read'
   let calls = 0;
   const bindings = categoryBindings(async (options) => {
     assert.deepEqual(options, {
-      tenantId: 'tenant-id',
       tenantSlug: 'tenant',
       token: 'token',
       locale: 'ru',

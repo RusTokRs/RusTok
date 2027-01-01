@@ -119,7 +119,7 @@ DDL, or deployment profiles changed in this investigation.
 | **P2 Product ↔ Flex (profile distinction)** | [Product attached values](../../rustok-product/src/services/catalog/attached_values.rs) use the selected Product read/write ports and Product-local `product_attached_localized_values`; Flex schema read/versioned gRPC ports are used for [catalog projection](../../rustok-product/src/services/catalog/projection.rs) and [refresh](../../rustok-product/src/services/flex_schema_projection.rs). Shared native schema mode deliberately reads the historical Product definition table; projected external mode requires a seeded snapshot. [Configured versioned projection reader](../src/versioned_schema_read.rs) reads selected historical `product_field_definitions` plus the revision table. Two host composition paths construct `FlexAttachedFieldReadService` separately ([HTTP/GraphQL](../../../../apps/server/src/services/commerce_provider_runtime.rs#L790), [event startup](../../../../apps/server/src/services/module_event_dispatcher.rs#L1115)). | **Partial; not a new Product storage migration.** Consolidate selected Flex schema binding (honor explicit provider overrides and absence), preserve native transaction profile and separately test projection freshness/remote mode. [Projection load](../../rustok-product/src/services/flex_schema_projection.rs#L104) and [catalog fallback](../../rustok-product/src/services/catalog/projection.rs#L1562) distinguish shared from projected; reject missing schema authority in profiles that require it rather than silently opening another local reader. Product's direct Flex root remains migration-only. |
 | **Order ↔ Flex (values closed, schema follow-up)** | [Order](../../rustok-order/src/services/order.rs) ordinary and admitted admin paths now use the scoped selected native localized storage port, and Commerce selected composition wires it. No normal/build Flex owner dependency; dev Flex fixtures remain. Historical schema definitions still have a host CRUD adapter, and direct Tenant default-locale SQL is noted in Order's plan. | **Values migrated** at `1921ce4f7e`: 505 successful Rust tests including PostgreSQL; server/SSR compiled. Do not redo Order value cutover. Revisit only shared definition/locale authority and cross-owner lifecycle under the uniform standard. |
 | **P2 Flex ↔ Translation (policy and owner implementation)** | [host registration](../../../../apps/server/src/services/mod.rs#L437) selects neutral `flex/schema_copy`, `flex/standalone_localized_value` and (with Taxonomy) `flex/attached_localized_value`. Translation consumes the shared `rustok-translation-targets` contract, not Flex runtime. Schema and standalone exact owner/progress implementations currently live in host adapters; Category joins concrete Taxonomy calls above. The attached [policy resolver](../src/attached_field_policy.rs#L235) and standalone policy store are root-local types, while the portable attached-policy read trait already exists. | **Neutral cross-owner target contract exists.** Unify selected policy resolution/admission with published read contract where applicable (keep explicit/default provenance, private-by-default classification). Move owner persistence/translation implementation to the correct owner boundary without duplicating neutral target API or inventing an AI-specific API. Category is the only currently registered generic attached Translation donor; do not claim the other five have full Translation value projection support. Verify required owner-specific targets only with real consumers and exact ChangeCursor/revision evidence. |
-| **P2 Flex ↔ Tenant / standalone linked entities** | [standalone SeaORM adapter](../../../../apps/server/src/services/flex_standalone_service.rs) originally read Tenant default_locale directly on its transaction; the [selected Tenant locale transaction](#selected-standalone-tenant-locale-transaction-2027-01-01) now replaces that query. The host also owns standalone CRUD (`FlexStandaloneService` root trait); [create_entry](../../../../apps/server/src/services/flex_standalone_service.rs#L540) persists optional entity_type/entity_id pair after shape checks [standalone.rs](../src/standalone.rs#L127). There is no target owner existence/tenant proof or polymorphic owner FK in that entry create path. | **Locale cutover implemented; linked entities open.** The selected Tenant authority retains same-snapshot semantics. Clarify whether standalone references are merely opaque annotations or authoritative owner links. If authoritative, require selected owner identity/tenant proof and explicit delete/withdrawal semantics; forbid unknown/foreign targets, don't add arbitrary FKs. The source establishes unverified reference storage, not an observed cross-tenant disclosure. Standalone CRUD is currently a native owner/host concern; publish storage-neutral commands only for real backend consumers. |
+| **P2 Flex ↔ Tenant / standalone linked entities** | [standalone SeaORM adapter](../../../../apps/server/src/services/flex_standalone_service.rs) originally read Tenant default_locale directly on its transaction; the [independent operation locale](#independent-standalone-operation-locale-2027-01-01) now replaces that authority. The host also owns standalone CRUD (`FlexStandaloneService` root trait); [create_entry](../../../../apps/server/src/services/flex_standalone_service.rs#L540) persists optional entity_type/entity_id pair after shape checks [standalone.rs](../src/standalone.rs#L127). There is no target owner existence/tenant proof or polymorphic owner FK in that entry create path. | **Locale cutover implemented; linked entities open.** Exact independent locale and physical namespace fences retain same-transaction semantics. Clarify whether standalone references are merely opaque annotations or authoritative owner links. If authoritative, require selected owner identity/tenant proof and explicit delete/withdrawal semantics; forbid unknown/foreign targets, don't add arbitrary FKs. The source establishes unverified reference storage, not an observed cross-tenant disclosure. Standalone CRUD is currently a native owner/host concern; publish storage-neutral commands only for real backend consumers. |
 | **P2/P3 Docs, Events/cache, composition and lifecycle edges** | [Docs manifest](../../rustok-docs/rustok-module.toml) requires `flex`; [Docs implementation plan](../../rustok-docs/docs/implementation-plan.md) DOCS-04 is in progress. No current Docs direct Flex Cargo import or structured database runtime call found. Flex [events](../src/events.rs), [registry events](../src/registry.rs#L150), shared Events/outbox and [host cache reconciliation](../../../../apps/server/src/services/field_definition_cache_reconciliation.rs#L304) already provide event invalidation + durable database generation. Native Flex migrations share the cache singleton/trigger across historical definition tables. Search/SEO and Starter Flex uses are dev fixture migrations; Distribution retains composition/registry and the real Category cleanup above. | **Planned/legitimate edges distinguished.** Docs should use the public schema/standalone contracts when DOCS-04 actually needs them; don't create empty ports now. Keep shared Event envelopes and schema DDL as existing neutral contracts; no duplicate event port per consumer. Review durable generation read/registration as part of owner consolidation. Graph Index/Search/SEO/AI generic-method matches did not establish direct owner runtime calls; native search and translation adapters should remain selected. Generic shared attached tables lack donor FK; explicit hard-delete/tenant-retention coverage belongs to lifecycle verification. User admin delete and Topic deletion are reversible/deactivation, not evidence of a required destructive cleanup. |
 
 ### Verification of this documentation/discovery checkpoint
@@ -203,7 +203,7 @@ remain excluded. No donor is marked conformant solely because Cargo is green.
 | Taxonomy Category | Generic definitions; selected generic Flex storage and selected Taxonomy native identity/revision ports; same cleanup for Product leaf, Blog module and global Category, including disabled Flex data. Direct generic Category deletion refused. Translation uses selected Taxonomy revision/inventory. | SQLite and real PostgreSQL scoped value, rollback, global/module/leaf delete and tombstone scenarios passed; Product/Blog/Taxonomy/Flex server profile compiled; 31 Category hierarchy and presentation/Media regression tests passed. Specialized Flex Translation operations remain owner-composed; shared definition authority and selected Tenant locale are follow-up. |
 | Accounting document | Generic definitions through selected Flex schema transaction authority; owner-local values and selected Accounting read/update/clear/editor port with exact scope, locale and attribution. | 37 native tests and 3 real PostgreSQL cases passed, including definition contention, rollback and immutable journal; locked Flex/Accounting/Digital Keys server profile compiled; shared definition command authority and selected Tenant locale remain follow-up. |
 | Shared definition control plane | Canonical command DTOs and active limit; one historical compatibility implementation; bounded active reads and shared generation fence; [selected administrative directory](#selected-administrative-definition-directory-2027-01-01) including inactive rows. | [Receipt-bound selected create](#selected-receipt-bound-definition-create-2027-01-01), [update/reactivation with CAS](#selected-receipt-bound-definition-update-2027-01-01) and [deactivate/reorder with exact CAS](#selected-receipt-bound-definition-deactivate-and-reorder-2027-01-01) implemented. End-to-end schema-race and full-profile acceptance for all six donors remain separate. |
-| Shared policy, Translation, Tenant | Existing policy read and neutral Translation target contracts; [selected standalone Tenant transaction](#selected-standalone-tenant-locale-transaction-2027-01-01) and registered generic-donor locale admission share the scoped policy validator. | Selected locale authority for historical donor operations, mandatory dynamic language and locale lifecycle acceptance below, uniform policy/read/cleanup lifecycle and standalone link semantics remain open. |
+| Shared policy, Translation, Tenant | Existing policy read and neutral Translation target contracts; [independent standalone operation locale](#independent-standalone-operation-locale-2027-01-01) and registered generic-donor admission validate canonical independent locales. | Selected locale authority for historical donor operations, mandatory dynamic language and locale lifecycle acceptance below, uniform policy/read/cleanup lifecycle and standalone link semantics remain open. |
 | Scaffolding | Explicit headless native --with-flex <Resource> profile, generated owner transaction operations and selected registry/admission/value bindings; default remains Flex-free. | Verify generated reference SQLite/PostgreSQL and selected host. Generic values GraphQL, separate deployment and additional UI scaffolding are optional future profiles only when an actual consumer needs them; no central Flex UI prerequisite. Historical host adapter retirement and Translation lifecycle evidence remain open. No invented registrations. |
 | Final conformity | CodeGraph/source/Cargo inventory baseline and documented standard. | All six actual donors plus appropriate indirect consumers through the second graph pass; refresh complete graph index, update table and source guards, confirm uniform tests. |
 
@@ -225,27 +225,19 @@ actual mounted host admission.
 
 Status: **open**. Scoped owner and PostgreSQL tests already exercise actual
 localized values, exact-locale patches, fallback, rollback and integrity.
-They do not certify a newly installed site language end-to-end. The shared
-historical exact-locale validator currently checks canonical spelling but
-must also be audited against the platform `RuntimeLocale` distinction from
-stored unknown provenance. Accounting's selected contract already enforces
-the runtime type. The host locale middleware and site-language query now use selected Tenant
-locale authority. The shared exact-locale authoring proof uses RuntimeLocale
-and rejects unknown provenance. The [mounted attached authoring admission](#selected-attached-authoring-locale-2027-01-01)
-now checks the selected Tenant policy inside the existing native transaction
-for all six mounted donors; ordinary donor-specific paths and read/projection
-locale policy remain separate. Historical storage inventory remains separate. Keep historical repair/retention separate from
-display and authoring. Complete this matrix before declaring the six donors
-or generated donor conformant. Follow
-the [canonical Tenant language contract](../../../../docs/architecture/i18n.md);
-adding a row or a module translation bundle is not language registration.
+They do not certify the new [Channel-owned language policy](../../../../DECISIONS/2027-01-01-channel-owned-language-policy.md).
+The existing mounted attached and standalone transaction admissions use
+Tenant language authority; retain their failure, rollback and replay evidence
+but migrate their selection to neutral operation context. Shared runtime
+locale validation rejects stored unknown provenance; historical repair and
+retention remain independent of display and authoring.
 
-- Establish two isolated tenants with different language policies; begin with
-  a language absent from their enabled-language projections. Install it
-  through the authorized Tenant command while the server is running. Use a
-  valid script/region locale not special-cased by any client (for example
-  `sr-Latn-RS`); verify policy generation/invalidation and bounded refresh,
-  without a restart. Do not assume transactional cross-replica visibility.
+- Establish two isolated projects and multiple channels in one project with
+  disjoint/overlapping enabled languages and independent defaults. Enable a
+  previously absent script/region locale (for example `sr-Latn-RS`) through
+  the authorized Channel command while running. Verify Channel generation,
+  bounded refresh, and no change to other channels or Tenant identity.
+
 - Exercise all six actual donors (User, Product, Order, Forum Topic, Taxonomy
   Category, Accounting Document) and the generated donor: add definition
   labels/descriptions, create/update/read a localized value via the selected
@@ -254,25 +246,22 @@ adding a row or a module translation bundle is not language registration.
   unchanged, missing translations must not create rows, and owner revisions,
   journal facts and receipts must follow their documented semantics.
 - Change the default and configured fallback, disable and re-enable the new
-  language. Check effective locale and authoring admission against the live
-  Tenant policy, including stale cached policy and an admitted request racing
-  a policy update. Reject malformed, over-width, unknown-provenance and
-  unadmitted exact authoring locales; preserve previously stored translations
-  for authorized retention/repair and demonstrate they are usable again after
-  re-enable. Verify that the other tenant is not affected.
-- Distinguish tenant-wide authoring availability from publication on a selected
-  delivery Channel. The current host `siteLanguageSelection` returns the full
-  Tenant enabled projection/default even with Channel context and only
-  overlays the Channel URL-prefix setting. A separate Channel allowed-locale
-  set/default was not found in the native Channel contract. The new Channel policy implementation and remaining evidence are tracked in the [Channel owner plan](../../rustok-channel/docs/implementation-plan.md#channel-language-policy-gap)
-  and its owning architecture/ADR; complete mounted and all-owner evidence before certifying channel-aware language behavior. The legacy Commerce module-settings URL validator still constructs a Tenant owner from its DB-only API; migrate that separate control-plane caller when the shared definition/locale acceptance round reaches it. Test a Tenant with five locales, three channels exposing one,
-  two and three distinct allowed variants with different defaults, and an
-  additional language enabled only on Tenant. The narrower publication policy
-  must not remove translations or restrict authorized tenant-wide editing.
-- Verify Tenant's enabled-language projection and the same mounted GraphQL
-  operation shapes in both Next and Leptos FFA clients where applicable (no
-  new language-specific client code); verify definition-label and Translation
-  progress inventory where supported. FBA is the backend contract, not UI.
+  language. Check exact channel-scoped authoring against the selected live
+  Channel authority, including stale cache and concurrent mutation. Reject
+  invalid/unknown/disabled locales for fresh scoped authoring; preserve
+  historical stored rows, receipts and authorized cleanup. Check that an
+  independent explicit-locale translation operation does not acquire a
+  publication grant or require a Tenant language whitelist.
+- Verify one-, two- and three-language channels, including an identity
+  absent from the other channels, and prove selected delivery language,
+  default and fallback on real mounted routes. The [Channel owner plan](../../rustok-channel/docs/implementation-plan.md#channel-language-policy-gap)
+  and [platform cutover](../../../../docs/research/fluid-backend-architecture-unified-plan.md#channel-language-ownership-cutover)
+  track remaining implementation. Migrate the separate Commerce URL validator
+  from its DB-only Tenant owner call as part of the same cutover.
+- Verify the selected Channel language projection and mounted GraphQL shapes
+  in both Next and Leptos FFA clients where applicable. Definition-label and
+  Translation progress inventory remain owner-local, without publication
+  authorization inferred from an inventory row.
 - Record real PostgreSQL and runtime/transport test results and any unsupported
   profiles individually in this queue. A green Cargo build, static source
   guard, or a hard-coded existing locale fixture is not acceptance evidence.
@@ -904,6 +893,8 @@ full six-donor behavior and second-round CodeGraph coverage remain separate.
 
 ## Selected standalone Tenant locale transaction (2027-01-01)
 
+Historical intermediate checkpoint, superseded by the independent operation locale below. The Tenant transaction port has been removed.
+
 CodeGraph traced eight consumers of `tenant_default_locale_on`: standalone
 schema and entry list/find/create/update. The SeaORM host adapter now
 consumes the existing `rustok-tenant-ports::TenantLocalePolicyTransactionPort`
@@ -949,6 +940,11 @@ remain separate.
 
 
 ## Selected attached authoring locale (2027-01-01)
+
+Historical checkpoint superseded for independent attached authoring by the
+[Channel language ownership cutover](../../../../docs/research/fluid-backend-architecture-unified-plan.md#channel-language-ownership-cutover).
+The previous Tenant language admission described below no longer authorizes
+mounted attached writes; standalone remains pending.
 
 CodeGraph traced the mounted attached update through
 `FlexAttachedValuesGraphqlAdapter::update_values` and the native Product
@@ -1007,3 +1003,23 @@ and both Category Translation fixtures, standalone Translation policy
 fixture, module-surface target and Product schema projection fixture
 compiled successfully. These server/remote PostgreSQL fixtures were not
 executed locally. No new package, owner-root edge or migration.
+
+
+## Independent standalone operation locale (2027-01-01)
+
+CodeGraph traced all eight former Tenant transaction reads to the standalone
+schema and entry list/find/create/update methods. The root service contract
+takes the canonical `RuntimeLocale` explicitly. REST and GraphQL both pass
+the operation-specific locale or the host presentation preference using
+one shared parser; explicit invalid input is refused. The owner uses that
+locale for the exact translation row and display lookup; it does not use a
+publication whitelist or seed an edit from another locale. Delete remains
+locale-independent. The existing physical namespace and Modules admission,
+read snapshot, schema/entry lock order, translation change journal and
+event transaction remain authoritative. The native detached path now
+explicitly pins the active physical namespace as well.
+After the last consumer migrated, the old Tenant authoring transaction
+trait, native adapter, unused authoring whitelist helper and former
+storefront language adapter/type were removed. Tenant lifecycle and current
+owner language read/CAS remain for the coordinated platform migration.
+Verification is recorded in the unified FBA plan.

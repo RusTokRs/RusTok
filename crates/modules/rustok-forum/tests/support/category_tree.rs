@@ -3,7 +3,7 @@ use rustok_forum::{
     CategoryService, CategoryTreeQuery, ForumError, MAX_FORUM_CATEGORY_TREE_DEPTH,
     MAX_FORUM_CATEGORY_TREE_NODES,
 };
-use sea_orm::{ConnectionTrait, DatabaseConnection, Statement};
+use sea_orm::{ConnectionTrait, DatabaseConnection, Statement, TransactionTrait};
 use uuid::Uuid;
 
 use super::{TestResult, test_error};
@@ -71,7 +71,7 @@ pub async fn exercise_category_tree_read_model(db: &DatabaseConnection) -> TestR
     let foreign_root = seed_category(db, tenant_b, None, 0, "Foreign", "primary", false).await?;
     let tree = service
         .tree(
-            tenant_a,
+            rustok_api::StorageScope::try_from(tenant_a).expect("fixture storage"),
             security.clone(),
             CategoryTreeQuery {
                 locale: Some("ru".to_string()),
@@ -120,7 +120,7 @@ pub async fn exercise_category_tree_read_model(db: &DatabaseConnection) -> TestR
 
     let empty = service
         .tree(
-            Uuid::new_v4(),
+            rustok_api::StorageScope::try_from(Uuid::new_v4()).expect("fixture storage"),
             security.clone(),
             CategoryTreeQuery::default(),
         )
@@ -165,7 +165,8 @@ pub async fn exercise_category_tree_read_model(db: &DatabaseConnection) -> TestR
         .await?;
     let deterministic_fallback = service
         .tree(
-            deterministic_fallback_tenant,
+            rustok_api::StorageScope::try_from(deterministic_fallback_tenant)
+                .expect("fixture storage"),
             security_deterministic,
             CategoryTreeQuery {
                 locale: Some("zh".to_string()),
@@ -192,7 +193,7 @@ pub async fn exercise_category_tree_read_model(db: &DatabaseConnection) -> TestR
     .await?;
     let unbound_error = service
         .tree(
-            unbound_tenant,
+            rustok_api::StorageScope::try_from(unbound_tenant).expect("fixture storage"),
             security.clone(),
             CategoryTreeQuery {
                 locale: Some("en".to_string()),
@@ -208,7 +209,7 @@ pub async fn exercise_category_tree_read_model(db: &DatabaseConnection) -> TestR
         Ok(()) => {
             let depth_error = service
                 .tree(
-                    deep_tenant,
+                    rustok_api::StorageScope::try_from(deep_tenant).expect("fixture storage"),
                     security.clone(),
                     CategoryTreeQuery {
                         locale: Some("en".to_string()),
@@ -233,7 +234,7 @@ pub async fn exercise_category_tree_read_model(db: &DatabaseConnection) -> TestR
     seed_oversized_tree(db, oversized_tenant).await?;
     let size_error = service
         .tree(
-            oversized_tenant,
+            rustok_api::StorageScope::try_from(oversized_tenant).expect("fixture storage"),
             security,
             CategoryTreeQuery {
                 locale: Some("en".to_string()),
@@ -293,15 +294,19 @@ async fn seed_category_without_translation(
     use sea_orm::{ActiveModelTrait, Set};
 
     let category_id = Uuid::new_v4();
-    let cat_model = forum_category::ActiveModel {
-        id: Set(category_id),
-        tenant_id: Set(tenant_id),
-        moderated: Set(false),
-        topic_count: Set(0),
-        reply_count: Set(0),
-        ..Default::default()
-    };
-    cat_model.insert(db).await?;
+    let category_tx = db.begin().await?;
+    rustok_api::StorageScope::try_from(tenant_id)?
+        .insert_on::<forum_category::Entity>(
+            &category_tx,
+            [forum_category::Model {
+                id: category_id,
+                moderated: false,
+                topic_count: 0,
+                reply_count: 0,
+            }],
+        )
+        .await?;
+    category_tx.commit().await?;
 
     let term = taxonomy_term::ActiveModel {
         id: Set(category_id),

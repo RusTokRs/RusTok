@@ -177,7 +177,7 @@ async fn inherited_authenticated_categories_filter_before_storefront_pagination(
 
     ForumCategoryVisibilityPolicyService::new(db.clone())
         .set(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             restricted_parent,
             admin,
             SetForumCategoryVisibilityPolicyInput {

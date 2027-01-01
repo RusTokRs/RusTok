@@ -254,6 +254,8 @@ pub struct CartStorefrontAddLineItemRequest {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CartContextUpdateRequest {
     pub cart_id: Uuid,
+    /// Revision of the owner default observed before repricing a reset.
+    pub expected_default_locale_revision: Option<i64>,
     pub input: UpdateCartContextInput,
     pub pricing_context: crate::CartPricingContextGuard,
     pub pricing: crate::CartContextPricing,

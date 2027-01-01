@@ -111,4 +111,23 @@ hasAll(central, ['| `seo` |', 'crates/modules/rustok-seo/contracts/seo-fba-regis
 const unified = read('docs/research/fluid-backend-architecture-unified-plan.md');
 hasAll(unified, ['`seo`', 'MediaAssetReadPort', 'seo-fba-registry.json', 'media asset UUIDs'], 'unified plan');
 
-console.log('[verify-seo-fba] seo FBA media consumer metadata and static evidence are consistent');
+// Delivery language is request-local and neutral; no new Tenant/Channel runtime
+// or port dependency is needed to consume the host-selected policy.
+if (/^rustok-(tenant|channel)(-ports)?\s*=|"dep:rustok-(tenant|channel)(-ports)?"/m.test(seoCargo)) fail('SEO must consume neutral publication admission');
+hasAll(targets, ['pub publication: Option<rustok_api::SiteLocaleAdmission>'], 'SEO request-local publication contract');
+const routing = read('crates/modules/rustok-seo/src/services/routing.rs');
+hasAll(routing, ['admission.matches_request(request)', 'service.publication = Some(admission.clone())',
+  'SEO publication language unavailable', '.exact_candidates(&state.effective_locale)'], 'SEO scoped route and explicit overlay');
+hasAll(seoTargets, ['self.admit_target_record(scope, locale, record)', '.exact_candidates(locale)', 'policy.admits(&alternate.locale)'], 'SEO public response guard');
+for (const entry of [
+  'crates/modules/rustok-seo/src/controllers/mod.rs',
+  'crates/modules/rustok-seo/src/graphql/mod.rs',
+  'apps/storefront/src/shared/context/seo_page_context_native_server_adapter.rs',
+]) {
+  const source = read(entry);
+  hasAll(source, ['SiteLocaleAdmission', '.resolve_page_context_for_request('], entry);
+  if (source.includes('.resolve_page_context_for_channel(')) fail(`${entry} uses slug-only public delivery`);
+}
+const pagesSeo = read('crates/modules/rustok-pages/src/seo_targets.rs');
+hasAll(pagesSeo, ['publication_for_route', 'RoutePublication::Unavailable => return Ok(None)', 'from_delivery_admission', 'with_publication_locales'], 'Pages selected SEO provider');
+console.log('[verify-seo-fba] SEO media and request-scoped publication boundaries verified');

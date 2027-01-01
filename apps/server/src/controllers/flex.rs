@@ -23,17 +23,36 @@ use flex::rest::{
     FlexSchemaResponse, UpdateFlexEntryRequest, UpdateFlexSchemaRequest,
 };
 
+#[derive(serde::Deserialize)]
+struct StandaloneLocaleQuery {
+    locale: Option<String>,
+}
+
+struct StandaloneOperationLocale(rustok_api::RuntimeLocale);
+
+impl<S: Send + Sync> axum::extract::FromRequestParts<S> for StandaloneOperationLocale {
+    type Rejection = crate::error::Error;
+
+    async fn from_request_parts(parts: &mut axum::http::request::Parts, state: &S) -> Result<Self> {
+        use axum::extract::Query;
+        let Query(query) = Query::<StandaloneLocaleQuery>::from_request_parts(parts, state)
+            .await
+            .map_err(|_| crate::error::Error::BadRequest("Invalid Flex locale query".into()))?;
+        let presentation = parts
+            .extensions
+            .get::<rustok_api::ResolvedRequestLocale>()
+            .map(|locale| locale.effective_locale.as_str());
+        flex::standalone_operation_locale(query.locale.as_deref(), presentation)
+            .map(Self)
+            .map_err(map_flex_rest_error)
+    }
+}
+
 fn standalone_service(ctx: &ServerRuntimeContext) -> FlexStandaloneSeaOrmService {
     FlexStandaloneSeaOrmService::new_governed(
         ctx.db_clone(),
         std::sync::Arc::new(transactional_event_bus_from_context(ctx)),
         ctx.shared_get::<rustok_core::ModuleRegistry>(),
-        ctx.shared_get::<Option<
-            rustok_tenant_ports::SharedTenantLocalePolicyTransactionPort<
-                sea_orm::DatabaseTransaction,
-            >,
-        >>()
-        .unwrap_or_else(|| ctx.shared_get()),
     )
 }
 
@@ -42,6 +61,7 @@ fn standalone_service(ctx: &ServerRuntimeContext) -> FlexStandaloneSeaOrmService
     path = "/api/v1/flex/schemas",
     tag = "flex",
     security(("bearer_auth" = [])),
+    params(("locale" = Option<String>, Query, description = "Exact standalone translation locale; defaults to the admitted presentation locale")),
     responses(
         (status = 200, description = "List standalone Flex schemas", body = [FlexSchemaResponse]),
         (status = 401, description = "Unauthorized"),
@@ -51,12 +71,13 @@ fn standalone_service(ctx: &ServerRuntimeContext) -> FlexStandaloneSeaOrmService
 async fn list_schemas(
     State(ctx): State<ServerRuntimeContext>,
     CurrentTenant(tenant): CurrentTenant,
+    StandaloneOperationLocale(locale): StandaloneOperationLocale,
     RequireFlexSchemasList(_user): RequireFlexSchemasList,
 ) -> Result<Json<Vec<FlexSchemaResponse>>> {
     tracing::debug!(tenant_id = %tenant.id, "Handling list Flex schemas request");
     require_flex_module(&ctx, tenant.id).await?;
     let service = standalone_service(&ctx);
-    let rows = flex::list_schemas(&service, tenant.id)
+    let rows = flex::list_schemas(&service, tenant.id, &locale)
         .await
         .map_err(map_flex_rest_error)?;
     Ok(Json(
@@ -69,7 +90,7 @@ async fn list_schemas(
     path = "/api/v1/flex/schemas/{schema_id}",
     tag = "flex",
     security(("bearer_auth" = [])),
-    params(("schema_id" = Uuid, Path, description = "Standalone Flex schema ID")),
+    params(("locale" = Option<String>, Query, description = "Exact standalone translation locale; defaults to the admitted presentation locale"), ("schema_id" = Uuid, Path, description = "Standalone Flex schema ID")),
     responses(
         (status = 200, description = "Standalone Flex schema", body = FlexSchemaResponse),
         (status = 401, description = "Unauthorized"),
@@ -80,6 +101,7 @@ async fn list_schemas(
 async fn get_schema(
     State(ctx): State<ServerRuntimeContext>,
     CurrentTenant(tenant): CurrentTenant,
+    StandaloneOperationLocale(locale): StandaloneOperationLocale,
     RequireFlexSchemasRead(_user): RequireFlexSchemasRead,
     Path(schema_id): Path<Uuid>,
 ) -> Result<Json<FlexSchemaResponse>> {
@@ -90,7 +112,7 @@ async fn get_schema(
     );
     require_flex_module(&ctx, tenant.id).await?;
     let service = standalone_service(&ctx);
-    let row = flex::find_schema(&service, tenant.id, schema_id)
+    let row = flex::find_schema(&service, tenant.id, &locale, schema_id)
         .await
         .map_err(map_flex_rest_error)?
         .ok_or(crate::error::Error::NotFound)?;
@@ -103,6 +125,7 @@ async fn get_schema(
     tag = "flex",
     security(("bearer_auth" = [])),
     request_body = CreateFlexSchemaRequest,
+    params(("locale" = Option<String>, Query, description = "Exact standalone translation locale; defaults to the admitted presentation locale")),
     responses(
         (status = 200, description = "Created standalone Flex schema", body = FlexSchemaResponse),
         (status = 401, description = "Unauthorized"),
@@ -112,6 +135,7 @@ async fn get_schema(
 async fn create_schema(
     State(ctx): State<ServerRuntimeContext>,
     CurrentTenant(tenant): CurrentTenant,
+    StandaloneOperationLocale(locale): StandaloneOperationLocale,
     RequireFlexSchemasCreate(user): RequireFlexSchemasCreate,
     Json(input): Json<CreateFlexSchemaRequest>,
 ) -> Result<Json<FlexSchemaResponse>> {
@@ -125,6 +149,7 @@ async fn create_schema(
     let row = flex::create_schema(
         &service,
         tenant.id,
+        &locale,
         Some(user.user.id),
         input.into_command().map_err(map_flex_config_parse_error)?,
     )
@@ -139,7 +164,7 @@ async fn create_schema(
     path = "/api/v1/flex/schemas/{schema_id}",
     tag = "flex",
     security(("bearer_auth" = [])),
-    params(("schema_id" = Uuid, Path, description = "Standalone Flex schema ID")),
+    params(("locale" = Option<String>, Query, description = "Exact standalone translation locale; defaults to the admitted presentation locale"), ("schema_id" = Uuid, Path, description = "Standalone Flex schema ID")),
     request_body = UpdateFlexSchemaRequest,
     responses(
         (status = 200, description = "Updated standalone Flex schema", body = FlexSchemaResponse),
@@ -151,6 +176,7 @@ async fn create_schema(
 async fn update_schema(
     State(ctx): State<ServerRuntimeContext>,
     CurrentTenant(tenant): CurrentTenant,
+    StandaloneOperationLocale(locale): StandaloneOperationLocale,
     RequireFlexSchemasUpdate(user): RequireFlexSchemasUpdate,
     Path(schema_id): Path<Uuid>,
     Json(input): Json<UpdateFlexSchemaRequest>,
@@ -165,6 +191,7 @@ async fn update_schema(
     let row = flex::update_schema(
         &service,
         tenant.id,
+        &locale,
         Some(user.user.id),
         schema_id,
         input.into_command().map_err(map_flex_config_parse_error)?,
@@ -213,7 +240,7 @@ async fn delete_schema(
     path = "/api/v1/flex/schemas/{schema_id}/entries",
     tag = "flex",
     security(("bearer_auth" = [])),
-    params(("schema_id" = Uuid, Path, description = "Standalone Flex schema ID")),
+    params(("locale" = Option<String>, Query, description = "Exact standalone translation locale; defaults to the admitted presentation locale"), ("schema_id" = Uuid, Path, description = "Standalone Flex schema ID")),
     responses(
         (status = 200, description = "List standalone Flex entries", body = [FlexEntryResponse]),
         (status = 401, description = "Unauthorized"),
@@ -223,6 +250,7 @@ async fn delete_schema(
 async fn list_entries(
     State(ctx): State<ServerRuntimeContext>,
     CurrentTenant(tenant): CurrentTenant,
+    StandaloneOperationLocale(locale): StandaloneOperationLocale,
     RequireFlexEntriesList(_user): RequireFlexEntriesList,
     Path(schema_id): Path<Uuid>,
 ) -> Result<Json<Vec<FlexEntryResponse>>> {
@@ -233,7 +261,7 @@ async fn list_entries(
     );
     require_flex_module(&ctx, tenant.id).await?;
     let service = standalone_service(&ctx);
-    let rows = flex::list_entries(&service, tenant.id, schema_id)
+    let rows = flex::list_entries(&service, tenant.id, &locale, schema_id)
         .await
         .map_err(map_flex_rest_error)?;
     Ok(Json(
@@ -246,7 +274,7 @@ async fn list_entries(
     path = "/api/v1/flex/schemas/{schema_id}/entries/{entry_id}",
     tag = "flex",
     security(("bearer_auth" = [])),
-    params(
+    params(("locale" = Option<String>, Query, description = "Exact standalone translation locale; defaults to the admitted presentation locale"),
         ("schema_id" = Uuid, Path, description = "Standalone Flex schema ID"),
         ("entry_id" = Uuid, Path, description = "Standalone Flex entry ID")
     ),
@@ -260,6 +288,7 @@ async fn list_entries(
 async fn get_entry(
     State(ctx): State<ServerRuntimeContext>,
     CurrentTenant(tenant): CurrentTenant,
+    StandaloneOperationLocale(locale): StandaloneOperationLocale,
     RequireFlexEntriesRead(_user): RequireFlexEntriesRead,
     Path((schema_id, entry_id)): Path<(Uuid, Uuid)>,
 ) -> Result<Json<FlexEntryResponse>> {
@@ -271,7 +300,7 @@ async fn get_entry(
     );
     require_flex_module(&ctx, tenant.id).await?;
     let service = standalone_service(&ctx);
-    let row = flex::find_entry(&service, tenant.id, schema_id, entry_id)
+    let row = flex::find_entry(&service, tenant.id, &locale, schema_id, entry_id)
         .await
         .map_err(map_flex_rest_error)?
         .ok_or(crate::error::Error::NotFound)?;
@@ -283,7 +312,7 @@ async fn get_entry(
     path = "/api/v1/flex/schemas/{schema_id}/entries",
     tag = "flex",
     security(("bearer_auth" = [])),
-    params(("schema_id" = Uuid, Path, description = "Standalone Flex schema ID")),
+    params(("locale" = Option<String>, Query, description = "Exact standalone translation locale; defaults to the admitted presentation locale"), ("schema_id" = Uuid, Path, description = "Standalone Flex schema ID")),
     request_body = CreateFlexEntryRequest,
     responses(
         (status = 200, description = "Created standalone Flex entry", body = FlexEntryResponse),
@@ -294,6 +323,7 @@ async fn get_entry(
 async fn create_entry(
     State(ctx): State<ServerRuntimeContext>,
     CurrentTenant(tenant): CurrentTenant,
+    StandaloneOperationLocale(locale): StandaloneOperationLocale,
     RequireFlexEntriesCreate(user): RequireFlexEntriesCreate,
     Path(schema_id): Path<Uuid>,
     Json(input): Json<CreateFlexEntryRequest>,
@@ -308,6 +338,7 @@ async fn create_entry(
     let row = flex::create_entry(
         &service,
         tenant.id,
+        &locale,
         Some(user.user.id),
         input.into_command(schema_id),
     )
@@ -322,7 +353,7 @@ async fn create_entry(
     path = "/api/v1/flex/schemas/{schema_id}/entries/{entry_id}",
     tag = "flex",
     security(("bearer_auth" = [])),
-    params(
+    params(("locale" = Option<String>, Query, description = "Exact standalone translation locale; defaults to the admitted presentation locale"),
         ("schema_id" = Uuid, Path, description = "Standalone Flex schema ID"),
         ("entry_id" = Uuid, Path, description = "Standalone Flex entry ID")
     ),
@@ -337,6 +368,7 @@ async fn create_entry(
 async fn update_entry(
     State(ctx): State<ServerRuntimeContext>,
     CurrentTenant(tenant): CurrentTenant,
+    StandaloneOperationLocale(locale): StandaloneOperationLocale,
     RequireFlexEntriesUpdate(user): RequireFlexEntriesUpdate,
     Path((schema_id, entry_id)): Path<(Uuid, Uuid)>,
     Json(input): Json<UpdateFlexEntryRequest>,
@@ -352,6 +384,7 @@ async fn update_entry(
     let row = flex::update_entry(
         &service,
         tenant.id,
+        &locale,
         Some(user.user.id),
         schema_id,
         entry_id,
@@ -550,6 +583,9 @@ mod tests {
             db.clone(),
             crate::common::settings::RustokSettings::default(),
         );
+        ctx.shared_insert::<std::sync::Arc<dyn rustok_core::events::EventTransport>>(
+            std::sync::Arc::new(rustok_outbox::OutboxTransport::new(db.clone())),
+        );
         let host =
             HostRuntimeContext::new(db).with_shared_value(SharedModuleEffectivePolicyReader(
                 std::sync::Arc::new(TestPolicy { tenant_id, enabled }),
@@ -680,6 +716,7 @@ mod tests {
         let error = list_schemas(
             State(ctx),
             CurrentTenant(tenant_ctx),
+            StandaloneOperationLocale(rustok_api::RuntimeLocale::new("en").unwrap()),
             RequireFlexSchemasList(current_user(tenant.id)),
         )
         .await
@@ -729,9 +766,25 @@ mod tests {
         let ctx = test_runtime_context(db.clone(), tenant.id, Some(true));
         seed_flex_write_policy(&db).await;
 
+        use axum::extract::FromRequestParts;
+        let mut http = axum::http::Request::builder()
+            .uri("/api/v1/flex/schemas?locale=sr_latn_rs")
+            .body(())
+            .unwrap();
+        http.extensions_mut()
+            .insert(rustok_api::ResolvedRequestLocale {
+                requested_locale: Some("en".into()),
+                effective_locale: "en".into(),
+            });
+        let (mut parts, _) = http.into_parts();
+        let explicit = StandaloneOperationLocale::from_request_parts(&mut parts, &ctx)
+            .await
+            .unwrap();
+        assert_eq!(explicit.0.as_str(), "sr-Latn-RS");
         let Json(created_schema) = create_schema(
             State(ctx.clone()),
             CurrentTenant(tenant_ctx.clone()),
+            explicit,
             RequireFlexSchemasCreate(current_user(tenant.id)),
             Json(CreateFlexSchemaRequest {
                 slug: "landing_page".to_string(),
@@ -755,6 +808,7 @@ mod tests {
         let Json(listed_schemas) = list_schemas(
             State(ctx.clone()),
             CurrentTenant(tenant_ctx.clone()),
+            StandaloneOperationLocale(rustok_api::RuntimeLocale::new("sr-Latn-RS").unwrap()),
             RequireFlexSchemasList(current_user(tenant.id)),
         )
         .await
@@ -765,6 +819,7 @@ mod tests {
         let Json(updated_schema) = update_schema(
             State(ctx.clone()),
             CurrentTenant(tenant_ctx.clone()),
+            StandaloneOperationLocale(rustok_api::RuntimeLocale::new("sr-Latn-RS").unwrap()),
             RequireFlexSchemasUpdate(current_user(tenant.id)),
             Path(created_schema.id),
             Json(UpdateFlexSchemaRequest {
@@ -784,6 +839,7 @@ mod tests {
         let Json(created_entry) = create_entry(
             State(ctx.clone()),
             CurrentTenant(tenant_ctx.clone()),
+            StandaloneOperationLocale(rustok_api::RuntimeLocale::new("sr-Latn-RS").unwrap()),
             RequireFlexEntriesCreate(current_user(tenant.id)),
             Path(created_schema.id),
             Json(CreateFlexEntryRequest {
@@ -816,6 +872,7 @@ mod tests {
         let denied = update_entry(
             State(ctx.clone()),
             CurrentTenant(tenant_ctx.clone()),
+            StandaloneOperationLocale(rustok_api::RuntimeLocale::new("sr-Latn-RS").unwrap()),
             RequireFlexEntriesUpdate(current_user(tenant.id)),
             Path((created_schema.id, created_entry.id)),
             Json(UpdateFlexEntryRequest {
@@ -846,6 +903,7 @@ mod tests {
         let Json(updated_entry) = update_entry(
             State(ctx.clone()),
             CurrentTenant(tenant_ctx.clone()),
+            StandaloneOperationLocale(rustok_api::RuntimeLocale::new("sr-Latn-RS").unwrap()),
             RequireFlexEntriesUpdate(current_user(tenant.id)),
             Path((created_schema.id, created_entry.id)),
             Json(UpdateFlexEntryRequest {
@@ -865,6 +923,7 @@ mod tests {
         let Json(listed_entries) = list_entries(
             State(ctx.clone()),
             CurrentTenant(tenant_ctx.clone()),
+            StandaloneOperationLocale(rustok_api::RuntimeLocale::new("sr-Latn-RS").unwrap()),
             RequireFlexEntriesList(current_user(tenant.id)),
             Path(created_schema.id),
         )
@@ -876,6 +935,7 @@ mod tests {
         let Json(fetched_entry) = get_entry(
             State(ctx.clone()),
             CurrentTenant(tenant_ctx.clone()),
+            StandaloneOperationLocale(rustok_api::RuntimeLocale::new("sr-Latn-RS").unwrap()),
             RequireFlexEntriesRead(current_user(tenant.id)),
             Path((created_schema.id, created_entry.id)),
         )
@@ -886,6 +946,72 @@ mod tests {
             fetched_entry.data,
             json!({"slug": "landing", "title": "Здравствуйте"})
         );
+
+        // The same governed owner receives explicit GraphQL locale independently
+        // of the admitted presentation language and project default.
+        use async_graphql::{EmptySubscription, Schema};
+        use flex::graphql::{FlexGraphqlRuntime, FlexMutation, FlexQuery};
+        let host = ctx
+            .shared_get::<crate::services::host_runtime::SharedHostRuntimeContext>()
+            .unwrap()
+            .0;
+        let gql = Schema::build(FlexQuery, FlexMutation, EmptySubscription)
+            .data(FlexGraphqlRuntime::new(
+                std::sync::Arc::new(standalone_service(&ctx)),
+                db.clone(),
+                flex::FieldDefRegistry::new(),
+                std::sync::Arc::new(
+                    crate::services::field_definition_cache::FieldDefinitionCache::new(),
+                ),
+                std::sync::Arc::new(
+                    crate::services::flex_attached_values::FlexAttachedValuesGraphqlAdapter::new(
+                        db.clone(),
+                    ),
+                ),
+            ))
+            .data(rustok_api::graphql::GraphqlRuntimeInputs::new(host))
+            .data(tenant_ctx.clone())
+            .data(rustok_api::AuthContext {
+                user_id: user.user.id,
+                tenant_id: tenant.id,
+                session_id: Uuid::new_v4(),
+                permissions: vec![
+                    Permission::FLEX_SCHEMAS_READ,
+                    Permission::FLEX_SCHEMAS_UPDATE,
+                ],
+                client_id: None,
+                scopes: vec![],
+                grant_type: "direct".into(),
+            })
+            .data(rustok_api::RequestContext {
+                tenant_id: tenant.id,
+                user_id: Some(user.user.id),
+                correlation_id: "flex-language-test".into(),
+                channel_id: None,
+                channel_slug: None,
+                channel_resolution_source: None,
+                locale: "en".into(),
+            })
+            .finish();
+        let response = gql.execute(format!(r#"mutation {{ updateFlexSchema(id: "{}", locale: "fr", input: {{name: "French schema"}}) {{ name }} }}"#, created_schema.id)).await;
+        assert!(response.errors.is_empty(), "{:?}", response.errors);
+        assert_eq!(
+            response.data.into_json().unwrap()["updateFlexSchema"]["name"],
+            "French schema"
+        );
+        let original = gql
+            .execute(format!(
+                r#"{{ flexSchema(id: "{}", locale: "sr-Latn-RS") {{ name }} }}"#,
+                created_schema.id
+            ))
+            .await;
+        assert!(original.errors.is_empty(), "{:?}", original.errors);
+        assert_eq!(
+            original.data.into_json().unwrap()["flexSchema"]["name"],
+            "Лендинг 2"
+        );
+        let refused = gql.execute(format!(r#"mutation {{ updateFlexSchema(id: "{}", locale: "und", input: {{name: "Invalid"}}) {{ name }} }}"#, created_schema.id)).await;
+        assert!(!refused.errors.is_empty());
 
         let Json(delete_entry_response) = delete_entry(
             State(ctx.clone()),
@@ -934,6 +1060,7 @@ mod tests {
         let error = create_schema(
             State(ctx),
             CurrentTenant(tenant_context(&tenant)),
+            StandaloneOperationLocale(rustok_api::RuntimeLocale::new("en").unwrap()),
             RequireFlexSchemasCreate(current_user(tenant.id)),
             Json(CreateFlexSchemaRequest {
                 slug: "broken".to_string(),

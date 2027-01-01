@@ -23,16 +23,20 @@
 `rustok-channel` owns the canonical channel model and resolution pipeline for RusToK delivery surfaces **within an already admitted tenant**.
 
 [Tenant](../rustok-tenant/README.md) owns the isolated multi-user workspace,
-its identity, activation and locale policy. Channel owns an optional revisioned publication
-locale subset/default; the selected Tenant policy remains the authoring set.
-See [publication language ADR](../../../DECISIONS/2026-12-25-channel-language-policy.md). A Channel is not a tenant, user
+identity and activation. Channel owns its independent language set, default
+and fallback under the [accepted language ADR](../../../DECISIONS/2027-01-01-channel-owned-language-policy.md).
+The native policy owner now persists explicit configurations and replaces
+them by revision without Tenant language admission. Inheritance is removed;
+existing rows require the owner materialization migration. HTTP and WebSocket delivery now select Channel before language-policy
+admission. Independent authoring and remaining application bindings still
+need cutover. A Channel is not a tenant, user
 membership, authorization principal or deployment boundary. The host admits
 the tenant first, resolves tenant-scoped authentication and only then resolves
 a Channel. Channel selectors (including target hosts) cannot establish or
 switch the tenant, and a missing Channel does not invalidate a valid tenant.
 The two modules have separate runtime contracts and storage; the Channel's
-tenant foreign keys and read-only default-locale fallback are dependencies on
-the existing tenant namespace, not ownership of Tenant state. The host rejects
+tenant foreign keys preserve the existing isolated namespace. Independent name inventory no longer queries the namespace's recorded
+Tenant default locale. The host rejects
 Channel headers configured as Tenant header selectors and clears pre-existing
 Channel context before resolving a request. The host also rejects Auth
 admission or Auth context from a different tenant before deriving OAuth routing
@@ -238,11 +242,12 @@ owned by the tenant-scoped `channel_translations` and
 `channel_resolution_policy_set_translations` tables. A create or rename writes
 one locale in the same transaction as the owner change; the other translations
 are unchanged. REST and native admin obtain that locale from the host, never
-the request body. Name reads try the requested locale, the tenant default, the
-platform fallback, then a deterministic available locale. Host-facing Channel
-reads use the same tenant locale snapshot in HTTP, GraphQL handshakes, and
-admin; the site default does not change just because the request selects
-another language. If none are available
+the request body. Name reads try the requested locale, the supplied presentation
+fallback, then a deterministic available locale using the shared resolver.
+Detached provisioning and name display use the neutral platform presentation
+seed when no host locale is supplied. This does not grant publication.
+Host-facing delivery reads use the admitted Channel snapshot; independent
+admin presentation context still awaits the host-wide authoring cutover. If none are available
 the read displays the stable slug. Runtime never uses storage-only `und` as a
 locale fallback.
 

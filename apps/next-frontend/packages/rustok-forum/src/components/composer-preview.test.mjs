@@ -71,7 +71,6 @@ async function submitHarness(mode, transport) {
     parseComposerTags,
     isCurrentViewer: () => true,
     getClientAuth: () => ({ token: 'signed', tenant: 'shop' }),
-    tenantId: 'tenant',
     tenantSlug: 'shop',
     locale: 'en',
     selectedCategoryId: 'category',

@@ -40,6 +40,7 @@ Leptos admin UI package for the `rustok-forum` module.
 - `admin/src/transport/topic_slug_rename_graphql_adapter.rs` loads bounded localized topic candidates and sends `renameForumTopicSlug(topicId, input)` with the authenticated request.
 - Category create and update send `createForumCategory(input)` and `updateForumCategory(id, input)` through the authenticated GraphQL transport. The backend binds storage and returns the saved category projection.
 - Category archive, restore and delete send the category ID through the same authenticated transport. The backend binds storage and applies the action to the complete subtree.
+- Category drag-and-drop uses `moveForumCategory(categoryId, input)`. The shared transport supplies authentication and the owner applies the placement to the admitted tree.
 - `admin/src/transport/topic_split_graphql_adapter.rs` composes `splitForumTopicReplies` and bounded candidate/reply reads without owner policy.
 - `admin/src/transport/topic_reply_range_graphql_adapter.rs` composes `moveForumTopicReplyRange` without inferring owner positions or reading audit state.
 - `admin/src/i18n.rs` declares the package catalog and the bound-argument resolvers

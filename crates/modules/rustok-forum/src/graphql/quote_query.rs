@@ -1,7 +1,6 @@
 use async_graphql::{Context, Object, Result, SimpleObject};
 use rustok_api::{
-    AuthContext, Permission, RequestContext, TenantContext, graphql::require_module_enabled,
-    normalize_locale_tag,
+    AuthContext, Permission, RequestContext, graphql::require_module_enabled, normalize_locale_tag,
 };
 use rustok_core::security_context_from_access_token;
 use sea_orm::DatabaseConnection;
@@ -56,7 +55,6 @@ impl ForumQuoteContentQuery {
     async fn forum_quote_content(
         &self,
         ctx: &Context<'_>,
-        tenant_id: Option<Uuid>,
         target_kind: GqlForumQuoteTargetKind,
         target_id: Uuid,
         revision_id: String,
@@ -64,8 +62,8 @@ impl ForumQuoteContentQuery {
     ) -> Result<Option<GqlForumQuoteContent>> {
         require_module_enabled(ctx, MODULE_SLUG).await?;
         let db = ctx.data::<DatabaseConnection>()?;
-        let tenant = ctx.data::<TenantContext>()?;
-        let tenant_id = super::resolve_tenant_scope(tenant, tenant_id)?;
+        let (storage, _) = rustok_api::StorageScope::graphql(ctx, None)?;
+        let tenant_id = storage.for_adapter();
         let revision_id = parse_quote_revision_id(&revision_id)?;
         let locale = normalize_locale_tag(&locale)
             .ok_or_else(|| crate::ForumError::Validation("Invalid quote content locale".into()))?;
@@ -119,7 +117,6 @@ impl ForumQuoteContentQuery {
     async fn forum_quote_content_owner(
         &self,
         ctx: &Context<'_>,
-        tenant_id: Option<Uuid>,
         target_kind: GqlForumQuoteTargetKind,
         target_id: Uuid,
         revision_id: String,
@@ -127,8 +124,8 @@ impl ForumQuoteContentQuery {
     ) -> Result<Option<GqlForumQuoteContent>> {
         require_module_enabled(ctx, MODULE_SLUG).await?;
         let db = ctx.data::<DatabaseConnection>()?;
-        let tenant = ctx.data::<TenantContext>()?;
-        let tenant_id = super::resolve_tenant_scope(tenant, tenant_id)?;
+        let (storage, _) = rustok_api::StorageScope::graphql(ctx, None)?;
+        let tenant_id = storage.for_adapter();
         let target = content_target(target_kind, target_id);
         let auth = match target_kind {
             GqlForumQuoteTargetKind::Topic => super::require_forum_permission(

@@ -2,14 +2,18 @@
 
 `rustok-cart` is the default cart submodule of the `ecommerce` family.
 
-Line-item title fallback uses the selected Tenant locale transaction
-contract on the same Cart read snapshot or existing write transaction.
-Creation, contextual locale changes, checkout preparation and both title
-writers admit the exact enabled runtime locale under the Tenant authoring
-fence before Cart effects. A withdrawn or invalid policy cannot invent a
-default. The committed response is materialized inside the Cart transaction;
-a refused provider or failed response rolls the mutation back. Retained
-historical titles and locale-independent lifecycle cleanup are not erased.
+Cart uses the selected portable Channel locale transaction contract for
+channel-scoped language admission and active display. Fresh creation
+materializes the exact admitted locale (the Channel default only when omitted)
+in the Cart pricing scope before pricing. Existing-cart writes admit the
+physical namespace first, observe and pin the Channel policy, then verify the
+same Channel identity under the Cart lock. Context/checkout price adoption
+requires the exact normalized locale; an absent or disabled language cannot
+be replaced after a quote. Independent authoring uses explicit canonical
+language or the neutral presentation seed, without a publication grant.
+Retained checkout and lifecycle projections use saved locale/title data;
+they do not reacquire publication authority. Response construction and
+rollback remain on the original transaction.
 
 ## Purpose
 
@@ -30,7 +34,7 @@ historical titles and locale-independent lifecycle cleanup are not erased.
 
 - the module does not depend on the `rustok-commerce` umbrella to avoid creating a cycle;
 - product/variant references in the cart are stored as snapshot references, not as mandatory cross-module foreign keys;
-- cart stores a snapshot of storefront context, but does not own region/locale policy: Tenant owns language enablement and the host selects its transaction contract; Commerce orchestrates cross-owner operations;
+- cart stores a snapshot of storefront context, but does not own region/locale policy: Channel owns language enablement under the [accepted decision](../../../../DECISIONS/2027-01-01-channel-owned-language-policy.md); the selected Channel transaction participant uses the same Cart transaction and a separate active namespace fence. Commerce orchestrates cross-owner operations; general storefront language selection is still undergoing cutover;
 - GraphQL and REST transport still remain behind the `rustok-commerce` facade;
 - storefront cart UI now lives inside the module itself and does not return cart ownership back to the host or umbrella UI.
 

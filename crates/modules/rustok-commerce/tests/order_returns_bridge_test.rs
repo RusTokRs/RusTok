@@ -82,11 +82,21 @@ async fn commerce_test_schema_supports_order_returns_filters() {
     support::ensure_commerce_schema(&db).await;
 
     let tenant_id = Uuid::new_v4();
+    rustok_test_host::insert_project(
+        &db,
+        tenant_id,
+        "Order fixture",
+        &format!("order-{tenant_id}"),
+        "en",
+        None,
+    )
+    .await
+    .unwrap();
     let actor_id = Uuid::new_v4();
     let service = OrderService::new(db.clone(), mock_non_durable_event_bus()).with_native_runtime(
         Some(rustok_order::OrderServiceRuntime::new(
             None,
-            Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+            Some(rustok_test_utils::locale_policy::fixture_channel_locale_policy()),
         )),
     );
 
@@ -161,11 +171,21 @@ async fn commerce_order_returns_listing_ignores_blank_status_filter() {
     support::ensure_commerce_schema(&db).await;
 
     let tenant_id = Uuid::new_v4();
+    rustok_test_host::insert_project(
+        &db,
+        tenant_id,
+        "Order fixture",
+        &format!("order-{tenant_id}"),
+        "en",
+        None,
+    )
+    .await
+    .unwrap();
     let actor_id = Uuid::new_v4();
     let service = OrderService::new(db.clone(), mock_non_durable_event_bus()).with_native_runtime(
         Some(rustok_order::OrderServiceRuntime::new(
             None,
-            Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+            Some(rustok_test_utils::locale_policy::fixture_channel_locale_policy()),
         )),
     );
 
@@ -245,11 +265,21 @@ async fn commerce_post_order_decision_creates_return_bound_refund() {
     support::ensure_commerce_schema(&db).await;
 
     let tenant_id = Uuid::new_v4();
+    rustok_test_host::insert_project(
+        &db,
+        tenant_id,
+        "Order fixture",
+        &format!("order-{tenant_id}"),
+        "en",
+        None,
+    )
+    .await
+    .unwrap();
     let actor_id = Uuid::new_v4();
     let order_service = OrderService::new(db.clone(), mock_non_durable_event_bus())
         .with_native_runtime(Some(rustok_order::OrderServiceRuntime::new(
             None,
-            Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+            Some(rustok_test_utils::locale_policy::fixture_channel_locale_policy()),
         )));
     let payment_service = PaymentService::new(db.clone());
 
@@ -415,11 +445,21 @@ async fn commerce_post_order_decision_creates_return_bound_exchange_change() {
     support::ensure_commerce_schema(&db).await;
 
     let tenant_id = Uuid::new_v4();
+    rustok_test_host::insert_project(
+        &db,
+        tenant_id,
+        "Order fixture",
+        &format!("order-{tenant_id}"),
+        "en",
+        None,
+    )
+    .await
+    .unwrap();
     let actor_id = Uuid::new_v4();
     let order_service = OrderService::new(db.clone(), mock_non_durable_event_bus())
         .with_native_runtime(Some(rustok_order::OrderServiceRuntime::new(
             None,
-            Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+            Some(rustok_test_utils::locale_policy::fixture_channel_locale_policy()),
         )));
 
     let order = order_service
@@ -519,11 +559,21 @@ async fn commerce_post_order_decision_creates_return_bound_claim_change() {
     support::ensure_commerce_schema(&db).await;
 
     let tenant_id = Uuid::new_v4();
+    rustok_test_host::insert_project(
+        &db,
+        tenant_id,
+        "Order fixture",
+        &format!("order-{tenant_id}"),
+        "en",
+        None,
+    )
+    .await
+    .unwrap();
     let actor_id = Uuid::new_v4();
     let order_service = OrderService::new(db.clone(), mock_non_durable_event_bus())
         .with_native_runtime(Some(rustok_order::OrderServiceRuntime::new(
             None,
-            Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+            Some(rustok_test_utils::locale_policy::fixture_channel_locale_policy()),
         )));
 
     let order = order_service
@@ -658,11 +708,21 @@ async fn commerce_apply_exchange_order_change_with_explicit_refund() {
     support::ensure_commerce_schema(&db).await;
 
     let tenant_id = Uuid::new_v4();
+    rustok_test_host::insert_project(
+        &db,
+        tenant_id,
+        "Order fixture",
+        &format!("order-{tenant_id}"),
+        "en",
+        None,
+    )
+    .await
+    .unwrap();
     let actor_id = Uuid::new_v4();
     let order_service = OrderService::new(db.clone(), mock_non_durable_event_bus())
         .with_native_runtime(Some(rustok_order::OrderServiceRuntime::new(
             None,
-            Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+            Some(rustok_test_utils::locale_policy::fixture_channel_locale_policy()),
         )));
     let payment_service = PaymentService::new(db.clone());
 
@@ -956,11 +1016,21 @@ async fn commerce_apply_exchange_order_change_with_automated_refund() {
     support::ensure_commerce_schema(&db).await;
 
     let tenant_id = Uuid::new_v4();
+    rustok_test_host::insert_project(
+        &db,
+        tenant_id,
+        "Order fixture",
+        &format!("order-{tenant_id}"),
+        "en",
+        None,
+    )
+    .await
+    .unwrap();
     let actor_id = Uuid::new_v4();
     let order_service = OrderService::new(db.clone(), mock_non_durable_event_bus())
         .with_native_runtime(Some(rustok_order::OrderServiceRuntime::new(
             None,
-            Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+            Some(rustok_test_utils::locale_policy::fixture_channel_locale_policy()),
         )));
     let payment_service = PaymentService::new(db.clone());
 
@@ -1102,11 +1172,21 @@ async fn commerce_apply_claim_order_change() {
     support::ensure_commerce_schema(&db).await;
 
     let tenant_id = Uuid::new_v4();
+    rustok_test_host::insert_project(
+        &db,
+        tenant_id,
+        "Order fixture",
+        &format!("order-{tenant_id}"),
+        "en",
+        None,
+    )
+    .await
+    .unwrap();
     let actor_id = Uuid::new_v4();
     let order_service = OrderService::new(db.clone(), mock_non_durable_event_bus())
         .with_native_runtime(Some(rustok_order::OrderServiceRuntime::new(
             None,
-            Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+            Some(rustok_test_utils::locale_policy::fixture_channel_locale_policy()),
         )));
 
     let order = order_service
