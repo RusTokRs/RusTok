@@ -98,9 +98,21 @@ macro_rules! define_historical_field_service {
                 input: CreateFieldDefinitionInput,
                 admission: &dyn flex::registry::FieldDefinitionWriteAdmission,
             ) -> Result<(Model, EventEnvelope), FlexError> {
+                let txn = Self::begin_create_with_admission(db, tenant_id, &input, admission).await?;
+                let result = Self::create_in_admitted_tx(&txn, events, tenant_id, actor_id, input).await?;
+                txn.commit().await.map_err(|error| FlexError::Database(error.to_string()))?;
+                Ok(result)
+            }
+
+            pub(crate) async fn begin_create_with_admission(
+                db: &DatabaseConnection,
+                tenant_id: Uuid,
+                input: &CreateFieldDefinitionInput,
+                admission: &dyn flex::registry::FieldDefinitionWriteAdmission,
+            ) -> Result<sea_orm::DatabaseTransaction, FlexError> {
                 // The field-key format rule belongs to Flex; delegating it here rejects a
                 // malformed key before this adapter opens a transaction or reads state.
-                flex::registry::validate_attached_definition_create(&input)?;
+                flex::registry::validate_attached_definition_create(input)?;
                 let txn = admission.begin(db, tenant_id, $donor).await?;
                 // Serialize the count-and-insert guard on databases with row-level locks.
                 // SQLite has no SELECT FOR UPDATE; its write transaction remains the fallback.
@@ -114,17 +126,27 @@ macro_rules! define_historical_field_service {
                 .map_err(|error| FlexError::Database(error.to_string()))?
                 .ok_or(FlexError::NotFound(tenant_id))?;
                 flex::lock_field_definition_generation_in_tx(&txn).await?;
+                Ok(txn)
+            }
+
+            pub(crate) async fn create_in_admitted_tx(
+                txn: &sea_orm::DatabaseTransaction,
+                events: &dyn TransactionalEventWriter,
+                tenant_id: Uuid,
+                actor_id: Option<Uuid>,
+                input: CreateFieldDefinitionInput,
+            ) -> Result<(Model, EventEnvelope), FlexError> {
                 let existing = Entity::find()
                     .filter(Column::TenantId.eq(tenant_id))
                     .filter(Column::FieldKey.eq(&input.field_key))
-                    .one(&txn)
+                    .one(txn)
                     .await
                     .map_err(|e| FlexError::Database(e.to_string()))?;
 
                 let count = Entity::find()
                     .filter(Column::TenantId.eq(tenant_id))
                     .filter(Column::IsActive.eq(true))
-                    .count(&txn)
+                    .count(txn)
                     .await
                     .map_err(|e| FlexError::Database(e.to_string()))?;
 
@@ -138,7 +160,7 @@ macro_rules! define_historical_field_service {
 
                 let total_count = Entity::find()
                     .filter(Column::TenantId.eq(tenant_id))
-                    .count(&txn).await
+                    .count(txn).await
                     .map_err(|error| FlexError::Database(error.to_string()))?;
                 flex::registry::validate_field_definition_capacity(
                     $donor, total_count, flex::registry::MAX_TOTAL_ATTACHED_FIELDS,
@@ -168,7 +190,7 @@ macro_rules! define_historical_field_service {
                     created_at: sea_orm::ActiveValue::NotSet,
                     updated_at: sea_orm::ActiveValue::NotSet,
                 }
-                .insert(&txn)
+                .insert(txn)
                 .await
                 .map_err(|e| FlexError::Database(e.to_string()))?;
 
@@ -180,11 +202,8 @@ macro_rules! define_historical_field_service {
                     field_type_str,
                 );
 
-                crate::services::field_definition_event::persist(events, &txn, event.clone())
+                crate::services::field_definition_event::persist(events, txn, event.clone())
                     .await?;
-                txn.commit()
-                    .await
-                    .map_err(|error| FlexError::Database(error.to_string()))?;
                 Ok((model, event))
             }
 
@@ -225,24 +244,43 @@ macro_rules! define_historical_field_service {
                 input: UpdateFieldDefinitionInput,
                 admission: &dyn flex::registry::FieldDefinitionWriteAdmission,
             ) -> Result<(Model, EventEnvelope), FlexError> {
+                let txn = Self::begin_definition_write_with_admission(db, tenant_id, admission).await?;
+                let result = Self::update_in_admitted_tx(&txn, events, tenant_id, actor_id, id, input).await?;
+                txn.commit().await.map_err(|error| FlexError::Database(error.to_string()))?;
+                Ok(result)
+            }
+
+            pub(crate) async fn begin_definition_write_with_admission(
+                db: &DatabaseConnection, tenant_id: Uuid,
+                admission: &dyn flex::registry::FieldDefinitionWriteAdmission,
+            ) -> Result<sea_orm::DatabaseTransaction, FlexError> {
                 let txn = admission.begin(db, tenant_id, $donor).await?;
                 flex::lock_field_definition_generation_in_tx(&txn).await?;
-                let query = Entity::find_by_id(id).filter(Column::TenantId.eq(tenant_id));
-                let row = match db.get_database_backend() {
-                    sea_orm::DatabaseBackend::Postgres | sea_orm::DatabaseBackend::MySql => {
-                        query.lock_exclusive().one(&txn).await
-                    }
-                    _ => query.one(&txn).await,
-                }
-                .map_err(|error| FlexError::Database(error.to_string()))?
-                .ok_or(FlexError::NotFound(id))?;
+                Ok(txn)
+            }
 
+            pub(crate) async fn read_for_update_in_tx(
+                txn: &sea_orm::DatabaseTransaction, tenant_id: Uuid, id: Uuid,
+            ) -> Result<Option<Model>, FlexError> {
+                use sea_orm::ConnectionTrait;
+                let query = Entity::find_by_id(id).filter(Column::TenantId.eq(tenant_id));
+                match txn.get_database_backend() {
+                    sea_orm::DatabaseBackend::Postgres | sea_orm::DatabaseBackend::MySql => query.lock_exclusive().one(txn).await,
+                    _ => query.one(txn).await,
+                }.map_err(|error| FlexError::Database(error.to_string()))
+            }
+
+            pub(crate) async fn update_in_admitted_tx(
+                txn: &sea_orm::DatabaseTransaction, events: &dyn TransactionalEventWriter,
+                tenant_id: Uuid, actor_id: Option<Uuid>, id: Uuid, input: UpdateFieldDefinitionInput,
+            ) -> Result<(Model, EventEnvelope), FlexError> {
+                let row = Self::read_for_update_in_tx(txn, tenant_id, id).await?.ok_or(FlexError::NotFound(id))?;
                 flex::registry::validate_attached_definition_update(&row, &input)?;
                 if input.is_active == Some(true) && !row.is_active {
                     let count = Entity::find()
                         .filter(Column::TenantId.eq(tenant_id))
                         .filter(Column::IsActive.eq(true))
-                        .count(&txn)
+                        .count(txn)
                         .await
                         .map_err(|error| FlexError::Database(error.to_string()))?;
                     flex::registry::validate_field_definition_capacity(
@@ -252,6 +290,7 @@ macro_rules! define_historical_field_service {
                     )?;
                 }
                 let field_key = row.field_key.clone();
+                let next_timestamp = flex::registry::next_field_definition_timestamp(row.updated_at)?;
                 let mut model: ActiveModel = row.into();
 
                 if let Some(label) = input.label {
@@ -279,9 +318,9 @@ macro_rules! define_historical_field_service {
                     model.is_active = Set(active);
                 }
 
-                model.updated_at = Set(chrono::Utc::now().fixed_offset());
+                model.updated_at = Set(next_timestamp);
                 let updated = model
-                    .update(&txn)
+                    .update(txn)
                     .await
                     .map_err(|e| FlexError::Database(e.to_string()))?;
 
@@ -292,11 +331,8 @@ macro_rules! define_historical_field_service {
                     field_key.clone(),
                 );
 
-                crate::services::field_definition_event::persist(events, &txn, event.clone())
+                crate::services::field_definition_event::persist(events, txn, event.clone())
                     .await?;
-                txn.commit()
-                    .await
-                    .map_err(|error| FlexError::Database(error.to_string()))?;
                 Ok((updated, event))
             }
 
@@ -329,76 +365,72 @@ macro_rules! define_historical_field_service {
                 id: Uuid,
                 admission: &dyn flex::registry::FieldDefinitionWriteAdmission,
             ) -> Result<EventEnvelope, FlexError> {
-                let txn = admission.begin(db, tenant_id, $donor).await?;
-                flex::lock_field_definition_generation_in_tx(&txn).await?;
-                let query = Entity::find_by_id(id).filter(Column::TenantId.eq(tenant_id));
-                let row = match db.get_database_backend() {
-                    sea_orm::DatabaseBackend::Postgres | sea_orm::DatabaseBackend::MySql => {
-                        query.lock_exclusive().one(&txn).await
-                    }
-                    _ => query.one(&txn).await,
-                }
-                .map_err(|error| FlexError::Database(error.to_string()))?
-                .ok_or(FlexError::NotFound(id))?;
+                let txn = Self::begin_definition_write_with_admission(db, tenant_id, admission).await?;
+                let event = Self::deactivate_in_admitted_tx(&txn, events, tenant_id, actor_id, id).await?;
+                txn.commit().await.map_err(|error| FlexError::Database(error.to_string()))?;
+                Ok(event)
+            }
 
+            pub(crate) async fn deactivate_in_admitted_tx(
+                txn: &sea_orm::DatabaseTransaction, events: &dyn TransactionalEventWriter,
+                tenant_id: Uuid, actor_id: Option<Uuid>, id: Uuid,
+            ) -> Result<EventEnvelope, FlexError> {
+                let row = Self::read_for_update_in_tx(txn, tenant_id, id).await?.ok_or(FlexError::NotFound(id))?;
                 let field_key = row.field_key.clone();
+                let next_timestamp = flex::registry::next_field_definition_timestamp(row.updated_at)?;
                 let mut model: ActiveModel = row.into();
                 model.is_active = Set(false);
-                model.updated_at = Set(chrono::Utc::now().fixed_offset());
+                model.updated_at = Set(next_timestamp);
                 model
-                    .update(&txn)
+                    .update(txn)
                     .await
                     .map_err(|e| FlexError::Database(e.to_string()))?;
 
                 let event =
                     flex::field_definition_deleted_event(tenant_id, actor_id, $donor, field_key);
 
-                crate::services::field_definition_event::persist(events, &txn, event.clone())
+                crate::services::field_definition_event::persist(events, txn, event.clone())
                     .await?;
-                txn.commit()
-                    .await
-                    .map_err(|error| FlexError::Database(error.to_string()))?;
                 Ok(event)
             }
 
-            /// Reorder definitions by setting their `position` according to the supplied
-            /// `ids` slice (first id → position 0, second → 1, …).
+            /// Detached owner reorder shares the event-writing native executor.
             pub async fn reorder(
-                db: &DatabaseConnection,
-                tenant_id: Uuid,
-                ids: &[Uuid],
-            ) -> Result<Vec<Model>, FlexError> {
-                Self::reorder_with_admission(
-                    db,
-                    tenant_id,
-                    ids,
-                    &flex::registry::DetachedFieldDefinitionWriteAdmission,
-                )
-                .await
-            }
-
-            pub(crate) async fn reorder_with_admission(
-                db: &DatabaseConnection,
-                tenant_id: Uuid,
-                ids: &[Uuid],
-                admission: &dyn flex::registry::FieldDefinitionWriteAdmission,
+                db: &DatabaseConnection, events: &dyn TransactionalEventWriter, tenant_id: Uuid, ids: &[Uuid],
             ) -> Result<Vec<Model>, FlexError> {
                 flex::validate_field_definition_reorder_request(ids)?;
+                let txn = Self::begin_definition_write_with_admission(
+                    db, tenant_id, &flex::registry::DetachedFieldDefinitionWriteAdmission,
+                ).await?;
+                let (rows, _) = Self::reorder_in_admitted_tx(&txn, events, tenant_id, None, ids).await?;
+                txn.commit().await.map_err(|error| FlexError::Database(error.to_string()))?;
+                Ok(rows)
+            }
 
-                let txn = admission.begin(db, tenant_id, $donor).await?;
-                flex::lock_field_definition_generation_in_tx(&txn).await?;
+            pub(crate) async fn list_for_update_in_tx(
+                txn: &sea_orm::DatabaseTransaction, tenant_id: Uuid,
+            ) -> Result<Vec<Model>, FlexError> {
+                use sea_orm::ConnectionTrait;
                 let query = Entity::find()
                     .filter(Column::TenantId.eq(tenant_id))
                     .order_by_asc(Column::Id)
                     .limit((flex::registry::MAX_TOTAL_ATTACHED_FIELDS + 1) as u64);
-                let rows = match db.get_database_backend() {
+                let rows = match txn.get_database_backend() {
                     sea_orm::DatabaseBackend::Postgres | sea_orm::DatabaseBackend::MySql => {
-                        query.lock_exclusive().all(&txn).await
+                        query.lock_exclusive().all(txn).await
                     }
-                    _ => query.all(&txn).await,
+                    _ => query.all(txn).await,
                 }
                 .map_err(|error| FlexError::Database(error.to_string()))?;
                 flex::registry::validate_field_definition_total_read($donor, rows.len())?;
+                Ok(rows)
+            }
+
+            pub(crate) async fn reorder_in_admitted_tx(
+                txn: &sea_orm::DatabaseTransaction, events: &dyn TransactionalEventWriter, tenant_id: Uuid, actor_id: Option<Uuid>, ids: &[Uuid],
+            ) -> Result<(Vec<Model>, Vec<EventEnvelope>), FlexError> {
+                flex::validate_field_definition_reorder_request(ids)?;
+                let rows = Self::list_for_update_in_tx(txn, tenant_id).await?;
                 let existing_ids = rows
                     .iter()
                     .map(|row| row.id)
@@ -410,25 +442,27 @@ macro_rules! define_historical_field_service {
                     .map(|row| (row.id, row))
                     .collect::<std::collections::HashMap<_, _>>();
                 let mut result = Vec::with_capacity(ids.len());
+                let mut envelopes = Vec::with_capacity(ids.len());
                 for (position, id) in ids.iter().copied().enumerate() {
                     let Some(row) = rows_by_id.remove(&id) else {
                         // Coverage validation above proved the id is in the locked set.
                         return Err(FlexError::NotFound(id));
                     };
+                    let next_timestamp = flex::registry::next_field_definition_timestamp(row.updated_at)?;
                     let mut model: ActiveModel = row.into();
                     model.position = Set(position as i32);
-                    model.updated_at = Set(chrono::Utc::now().fixed_offset());
+                    model.updated_at = Set(next_timestamp);
                     let updated = model
-                        .update(&txn)
+                        .update(txn)
                         .await
                         .map_err(|error| FlexError::Database(error.to_string()))?;
+                    let event = flex::field_definition_updated_event(tenant_id, actor_id, $donor, updated.field_key.clone());
+                    crate::services::field_definition_event::persist(events, txn, event.clone()).await?;
+                    envelopes.push(event);
                     result.push(updated);
                 }
 
-                txn.commit()
-                    .await
-                    .map_err(|error| FlexError::Database(error.to_string()))?;
-                Ok(result)
+                Ok((result, envelopes))
             }
 
             /// List all definitions (including inactive) for a tenant, ordered by position.

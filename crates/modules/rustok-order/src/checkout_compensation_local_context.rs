@@ -161,8 +161,11 @@ pub fn in_process_checkout_order_compensation_with_effect(
 pub fn in_process_checkout_order_compensation_port(
     db: DatabaseConnection,
     event_bus: TransactionalEventBus,
+    runtime: Option<crate::OrderServiceRuntime>,
 ) -> Arc<dyn CheckoutOrderCompensationPort> {
-    Arc::new(InProcessCheckoutOrderCompensationPort::new(db, event_bus))
+    Arc::new(InProcessCheckoutOrderCompensationPort::new_with_runtime(
+        db, event_bus, runtime,
+    ))
 }
 
 fn order_compensation_context_facts(context: &PortContext) -> OrderCompensationContextFacts {

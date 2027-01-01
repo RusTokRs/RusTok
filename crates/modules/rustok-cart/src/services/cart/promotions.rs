@@ -459,7 +459,7 @@ impl CartService {
         )
         .await?;
         reconcile_cart_shipping_state(&txn, cart_id).await?;
-        txn.commit().await?;
-        self.get_cart(tenant_id, cart_id).await
+        self.finish_with_response(txn, tenant_id, cart_id, None)
+            .await
     }
 }

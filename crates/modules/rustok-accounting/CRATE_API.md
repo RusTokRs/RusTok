@@ -224,6 +224,7 @@ principal. Each action requires both modules enabled for the tenant.
 ```graphql
 mutation {
   createFieldDefinition(input: {
+    idempotencyKey: "flex.definition.create:accounting.document:project_number"
     entityType: "accounting.document"
     fieldKey: "project_number"
     fieldType: "integer"

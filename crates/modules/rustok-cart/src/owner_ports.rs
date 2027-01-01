@@ -752,7 +752,7 @@ mod admission_tests {
         let tenant = Uuid::new_v4();
         let context = PortContext::new(tenant.to_string(), PortActor::system(), "en", "req-1")
             .with_deadline(std::time::Duration::from_secs(1));
-        let port = crate::in_process_cart_checkout_port(DatabaseConnection::default());
+        let port = crate::in_process_cart_checkout_port(DatabaseConnection::default(), None);
         let err = port
             .read_cart_checkout_snapshot(
                 context,

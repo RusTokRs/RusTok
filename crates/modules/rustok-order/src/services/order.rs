@@ -23,9 +23,7 @@ use tracing::instrument;
 use uuid::Uuid;
 use validator::Validate;
 
-use rustok_api::{
-    impl_field_definition_source, normalize_locale_tag, storage_namespace::display_locale_on,
-};
+use rustok_api::{impl_field_definition_source, normalize_locale_tag};
 use rustok_core::events::TransactionalEventBus;
 use rustok_core::field_schema::{
     CustomFieldsSchema, FieldDefinition, field_definition_from_source,
@@ -50,6 +48,7 @@ use crate::entities;
 use crate::error::{OrderError, OrderResult};
 use crate::order_read::MAX_ORDER_LINE_INVENTORY_BINDINGS;
 use rustok_order_ports::OrderCancellationScope;
+use rustok_tenant_ports::{SharedTenantLocalePolicyTransactionPort, TenantLocalePolicyProjection};
 
 const STATUS_PENDING: &str = "pending";
 const STATUS_CONFIRMED: &str = "confirmed";
@@ -256,14 +255,19 @@ impl OrderCancellationAdmission {
 /// behind the Order owner: consumers cannot select or construct Flex locally.
 #[derive(Clone)]
 pub struct OrderServiceRuntime {
-    attached_values: SharedFlexAttachedValuesTransactionPort<DatabaseTransaction>,
+    attached_values: Option<SharedFlexAttachedValuesTransactionPort<DatabaseTransaction>>,
+    locales: Option<SharedTenantLocalePolicyTransactionPort<DatabaseTransaction>>,
 }
 
 impl OrderServiceRuntime {
     pub fn new(
-        attached_values: SharedFlexAttachedValuesTransactionPort<DatabaseTransaction>,
+        attached_values: Option<SharedFlexAttachedValuesTransactionPort<DatabaseTransaction>>,
+        locales: Option<SharedTenantLocalePolicyTransactionPort<DatabaseTransaction>>,
     ) -> Self {
-        Self { attached_values }
+        Self {
+            attached_values,
+            locales,
+        }
     }
 
     pub fn service(
@@ -279,6 +283,7 @@ pub struct OrderService {
     db: DatabaseConnection,
     event_bus: TransactionalEventBus,
     attached_values: Option<SharedFlexAttachedValuesTransactionPort<DatabaseTransaction>>,
+    locales: Option<SharedTenantLocalePolicyTransactionPort<DatabaseTransaction>>,
 }
 
 impl OrderService {
@@ -442,14 +447,69 @@ impl OrderService {
             db,
             event_bus,
             attached_values: None,
+            locales: None,
         }
     }
 
-    /// Detached callers without localized fields retain pure metadata behavior.
-    /// Real localized operations require an explicitly selected native binding.
+    /// Select independent native authority slots. Explicit absence cannot
+    /// reconstruct the Tenant or Flex owner. Context-free locale-dependent
+    /// reads and new localized order creation require the selected policy.
     pub fn with_native_runtime(mut self, runtime: Option<OrderServiceRuntime>) -> Self {
-        self.attached_values = runtime.map(|value| value.attached_values);
+        let (attached_values, locales) = runtime
+            .map(|value| (value.attached_values, value.locales))
+            .unwrap_or_default();
+        self.attached_values = attached_values;
+        self.locales = locales;
         self
+    }
+
+    async fn locale_policy_on(
+        &self,
+        txn: &DatabaseTransaction,
+        tenant_id: Uuid,
+        authoring: bool,
+    ) -> OrderResult<TenantLocalePolicyProjection> {
+        let selected = self.locales.as_deref().ok_or_else(|| {
+            OrderError::Database(sea_orm::DbErr::Custom(
+                "Selected Tenant locale authority is unavailable".into(),
+            ))
+        })?;
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            if authoring {
+                selected.read_for_authoring_on(txn, tenant_id).await
+            } else {
+                selected.read_on(txn, tenant_id).await
+            }
+        })
+        .await
+        .map_err(|_| {
+            OrderError::Database(sea_orm::DbErr::Custom(
+                "Tenant locale authority timed out".into(),
+            ))
+        })?
+        .map_err(Self::map_locale_policy_error)
+    }
+
+    fn map_locale_policy_error(error: rustok_api::PortError) -> OrderError {
+        match error.kind {
+            rustok_api::PortErrorKind::Validation | rustok_api::PortErrorKind::Forbidden => {
+                OrderError::Validation(error.message)
+            }
+            _ => OrderError::Database(sea_orm::DbErr::Custom(error.code)),
+        }
+    }
+
+    async fn default_locale_on(
+        &self,
+        txn: &DatabaseTransaction,
+        tenant_id: Uuid,
+    ) -> OrderResult<String> {
+        let policy = self
+            .locale_policy_on(txn, tenant_id, false)
+            .await?
+            .into_validated_policy(tenant_id)
+            .map_err(Self::map_locale_policy_error)?;
+        Ok(policy.default_locale.as_str().to_owned())
     }
 
     fn attached_values(
@@ -660,10 +720,19 @@ impl OrderService {
         let order_id = generate_id();
         let now = Utc::now();
         let txn = self.db.begin().await?;
-        let preferred_locale = match Self::preferred_order_locale_from_metadata(&input.metadata) {
-            Some(locale) => locale,
-            None => display_locale_on(&txn, tenant_id).await?,
+        let projection = self.locale_policy_on(&txn, tenant_id, true).await?;
+        let preferred_locale = match Self::order_locale_from_metadata(&input.metadata) {
+            Some(value) => rustok_api::RuntimeLocale::new(value.as_str().ok_or_else(|| {
+                OrderError::Validation("Order authoring locale must be a string".into())
+            })?)
+            .map_err(|error| OrderError::Validation(error.to_string()))?
+            .as_str()
+            .to_owned(),
+            None => projection.default_locale.as_str().to_owned(),
         };
+        projection
+            .authoring_fallback_for(tenant_id, &preferred_locale)
+            .map_err(Self::map_locale_policy_error)?;
         let flex_fence = FieldSchemaGeneration::observe_in_tx(&txn).await?;
         let prepared_custom_fields = self
             .prepare_order_custom_fields_for_create(
@@ -858,7 +927,7 @@ impl OrderService {
     #[instrument(skip(self), fields(tenant_id = %tenant_id, order_id = %order_id))]
     pub async fn get_order(&self, tenant_id: Uuid, order_id: Uuid) -> OrderResult<OrderResponse> {
         let txn = self.read_snapshot().await?;
-        let default_locale = display_locale_on(&txn, tenant_id).await?;
+        let default_locale = self.default_locale_on(&txn, tenant_id).await?;
         let result = self
             .get_order_response_in_tx(&txn, tenant_id, order_id, &default_locale, None)
             .await?;
@@ -893,7 +962,7 @@ impl OrderService {
         input: ListOrdersInput,
     ) -> OrderResult<(Vec<OrderResponse>, u64)> {
         let txn = self.read_snapshot().await?;
-        let default_locale = display_locale_on(&txn, tenant_id).await?;
+        let default_locale = self.default_locale_on(&txn, tenant_id).await?;
         let result = self
             .list_orders_in_tx(&txn, tenant_id, input, &default_locale, None)
             .await?;
@@ -1114,7 +1183,7 @@ impl OrderService {
         let preferred_locale = match Self::preferred_order_locale_from_metadata(&existing.metadata)
         {
             Some(locale) => locale,
-            None => display_locale_on(&txn, tenant_id).await?,
+            None => self.default_locale_on(&txn, tenant_id).await?,
         };
         if existing.status != STATUS_SHIPPED {
             txn.rollback().await?;
@@ -1281,7 +1350,8 @@ impl OrderService {
         let preferred_locale = match Self::preferred_order_locale_from_metadata(&existing.metadata)
         {
             Some(locale) => locale,
-            None => display_locale_on(&txn, tenant_id)
+            None => self
+                .default_locale_on(&txn, tenant_id)
                 .await
                 .map_err(OrderError::from)?,
         };
@@ -1397,7 +1467,7 @@ impl OrderService {
         let preferred_locale = match Self::preferred_order_locale_from_metadata(&existing.metadata)
         {
             Some(locale) => locale,
-            None => display_locale_on(&txn, tenant_id).await?,
+            None => self.default_locale_on(&txn, tenant_id).await?,
         };
         if existing.status != expected_from {
             txn.rollback().await?;
@@ -1801,32 +1871,33 @@ impl OrderService {
     }
 
     fn preferred_order_locale_from_metadata(metadata: &Value) -> Option<String> {
+        Self::order_locale_from_metadata(metadata)
+            .and_then(Value::as_str)
+            .and_then(normalize_locale_tag)
+    }
+
+    fn order_locale_from_metadata(metadata: &Value) -> Option<&Value> {
         metadata
             .get("locale")
-            .and_then(Value::as_str)
-            .or_else(|| metadata.get("locale_code").and_then(Value::as_str))
+            .or_else(|| metadata.get("locale_code"))
             .or_else(|| {
                 metadata
                     .get("cart_context")
                     .and_then(Value::as_object)
                     .and_then(|context| context.get("locale"))
-                    .and_then(Value::as_str)
             })
             .or_else(|| {
                 metadata
                     .get("context")
                     .and_then(Value::as_object)
                     .and_then(|context| context.get("locale"))
-                    .and_then(Value::as_str)
             })
             .or_else(|| {
                 metadata
                     .get("store_context")
                     .and_then(Value::as_object)
                     .and_then(|context| context.get("locale"))
-                    .and_then(Value::as_str)
             })
-            .and_then(normalize_locale_tag)
     }
 }
 

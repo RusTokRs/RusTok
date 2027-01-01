@@ -16,8 +16,11 @@ use crate::ports::{
     CartStorefrontRemoveLineItemRequest, CartStorefrontRepriceRequest,
 };
 
-pub fn guarded_cart_storefront_port(db: DatabaseConnection) -> Arc<dyn CartStorefrontPort> {
-    guarded_cart_storefront_port_for(crate::CartService::new(db))
+pub fn guarded_cart_storefront_port(
+    db: DatabaseConnection,
+    locales: Option<crate::CartLocalePolicy>,
+) -> Arc<dyn CartStorefrontPort> {
+    guarded_cart_storefront_port_for(crate::CartService::new(db).with_locale_policy(locales))
 }
 
 pub(crate) fn guarded_cart_storefront_port_for(
@@ -29,8 +32,11 @@ pub(crate) fn guarded_cart_storefront_port_for(
     ))
 }
 
-pub fn guarded_cart_checkout_port(db: DatabaseConnection) -> Arc<dyn CartCheckoutPort> {
-    guarded_cart_checkout_port_for(crate::CartService::new(db))
+pub fn guarded_cart_checkout_port(
+    db: DatabaseConnection,
+    locales: Option<crate::CartLocalePolicy>,
+) -> Arc<dyn CartCheckoutPort> {
+    guarded_cart_checkout_port_for(crate::CartService::new(db).with_locale_policy(locales))
 }
 
 pub(crate) fn guarded_cart_checkout_port_for(

@@ -90,20 +90,6 @@ pub async fn read_namespace_default_locale_on(
     .transpose()
 }
 
-/// Display-only compatibility for records without a language snapshot.
-/// Missing display data may use the platform language. Storage failures
-/// cannot be interpreted as permission to select another project.
-pub async fn display_locale_on(
-    db: &impl ConnectionTrait,
-    namespace_id: Uuid,
-) -> Result<String, DbErr> {
-    Ok(read_namespace_default_locale_on(db, namespace_id)
-        .await?
-        .as_deref()
-        .and_then(crate::normalize_locale_tag)
-        .unwrap_or_else(|| crate::PLATFORM_FALLBACK_LOCALE.to_owned()))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

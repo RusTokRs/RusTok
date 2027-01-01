@@ -168,6 +168,39 @@ fn map_attached_field_policy_error(error: crate::FlexAttachedFieldPolicyError) -
     }
 }
 
+fn map_flex_definition_command_error(error: rustok_api::PortError) -> FieldError {
+    let field_error = match error.kind {
+        PortErrorKind::Validation => <FieldError as GraphQLError>::bad_user_input(&error.message),
+        PortErrorKind::Forbidden => <FieldError as GraphQLError>::permission_denied(&error.message),
+        PortErrorKind::NotFound => <FieldError as GraphQLError>::not_found(&error.message),
+        PortErrorKind::Conflict => <FieldError as GraphQLError>::conflict(&error.message),
+        PortErrorKind::Unavailable | PortErrorKind::Timeout => {
+            <FieldError as GraphQLError>::internal_error(&error.message)
+        }
+        PortErrorKind::InvariantViolation => <FieldError as GraphQLError>::internal_error(
+            "Flex definition command could not be confirmed safely",
+        ),
+    };
+    field_error.extend_with(|_, extensions| {
+        extensions.set("ownerCode", error.code);
+        extensions.set("retryable", error.retryable);
+    })
+}
+
+fn map_flex_definition_read_error(error: rustok_api::PortError) -> FieldError {
+    let field_error = match error.kind {
+        PortErrorKind::Validation => <FieldError as GraphQLError>::bad_user_input(&error.message),
+        PortErrorKind::Forbidden => <FieldError as GraphQLError>::permission_denied(&error.message),
+        _ => <FieldError as GraphQLError>::internal_error(
+            "Flex definition directory could not be read",
+        ),
+    };
+    field_error.extend_with(|_, extensions| {
+        extensions.set("ownerCode", error.code);
+        extensions.set("retryable", error.retryable);
+    })
+}
+
 fn map_flex_attached_policy_read_error(error: rustok_api::PortError) -> FieldError {
     match error.kind {
         PortErrorKind::Validation => <FieldError as GraphQLError>::bad_user_input(&error.message),
@@ -277,10 +310,10 @@ mod tests {
             r#"{ fieldDefinition(entityType: "product", id: "00000000-0000-4000-8000-000000000001") { id } }"#,
             r#"{ attachedFieldPolicies(entityType: "product") { fieldKey } }"#,
             r#"{ attachedValues(entityType: "product", entityId: "00000000-0000-4000-8000-000000000001", preferredLocale: "en") { entityId } }"#,
-            r#"mutation { createFieldDefinition(input: {entityType: "product", fieldKey: "test", fieldType: "text", label: {en: "Test"}}) { id } }"#,
-            r#"mutation { updateFieldDefinition(id: "00000000-0000-4000-8000-000000000001", input: {entityType: "product"}) { id } }"#,
-            r#"mutation { deleteFieldDefinition(entityType: "product", id: "00000000-0000-4000-8000-000000000001") { success } }"#,
-            r#"mutation { reorderFieldDefinitions(entityType: "product", ids: []) { id } }"#,
+            r#"mutation { createFieldDefinition(input: {idempotencyKey: "test-create-definition", entityType: "product", fieldKey: "test", fieldType: "text", label: {en: "Test"}}) { id } }"#,
+            r#"mutation { updateFieldDefinition(id: "00000000-0000-4000-8000-000000000001", input: {entityType: "product", idempotencyKey: "test-update-definition", expectedRevision: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}) { id } }"#,
+            r#"mutation { deleteFieldDefinition(entityType: "product", id: "00000000-0000-4000-8000-000000000001", idempotencyKey: "test-deactivate-definition", expectedRevision: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa") { success } }"#,
+            r#"mutation { reorderFieldDefinitions(entityType: "product", items: [], idempotencyKey: "test-reorder-definition") { id } }"#,
             r#"mutation { setAttachedFieldPolicy(input: {entityType: "product", fieldKey: "test", classification: PUBLIC, aiExportAllowed: false}) { fieldKey } }"#,
             r#"mutation { resetAttachedFieldPolicy(input: {entityType: "product", fieldKey: "test"}) { fieldKey } }"#,
             r#"mutation { updateAttachedValues(input: {entityType: "product", entityId: "00000000-0000-4000-8000-000000000001", locale: "en"}) { entityId } }"#,
@@ -417,7 +450,7 @@ mod tests {
                 "accounting:update",
             ),
             (
-                r#"mutation { createFieldDefinition(input: {entityType: "accounting.document", fieldKey: "test", fieldType: "text", label: {en: "Test"}}) { id } }"#,
+                r#"mutation { createFieldDefinition(input: {idempotencyKey: "test-create-definition", entityType: "accounting.document", fieldKey: "test", fieldType: "text", label: {en: "Test"}}) { id } }"#,
                 "accounting:manage",
             ),
         ] {

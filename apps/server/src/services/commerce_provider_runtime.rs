@@ -3782,10 +3782,22 @@ mod native_order_payment_bindings_tests {
                 .flatten()
                 .is_some()
         );
-        let compensation: Compensation =
-            rustok_order::in_process_checkout_order_compensation_port(db.clone(), events.clone());
-        let port: Cancellation =
-            rustok_order::in_process_order_cancellation_transaction_port(db.clone(), events, None);
+        let compensation: Compensation = rustok_order::in_process_checkout_order_compensation_port(
+            db.clone(),
+            events.clone(),
+            Some(rustok_order::OrderServiceRuntime::new(
+                None,
+                Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+            )),
+        );
+        let port: Cancellation = rustok_order::in_process_order_cancellation_transaction_port(
+            db.clone(),
+            events,
+            Some(rustok_order::OrderServiceRuntime::new(
+                None,
+                Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+            )),
+        );
         let selected = attach_commerce_provider_registries(
             HostRuntimeContext::new(db.clone())
                 .with_shared_value(port.clone())
@@ -3863,8 +3875,14 @@ mod native_order_payment_bindings_tests {
             rustok_outbox::OutboxTransport::new(db.clone()),
         ));
         server.shared_insert(events.clone());
-        let port: Settlement =
-            rustok_order::in_process_checkout_order_payment_settlement_port(db.clone(), events);
+        let port: Settlement = rustok_order::in_process_checkout_order_payment_settlement_port(
+            db.clone(),
+            events,
+            Some(rustok_order::OrderServiceRuntime::new(
+                None,
+                Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+            )),
+        );
         let selected_default =
             attach_commerce_provider_registries(HostRuntimeContext::new(db.clone()), &server)
                 .unwrap();

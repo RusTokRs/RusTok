@@ -117,6 +117,106 @@ expectContains(
   "standalone authoring to select an exact locale localization",
 );
 expectNotContains(
+  "apps/server/src/services/flex_standalone_service.rs",
+  "tenants::Entity",
+  "standalone locale policy must not read the Tenant table directly",
+);
+expectContains(
+  "apps/server/src/services/flex_standalone_service.rs",
+  "provider.read_on(txn, tenant_id)",
+  "selected locale provider must borrow the original transaction",
+);
+expectContains(
+  "apps/server/src/services/flex_standalone_service.rs",
+  ".into_validated_policy(tenant_id)",
+  "validate selected exact Tenant and default locale before effects",
+);
+const standaloneLocaleAdapter = readWorkspaceFile("apps/server/src/services/flex_standalone_service.rs");
+if ((standaloneLocaleAdapter.match(/self\.tenant_default_locale_on\(&txn, tenant_id\)/g) ?? []).length !== 8) {
+  failures.push("all eight standalone locale-dependent operations must use the selected transaction projection");
+}
+for (const consumer of [
+  "apps/server/src/controllers/flex.rs",
+  "apps/server/src/graphql/schema.rs",
+]) {
+  expectContains(consumer, "SharedTenantLocalePolicyTransactionPort<", "selected portable Tenant locale transaction binding");
+  expectNotContains(consumer, "in_process_tenant_locale_policy_transaction_port()", "consumer-local Tenant locale reconstruction");
+}
+expectContains(
+  "apps/server/src/services/module_event_dispatcher.rs",
+  ".shared_get::<Option<Locales>>()",
+  "explicit locale provider withdrawal at host composition",
+);
+expectContains(
+  "apps/server/src/services/flex_registered_donor.rs",
+  ".authoring_fallback_for(tenant_id, locale)",
+  "registered donor uses the shared exact authoring policy validation",
+);
+for (const path of [
+  "apps/server/src/services/flex_attached_values.rs",
+  "apps/server/src/services/effective_module_policy.rs",
+]) {
+  expectContains(path, "flex_registered_donor::admit_exact_locale_on(", "mounted attached writes consume shared selected exact locale proof");
+}
+expectContains(
+  "crates/modules/rustok-product/src/services/catalog/attached_values.rs",
+  ".admit_in_transaction(&self.db, &txn, tenant_id, Some(locale))",
+  "Product owner passes exact authoring locale on its transaction",
+);
+expectContains(
+  "crates/modules/rustok-product/src/services/catalog/attached_values.rs",
+  ".admit_in_transaction(&self.db, &txn, tenant_id, None)",
+  "Product all-locales clear preserves locale-independent lifecycle",
+);
+const mountedUpdate = readWorkspaceFile("apps/server/src/services/flex_attached_values.rs")
+  .split("impl flex::graphql::AttachedValuesGraphqlPort for FlexAttachedValuesGraphqlAdapter")[1]
+  .split("async fn update_values(")[1].split("async fn delete_values(")[0];
+const localeAdmission = mountedUpdate.indexOf("admit_exact_locale_on(");
+if (!(mountedUpdate.indexOf(".begin(&self.db, tenant_id, entity_type, entity_id)") >= 0
+    && mountedUpdate.indexOf(".begin(&self.db, tenant_id, entity_type, entity_id)") < localeAdmission
+    && localeAdmission < mountedUpdate.indexOf(".update_in_tx(")
+    && localeAdmission < mountedUpdate.indexOf("update_registered_generic_values_in_tx("))) {
+  failures.push("mounted local writes must verify locale after lifecycle admission and before any owner mutation");
+}
+
+for (const forbidden of ["display_locale_on", "read_namespace_default_locale_on", "SELECT default_locale FROM tenants"]) {
+  expectNotContains("crates/modules/rustok-order/src/services/order.rs", forbidden, "Order must not query Tenant locale storage");
+}
+const orderCreate = readWorkspaceFile("crates/modules/rustok-order/src/services/order.rs")
+  .split("async fn create_order_with_channel_internal(")[1].split("pub async fn get_order(")[0];
+const selectedAuthoring = orderCreate.indexOf("locale_policy_on(&txn, tenant_id, true)");
+if (!(selectedAuthoring >= 0 && selectedAuthoring < orderCreate.indexOf("FieldSchemaGeneration::observe_in_tx(&txn)")
+  && selectedAuthoring < orderCreate.indexOf("entities::order::ActiveModel"))) {
+  failures.push("Order must acquire the selected Tenant authoring fence before schema and owner writes");
+}
+expectContains("crates/modules/rustok-tenant/src/services/tenant_service.rs", ".lock_shared()", "Tenant authoring holds a shared parent fence");
+expectContains("crates/modules/rustok-tenant/src/services/tenant_service.rs", "lock_tenant_for_owner_write(txn, tenant_id)", "Tenant authoring uses SQLite writer fence");
+for (const marker of [
+  "selected.read_for_authoring_on(txn, tenant_id)",
+  "selected.read_on(txn, tenant_id)",
+  ".authoring_fallback_for(tenant_id, &preferred_locale)",
+]) {
+  expectContains("crates/modules/rustok-order/src/services/order.rs", marker, "Order selected locale proof");
+}
+for (const file of [
+  "crates/modules/rustok-cart/src/services/cart/helpers.rs",
+  "crates/modules/rustok-cart/src/services/cart.rs",
+  "crates/modules/rustok-cart/src/services/marketplace_snapshot.rs",
+]) {
+  expectNotContains(file, "read_namespace_default_locale_on", "Cart must not read Tenant storage");
+}
+for (const marker of ["port.read_for_authoring_on(tx, tenant_id)", "port.read_on(tx, tenant_id)", ".authoring_fallback_for(tenant_id, &locale)"]) {
+  expectContains("crates/modules/rustok-cart/src/locale_policy.rs", marker, "Cart uses shared selected language authority");
+}
+const cartAdapter = readWorkspaceFile("crates/modules/rustok-cart/src/services/cart.rs");
+const finishCart = cartAdapter.split("async fn finish_with_response(")[1].split("pub fn with_region_tax_policy(")[0];
+if (!(finishCart.indexOf(".response_on(") >= 0 && finishCart.indexOf(".response_on(") < finishCart.indexOf("txn.commit()") && finishCart.includes("txn.rollback()"))) {
+  failures.push("Cart must materialize the localized response before commit and roll back refused evidence");
+}
+for (const file of ["crates/modules/rustok-cart/src/services/cart.rs", "crates/modules/rustok-cart/src/services/marketplace_snapshot.rs"]) {
+  expectContains(file, "authoring_locale(policy, tenant_id,", "both Cart title writers use selected language proof");
+}
+expectNotContains(
   "crates/modules/flex/src/attached.rs",
   "unwrap_or_else(|| Value::Object(legacy_localized.into_iter().collect()))",
   "legacy inline localized fallback in attached update path",
@@ -254,6 +354,65 @@ for (const module of ["auth", "product", "order", "forum", "taxonomy", "accounti
   expectContains("crates/modules/rustok-" + module + "/src/module.rs",
     ".declare(flex_ports::FlexDonorDescriptor", "owner declares its storage profile");
 }
+// Administration sees the selected full directory (including inactive fields).
+// The native schema lease and policy mutation admission remain separate.
+for (const marker of ["FlexDefinitionLookup::All", "FlexDefinitionLookup::ById(id)", ".read_definitions("]) {
+  expectContains("crates/modules/flex/src/graphql/query.rs", marker, "selected directory for mounted admin read");
+}
+for (const marker of ["list_field_definitions_with_cache(", "find_field_definition("]) {
+  expectNotContains("crates/modules/flex/src/graphql/query.rs", marker, "native directory bypass in mounted query");
+}
+for (const marker of ["request.validate(&context)?", "tokio::time::timeout(", "projection.verify_for(&request)?"]) {
+  expectContains("crates/modules/flex/src/graphql/runtime.rs", marker, "bounded exact selected Flex directory");
+}
+expectContains("apps/server/src/graphql/schema.rs", "shared_get::<Option<DefinitionRead>>()", "explicit directory selection and withdrawal");
+expectContains("apps/server/src/graphql/schema.rs", "runtime.with_selected_definition_read(selected)", "host passes exact directory selection");
+expectContains("crates/modules/flex/src/orchestration.rs", "impl flex_ports::FlexDefinitionReadPort for NativeFlexDefinitionReader", "one native directory adapter");
+expectContains("crates/modules/flex/src/graphql/mutation.rs", "ensure_attached_policy_field_exists(", "owner-side policy write admission preserved");
+
+// Public definition creation observes one exact selected receipt before returning;
+ // native create locks, mutation, Outbox and receipt retain one transaction.
+expectContains("crates/modules/flex/src/graphql/mutation.rs", ".create_definition(", "mounted selected definition creator");
+expectNotContains("crates/modules/flex/src/graphql/mutation.rs", "crate::create_field_definition(", "direct mounted create bypass");
+expectContains("apps/server/src/graphql/schema.rs", "shared_get::<Option<DefinitionCreate>>()", "explicit create withdrawal");
+expectContains("crates/modules/flex/ports/src/definition_command.rs", "request.command", "receipt binds exact command");
+expectContains("crates/modules/flex/src/definition_command.rs", "txn.commit()", "original mutation/receipt transaction");
+expectContains("crates/modules/flex/src/definition_command.rs", "txn.rollback()", "awaited rollback on receipt/provider failure");
+for (const file of ["apps/next-admin/packages/digital-key/src/accounting-api.ts", "crates/modules/rustok-digital-key/admin/src/transport/graphql_adapter.rs"]) {
+  expectContains(file, "flex.definition.create:accounting.document:", "stable create identity in both clients");
+}
+
+// Update shares the same durable receipt table and requires an exact
+// persisted predecessor before calling the native mutation implementation.
+expectContains("crates/modules/flex/src/graphql/mutation.rs", ".update_definition(", "mounted selected update");
+expectNotContains("crates/modules/flex/src/graphql/mutation.rs", "crate::update_field_definition(", "direct mounted update bypass");
+expectContains("crates/modules/flex/src/graphql/types.rs", "pub expected_revision: String", "mandatory CAS revision");
+expectContains("crates/modules/flex/src/graphql/types.rs", "definition_revision(&view)", "revision derived from portable read view");
+expectContains("apps/server/src/graphql/schema.rs", "shared_get::<Option<DefinitionUpdate>>()", "explicit update withdrawal");
+expectOrdered("crates/modules/flex/src/definition_command.rs", "impl FlexDefinitionUpdatePort for NativeFlexDefinitionCommands", "async fn find_receipt", [
+  "begin_definition_write", "find_receipt", "read_for_update_in_tx", "definition_revision(&previous)", "update_in_admitted_tx", "persist_receipt", "finish_command"
+]);
+
+// All mounted definition commands use the selected portable owner, and
+// reorder must check the complete directory before any row/event/receipt.
+for (const [operation, stale] of [["deactivate_definition", "crate::deactivate_field_definition("], ["reorder_definitions", "crate::reorder_field_definitions("]]) {
+  expectContains("crates/modules/flex/src/graphql/mutation.rs", "." + operation + "(", "mounted selected " + operation);
+  expectNotContains("crates/modules/flex/src/graphql/mutation.rs", stale, "direct mutation bypass");
+}
+expectContains("apps/server/src/graphql/schema.rs", "shared_get::<Option<DefinitionDeactivate>>()", "explicit deactivate withdrawal");
+expectContains("apps/server/src/graphql/schema.rs", "shared_get::<Option<DefinitionReorder>>()", "explicit reorder withdrawal");
+expectOrdered("crates/modules/flex/src/definition_command.rs", "impl FlexDefinitionDeactivatePort for NativeFlexDefinitionCommands", "impl FlexDefinitionReorderPort", [
+  "begin_definition_write", "find_receipt", "read_for_update_in_tx", "definition_revision(&previous)", "deactivate_in_admitted_tx", "persist_receipt", "finish_command"
+]);
+expectOrdered("crates/modules/flex/src/definition_command.rs", "impl FlexDefinitionReorderPort for NativeFlexDefinitionCommands", "async fn find_receipt", [
+  "begin_definition_write", "find_receipt", "list_for_update_in_tx", "verify_predecessors", "reorder_in_admitted_tx", "persist_receipt", "finish_command"
+]);
+expectOrdered("crates/modules/flex/src/attached_definitions.rs", "async fn reorder_in_admitted_tx", "async fn begin_create", [
+  "locked_directory_rows(txn", "validate_field_definition_reorder_coverage", "active.update(txn)", "field_definition_updated_event(", "persist_field_definition_event(", "self.events.as_ref()", "txn,", "events.push(event)"
+]);
+expectOrdered("apps/server/src/services/historical_field_service.rs", "pub(crate) async fn reorder_in_admitted_tx", "pub async fn list_all", [
+  "list_for_update_in_tx(txn", "validate_field_definition_reorder_coverage", ".update(txn)", "field_definition_updated_event(", "field_definition_event::persist(events, txn", "envelopes.push(event)"
+]);
 if (failures.length > 0) {
   console.error("flex multilingual contract drift detected:");
   for (const failure of failures) {

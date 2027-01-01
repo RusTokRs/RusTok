@@ -122,7 +122,14 @@ impl CommerceHttpRuntime {
             rustok_order::in_process_order_read_port(db.clone(), event_bus.clone()),
         );
         let owner_order_commands = rustok_order_ports::OrderAdminCommandRuntime::new(
-            rustok_order::in_process_order_admin_command_port(db.clone(), event_bus.clone()),
+            rustok_order::in_process_order_admin_command_port_with_runtime(
+                db.clone(),
+                event_bus.clone(),
+                Some(rustok_order::OrderServiceRuntime::new(
+                    None,
+                    Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+                )),
+            ),
         );
         let shipment_projector = crate::OrderShipmentProjector::new(
             order_read_runtime.order_read_port(),
@@ -198,7 +205,10 @@ impl CommerceHttpRuntime {
                     rustok_order::in_process_order_cancellation_transaction_port(
                         db.clone(),
                         event_bus.clone(),
-                        None,
+                        Some(rustok_order::OrderServiceRuntime::new(
+                            None,
+                            Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+                        )),
                     ),
                 ),
                 fulfillment_lifecycle_read_runtime.fulfillment_read_port(),
@@ -252,7 +262,7 @@ impl CommerceHttpRuntime {
             event_bus.clone(),
         );
         Self {
-            checkout_order_lifecycle: Some(rustok_order::in_process_checkout_order_lifecycle_binding(db.clone(), event_bus.clone(), None)),
+            checkout_order_lifecycle: Some(rustok_order::in_process_checkout_order_lifecycle_binding(db.clone(), event_bus.clone(), Some(rustok_order::OrderServiceRuntime::new(None, Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()))))),
             cart_storefront_port: cart_shipping_runtime.storefront_port(db.clone()),
             cart_checkout_admission: Some(cart_shipping_runtime.storefront_checkout_admission_port(db.clone())),
             customer_read_port: Some(rustok_customer::in_process_customer_read_port(db.clone())),
@@ -264,14 +274,13 @@ impl CommerceHttpRuntime {
             return_restock_port: Some(rustok_inventory::return_restock::in_process_return_restock_port(
                 inventory_reference.clone(), db.clone(), event_bus.clone(),
             )),
-            checkout_order_projection: Some(rustok_order::in_process_checkout_order_projection_read_port(db.clone(), event_bus.clone(), None)),
-            checkout_order_settlement: Some(rustok_order::in_process_checkout_order_payment_settlement_port(db.clone(), event_bus.clone())),
+            checkout_order_projection: Some(rustok_order::in_process_checkout_order_projection_read_port(db.clone(), event_bus.clone(), Some(rustok_order::OrderServiceRuntime::new(None, Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()))))),
+            checkout_order_settlement: Some(rustok_order::in_process_checkout_order_payment_settlement_port(db.clone(), event_bus.clone(), Some(rustok_order::OrderServiceRuntime::new(None, Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()))))),
             order_compensation_port: Some(rustok_order::in_process_checkout_order_compensation_with_effect(
                 db.clone(),
                 event_bus.clone(),
                 crate::services::checkout_inventory_order_cancellation::checkout_inventory_compensation_effect(inventory_cancellation),
-                None,
-            )),
+                Some(rustok_order::OrderServiceRuntime::new(None, Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()))))),
             payment_admission_fence: Some(rustok_payment::in_process_checkout_payment_admission_fence_port()),
             cart_transaction: Some(rustok_cart::in_process_cart_checkout_transaction_port()),
             payment_execution_port: Some(std::sync::Arc::new(rustok_payment::InProcessCheckoutPaymentExecutionPort::with_provider_registry(db.clone(), payment_provider_registry.clone(), checkout_execution_admission_port(db.clone())))),

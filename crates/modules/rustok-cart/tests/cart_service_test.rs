@@ -596,7 +596,9 @@ async fn shipping_reader_is_selected_explicitly_and_missing_provider_rolls_back(
     let tenant_id = support::TEST_TENANT_ID;
     let option = Uuid::new_v4();
     insert_shipping_option(&db, tenant_id, option, "USD", Decimal::from(7)).await;
-    let bare = CartService::new(db.clone());
+    let bare = CartService::new(db.clone()).with_locale_policy(Some(
+        rustok_test_utils::locale_policy::fixture_tenant_locale_policy(),
+    ));
     let cart = bare
         .create_cart(
             tenant_id,
@@ -634,7 +636,9 @@ async fn shipping_reader_is_selected_explicitly_and_missing_provider_rolls_back(
 #[tokio::test]
 async fn digital_cart_does_not_require_a_shipping_provider() {
     let (db, _) = setup_with_db().await;
-    let bare = CartService::new(db);
+    let bare = CartService::new(db).with_locale_policy(Some(
+        rustok_test_utils::locale_policy::fixture_tenant_locale_policy(),
+    ));
     let tenant_id = support::TEST_TENANT_ID;
     let cart = bare
         .create_cart(
@@ -709,6 +713,9 @@ async fn stalled_shipping_reader_times_out_and_releases_cart_writer() {
         .await
         .unwrap();
     let service = rustok_cart::CartShippingRuntime::new(std::sync::Arc::new(StalledShippingReader))
+        .with_locale_policy(Some(
+            rustok_test_utils::locale_policy::fixture_tenant_locale_policy(),
+        ))
         .cart_service(db);
     let error = tokio::time::timeout(
         std::time::Duration::from_secs(5),
@@ -802,6 +809,9 @@ async fn cart_rejects_foreign_inactive_and_wrong_currency_shipping_projections_a
     ];
     for (projection, expected) in cases {
         let service = rustok_cart::CartShippingRuntime::new(Arc::new(ProjectionReader(projection)))
+            .with_locale_policy(Some(
+                rustok_test_utils::locale_policy::fixture_tenant_locale_policy(),
+            ))
             .cart_service(db.clone());
         let error = service
             .add_line_item(tenant_id, cart.id, line_item_input())
@@ -817,8 +827,11 @@ async fn cart_rejects_foreign_inactive_and_wrong_currency_shipping_projections_a
         assert_eq!(unchanged.total_amount, cart.total_amount);
     }
     // The selected provider is authoritative even when no matching local row exists.
-    let service =
-        rustok_cart::CartShippingRuntime::new(Arc::new(ProjectionReader(valid))).cart_service(db);
+    let service = rustok_cart::CartShippingRuntime::new(Arc::new(ProjectionReader(valid)))
+        .with_locale_policy(Some(
+            rustok_test_utils::locale_policy::fixture_tenant_locale_policy(),
+        ))
+        .cart_service(db);
     let updated = service
         .add_line_item(tenant_id, cart.id, line_item_input())
         .await
@@ -1826,8 +1839,14 @@ async fn root_and_module_storefront_providers_preserve_the_prequote_add_guard() 
     let (db, service) = setup_with_db().await;
     let tenant_id = support::TEST_TENANT_ID;
     for port in [
-        rustok_cart::in_process_cart_storefront_port(db.clone()),
-        rustok_cart::ports::in_process_cart_storefront_port(db.clone()),
+        rustok_cart::in_process_cart_storefront_port(
+            db.clone(),
+            Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+        ),
+        rustok_cart::ports::in_process_cart_storefront_port(
+            db.clone(),
+            Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+        ),
     ] {
         let cart = service
             .create_cart(tenant_id, create_cart_input())
@@ -2444,4 +2463,132 @@ async fn planless_checkout_refuses_new_price_basis_and_locked_snapshot_prepare_n
         current.line_items[0].unit_price,
         cart.line_items[0].unit_price
     );
+}
+
+#[tokio::test]
+async fn selected_native_tenant_locale_gates_cart_titles_and_rolls_back_response_failure() {
+    use rustok_cart::entities::cart_line_item_translation;
+    use sea_orm::EntityTrait;
+    let (db, _) = setup_with_db().await;
+    let tenant = support::TEST_TENANT_ID;
+    rustok_test_host::create_project_schema(&db).await.unwrap();
+    rustok_test_host::insert_language(&db, tenant, "en", "English", "English", true)
+        .await
+        .unwrap();
+    rustok_test_host::insert_language(&db, tenant, "sr-Latn-RS", "Serbian", "Srpski", false)
+        .await
+        .unwrap();
+    let selected = support::shipping_runtime(&db)
+        .with_locale_policy(Some(rustok_test_host::transaction_language_policy()))
+        .cart_service(db.clone());
+    let cart = selected
+        .create_cart(
+            tenant,
+            CreateCartInput {
+                locale_code: Some("sr-Latn-RS".into()),
+                ..create_cart_input()
+            },
+        )
+        .await
+        .unwrap();
+    let mut line = line_item_input();
+    line.fulfillment_requirement = CartLineFulfillmentRequirement::Digital;
+    line.title = "Sačuvani naslov".into();
+    let saved = selected
+        .add_line_item(tenant, cart.id, line.clone())
+        .await
+        .unwrap();
+    let rows = cart_line_item_translation::Entity::find()
+        .all(&db)
+        .await
+        .unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].locale, "sr-Latn-RS");
+    // Marketplace uses its own native owner adapter but the exact same
+    // selected Tenant authority; snapshot and title are one transaction.
+    let marketplace_cart = selected
+        .create_cart(
+            tenant,
+            CreateCartInput {
+                locale_code: Some("sr-Latn-RS".into()),
+                ..create_cart_input()
+            },
+        )
+        .await
+        .unwrap();
+    let marketplace = support::shipping_runtime(&db)
+        .with_locale_policy(Some(rustok_test_host::transaction_language_policy()))
+        .marketplace_service(db.clone());
+    let marketplace_input = rustok_cart::AddMarketplaceCartLineItemInput {
+        line_item: line.clone(),
+        marketplace: rustok_cart::MarketplaceCartLineSnapshotInput {
+            seller_id: Uuid::new_v4(),
+            listing_id: Uuid::new_v4(),
+            master_product_id: line.product_id.unwrap(),
+            master_variant_id: line.variant_id.unwrap(),
+            listing_terms_version: 1,
+            currency_code: "USD".into(),
+            currency_exponent: 2,
+            unit_amount: 1550,
+            subtotal_amount: 3100,
+            discount_amount: 0,
+            tax_amount: 0,
+            total_amount: 3100,
+            pricing_reference: None,
+            inventory_reference: None,
+            fulfillment_profile_slug: None,
+        },
+    };
+    let marketplace_saved = marketplace
+        .add_marketplace_line_item(tenant, marketplace_cart.id, marketplace_input.clone())
+        .await
+        .unwrap();
+    assert_eq!(
+        marketplace_saved.cart.line_items[0].title,
+        "Sačuvani naslov"
+    );
+    rustok_test_host::disable_language(&db, tenant, "sr-Latn-RS")
+        .await
+        .unwrap();
+    assert!(matches!(
+        selected.add_line_item(tenant, cart.id, line).await,
+        Err(CartError::Validation(_))
+    ));
+    assert!(matches!(
+        marketplace
+            .add_marketplace_line_item(tenant, marketplace_cart.id, marketplace_input)
+            .await,
+        Err(CartError::Validation(_))
+    ));
+    let retained_marketplace = selected
+        .get_cart(tenant, marketplace_cart.id)
+        .await
+        .unwrap();
+    assert_eq!(retained_marketplace.line_items.len(), 1);
+    assert_eq!(
+        retained_marketplace.updated_at,
+        marketplace_saved.cart.updated_at
+    );
+    let withheld = CartService::new(db.clone());
+    assert!(withheld.get_cart(tenant, cart.id).await.is_err());
+    assert!(withheld.abandon_cart(tenant, cart.id).await.is_err());
+    let unchanged = selected.get_cart(tenant, cart.id).await.unwrap();
+    assert_eq!(unchanged.status, saved.status);
+    assert_eq!(unchanged.updated_at, saved.updated_at);
+    assert_eq!(unchanged.total_amount, saved.total_amount);
+    assert_eq!(unchanged.line_items.len(), 1);
+    assert_eq!(unchanged.line_items[0].title, "Sačuvani naslov");
+    assert!(
+        selected
+            .create_cart(
+                tenant,
+                CreateCartInput {
+                    locale_code: Some("sr-Latn-RS".into()),
+                    ..create_cart_input()
+                }
+            )
+            .await
+            .is_err()
+    );
+    assert!(selected.abandon_cart(tenant, cart.id).await.is_ok());
 }

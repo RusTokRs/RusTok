@@ -311,7 +311,7 @@ mod tests {
             Ok(_) => panic!("native Cart must not use an implicit local fallback"),
         }
 
-        let port = rustok_cart::in_process_cart_storefront_port(db);
+        let port = rustok_cart::in_process_cart_storefront_port(db, None);
         let host = host.with_shared_value(port.clone());
         assert!(
             selected_cart_workflow(&host, port.clone()).is_err(),

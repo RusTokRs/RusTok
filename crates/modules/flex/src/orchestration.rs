@@ -5,12 +5,8 @@ use sea_orm::DatabaseConnection;
 use uuid::Uuid;
 
 use rustok_core::field_schema::FlexError;
-use rustok_events::EventEnvelope;
 
-use crate::registry::{
-    CreateFieldDefinitionCommand, FieldDefRegistry, FieldDefinitionView,
-    UpdateFieldDefinitionCommand,
-};
+use crate::registry::{FieldDefRegistry, FieldDefinitionView};
 
 /// Optional cache abstraction used by orchestration helpers.
 #[async_trait]
@@ -93,52 +89,81 @@ pub async fn find_field_definition(
     service.find_by_id(db, tenant_id, id).await
 }
 
-pub async fn reorder_field_definitions(
-    registry: &FieldDefRegistry,
-    db: &DatabaseConnection,
-    tenant_id: Uuid,
-    entity_type: &str,
-    ids: &[Uuid],
-) -> Result<Vec<FieldDefinitionView>, FlexError> {
-    let service = registry.get(entity_type)?;
-    service.reorder(db, tenant_id, ids).await
+/// The single owner implementation of the portable definition directory.
+/// Reuses the selected registry, existing storage adapters and generation-aware
+/// cache. A retained cache never supplies an unregistered donor.
+pub struct NativeFlexDefinitionReader {
+    registry: FieldDefRegistry,
+    db: DatabaseConnection,
+    cache: std::sync::Arc<dyn FieldDefinitionCachePort>,
 }
 
-pub async fn create_field_definition(
-    registry: &FieldDefRegistry,
-    db: &DatabaseConnection,
-    tenant_id: Uuid,
-    entity_type: &str,
-    actor_id: Option<Uuid>,
-    input: CreateFieldDefinitionCommand,
-) -> Result<(FieldDefinitionView, EventEnvelope), FlexError> {
-    let service = registry.get(entity_type)?;
-    service.create(db, tenant_id, actor_id, input).await
+impl NativeFlexDefinitionReader {
+    pub fn new(
+        registry: FieldDefRegistry,
+        db: DatabaseConnection,
+        cache: std::sync::Arc<dyn FieldDefinitionCachePort>,
+    ) -> Self {
+        Self {
+            registry,
+            db,
+            cache,
+        }
+    }
 }
 
-pub async fn update_field_definition(
-    registry: &FieldDefRegistry,
-    db: &DatabaseConnection,
-    tenant_id: Uuid,
-    entity_type: &str,
-    actor_id: Option<Uuid>,
-    id: Uuid,
-    input: UpdateFieldDefinitionCommand,
-) -> Result<(FieldDefinitionView, EventEnvelope), FlexError> {
-    let service = registry.get(entity_type)?;
-    service.update(db, tenant_id, actor_id, id, input).await
-}
-
-pub async fn deactivate_field_definition(
-    registry: &FieldDefRegistry,
-    db: &DatabaseConnection,
-    tenant_id: Uuid,
-    entity_type: &str,
-    actor_id: Option<Uuid>,
-    id: Uuid,
-) -> Result<EventEnvelope, FlexError> {
-    let service = registry.get(entity_type)?;
-    service.deactivate(db, tenant_id, actor_id, id).await
+#[async_trait]
+impl flex_ports::FlexDefinitionReadPort for NativeFlexDefinitionReader {
+    async fn read_definitions(
+        &self,
+        context: rustok_api::PortContext,
+        request: flex_ports::FlexDefinitionReadRequest,
+    ) -> Result<flex_ports::FlexDefinitionReadProjection, rustok_api::PortError> {
+        use flex_ports::{FlexDefinitionLookup, FlexDefinitionReadProjection};
+        use rustok_api::PortError;
+        request.validate(&context)?;
+        let definitions = match request.lookup {
+            FlexDefinitionLookup::All => {
+                list_field_definitions_with_cache(
+                    &self.registry,
+                    &self.db,
+                    self.cache.as_ref(),
+                    request.tenant_id,
+                    &request.entity_type,
+                )
+                .await
+            }
+            FlexDefinitionLookup::ById(id) => find_field_definition(
+                &self.registry,
+                &self.db,
+                request.tenant_id,
+                &request.entity_type,
+                id,
+            )
+            .await
+            .map(|row| row.into_iter().collect()),
+        }
+        .map_err(|error| match error {
+            FlexError::UnknownEntityType(_) => PortError::unavailable(
+                "flex.definition_donor_unavailable",
+                "Flex definition owner is not selected",
+            ),
+            FlexError::TooManyFields { .. } => PortError::invariant_violation(
+                "flex.definition_directory_overflow",
+                "Flex definition directory exceeds its bound",
+            ),
+            _ => PortError::unavailable(
+                "flex.definition_read_unavailable",
+                "Flex definition directory is unavailable",
+            ),
+        })?;
+        let projection = FlexDefinitionReadProjection {
+            request: request.clone(),
+            definitions,
+        };
+        projection.verify_for(&request)?;
+        Ok(projection)
+    }
 }
 
 #[cfg(test)]
@@ -232,44 +257,76 @@ mod tests {
             Ok(None)
         }
 
-        async fn reorder(
+        async fn list_for_update_in_tx(
             &self,
-            _db: &DatabaseConnection,
-            _tenant_id: Uuid,
-            _ids: &[Uuid],
+            _: &sea_orm::DatabaseTransaction,
+            _: Uuid,
         ) -> Result<Vec<FieldDefinitionView>, FlexError> {
-            Ok(Vec::new())
+            Err(FlexError::Database("not used in test".into()))
+        }
+        async fn reorder_in_admitted_tx(
+            &self,
+            _: &sea_orm::DatabaseTransaction,
+            _: Uuid,
+            _: Option<Uuid>,
+            _: &[Uuid],
+        ) -> Result<(Vec<FieldDefinitionView>, Vec<EventEnvelope>), FlexError> {
+            Err(FlexError::Database("not used in test".into()))
         }
 
-        async fn create(
+        async fn begin_create(
             &self,
-            _db: &DatabaseConnection,
-            _tenant_id: Uuid,
-            _actor_id: Option<Uuid>,
-            _input: CreateFieldDefinitionCommand,
+            _: &DatabaseConnection,
+            _: Uuid,
+            _: &CreateFieldDefinitionCommand,
+        ) -> Result<sea_orm::DatabaseTransaction, FlexError> {
+            Err(FlexError::Database("not used in test".into()))
+        }
+
+        async fn create_in_admitted_tx(
+            &self,
+            _: &sea_orm::DatabaseTransaction,
+            _: Uuid,
+            _: Option<Uuid>,
+            _: CreateFieldDefinitionCommand,
         ) -> Result<(FieldDefinitionView, EventEnvelope), FlexError> {
-            Err(FlexError::Database("not used in test".to_string()))
+            Err(FlexError::Database("not used in test".into()))
         }
 
-        async fn update(
+        async fn begin_definition_write(
             &self,
-            _db: &DatabaseConnection,
-            _tenant_id: Uuid,
-            _actor_id: Option<Uuid>,
-            _id: Uuid,
-            _input: UpdateFieldDefinitionCommand,
+            _: &DatabaseConnection,
+            _: Uuid,
+        ) -> Result<sea_orm::DatabaseTransaction, FlexError> {
+            Err(FlexError::Database("not used in test".into()))
+        }
+        async fn read_for_update_in_tx(
+            &self,
+            _: &sea_orm::DatabaseTransaction,
+            _: Uuid,
+            _: Uuid,
+        ) -> Result<Option<FieldDefinitionView>, FlexError> {
+            Err(FlexError::Database("not used in test".into()))
+        }
+        async fn update_in_admitted_tx(
+            &self,
+            _: &sea_orm::DatabaseTransaction,
+            _: Uuid,
+            _: Option<Uuid>,
+            _: Uuid,
+            _: UpdateFieldDefinitionCommand,
         ) -> Result<(FieldDefinitionView, EventEnvelope), FlexError> {
-            Err(FlexError::Database("not used in test".to_string()))
+            Err(FlexError::Database("not used in test".into()))
         }
 
-        async fn deactivate(
+        async fn deactivate_in_admitted_tx(
             &self,
-            _db: &DatabaseConnection,
-            _tenant_id: Uuid,
-            _actor_id: Option<Uuid>,
-            _id: Uuid,
+            _: &sea_orm::DatabaseTransaction,
+            _: Uuid,
+            _: Option<Uuid>,
+            _: Uuid,
         ) -> Result<EventEnvelope, FlexError> {
-            Err(FlexError::Database("not used in test".to_string()))
+            Err(FlexError::Database("not used in test".into()))
         }
     }
 

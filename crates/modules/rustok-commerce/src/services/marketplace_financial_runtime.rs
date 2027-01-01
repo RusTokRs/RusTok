@@ -119,7 +119,10 @@ impl MarketplaceFinancialRuntime {
         let order_projection = rustok_order::in_process_checkout_order_projection_read_port(
             db.clone(),
             event_bus,
-            None,
+            Some(rustok_order::OrderServiceRuntime::new(
+                None,
+                Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+            )),
         );
         let allocation =
             rustok_marketplace_allocation::in_process_marketplace_allocation_runtime(db.clone());

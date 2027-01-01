@@ -97,7 +97,12 @@ async fn setup() -> (
             db.clone(),
             support::outbox_event_bus(&db),
         ),
-        OrderService::new(db, event_bus),
+        OrderService::new(db, event_bus).with_native_runtime(Some(
+            rustok_order::OrderServiceRuntime::new(
+                None,
+                Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+            ),
+        )),
     )
 }
 
@@ -487,7 +492,12 @@ async fn fulfillment_shipping_consumes_reservation_and_gates_order_delivery() {
 #[tokio::test]
 async fn checkout_inventory_requires_adopted_ledger_and_releases_atomically_on_cancel() {
     let (db, catalog, inventory, _) = setup().await;
-    let orders = OrderService::new(db.clone(), support::outbox_event_bus(&db));
+    let orders = OrderService::new(db.clone(), support::outbox_event_bus(&db)).with_native_runtime(
+        Some(rustok_order::OrderServiceRuntime::new(
+            None,
+            Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+        )),
+    );
     let tenant_id = Uuid::new_v4();
     let actor_id = Uuid::new_v4();
     let (product_id, variant_id) = create_product_and_variant(&catalog, tenant_id).await;

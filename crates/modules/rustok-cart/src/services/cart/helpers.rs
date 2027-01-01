@@ -610,20 +610,6 @@ pub fn select_cart_line_item_title(
         .map(|row| row.title.clone())
 }
 
-pub async fn cart_fallback_locale<C: ConnectionTrait>(
-    conn: &C,
-    cart: &entities::cart::Model,
-) -> CartResult<String> {
-    let locale =
-        rustok_api::storage_namespace::read_namespace_default_locale_on(conn, cart.tenant_id)
-            .await?;
-    locale
-        .as_deref()
-        .map(normalize_locale_code)
-        .transpose()
-        .map(|locale| locale.unwrap_or_else(|| PLATFORM_FALLBACK_LOCALE.to_owned()))
-}
-
 // Database helper functions relocated from cart.rs for modular service sizing
 
 pub async fn load_cart<C>(
@@ -701,7 +687,11 @@ where
     cart.ok_or(CartError::CartNotFound(cart_id))
 }
 
-pub async fn build_response<C>(conn: &C, cart: entities::cart::Model) -> CartResult<CartResponse>
+pub async fn build_response<C>(
+    conn: &C,
+    cart: entities::cart::Model,
+    fallback_locale: &str,
+) -> CartResult<CartResponse>
 where
     C: ConnectionTrait,
 {
@@ -710,12 +700,11 @@ where
         .order_by_asc(entities::cart_line_item::Column::CreatedAt)
         .all(conn)
         .await?;
-    let fallback_locale = cart_fallback_locale(conn, &cart).await?;
     let title_map = load_line_item_titles(
         conn,
         &line_items,
         cart.locale_code.as_deref(),
-        Some(fallback_locale.as_str()),
+        Some(fallback_locale),
     )
     .await?;
     let adjustments = entities::cart_adjustment::Entity::find()

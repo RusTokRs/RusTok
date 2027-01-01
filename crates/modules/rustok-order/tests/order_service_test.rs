@@ -26,10 +26,13 @@ mod order_field_definitions {
 
 fn selected_order_service(db: sea_orm::DatabaseConnection) -> OrderService {
     OrderService::new(db, mock_non_durable_event_bus()).with_native_runtime(Some(
-        rustok_order::OrderServiceRuntime::new(flex::in_process_attached_values_transaction_port(
-            flex_ports::FlexDonorRegistry::owner_values([("order", "order")])
-                .expect("static fixture donor declarations"),
-        )),
+        rustok_order::OrderServiceRuntime::new(
+            Some(flex::in_process_attached_values_transaction_port(
+                flex_ports::FlexDonorRegistry::owner_values([("order", "order")])
+                    .expect("static fixture donor declarations"),
+            )),
+            Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+        ),
     ))
 }
 
@@ -1427,7 +1430,12 @@ async fn exercise_embedded_flex_order_commands(db: sea_orm::DatabaseConnection) 
     }
     // The ordinary create/read path must use the same selected authority, not
     // bypass it via a private Flex storage helper.
-    let detached = OrderService::new(db.clone(), mock_non_durable_event_bus());
+    let detached = OrderService::new(db.clone(), mock_non_durable_event_bus()).with_native_runtime(
+        Some(rustok_order::OrderServiceRuntime::new(
+            None,
+            Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+        )),
+    );
     let mut localized_input = create_order_input();
     localized_input.metadata = serde_json::json!({"gift_message": "selected"});
     let actor_id = Uuid::new_v4();
@@ -1440,12 +1448,13 @@ async fn exercise_embedded_flex_order_commands(db: sea_orm::DatabaseConnection) 
     assert!(detached.get_order(tenant_id, created.id).await.is_err());
     let forged_service = OrderService::new(db.clone(), mock_non_durable_event_bus())
         .with_native_runtime(Some(rustok_order::OrderServiceRuntime::new(
-            std::sync::Arc::new(ForgedProof(
+            Some(std::sync::Arc::new(ForgedProof(
                 flex::in_process_attached_values_transaction_port(
                     flex_ports::FlexDonorRegistry::owner_values([("order", "order")])
                         .expect("static fixture donor declarations"),
                 ),
-            )),
+            ))),
+            Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
         )));
     assert!(
         forged_service
@@ -2294,4 +2303,110 @@ async fn list_orders_matches_status_case_insensitively() {
     assert_eq!(total_confirmed, 1);
     assert_eq!(confirmed_orders.len(), 1);
     assert_eq!(confirmed_orders[0].id, order2.id);
+}
+
+#[tokio::test]
+async fn selected_native_tenant_policy_admits_order_authoring_and_default_title_snapshot() {
+    use rustok_order::entities::order_line_item_translation;
+    use sea_orm::PaginatorTrait;
+    let db = setup_test_db().await;
+    support::ensure_order_schema(&db).await;
+    rustok_test_host::create_project_schema(&db).await.unwrap();
+    let tenant = Uuid::new_v4();
+    let actor = Uuid::new_v4();
+    rustok_test_host::insert_project(
+        &db,
+        tenant,
+        "Order languages",
+        "order-languages",
+        "sr-Latn-RS",
+        None,
+    )
+    .await
+    .unwrap();
+    rustok_test_host::insert_language(&db, tenant, "sr-Latn-RS", "Serbian", "Srpski", true)
+        .await
+        .unwrap();
+    rustok_test_host::insert_language(&db, tenant, "fr", "French", "Français", false)
+        .await
+        .unwrap();
+    let selected = rustok_order::OrderServiceRuntime::new(
+        None,
+        Some(rustok_test_host::transaction_language_policy()),
+    );
+    let service = selected.service(db.clone(), mock_non_durable_event_bus());
+    let created = service
+        .create_order(tenant, actor, create_order_input())
+        .await
+        .unwrap();
+    let rows = order_line_item_translation::Entity::find()
+        .filter(
+            order_line_item_translation::Column::OrderLineItemId
+                .is_in(created.line_items.iter().map(|row| row.id)),
+        )
+        .all(&db)
+        .await
+        .unwrap();
+    assert_eq!(rows.len(), created.line_items.len());
+    assert!(rows.iter().all(|row| row.locale == "sr-Latn-RS"));
+    let read = service.get_order(tenant, created.id).await.unwrap();
+    assert_eq!(read.line_items.len(), created.line_items.len());
+    rustok_test_host::disable_language(&db, tenant, "fr")
+        .await
+        .unwrap();
+    let before = order::Entity::find().count(&db).await.unwrap();
+    let mut disabled = create_order_input();
+    disabled.metadata = serde_json::json!({"locale": "fr"});
+    assert!(matches!(
+        service.create_order(tenant, actor, disabled).await,
+        Err(OrderError::Validation(_))
+    ));
+    let mut unknown = create_order_input();
+    unknown.metadata = serde_json::json!({"locale": "und"});
+    assert!(matches!(
+        service.create_order(tenant, actor, unknown).await,
+        Err(OrderError::Validation(_))
+    ));
+    let mut malformed = create_order_input();
+    malformed.metadata = serde_json::json!({"locale": {"invalid": true}});
+    assert!(matches!(
+        service.create_order(tenant, actor, malformed).await,
+        Err(OrderError::Validation(_))
+    ));
+    let withheld = OrderService::new(db.clone(), mock_non_durable_event_bus());
+    let mut explicit = create_order_input();
+    explicit.metadata = serde_json::json!({"locale": "sr-Latn-RS"});
+    assert!(
+        withheld
+            .create_order(tenant, actor, explicit)
+            .await
+            .is_err()
+    );
+    assert!(withheld.get_order(tenant, created.id).await.is_err());
+    assert_eq!(order::Entity::find().count(&db).await.unwrap(), before);
+    assert!(
+        withheld
+            .get_order_with_locale_fallback(tenant, created.id, "sr-Latn-RS", None)
+            .await
+            .is_ok()
+    );
+    let confirmed = service
+        .confirm_order(tenant, actor, created.id)
+        .await
+        .unwrap();
+    assert_eq!(confirmed.id, created.id);
+    db.execute_raw(Statement::from_sql_and_values(
+        DbBackend::Sqlite,
+        "UPDATE tenants SET is_active = 0 WHERE id = ?1",
+        [tenant.into()],
+    ))
+    .await
+    .unwrap();
+    assert!(
+        service
+            .create_order(tenant, actor, create_order_input())
+            .await
+            .is_err()
+    );
+    assert_eq!(order::Entity::find().count(&db).await.unwrap(), before);
 }

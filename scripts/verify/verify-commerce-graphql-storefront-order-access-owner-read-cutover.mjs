@@ -60,9 +60,9 @@ for (const marker of [
 
 for (const marker of [
   'pub async fn get_order(&self, tenant_id: Uuid, order_id: Uuid)',
-  'let default_locale = display_locale_on(&txn, tenant_id).await?;',
+  'let default_locale = self.default_locale_on(&txn, tenant_id).await?;',
   '.get_order_response_in_tx(&txn, tenant_id, order_id, &default_locale, None)',
-]) need(orderService, marker, 'legacy storefront access locale parity source');
+]) need(orderService, marker, 'selected storefront access locale parity source');
 
 need(
   plan,

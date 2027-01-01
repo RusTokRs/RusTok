@@ -19,7 +19,7 @@ fn module_metadata() {
 fn module_exposes_locale_policy_migration_contract() {
     let module = TenantModule;
     let migrations = module.migrations();
-    assert_eq!(migrations.len(), 5);
+    assert_eq!(migrations.len(), 6);
 
     let dependencies = module.migration_dependencies();
     assert_eq!(dependencies.len(), migrations.len());
@@ -57,6 +57,11 @@ fn module_exposes_locale_policy_migration_contract() {
     assert_eq!(
         dependencies[4].after,
         vec!["m20261127_000015_preserve_tenant_uuid"]
+    );
+    assert_eq!(dependencies[5].migration, "m20261225_000010_root_tenant");
+    assert_eq!(
+        dependencies[5].after,
+        vec!["m20261211_000010_index_active_tenant_uuid_cursor"]
     );
 }
 

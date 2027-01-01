@@ -83,6 +83,8 @@ impl CartService {
         }
 
         let txn = self.db.begin().await?;
+        let policy =
+            super::selected_policy_on(self.locales.as_ref(), &txn, tenant_id, true).await?;
         let now = Utc::now().fixed_offset();
         let claimed = entities::cart::Entity::update_many()
             .col_expr(
@@ -126,6 +128,17 @@ impl CartService {
             )));
         }
 
+        let locale_code = match cart.locale_code.clone() {
+            Some(locale_code) => Some(locale_code),
+            None => request
+                .input
+                .locale_code
+                .as_deref()
+                .map(normalize_locale_code)
+                .transpose()?,
+        };
+        let (_, fallback) = super::authoring_locale(policy, tenant_id, locale_code.as_deref())?;
+
         let preserve_price_basis = pricing_plan.is_none();
         if let Some(pricing_plan) = pricing_plan {
             apply_checkout_pricing_plan(&txn, &cart, &line_items, &request, pricing_plan).await?;
@@ -140,15 +153,6 @@ impl CartService {
                 .country_code
                 .as_deref()
                 .map(normalize_country_code)
-                .transpose()?,
-        };
-        let locale_code = match cart.locale_code.clone() {
-            Some(locale_code) => Some(locale_code),
-            None => request
-                .input
-                .locale_code
-                .as_deref()
-                .map(normalize_locale_code)
                 .transpose()?,
         };
         let selected_shipping_option_id = if shipping_patch_requested {
@@ -203,8 +207,8 @@ impl CartService {
             prepared_cart,
         )
         .await?;
-        txn.commit().await?;
-        self.get_cart(tenant_id, cart.id).await
+        self.finish_with_response(txn, tenant_id, cart.id, Some(&fallback))
+            .await
     }
 
     /// Embedded settlement contract. Only call from the same transaction that
@@ -292,8 +296,8 @@ impl CartService {
             });
         }
 
-        txn.commit().await?;
-        self.get_cart(tenant_id, cart_id).await
+        self.finish_with_response(txn, tenant_id, cart_id, None)
+            .await
     }
 }
 

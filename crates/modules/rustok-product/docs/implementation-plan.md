@@ -2165,8 +2165,13 @@ localized read, the original update snapshot after a subsequent edit, conflict
 on a changed payload, and delete replay after fields were restored. Replays did
 not add Product revisions, outbox events or Index refresh records.
 Attached update/delete now require transaction-bound Modules admission. The
-embedded host supplies it; the standalone daemon returns unavailable even with
-a projected Flex schema because it cannot hold the lifecycle fences. Prior
+embedded host supplies it; additionally, attached update forwards its exact
+authoring locale to that callback, which checks the selected Tenant language
+projection after the parent and Modules fences and before any owner row
+effect. All-locales delete passes no authoring locale. Exact historical
+receipt replay retains its existing semantics. The standalone daemon
+returns unavailable even with a projected Flex schema because it cannot hold
+the lifecycle fences. See [selected attached authoring locale](../../flex/docs/implementation-plan.md#selected-attached-authoring-locale-2027-01-01). Prior
 remote write evidence is historical; remote owner admission and separate-process
 GraphQL parity remain open.
 The [storage cutover](../README.md#attached-value-storage-cutover) moves localized

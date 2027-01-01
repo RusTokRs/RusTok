@@ -97,6 +97,7 @@ mod tests {
     async fn reorder_requires_complete_unique_list_and_writes_the_requested_order() {
         let tenant_id = Uuid::new_v4();
         let db = test_db().await;
+        let events = rustok_outbox::OutboxTransport::new(db.clone());
         let mut first = row(tenant_id, "first");
         first.position = 10;
         let mut second = row(tenant_id, "second");
@@ -108,7 +109,7 @@ mod tests {
         insert_row(&db, second).await;
         insert_row(&db, third).await;
 
-        let partial = UserFieldService::reorder(&db, tenant_id, &[ids[0]])
+        let partial = UserFieldService::reorder(&db, &events, tenant_id, &[ids[0]])
             .await
             .expect_err("partial reorder must not leave position collisions");
         assert!(
@@ -116,17 +117,19 @@ mod tests {
             "partial reorder must be reported as a malformed request: {partial:?}"
         );
 
-        let duplicate = UserFieldService::reorder(&db, tenant_id, &[ids[0], ids[0], ids[2]])
-            .await
-            .expect_err("duplicate reorder ids must be rejected");
+        let duplicate =
+            UserFieldService::reorder(&db, &events, tenant_id, &[ids[0], ids[0], ids[2]])
+                .await
+                .expect_err("duplicate reorder ids must be rejected");
         assert!(
             matches!(duplicate, FlexError::InvalidFieldKey(_)),
             "duplicate reorder ids must be reported as a malformed request: {duplicate:?}"
         );
 
-        let unknown = UserFieldService::reorder(&db, tenant_id, &[ids[0], ids[1], Uuid::new_v4()])
-            .await
-            .expect_err("a reorder naming an unknown definition must be rejected");
+        let unknown =
+            UserFieldService::reorder(&db, &events, tenant_id, &[ids[0], ids[1], Uuid::new_v4()])
+                .await
+                .expect_err("a reorder naming an unknown definition must be rejected");
         assert!(
             matches!(unknown, FlexError::NotFound(_)),
             "an unknown identifier is a missing definition, not a malformed request: {unknown:?}"
@@ -143,9 +146,10 @@ mod tests {
             std::collections::HashMap::from([(ids[0], 10), (ids[1], 20), (ids[2], 30)])
         );
 
-        let reordered = UserFieldService::reorder(&db, tenant_id, &[ids[2], ids[0], ids[1]])
-            .await
-            .expect("reorder every field");
+        let reordered =
+            UserFieldService::reorder(&db, &events, tenant_id, &[ids[2], ids[0], ids[1]])
+                .await
+                .expect("reorder every field");
         assert_eq!(
             reordered
                 .iter()

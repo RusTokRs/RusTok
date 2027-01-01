@@ -119,7 +119,7 @@ DDL, or deployment profiles changed in this investigation.
 | **P2 Product ↔ Flex (profile distinction)** | [Product attached values](../../rustok-product/src/services/catalog/attached_values.rs) use the selected Product read/write ports and Product-local `product_attached_localized_values`; Flex schema read/versioned gRPC ports are used for [catalog projection](../../rustok-product/src/services/catalog/projection.rs) and [refresh](../../rustok-product/src/services/flex_schema_projection.rs). Shared native schema mode deliberately reads the historical Product definition table; projected external mode requires a seeded snapshot. [Configured versioned projection reader](../src/versioned_schema_read.rs) reads selected historical `product_field_definitions` plus the revision table. Two host composition paths construct `FlexAttachedFieldReadService` separately ([HTTP/GraphQL](../../../../apps/server/src/services/commerce_provider_runtime.rs#L790), [event startup](../../../../apps/server/src/services/module_event_dispatcher.rs#L1115)). | **Partial; not a new Product storage migration.** Consolidate selected Flex schema binding (honor explicit provider overrides and absence), preserve native transaction profile and separately test projection freshness/remote mode. [Projection load](../../rustok-product/src/services/flex_schema_projection.rs#L104) and [catalog fallback](../../rustok-product/src/services/catalog/projection.rs#L1562) distinguish shared from projected; reject missing schema authority in profiles that require it rather than silently opening another local reader. Product's direct Flex root remains migration-only. |
 | **Order ↔ Flex (values closed, schema follow-up)** | [Order](../../rustok-order/src/services/order.rs) ordinary and admitted admin paths now use the scoped selected native localized storage port, and Commerce selected composition wires it. No normal/build Flex owner dependency; dev Flex fixtures remain. Historical schema definitions still have a host CRUD adapter, and direct Tenant default-locale SQL is noted in Order's plan. | **Values migrated** at `1921ce4f7e`: 505 successful Rust tests including PostgreSQL; server/SSR compiled. Do not redo Order value cutover. Revisit only shared definition/locale authority and cross-owner lifecycle under the uniform standard. |
 | **P2 Flex ↔ Translation (policy and owner implementation)** | [host registration](../../../../apps/server/src/services/mod.rs#L437) selects neutral `flex/schema_copy`, `flex/standalone_localized_value` and (with Taxonomy) `flex/attached_localized_value`. Translation consumes the shared `rustok-translation-targets` contract, not Flex runtime. Schema and standalone exact owner/progress implementations currently live in host adapters; Category joins concrete Taxonomy calls above. The attached [policy resolver](../src/attached_field_policy.rs#L235) and standalone policy store are root-local types, while the portable attached-policy read trait already exists. | **Neutral cross-owner target contract exists.** Unify selected policy resolution/admission with published read contract where applicable (keep explicit/default provenance, private-by-default classification). Move owner persistence/translation implementation to the correct owner boundary without duplicating neutral target API or inventing an AI-specific API. Category is the only currently registered generic attached Translation donor; do not claim the other five have full Translation value projection support. Verify required owner-specific targets only with real consumers and exact ChangeCursor/revision evidence. |
-| **P2 Flex ↔ Tenant / standalone linked entities** | [standalone SeaORM adapter](../../../../apps/server/src/services/flex_standalone_service.rs#L738) reads Tenant default_locale directly on its transaction. The host also owns standalone CRUD (`FlexStandaloneService` root trait); [create_entry](../../../../apps/server/src/services/flex_standalone_service.rs#L540) persists optional entity_type/entity_id pair after shape checks [standalone.rs](../src/standalone.rs#L127). There is no target owner existence/tenant proof or polymorphic owner FK in that entry create path. | **Open.** Select the Tenant locale authority and retain same-snapshot semantics. Clarify whether standalone references are merely opaque annotations or authoritative owner links. If authoritative, require selected owner identity/tenant proof and explicit delete/withdrawal semantics; forbid unknown/foreign targets, don't add arbitrary FKs. The source establishes unverified reference storage, not an observed cross-tenant disclosure. Standalone CRUD is currently a native owner/host concern; publish storage-neutral commands only for real backend consumers. |
+| **P2 Flex ↔ Tenant / standalone linked entities** | [standalone SeaORM adapter](../../../../apps/server/src/services/flex_standalone_service.rs) originally read Tenant default_locale directly on its transaction; the [selected Tenant locale transaction](#selected-standalone-tenant-locale-transaction-2027-01-01) now replaces that query. The host also owns standalone CRUD (`FlexStandaloneService` root trait); [create_entry](../../../../apps/server/src/services/flex_standalone_service.rs#L540) persists optional entity_type/entity_id pair after shape checks [standalone.rs](../src/standalone.rs#L127). There is no target owner existence/tenant proof or polymorphic owner FK in that entry create path. | **Locale cutover implemented; linked entities open.** The selected Tenant authority retains same-snapshot semantics. Clarify whether standalone references are merely opaque annotations or authoritative owner links. If authoritative, require selected owner identity/tenant proof and explicit delete/withdrawal semantics; forbid unknown/foreign targets, don't add arbitrary FKs. The source establishes unverified reference storage, not an observed cross-tenant disclosure. Standalone CRUD is currently a native owner/host concern; publish storage-neutral commands only for real backend consumers. |
 | **P2/P3 Docs, Events/cache, composition and lifecycle edges** | [Docs manifest](../../rustok-docs/rustok-module.toml) requires `flex`; [Docs implementation plan](../../rustok-docs/docs/implementation-plan.md) DOCS-04 is in progress. No current Docs direct Flex Cargo import or structured database runtime call found. Flex [events](../src/events.rs), [registry events](../src/registry.rs#L150), shared Events/outbox and [host cache reconciliation](../../../../apps/server/src/services/field_definition_cache_reconciliation.rs#L304) already provide event invalidation + durable database generation. Native Flex migrations share the cache singleton/trigger across historical definition tables. Search/SEO and Starter Flex uses are dev fixture migrations; Distribution retains composition/registry and the real Category cleanup above. | **Planned/legitimate edges distinguished.** Docs should use the public schema/standalone contracts when DOCS-04 actually needs them; don't create empty ports now. Keep shared Event envelopes and schema DDL as existing neutral contracts; no duplicate event port per consumer. Review durable generation read/registration as part of owner consolidation. Graph Index/Search/SEO/AI generic-method matches did not establish direct owner runtime calls; native search and translation adapters should remain selected. Generic shared attached tables lack donor FK; explicit hard-delete/tenant-retention coverage belongs to lifecycle verification. User admin delete and Topic deletion are reversible/deactivation, not evidence of a required destructive cleanup. |
 
 ### Verification of this documentation/discovery checkpoint
@@ -202,8 +202,8 @@ remain excluded. No donor is marked conformant solely because Cargo is green.
 | Forum Topic | Selected native ordinary/admin/import/detail/batch path; historical definition adapter. | Selected schema authority and race verification; do not redo value cutover. |
 | Taxonomy Category | Generic definitions; selected generic Flex storage and selected Taxonomy native identity/revision ports; same cleanup for Product leaf, Blog module and global Category, including disabled Flex data. Direct generic Category deletion refused. Translation uses selected Taxonomy revision/inventory. | SQLite and real PostgreSQL scoped value, rollback, global/module/leaf delete and tombstone scenarios passed; Product/Blog/Taxonomy/Flex server profile compiled; 31 Category hierarchy and presentation/Media regression tests passed. Specialized Flex Translation operations remain owner-composed; shared definition authority and selected Tenant locale are follow-up. |
 | Accounting document | Generic definitions through selected Flex schema transaction authority; owner-local values and selected Accounting read/update/clear/editor port with exact scope, locale and attribution. | 37 native tests and 3 real PostgreSQL cases passed, including definition contention, rollback and immutable journal; locked Flex/Accounting/Digital Keys server profile compiled; shared definition command authority and selected Tenant locale remain follow-up. |
-| Shared definition control plane | Canonical command DTOs and active limit; one historical compatibility implementation; bounded active reads and shared generation fence. | Verify this checkpoint; portable selected definition/schema authority and end-to-end schema-race tests for every storage profile. |
-| Shared policy, Translation, Tenant | Existing policy read and neutral Translation target contracts. | Selected locale authority, mandatory dynamic language and locale lifecycle acceptance below, uniform policy/read/cleanup lifecycle; standalone remains separate. |
+| Shared definition control plane | Canonical command DTOs and active limit; one historical compatibility implementation; bounded active reads and shared generation fence; [selected administrative directory](#selected-administrative-definition-directory-2027-01-01) including inactive rows. | [Receipt-bound selected create](#selected-receipt-bound-definition-create-2027-01-01), [update/reactivation with CAS](#selected-receipt-bound-definition-update-2027-01-01) and [deactivate/reorder with exact CAS](#selected-receipt-bound-definition-deactivate-and-reorder-2027-01-01) implemented. End-to-end schema-race and full-profile acceptance for all six donors remain separate. |
+| Shared policy, Translation, Tenant | Existing policy read and neutral Translation target contracts; [selected standalone Tenant transaction](#selected-standalone-tenant-locale-transaction-2027-01-01) and registered generic-donor locale admission share the scoped policy validator. | Selected locale authority for historical donor operations, mandatory dynamic language and locale lifecycle acceptance below, uniform policy/read/cleanup lifecycle and standalone link semantics remain open. |
 | Scaffolding | Explicit headless native --with-flex <Resource> profile, generated owner transaction operations and selected registry/admission/value bindings; default remains Flex-free. | Verify generated reference SQLite/PostgreSQL and selected host. Generic values GraphQL, separate deployment and additional UI scaffolding are optional future profiles only when an actual consumer needs them; no central Flex UI prerequisite. Historical host adapter retirement and Translation lifecycle evidence remain open. No invented registrations. |
 | Final conformity | CodeGraph/source/Cargo inventory baseline and documented standard. | All six actual donors plus appropriate indirect consumers through the second graph pass; refresh complete graph index, update table and source guards, confirm uniform tests. |
 
@@ -231,7 +231,10 @@ must also be audited against the platform `RuntimeLocale` distinction from
 stored unknown provenance. Accounting's selected contract already enforces
 the runtime type. The host locale middleware and site-language query now use selected Tenant
 locale authority. The shared exact-locale authoring proof uses RuntimeLocale
-and rejects unknown provenance; historical storage inventory remains separate. Keep historical repair/retention separate from
+and rejects unknown provenance. The [mounted attached authoring admission](#selected-attached-authoring-locale-2027-01-01)
+now checks the selected Tenant policy inside the existing native transaction
+for all six mounted donors; ordinary donor-specific paths and read/projection
+locale policy remain separate. Historical storage inventory remains separate. Keep historical repair/retention separate from
 display and authoring. Complete this matrix before declaring the six donors
 or generated donor conformant. Follow
 the [canonical Tenant language contract](../../../../docs/architecture/i18n.md);
@@ -684,7 +687,323 @@ providers. No stored schema, migration SQL or IDs changed. MP-05 requires
 the historical four DDL-only direct root dependencies; they remain in the
 locked FBA table (71 / 48 / 102 / 4).
 
-Verification: scoped test and production compile packet in progress. The
-locked inventory, strict Flex/Product layout, Flex multilingual/standalone
+Verification on the local worktree (final HEAD `d001e1c8ff`): the initial
+portable Flex and Product unit packet passed 339 tests (4 + 335, three
+ignored), followed by the augmented real Commerce SQLite catalog test on the
+final source (one passed, 122 filtered). That case verifies selected failure,
+explicit withdrawal, hidden and visible storefront behavior, stalled deadline,
+and independent seeded projection; the actual final Product consumers compile.
+The locked inventory, strict Flex/Product layout, Flex multilingual/standalone
 source verifiers, Product runtime smoke and 31 selected Product/Pricing
-source regressions passed; no live PostgreSQL or remote evidence claimed.
+source regressions passed. The real
+`cargo check --locked --offline -j 2 -p rustok-server --no-default-features --features mod-product,mod-flex --lib --test module_surface_boundary_guard --quiet`
+passed. The exploratory wider `--tests` check failed only in the unrelated
+`blog_comments_schedule_audit_postgres` target because that profile does not
+enable `mod-comments`; no wider server test suite or live PostgreSQL/remote
+acceptance is claimed. Shared definition commands, versioned projection
+refresh/freshness and selected locale remain open.
+
+
+## Selected administrative definition directory (2027-01-01)
+
+CodeGraph traced `FieldDefRegistry`, `FieldDefinitionService` and
+`list_field_definitions_with_cache` from the mounted Flex GraphQL queries
+and both existing storage profiles. Those public list/find and attached
+policy-directory observations now consume `FlexDefinitionReadPort` from
+the existing portable Flex package. This is the full administrative
+directory (active plus retained inactive rows), not a replacement for
+the active schema or native transaction lease. The existing bounded
+500-row limit is defined once in ports. A response binds the exact
+tenant, donor and lookup (including an absent point read), rejects
+duplicate identities/keys, overflow and unordered results.
+
+The native implementation reuses the selected registry and its existing
+historical/generic adapters and generation-aware cache. The actual host
+can select an explicit reader or withdraw it; an explicit None is not an
+empty directory and never triggers SQL or cache fallback. The mounted
+adapter retains donor and tenant RBAC/activation checks and bounds each
+selected provider call by the caller budget. The owner-side policy
+mutation precondition still validates against native definition authority;
+an administrative observation is not write admission. Existing create,
+reactivate, deactivate, reorder, generation-lock and Outbox semantics
+remain unchanged; no DDL or new owner roots. The selected portable write
+command and its operation identity/rollback evidence are separate next
+steps, not claimed by this read cut.
+
+Verification: 110 native Flex unit tests, 7 SQLite generic definition
+tests and 6 portable tests passed (one ignored). New evidence includes
+actual generic Category storage, retained inactive rows, exact point
+scope, foreign and missing donor, bounded selected withdrawal/foreign/
+stalled response, and immutable empty observation. The historical Product
+integration target uses its real registry and schema and compiled without
+execution. Locked server profile `mod-product,mod-flex`, boundary guard
+target and `selected_flex_definition_directory` compiled successfully.
+Flex multilingual/standalone guards, strict Flex layout and locked FBA
+table passed (71 owners / 48 ports / 102 public edges / 4 MP-05 DDL-only).
+The Workspace-wide Workflow layout still has its separate existing
+runtime-feature blocker. No live PostgreSQL, historical integration
+execution, cross-profile full donor acceptance or complete CodeGraph
+second-round claim.
+
+
+## Selected receipt-bound definition create (2027-01-01)
+
+The shared field type, validation rule and select option now live in the
+existing neutral `rustok-api::field_schema`; Core reexports the identical
+types and remains the schema-validation authority. The canonical create and
+update command DTOs are defined once inside Flex ports; historical adapter
+aliases refer to the same Rust types. The first actual write operation is
+`FlexDefinitionCreatePort` (no remote transport claim).
+
+Mounted GraphQL creation requires a stable caller idempotency key; the
+Next and Leptos Accounting field-creation actions use the same stable
+donor/field-key identity. The selected host may supply another port or
+explicitly withdraw it. The portable request binds tenant, donor, human
+actor and derived operation identity; the owner rechecks the declared
+donor, capability and optional owner Manage permission against authenticated
+claims before acquiring the actual owner transaction. The native historical
+and generic adapters now expose their one create executor under the same
+tenant admission and shared generation lock; direct detached owner callers
+reuse that implementation, not a second storage path.
+
+The new Flex-owned `m20270101_000001_add_flex_definition_command_receipts`
+adds a tenant/operation-keyed immutable receipt. A replay observes the
+receipt under the original selected owner admission and generation fence
+before any mutation; a reused key with different actor/donor/command
+conflicts. First execution inserts the exact definition and Outbox event
+using the existing native adapter, checks the returned scope and effect,
+then writes the receipt in that same transaction before commit. A receipt
+failure rolls back the definition and event; historical replay retains its
+original view after later deactivation. The selected consumer rejects a
+substituted or missing result and bounds its deadline; a timed-out command
+can only safely be retried with the same operation identity. No old DDL
+identities or service-root edges changed. Independent receipt retention/
+tenant teardown and remote acceptance remain separate.
+
+The subsequent [update/reactivation cut](#selected-receipt-bound-definition-update-2027-01-01)
+uses the same tagged journal and original generation-fenced owner transaction.
+The later [deactivate and reorder cut](#selected-receipt-bound-definition-deactivate-and-reorder-2027-01-01)
+uses that same authority without a transport-only idempotency flag or
+second storage executor.
+
+Verification at local HEAD `d001e1c8ff` plus the worktree: final
+7 portable, 111 native Flex unit and 10 real SQLite generic definition
+tests passed (128 distinct Rust cases; one ignored). The actual Category
+create/replay, retained snapshot after deactivation, changed command/actor
+conflict, receipt insert failure/Outbox rollback and exact retry passed.
+The declared Accounting donor refused missing Manage before effects and
+on replay. Selected provider withdrawal, substituted proof and deadline
+regressions passed. Both targeted source-only Flex boundary tests ran
+successfully. Locked production `mod-product,mod-flex` server and historical
+Product create/replay integration fixture compiled; that server fixture
+was not executed. Leptos Digital Keys SSR and scoped Next-admin TypeScript
+checks passed; both UI call sites carry the same stable create key. Strict
+Flex FBA, locked table, multilingual/standalone and Digital Keys UI source
+guards passed. Receipt records use tagged text (not a separately normalized
+JSONB payload) to preserve historical values and future command kinds.
+No live PostgreSQL or remote evidence claimed.
+
+
+## Selected receipt-bound definition update (2027-01-01)
+
+CodeGraph traced the mounted update through the registry and both definition
+storage adapters. `FlexDefinitionUpdatePort` and the native command authority
+now share the create receipt journal and original tenant/donor admission,
+authenticated permission check, operation identity, exact tagged receipt and
+commit/rollback protocol. No additional DDL or native dependency is introduced.
+
+The complete persisted portable view supplies an opaque canonical SHA-256
+revision (including the exact identity, data and persisted timestamps). The
+GraphQL definition object exposes `revision`; update/reactivation requires
+the caller's stable idempotency key and `expectedRevision`. The actual owner
+holds its original generation and row locks; replay is checked before any
+live predecessor read. A new request compares its expected revision against
+the locked persisted view before invoking the existing mutation, including
+the existing reactivation capacity and retained-value verification. Native
+update/deactivate/reorder advance the persisted definition timestamp
+strictly at database microsecond precision, including when the wall clock
+is behind, so the same content cannot revive a stale token. Created and
+updated receipt views are read back from the actual original transaction.
+The update receipt binds the entire predecessor and result, operation,
+actor, donor, requested patch and exact Outbox event. Reuse of a create
+operation identity for update conflicts. Successful exact update replay
+returns the original before/after observation even after later changes.
+
+Explicit withdrawal and malformed/foreign/stalled provider calls fail
+closed. Existing update UI/API callers must carry the revision and stable
+key; current paired Accounting UI only calls creation, so no divergent
+update client was introduced. The subsequent deactivate and reorder cut retains the native implementations
+and reuses the receipt/CAS discipline.
+
+Verification at local HEAD `d001e1c8ff` plus worktree: 8 portable,
+113 native Flex unit and 12 actual SQLite generic definition tests passed
+(133 distinct Rust cases; one ignored). The supplemented ABA regression
+passed again after restoring the same content through deactivate/reactivate:
+the earlier revision remains stale. Tests prove CAS before effects, exact
+historical replay, cross-kind operation conflict, update receipt insert
+failure rolling back row and Outbox, Accounting Manage before both first
+execution and replay, withdrawal, substituted predecessor and bounded
+deadline. Both affected source-only Flex boundary tests passed; the locked
+`mod-product,mod-flex` server, module-surface target and historical Product
+create/update/replay fixture compiled (fixture not executed). Flex
+multilingual/standalone guards, strict Flex layout and locked FBA inventory
+passed. Counts remain 71/48/102/4. No live PostgreSQL or complete donor
+conformance claimed.
+
+
+## Selected receipt-bound definition deactivate and reorder (2027-01-01)
+
+The remaining mounted commands now select `FlexDefinitionDeactivatePort`
+and `FlexDefinitionReorderPort` from the existing portable package. Their
+native binding is the same `NativeFlexDefinitionCommands` selected by create
+and update. Both reuse the tagged tenant/operation receipt journal, native
+authorization and admitted generation-fenced transaction, with explicit
+withdrawal, bounded deadlines and exact response validation. Historical
+and generic adapters expose a single borrowed mutation path; detached
+owner wrappers reuse it rather than a competing implementation.
+
+Deactivation requires the exact predecessor revision and returns the
+immutable before/after row plus the actual deletion event ID. It changes
+only activity and the monotonic revision timestamp, retaining owner values.
+Replay is resolved before live predecessor reads and returns that historical
+receipt even after a later reactivation. Reorder requires the complete
+directory (including inactive rows) and one exact predecessor revision for
+each requested ID. Under the selected generation and row locks it refuses
+partial, duplicate, foreign, extra or changed members before effects. The
+receipt carries the original ordered directory, requested permutation,
+persisted rows with exact new positions/revisions, and one actual event ID
+per row in requested order. A row's existing `FieldDefinitionUpdated`
+envelope is now emitted by the same native executor as the position and
+timestamp change, not an invented second event model. This closes the
+previous reorder gap where only the current GraphQL instance invalidated
+its cache and other consumers had no durable field-change notification.
+The existing cache invalidation subscriber consumes these events.
+Failure of any row, event or receipt write rolls back the entire batch.
+An empty reorder only admits an empty directory and emits no fabricated
+event. Exact replay does not perform additional mutations or publish
+additional events. The GraphQL API takes complete ordered revision items
+and a stable caller operation key; no existing client used the old reorder
+or deactivate mutation in the repository. No new DDL or runtime root edges.
+
+Verification at local HEAD `d001e1c8ff` plus worktree: 8 portable,
+114 native Flex unit and 14 actual SQLite generic definition tests passed
+(136 distinct Rust cases; one ignored). New cases prove selected withdrawal,
+invalid deactivation/reorder evidence and bounded deadline; actual Category
+deactivation CAS, unauthorized refusal, receipt rollback and historical
+replay after reactivation; complete-set reorder with inactive rows,
+partial/stale/duplicate refusal, failure of the second Outbox event and
+receipt restoring all rows and events, exact replay, and refusal of
+a newly added directory member. Both targeted source-only boundary tests
+passed, as did Flex multilingual/standalone guards, strict Flex layout and
+locked FBA table (71/48/102/4). Locked Product/Flex production server,
+module-surface target and historical Product create/update/deactivate/reorder
+fixture compiled successfully; the historical integration fixture was not
+executed. No new DDL. Live PostgreSQL, remote transport, language lifecycle,
+full six-donor behavior and second-round CodeGraph coverage remain separate.
+
+
+## Selected standalone Tenant locale transaction (2027-01-01)
+
+CodeGraph traced eight consumers of `tenant_default_locale_on`: standalone
+schema and entry list/find/create/update. The SeaORM host adapter now
+consumes the existing `rustok-tenant-ports::TenantLocalePolicyTransactionPort`
+on the caller's exact read snapshot or admitted write transaction. REST and
+GraphQL use the same host-selected slot as registered generic donor admission;
+the host selects it even when no generic donor is present. Explicit withdrawal
+takes precedence over a bare binding. Neither consumer reconstructs a Tenant
+owner nor reads the Tenant table. The native transaction projection remains
+implemented by Tenant. No additional package, event, migration or fallback
+executor is introduced.
+
+The shared portable `TenantLocalePolicyProjection::into_validated_policy`
+checks exact non-nil Tenant scope and delegates revision/default/duplicate
+validation to `rustok_api::LocalePolicy::validate`. An empty, foreign or
+disabled-default policy cannot authorize localized writes. Standalone limits
+the provider call to five seconds and preserves exact-locale authoring rather
+than seeding from a display fallback. Generic admission additionally verifies
+the requested enabled locale and its configured fallback. Serving writes
+retain the original Tenant parent/module fence; reads retain the existing
+snapshot. Detached fixtures explicitly select a provider and seed real
+Tenant policy rows. Delete operations that do not read or write localized
+copy do not gain a new locale dependency.
+
+Verification at local HEAD `d001e1c8ff` plus worktree: 196 distinct Rust
+cases passed (114 Flex unit, 14 Flex SQLite, 8 Flex ports, 26 Tenant unit,
+33 Tenant SQLite integration and 1 Tenant ports; two ignored). The native
+Tenant transaction case verifies a newly introduced script/region locale
+inside the caller transaction, exact foreign-tenant refusal and rollback
+to the original policy. The portable regression covers foreign and nil
+scope, negative revision, empty policy, duplicate and disabled/mismatched
+default. Two source-only server boundary checks, multilingual and standalone
+source guards, strict Flex/Tenant layout and locked FBA table passed
+(71 owners / 48 ports / 102 public pairs / 4 migration-only pairs).
+The locked production `mod-product,mod-flex,mod-taxonomy` server check
+with the new `selected_flex_standalone_locale` SQLite fixture, the four
+affected Translation PostgreSQL fixture targets and module-surface boundary
+target compiled successfully. The new server fixture has no Tenant table;
+it checks absence, foreign/malformed policy and selected script/region
+locale persistence. It is compile-verified, not an executed server
+integration case. The full six-donor language matrix, channel policy,
+referenced-entity identity/cleanup, live PostgreSQL and deployed profiles
+remain separate.
+
+
+## Selected attached authoring locale (2027-01-01)
+
+CodeGraph traced the mounted attached update through
+`FlexAttachedValuesGraphqlAdapter::update_values` and the native Product
+owner's receipt-bound write admission. The exact authoring language was
+previously passed to the storage participant without current Tenant policy
+admission. The shared host helper `admit_exact_locale_on` now checks
+`TenantLocalePolicyTransactionPort` on the already admitted transaction.
+The existing portable `TenantLocalePolicyProjection::authoring_fallback_for`
+validates exact canonical runtime locale, tenant/revision/default proof,
+enabled membership and the selected enabled fallback. It is shared with
+registered generic-donor admission. Missing, malformed, foreign, disabled
+and timed-out providers cannot authorize a new localized write.
+
+Mounted User, Order, Forum Topic, Taxonomy Category and Accounting document
+updates acquire the existing Tenant/Modules lifecycle fences (including the
+existing Auth user lock order) before consulting the selected provider;
+rejection explicitly rolls back before mutation. Embedded Product forwards
+the exact locale to its existing transaction-aware admission callback before
+locking or mutating the Product row, preserving its receipt/Outbox/schema
+generation contract. GraphQL composes the same selected option as standalone
+and generic admission. The independent remote Product provider is not
+reconstructed by the host; its separate deployment admission remains open.
+All-locales clear does not author a language and keeps its existing lifecycle
+checks even when the locale provider is withdrawn or a language disabled.
+No retained localized rows are implicitly removed or copied into a new
+locale. Detached fixtures explicitly select a native policy provider.
+
+Scope: these are mounted Flex attached authoring operations, not every
+ordinary donor-specific authoring mutation or display/projection read.
+Order's direct display locale SQL, the remaining ordinary Auth/Product/
+Forum/Order donor paths, Translation target lifecycle, and the full dynamic
+language matrix remain open. The prior Order/Commerce source guard was
+stale after the root removal: it now requires all selected lifecycle,
+settlement, projection and compensation capabilities in the three checkout
+surfaces and prohibits recreating OrderService there.
+
+
+Verification at local HEAD `d001e1c8ff` plus worktree: **532 distinct Rust
+cases passed, five ignored** (114 Flex unit + 14 Flex SQLite + 8 Flex ports
++ 335 Product unit + 26 Tenant unit + 33 Tenant SQLite + 2 Tenant ports).
+The Product native callback rejects a disabled authoring locale before
+revision or Outbox changes and accepts an all-locales clear without an
+authoring locale. The real Tenant transaction proof accepts a newly
+introduced script/region locale and refuses the removed locale while the
+same transaction is open; rollback restores the old policy. Portable cases
+exercise foreign, noncanonical, unknown, disabled and invalid fallback
+evidence. Five relevant source-only server boundary tests, Flex multilingual,
+standalone and Category donor source guards, strict Flex/Product/Tenant layout
+and locked FBA table passed (71/48/102/4). The Category PostgreSQL fixture
+now seeds real locale policy rows and verifies withdrawal and disabling
+before mutation with historical Arabic data retained; live PostgreSQL is
+not claimed.
+The locked production server check with `mod-product,mod-flex,mod-order,
+mod-forum,mod-accounting` (including Taxonomy) passed; Category attached
+and both Category Translation fixtures, standalone Translation policy
+fixture, module-surface target and Product schema projection fixture
+compiled successfully. These server/remote PostgreSQL fixtures were not
+executed locally. No new package, owner-root edge or migration.

@@ -176,6 +176,10 @@ fn port(database: &TestDatabase) -> Arc<dyn CheckoutCompletionPort> {
     in_process_checkout_completion_port(
         database.db.clone(),
         TransactionalEventBus::new(Arc::new(OutboxTransport::new(database.db.clone()))),
+        Some(rustok_order::OrderServiceRuntime::new(
+            None,
+            Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+        )),
     )
 }
 
@@ -255,7 +259,10 @@ async fn checkout_projection_requires_exact_stored_cart_and_order() {
     let projection = in_process_checkout_order_projection_read_port(
         database.db.clone(),
         TransactionalEventBus::new(Arc::new(OutboxTransport::new(database.db.clone()))),
-        None,
+        Some(rustok_order::OrderServiceRuntime::new(
+            None,
+            Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+        )),
     );
     let request = ReadCheckoutOrderProjectionRequest {
         checkout_operation_id: seeded.operation_id,
@@ -323,7 +330,10 @@ async fn selected_checkout_lifecycle_creates_once_and_confirms_exact_identity() 
     let binding = rustok_order::in_process_checkout_order_lifecycle_binding(
         database.db.clone(),
         rustok_test_utils::mock_non_durable_event_bus(),
-        None,
+        Some(rustok_order::OrderServiceRuntime::new(
+            None,
+            Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+        )),
     );
     let mut input = CreateOrderInput {
         customer_id: None,

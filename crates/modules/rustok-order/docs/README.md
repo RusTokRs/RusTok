@@ -2,9 +2,14 @@
 
 `rustok-order` is the default order submodule of the `ecommerce` family.
 
-Saved language snapshots take precedence. For missing snapshots, Order
-uses the platform's display locale reader on the current connection or
-transaction. A failed storage read aborts the operation.
+Saved language snapshots take precedence for lifecycle projections. For
+missing snapshots and context-free reads, Order uses the selected Tenant
+locale-policy projection on the existing transaction. Fresh Order creation
+requires the selected Tenant authoring fence and a canonical enabled language
+before schema/row writes. Missing, foreign or malformed authority cannot
+authorize a new order or fabricate a default. Explicit contextual read
+requests retain their supplied locale and fallback; historical receipts and
+stored values are not rewritten when the language policy changes.
 
 ## Purpose
 

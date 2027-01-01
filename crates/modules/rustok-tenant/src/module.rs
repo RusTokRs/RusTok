@@ -34,6 +34,10 @@ impl MigrationSource for TenantModule {
                 "m20261211_000010_index_active_tenant_uuid_cursor",
                 vec!["m20261127_000015_preserve_tenant_uuid"],
             ),
+            MigrationDependencyDescriptor::new(
+                "m20261225_000010_root_tenant",
+                vec!["m20261211_000010_index_active_tenant_uuid_cursor"],
+            ),
         ]
     }
 }

@@ -43,9 +43,13 @@ mod promotion_guard;
 #[cfg(feature = "server")]
 pub use pricing_context_guard::{CartPricingContextGuard, CartPricingScope, MAX_PRICED_CART_LINES};
 #[cfg(feature = "server")]
+mod locale_policy;
+#[cfg(feature = "server")]
 pub mod services;
 #[cfg(feature = "server")]
 mod shipping_runtime;
+#[cfg(feature = "server")]
+pub use locale_policy::CartLocalePolicy;
 #[cfg(feature = "server")]
 pub use shipping_runtime::CartShippingRuntime;
 #[cfg(feature = "server")]

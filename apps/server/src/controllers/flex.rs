@@ -28,6 +28,12 @@ fn standalone_service(ctx: &ServerRuntimeContext) -> FlexStandaloneSeaOrmService
         ctx.db_clone(),
         std::sync::Arc::new(transactional_event_bus_from_context(ctx)),
         ctx.shared_get::<rustok_core::ModuleRegistry>(),
+        ctx.shared_get::<Option<
+            rustok_tenant_ports::SharedTenantLocalePolicyTransactionPort<
+                sea_orm::DatabaseTransaction,
+            >,
+        >>()
+        .unwrap_or_else(|| ctx.shared_get()),
     )
 }
 

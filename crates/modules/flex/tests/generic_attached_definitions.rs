@@ -526,3 +526,1126 @@ async fn generic_definition_rejects_bad_create_and_incompatible_update_atomicall
         2
     );
 }
+
+#[tokio::test]
+async fn selected_definition_directory_reads_real_category_storage_and_rejects_foreign_scope() {
+    use flex::{FieldDefinitionCachePort, FieldDefinitionView, NativeFlexDefinitionReader};
+    use flex_ports::{FlexDefinitionLookup, FlexDefinitionReadPort, FlexDefinitionReadRequest};
+    use rustok_api::PortErrorKind;
+    struct NoCache;
+    #[async_trait::async_trait]
+    impl FieldDefinitionCachePort for NoCache {
+        async fn get(&self, _: Uuid, _: &str) -> Option<Vec<FieldDefinitionView>> {
+            None
+        }
+        async fn set(&self, _: Uuid, _: &str, _: Vec<FieldDefinitionView>) {}
+        async fn invalidate(&self, _: Uuid, _: &str) {}
+    }
+    let db = setup().await;
+    let tenant = Uuid::new_v4();
+    let store = Arc::new(GenericAttachedFieldDefinitionService::new(
+        TAXONOMY_CATEGORY_ENTITY_TYPE,
+        Arc::new(OutboxTransport::new(db.clone())),
+    ));
+    let (active, _) = store
+        .create(&db, tenant, None, create_command("active", false))
+        .await
+        .unwrap();
+    let (inactive, _) = store
+        .create(&db, tenant, None, create_command("inactive", true))
+        .await
+        .unwrap();
+    store
+        .deactivate(&db, tenant, None, inactive.id)
+        .await
+        .unwrap();
+    let mut registry = FieldDefRegistry::new();
+    registry.register(store).unwrap();
+    let reader = NativeFlexDefinitionReader::new(registry, db, Arc::new(NoCache));
+    let context = |tenant: Uuid| {
+        PortContext::new(
+            tenant.to_string(),
+            PortActor::system(),
+            "en",
+            "category-directory",
+        )
+        .with_deadline(Duration::from_secs(1))
+    };
+    let mut request = FlexDefinitionReadRequest {
+        tenant_id: tenant,
+        entity_type: TAXONOMY_CATEGORY_ENTITY_TYPE.into(),
+        lookup: FlexDefinitionLookup::All,
+    };
+    let rows = reader
+        .read_definitions(context(tenant), request.clone())
+        .await
+        .unwrap();
+    rows.verify_for(&request).unwrap();
+    assert_eq!(rows.definitions.len(), 2);
+    assert!(
+        rows.definitions
+            .iter()
+            .any(|r| r.id == active.id && r.is_active)
+    );
+    assert!(
+        rows.definitions
+            .iter()
+            .any(|r| r.id == inactive.id && !r.is_active)
+    );
+    request.lookup = FlexDefinitionLookup::ById(inactive.id);
+    assert_eq!(
+        reader
+            .read_definitions(context(tenant), request.clone())
+            .await
+            .unwrap()
+            .definitions[0]
+            .id,
+        inactive.id
+    );
+    assert_eq!(
+        reader
+            .read_definitions(context(Uuid::new_v4()), request.clone())
+            .await
+            .unwrap_err()
+            .kind,
+        PortErrorKind::Forbidden
+    );
+    let other = Uuid::new_v4();
+    request.tenant_id = other;
+    assert!(
+        reader
+            .read_definitions(context(other), request.clone())
+            .await
+            .unwrap()
+            .definitions
+            .is_empty()
+    );
+    request.entity_type = "product".into();
+    assert_eq!(
+        reader
+            .read_definitions(context(other), request)
+            .await
+            .unwrap_err()
+            .kind,
+        PortErrorKind::Unavailable
+    );
+}
+
+#[tokio::test]
+async fn selected_definition_create_replays_historical_receipt_and_refuses_substitution() {
+    use flex::NativeFlexDefinitionCommands;
+    use flex_ports::{
+        FlexDefinitionCreatePort, FlexDefinitionCreateRequest, definition_operation_id,
+    };
+    use rustok_api::PortErrorKind;
+
+    let db = setup().await;
+    let tenant = Uuid::new_v4();
+    let actor = Uuid::new_v4();
+    let store = Arc::new(GenericAttachedFieldDefinitionService::new(
+        TAXONOMY_CATEGORY_ENTITY_TYPE,
+        Arc::new(OutboxTransport::new(db.clone())),
+    ));
+    let mut registry = FieldDefRegistry::new();
+    registry
+        .register_declared(
+            flex_ports::FlexDonorDescriptor {
+                owner: "taxonomy",
+                entity_type: TAXONOMY_CATEGORY_ENTITY_TYPE,
+                resource: None,
+                storage: flex_ports::FlexDonorStorage::FlexValues,
+                versioned: None,
+            },
+            store.clone(),
+        )
+        .unwrap();
+    let creator = NativeFlexDefinitionCommands::new(db.clone(), registry);
+    let context = PortContext::new(
+        tenant.to_string(),
+        PortActor::user(actor.to_string()),
+        "en",
+        "selected-create",
+    )
+    .with_deadline(Duration::from_secs(2))
+    .with_idempotency_key("category-create")
+    .with_claim(rustok_api::Permission::FLEX_SCHEMAS_CREATE.to_string());
+    let request = FlexDefinitionCreateRequest {
+        tenant_id: tenant,
+        entity_type: TAXONOMY_CATEGORY_ENTITY_TYPE.into(),
+        actor_id: actor,
+        operation_id: definition_operation_id(&context).unwrap(),
+        command: create_command("selected_receipt", false),
+    };
+    let mut denied = context.clone();
+    denied.claims.clear();
+    assert_eq!(
+        creator
+            .create_definition(denied, request.clone())
+            .await
+            .unwrap_err()
+            .kind,
+        PortErrorKind::Forbidden
+    );
+    assert_eq!(
+        rustok_outbox::entity::Entity::find()
+            .count(&db)
+            .await
+            .unwrap(),
+        0
+    );
+    let first = creator
+        .create_definition(context.clone(), request.clone())
+        .await
+        .unwrap();
+    first.verify_for(&request).unwrap();
+    assert_eq!(
+        rustok_outbox::entity::Entity::find()
+            .count(&db)
+            .await
+            .unwrap(),
+        1
+    );
+    assert_eq!(
+        creator
+            .create_definition(context.clone(), request.clone())
+            .await
+            .unwrap(),
+        first
+    );
+    assert_eq!(
+        rustok_outbox::entity::Entity::find()
+            .count(&db)
+            .await
+            .unwrap(),
+        1
+    );
+    let mut substituted = request.clone();
+    substituted
+        .command
+        .label
+        .insert("en".into(), "Changed".into());
+    assert_eq!(
+        creator
+            .create_definition(context.clone(), substituted)
+            .await
+            .unwrap_err()
+            .kind,
+        PortErrorKind::Conflict
+    );
+    let other_actor = Uuid::new_v4();
+    let mut foreign_actor = request.clone();
+    foreign_actor.actor_id = other_actor;
+    let mut foreign_context = context.clone();
+    foreign_context.actor = PortActor::user(other_actor.to_string());
+    assert_eq!(
+        creator
+            .create_definition(foreign_context, foreign_actor)
+            .await
+            .unwrap_err()
+            .kind,
+        PortErrorKind::Conflict
+    );
+    store
+        .deactivate(&db, tenant, Some(actor), first.definition.id)
+        .await
+        .unwrap();
+    assert_eq!(
+        creator.create_definition(context, request).await.unwrap(),
+        first
+    );
+    assert_eq!(
+        rustok_outbox::entity::Entity::find()
+            .count(&db)
+            .await
+            .unwrap(),
+        2
+    );
+    assert!(
+        !store
+            .find_by_id(&db, tenant, first.definition.id)
+            .await
+            .unwrap()
+            .unwrap()
+            .is_active
+    );
+}
+
+#[tokio::test]
+async fn selected_definition_create_receipt_failure_rolls_back_row_and_outbox_then_exact_retry_succeeds()
+ {
+    use flex::NativeFlexDefinitionCommands;
+    use flex_ports::{
+        FlexDefinitionCreatePort, FlexDefinitionCreateRequest, definition_operation_id,
+    };
+    use rustok_api::PortErrorKind;
+
+    let db = setup().await;
+    let tenant = Uuid::new_v4();
+    let actor = Uuid::new_v4();
+    let store = Arc::new(GenericAttachedFieldDefinitionService::new(
+        TAXONOMY_CATEGORY_ENTITY_TYPE,
+        Arc::new(OutboxTransport::new(db.clone())),
+    ));
+    let mut registry = FieldDefRegistry::new();
+    registry
+        .register_declared(
+            flex_ports::FlexDonorDescriptor {
+                owner: "taxonomy",
+                entity_type: TAXONOMY_CATEGORY_ENTITY_TYPE,
+                resource: None,
+                storage: flex_ports::FlexDonorStorage::FlexValues,
+                versioned: None,
+            },
+            store.clone(),
+        )
+        .unwrap();
+    let creator = NativeFlexDefinitionCommands::new(db.clone(), registry);
+    let context = PortContext::new(
+        tenant.to_string(),
+        PortActor::user(actor.to_string()),
+        "en",
+        "receipt-rollback",
+    )
+    .with_deadline(Duration::from_secs(2))
+    .with_idempotency_key("rollback-create")
+    .with_claim(rustok_api::Permission::FLEX_SCHEMAS_CREATE.to_string());
+    let request = FlexDefinitionCreateRequest {
+        tenant_id: tenant,
+        entity_type: TAXONOMY_CATEGORY_ENTITY_TYPE.into(),
+        actor_id: actor,
+        operation_id: definition_operation_id(&context).unwrap(),
+        command: create_command("rollback_receipt", false),
+    };
+    db.execute_unprepared("CREATE TRIGGER fail_flex_receipt BEFORE INSERT ON flex_definition_command_receipts BEGIN SELECT RAISE(ABORT, 'fixture receipt failure'); END")
+        .await.unwrap();
+    assert_eq!(
+        creator
+            .create_definition(context.clone(), request.clone())
+            .await
+            .unwrap_err()
+            .kind,
+        PortErrorKind::Unavailable
+    );
+    assert!(store.list_all(&db, tenant).await.unwrap().is_empty());
+    assert_eq!(
+        rustok_outbox::entity::Entity::find()
+            .count(&db)
+            .await
+            .unwrap(),
+        0
+    );
+    db.execute_unprepared("DROP TRIGGER fail_flex_receipt")
+        .await
+        .unwrap();
+    let receipt = creator
+        .create_definition(context.clone(), request.clone())
+        .await
+        .unwrap();
+    assert_eq!(
+        creator.create_definition(context, request).await.unwrap(),
+        receipt
+    );
+    assert_eq!(store.list_all(&db, tenant).await.unwrap().len(), 1);
+    assert_eq!(
+        rustok_outbox::entity::Entity::find()
+            .count(&db)
+            .await
+            .unwrap(),
+        1
+    );
+}
+
+#[tokio::test]
+async fn selected_definition_create_requires_declared_accounting_manage_claim() {
+    use flex::NativeFlexDefinitionCommands;
+    use flex_ports::{
+        FlexDefinitionCreatePort, FlexDefinitionCreateRequest, FlexDonorDescriptor,
+        FlexDonorStorage, definition_operation_id,
+    };
+    use rustok_api::{Permission, PortErrorKind, Resource};
+
+    let db = setup().await;
+    let tenant = Uuid::new_v4();
+    let actor = Uuid::new_v4();
+    let descriptor = FlexDonorDescriptor {
+        owner: "accounting",
+        entity_type: "accounting.document",
+        resource: Some(Resource::Accounting),
+        storage: FlexDonorStorage::OwnerAnnotations,
+        versioned: None,
+    };
+    let store = Arc::new(GenericAttachedFieldDefinitionService::for_declared_donor(
+        &descriptor,
+        Arc::new(OutboxTransport::new(db.clone())),
+    ));
+    let mut registry = FieldDefRegistry::new();
+    registry
+        .register_declared(descriptor, store.clone())
+        .unwrap();
+    let creator = NativeFlexDefinitionCommands::new(db.clone(), registry);
+    let context = PortContext::new(
+        tenant.to_string(),
+        PortActor::user(actor.to_string()),
+        "en",
+        "accounting-create",
+    )
+    .with_deadline(Duration::from_secs(1))
+    .with_idempotency_key("accounting-project")
+    .with_claim(Permission::FLEX_SCHEMAS_CREATE.to_string());
+    let request = FlexDefinitionCreateRequest {
+        tenant_id: tenant,
+        entity_type: descriptor.entity_type.into(),
+        actor_id: actor,
+        operation_id: definition_operation_id(&context).unwrap(),
+        command: create_command("project", false),
+    };
+    assert_eq!(
+        creator
+            .create_definition(context.clone(), request.clone())
+            .await
+            .unwrap_err()
+            .kind,
+        PortErrorKind::Forbidden
+    );
+    assert!(store.list_all(&db, tenant).await.unwrap().is_empty());
+    assert_eq!(
+        rustok_outbox::entity::Entity::find()
+            .count(&db)
+            .await
+            .unwrap(),
+        0
+    );
+    let authorized = context
+        .clone()
+        .with_claim(Permission::ACCOUNTING_MANAGE.to_string());
+    let receipt = creator
+        .create_definition(authorized.clone(), request.clone())
+        .await
+        .unwrap();
+    assert_eq!(
+        creator
+            .create_definition(authorized, request.clone())
+            .await
+            .unwrap(),
+        receipt
+    );
+    // Receipt replay does not bypass current owner admission.
+    assert_eq!(
+        creator
+            .create_definition(context, request)
+            .await
+            .unwrap_err()
+            .kind,
+        PortErrorKind::Forbidden
+    );
+}
+
+#[tokio::test]
+async fn selected_definition_update_cas_reactivation_and_cross_command_replay() {
+    use flex::NativeFlexDefinitionCommands;
+    use flex_ports::{
+        FlexDefinitionCreatePort, FlexDefinitionCreateRequest, FlexDefinitionUpdatePort,
+        FlexDefinitionUpdateRequest, FlexDonorDescriptor, FlexDonorStorage,
+        definition_operation_id, definition_revision,
+    };
+    use rustok_api::{Permission, PortErrorKind};
+    let db = setup().await;
+    let tenant = Uuid::new_v4();
+    let actor = Uuid::new_v4();
+    let descriptor = FlexDonorDescriptor {
+        owner: "taxonomy",
+        entity_type: TAXONOMY_CATEGORY_ENTITY_TYPE,
+        resource: None,
+        storage: FlexDonorStorage::FlexValues,
+        versioned: None,
+    };
+    let store = Arc::new(GenericAttachedFieldDefinitionService::for_declared_donor(
+        &descriptor,
+        Arc::new(OutboxTransport::new(db.clone())),
+    ));
+    let mut registry = FieldDefRegistry::new();
+    registry
+        .register_declared(descriptor, store.clone())
+        .unwrap();
+    let commands = NativeFlexDefinitionCommands::new(db.clone(), registry);
+    let context = |key: &str| {
+        PortContext::new(
+            tenant.to_string(),
+            PortActor::user(actor.to_string()),
+            "en",
+            "definition-update",
+        )
+        .with_deadline(Duration::from_secs(2))
+        .with_idempotency_key(key)
+        .with_claim(Permission::FLEX_SCHEMAS_CREATE.to_string())
+        .with_claim(Permission::FLEX_SCHEMAS_UPDATE.to_string())
+    };
+    let create_ctx = context("create");
+    let created = commands
+        .create_definition(
+            create_ctx.clone(),
+            FlexDefinitionCreateRequest {
+                tenant_id: tenant,
+                actor_id: actor,
+                entity_type: descriptor.entity_type.into(),
+                operation_id: definition_operation_id(&create_ctx).unwrap(),
+                command: create_command("cas_field", false),
+            },
+        )
+        .await
+        .unwrap();
+    let revision = definition_revision(&created.definition).unwrap();
+    let mut request = FlexDefinitionUpdateRequest {
+        tenant_id: tenant,
+        actor_id: actor,
+        entity_type: descriptor.entity_type.into(),
+        operation_id: definition_operation_id(&create_ctx).unwrap(),
+        definition_id: created.definition.id,
+        expected_revision: revision.clone(),
+        command: UpdateFieldDefinitionCommand {
+            label: Some(HashMap::from([("en".into(), "Changed".into())])),
+            ..Default::default()
+        },
+    };
+    assert_eq!(
+        commands
+            .update_definition(create_ctx, request.clone())
+            .await
+            .unwrap_err()
+            .kind,
+        PortErrorKind::Conflict
+    );
+    let update_ctx = context("update");
+    request.operation_id = definition_operation_id(&update_ctx).unwrap();
+    let receipt = commands
+        .update_definition(update_ctx.clone(), request.clone())
+        .await
+        .unwrap();
+    assert_eq!(receipt.previous, created.definition);
+    assert_eq!(
+        receipt.definition.label,
+        serde_json::json!({"en": "Changed"})
+    );
+    assert_ne!(definition_revision(&receipt.definition).unwrap(), revision);
+    assert_eq!(
+        commands
+            .update_definition(update_ctx.clone(), request.clone())
+            .await
+            .unwrap(),
+        receipt
+    );
+    let mut changed = request.clone();
+    changed.command.label = Some(HashMap::from([("en".into(), "Substitution".into())]));
+    assert_eq!(
+        commands
+            .update_definition(update_ctx, changed)
+            .await
+            .unwrap_err()
+            .kind,
+        PortErrorKind::Conflict
+    );
+    let stale_ctx = context("stale");
+    let mut stale = request.clone();
+    stale.operation_id = definition_operation_id(&stale_ctx).unwrap();
+    assert_eq!(
+        commands
+            .update_definition(stale_ctx, stale)
+            .await
+            .unwrap_err()
+            .code,
+        "flex.definition_revision_conflict"
+    );
+    assert_eq!(
+        rustok_outbox::entity::Entity::find()
+            .count(&db)
+            .await
+            .unwrap(),
+        2
+    );
+
+    // Native soft deletion changes the observed predecessor, and the same
+    // selected update command performs reactivation without a second executor.
+    store
+        .deactivate(&db, tenant, Some(actor), created.definition.id)
+        .await
+        .unwrap();
+    let inactive = store
+        .find_by_id(&db, tenant, created.definition.id)
+        .await
+        .unwrap()
+        .unwrap();
+    let reactivate_ctx = context("reactivate");
+    let reactivate = FlexDefinitionUpdateRequest {
+        operation_id: definition_operation_id(&reactivate_ctx).unwrap(),
+        expected_revision: definition_revision(&inactive).unwrap(),
+        command: UpdateFieldDefinitionCommand {
+            is_active: Some(true),
+            ..Default::default()
+        },
+        ..request.clone()
+    };
+    let reactivated = commands
+        .update_definition(reactivate_ctx.clone(), reactivate.clone())
+        .await
+        .unwrap();
+    assert!(!reactivated.previous.is_active && reactivated.definition.is_active);
+    // Restoring the same content and activity flag after deactivate/reactivate
+    // cannot revive the predecessor token from before the intervening writes.
+    assert_eq!(reactivated.definition.label, receipt.definition.label);
+    assert_ne!(
+        definition_revision(&reactivated.definition).unwrap(),
+        definition_revision(&receipt.definition).unwrap()
+    );
+    let aba_ctx = context("stale-after-aba");
+    let aba = FlexDefinitionUpdateRequest {
+        operation_id: definition_operation_id(&aba_ctx).unwrap(),
+        expected_revision: definition_revision(&receipt.definition).unwrap(),
+        ..request.clone()
+    };
+    assert_eq!(
+        commands
+            .update_definition(aba_ctx, aba)
+            .await
+            .unwrap_err()
+            .code,
+        "flex.definition_revision_conflict"
+    );
+    assert_eq!(
+        commands
+            .update_definition(reactivate_ctx, reactivate)
+            .await
+            .unwrap(),
+        reactivated
+    );
+    // Replay of the older exact update is independent of the later state.
+    assert_eq!(
+        commands
+            .update_definition(context("update"), request)
+            .await
+            .unwrap(),
+        receipt
+    );
+    assert_eq!(
+        rustok_outbox::entity::Entity::find()
+            .count(&db)
+            .await
+            .unwrap(),
+        4
+    );
+}
+
+#[tokio::test]
+async fn selected_definition_update_receipt_failure_rolls_back_predecessor_and_outbox() {
+    use flex::NativeFlexDefinitionCommands;
+    use flex_ports::{
+        FlexDefinitionUpdatePort, FlexDefinitionUpdateRequest, FlexDonorDescriptor,
+        FlexDonorStorage, definition_operation_id, definition_revision,
+    };
+    use rustok_api::{Permission, PortErrorKind};
+    let db = setup().await;
+    let tenant = Uuid::new_v4();
+    let actor = Uuid::new_v4();
+    let descriptor = FlexDonorDescriptor {
+        owner: "accounting",
+        entity_type: "accounting.document",
+        resource: Some(rustok_api::Resource::Accounting),
+        storage: FlexDonorStorage::OwnerAnnotations,
+        versioned: None,
+    };
+    let store = Arc::new(GenericAttachedFieldDefinitionService::for_declared_donor(
+        &descriptor,
+        Arc::new(OutboxTransport::new(db.clone())),
+    ));
+    let (before, _) = store
+        .create(
+            &db,
+            tenant,
+            Some(actor),
+            create_command("update_rollback", false),
+        )
+        .await
+        .unwrap();
+    let mut registry = FieldDefRegistry::new();
+    registry
+        .register_declared(descriptor, store.clone())
+        .unwrap();
+    let commands = NativeFlexDefinitionCommands::new(db.clone(), registry);
+    let context = PortContext::new(
+        tenant.to_string(),
+        PortActor::user(actor.to_string()),
+        "en",
+        "selected-update",
+    )
+    .with_deadline(Duration::from_secs(2))
+    .with_idempotency_key("update")
+    .with_claim(Permission::FLEX_SCHEMAS_UPDATE.to_string());
+    let request = FlexDefinitionUpdateRequest {
+        tenant_id: tenant,
+        actor_id: actor,
+        entity_type: descriptor.entity_type.into(),
+        operation_id: definition_operation_id(&context).unwrap(),
+        definition_id: before.id,
+        expected_revision: definition_revision(&before).unwrap(),
+        command: UpdateFieldDefinitionCommand {
+            position: Some(4),
+            ..Default::default()
+        },
+    };
+    assert_eq!(
+        commands
+            .update_definition(context.clone(), request.clone())
+            .await
+            .unwrap_err()
+            .kind,
+        PortErrorKind::Forbidden
+    );
+    let authorized = context
+        .clone()
+        .with_claim(Permission::ACCOUNTING_MANAGE.to_string());
+    db.execute_unprepared("CREATE TRIGGER fail_update_receipt BEFORE INSERT ON flex_definition_command_receipts BEGIN SELECT RAISE(ABORT, 'fixture receipt failure'); END").await.unwrap();
+    assert_eq!(
+        commands
+            .update_definition(authorized.clone(), request.clone())
+            .await
+            .unwrap_err()
+            .kind,
+        PortErrorKind::Unavailable
+    );
+    assert_eq!(
+        store
+            .find_by_id(&db, tenant, before.id)
+            .await
+            .unwrap()
+            .unwrap(),
+        before
+    );
+    assert_eq!(
+        rustok_outbox::entity::Entity::find()
+            .count(&db)
+            .await
+            .unwrap(),
+        1
+    );
+    db.execute_unprepared("DROP TRIGGER fail_update_receipt")
+        .await
+        .unwrap();
+    let receipt = commands
+        .update_definition(authorized.clone(), request.clone())
+        .await
+        .unwrap();
+    assert_eq!(receipt.definition.position, 4);
+    assert_eq!(
+        commands
+            .update_definition(authorized, request.clone())
+            .await
+            .unwrap(),
+        receipt
+    );
+    assert_eq!(
+        commands
+            .update_definition(context, request)
+            .await
+            .unwrap_err()
+            .kind,
+        PortErrorKind::Forbidden
+    );
+    assert_eq!(
+        rustok_outbox::entity::Entity::find()
+            .count(&db)
+            .await
+            .unwrap(),
+        2
+    );
+}
+
+#[tokio::test]
+async fn selected_deactivate_cas_receipt_and_replay_after_reactivation() {
+    use flex::NativeFlexDefinitionCommands;
+    use flex_ports::{
+        FlexDefinitionDeactivatePort, FlexDefinitionDeactivateRequest, FlexDefinitionUpdatePort,
+        FlexDefinitionUpdateRequest, FlexDonorDescriptor, FlexDonorStorage,
+        definition_operation_id, definition_revision,
+    };
+    use rustok_api::{Permission, PortErrorKind};
+    let db = setup().await;
+    let tenant = Uuid::new_v4();
+    let actor = Uuid::new_v4();
+    let descriptor = FlexDonorDescriptor {
+        owner: "taxonomy",
+        entity_type: TAXONOMY_CATEGORY_ENTITY_TYPE,
+        resource: None,
+        storage: FlexDonorStorage::FlexValues,
+        versioned: None,
+    };
+    let store = Arc::new(GenericAttachedFieldDefinitionService::for_declared_donor(
+        &descriptor,
+        Arc::new(OutboxTransport::new(db.clone())),
+    ));
+    let (before, _) = store
+        .create(
+            &db,
+            tenant,
+            Some(actor),
+            create_command("deactivate_receipt", false),
+        )
+        .await
+        .unwrap();
+    let mut registry = FieldDefRegistry::new();
+    registry
+        .register_declared(descriptor, store.clone())
+        .unwrap();
+    let commands = NativeFlexDefinitionCommands::new(db.clone(), registry);
+    let context = |key: &str| {
+        PortContext::new(
+            tenant.to_string(),
+            PortActor::user(actor.to_string()),
+            "en",
+            "deactivate",
+        )
+        .with_deadline(Duration::from_secs(2))
+        .with_idempotency_key(key)
+        .with_claim(Permission::FLEX_SCHEMAS_DELETE.to_string())
+        .with_claim(Permission::FLEX_SCHEMAS_UPDATE.to_string())
+    };
+    let ctx = context("deactivate");
+    let request = FlexDefinitionDeactivateRequest {
+        tenant_id: tenant,
+        actor_id: actor,
+        entity_type: descriptor.entity_type.into(),
+        operation_id: definition_operation_id(&ctx).unwrap(),
+        definition_id: before.id,
+        expected_revision: definition_revision(&before).unwrap(),
+    };
+    let mut denied = ctx.clone();
+    denied.claims = vec![Permission::FLEX_SCHEMAS_UPDATE.to_string()];
+    assert_eq!(
+        commands
+            .deactivate_definition(denied, request.clone())
+            .await
+            .unwrap_err()
+            .kind,
+        PortErrorKind::Forbidden
+    );
+    db.execute_unprepared("CREATE TRIGGER fail_deactivate_receipt BEFORE INSERT ON flex_definition_command_receipts BEGIN SELECT RAISE(ABORT, 'fixture receipt failure'); END").await.unwrap();
+    assert_eq!(
+        commands
+            .deactivate_definition(ctx.clone(), request.clone())
+            .await
+            .unwrap_err()
+            .kind,
+        PortErrorKind::Unavailable
+    );
+    assert_eq!(
+        store
+            .find_by_id(&db, tenant, before.id)
+            .await
+            .unwrap()
+            .unwrap(),
+        before
+    );
+    assert_eq!(
+        rustok_outbox::entity::Entity::find()
+            .count(&db)
+            .await
+            .unwrap(),
+        1
+    );
+    db.execute_unprepared("DROP TRIGGER fail_deactivate_receipt")
+        .await
+        .unwrap();
+    let receipt = commands
+        .deactivate_definition(ctx.clone(), request.clone())
+        .await
+        .unwrap();
+    assert!(!receipt.definition.is_active);
+    assert_eq!(
+        commands
+            .deactivate_definition(ctx.clone(), request.clone())
+            .await
+            .unwrap(),
+        receipt
+    );
+    let stale_ctx = context("stale-deactivate");
+    let stale = FlexDefinitionDeactivateRequest {
+        operation_id: definition_operation_id(&stale_ctx).unwrap(),
+        ..request.clone()
+    };
+    assert_eq!(
+        commands
+            .deactivate_definition(stale_ctx, stale)
+            .await
+            .unwrap_err()
+            .kind,
+        PortErrorKind::Conflict
+    );
+    let update_ctx = context("reactivate-after-deactivate");
+    let reactivated = commands
+        .update_definition(
+            update_ctx.clone(),
+            FlexDefinitionUpdateRequest {
+                tenant_id: tenant,
+                actor_id: actor,
+                entity_type: descriptor.entity_type.into(),
+                operation_id: definition_operation_id(&update_ctx).unwrap(),
+                definition_id: before.id,
+                expected_revision: definition_revision(&receipt.definition).unwrap(),
+                command: UpdateFieldDefinitionCommand {
+                    is_active: Some(true),
+                    ..Default::default()
+                },
+            },
+        )
+        .await
+        .unwrap();
+    assert!(reactivated.definition.is_active);
+    assert_eq!(
+        commands.deactivate_definition(ctx, request).await.unwrap(),
+        receipt
+    );
+    assert!(
+        store
+            .find_by_id(&db, tenant, before.id)
+            .await
+            .unwrap()
+            .unwrap()
+            .is_active
+    );
+    assert_eq!(
+        rustok_outbox::entity::Entity::find()
+            .count(&db)
+            .await
+            .unwrap(),
+        3
+    );
+}
+
+#[tokio::test]
+async fn selected_reorder_checks_complete_directory_and_rolls_back_every_event() {
+    use flex::NativeFlexDefinitionCommands;
+    use flex_ports::{
+        FlexDefinitionOrderItem, FlexDefinitionReorderPort, FlexDefinitionReorderRequest,
+        FlexDonorDescriptor, FlexDonorStorage, definition_operation_id, definition_revision,
+    };
+    use rustok_api::{Permission, PortErrorKind};
+    let db = setup().await;
+    let tenant = Uuid::new_v4();
+    let actor = Uuid::new_v4();
+    let descriptor = FlexDonorDescriptor {
+        owner: "taxonomy",
+        entity_type: TAXONOMY_CATEGORY_ENTITY_TYPE,
+        resource: None,
+        storage: FlexDonorStorage::FlexValues,
+        versioned: None,
+    };
+    let store = Arc::new(GenericAttachedFieldDefinitionService::for_declared_donor(
+        &descriptor,
+        Arc::new(OutboxTransport::new(db.clone())),
+    ));
+    let (a, _) = store
+        .create(&db, tenant, Some(actor), create_command("first", false))
+        .await
+        .unwrap();
+    let (b, _) = store
+        .create(&db, tenant, Some(actor), create_command("second", false))
+        .await
+        .unwrap();
+    store
+        .deactivate(&db, tenant, Some(actor), b.id)
+        .await
+        .unwrap();
+    let b = store.find_by_id(&db, tenant, b.id).await.unwrap().unwrap();
+    let mut registry = FieldDefRegistry::new();
+    registry
+        .register_declared(descriptor, store.clone())
+        .unwrap();
+    let commands = NativeFlexDefinitionCommands::new(db.clone(), registry);
+    let context = |key: &str| {
+        PortContext::new(
+            tenant.to_string(),
+            PortActor::user(actor.to_string()),
+            "en",
+            "reorder",
+        )
+        .with_deadline(Duration::from_secs(2))
+        .with_idempotency_key(key)
+        .with_claim(Permission::FLEX_SCHEMAS_UPDATE.to_string())
+    };
+    let ctx = context("reorder");
+    let request = FlexDefinitionReorderRequest {
+        tenant_id: tenant,
+        entity_type: descriptor.entity_type.into(),
+        actor_id: actor,
+        operation_id: definition_operation_id(&ctx).unwrap(),
+        items: vec![
+            FlexDefinitionOrderItem {
+                definition_id: b.id,
+                expected_revision: definition_revision(&b).unwrap(),
+            },
+            FlexDefinitionOrderItem {
+                definition_id: a.id,
+                expected_revision: definition_revision(&a).unwrap(),
+            },
+        ],
+    };
+    let mut partial = request.clone();
+    partial.items.pop();
+    assert_eq!(
+        commands
+            .reorder_definitions(ctx.clone(), partial)
+            .await
+            .unwrap_err()
+            .kind,
+        PortErrorKind::Conflict
+    );
+    let mut stale = request.clone();
+    stale.items[0].expected_revision = "a".repeat(64);
+    assert_eq!(
+        commands
+            .reorder_definitions(ctx.clone(), stale)
+            .await
+            .unwrap_err()
+            .kind,
+        PortErrorKind::Conflict
+    );
+    let mut duplicate = request.clone();
+    duplicate.items[1] = duplicate.items[0].clone();
+    assert_eq!(
+        commands
+            .reorder_definitions(ctx.clone(), duplicate)
+            .await
+            .unwrap_err()
+            .kind,
+        PortErrorKind::Validation
+    );
+    // Fail the second row's event, after the first row and event were written.
+    db.execute_unprepared("CREATE TRIGGER fail_second_reorder_event BEFORE INSERT ON sys_events WHEN NEW.event_type = 'field_definition.updated' AND (SELECT COUNT(*) FROM sys_events WHERE event_type = 'field_definition.updated') > 0 BEGIN SELECT RAISE(ABORT, 'fixture event failure'); END").await.unwrap();
+    assert_eq!(
+        commands
+            .reorder_definitions(ctx.clone(), request.clone())
+            .await
+            .unwrap_err()
+            .kind,
+        PortErrorKind::Unavailable
+    );
+    assert_eq!(
+        store.find_by_id(&db, tenant, a.id).await.unwrap().unwrap(),
+        a
+    );
+    assert_eq!(
+        store.find_by_id(&db, tenant, b.id).await.unwrap().unwrap(),
+        b
+    );
+    assert_eq!(
+        rustok_outbox::entity::Entity::find()
+            .count(&db)
+            .await
+            .unwrap(),
+        3
+    );
+    db.execute_unprepared("DROP TRIGGER fail_second_reorder_event")
+        .await
+        .unwrap();
+    // Receipt failure after both rows and events have been written also rolls back.
+    db.execute_unprepared("CREATE TRIGGER fail_reorder_receipt BEFORE INSERT ON flex_definition_command_receipts BEGIN SELECT RAISE(ABORT, 'fixture receipt failure'); END").await.unwrap();
+    assert_eq!(
+        commands
+            .reorder_definitions(ctx.clone(), request.clone())
+            .await
+            .unwrap_err()
+            .kind,
+        PortErrorKind::Unavailable
+    );
+    assert_eq!(
+        store.find_by_id(&db, tenant, a.id).await.unwrap().unwrap(),
+        a
+    );
+    assert_eq!(
+        store.find_by_id(&db, tenant, b.id).await.unwrap().unwrap(),
+        b
+    );
+    assert_eq!(
+        rustok_outbox::entity::Entity::find()
+            .count(&db)
+            .await
+            .unwrap(),
+        3
+    );
+    db.execute_unprepared("DROP TRIGGER fail_reorder_receipt")
+        .await
+        .unwrap();
+    let receipt = commands
+        .reorder_definitions(ctx.clone(), request.clone())
+        .await
+        .unwrap();
+    assert_eq!(
+        receipt
+            .definitions
+            .iter()
+            .map(|row| (row.id, row.position, row.is_active))
+            .collect::<Vec<_>>(),
+        vec![(b.id, 0, false), (a.id, 1, true)]
+    );
+    assert_eq!(receipt.event_ids.len(), 2);
+    for id in &receipt.event_ids {
+        assert!(
+            rustok_outbox::entity::Entity::find_by_id(*id)
+                .one(&db)
+                .await
+                .unwrap()
+                .is_some()
+        );
+    }
+    assert_eq!(
+        commands
+            .reorder_definitions(ctx.clone(), request.clone())
+            .await
+            .unwrap(),
+        receipt
+    );
+    assert_eq!(
+        rustok_outbox::entity::Entity::find()
+            .count(&db)
+            .await
+            .unwrap(),
+        5
+    );
+    // Another creation invalidates full-directory CAS; the completed receipt
+    // still replays only its historical two-row snapshot.
+    store
+        .create(&db, tenant, Some(actor), create_command("new", false))
+        .await
+        .unwrap();
+    let stale_ctx = context("stale-order");
+    let current_items = receipt
+        .definitions
+        .iter()
+        .map(|row| FlexDefinitionOrderItem {
+            definition_id: row.id,
+            expected_revision: definition_revision(row).unwrap(),
+        })
+        .collect();
+    let stale = FlexDefinitionReorderRequest {
+        operation_id: definition_operation_id(&stale_ctx).unwrap(),
+        items: current_items,
+        ..request.clone()
+    };
+    assert_eq!(
+        commands
+            .reorder_definitions(stale_ctx, stale)
+            .await
+            .unwrap_err()
+            .kind,
+        PortErrorKind::Conflict
+    );
+    assert_eq!(
+        commands.reorder_definitions(ctx, request).await.unwrap(),
+        receipt
+    );
+    assert_eq!(
+        rustok_outbox::entity::Entity::find()
+            .count(&db)
+            .await
+            .unwrap(),
+        6
+    );
+}

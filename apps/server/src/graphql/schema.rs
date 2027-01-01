@@ -238,12 +238,19 @@ pub fn build_schema(dependencies: GraphqlSchemaDependencies) -> crate::error::Re
     let _ = field_definition_cache;
     #[cfg(feature = "mod-flex")]
     let flex_runtime = {
+        type Locales = rustok_tenant_ports::SharedTenantLocalePolicyTransactionPort<
+            sea_orm::DatabaseTransaction,
+        >;
+        let locales = graphql_runtime_inputs
+            .shared_get::<Option<Locales>>()
+            .unwrap_or_else(|| graphql_runtime_inputs.shared_get());
         let attached_values = FlexAttachedValuesGraphqlAdapter::new_governed(
             db.clone(),
             graphql_runtime_inputs.shared_get::<rustok_core::ModuleRegistry>(),
             graphql_runtime_inputs
                 .shared_get::<flex_ports::FlexDonorRegistry>()
                 .unwrap_or_default(),
+            locales.clone(),
         )
         .with_donor_values_port(graphql_runtime_inputs.shared_get());
         #[cfg(feature = "mod-taxonomy")]
@@ -269,19 +276,18 @@ pub fn build_schema(dependencies: GraphqlSchemaDependencies) -> crate::error::Re
                 .and_then(|runtime| {
                     let admission = graphql_runtime_inputs
                         .shared_get::<rustok_core::ModuleRegistry>()
-                        .map(
-                            crate::services::effective_module_policy::ProductFlexWriteAdmission::shared,
-                        );
+                        .map(|registry| crate::services::effective_module_policy::ProductFlexWriteAdmission::shared(registry, locales.clone()));
                     runtime
                         .attached_values_write_port(admission)
                         .map(|port| (runtime.profile(), port))
                 }),
         );
-        FlexGraphqlRuntime::new(
+        let runtime = FlexGraphqlRuntime::new(
             Arc::new(FlexStandaloneSeaOrmService::new_governed(
                 db.clone(),
                 Arc::new(transactional_event_bus.clone()),
                 graphql_runtime_inputs.shared_get::<rustok_core::ModuleRegistry>(),
+                locales,
             )),
             db.clone(),
             build_governed_field_def_registry(
@@ -291,7 +297,62 @@ pub fn build_schema(dependencies: GraphqlSchemaDependencies) -> crate::error::Re
             )?,
             Arc::new(field_definition_cache),
             Arc::new(attached_values),
-        )
+        );
+        type DefinitionRead = flex_ports::SharedFlexDefinitionReadPort;
+        let runtime = match graphql_runtime_inputs
+            .shared_get::<Option<DefinitionRead>>()
+            .or_else(|| {
+                graphql_runtime_inputs
+                    .shared_get::<DefinitionRead>()
+                    .map(Some)
+            }) {
+            Some(selected) => runtime.with_selected_definition_read(selected),
+            None => runtime,
+        };
+        type DefinitionCreate = flex_ports::SharedFlexDefinitionCreatePort;
+        let runtime = match graphql_runtime_inputs
+            .shared_get::<Option<DefinitionCreate>>()
+            .or_else(|| {
+                graphql_runtime_inputs
+                    .shared_get::<DefinitionCreate>()
+                    .map(Some)
+            }) {
+            Some(selected) => runtime.with_selected_definition_create(selected),
+            None => runtime,
+        };
+        type DefinitionUpdate = flex_ports::SharedFlexDefinitionUpdatePort;
+        let runtime = match graphql_runtime_inputs
+            .shared_get::<Option<DefinitionUpdate>>()
+            .or_else(|| {
+                graphql_runtime_inputs
+                    .shared_get::<DefinitionUpdate>()
+                    .map(Some)
+            }) {
+            Some(selected) => runtime.with_selected_definition_update(selected),
+            None => runtime,
+        };
+        type DefinitionDeactivate = flex_ports::SharedFlexDefinitionDeactivatePort;
+        let runtime = match graphql_runtime_inputs
+            .shared_get::<Option<DefinitionDeactivate>>()
+            .or_else(|| {
+                graphql_runtime_inputs
+                    .shared_get::<DefinitionDeactivate>()
+                    .map(Some)
+            }) {
+            Some(selected) => runtime.with_selected_definition_deactivate(selected),
+            None => runtime,
+        };
+        type DefinitionReorder = flex_ports::SharedFlexDefinitionReorderPort;
+        match graphql_runtime_inputs
+            .shared_get::<Option<DefinitionReorder>>()
+            .or_else(|| {
+                graphql_runtime_inputs
+                    .shared_get::<DefinitionReorder>()
+                    .map(Some)
+            }) {
+            Some(selected) => runtime.with_selected_definition_reorder(selected),
+            None => runtime,
+        }
     };
     let builder = Schema::build(
         Query::default(),

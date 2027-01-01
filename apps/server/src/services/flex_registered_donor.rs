@@ -8,21 +8,21 @@ use flex_ports::{
 };
 use rustok_api::{PortContext, PortError};
 use rustok_core::ModuleRegistry;
-use rustok_tenant::SharedTenantLocalePolicyTransactionPort;
+use rustok_tenant_ports::SharedTenantLocalePolicyTransactionPort;
 use sea_orm::{DatabaseConnection, DatabaseTransaction};
 
 struct RegisteredDonorAdmission {
     db: DatabaseConnection,
     registry: ModuleRegistry,
     donors: FlexDonorRegistry,
-    locales: SharedTenantLocalePolicyTransactionPort<DatabaseTransaction>,
+    locales: Option<SharedTenantLocalePolicyTransactionPort<DatabaseTransaction>>,
 }
 
 pub(super) fn shared(
     db: DatabaseConnection,
     registry: ModuleRegistry,
     donors: FlexDonorRegistry,
-    locales: SharedTenantLocalePolicyTransactionPort<DatabaseTransaction>,
+    locales: Option<SharedTenantLocalePolicyTransactionPort<DatabaseTransaction>>,
 ) -> SharedFlexGenericDonorAdmissionPort<DatabaseTransaction> {
     Arc::new(RegisteredDonorAdmission {
         db,
@@ -30,6 +30,35 @@ pub(super) fn shared(
         donors,
         locales,
     })
+}
+
+/// Verify an enabled exact authoring language on the already admitted
+/// transaction. Both historical and registered native donors use this call;
+/// withdrawal or a failed provider never reconstructs Tenant.
+pub(super) async fn admit_exact_locale_on(
+    provider: Option<
+        &dyn rustok_tenant_ports::TenantLocalePolicyTransactionPort<DatabaseTransaction>,
+    >,
+    tx: &DatabaseTransaction,
+    tenant_id: uuid::Uuid,
+    locale: &str,
+) -> Result<rustok_api::TenantLocale, PortError> {
+    flex_ports::validate_exact_attached_locale(locale)?;
+    let selected = provider.ok_or_else(|| {
+        PortError::unavailable(
+            "flex.donor_locale_unavailable",
+            "Tenant locale authority unavailable",
+        )
+    })?;
+    tokio::time::timeout(Duration::from_secs(5), selected.read_on(tx, tenant_id))
+        .await
+        .map_err(|_| {
+            PortError::timeout(
+                "flex.donor_locale_timeout",
+                "Tenant locale authority timed out",
+            )
+        })??
+        .authoring_fallback_for(tenant_id, locale)
 }
 
 #[async_trait]
@@ -74,57 +103,13 @@ impl FlexGenericDonorAdmissionPort<DatabaseTransaction> for RegisteredDonorAdmis
                     "Donor admission unavailable",
                 )
             })?;
-            let projection = self.locales.read_on(&tx, scope.tenant_id).await?;
-            let unique = projection
-                .locales
-                .iter()
-                .map(|entry| entry.locale.as_str())
-                .collect::<std::collections::BTreeSet<_>>();
-            if projection.tenant_id != scope.tenant_id
-                || projection.revision < 0
-                || unique.len() != projection.locales.len()
-                || projection
-                    .locales
-                    .iter()
-                    .filter(|entry| entry.is_default)
-                    .count()
-                    != 1
-                || !projection.locales.iter().any(|entry| {
-                    entry.is_default
-                        && entry.is_enabled
-                        && entry.locale == projection.default_locale
-                })
-            {
-                return Err(PortError::invariant_violation(
-                    "flex.donor_locale_scope",
-                    "Invalid locale policy",
-                ));
-            }
-            let requested = projection
-                .locales
-                .iter()
-                .find(|entry| entry.is_enabled && entry.locale.as_str() == context.locale)
-                .ok_or_else(|| {
-                    PortError::validation(
-                        "flex.donor_locale_disabled",
-                        "Locale is not enabled for this tenant",
-                    )
-                })?;
-            let fallback = requested
-                .fallback_locale
-                .as_ref()
-                .unwrap_or(&projection.default_locale);
-            if !projection
-                .locales
-                .iter()
-                .any(|entry| entry.is_enabled && &entry.locale == fallback)
-                || requested.fallback_locale.as_ref() == Some(&requested.locale)
-            {
-                return Err(PortError::invariant_violation(
-                    "flex.donor_locale_fallback",
-                    "Invalid locale fallback",
-                ));
-            }
+            let fallback = admit_exact_locale_on(
+                self.locales.as_deref(),
+                &tx,
+                scope.tenant_id,
+                &context.locale,
+            )
+            .await?;
             Ok(FlexGenericDonorTransaction {
                 transaction: tx,
                 tenant_id: scope.tenant_id,
@@ -158,7 +143,7 @@ mod tests {
             db,
             ModuleRegistry::new(),
             donors,
-            rustok_tenant::in_process_tenant_locale_policy_transaction_port(),
+            Some(rustok_tenant::in_process_tenant_locale_policy_transaction_port()),
         );
         let tenant = uuid::Uuid::new_v4();
         let context = PortContext::new(

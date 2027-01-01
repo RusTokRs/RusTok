@@ -579,6 +579,10 @@ fn build_schema_with_checkout_execution(
             rustok_order::in_process_checkout_order_payment_settlement_port(
                 db.clone(),
                 mock_non_durable_event_bus(),
+                Some(rustok_order::OrderServiceRuntime::new(
+                    None,
+                    Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+                )),
             ),
         ),
     )
@@ -607,7 +611,10 @@ fn build_schema_with_checkout_owners(
             rustok_order::in_process_checkout_order_projection_read_port(
                 db.clone(),
                 mock_non_durable_event_bus(),
-                None,
+                Some(rustok_order::OrderServiceRuntime::new(
+                    None,
+                    Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+                )),
             ),
         ),
     )
@@ -637,7 +644,10 @@ fn build_schema_with_checkout_projection(
         Some(rustok_order::in_process_checkout_order_lifecycle_binding(
             db.clone(),
             mock_non_durable_event_bus(),
-            None,
+            Some(rustok_order::OrderServiceRuntime::new(
+                None,
+                Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+            )),
         )),
     )
 }
@@ -756,10 +766,16 @@ fn build_schema_with_checkout_admission(
                 rustok_order::in_process_order_read_port(db.clone(), event_bus.clone()),
             ),
         )
-        .with_shared_value(rustok_order::in_process_order_admin_command_port(
-            db.clone(),
-            event_bus.clone(),
-        ))
+        .with_shared_value(
+            rustok_order::in_process_order_admin_command_port_with_runtime(
+                db.clone(),
+                event_bus.clone(),
+                Some(rustok_order::OrderServiceRuntime::new(
+                    None,
+                    Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+                )),
+            ),
+        )
         .with_shared_value(rustok_order::in_process_order_post_order_command_port(
             db.clone(),
             event_bus.clone(),
@@ -768,7 +784,10 @@ fn build_schema_with_checkout_admission(
             rustok_order::in_process_order_cancellation_transaction_port(
                 db.clone(),
                 event_bus.clone(),
-                None,
+                Some(rustok_order::OrderServiceRuntime::new(
+                    None,
+                    Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+                )),
             ),
         )
         // Detached fixtures explicitly opt out of physical stock movement.

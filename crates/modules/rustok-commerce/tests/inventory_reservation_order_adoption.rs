@@ -701,7 +701,12 @@ async fn mounted_checkout_cancellation(completed: bool) {
             .unwrap();
     }
     let events = support::outbox_event_bus(&stock.db);
-    let orders = OrderService::new(stock.db.clone(), events.clone());
+    let orders = OrderService::new(stock.db.clone(), events.clone()).with_native_runtime(Some(
+        rustok_order::OrderServiceRuntime::new(
+            None,
+            Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+        ),
+    ));
     let actor_id = Uuid::new_v4();
     let operation_id = stock.request.checkout_operation_id;
     let snapshot_hash = "a1".repeat(32);
@@ -905,7 +910,10 @@ async fn mounted_checkout_cancellation(completed: bool) {
                     rustok_order::in_process_order_cancellation_transaction_port(
                         db.clone(),
                         events.clone(),
-                        None,
+                        Some(rustok_order::OrderServiceRuntime::new(
+                            None,
+                            Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+                        )),
                     ),
                 ),
                 rustok_fulfillment::in_process_fulfillment_read_port(db.clone()),
@@ -946,7 +954,10 @@ async fn mounted_checkout_cancellation(completed: bool) {
             rustok_order::in_process_order_cancellation_transaction_port(
                 db.clone(),
                 events.clone(),
-                None,
+                Some(rustok_order::OrderServiceRuntime::new(
+                    None,
+                    Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+                )),
             ),
         ),
         rustok_fulfillment::in_process_fulfillment_read_port(db.clone()),

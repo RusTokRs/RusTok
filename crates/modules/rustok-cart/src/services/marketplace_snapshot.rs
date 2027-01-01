@@ -23,9 +23,9 @@ use crate::entities::{
 use crate::error::{CartError, CartResult};
 
 use super::cart::helpers::{
-    build_response, cart_fallback_locale, ensure_active, load_cart, load_cart_for_update_in_tx,
-    load_cart_in_tx, normalize_shipping_profile_slug, recalculate_totals,
-    reconcile_cart_shipping_state, sanitize_line_item_metadata,
+    build_response, ensure_active, load_cart, load_cart_for_update_in_tx, load_cart_in_tx,
+    normalize_shipping_profile_slug, recalculate_totals, reconcile_cart_shipping_state,
+    sanitize_line_item_metadata,
 };
 
 #[derive(Clone)]
@@ -34,6 +34,7 @@ pub struct CartMarketplaceSnapshotService {
     tax_calculation_port: Arc<dyn TaxCalculationPort>,
     shipping_option_read_port: Arc<dyn ShippingOptionReadPort>,
     region_tax_policy: crate::CartRegionTaxPolicyRuntime,
+    locales: Option<crate::locale_policy::CartLocalePolicy>,
 }
 
 impl CartMarketplaceSnapshotService {
@@ -44,7 +45,16 @@ impl CartMarketplaceSnapshotService {
             region_tax_policy: crate::CartRegionTaxPolicyRuntime::default(),
             db,
             tax_calculation_port: crate::CartShippingRuntime::default().tax_calculation_port(),
+            locales: None,
         }
+    }
+
+    pub fn with_locale_policy(
+        mut self,
+        locales: Option<crate::locale_policy::CartLocalePolicy>,
+    ) -> Self {
+        self.locales = locales;
+        self
     }
 
     pub fn with_region_tax_policy(mut self, region: crate::CartRegionTaxPolicyRuntime) -> Self {
@@ -98,18 +108,19 @@ impl CartMarketplaceSnapshotService {
         validate_decimal_unit_price(input.line_item.unit_price, &snapshot)?;
 
         let transaction = self.db.begin().await?;
+        let policy = crate::locale_policy::selected_policy_on(
+            self.locales.as_ref(),
+            &transaction,
+            tenant_id,
+            true,
+        )
+        .await?;
         let cart = load_cart_for_update_in_tx(&transaction, tenant_id, cart_id).await?;
         ensure_active(&cart.status, "add_marketplace_line_item")?;
         validate_cart_currency(&cart.currency_code, &snapshot)?;
 
-        let locale = match cart
-            .locale_code
-            .as_deref()
-            .and_then(rustok_api::normalize_locale_tag)
-        {
-            Some(locale) => locale,
-            None => cart_fallback_locale(&transaction, &cart).await?,
-        };
+        let (locale, fallback) =
+            crate::locale_policy::authoring_locale(policy, tenant_id, cart.locale_code.as_deref())?;
         let shipping_profile_slug = super::cart::helpers::normalize_line_item_shipping_profile(
             input.line_item.fulfillment_requirement,
             input.line_item.shipping_profile_slug.as_deref(),
@@ -172,13 +183,24 @@ impl CartMarketplaceSnapshotService {
         )
         .await?;
         reconcile_cart_shipping_state(&transaction, cart_id).await?;
-        transaction.commit().await?;
-
-        let cart = load_cart(&self.db, tenant_id, cart_id).await?;
-        Ok(AddMarketplaceCartLineItemResponse {
-            cart: build_response(&self.db, cart).await?,
-            snapshot: map_snapshot(snapshot_model),
-        })
+        let response = async {
+            let cart = load_cart(&transaction, tenant_id, cart_id).await?;
+            build_response(&transaction, cart, &fallback).await
+        }
+        .await;
+        match response {
+            Ok(cart) => {
+                transaction.commit().await?;
+                Ok(AddMarketplaceCartLineItemResponse {
+                    cart,
+                    snapshot: map_snapshot(snapshot_model),
+                })
+            }
+            Err(error) => {
+                transaction.rollback().await?;
+                Err(error)
+            }
+        }
     }
 
     pub async fn bind_line_snapshot(

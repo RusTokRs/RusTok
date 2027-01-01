@@ -90,7 +90,9 @@ impl CommerceShippingOptionReadRuntime {
 
     #[cfg(test)]
     pub fn cart_shipping_runtime(&self) -> rustok_cart::CartShippingRuntime {
-        rustok_cart::CartShippingRuntime::new(self.shipping_option_read_port())
+        rustok_cart::CartShippingRuntime::new(self.shipping_option_read_port()).with_locale_policy(
+            Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+        )
     }
 }
 
@@ -151,6 +153,9 @@ pub(crate) fn native_cart_shipping_runtime(
     db: DatabaseConnection,
 ) -> rustok_cart::CartShippingRuntime {
     rustok_cart::CartShippingRuntime::new(in_process_shipping_option_read_port(db))
+        .with_locale_policy(Some(
+            rustok_test_utils::locale_policy::fixture_tenant_locale_policy(),
+        ))
         .with_region_tax_policy(native_cart_region_tax_policy())
         .with_tax_calculation_port(rustok_tax::in_process_tax_calculation_port())
 }
@@ -1703,7 +1708,14 @@ mod product_port_selection_tests {
     async fn order_command_selection_preserves_both_explicit_withdrawals() {
         let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
         let events = rustok_test_utils::mock_non_durable_event_bus();
-        let admin = rustok_order::in_process_order_admin_command_port(db.clone(), events.clone());
+        let admin = rustok_order::in_process_order_admin_command_port_with_runtime(
+            db.clone(),
+            events.clone(),
+            Some(rustok_order::OrderServiceRuntime::new(
+                None,
+                Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+            )),
+        );
         let post = rustok_order::in_process_order_post_order_command_port(db.clone(), events);
         let mut binding = rustok_order_ports::OrderCommerceBinding::default();
         binding.register_admin_commands(admin.clone()).unwrap();
@@ -1741,7 +1753,10 @@ mod product_port_selection_tests {
         let port: OrderCancellation = rustok_order::in_process_order_cancellation_transaction_port(
             db.clone(),
             rustok_test_utils::mock_non_durable_event_bus(),
-            None,
+            Some(rustok_order::OrderServiceRuntime::new(
+                None,
+                Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+            )),
         );
         let host = rustok_api::HostRuntimeContext::new(db).with_shared_value(port.clone());
         assert!(Arc::ptr_eq(
@@ -1779,7 +1794,10 @@ mod product_port_selection_tests {
         let bundle = rustok_order::in_process_checkout_order_lifecycle_binding(
             db.clone(),
             events.clone(),
-            None,
+            Some(rustok_order::OrderServiceRuntime::new(
+                None,
+                Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+            )),
         );
         let mut binding = rustok_order_ports::OrderCommerceBinding::default();
         binding
@@ -1809,7 +1827,10 @@ mod product_port_selection_tests {
         let port = rustok_order::in_process_checkout_order_projection_read_port(
             db.clone(),
             events.clone(),
-            None,
+            Some(rustok_order::OrderServiceRuntime::new(
+                None,
+                Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+            )),
         );
         let mut binding = rustok_order_ports::OrderCommerceBinding::default();
         binding
@@ -1840,6 +1861,10 @@ mod product_port_selection_tests {
         let port = rustok_order::in_process_checkout_order_payment_settlement_port(
             db.clone(),
             events.clone(),
+            Some(rustok_order::OrderServiceRuntime::new(
+                None,
+                Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+            )),
         );
         let mut binding = rustok_order_ports::OrderCommerceBinding::default();
         binding

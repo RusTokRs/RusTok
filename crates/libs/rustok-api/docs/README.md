@@ -93,8 +93,9 @@ for deliveries. A key alone grants no access.
 
 The embedded storage namespace reader accepts the caller's transaction.
 SQLite accepts native and canonical text UUIDs and rejects ambiguous rows.
-`display_locale_on` allows a display fallback for missing or invalid locale
-data and propagates database errors.
+Order selects its default locale through the Tenant transaction contract.
+Missing or invalid language authority can no longer yield a fabricated
+Order display or authoring locale.
 
 ## Scope
 

@@ -169,7 +169,9 @@ pub async fn add_field(scope: Scope, definition: FieldDefinition) -> Result<(), 
             createFieldDefinition(input:$input) { id }
         }",
             json!({"input":{
-                "entityType":"accounting.document", "fieldKey":definition.key,
+                "entityType":"accounting.document",
+                "idempotencyKey":format!("flex.definition.create:accounting.document:{}", definition.key.trim()),
+                "fieldKey":definition.key.trim(),
                 "fieldType":definition.kind, "isLocalized":definition.localized, "label":label,"isRequired":definition.required
             }}),
         )

@@ -43,7 +43,11 @@ pub mod attached_translation_target;
 #[cfg(feature = "migrations")]
 pub mod cache_generation;
 #[cfg(feature = "attached")]
+mod definition_command;
+#[cfg(feature = "attached")]
 pub mod entity_type;
+#[cfg(feature = "attached")]
+pub use definition_command::NativeFlexDefinitionCommands;
 #[cfg(feature = "attached")]
 pub mod errors;
 #[cfg(feature = "server")]
@@ -184,9 +188,8 @@ pub use entity_type::{
 pub use errors::{FlexMappedError, FlexMappedErrorKind, map_flex_error};
 #[cfg(feature = "attached")]
 pub use orchestration::{
-    FieldDefinitionCachePort, create_field_definition, deactivate_field_definition,
-    find_field_definition, invalidate_field_definition_cache, list_field_definitions,
-    list_field_definitions_with_cache, reorder_field_definitions, update_field_definition,
+    FieldDefinitionCachePort, NativeFlexDefinitionReader, find_field_definition,
+    invalidate_field_definition_cache, list_field_definitions, list_field_definitions_with_cache,
 };
 #[cfg(feature = "attached")]
 pub use parsing::{FieldDefinitionsConfigParseError, parse_field_definitions_config};

@@ -172,6 +172,7 @@ export async function createField(
     {
       input: {
         entityType: 'accounting.document',
+        idempotencyKey: `flex.definition.create:accounting.document:${field.key.trim()}`,
         fieldKey: field.key.trim(),
         fieldType: field.kind,
         label: { [field.locale]: field.label.trim() },

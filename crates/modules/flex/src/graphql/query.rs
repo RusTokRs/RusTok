@@ -22,19 +22,18 @@ impl FlexQuery {
         entity_type: Option<String>,
         #[graphql(default)] pagination: PaginationInput,
     ) -> Result<Vec<FieldDefinitionObject>> {
-        let (tenant, _, entity_type) =
+        let (tenant, auth, entity_type) =
             require_attached_access(ctx, Permission::FLEX_SCHEMAS_LIST, entity_type).await?;
         let runtime = runtime(ctx)?;
 
-        let rows = crate::list_field_definitions_with_cache(
-            runtime.field_registry(),
-            runtime.db(),
-            runtime.field_definition_cache(),
-            tenant.id,
-            &entity_type,
-        )
-        .await
-        .map_err(map_flex_error)?;
+        let rows = runtime
+            .read_definitions(
+                attached_values_context(&auth, tenant.default_locale, None),
+                &entity_type,
+                flex_ports::FlexDefinitionLookup::All,
+            )
+            .await
+            .map_err(super::map_flex_definition_read_error)?;
 
         paginate_rows(rows, &pagination)
     }
@@ -46,20 +45,19 @@ impl FlexQuery {
         entity_type: Option<String>,
         id: Uuid,
     ) -> Result<Option<FieldDefinitionObject>> {
-        let (tenant, _, entity_type) =
+        let (tenant, auth, entity_type) =
             require_attached_access(ctx, Permission::FLEX_SCHEMAS_READ, entity_type).await?;
         let runtime = runtime(ctx)?;
 
-        crate::find_field_definition(
-            runtime.field_registry(),
-            runtime.db(),
-            tenant.id,
-            &entity_type,
-            id,
-        )
-        .await
-        .map(|row| row.map(FieldDefinitionObject::from))
-        .map_err(map_flex_error)
+        runtime
+            .read_definitions(
+                attached_values_context(&auth, tenant.default_locale, None),
+                &entity_type,
+                flex_ports::FlexDefinitionLookup::ById(id),
+            )
+            .await
+            .map(|rows| rows.into_iter().next().map(FieldDefinitionObject::from))
+            .map_err(super::map_flex_definition_read_error)
     }
 
     /// List effective classification / AI-export policy for the current donor field definitions.
@@ -73,15 +71,14 @@ impl FlexQuery {
         let (tenant, auth, entity_type) =
             require_attached_access(ctx, Permission::FLEX_SCHEMAS_LIST, entity_type).await?;
         let runtime = runtime(ctx)?;
-        let definitions = crate::list_field_definitions_with_cache(
-            runtime.field_registry(),
-            runtime.db(),
-            runtime.field_definition_cache(),
-            tenant.id,
-            &entity_type,
-        )
-        .await
-        .map_err(map_flex_error)?;
+        let definitions = runtime
+            .read_definitions(
+                attached_values_context(&auth, tenant.default_locale.clone(), None),
+                &entity_type,
+                flex_ports::FlexDefinitionLookup::All,
+            )
+            .await
+            .map_err(super::map_flex_definition_read_error)?;
         let field_keys = definitions
             .into_iter()
             .map(|definition| definition.field_key)

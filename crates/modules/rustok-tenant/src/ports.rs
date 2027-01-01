@@ -476,6 +476,16 @@ impl TenantLocalePolicyTransactionPort<sea_orm::DatabaseTransaction> for NativeT
                 )
             })
     }
+
+    async fn read_for_authoring_on(
+        &self,
+        tx: &sea_orm::DatabaseTransaction,
+        tenant_id: Uuid,
+    ) -> Result<TenantLocalePolicyProjection, PortError> {
+        crate::TenantService::read_locale_policy_for_authoring_on(tx, tenant_id)
+            .await
+            .map_err(map_tenant_error)
+    }
 }
 
 #[cfg(test)]

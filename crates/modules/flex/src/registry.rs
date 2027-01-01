@@ -20,34 +20,7 @@ pub use rustok_core::field_schema::{
     FieldDefinitionError, FieldDefinitionSource, field_definition_from_source,
 };
 
-/// Transport-agnostic input for creating a field definition.
-#[derive(Debug, Clone)]
-pub struct CreateFieldDefinitionCommand {
-    pub field_key: String,
-    pub field_type: rustok_core::field_schema::FieldType,
-    pub label: std::collections::HashMap<String, String>,
-    pub description: Option<std::collections::HashMap<String, String>>,
-    pub is_localized: bool,
-    pub is_required: bool,
-    pub default_value: Option<JsonValue>,
-    pub validation: Option<rustok_core::field_schema::ValidationRule>,
-    pub position: Option<i32>,
-}
-
-/// Transport-agnostic input for updating a field definition.
-#[derive(Debug, Clone, Default)]
-pub struct UpdateFieldDefinitionCommand {
-    pub label: Option<std::collections::HashMap<String, String>>,
-    pub description: Option<std::collections::HashMap<String, String>>,
-    pub is_localized: Option<bool>,
-    pub is_required: Option<bool>,
-    pub default_value: Option<JsonValue>,
-    pub validation: Option<rustok_core::field_schema::ValidationRule>,
-    pub position: Option<i32>,
-    pub is_active: Option<bool>,
-    /// Explicit request to prove existing values under the selected owner fence.
-    pub verify_existing_values: bool,
-}
+pub use flex_ports::{CreateFieldDefinitionCommand, UpdateFieldDefinitionCommand};
 
 /// Validate the same portable definition used by the runtime before any row is written.
 pub fn validate_attached_definition_create(
@@ -147,7 +120,7 @@ pub fn validate_field_definition_key(field_key: &str) -> Result<(), FlexError> {
 }
 
 /// Bound retained inactive definitions as well as the reordering/control plane.
-pub const MAX_TOTAL_ATTACHED_FIELDS: usize = 500;
+pub use flex_ports::MAX_TOTAL_ATTACHED_FIELDS;
 
 /// Validate the shape of a reorder request before an adapter loads owner state.
 /// The supplied identifiers must be unique and bounded.
@@ -243,6 +216,20 @@ pub fn validate_field_definition_capacity(
     }
 
     Ok(())
+}
+
+/// Strictly advance the persisted definition timestamp at database microsecond precision.
+pub fn next_field_definition_timestamp(
+    previous: chrono::DateTime<chrono::FixedOffset>,
+) -> Result<chrono::DateTime<chrono::FixedOffset>, FlexError> {
+    let next = previous
+        .timestamp_micros()
+        .checked_add(1)
+        .ok_or_else(|| FlexError::Database("Flex definition timestamp exhausted".into()))?;
+    let micros = next.max(chrono::Utc::now().timestamp_micros());
+    chrono::DateTime::<chrono::Utc>::from_timestamp_micros(micros)
+        .map(|time| time.fixed_offset())
+        .ok_or_else(|| FlexError::Database("Flex definition timestamp exhausted".into()))
 }
 
 /// Resolve explicit position or append after current active definitions.
@@ -435,25 +422,103 @@ pub trait FieldDefinitionService: Send + Sync {
         id: Uuid,
     ) -> Result<Option<FieldDefinitionView>, FlexError>;
 
-    /// Reorder the complete tenant/entity definition set; `ids` must be a permutation of it.
+    /// Lock and observe the complete directory, including inactive rows.
+    async fn list_for_update_in_tx(
+        &self,
+        txn: &DatabaseTransaction,
+        tenant_id: Uuid,
+    ) -> Result<Vec<FieldDefinitionView>, FlexError>;
+
+    /// Apply the complete permutation and persist a field-updated event for
+    /// each changed row in the same borrowed transaction.
+    async fn reorder_in_admitted_tx(
+        &self,
+        txn: &DatabaseTransaction,
+        tenant_id: Uuid,
+        actor_id: Option<Uuid>,
+        ids: &[Uuid],
+    ) -> Result<(Vec<FieldDefinitionView>, Vec<EventEnvelope>), FlexError>;
+
     async fn reorder(
         &self,
         db: &DatabaseConnection,
         tenant_id: Uuid,
         ids: &[Uuid],
-    ) -> Result<Vec<FieldDefinitionView>, FlexError>;
+    ) -> Result<Vec<FieldDefinitionView>, FlexError> {
+        validate_field_definition_reorder_request(ids)?;
+        let txn = self.begin_definition_write(db, tenant_id).await?;
+        let (rows, _) = self
+            .reorder_in_admitted_tx(&txn, tenant_id, None, ids)
+            .await?;
+        txn.commit()
+            .await
+            .map_err(|error| FlexError::Database(error.to_string()))?;
+        Ok(rows)
+    }
 
-    /// Mutate the definition and durably persist its returned envelope in the same transaction.
-    /// Callers must not publish the returned envelope a second time.
+    /// Open the actual selected owner transaction, holding its definition
+    /// generation fence. The caller either commits once or rolls back.
+    async fn begin_create(
+        &self,
+        db: &DatabaseConnection,
+        tenant_id: Uuid,
+        input: &CreateFieldDefinitionCommand,
+    ) -> Result<DatabaseTransaction, FlexError>;
+
+    /// Execute the canonical create in the already admitted transaction.
+    /// The receipt coordinator can persist the exact result before commit.
+    async fn create_in_admitted_tx(
+        &self,
+        txn: &DatabaseTransaction,
+        tenant_id: Uuid,
+        actor_id: Option<Uuid>,
+        input: CreateFieldDefinitionCommand,
+    ) -> Result<(FieldDefinitionView, EventEnvelope), FlexError>;
+
+    /// Detached owner callers share the same executor and Outbox write;
+    /// they do not provide public command replay guarantees.
     async fn create(
         &self,
         db: &DatabaseConnection,
         tenant_id: Uuid,
         actor_id: Option<Uuid>,
         input: CreateFieldDefinitionCommand,
-    ) -> Result<(FieldDefinitionView, rustok_events::EventEnvelope), FlexError>;
+    ) -> Result<(FieldDefinitionView, EventEnvelope), FlexError> {
+        let txn = self.begin_create(db, tenant_id, &input).await?;
+        let result = self
+            .create_in_admitted_tx(&txn, tenant_id, actor_id, input)
+            .await?;
+        txn.commit()
+            .await
+            .map_err(|error| FlexError::Database(error.to_string()))?;
+        Ok(result)
+    }
 
-    /// Update the definition and persist the returned event in the same transaction.
+    /// Open the actual definition write transaction and hold the shared generation fence.
+    async fn begin_definition_write(
+        &self,
+        db: &DatabaseConnection,
+        tenant_id: Uuid,
+    ) -> Result<DatabaseTransaction, FlexError>;
+
+    /// Exact predecessor from the already admitted owner transaction.
+    async fn read_for_update_in_tx(
+        &self,
+        txn: &DatabaseTransaction,
+        tenant_id: Uuid,
+        id: Uuid,
+    ) -> Result<Option<FieldDefinitionView>, FlexError>;
+
+    async fn update_in_admitted_tx(
+        &self,
+        txn: &DatabaseTransaction,
+        tenant_id: Uuid,
+        actor_id: Option<Uuid>,
+        id: Uuid,
+        input: UpdateFieldDefinitionCommand,
+    ) -> Result<(FieldDefinitionView, EventEnvelope), FlexError>;
+
+    /// Detached owner callers retain one executor and commit once.
     async fn update(
         &self,
         db: &DatabaseConnection,
@@ -461,16 +526,42 @@ pub trait FieldDefinitionService: Send + Sync {
         actor_id: Option<Uuid>,
         id: Uuid,
         input: UpdateFieldDefinitionCommand,
-    ) -> Result<(FieldDefinitionView, rustok_events::EventEnvelope), FlexError>;
+    ) -> Result<(FieldDefinitionView, EventEnvelope), FlexError> {
+        let txn = self.begin_definition_write(db, tenant_id).await?;
+        let result = self
+            .update_in_admitted_tx(&txn, tenant_id, actor_id, id, input)
+            .await?;
+        txn.commit()
+            .await
+            .map_err(|error| FlexError::Database(error.to_string()))?;
+        Ok(result)
+    }
 
-    /// Deactivate the definition and persist its event in the same transaction.
+    /// Deactivate the definition and persist its event in the same borrowed transaction.
+    async fn deactivate_in_admitted_tx(
+        &self,
+        txn: &DatabaseTransaction,
+        tenant_id: Uuid,
+        actor_id: Option<Uuid>,
+        id: Uuid,
+    ) -> Result<EventEnvelope, FlexError>;
+
     async fn deactivate(
         &self,
         db: &DatabaseConnection,
         tenant_id: Uuid,
         actor_id: Option<Uuid>,
         id: Uuid,
-    ) -> Result<rustok_events::EventEnvelope, FlexError>;
+    ) -> Result<EventEnvelope, FlexError> {
+        let txn = self.begin_definition_write(db, tenant_id).await?;
+        let event = self
+            .deactivate_in_admitted_tx(&txn, tenant_id, actor_id, id)
+            .await?;
+        txn.commit()
+            .await
+            .map_err(|error| FlexError::Database(error.to_string()))?;
+        Ok(event)
+    }
 }
 
 /// Registry that resolves `entity_type -> service`.
@@ -590,6 +681,15 @@ impl FieldDefRegistry {
 #[cfg(test)]
 mod field_definition_policy_tests {
     use super::*;
+
+    #[test]
+    fn definition_timestamp_strictly_advances_even_when_clock_is_behind() {
+        let prior = chrono::DateTime::parse_from_rfc3339("2099-01-01T00:00:00.123456789Z").unwrap();
+        let next = next_field_definition_timestamp(prior).unwrap();
+        assert!(next > prior);
+        assert_eq!(next.timestamp_micros(), prior.timestamp_micros() + 1);
+        assert!(next_field_definition_timestamp(next).unwrap() > next);
+    }
 
     #[test]
     fn field_definition_key_validation_rejects_malformed_keys() {

@@ -119,16 +119,26 @@ impl StagedCheckoutFixture {
             rustok_order::in_process_checkout_order_payment_settlement_port(
                 self.db.clone(),
                 self.events.clone(),
+                Some(rustok_order::OrderServiceRuntime::new(
+                    None,
+                    Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+                )),
             ),
             rustok_order::in_process_checkout_order_projection_read_port(
                 self.db.clone(),
                 self.events.clone(),
-                None,
+                Some(rustok_order::OrderServiceRuntime::new(
+                    None,
+                    Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+                )),
             ),
             rustok_order::in_process_checkout_order_lifecycle_binding(
                 self.db.clone(),
                 self.events.clone(),
-                None,
+                Some(rustok_order::OrderServiceRuntime::new(
+                    None,
+                    Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+                )),
             ),
             self.payment_execution.clone(),
             Some(rustok_payment::in_process_checkout_payment_admission_fence_port()),
@@ -160,6 +170,10 @@ impl StagedCheckoutFixture {
             Some(rustok_order::in_process_checkout_order_compensation_port(
                 self.db.clone(),
                 self.events.clone(),
+                Some(rustok_order::OrderServiceRuntime::new(
+                    None,
+                    Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+                )),
             )),
             Some(rustok_payment::in_process_checkout_payment_compensation_port(self.db.clone())),
             Some(rustok_payment::in_process_checkout_payment_admission_fence_port()),

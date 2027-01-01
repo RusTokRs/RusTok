@@ -83,6 +83,13 @@ The current architecture is divided into three layers:
 - `crates/modules/flex` stores transport-agnostic orchestration, registry, field-definition row-to-core/view-source/command conversion mapping, persisted JSON shape helpers, attached field-definition lifecycle guardrails/events/cache invalidation taxonomy, standalone contracts, standalone fields_config/schema/key-derivation/row-view/entry validation/split/merge helpers, attached/standalone GraphQL roots/runtime/DTO and REST contract DTO/command mapping;
 - `apps/server` holds the adapter/wiring layer: SeaORM, REST handler, cache/bootstrap and schema runtime registration. Owner roots come in via manifest codegen; concrete `FlexStandaloneSeaOrmService`, `FieldDefRegistry`, DB handle and cache adapter are created/passed only in the composition root through `FlexGraphqlRuntime`.
 
+Standalone schema and entry list/find/create/update consume the selected
+Tenant locale-policy transaction port on their existing read snapshot or
+admitted write transaction. A missing, foreign, malformed or timed-out
+provider cannot authorize localized effects. Exact authoring uses the
+enabled Tenant default from that projection; it does not seed data from
+a display fallback. See the [selected locale transaction checkpoint](implementation-plan.md#selected-standalone-tenant-locale-transaction-2027-01-01).
+
 Attached mode is considered a working production contract. Standalone mode already has live GraphQL and REST API surfaces in `apps/server`; rollout/governance policy for this surface is now also fixed, and only the full integration verification remains open.
 
 `flex` is not considered a regular bounded-context module. In the module system it lives as a capability-only ghost module: registry/RBAC/runtime metadata are formalized by the manifest layer, but donor persistence ownership stays with consumer modules.
@@ -103,6 +110,12 @@ hook, and the host binds the registered definition service and selected
 value/admission ports. The admission obtains the Tenant parent and Modules
 policy fence before the selected Tenant locale projection, then Flex schema
 and owner row locks. No switch means no Flex dependency or registration.
+Mounted attached updates for User, Order, Topic, Category, Accounting and
+embedded Product reuse the same selected Tenant exact-language proof in
+their admitted native transaction. Disabling a language blocks new
+authoring, not retained data or all-locales lifecycle cleanup. The separate
+ordinary donor and remote language acceptance cases remain open.
+
 
 **Known limitations / pending implementation:** generic values GraphQL,
 Translation target/progress and mounted FFA or separately deployed owner
@@ -639,9 +652,29 @@ fieldDefinition(entityType: String, id: UUID!): FieldDefinition
 ```graphql
 createFieldDefinition(input: CreateFieldDefinitionInput!): FieldDefinition!
 updateFieldDefinition(id: UUID!, input: UpdateFieldDefinitionInput!): FieldDefinition!
-deleteFieldDefinition(entityType: String, id: UUID!): DeleteFieldDefinitionPayload!
-reorderFieldDefinitions(entityType: String, ids: [UUID!]!): [FieldDefinition!]!
+deleteFieldDefinition(entityType: String, id: UUID!, idempotencyKey: String!, expectedRevision: String!): DeleteFieldDefinitionPayload!
+reorderFieldDefinitions(entityType: String, items: [FlexDefinitionOrderInput!]!, idempotencyKey: String!): [FieldDefinition!]!
 ```
+
+Create requires `input.idempotencyKey` (a stable caller-owned key). An exact retry
+returns the historical creation receipt; reuse with a different definition or
+actor conflicts. The original definition and its Outbox event commit together
+with the receipt. Update/reactivation uses the same receipt authority and
+requires `input.idempotencyKey` plus `input.expectedRevision`. Obtain that
+opaque revision from `fieldDefinition` or `fieldDefinitions` by selecting
+`revision` together with the definition. An exact replay returns the stored
+historical result even after another edit; a new operation with a stale
+revision conflicts before effects. Definition timestamps advance monotonically
+at persisted microsecond resolution, so restoring old content does not revive
+an old revision. Soft deactivation requires the stable key and the definition
+revision too. Reorder supplies the **entire** ordered list of
+`{ definitionId, expectedRevision }` items, including retained inactive
+definitions. A missing, duplicate, added or changed member rejects the
+entire operation. Each reordered row advances its revision and publishes
+the existing scoped `FieldDefinitionUpdated` event; all events, rows and
+one immutable reorder receipt commit together. A retry must use the same
+key and exact original order/observations. Empty reorder is valid only
+for an empty directory.
 
 ### Routing by entityType
 

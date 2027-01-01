@@ -92,7 +92,7 @@ export function verifyCartPricedWriteContext({ root = repository } = {}) {
   require(ports, "pub fn in_process_cart_storefront_port(", "canonical module factory");
   require(
     rustFunctionBody(ports, "in_process_cart_storefront_port"),
-    "crate::guarded_ports::guarded_cart_storefront_port(db)",
+    "crate::guarded_ports::guarded_cart_storefront_port(db, locales)",
     "canonical module factory delegates to the guarded provider",
   );
   forbid(

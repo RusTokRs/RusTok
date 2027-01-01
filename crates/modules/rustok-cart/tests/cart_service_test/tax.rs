@@ -649,7 +649,9 @@ async fn regional_cart_without_selected_reader_fails_closed_even_with_owner_tabl
     let (db, _) = setup_with_db().await;
     let tenant_id = support::TEST_TENANT_ID;
     let region_id = insert_region(&db, tenant_id, "USD", "US", None, serde_json::json!({})).await;
-    let service = CartService::new(db.clone());
+    let service = CartService::new(db.clone()).with_locale_policy(Some(
+        rustok_test_utils::locale_policy::fixture_tenant_locale_policy(),
+    ));
     let cart = service
         .create_cart(
             tenant_id,
@@ -715,6 +717,9 @@ async fn selected_region_reader_observes_cart_transaction_without_owner_schema()
         migration.down(&schema).await.unwrap();
     }
     let service = CartService::new(db.clone())
+        .with_locale_policy(Some(
+            rustok_test_utils::locale_policy::fixture_tenant_locale_policy(),
+        ))
         .with_region_tax_policy(rustok_cart::CartRegionTaxPolicyRuntime::new(
             selected_policy_in_cart_transaction,
         ))
@@ -782,6 +787,9 @@ async fn invalid_or_stalled_region_reader_rolls_back_cart_write() {
     ] {
         let (db, _) = setup_with_db().await;
         let service = CartService::new(db)
+            .with_locale_policy(Some(
+                rustok_test_utils::locale_policy::fixture_tenant_locale_policy(),
+            ))
             .with_region_tax_policy(reader)
             .with_tax_calculation_port(rustok_tax::in_process_tax_calculation_port());
         let tenant_id = support::TEST_TENANT_ID;
@@ -816,6 +824,9 @@ async fn scoped_cart_without_selected_tax_provider_rolls_back() {
     let tenant_id = support::TEST_TENANT_ID;
     let region_id = insert_region(&db, tenant_id, "USD", "US", None, serde_json::json!({})).await;
     let service = CartService::new(db.clone())
+        .with_locale_policy(Some(
+            rustok_test_utils::locale_policy::fixture_tenant_locale_policy(),
+        ))
         .with_region_tax_policy(support::shipping_runtime(&db).region_tax_policy());
     let cart = service
         .create_cart(
@@ -1047,6 +1058,9 @@ async fn invalid_tax_request_is_rejected_before_invoking_selected_provider() {
     let (db, _) = setup_with_db().await;
     let tenant_id = support::TEST_TENANT_ID;
     let service = CartService::new(db)
+        .with_locale_policy(Some(
+            rustok_test_utils::locale_policy::fixture_tenant_locale_policy(),
+        ))
         .with_region_tax_policy(rustok_cart::CartRegionTaxPolicyRuntime::new(
             invalid_region_tax_policy,
         ))

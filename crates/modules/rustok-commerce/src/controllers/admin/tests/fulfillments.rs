@@ -27,7 +27,11 @@ async fn admin_fulfillments_transport_lists_fulfillments_with_pagination_and_fil
         scopes: vec![],
         grant_type: "direct".to_string(),
     };
-    let order_service = OrderService::new(db.clone(), mock_non_durable_event_bus());
+    let order_service = OrderService::new(db.clone(), mock_non_durable_event_bus())
+        .with_native_runtime(Some(rustok_order::OrderServiceRuntime::new(
+            None,
+            Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+        )));
     let fulfillment_service = FulfillmentService::new(db.clone()).with_shipment_stock_port(
         std::sync::Arc::new(rustok_fulfillment::NoopShipmentStockPort),
     );
@@ -201,6 +205,10 @@ async fn admin_fulfillment_transport_creates_manual_fulfillment_with_typed_items
         grant_type: "direct".to_string(),
     };
     let order = OrderService::new(db.clone(), mock_non_durable_event_bus())
+        .with_native_runtime(Some(rustok_order::OrderServiceRuntime::new(
+            None,
+            Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+        )))
         .create_order(
             tenant_id,
             actor_id,
@@ -323,6 +331,10 @@ async fn admin_fulfillment_transport_rejects_overfulfillment_for_order_line_item
         grant_type: "direct".to_string(),
     };
     let order = OrderService::new(db.clone(), mock_non_durable_event_bus())
+        .with_native_runtime(Some(rustok_order::OrderServiceRuntime::new(
+            None,
+            Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+        )))
         .create_order(
             tenant_id,
             actor_id,
@@ -454,6 +466,10 @@ async fn admin_fulfillment_transport_ships_delivers_and_reads_detail() {
         grant_type: "direct".to_string(),
     };
     let order = OrderService::new(db.clone(), mock_non_durable_event_bus())
+        .with_native_runtime(Some(rustok_order::OrderServiceRuntime::new(
+            None,
+            Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+        )))
         .create_order(
             tenant_id,
             actor_id,
@@ -626,6 +642,10 @@ async fn admin_fulfillment_transport_supports_partial_item_ship_and_deliver() {
         grant_type: "direct".to_string(),
     };
     let order = OrderService::new(db.clone(), mock_non_durable_event_bus())
+        .with_native_runtime(Some(rustok_order::OrderServiceRuntime::new(
+            None,
+            Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+        )))
         .create_order(
             tenant_id,
             actor_id,
@@ -779,6 +799,10 @@ async fn admin_fulfillment_transport_supports_reopen_and_reship() {
         grant_type: "direct".to_string(),
     };
     let order = OrderService::new(db.clone(), mock_non_durable_event_bus())
+        .with_native_runtime(Some(rustok_order::OrderServiceRuntime::new(
+            None,
+            Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+        )))
         .create_order(
             tenant_id,
             actor_id,

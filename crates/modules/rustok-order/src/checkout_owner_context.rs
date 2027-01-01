@@ -271,10 +271,9 @@ impl CheckoutOrderPaymentSettlementPort for InProcessCheckoutOrderPaymentSettlem
 pub fn in_process_checkout_order_payment_settlement_port(
     db: DatabaseConnection,
     event_bus: TransactionalEventBus,
+    runtime: Option<crate::OrderServiceRuntime>,
 ) -> Arc<dyn CheckoutOrderPaymentSettlementPort> {
-    Arc::new(InProcessCheckoutOrderPaymentSettlementPort::new(
-        db, event_bus,
-    ))
+    Arc::new(InProcessCheckoutOrderPaymentSettlementPort::new_with_runtime(db, event_bus, runtime))
 }
 
 fn order_checkout_context_facts(context: &PortContext) -> OrderCheckoutContextFacts {

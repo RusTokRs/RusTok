@@ -60,6 +60,10 @@ impl CartService {
         } = request;
         let input = normalize_context_input(input)?;
         let txn = self.db.begin().await?;
+        let policy =
+            super::selected_policy_on(self.locales.as_ref(), &txn, tenant_id, true).await?;
+        let (_, fallback) =
+            super::authoring_locale(policy, tenant_id, input.locale_code.as_deref())?;
         let cart = load_cart_for_update_in_tx(&txn, tenant_id, cart_id).await?;
         ensure_active(&cart.status, "update_context")?;
         pricing_context.verify_locked(&txn, &cart).await?;
@@ -90,8 +94,7 @@ impl CartService {
         )
         .await?;
         reconcile_cart_shipping_state(&txn, cart_id).await?;
-        txn.commit().await?;
-        // As elsewhere in Cart, a failed post-commit read is not evidence that the write failed.
-        self.get_cart(tenant_id, cart_id).await
+        self.finish_with_response(txn, tenant_id, cart_id, Some(&fallback))
+            .await
     }
 }

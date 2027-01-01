@@ -278,6 +278,7 @@ impl rustok_product::services::catalog::ProductAttachedValuesWriteAdmission
         _db: &DatabaseConnection,
         _transaction: &sea_orm::DatabaseTransaction,
         _tenant_id: Uuid,
+        _authoring_locale: Option<&str>,
     ) -> Result<(), PortError> {
         Ok(())
     }

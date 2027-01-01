@@ -243,9 +243,11 @@ impl ExternalBuyerFixture {
 
     fn compose(&self, buyer: Option<CustomerResponse>) -> HostRuntimeContext {
         let server = ServerRuntimeContext::new(self.db.clone(), RustokSettings::default());
-        let initial_host = host(&self.db).with_shared_value(
-            rustok_cart::in_process_cart_storefront_port(self.db.clone()),
-        );
+        let initial_host =
+            host(&self.db).with_shared_value(rustok_cart::in_process_cart_storefront_port(
+                self.db.clone(),
+                Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+            ));
         server.shared_insert(initial_host.shared_get::<TransactionalEventBus>().unwrap());
 
         let mut extensions = rustok_core::ModuleRuntimeExtensions::default();

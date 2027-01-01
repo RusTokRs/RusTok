@@ -1,6 +1,7 @@
 //! Portable read contracts for Flex attached field definitions and governance.
 
 mod attached_values;
+mod definition_command;
 mod definitions;
 mod generic_attached;
 mod policy;
@@ -17,7 +18,8 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 pub use attached_values::*;
-pub use definitions::{FieldDefinitionView, FieldDefinitionViewSource};
+pub use definition_command::*;
+pub use definitions::*;
 pub use generic_attached::*;
 pub use policy::{
     FlexAttachedFieldPolicy, FlexAttachedFieldPolicyError, FlexAttachedFieldPolicyResolution,

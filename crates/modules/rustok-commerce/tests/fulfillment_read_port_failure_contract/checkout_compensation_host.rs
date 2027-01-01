@@ -95,7 +95,11 @@ impl CompensationFixture {
     }
 
     async fn assert_order_pending(&self) {
-        let orders = OrderService::new(self.db.clone(), mock_non_durable_event_bus());
+        let orders = OrderService::new(self.db.clone(), mock_non_durable_event_bus())
+            .with_native_runtime(Some(rustok_order::OrderServiceRuntime::new(
+                None,
+                Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+            )));
         assert_eq!(
             orders
                 .get_order(self.operation.tenant_id, self.operation.order_id.unwrap())
@@ -168,7 +172,12 @@ async fn build_fixture_on_db(
         seed_tenant(&db, tenant).await;
     }
     let events = support::outbox_event_bus(&db);
-    let order_owner = OrderService::new(db.clone(), events.clone());
+    let order_owner = OrderService::new(db.clone(), events.clone()).with_native_runtime(Some(
+        rustok_order::OrderServiceRuntime::new(
+            None,
+            Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+        ),
+    ));
     let id = Uuid::new_v4();
     let stock_phase = match cart_fixture {
         CartFixture::GuestWithStock(phase) => Some(phase),
@@ -1070,7 +1079,7 @@ async fn assert_sweep_reclaim_by_same_admin(fixture: CompensationFixture) {
                     crate::product_reference::transaction(),
                     cancellation_events.clone(),
                 );
-            rustok_order::in_process_checkout_order_compensation_with_effect(db.clone(), cancellation_events, rustok_commerce::services::checkout_inventory_order_cancellation::checkout_inventory_compensation_effect(Some(cancellation)), None)
+            rustok_order::in_process_checkout_order_compensation_with_effect(db.clone(), cancellation_events, rustok_commerce::services::checkout_inventory_order_cancellation::checkout_inventory_compensation_effect(Some(cancellation)), Some(rustok_order::OrderServiceRuntime::new(None, Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()))))
         }),
         ..Default::default()
     });
@@ -1176,7 +1185,7 @@ async fn assert_operator_retry_after_exhaustion(fixture: CompensationFixture) {
                     crate::product_reference::transaction(),
                     cancellation_events.clone()
                 );
-                rustok_order::in_process_checkout_order_compensation_with_effect(db.clone(), cancellation_events, rustok_commerce::services::checkout_inventory_order_cancellation::checkout_inventory_compensation_effect(Some(cancellation)), None)
+                rustok_order::in_process_checkout_order_compensation_with_effect(db.clone(), cancellation_events, rustok_commerce::services::checkout_inventory_order_cancellation::checkout_inventory_compensation_effect(Some(cancellation)), Some(rustok_order::OrderServiceRuntime::new(None, Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()))))
             },
         );
     let operator_retry = |key: &'static str| {
@@ -2439,7 +2448,12 @@ async fn assert_order_cancellation_releases_adopted_stock(
         .unwrap();
     }
     let events = support::outbox_event_bus(&fixture.db);
-    let orders = OrderService::new(fixture.db.clone(), events.clone());
+    let orders = OrderService::new(fixture.db.clone(), events.clone()).with_native_runtime(Some(
+        rustok_order::OrderServiceRuntime::new(
+            None,
+            Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+        ),
+    ));
     let order_port = if typed {
         {
             let cancellation_events = events;
@@ -2448,10 +2462,17 @@ async fn assert_order_cancellation_releases_adopted_stock(
                     crate::product_reference::transaction(),
                     cancellation_events.clone(),
                 );
-            rustok_order::in_process_checkout_order_compensation_with_effect(fixture.db.clone(), cancellation_events, rustok_commerce::services::checkout_inventory_order_cancellation::checkout_inventory_compensation_effect(Some(cancellation)), None)
+            rustok_order::in_process_checkout_order_compensation_with_effect(fixture.db.clone(), cancellation_events, rustok_commerce::services::checkout_inventory_order_cancellation::checkout_inventory_compensation_effect(Some(cancellation)), Some(rustok_order::OrderServiceRuntime::new(None, Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()))))
         }
     } else {
-        rustok_order::in_process_checkout_order_compensation_port(fixture.db.clone(), events)
+        rustok_order::in_process_checkout_order_compensation_port(
+            fixture.db.clone(),
+            events,
+            Some(rustok_order::OrderServiceRuntime::new(
+                None,
+                Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+            )),
+        )
     };
     let host = fixture
         .host
@@ -2572,7 +2593,7 @@ async fn assert_typed_order_cancellation_closes_cart_bound_stock(db: DatabaseCon
                     crate::product_reference::transaction(),
                     cancellation_events.clone()
                 );
-                rustok_order::in_process_checkout_order_compensation_with_effect(fixture.db.clone(), cancellation_events, rustok_commerce::services::checkout_inventory_order_cancellation::checkout_inventory_compensation_effect(Some(cancellation)), None)
+                rustok_order::in_process_checkout_order_compensation_with_effect(fixture.db.clone(), cancellation_events, rustok_commerce::services::checkout_inventory_order_cancellation::checkout_inventory_compensation_effect(Some(cancellation)), Some(rustok_order::OrderServiceRuntime::new(None, Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()))))
             },
         );
     // Interrupt the outer Cart settlement after Order commits, leaving the
@@ -2598,6 +2619,10 @@ async fn assert_typed_order_cancellation_closes_cart_bound_stock(db: DatabaseCon
         .inventory_cancelled_at
         .expect("Order closed the Cart-bound allocation");
     let order = OrderService::new(fixture.db.clone(), support::outbox_event_bus(&fixture.db))
+        .with_native_runtime(Some(rustok_order::OrderServiceRuntime::new(
+            None,
+            Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+        )))
         .get_order(retained.tenant_id, retained.order_id.unwrap())
         .await
         .unwrap();
@@ -2654,7 +2679,7 @@ async fn assert_superseded_attempt_cannot_cancel_order(db: DatabaseConnection, w
                     crate::product_reference::transaction(),
                     cancellation_events.clone()
                 );
-                rustok_order::in_process_checkout_order_compensation_with_effect(db.clone(), cancellation_events, rustok_commerce::services::checkout_inventory_order_cancellation::checkout_inventory_compensation_effect(Some(cancellation)), None)
+                rustok_order::in_process_checkout_order_compensation_with_effect(db.clone(), cancellation_events, rustok_commerce::services::checkout_inventory_order_cancellation::checkout_inventory_compensation_effect(Some(cancellation)), Some(rustok_order::OrderServiceRuntime::new(None, Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()))))
             },
         );
     let order_events = || async {
@@ -2784,7 +2809,7 @@ async fn assert_typed_cancellation_refuses_conflicting_adoption(db: DatabaseConn
                     crate::product_reference::transaction(),
                     cancellation_events.clone()
                 );
-                rustok_order::in_process_checkout_order_compensation_with_effect(fixture.db.clone(), cancellation_events, rustok_commerce::services::checkout_inventory_order_cancellation::checkout_inventory_compensation_effect(Some(cancellation)), None)
+                rustok_order::in_process_checkout_order_compensation_with_effect(fixture.db.clone(), cancellation_events, rustok_commerce::services::checkout_inventory_order_cancellation::checkout_inventory_compensation_effect(Some(cancellation)), Some(rustok_order::OrderServiceRuntime::new(None, Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()))))
             },
         );
     let (status, body) = compensate_request(fixture.router(&host), &fixture.single).await;
@@ -2845,6 +2870,10 @@ async fn sqlite_mounted_compensation_reopens_cart_only_after_inventory_retiremen
         .with_shared_value(rustok_order::in_process_checkout_order_compensation_port(
             fixture.db.clone(),
             support::outbox_event_bus(&fixture.db),
+            Some(rustok_order::OrderServiceRuntime::new(
+                None,
+                Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+            )),
         ));
     let (status, body) = compensate_request(fixture.router(&host), &fixture.single).await;
     assert_eq!(status, StatusCode::OK, "{body}");
@@ -2929,6 +2958,10 @@ async fn selected_cart_settlement_mismatch_rolls_back_cart_and_admission() {
         .with_shared_value(rustok_order::in_process_checkout_order_compensation_port(
             fixture.db.clone(),
             support::outbox_event_bus(&fixture.db),
+            Some(rustok_order::OrderServiceRuntime::new(
+                None,
+                Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+            )),
         ))
         .with_shared_value(
             rustok_payment::in_process_checkout_payment_compensation_port(fixture.db.clone()),
@@ -3119,6 +3152,10 @@ async fn assert_late_planner_cannot_race_compensation(db: DatabaseConnection) {
         .with_shared_value(rustok_order::in_process_checkout_order_compensation_port(
             db.clone(),
             support::outbox_event_bus(&db),
+            Some(rustok_order::OrderServiceRuntime::new(
+                None,
+                Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+            )),
         ));
     let (status, body) = compensate_request(fixture.router(&host), &fixture.single).await;
     assert_eq!(status, StatusCode::OK, "{body}");
@@ -3163,6 +3200,10 @@ async fn assert_early_guest_stock_compensation(db: DatabaseConnection, phase: st
         .with_shared_value(rustok_order::in_process_checkout_order_compensation_port(
             fixture.db.clone(),
             events,
+            Some(rustok_order::OrderServiceRuntime::new(
+                None,
+                Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+            )),
         ));
     if phase == stock::StockPhase::CommitWithoutCheckpoint {
         // Inventory and Commerce commit separately. Fail the Commerce receipt
@@ -3427,6 +3468,10 @@ async fn assert_interrupted_compensation(fixture: CompensationFixture) {
         .with_shared_value(rustok_order::in_process_checkout_order_compensation_port(
             fixture.db.clone(),
             events.clone(),
+            Some(rustok_order::OrderServiceRuntime::new(
+                None,
+                Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+            )),
         ));
 
     let (status, body) = compensate_request(fixture.router(&recovered_host), &fixture.single).await;
@@ -3488,6 +3533,10 @@ async fn assert_interrupted_compensation(fixture: CompensationFixture) {
         );
         assert_eq!(
             OrderService::new(fixture.db.clone(), events.clone())
+                .with_native_runtime(Some(rustok_order::OrderServiceRuntime::new(
+                    None,
+                    Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy())
+                )))
                 .get_order(tenant, order_id)
                 .await
                 .unwrap()
@@ -3540,7 +3589,12 @@ async fn assert_interrupted_compensation(fixture: CompensationFixture) {
     assert_eq!(completed.admission_epoch, claimed.admission_epoch + 1);
     assert_eq!(closed_admission_count(&fixture).await, 1);
 
-    let orders = OrderService::new(fixture.db.clone(), events);
+    let orders = OrderService::new(fixture.db.clone(), events).with_native_runtime(Some(
+        rustok_order::OrderServiceRuntime::new(
+            None,
+            Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+        ),
+    ));
     let order = orders.get_order(tenant, order_id).await.unwrap();
     assert_eq!(order.status, "cancelled");
     let released_cart = read_cart().await;

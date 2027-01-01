@@ -59,30 +59,41 @@ impl FlexMutation {
             })
             .transpose()?;
 
-        let (view, _event) = crate::create_field_definition(
-            runtime.field_registry(),
-            runtime.db(),
-            tenant.id,
-            &entity_type,
-            Some(auth.user_id),
-            CreateFieldDefinitionCommand {
-                field_key: input.field_key,
-                field_type,
-                label,
-                description,
-                is_localized: input.is_localized,
-                is_required: input.is_required,
-                default_value: input.default_value,
-                validation,
-                position: input.position,
-            },
-        )
-        .await
-        .map_err(map_flex_error)?;
+        let mut context = super::attached_values_context(
+            &auth,
+            tenant.default_locale,
+            Some(input.idempotency_key),
+        );
+        context.claims = auth.permissions.iter().map(ToString::to_string).collect();
+        let operation_id = flex_ports::definition_operation_id(&context)
+            .map_err(super::map_flex_definition_command_error)?;
+        let receipt = runtime
+            .create_definition(
+                context,
+                flex_ports::FlexDefinitionCreateRequest {
+                    tenant_id: tenant.id,
+                    entity_type: entity_type.clone(),
+                    actor_id: auth.user_id,
+                    operation_id,
+                    command: CreateFieldDefinitionCommand {
+                        field_key: input.field_key,
+                        field_type,
+                        label,
+                        description,
+                        is_localized: input.is_localized,
+                        is_required: input.is_required,
+                        default_value: input.default_value,
+                        validation,
+                        position: input.position,
+                    },
+                },
+            )
+            .await
+            .map_err(super::map_flex_definition_command_error)?;
 
         invalidate_field_def_cache(runtime, tenant.id, &entity_type).await;
 
-        Ok(FieldDefinitionObject::from(view))
+        Ok(FieldDefinitionObject::from(receipt.definition))
     }
 
     /// Update an attached custom field definition.
@@ -121,84 +132,121 @@ impl FlexMutation {
             })
             .transpose()?;
 
-        let (view, _event) = crate::update_field_definition(
-            runtime.field_registry(),
-            runtime.db(),
-            tenant.id,
-            &entity_type,
-            Some(auth.user_id),
-            id,
-            UpdateFieldDefinitionCommand {
-                label,
-                description,
-                is_localized: input.is_localized,
-                is_required: input.is_required,
-                default_value: input.default_value,
-                validation,
-                position: input.position,
-                is_active: input.is_active,
-                verify_existing_values: input.verify_existing_values.unwrap_or(false),
-            },
-        )
-        .await
-        .map_err(map_flex_error)?;
+        let mut context = super::attached_values_context(
+            &auth,
+            tenant.default_locale,
+            Some(input.idempotency_key),
+        );
+        context.claims = auth.permissions.iter().map(ToString::to_string).collect();
+        let operation_id = flex_ports::definition_operation_id(&context)
+            .map_err(super::map_flex_definition_command_error)?;
+        let receipt = runtime
+            .update_definition(
+                context,
+                flex_ports::FlexDefinitionUpdateRequest {
+                    tenant_id: tenant.id,
+                    entity_type: entity_type.clone(),
+                    actor_id: auth.user_id,
+                    operation_id,
+                    definition_id: id,
+                    expected_revision: input.expected_revision,
+                    command: UpdateFieldDefinitionCommand {
+                        label,
+                        description,
+                        is_localized: input.is_localized,
+                        is_required: input.is_required,
+                        default_value: input.default_value,
+                        validation,
+                        position: input.position,
+                        is_active: input.is_active,
+                        verify_existing_values: input.verify_existing_values.unwrap_or(false),
+                    },
+                },
+            )
+            .await
+            .map_err(super::map_flex_definition_command_error)?;
 
         invalidate_field_def_cache(runtime, tenant.id, &entity_type).await;
 
-        Ok(FieldDefinitionObject::from(view))
+        Ok(FieldDefinitionObject::from(receipt.definition))
     }
 
-    /// Soft-delete an attached field definition.
+    /// Soft-delete an attached custom field definition under exact CAS.
     async fn delete_field_definition(
         &self,
         ctx: &Context<'_>,
         entity_type: Option<String>,
         id: Uuid,
+        idempotency_key: String,
+        expected_revision: String,
     ) -> Result<DeleteFieldDefinitionPayload> {
         let (tenant, auth, entity_type) =
             require_attached_access(ctx, Permission::FLEX_SCHEMAS_DELETE, entity_type).await?;
         let runtime = runtime(ctx)?;
-
-        let _event = crate::deactivate_field_definition(
-            runtime.field_registry(),
-            runtime.db(),
-            tenant.id,
-            &entity_type,
-            Some(auth.user_id),
-            id,
-        )
-        .await
-        .map_err(map_flex_error)?;
-
+        let mut context =
+            super::attached_values_context(&auth, tenant.default_locale, Some(idempotency_key));
+        context.claims = auth.permissions.iter().map(ToString::to_string).collect();
+        let operation_id = flex_ports::definition_operation_id(&context)
+            .map_err(super::map_flex_definition_command_error)?;
+        runtime
+            .deactivate_definition(
+                context,
+                flex_ports::FlexDefinitionDeactivateRequest {
+                    tenant_id: tenant.id,
+                    actor_id: auth.user_id,
+                    entity_type: entity_type.clone(),
+                    operation_id,
+                    definition_id: id,
+                    expected_revision,
+                },
+            )
+            .await
+            .map_err(super::map_flex_definition_command_error)?;
         invalidate_field_def_cache(runtime, tenant.id, &entity_type).await;
-
         Ok(DeleteFieldDefinitionPayload { success: true })
     }
 
-    /// Reorder attached field definitions by supplying every definition id exactly once.
+    /// Reorder every attached definition exactly once, with exact revisions.
     async fn reorder_field_definitions(
         &self,
         ctx: &Context<'_>,
         entity_type: Option<String>,
-        ids: Vec<Uuid>,
+        items: Vec<super::FlexDefinitionOrderInput>,
+        idempotency_key: String,
     ) -> Result<Vec<FieldDefinitionObject>> {
-        let (tenant, _, entity_type) =
+        let (tenant, auth, entity_type) =
             require_attached_access(ctx, Permission::FLEX_SCHEMAS_UPDATE, entity_type).await?;
         let runtime = runtime(ctx)?;
-
-        let rows = crate::reorder_field_definitions(
-            runtime.field_registry(),
-            runtime.db(),
-            tenant.id,
-            &entity_type,
-            &ids,
-        )
-        .await
-        .map_err(map_flex_error)?;
-
+        let mut context =
+            super::attached_values_context(&auth, tenant.default_locale, Some(idempotency_key));
+        context.claims = auth.permissions.iter().map(ToString::to_string).collect();
+        let operation_id = flex_ports::definition_operation_id(&context)
+            .map_err(super::map_flex_definition_command_error)?;
+        let receipt = runtime
+            .reorder_definitions(
+                context,
+                flex_ports::FlexDefinitionReorderRequest {
+                    tenant_id: tenant.id,
+                    actor_id: auth.user_id,
+                    entity_type: entity_type.clone(),
+                    operation_id,
+                    items: items
+                        .into_iter()
+                        .map(|item| flex_ports::FlexDefinitionOrderItem {
+                            definition_id: item.definition_id,
+                            expected_revision: item.expected_revision,
+                        })
+                        .collect(),
+                },
+            )
+            .await
+            .map_err(super::map_flex_definition_command_error)?;
         invalidate_field_def_cache(runtime, tenant.id, &entity_type).await;
-
-        Ok(rows.into_iter().map(FieldDefinitionObject::from).collect())
+        Ok(receipt
+            .definitions
+            .into_iter()
+            .map(FieldDefinitionObject::from)
+            .collect())
     }
 
     /// Create or replace explicit classification / AI-export policy for one attached field.

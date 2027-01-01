@@ -34,6 +34,7 @@ pub trait ProductAttachedValuesWriteAdmission: Send + Sync {
         db: &DatabaseConnection,
         transaction: &DatabaseTransaction,
         tenant_id: Uuid,
+        authoring_locale: Option<&str>,
     ) -> Result<(), PortError>;
 }
 
@@ -195,7 +196,7 @@ impl CatalogService {
             .await
             .map_err(attached_values_error)?;
         admission
-            .admit_in_transaction(&self.db, &txn, tenant_id)
+            .admit_in_transaction(&self.db, &txn, tenant_id, Some(locale))
             .await?;
         let row = find_product_for_update_in_tx(&txn, tenant_id, product_id)
             .await
@@ -269,7 +270,7 @@ impl CatalogService {
             .await
             .map_err(attached_values_error)?;
         admission
-            .admit_in_transaction(&self.db, &txn, tenant_id)
+            .admit_in_transaction(&self.db, &txn, tenant_id, None)
             .await?;
         let row = find_product_for_update_in_tx(&txn, tenant_id, product_id)
             .await

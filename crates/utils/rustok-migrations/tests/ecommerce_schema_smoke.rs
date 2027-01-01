@@ -40,11 +40,13 @@ use std::str::FromStr;
 use uuid::Uuid;
 
 fn selected_order_service(db: DatabaseConnection) -> OrderService {
-    let runtime =
-        rustok_order::OrderServiceRuntime::new(flex::in_process_attached_values_transaction_port(
+    let runtime = rustok_order::OrderServiceRuntime::new(
+        Some(flex::in_process_attached_values_transaction_port(
             flex_ports::FlexDonorRegistry::owner_values([("order", "order")])
                 .expect("static Order donor definition"),
-        ));
+        )),
+        Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+    );
     runtime.service(db, mock_non_durable_event_bus())
 }
 
@@ -161,7 +163,9 @@ async fn region_and_store_context_services_resolve_currency_and_locales_on_migra
 #[tokio::test]
 async fn cart_service_supports_cart_lifecycle_on_migrated_schema() {
     let db = setup_test_db_with_migrations::<SqliteTestMigrator>().await;
-    let service = CartService::new(db);
+    let service = CartService::new(db).with_locale_policy(Some(
+        rustok_test_utils::locale_policy::fixture_tenant_locale_policy(),
+    ));
     let tenant_id = Uuid::new_v4();
 
     let cart = service

@@ -616,8 +616,9 @@ impl InProcessCheckoutCompletionPort {
 pub fn in_process_checkout_completion_port(
     db: DatabaseConnection,
     event_bus: TransactionalEventBus,
+    runtime: Option<crate::OrderServiceRuntime>,
 ) -> Arc<dyn CheckoutCompletionPort> {
-    Arc::new(InProcessCheckoutCompletionPort::new(db, event_bus))
+    Arc::new(InProcessCheckoutCompletionPort::new(db, event_bus).with_native_runtime(runtime))
 }
 
 /// Embedded read-only owner projection. No checkout authority or event bus is needed.

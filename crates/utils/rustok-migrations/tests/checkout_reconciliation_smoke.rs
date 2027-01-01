@@ -31,6 +31,9 @@ async fn manual_checkout_reconciliation_is_terminal_and_blocks_provider_executio
     let tenant_id = Uuid::new_v4();
     let actor_id = Uuid::new_v4();
     let cart = CartService::new(db.clone())
+        .with_locale_policy(Some(
+            rustok_test_utils::locale_policy::fixture_tenant_locale_policy(),
+        ))
         .create_cart(
             tenant_id,
             CreateCartInput {
@@ -224,7 +227,14 @@ async fn manual_checkout_reconciliation_is_terminal_and_blocks_provider_executio
             db.clone(),
             event_bus.clone(),
         ),
-        rustok_order::in_process_checkout_order_compensation_port(db.clone(), event_bus),
+        rustok_order::in_process_checkout_order_compensation_port(
+            db.clone(),
+            event_bus,
+            Some(rustok_order::OrderServiceRuntime::new(
+                None,
+                Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+            )),
+        ),
         rustok_payment::in_process_checkout_payment_compensation_port(db),
         Some(rustok_payment::in_process_checkout_payment_admission_fence_port()),
         Some(rustok_cart::in_process_cart_checkout_transaction_port()),
@@ -252,6 +262,9 @@ async fn park_time_fence_reaches_provider_operations_before_the_collection_is_bo
     let event_bus = TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone())));
     let tenant_id = Uuid::new_v4();
     let cart = CartService::new(db.clone())
+        .with_locale_policy(Some(
+            rustok_test_utils::locale_policy::fixture_tenant_locale_policy(),
+        ))
         .create_cart(
             tenant_id,
             CreateCartInput {
@@ -400,6 +413,9 @@ async fn compensation_resolves_the_collection_before_the_binding_is_written() {
     let event_bus = TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone())));
     let tenant_id = Uuid::new_v4();
     let cart = CartService::new(db.clone())
+        .with_locale_policy(Some(
+            rustok_test_utils::locale_policy::fixture_tenant_locale_policy(),
+        ))
         .create_cart(
             tenant_id,
             CreateCartInput {

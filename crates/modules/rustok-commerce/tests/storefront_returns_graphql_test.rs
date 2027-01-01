@@ -264,6 +264,10 @@ async fn create_customer_order(
         .expect("customer should be created");
 
     let order = OrderService::new(db.clone(), mock_non_durable_event_bus())
+        .with_native_runtime(Some(rustok_order::OrderServiceRuntime::new(
+            None,
+            Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+        )))
         .create_order(
             tenant_id,
             user_id,

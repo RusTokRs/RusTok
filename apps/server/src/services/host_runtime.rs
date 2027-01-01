@@ -140,10 +140,22 @@ pub fn initialize_host_runtime_context(ctx: &ServerRuntimeContext) -> Result<()>
             .shared_get::<rustok_order::OrderServiceRuntime>()
             .or_else(|| ctx.shared_get::<rustok_order::OrderServiceRuntime>())
             .or_else(|| {
-                host.shared_get::<flex_ports::SharedFlexAttachedValuesTransactionPort<
+                type Locales = rustok_tenant_ports::SharedTenantLocalePolicyTransactionPort<
                     sea_orm::DatabaseTransaction,
-                >>()
-                .map(rustok_order::OrderServiceRuntime::new)
+                >;
+                let locales = host
+                    .shared_get::<Option<Locales>>()
+                    .or_else(|| ctx.shared_get::<Option<Locales>>())
+                    .unwrap_or_else(|| {
+                        host.shared_get::<Locales>()
+                            .or_else(|| ctx.shared_get::<Locales>())
+                    });
+                Some(rustok_order::OrderServiceRuntime::new(
+                    host.shared_get::<flex_ports::SharedFlexAttachedValuesTransactionPort<
+                        sea_orm::DatabaseTransaction,
+                    >>(),
+                    locales,
+                ))
             });
         match runtime {
             Some(runtime) => {

@@ -931,6 +931,9 @@ pub fn native_cart_shipping_runtime(
     rustok_cart::CartShippingRuntime::new(rustok_fulfillment::in_process_shipping_option_read_port(
         db,
     ))
+    .with_locale_policy(Some(
+        rustok_test_utils::locale_policy::fixture_tenant_locale_policy(),
+    ))
     .with_region_tax_policy(rustok_cart::CartRegionTaxPolicyRuntime::new(
         rustok_region::read_region_tax_policy_projection_in_tx,
     ))

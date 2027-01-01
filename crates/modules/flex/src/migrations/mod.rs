@@ -9,6 +9,7 @@ mod m20260911_000007_prune_standalone_field_policies;
 mod m20260911_000008_enforce_standalone_field_policy_integrity;
 mod m20261219_000002_order_flex_schema_translation_change_commits;
 mod m20261219_000003_order_flex_value_translation_change_commits;
+mod m20270101_000001_add_flex_definition_command_receipts;
 
 use rustok_core::{
     MigrationDependencyDescriptor, MigrationPhaseConstraint, MigrationSafetyClass,
@@ -28,6 +29,10 @@ impl MigrationSource for FlexMigrationSource {
 
     fn migration_dependencies(&self) -> Vec<MigrationDependencyDescriptor> {
         vec![
+            MigrationDependencyDescriptor::new(
+                "m20270101_000001_add_flex_definition_command_receipts",
+                vec!["m20260716_000000_create_field_definition_cache_generation"],
+            ),
             MigrationDependencyDescriptor::new(
                 "m20261219_000003_order_flex_value_translation_change_commits",
                 vec![
@@ -63,6 +68,11 @@ impl MigrationSource for FlexMigrationSource {
 
     fn migration_safety_metadata(&self) -> Vec<MigrationSafetyMetadata> {
         vec![
+            MigrationSafetyMetadata::new(
+                "m20270101_000001_add_flex_definition_command_receipts",
+                MigrationSafetyClass::ExpandContract,
+                MigrationPhaseConstraint::PreActivation,
+            ),
             MigrationSafetyMetadata::new(
                 "m20261219_000003_order_flex_value_translation_change_commits",
                 MigrationSafetyClass::ExpandContract,
@@ -110,6 +120,7 @@ pub fn migrations() -> Vec<Box<dyn MigrationTrait>> {
         Box::new(m20260911_000008_enforce_standalone_field_policy_integrity::Migration),
         Box::new(m20261219_000002_order_flex_schema_translation_change_commits::Migration),
         Box::new(m20261219_000003_order_flex_value_translation_change_commits::Migration),
+        Box::new(m20270101_000001_add_flex_definition_command_receipts::Migration),
     ]
 }
 
@@ -131,6 +142,7 @@ mod tests {
             "m20260911_000008_enforce_standalone_field_policy_integrity",
             "m20261219_000002_order_flex_schema_translation_change_commits",
             "m20261219_000003_order_flex_value_translation_change_commits",
+            "m20270101_000001_add_flex_definition_command_receipts",
         ];
         let source = FlexMigrationSource;
         let migrations = source.migrations();
@@ -142,16 +154,16 @@ mod tests {
             expected,
         );
         let dependencies = source.migration_dependencies();
-        assert_eq!(dependencies.len(), 5);
+        assert_eq!(dependencies.len(), 6);
         assert_eq!(
             dependencies
                 .iter()
                 .map(|entry| entry.after.len())
                 .sum::<usize>(),
-            9
+            10
         );
         let safety = source.migration_safety_metadata();
-        assert_eq!(safety.len(), 6);
+        assert_eq!(safety.len(), 7);
         assert!(safety.iter().all(|entry| {
             entry.safety_class == MigrationSafetyClass::ExpandContract
                 && entry.phase_constraint == MigrationPhaseConstraint::PreActivation

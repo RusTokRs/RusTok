@@ -441,19 +441,29 @@ pub(crate) fn blog_scheduled_publish_admission(
 }
 
 /// Product executes this adapter on its own receipt-bound mutation transaction.
-#[cfg(feature = "mod-product")]
-pub(crate) struct ProductFlexWriteAdmission(ModuleRegistry);
+#[cfg(all(feature = "mod-product", feature = "mod-flex"))]
+pub(crate) struct ProductFlexWriteAdmission {
+    registry: ModuleRegistry,
+    locales: Option<
+        rustok_tenant_ports::SharedTenantLocalePolicyTransactionPort<sea_orm::DatabaseTransaction>,
+    >,
+}
 
-#[cfg(feature = "mod-product")]
+#[cfg(all(feature = "mod-product", feature = "mod-flex"))]
 impl ProductFlexWriteAdmission {
     pub(crate) fn shared(
         registry: ModuleRegistry,
+        locales: Option<
+            rustok_tenant_ports::SharedTenantLocalePolicyTransactionPort<
+                sea_orm::DatabaseTransaction,
+            >,
+        >,
     ) -> Arc<dyn rustok_product::services::catalog::ProductAttachedValuesWriteAdmission> {
-        Arc::new(Self(registry))
+        Arc::new(Self { registry, locales })
     }
 }
 
-#[cfg(feature = "mod-product")]
+#[cfg(all(feature = "mod-product", feature = "mod-flex"))]
 #[async_trait]
 impl rustok_product::services::catalog::ProductAttachedValuesWriteAdmission
     for ProductFlexWriteAdmission
@@ -463,6 +473,7 @@ impl rustok_product::services::catalog::ProductAttachedValuesWriteAdmission
         db: &DatabaseConnection,
         transaction: &sea_orm::DatabaseTransaction,
         tenant_id: uuid::Uuid,
+        authoring_locale: Option<&str>,
     ) -> Result<(), rustok_api::PortError> {
         use rustok_api::PortError;
 
@@ -485,15 +496,28 @@ impl rustok_product::services::catalog::ProductAttachedValuesWriteAdmission
         {
             return Err(denied());
         }
-        let (snapshot, policy, _) =
-            lock_static_module_policy_snapshot_in_transaction(db, transaction, &self.0, tenant_id)
-                .await
-                .map_err(|error| unavailable(&error))?;
+        let (snapshot, policy, _) = lock_static_module_policy_snapshot_in_transaction(
+            db,
+            transaction,
+            &self.registry,
+            tenant_id,
+        )
+        .await
+        .map_err(|error| unavailable(&error))?;
         // A retained override and a stale process registry do not confer deployment membership.
         if ["flex", "product"].into_iter().any(|slug| {
             !snapshot.manifest.modules.contains_key(slug) || !policy.decision(slug).enabled
         }) {
             return Err(denied());
+        }
+        if let Some(locale) = authoring_locale {
+            super::flex_registered_donor::admit_exact_locale_on(
+                self.locales.as_deref(),
+                transaction,
+                tenant_id,
+                locale,
+            )
+            .await?;
         }
         Ok(())
     }
@@ -518,12 +542,12 @@ async fn product_flex_write_admission_checks_both_live_module_decisions() {
         .register(rustok_events_module::EventsModule)
         .register(rustok_taxonomy::TaxonomyModule)
         .register(rustok_product::ProductModule);
-    let admission = ProductFlexWriteAdmission::shared(registry);
+    let admission = ProductFlexWriteAdmission::shared(registry, None);
 
     let txn = db.begin().await.unwrap();
     assert_eq!(
         admission
-            .admit_in_transaction(&db, &txn, tenant.id)
+            .admit_in_transaction(&db, &txn, tenant.id, None)
             .await
             .unwrap_err()
             .kind,
@@ -547,7 +571,7 @@ async fn product_flex_write_admission_checks_both_live_module_decisions() {
     for slug in ["flex", "product"] {
         let txn = db.begin().await.unwrap();
         admission
-            .admit_in_transaction(&db, &txn, tenant.id)
+            .admit_in_transaction(&db, &txn, tenant.id, None)
             .await
             .unwrap();
         txn.rollback().await.unwrap();
@@ -568,7 +592,7 @@ async fn product_flex_write_admission_checks_both_live_module_decisions() {
         let txn = db.begin().await.unwrap();
         assert_eq!(
             admission
-                .admit_in_transaction(&db, &txn, tenant.id)
+                .admit_in_transaction(&db, &txn, tenant.id, None)
                 .await
                 .unwrap_err()
                 .code,
@@ -582,7 +606,7 @@ async fn product_flex_write_admission_checks_both_live_module_decisions() {
     }
     let txn = db.begin().await.unwrap();
     admission
-        .admit_in_transaction(&db, &txn, tenant.id)
+        .admit_in_transaction(&db, &txn, tenant.id, None)
         .await
         .unwrap();
     txn.rollback().await.unwrap();

@@ -82,6 +82,12 @@ pub async fn create_project_schema(db: &DatabaseConnection) -> Result<(), DbErr>
     Ok(())
 }
 
+/// Real Tenant owner transaction policy selected by a detached host fixture.
+pub fn transaction_language_policy()
+-> rustok_tenant::SharedTenantLocalePolicyTransactionPort<sea_orm::DatabaseTransaction> {
+    rustok_tenant::in_process_tenant_locale_policy_transaction_port()
+}
+
 pub fn language_policy(db: DatabaseConnection) -> std::sync::Arc<dyn rustok_api::LocalePolicyPort> {
     rustok_tenant::application_locale_policy_port(Some(std::sync::Arc::new(
         rustok_tenant::TenantService::new(db),

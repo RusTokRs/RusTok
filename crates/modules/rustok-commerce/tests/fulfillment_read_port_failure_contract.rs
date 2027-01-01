@@ -406,9 +406,9 @@ fn host_runtime_without_product_runtime(
             rustok_order::in_process_order_read_port(db.clone(), event_bus.clone()), None,
         ))
         .with_shared_value(rustok_fulfillment::in_process_checkout_fulfillment_execution_port(db.clone()))
-        .with_shared_value(rustok_order::in_process_checkout_order_payment_settlement_port(db.clone(), event_bus.clone()))
-        .with_shared_value(rustok_order::in_process_checkout_order_projection_read_port(db.clone(), event_bus.clone(), None))
-        .with_shared_value(rustok_order::in_process_checkout_order_lifecycle_binding(db.clone(), event_bus.clone(), None))
+        .with_shared_value(rustok_order::in_process_checkout_order_payment_settlement_port(db.clone(), event_bus.clone(), Some(rustok_order::OrderServiceRuntime::new(None, Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy())))))
+        .with_shared_value(rustok_order::in_process_checkout_order_projection_read_port(db.clone(), event_bus.clone(), Some(rustok_order::OrderServiceRuntime::new(None, Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy())))))
+        .with_shared_value(rustok_order::in_process_checkout_order_lifecycle_binding(db.clone(), event_bus.clone(), Some(rustok_order::OrderServiceRuntime::new(None, Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy())))))
         .with_shared_value(rustok_fulfillment_ports::FulfillmentAdminCreateCommandRuntime::new(
             rustok_fulfillment::in_process_fulfillment_admin_create_command_port(
                 db.clone(), rustok_fulfillment::providers::FulfillmentProviderRegistry::with_manual_provider(),
@@ -418,7 +418,7 @@ fn host_runtime_without_product_runtime(
             db.clone(),
             event_bus.clone(),
         )))
-        .with_shared_value(rustok_order_ports::OrderAdminCommandRuntime::new(rustok_order::in_process_order_admin_command_port(db.clone(), event_bus.clone())))
+        .with_shared_value(rustok_order_ports::OrderAdminCommandRuntime::new(rustok_order::in_process_order_admin_command_port_with_runtime(db.clone(), event_bus.clone(), Some(rustok_order::OrderServiceRuntime::new(None, Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()))))))
         .with_shared_value(rustok_order_ports::OrderPostOrderCommandRuntime::new(rustok_order::in_process_order_post_order_command_port(db.clone(), event_bus.clone())))
         .with_shared_value(rustok_payment_ports::PaymentOrderReadRuntime::new(rustok_payment::in_process_payment_order_read_port(db.clone())))
         .with_shared_value(rustok_payment_ports::PaymentCartReadRuntime::new(rustok_payment::in_process_payment_cart_read_port(db.clone())))
@@ -2000,6 +2000,10 @@ async fn native_refund_summary_uses_selected_owners_only_after_order_admission()
         .unwrap();
     let event_bus = mock_non_durable_event_bus();
     let order = OrderService::new(order_db.clone(), event_bus.clone())
+        .with_native_runtime(Some(rustok_order::OrderServiceRuntime::new(
+            None,
+            Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+        )))
         .create_order(
             tenant_id,
             owner,
@@ -2149,7 +2153,11 @@ async fn manual_fulfillment_uses_selected_order_owner_storage() {
     seed_tenant(&commerce_db, tenant_id).await;
     let mut auth = auth_context(tenant_id, operator);
     auth.permissions.push(Permission::FULFILLMENTS_CREATE);
-    let local_service = OrderService::new(commerce_db.clone(), mock_non_durable_event_bus());
+    let local_service = OrderService::new(commerce_db.clone(), mock_non_durable_event_bus())
+        .with_native_runtime(Some(rustok_order::OrderServiceRuntime::new(
+            None,
+            Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+        )));
     let (local_order, _) = create_exchange_test_order(&local_service, tenant_id, operator).await;
     // Selected Order storage is separate and does not contain this real local Order.
     let host = host_runtime(
@@ -2760,6 +2768,10 @@ async fn graphql_list_and_latest_by_order_apply_the_same_deadline_contract() {
     let user_id = Uuid::new_v4();
     seed_tenant(&db, tenant_id).await;
     let order = OrderService::new(db.clone(), mock_non_durable_event_bus())
+        .with_native_runtime(Some(rustok_order::OrderServiceRuntime::new(
+            None,
+            Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+        )))
         .create_order(
             tenant_id,
             user_id,
@@ -3099,6 +3111,10 @@ async fn assert_return_completion_rejects_mismatched_refund(
     assert!(operation.refund_id.is_none());
     assert_eq!(
         OrderService::new(db.clone(), mock_non_durable_event_bus())
+            .with_native_runtime(Some(rustok_order::OrderServiceRuntime::new(
+                None,
+                Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy())
+            )))
             .get_return(tenant_id, return_id)
             .await
             .unwrap()
@@ -3124,7 +3140,12 @@ async fn return_refund_uses_selected_shipping_and_payment_owners_and_replays_sel
     let mut auth = auth_context(tenant_id, actor);
     auth.permissions
         .extend([Permission::ORDERS_UPDATE, Permission::PAYMENTS_UPDATE]);
-    let orders = OrderService::new(db.clone(), mock_non_durable_event_bus());
+    let orders = OrderService::new(db.clone(), mock_non_durable_event_bus()).with_native_runtime(
+        Some(rustok_order::OrderServiceRuntime::new(
+            None,
+            Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+        )),
+    );
     let payments = PaymentService::new(db.clone());
 
     for use_graphql in [false, true] {
@@ -3606,7 +3627,12 @@ async fn graphql_exchange_retry_recovers_lost_refund_reply_without_switching_pay
     let mut auth = auth_context(tenant_id, actor_id);
     auth.permissions
         .extend([Permission::ORDERS_UPDATE, Permission::PAYMENTS_UPDATE]);
-    let orders = OrderService::new(db.clone(), mock_non_durable_event_bus());
+    let orders = OrderService::new(db.clone(), mock_non_durable_event_bus()).with_native_runtime(
+        Some(rustok_order::OrderServiceRuntime::new(
+            None,
+            Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+        )),
+    );
     let (order, change) = create_exchange_test_order(&orders, tenant_id, actor_id).await;
     let payments = rustok_payment::PaymentService::new(db.clone());
     let collection =
@@ -3723,7 +3749,12 @@ async fn rest_exchange_retry_cannot_change_refund_before_payment_reserves_it() {
     let mut auth = auth_context(tenant_id, actor_id);
     auth.permissions
         .extend([Permission::ORDERS_UPDATE, Permission::PAYMENTS_UPDATE]);
-    let orders = OrderService::new(db.clone(), mock_non_durable_event_bus());
+    let orders = OrderService::new(db.clone(), mock_non_durable_event_bus()).with_native_runtime(
+        Some(rustok_order::OrderServiceRuntime::new(
+            None,
+            Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+        )),
+    );
     let (order, change) = create_exchange_test_order(&orders, tenant_id, actor_id).await;
     let payments = rustok_payment::PaymentService::new(db.clone());
     let collection =
@@ -4105,7 +4136,12 @@ async fn shipment_status_uses_selected_fulfillment_truth_and_refuses_incomplete_
     let mut auth = auth_context(tenant_id, actor);
     auth.permissions.push(Permission::ORDERS_UPDATE);
     let events = mock_non_durable_event_bus();
-    let orders = OrderService::new(db.clone(), events.clone());
+    let orders = OrderService::new(db.clone(), events.clone()).with_native_runtime(Some(
+        rustok_order::OrderServiceRuntime::new(
+            None,
+            Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+        ),
+    ));
     let (order, _) = create_exchange_test_order(&orders, tenant_id, actor).await;
     let order_id = order.id;
     orders
@@ -4242,7 +4278,14 @@ async fn shipment_status_uses_selected_fulfillment_truth_and_refuses_incomplete_
     }
     let truth = rustok_commerce::OrderShipmentProjector::new(
         order_reads,
-        rustok_order::in_process_order_admin_command_port(db, events),
+        rustok_order::in_process_order_admin_command_port_with_runtime(
+            db,
+            events,
+            Some(rustok_order::OrderServiceRuntime::new(
+                None,
+                Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+            )),
+        ),
         selected.clone(),
     )
     .project(tenant_id, actor, order_id)
@@ -4662,7 +4705,12 @@ async fn reconciliation_queue_uses_selected_fulfillment_and_rejects_unscoped_res
     let tenant_id = Uuid::new_v4();
     let user_id = Uuid::new_v4();
     seed_tenant(&db, tenant_id).await;
-    let orders = OrderService::new(db.clone(), mock_non_durable_event_bus());
+    let orders = OrderService::new(db.clone(), mock_non_durable_event_bus()).with_native_runtime(
+        Some(rustok_order::OrderServiceRuntime::new(
+            None,
+            Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+        )),
+    );
     let (order, _) = create_exchange_test_order(&orders, tenant_id, user_id).await;
     let fulfillment = FulfillmentService::new(db.clone())
         .create_fulfillment(
@@ -5325,7 +5373,12 @@ async fn embedded_fulfillment_buyer_moves_from_local_customer_to_the_order() {
         serde_json::from_slice(&to_bytes(response.into_body(), usize::MAX).await.unwrap()).unwrap();
     assert_eq!(buyer["id"], external_id.to_string());
 
-    let orders = OrderService::new(db.clone(), mock_non_durable_event_bus());
+    let orders = OrderService::new(db.clone(), mock_non_durable_event_bus()).with_native_runtime(
+        Some(rustok_order::OrderServiceRuntime::new(
+            None,
+            Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+        )),
+    );
     let fulfillment = rustok_fulfillment::services::FulfillmentService::new(db.clone());
     for (customer_id, stored) in [(local.id, true), (external_id, false)] {
         let order = orders
@@ -5722,6 +5775,10 @@ mod selected_order_query_projection {
         seed_tenant(&db, tenant_id).await;
         let events = mock_non_durable_event_bus();
         let order = OrderService::new(db.clone(), events.clone())
+            .with_native_runtime(Some(rustok_order::OrderServiceRuntime::new(
+                None,
+                Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+            )))
             .create_order(
                 tenant_id,
                 user_id,
@@ -5900,7 +5957,14 @@ async fn selected_order_commands_do_not_reconstruct_withdrawn_owner() {
     request.user_id = Some(user_id);
     let mut auth = auth_context(tenant_id, user_id);
     auth.permissions.push(Permission::ORDERS_UPDATE);
-    let admin = rustok_order::in_process_order_admin_command_port(db.clone(), events.clone());
+    let admin = rustok_order::in_process_order_admin_command_port_with_runtime(
+        db.clone(),
+        events.clone(),
+        Some(rustok_order::OrderServiceRuntime::new(
+            None,
+            Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+        )),
+    );
     let post = rustok_order::in_process_order_post_order_command_port(db.clone(), events.clone());
     let host = host
         .with_shared_value(admin.clone())

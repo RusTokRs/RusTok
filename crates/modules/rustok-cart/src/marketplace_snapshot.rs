@@ -25,8 +25,9 @@ pub fn in_process_marketplace_cart_snapshot_read_port(
 
 pub fn in_process_marketplace_cart_snapshot_command_port(
     db: DatabaseConnection,
+    locales: Option<crate::CartLocalePolicy>,
 ) -> Arc<dyn MarketplaceCartSnapshotCommandPort> {
-    Arc::new(CartMarketplaceSnapshotService::new(db))
+    Arc::new(CartMarketplaceSnapshotService::new(db).with_locale_policy(locales))
 }
 
 #[async_trait]

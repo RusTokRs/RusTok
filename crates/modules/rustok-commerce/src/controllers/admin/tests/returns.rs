@@ -27,6 +27,10 @@ async fn admin_return_decision_transport_creates_exchange_order_change() {
     };
 
     let order = OrderService::new(db.clone(), mock_non_durable_event_bus())
+        .with_native_runtime(Some(rustok_order::OrderServiceRuntime::new(
+            None,
+            Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+        )))
         .create_order(
             tenant_id,
             actor_id,
@@ -144,6 +148,10 @@ async fn admin_return_decision_transport_creates_claim_order_change() {
     };
 
     let order = OrderService::new(db.clone(), mock_non_durable_event_bus())
+        .with_native_runtime(Some(rustok_order::OrderServiceRuntime::new(
+            None,
+            Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+        )))
         .create_order(
             tenant_id,
             actor_id,
@@ -276,6 +284,10 @@ async fn admin_return_decision_transport_requires_payments_update_for_refund_act
     };
 
     let order = OrderService::new(db.clone(), mock_non_durable_event_bus())
+        .with_native_runtime(Some(rustok_order::OrderServiceRuntime::new(
+            None,
+            Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+        )))
         .create_order(
             tenant_id,
             actor_id,

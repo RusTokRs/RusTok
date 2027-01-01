@@ -177,76 +177,102 @@ macro_rules! impl_field_definition_service_adapter {
                 Ok(row.map(field_definition_model_to_view))
             }
 
-            async fn reorder(
+            async fn list_for_update_in_tx(
+                &self,
+                txn: &sea_orm::DatabaseTransaction,
+                tenant_id: Uuid,
+            ) -> Result<Vec<FieldDefinitionView>, FlexError> {
+                <$service>::list_for_update_in_tx(txn, tenant_id)
+                    .await
+                    .map(|rows| {
+                        rows.into_iter()
+                            .map(field_definition_model_to_view)
+                            .collect()
+                    })
+            }
+
+            async fn reorder_in_admitted_tx(
+                &self,
+                txn: &sea_orm::DatabaseTransaction,
+                tenant_id: Uuid,
+                actor_id: Option<Uuid>,
+                ids: &[Uuid],
+            ) -> Result<(Vec<FieldDefinitionView>, Vec<EventEnvelope>), FlexError> {
+                let (rows, events) =
+                    <$service>::reorder_in_admitted_tx(txn, &self.0, tenant_id, actor_id, ids)
+                        .await?;
+                Ok((
+                    rows.into_iter()
+                        .map(field_definition_model_to_view)
+                        .collect(),
+                    events,
+                ))
+            }
+
+            async fn begin_create(
                 &self,
                 db: &DatabaseConnection,
                 tenant_id: Uuid,
-                ids: &[Uuid],
-            ) -> Result<Vec<FieldDefinitionView>, FlexError> {
-                let rows =
-                    <$service>::reorder_with_admission(db, tenant_id, ids, self.1.as_ref()).await?;
-                Ok(rows
-                    .into_iter()
-                    .map(field_definition_model_to_view)
-                    .collect())
+                input: &CreateFieldDefinitionCommand,
+            ) -> Result<sea_orm::DatabaseTransaction, FlexError> {
+                <$service>::begin_create_with_admission(db, tenant_id, input, self.1.as_ref()).await
             }
 
-            async fn create(
+            async fn create_in_admitted_tx(
                 &self,
-                db: &DatabaseConnection,
+                txn: &sea_orm::DatabaseTransaction,
                 tenant_id: Uuid,
                 actor_id: Option<Uuid>,
                 input: CreateFieldDefinitionCommand,
             ) -> Result<(FieldDefinitionView, EventEnvelope), FlexError> {
-                let (row, event) = <$service>::create_with_admission(
-                    db,
-                    &self.0,
-                    tenant_id,
-                    actor_id,
-                    input,
-                    self.1.as_ref(),
-                )
-                .await?;
+                let (row, event) =
+                    <$service>::create_in_admitted_tx(txn, &self.0, tenant_id, actor_id, input)
+                        .await?;
                 Ok((field_definition_model_to_view(row), event))
             }
 
-            async fn update(
+            async fn begin_definition_write(
                 &self,
                 db: &DatabaseConnection,
+                tenant_id: Uuid,
+            ) -> Result<sea_orm::DatabaseTransaction, FlexError> {
+                <$service>::begin_definition_write_with_admission(db, tenant_id, self.1.as_ref())
+                    .await
+            }
+
+            async fn read_for_update_in_tx(
+                &self,
+                txn: &sea_orm::DatabaseTransaction,
+                tenant_id: Uuid,
+                id: Uuid,
+            ) -> Result<Option<FieldDefinitionView>, FlexError> {
+                <$service>::read_for_update_in_tx(txn, tenant_id, id)
+                    .await
+                    .map(|row| row.map(field_definition_model_to_view))
+            }
+
+            async fn update_in_admitted_tx(
+                &self,
+                txn: &sea_orm::DatabaseTransaction,
                 tenant_id: Uuid,
                 actor_id: Option<Uuid>,
                 id: Uuid,
                 input: UpdateFieldDefinitionCommand,
             ) -> Result<(FieldDefinitionView, EventEnvelope), FlexError> {
-                let (row, event) = <$service>::update_with_admission(
-                    db,
-                    &self.0,
-                    tenant_id,
-                    actor_id,
-                    id,
-                    input,
-                    self.1.as_ref(),
-                )
-                .await?;
+                let (row, event) =
+                    <$service>::update_in_admitted_tx(txn, &self.0, tenant_id, actor_id, id, input)
+                        .await?;
                 Ok((field_definition_model_to_view(row), event))
             }
 
-            async fn deactivate(
+            async fn deactivate_in_admitted_tx(
                 &self,
-                db: &DatabaseConnection,
+                txn: &sea_orm::DatabaseTransaction,
                 tenant_id: Uuid,
                 actor_id: Option<Uuid>,
                 id: Uuid,
             ) -> Result<EventEnvelope, FlexError> {
-                <$service>::deactivate_with_admission(
-                    db,
-                    &self.0,
-                    tenant_id,
-                    actor_id,
-                    id,
-                    self.1.as_ref(),
-                )
-                .await
+                <$service>::deactivate_in_admitted_tx(txn, &self.0, tenant_id, actor_id, id).await
             }
         }
     };

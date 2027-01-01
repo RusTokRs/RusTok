@@ -42,7 +42,10 @@ fn embedded_orchestrator(db: &DatabaseConnection) -> OrderCancellationOrchestrat
             rustok_order::in_process_order_cancellation_transaction_port(
                 db.clone(),
                 mock_non_durable_event_bus(),
-                None,
+                Some(rustok_order::OrderServiceRuntime::new(
+                    None,
+                    Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+                )),
             ),
         ),
     )
@@ -105,6 +108,10 @@ fn embedded_payment_commands(db: &DatabaseConnection) -> CommercePaymentCommandR
 
 async fn create_order(db: &DatabaseConnection, tenant_id: Uuid, actor_id: Uuid) -> OrderResponse {
     OrderService::new(db.clone(), mock_non_durable_event_bus())
+        .with_native_runtime(Some(rustok_order::OrderServiceRuntime::new(
+            None,
+            Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+        )))
         .create_order(
             tenant_id,
             actor_id,
@@ -282,6 +289,10 @@ async fn withheld_or_substituted_order_cancellation_has_no_peer_effects() {
         assert_eq!(error.code, expected);
         assert_eq!(
             OrderService::new(db.clone(), mock_non_durable_event_bus())
+                .with_native_runtime(Some(rustok_order::OrderServiceRuntime::new(
+                    None,
+                    Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy())
+                )))
                 .get_order(tenant_id, order.id)
                 .await
                 .unwrap()
@@ -308,7 +319,14 @@ async fn custom_order_runtime_cannot_enter_the_embedded_cancellation_saga() {
     // Even a port that can act on this local Order is not a trusted embedded
     // transaction binding when it was selected as an opaque host port.
     let order_commands = rustok_order_ports::OrderAdminCommandRuntime::new(
-        rustok_order::in_process_order_admin_command_port(db.clone(), events.clone()),
+        rustok_order::in_process_order_admin_command_port_with_runtime(
+            db.clone(),
+            events.clone(),
+            Some(rustok_order::OrderServiceRuntime::new(
+                None,
+                Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+            )),
+        ),
     );
     let projector = |commands: &rustok_order_ports::OrderAdminCommandRuntime| {
         rustok_commerce::OrderShipmentProjector::new(
@@ -334,6 +352,10 @@ async fn custom_order_runtime_cannot_enter_the_embedded_cancellation_saga() {
     assert_eq!(error.code, "order_cancellation.embedded_order_required");
     assert_eq!(
         OrderService::new(db.clone(), events)
+            .with_native_runtime(Some(rustok_order::OrderServiceRuntime::new(
+                None,
+                Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy())
+            )))
             .get_order(tenant_id, order.id)
             .await
             .unwrap()
@@ -376,7 +398,14 @@ async fn custom_order_runtime_cannot_enter_the_embedded_cancellation_saga() {
     );
 
     let embedded = rustok_order_ports::OrderAdminCommandRuntime::new(
-        rustok_order::in_process_order_admin_command_port(db.clone(), mock_non_durable_event_bus()),
+        rustok_order::in_process_order_admin_command_port_with_runtime(
+            db.clone(),
+            mock_non_durable_event_bus(),
+            Some(rustok_order::OrderServiceRuntime::new(
+                None,
+                Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+            )),
+        ),
     );
     let embedded = rustok_commerce::orchestrated_order_admin_command_runtime(
         embedded.clone(),
@@ -579,7 +608,10 @@ async fn selected_pending_cancellation_refusal_leaves_order_fulfillment_and_paym
             rustok_order::in_process_order_cancellation_transaction_port(
                 db.clone(),
                 mock_non_durable_event_bus(),
-                None,
+                Some(rustok_order::OrderServiceRuntime::new(
+                    None,
+                    Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+                )),
             ),
         ),
         rustok_fulfillment::in_process_fulfillment_read_port(db.clone()),
@@ -611,6 +643,10 @@ async fn selected_pending_cancellation_refusal_leaves_order_fulfillment_and_paym
     }
     assert_eq!(
         OrderService::new(db.clone(), mock_non_durable_event_bus())
+            .with_native_runtime(Some(rustok_order::OrderServiceRuntime::new(
+                None,
+                Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy())
+            )))
             .get_order(tenant, order.id)
             .await
             .unwrap()
@@ -783,7 +819,10 @@ async fn selected_payment_scope_and_void_refusal_do_not_fall_back_to_native_paym
                 rustok_order::in_process_order_cancellation_transaction_port(
                     db.clone(),
                     events,
-                    None,
+                    Some(rustok_order::OrderServiceRuntime::new(
+                        None,
+                        Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+                    )),
                 ),
             ),
             rustok_fulfillment::in_process_fulfillment_read_port(db.clone()),
@@ -826,6 +865,10 @@ async fn selected_payment_scope_and_void_refusal_do_not_fall_back_to_native_paym
         );
         assert_eq!(
             OrderService::new(db.clone(), mock_non_durable_event_bus())
+                .with_native_runtime(Some(rustok_order::OrderServiceRuntime::new(
+                    None,
+                    Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy())
+                )))
                 .get_order(tenant, order.id)
                 .await
                 .unwrap()

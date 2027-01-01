@@ -61,8 +61,11 @@ struct CartPromotionOwnerErrorFacts {
     tax_message_length: Option<usize>,
 }
 
-pub fn guarded_cart_promotion_port(db: DatabaseConnection) -> Arc<dyn CartPromotionPort> {
-    guarded_cart_promotion_port_for(CartService::new(db))
+pub fn guarded_cart_promotion_port(
+    db: DatabaseConnection,
+    locales: Option<crate::CartLocalePolicy>,
+) -> Arc<dyn CartPromotionPort> {
+    guarded_cart_promotion_port_for(CartService::new(db).with_locale_policy(locales))
 }
 
 pub(crate) fn guarded_cart_promotion_port_for(service: CartService) -> Arc<dyn CartPromotionPort> {

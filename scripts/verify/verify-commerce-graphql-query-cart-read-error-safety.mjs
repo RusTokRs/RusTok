@@ -164,8 +164,8 @@ for (const marker of [
   'request: CartStorefrontReadRequest',
   'Result<CartResponse, PortError>',
 ]) requireText(definingPorts, marker, `${paths.definingPorts}: preserved owner contract`);
-requireText(ownerPorts, 'pub fn in_process_cart_storefront_port(db: DatabaseConnection)', 'native owner factory');
-requireText(ownerPorts, 'crate::guarded_ports::guarded_cart_storefront_port(db)', 'guarded owner selection');
+requireText(ownerPorts, 'pub fn in_process_cart_storefront_port(', 'native owner factory');
+requireText(ownerPorts, 'crate::guarded_ports::guarded_cart_storefront_port(db, locales)', 'guarded owner selection');
 
 for (const marker of [
   'pub struct PortError',

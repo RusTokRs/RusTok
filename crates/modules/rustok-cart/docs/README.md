@@ -2,8 +2,14 @@
 
 `rustok-cart` is the default cart submodule of the `ecommerce` family.
 
-Line-item title fallback uses the selected cart and the existing database
-transaction to read the platform's default language. Storage errors propagate.
+Line-item title fallback uses the selected Tenant locale transaction
+contract on the same Cart read snapshot or existing write transaction.
+Creation, contextual locale changes, checkout preparation and both title
+writers admit the exact enabled runtime locale under the Tenant authoring
+fence before Cart effects. A withdrawn or invalid policy cannot invent a
+default. The committed response is materialized inside the Cart transaction;
+a refused provider or failed response rolls the mutation back. Retained
+historical titles and locale-independent lifecycle cleanup are not erased.
 
 ## Purpose
 
@@ -24,8 +30,7 @@ transaction to read the platform's default language. Storage errors propagate.
 
 - the module does not depend on the `rustok-commerce` umbrella to avoid creating a cycle;
 - product/variant references in the cart are stored as snapshot references, not as mandatory cross-module foreign keys;
-- cart stores a snapshot of storefront context, but does not own region/locale policy: tenant locale enablement and
-  cross-module orchestration remain at the `rustok-commerce` umbrella level;
+- cart stores a snapshot of storefront context, but does not own region/locale policy: Tenant owns language enablement and the host selects its transaction contract; Commerce orchestrates cross-owner operations;
 - GraphQL and REST transport still remain behind the `rustok-commerce` facade;
 - storefront cart UI now lives inside the module itself and does not return cart ownership back to the host or umbrella UI.
 

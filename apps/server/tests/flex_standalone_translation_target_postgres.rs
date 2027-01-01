@@ -300,6 +300,7 @@ async fn check_selected_journal(db: DatabaseConnection, slot: &str) -> TestResul
     let service = FlexStandaloneSeaOrmService::new(
         db.clone(),
         Arc::new(transactional_event_bus_from_context(&ctx)),
+        Some(rustok_tenant::in_process_tenant_locale_policy_transaction_port()),
     );
     let input = || CreateFlexSchemaCommand {
         slug: "selected_journal".into(),
@@ -370,6 +371,7 @@ async fn run_contract(database: PostgresDatabase) -> TestResult<()> {
     let standalone = FlexStandaloneSeaOrmService::new(
         seed_connection.clone(),
         std::sync::Arc::new(rustok_outbox::OutboxTransport::new(seed_connection.clone())),
+        Some(rustok_tenant::in_process_tenant_locale_policy_transaction_port()),
     );
     let schema = standalone
         .create_schema(
@@ -909,7 +911,11 @@ async fn verify_progress_uses_one_snapshot(database: &DatabaseConnection) -> Tes
     seed_tenant(database, tenant_id).await?;
     let ctx = support::outbox_test_context(database.clone(), RustokSettings::default());
     let events = rustok_server::services::event_bus::transactional_event_bus_from_context(&ctx);
-    let standalone = FlexStandaloneSeaOrmService::new(database.clone(), Arc::new(events.clone()));
+    let standalone = FlexStandaloneSeaOrmService::new(
+        database.clone(),
+        Arc::new(events.clone()),
+        Some(rustok_tenant::in_process_tenant_locale_policy_transaction_port()),
+    );
     let schema = standalone
         .create_schema(
             tenant_id,
@@ -1041,6 +1047,12 @@ async fn seed_tenant(database: &DatabaseConnection, tenant_id: Uuid) -> TestResu
             ],
         ))
         .await?;
+    database.execute_raw(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        "INSERT INTO tenant_locales (id, tenant_id, locale, name, native_name, is_default, is_enabled, policy_revision)
+         SELECT $1, id, default_locale, default_locale, default_locale, true, true, 0 FROM tenants WHERE id = $2",
+        [Uuid::new_v4().into(), tenant_id.into()],
+    )).await?;
     Ok(())
 }
 

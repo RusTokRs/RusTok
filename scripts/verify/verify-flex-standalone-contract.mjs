@@ -87,7 +87,12 @@ expectContains(
 );
 expectContains(
   "crates/modules/flex/src/attached_definitions.rs",
-  "verify_flex_owned_values(&txn, tenant_id, self.entity_type, after).await?",
+  "async fn update_in_admitted_tx(\n        &self,\n        txn: &DatabaseTransaction,",
+  "checked definition update borrows the selected admitted transaction",
+);
+expectContains(
+  "crates/modules/flex/src/attached_definitions.rs",
+  "verify_flex_owned_values(txn, tenant_id, self.entity_type, after).await?",
   "checked evolution scans the selected Flex-owned values inside the mutation transaction",
 );
 expectContains(

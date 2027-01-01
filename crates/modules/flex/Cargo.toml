@@ -37,7 +37,7 @@ attached = [
     "dep:tracing",
     "dep:uuid",
 ]
-server = ["attached", "dep:async-graphql", "dep:utoipa", "rustok-api/server"]
+server = ["attached", "dep:async-graphql", "dep:utoipa", "dep:tokio", "rustok-api/server"]
 service = ["server", "flex-ports/grpc-server", "dep:anyhow", "dep:tokio", "dep:tonic", "dep:url"]
 
 [package.metadata.docs.rs]

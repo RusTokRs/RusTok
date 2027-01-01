@@ -472,7 +472,10 @@ async fn storefront_lists_external_shipping_options_without_local_shipping_stora
         server.shared_insert(events.clone());
         let host = HostRuntimeContext::new(db.clone())
             .with_shared_value(events)
-            .with_shared_value(rustok_cart::in_process_cart_storefront_port(db.clone()));
+            .with_shared_value(rustok_cart::in_process_cart_storefront_port(
+                db.clone(),
+                Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+            ));
         let mut extensions = ModuleRuntimeExtensions::default();
         let provider = Arc::new(ExternalShippingOptions {
             tenant_id: tenant.id,
@@ -707,7 +710,10 @@ mod lifecycle_reads {
             let host = || {
                 HostRuntimeContext::new(db.clone())
                     .with_shared_value(events.clone())
-                    .with_shared_value(rustok_cart::in_process_cart_storefront_port(db.clone()))
+                    .with_shared_value(rustok_cart::in_process_cart_storefront_port(
+                        db.clone(),
+                        Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+                    ))
             };
             let provider = Arc::new(ExternalShipments {
                 expected_tenant: tenant_id,
@@ -945,7 +951,10 @@ mod shipping_option_commands {
             server.shared_insert(events.clone());
             let host = HostRuntimeContext::new(db.clone())
                 .with_shared_value(events)
-                .with_shared_value(rustok_cart::in_process_cart_storefront_port(db.clone()));
+                .with_shared_value(rustok_cart::in_process_cart_storefront_port(
+                    db.clone(),
+                    Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+                ));
             let cached = attach_commerce_provider_registries(host, &server).unwrap();
             let writer = Arc::new(Writer {
                 tenant_id: tenant.id,

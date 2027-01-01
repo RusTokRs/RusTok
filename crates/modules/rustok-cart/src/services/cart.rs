@@ -31,6 +31,7 @@ use crate::dto::{AddCartLineItemInput, CartResponse, CreateCartInput, SetCartAdj
 use crate::entities;
 use crate::error::{CartError, CartResult};
 
+use crate::locale_policy::{CartLocalePolicy, authoring_locale, selected_policy_on};
 use helpers::*;
 
 #[derive(Clone)]
@@ -39,16 +40,66 @@ pub struct CartService {
     tax_calculation_port: Arc<dyn TaxCalculationPort>,
     shipping_option_read_port: Arc<dyn ShippingOptionReadPort>,
     region_tax_policy: crate::CartRegionTaxPolicyRuntime,
+    locales: Option<CartLocalePolicy>,
 }
 
 impl CartService {
-    /// Creates an unbound Cart; scoped shipping, Region, and tax require selected providers.
+    /// Creates an unbound Cart; locale, shipping, Region, and tax require selected providers.
     pub fn new(db: DatabaseConnection) -> Self {
         Self {
             shipping_option_read_port: crate::CartShippingRuntime::default().reader(),
             region_tax_policy: crate::CartRegionTaxPolicyRuntime::default(),
             db,
             tax_calculation_port: crate::CartShippingRuntime::default().tax_calculation_port(),
+            locales: None,
+        }
+    }
+
+    pub fn with_locale_policy(mut self, locales: Option<CartLocalePolicy>) -> Self {
+        self.locales = locales;
+        self
+    }
+
+    async fn response_on(
+        &self,
+        txn: &DatabaseTransaction,
+        tenant_id: Uuid,
+        cart_id: Uuid,
+        admitted_default: Option<&str>,
+    ) -> CartResult<CartResponse> {
+        let cart = load_cart_in_tx(txn, tenant_id, cart_id).await?;
+        let selected_default;
+        let fallback = match admitted_default {
+            Some(locale) => locale,
+            None => {
+                selected_default =
+                    crate::locale_policy::default_locale_on(self.locales.as_ref(), txn, tenant_id)
+                        .await?;
+                selected_default.as_str()
+            }
+        };
+        build_response(txn, cart, fallback).await
+    }
+
+    async fn finish_with_response(
+        &self,
+        txn: DatabaseTransaction,
+        tenant_id: Uuid,
+        cart_id: Uuid,
+        admitted_default: Option<&str>,
+    ) -> CartResult<CartResponse> {
+        match self
+            .response_on(&txn, tenant_id, cart_id, admitted_default)
+            .await
+        {
+            Ok(response) => {
+                txn.commit().await?;
+                Ok(response)
+            }
+            Err(error) => {
+                txn.rollback().await?;
+                Err(error)
+            }
         }
     }
 
@@ -145,6 +196,9 @@ impl CartService {
             .map(|value| value.trim().to_string())
             .filter(|value| !value.is_empty());
 
+        let txn = self.db.begin().await?;
+        let policy = selected_policy_on(self.locales.as_ref(), &txn, tenant_id, true).await?;
+        let (_, fallback) = authoring_locale(policy, tenant_id, locale_code.as_deref())?;
         let cart_id = generate_id();
         let now = Utc::now();
 
@@ -169,16 +223,27 @@ impl CartService {
             updated_at: Set(now.into()),
             completed_at: Set(None),
         }
-        .insert(&self.db)
+        .insert(&txn)
         .await?;
 
-        self.get_cart(tenant_id, cart_id).await
+        self.finish_with_response(txn, tenant_id, cart_id, Some(&fallback))
+            .await
     }
 
     #[instrument(skip(self), fields(tenant_id = %tenant_id, cart_id = %cart_id))]
     pub async fn get_cart(&self, tenant_id: Uuid, cart_id: Uuid) -> CartResult<CartResponse> {
-        let cart = load_cart(&self.db, tenant_id, cart_id).await?;
-        build_response(&self.db, cart).await
+        let txn = if self.db.get_database_backend() == sea_orm::DatabaseBackend::Postgres {
+            self.db
+                .begin_with_config(
+                    Some(sea_orm::IsolationLevel::RepeatableRead),
+                    Some(sea_orm::AccessMode::ReadOnly),
+                )
+                .await?
+        } else {
+            self.db.begin().await?
+        };
+        self.finish_with_response(txn, tenant_id, cart_id, None)
+            .await
     }
 
     pub(crate) async fn read_checkout_identity(
@@ -267,6 +332,7 @@ impl CartService {
         }
 
         let txn = self.db.begin().await?;
+        let policy = selected_policy_on(self.locales.as_ref(), &txn, tenant_id, true).await?;
         let cart = load_cart_for_update_in_tx(&txn, tenant_id, cart_id).await?;
         ensure_active(&cart.status, "add_line_item")?;
         // The guard is checked under the same row lock as insertion, not in a transport
@@ -279,14 +345,7 @@ impl CartService {
             pricing::line_total(input.quantity, input.unit_price, &cart.currency_code)?;
         let now = Utc::now();
         let metadata = sanitize_line_item_metadata(input.metadata);
-        let locale = match cart
-            .locale_code
-            .as_deref()
-            .and_then(rustok_api::normalize_locale_tag)
-        {
-            Some(locale) => locale,
-            None => cart_fallback_locale(&txn, &cart).await?,
-        };
+        let (locale, fallback) = authoring_locale(policy, tenant_id, cart.locale_code.as_deref())?;
         let line_item_id = generate_id();
         let title = input.title.trim().to_string();
         if title.is_empty() {
@@ -404,8 +463,8 @@ impl CartService {
         )
         .await?;
         reconcile_cart_shipping_state(&txn, cart_id).await?;
-        txn.commit().await?;
-        self.get_cart(tenant_id, cart_id).await
+        self.finish_with_response(txn, tenant_id, cart_id, Some(&fallback))
+            .await
     }
 
     #[tracing::instrument(skip(self, adjustments))]
@@ -496,8 +555,8 @@ impl CartService {
             cart,
         )
         .await?;
-        txn.commit().await?;
-        self.get_cart(tenant_id, cart_id).await
+        self.finish_with_response(txn, tenant_id, cart_id, None)
+            .await
     }
 
     pub async fn remove_line_item(
@@ -549,7 +608,7 @@ impl CartService {
         )
         .await?;
         reconcile_cart_shipping_state(&txn, cart_id).await?;
-        txn.commit().await?;
-        self.get_cart(tenant_id, cart_id).await
+        self.finish_with_response(txn, tenant_id, cart_id, None)
+            .await
     }
 }

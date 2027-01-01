@@ -808,6 +808,8 @@ fn flex_field_definition_view_mapping_is_owned_by_flex_crate() {
         "pub trait FieldDefinitionViewSource",
         "impl FieldDefinitionView",
         "pub fn from_source",
+        "pub struct CreateFieldDefinitionCommand",
+        "pub struct UpdateFieldDefinitionCommand",
     ] {
         assert!(
             portable_definitions.contains(owner_owned_symbol),
@@ -815,8 +817,7 @@ fn flex_field_definition_view_mapping_is_owned_by_flex_crate() {
         );
     }
     for owner_owned_symbol in [
-        "pub struct CreateFieldDefinitionCommand",
-        "pub struct UpdateFieldDefinitionCommand",
+        "pub use flex_ports::{CreateFieldDefinitionCommand, UpdateFieldDefinitionCommand}",
         "pub fn validate_field_definition_capacity",
         "pub async fn persist_field_definition_event",
         "macro_rules! impl_field_definition_command_conversions",
@@ -1702,19 +1703,33 @@ fn ordinary_order_flex_storage_uses_only_selected_native_participant() {
     assert!(http[cancellation..next].contains("selected_order_cancellation_from_host(runtime)"));
     let composition = read("apps/server/src/services/commerce_provider_runtime.rs");
     assert!(composition.contains("in_process_order_cancellation_transaction_port("));
+    // Native Order/Flex composition belongs to the host, not to checkout.
+    // After the public Order cutover, requiring a concrete OrderServiceRuntime
+    // inside Commerce would encourage resurrecting a removed owner dependency.
+    let host = read("apps/server/src/services/host_runtime.rs");
+    assert!(host.contains("rustok_order::OrderServiceRuntime::new"));
+    assert!(composition.contains("in_process_checkout_order_lifecycle_binding("));
+    assert!(composition.contains("in_process_checkout_order_compensation_with_effect("));
     for path in [
-        "apps/server/src/services/host_runtime.rs",
-        "apps/server/src/services/commerce_provider_runtime.rs",
         "crates/modules/rustok-commerce/src/storefront_staged_checkout_runtime.rs",
         "crates/modules/rustok-commerce/src/controllers/store/checkout.rs",
         "crates/modules/rustok-commerce/src/graphql/mutations/checkout.rs",
     ] {
         let source = read(path);
+        for capability in [
+            "checkout_order_lifecycle",
+            "checkout_order_settlement",
+            "checkout_order_projection",
+            "order_compensation",
+        ] {
+            assert!(
+                source.contains(capability),
+                "{path}: missing selected {capability}"
+            );
+        }
         assert!(
-            source.contains("OrderServiceRuntime")
-                || source.contains("with_order_native_runtime")
-                || source.contains("with_runtime"),
-            "{path}: missing selected Order composition",
+            !source.contains("OrderServiceRuntime") && !source.contains("OrderService::new"),
+            "{path}: reconstructs native Order"
         );
     }
 }

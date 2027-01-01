@@ -94,6 +94,7 @@ async fn run_contract(database: PostgresDatabase) -> TestResult<()> {
     let standalone = FlexStandaloneSeaOrmService::new(
         db.clone(),
         std::sync::Arc::new(rustok_outbox::OutboxTransport::new(db.clone())),
+        Some(rustok_tenant::in_process_tenant_locale_policy_transaction_port()),
     );
     let schema = standalone
         .create_schema(
@@ -514,11 +515,15 @@ fn graphql_schema(db: DatabaseConnection) -> FlexPolicySchema {
         Arc::new(FlexStandaloneSeaOrmService::new(
             db.clone(),
             std::sync::Arc::new(rustok_outbox::OutboxTransport::new(db.clone())),
+            Some(rustok_tenant::in_process_tenant_locale_policy_transaction_port()),
         )),
         db.clone(),
         FieldDefRegistry::new(),
         Arc::new(UncachedFieldDefinitions),
-        Arc::new(FlexAttachedValuesGraphqlAdapter::new(db.clone())),
+        Arc::new(FlexAttachedValuesGraphqlAdapter::new(
+            db.clone(),
+            Some(rustok_tenant::in_process_tenant_locale_policy_transaction_port()),
+        )),
     );
 
     Schema::build(FlexQuery, FlexMutation, EmptySubscription)
@@ -776,6 +781,12 @@ async fn seed_tenant(
         [Uuid::new_v4().into(), tenant_id.into()],
     ))
     .await?;
+    db.execute_raw(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        "INSERT INTO tenant_locales (id, tenant_id, locale, name, native_name, is_default, is_enabled, policy_revision)
+         SELECT $1, id, default_locale, default_locale, default_locale, true, true, 0 FROM tenants WHERE id = $2",
+        [Uuid::new_v4().into(), tenant_id.into()],
+    )).await?;
     Ok(())
 }
 

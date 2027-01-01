@@ -1505,10 +1505,11 @@ mod tests {
         order_fixture::ensure_order_schema(&db).await;
         let events = mock_non_durable_event_bus();
         let runtime = rustok_order::OrderServiceRuntime::new(
-            flex::in_process_attached_values_transaction_port(
+            Some(flex::in_process_attached_values_transaction_port(
                 flex_ports::FlexDonorRegistry::owner_values([("order", "order")])
                     .expect("static Order donor definition"),
-            ),
+            )),
+            Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
         );
         let tenant = rustok_api::TenantContext {
             id: Uuid::new_v4(),

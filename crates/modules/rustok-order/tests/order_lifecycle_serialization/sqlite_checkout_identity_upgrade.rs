@@ -12,7 +12,12 @@ const REQUEST: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 async fn setup_legacy() -> (DatabaseConnection, OrderService) {
     let db = setup_test_db().await;
     support::ensure_order_schema(&db).await;
-    let orders = OrderService::new(db.clone(), mock_non_durable_event_bus());
+    let orders = OrderService::new(db.clone(), mock_non_durable_event_bus()).with_native_runtime(
+        Some(rustok_order::OrderServiceRuntime::new(
+            None,
+            Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+        )),
+    );
     (db, orders)
 }
 

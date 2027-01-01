@@ -1,4 +1,4 @@
-use async_graphql::{Enum, InputObject, SimpleObject};
+use async_graphql::{ComplexObject, Enum, InputObject, SimpleObject};
 use serde_json::Value as JsonValue;
 use uuid::Uuid;
 
@@ -8,6 +8,7 @@ use crate::{
 };
 
 #[derive(Debug, Clone, SimpleObject)]
+#[graphql(complex)]
 pub struct FieldDefinitionObject {
     pub id: Uuid,
     pub field_key: String,
@@ -22,10 +23,13 @@ pub struct FieldDefinitionObject {
     pub is_active: bool,
     pub created_at: String,
     pub updated_at: String,
+    #[graphql(skip)]
+    revision_proof: Result<String, rustok_api::PortError>,
 }
 
 impl From<FieldDefinitionView> for FieldDefinitionObject {
     fn from(view: FieldDefinitionView) -> Self {
+        let revision_proof = flex_ports::definition_revision(&view);
         Self {
             id: view.id,
             field_key: view.field_key,
@@ -40,7 +44,18 @@ impl From<FieldDefinitionView> for FieldDefinitionObject {
             is_active: view.is_active,
             created_at: view.created_at,
             updated_at: view.updated_at,
+            revision_proof,
         }
+    }
+}
+
+#[ComplexObject]
+impl FieldDefinitionObject {
+    /// Opaque predecessor token for receipt-bound definition mutations.
+    async fn revision(&self) -> async_graphql::Result<String> {
+        self.revision_proof
+            .clone()
+            .map_err(super::map_flex_definition_read_error)
     }
 }
 
@@ -316,6 +331,8 @@ pub struct DeleteFieldDefinitionPayload {
 
 #[derive(Debug, Clone, InputObject)]
 pub struct CreateFieldDefinitionInput {
+    /// Stable caller-owned identity for retries of the exact creation.
+    pub idempotency_key: String,
     pub entity_type: Option<String>,
     pub field_key: String,
     pub field_type: String,
@@ -331,7 +348,17 @@ pub struct CreateFieldDefinitionInput {
 }
 
 #[derive(Debug, Clone, InputObject)]
+pub struct FlexDefinitionOrderInput {
+    pub definition_id: Uuid,
+    pub expected_revision: String,
+}
+
+#[derive(Debug, Clone, InputObject)]
 pub struct UpdateFieldDefinitionInput {
+    /// Stable caller-owned key for exact update replay.
+    pub idempotency_key: String,
+    /// Revision read from the current FieldDefinition Object.
+    pub expected_revision: String,
     pub entity_type: Option<String>,
     pub label: Option<JsonValue>,
     pub description: Option<JsonValue>,

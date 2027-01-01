@@ -25,6 +25,7 @@ pub struct CartShippingRuntime {
     reader: Arc<dyn ShippingOptionReadPort>,
     region: crate::CartRegionTaxPolicyRuntime,
     tax: Arc<dyn TaxCalculationPort>,
+    locales: Option<crate::locale_policy::CartLocalePolicy>,
 }
 
 impl Default for CartShippingRuntime {
@@ -39,7 +40,16 @@ impl CartShippingRuntime {
             reader,
             region: crate::CartRegionTaxPolicyRuntime::default(),
             tax: Arc::new(UnavailableTaxCalculationPort),
+            locales: None,
         }
+    }
+
+    pub fn with_locale_policy(
+        mut self,
+        locales: Option<crate::locale_policy::CartLocalePolicy>,
+    ) -> Self {
+        self.locales = locales;
+        self
     }
 
     pub fn with_region_tax_policy(mut self, region: crate::CartRegionTaxPolicyRuntime) -> Self {
@@ -73,6 +83,7 @@ impl CartShippingRuntime {
             .with_shipping_option_read_port(self.reader())
             .with_region_tax_policy(self.region_tax_policy())
             .with_tax_calculation_port(self.tax_calculation_port())
+            .with_locale_policy(self.locales.clone())
     }
 
     pub fn marketplace_service(&self, db: DatabaseConnection) -> CartMarketplaceSnapshotService {
@@ -80,6 +91,7 @@ impl CartShippingRuntime {
             .with_shipping_option_read_port(self.reader())
             .with_region_tax_policy(self.region_tax_policy())
             .with_tax_calculation_port(self.tax_calculation_port())
+            .with_locale_policy(self.locales.clone())
     }
 
     pub fn storefront_port(&self, db: DatabaseConnection) -> Arc<dyn CartStorefrontPort> {

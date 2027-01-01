@@ -20,6 +20,7 @@ use rustok_core::events::TransactionalEventWriter;
 use rustok_core::field_schema::{
     CustomFieldsSchema, FieldDefinition, FlexError, StoredFieldValueVerification,
 };
+use rustok_tenant_ports::SharedTenantLocalePolicyTransactionPort;
 use sea_orm::{
     ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait, DatabaseConnection,
     DatabaseTransaction, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder, QuerySelect,
@@ -30,7 +31,7 @@ use std::sync::Arc;
 use uuid::Uuid;
 
 use crate::models::{
-    flex_entries, flex_entry_localized_values, flex_schema_translations, flex_schemas, tenants,
+    flex_entries, flex_entry_localized_values, flex_schema_translations, flex_schemas,
 };
 use crate::services::flex_schema_translation_owner::resource_revision;
 
@@ -38,6 +39,7 @@ pub struct FlexStandaloneSeaOrmService {
     db: DatabaseConnection,
     events: Arc<dyn TransactionalEventWriter>,
     write_admission: StandaloneWriteAdmission,
+    locales: Option<SharedTenantLocalePolicyTransactionPort<DatabaseTransaction>>,
 }
 
 enum StandaloneWriteAdmission {
@@ -55,11 +57,16 @@ struct PreparedStandaloneEntryWrite {
 impl FlexStandaloneSeaOrmService {
     /// Detached persistence adapter. Serving REST/GraphQL must use
     /// `new_governed` to bind the host's static module authority.
-    pub fn new(db: DatabaseConnection, events: Arc<dyn TransactionalEventWriter>) -> Self {
+    pub fn new(
+        db: DatabaseConnection,
+        events: Arc<dyn TransactionalEventWriter>,
+        locales: Option<SharedTenantLocalePolicyTransactionPort<DatabaseTransaction>>,
+    ) -> Self {
         Self {
             db,
             events,
             write_admission: StandaloneWriteAdmission::Detached,
+            locales,
         }
     }
 
@@ -67,11 +74,13 @@ impl FlexStandaloneSeaOrmService {
         db: DatabaseConnection,
         events: Arc<dyn TransactionalEventWriter>,
         registry: Option<rustok_core::ModuleRegistry>,
+        locales: Option<SharedTenantLocalePolicyTransactionPort<DatabaseTransaction>>,
     ) -> Self {
         Self {
             db,
             events,
             write_admission: StandaloneWriteAdmission::Serving(registry),
+            locales,
         }
     }
 
@@ -95,6 +104,28 @@ impl FlexStandaloneSeaOrmService {
             &self.db, registry, tenant_id, None, false,
         )
         .await
+    }
+
+    async fn tenant_default_locale_on(
+        &self,
+        txn: &DatabaseTransaction,
+        tenant_id: Uuid,
+    ) -> Result<String, FlexError> {
+        let provider = self
+            .locales
+            .as_ref()
+            .ok_or_else(|| FlexError::Database("Tenant locale authority is unavailable".into()))?;
+        let projection = tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            provider.read_on(txn, tenant_id),
+        )
+        .await
+        .map_err(|_| FlexError::Database("Tenant locale authority timed out".into()))?
+        .map_err(|error| FlexError::Database(error.to_string()))?;
+        let policy = projection
+            .into_validated_policy(tenant_id)
+            .map_err(|error| FlexError::Database(error.to_string()))?;
+        Ok(policy.default_locale.as_str().to_owned())
     }
 
     async fn get_schema_or_not_found(
@@ -225,7 +256,7 @@ impl flex::FlexStandaloneService for FlexStandaloneSeaOrmService {
         let txn = super::read_snapshot::begin_read_snapshot(&self.db)
             .await
             .map_err(|e| FlexError::Database(e.to_string()))?;
-        let preferred_locale = tenant_default_locale_on(&txn, tenant_id).await?;
+        let preferred_locale = self.tenant_default_locale_on(&txn, tenant_id).await?;
         let rows = flex_schemas::Entity::find()
             .filter(flex_schemas::Column::TenantId.eq(tenant_id))
             .order_by_asc(flex_schemas::Column::Slug)
@@ -261,7 +292,7 @@ impl flex::FlexStandaloneService for FlexStandaloneSeaOrmService {
         let txn = super::read_snapshot::begin_read_snapshot(&self.db)
             .await
             .map_err(|e| FlexError::Database(e.to_string()))?;
-        let preferred_locale = tenant_default_locale_on(&txn, tenant_id).await?;
+        let preferred_locale = self.tenant_default_locale_on(&txn, tenant_id).await?;
         let row = flex_schemas::Entity::find_by_id(schema_id)
             .filter(flex_schemas::Column::TenantId.eq(tenant_id))
             .one(&txn)
@@ -298,7 +329,7 @@ impl flex::FlexStandaloneService for FlexStandaloneSeaOrmService {
         validate_create_schema_command(&input)?;
 
         let txn = self.begin_write(tenant_id).await?;
-        let locale = tenant_default_locale_on(&txn, tenant_id).await?;
+        let locale = self.tenant_default_locale_on(&txn, tenant_id).await?;
         let schema_id = rustok_core::generate_id();
         let row = flex_schemas::ActiveModel {
             id: Set(schema_id),
@@ -359,7 +390,7 @@ impl flex::FlexStandaloneService for FlexStandaloneSeaOrmService {
         validate_update_schema_command(&input)?;
 
         let txn = self.begin_write(tenant_id).await?;
-        let locale = tenant_default_locale_on(&txn, tenant_id).await?;
+        let locale = self.tenant_default_locale_on(&txn, tenant_id).await?;
         let row = flex_schemas::Entity::find_by_id(schema_id)
             .filter(flex_schemas::Column::TenantId.eq(tenant_id))
             .lock_exclusive()
@@ -498,7 +529,7 @@ impl flex::FlexStandaloneService for FlexStandaloneSeaOrmService {
         let txn = super::read_snapshot::begin_read_snapshot(&self.db)
             .await
             .map_err(|e| FlexError::Database(e.to_string()))?;
-        let preferred_locale = tenant_default_locale_on(&txn, tenant_id).await?;
+        let preferred_locale = self.tenant_default_locale_on(&txn, tenant_id).await?;
         let schema = Self::get_schema_or_not_found(&txn, tenant_id, schema_id).await?;
         let custom_fields_schema = schema.build_custom_fields_schema()?;
 
@@ -548,7 +579,7 @@ impl flex::FlexStandaloneService for FlexStandaloneSeaOrmService {
         let txn = super::read_snapshot::begin_read_snapshot(&self.db)
             .await
             .map_err(|e| FlexError::Database(e.to_string()))?;
-        let preferred_locale = tenant_default_locale_on(&txn, tenant_id).await?;
+        let preferred_locale = self.tenant_default_locale_on(&txn, tenant_id).await?;
         let schema = Self::get_schema_or_not_found(&txn, tenant_id, schema_id).await?;
         let custom_fields_schema = schema.build_custom_fields_schema()?;
         let row = flex_entries::Entity::find_by_id(entry_id)
@@ -592,7 +623,7 @@ impl flex::FlexStandaloneService for FlexStandaloneSeaOrmService {
         validate_create_entry_command(&input)?;
 
         let txn = self.begin_write(tenant_id).await?;
-        let locale = tenant_default_locale_on(&txn, tenant_id).await?;
+        let locale = self.tenant_default_locale_on(&txn, tenant_id).await?;
         let schema = flex_schemas::Entity::find_by_id(input.schema_id)
             .filter(flex_schemas::Column::TenantId.eq(tenant_id))
             .lock_exclusive()
@@ -668,7 +699,7 @@ impl flex::FlexStandaloneService for FlexStandaloneSeaOrmService {
         validate_update_entry_command(&input)?;
 
         let txn = self.begin_write(tenant_id).await?;
-        let locale = tenant_default_locale_on(&txn, tenant_id).await?;
+        let locale = self.tenant_default_locale_on(&txn, tenant_id).await?;
         let schema = flex_schemas::Entity::find_by_id(schema_id)
             .filter(flex_schemas::Column::TenantId.eq(tenant_id))
             .lock_exclusive()
@@ -802,23 +833,6 @@ impl flex::FlexStandaloneService for FlexStandaloneSeaOrmService {
             .map_err(|error| FlexError::Database(error.to_string()))?;
         Ok(())
     }
-}
-
-async fn tenant_default_locale_on<C>(db: &C, tenant_id: Uuid) -> Result<String, FlexError>
-where
-    C: ConnectionTrait,
-{
-    let tenant = <tenants::Entity as EntityTrait>::find_by_id(tenant_id)
-        .one(db)
-        .await
-        .map_err(|error| FlexError::Database(error.to_string()))?
-        .ok_or_else(|| {
-            FlexError::Database(format!(
-                "tenant {tenant_id} is missing while resolving Flex locale"
-            ))
-        })?;
-    normalize_locale_tag(&tenant.default_locale)
-        .ok_or(FlexError::InvalidLocale(tenant.default_locale))
 }
 
 async fn load_schema_translations_on<C>(
@@ -1092,6 +1106,17 @@ mod tests {
                 created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
                 updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
             );
+            CREATE TABLE IF NOT EXISTS tenant_locales (
+                tenant_id TEXT NOT NULL,
+                locale TEXT NOT NULL,
+                name TEXT NOT NULL,
+                native_name TEXT NOT NULL,
+                is_default INTEGER NOT NULL,
+                is_enabled INTEGER NOT NULL,
+                fallback_locale TEXT,
+                policy_revision INTEGER NOT NULL,
+                PRIMARY KEY (tenant_id, locale)
+            );
             CREATE TABLE IF NOT EXISTS flex_schemas (
                 id TEXT PRIMARY KEY,
                 tenant_id TEXT NOT NULL,
@@ -1299,6 +1324,11 @@ mod tests {
         .insert(db)
         .await
         .expect("tenant should insert");
+        db.execute_unprepared(
+            "INSERT INTO tenant_locales (tenant_id, locale, name, native_name, is_default, is_enabled, policy_revision)
+             SELECT id, default_locale, default_locale, default_locale, 1, 1, 0 FROM tenants
+             WHERE id NOT IN (SELECT tenant_id FROM tenant_locales)",
+        ).await.expect("Tenant locale policy should insert");
 
         flex_schemas::ActiveModel {
             id: Set(schema_id),
@@ -1340,6 +1370,7 @@ mod tests {
             db.clone(),
             std::sync::Arc::new(rustok_outbox::OutboxTransport::new(db.clone())),
             None,
+            Some(rustok_tenant::in_process_tenant_locale_policy_transaction_port()),
         );
         let result = service
             .create_entry(
@@ -1384,6 +1415,7 @@ mod tests {
         let service = FlexStandaloneSeaOrmService::new(
             db.clone(),
             std::sync::Arc::new(rustok_outbox::OutboxTransport::new(db.clone())),
+            Some(rustok_tenant::in_process_tenant_locale_policy_transaction_port()),
         );
         let created = service
             .create_entry(
@@ -1430,6 +1462,7 @@ mod tests {
         let service = FlexStandaloneSeaOrmService::new(
             db.clone(),
             std::sync::Arc::new(rustok_outbox::OutboxTransport::new(db.clone())),
+            Some(rustok_tenant::in_process_tenant_locale_policy_transaction_port()),
         );
         let result = service
             .create_entry(
@@ -1463,6 +1496,7 @@ mod tests {
         let service = FlexStandaloneSeaOrmService::new(
             db.clone(),
             std::sync::Arc::new(rustok_outbox::OutboxTransport::new(db.clone())),
+            Some(rustok_tenant::in_process_tenant_locale_policy_transaction_port()),
         );
         // No English copy exists, so the final fallback must use a stable
         // order instead of whichever row the storage optimizer returns first.
@@ -1567,6 +1601,7 @@ mod tests {
         let service = FlexStandaloneSeaOrmService::new(
             db.clone(),
             std::sync::Arc::new(rustok_outbox::OutboxTransport::new(db.clone())),
+            Some(rustok_tenant::in_process_tenant_locale_policy_transaction_port()),
         );
         let tenant_id = Uuid::new_v4();
         let schema_id = Uuid::new_v4();
@@ -1586,6 +1621,11 @@ mod tests {
         .insert(&db)
         .await
         .expect("tenant should insert");
+        db.execute_unprepared(
+            "INSERT INTO tenant_locales (tenant_id, locale, name, native_name, is_default, is_enabled, policy_revision)
+             SELECT id, default_locale, default_locale, default_locale, 1, 1, 0 FROM tenants
+             WHERE id NOT IN (SELECT tenant_id FROM tenant_locales)",
+        ).await.expect("Tenant locale policy should insert");
 
         let fields_config = vec![
             FieldDefinition {
@@ -1674,6 +1714,7 @@ mod tests {
         let service = FlexStandaloneSeaOrmService::new(
             db.clone(),
             std::sync::Arc::new(rustok_outbox::OutboxTransport::new(db.clone())),
+            Some(rustok_tenant::in_process_tenant_locale_policy_transaction_port()),
         );
         let tenant_id = Uuid::new_v4();
         let schema_id = Uuid::new_v4();
@@ -1693,6 +1734,11 @@ mod tests {
         .insert(&db)
         .await
         .expect("tenant should insert");
+        db.execute_unprepared(
+            "INSERT INTO tenant_locales (tenant_id, locale, name, native_name, is_default, is_enabled, policy_revision)
+             SELECT id, default_locale, default_locale, default_locale, 1, 1, 0 FROM tenants
+             WHERE id NOT IN (SELECT tenant_id FROM tenant_locales)",
+        ).await.expect("Tenant locale policy should insert");
 
         let fields_config = vec![
             FieldDefinition {
@@ -1790,6 +1836,7 @@ mod tests {
         let service = FlexStandaloneSeaOrmService::new(
             db.clone(),
             std::sync::Arc::new(rustok_outbox::OutboxTransport::new(db.clone())),
+            Some(rustok_tenant::in_process_tenant_locale_policy_transaction_port()),
         );
         let tenant_id = Uuid::new_v4();
         let schema_id = Uuid::new_v4();
@@ -1810,6 +1857,11 @@ mod tests {
         .insert(&db)
         .await
         .expect("tenant should insert");
+        db.execute_unprepared(
+            "INSERT INTO tenant_locales (tenant_id, locale, name, native_name, is_default, is_enabled, policy_revision)
+             SELECT id, default_locale, default_locale, default_locale, 1, 1, 0 FROM tenants
+             WHERE id NOT IN (SELECT tenant_id FROM tenant_locales)",
+        ).await.expect("Tenant locale policy should insert");
 
         let fields_config = vec![
             FieldDefinition {

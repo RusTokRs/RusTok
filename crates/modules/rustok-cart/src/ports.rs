@@ -10,6 +10,9 @@ pub use rustok_cart_ports::{
 };
 
 /// Builds the owner-managed guarded storefront provider.
-pub fn in_process_cart_storefront_port(db: DatabaseConnection) -> Arc<dyn CartStorefrontPort> {
-    crate::guarded_ports::guarded_cart_storefront_port(db)
+pub fn in_process_cart_storefront_port(
+    db: DatabaseConnection,
+    locales: Option<crate::CartLocalePolicy>,
+) -> Arc<dyn CartStorefrontPort> {
+    crate::guarded_ports::guarded_cart_storefront_port(db, locales)
 }

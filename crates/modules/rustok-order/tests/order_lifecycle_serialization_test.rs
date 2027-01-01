@@ -26,7 +26,12 @@ async fn setup() -> (sea_orm::DatabaseConnection, OrderService) {
 
     (
         db.clone(),
-        OrderService::new(db, mock_non_durable_event_bus()),
+        OrderService::new(db, mock_non_durable_event_bus()).with_native_runtime(Some(
+            rustok_order::OrderServiceRuntime::new(
+                None,
+                Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+            ),
+        )),
     )
 }
 
@@ -210,8 +215,20 @@ async fn checkout_compensation_only_cancels_unpaid_orders_and_replays_once() {
     let (db, _) = setup().await;
     let transport = Arc::new(MockEventTransport::new());
     let events = TransactionalEventBus::new(transport.clone());
-    let service = OrderService::new(db.clone(), events.clone());
-    let port = in_process_checkout_order_compensation_port(db, events);
+    let service = OrderService::new(db.clone(), events.clone()).with_native_runtime(Some(
+        rustok_order::OrderServiceRuntime::new(
+            None,
+            Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+        ),
+    ));
+    let port = in_process_checkout_order_compensation_port(
+        db,
+        events,
+        Some(rustok_order::OrderServiceRuntime::new(
+            None,
+            Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+        )),
+    );
     let tenant_id = Uuid::new_v4();
     let actor_id = Uuid::new_v4();
     for confirmed in [false, true] {
@@ -337,12 +354,21 @@ async fn embedded_checkout_effect_rolls_back_with_order_and_never_runs_on_replay
     let (db, _) = setup().await;
     let transport = Arc::new(MockEventTransport::new());
     let events = TransactionalEventBus::new(transport.clone());
-    let service = OrderService::new(db.clone(), events.clone());
+    let service = OrderService::new(db.clone(), events.clone()).with_native_runtime(Some(
+        rustok_order::OrderServiceRuntime::new(
+            None,
+            Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+        ),
+    ));
     let effect = Arc::new(RecordingCompensationEffect::default());
-    let port = InProcessCheckoutOrderCompensationPort::with_local_effect(
+    let port = InProcessCheckoutOrderCompensationPort::with_local_effect_and_runtime(
         db.clone(),
         events,
         effect.clone(),
+        Some(rustok_order::OrderServiceRuntime::new(
+            None,
+            Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+        )),
     );
     db.execute_unprepared("CREATE TABLE checkout_effect_probe (operation_id TEXT PRIMARY KEY)")
         .await
@@ -475,14 +501,25 @@ async fn postgres_checkout_compensation_cannot_cancel_after_payment_commits_unde
 
     let transport = Arc::new(MockEventTransport::new());
     let events = TransactionalEventBus::new(transport.clone());
-    let service = OrderService::new(db.clone(), events.clone());
+    let service = OrderService::new(db.clone(), events.clone()).with_native_runtime(Some(
+        rustok_order::OrderServiceRuntime::new(
+            None,
+            Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+        ),
+    ));
     use rustok_order::{CheckoutOrderCompensationPort, InProcessCheckoutOrderCompensationPort};
     let effect = Arc::new(RecordingCompensationEffect::default());
-    let port = Arc::new(InProcessCheckoutOrderCompensationPort::with_local_effect(
-        db.clone(),
-        events,
-        effect.clone(),
-    ));
+    let port = Arc::new(
+        InProcessCheckoutOrderCompensationPort::with_local_effect_and_runtime(
+            db.clone(),
+            events,
+            effect.clone(),
+            Some(rustok_order::OrderServiceRuntime::new(
+                None,
+                Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+            )),
+        ),
+    );
     let tenant_id = Uuid::new_v4();
     let actor_id = Uuid::new_v4();
     let (context, request) = checkout_order(&service, tenant_id, actor_id).await;

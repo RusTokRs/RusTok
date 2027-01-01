@@ -11,7 +11,7 @@ use chrono::Utc;
 use sea_orm::entity::prelude::*;
 use sea_orm::{
     ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait, DatabaseConnection,
-    EntityTrait, PaginatorTrait, QueryFilter, QueryOrder, QuerySelect,
+    DatabaseTransaction, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder, QuerySelect,
 };
 use uuid::Uuid;
 
@@ -206,6 +206,27 @@ impl GenericAttachedFieldDefinitionService {
             .map_err(database_error)
     }
 
+    async fn locked_directory_rows(
+        &self,
+        txn: &DatabaseTransaction,
+        tenant_id: Uuid,
+    ) -> Result<Vec<Model>, FlexError> {
+        let query = Entity::find()
+            .filter(Column::TenantId.eq(tenant_id))
+            .filter(Column::EntityType.eq(self.entity_type))
+            .order_by_asc(Column::Id)
+            .limit((crate::registry::MAX_TOTAL_ATTACHED_FIELDS + 1) as u64);
+        let definitions = match txn.get_database_backend() {
+            sea_orm::DatabaseBackend::Postgres | sea_orm::DatabaseBackend::MySql => {
+                query.lock_exclusive().all(txn).await
+            }
+            _ => query.all(txn).await,
+        }
+        .map_err(database_error)?;
+        crate::registry::validate_field_definition_total_read(self.entity_type, definitions.len())?;
+        Ok(definitions)
+    }
+
     async fn find_scoped_for_update<C: ConnectionTrait>(
         &self,
         txn: &C,
@@ -270,32 +291,25 @@ impl FieldDefinitionService for GenericAttachedFieldDefinitionService {
             .map(|row| row.as_ref().map(FieldDefinitionView::from_source))
     }
 
-    async fn reorder(
+    async fn list_for_update_in_tx(
         &self,
-        db: &DatabaseConnection,
+        txn: &DatabaseTransaction,
         tenant_id: Uuid,
-        ids: &[Uuid],
     ) -> Result<Vec<FieldDefinitionView>, FlexError> {
-        crate::registry::validate_field_definition_reorder_request(ids)?;
+        self.locked_directory_rows(txn, tenant_id)
+            .await
+            .map(|rows| rows.iter().map(FieldDefinitionView::from_source).collect())
+    }
 
-        let txn = self
-            .write_admission
-            .begin(db, tenant_id, self.entity_type)
-            .await?;
-        crate::lock_field_definition_generation_in_tx(&txn).await?;
-        let query = Entity::find()
-            .filter(Column::TenantId.eq(tenant_id))
-            .filter(Column::EntityType.eq(self.entity_type))
-            .order_by_asc(Column::Id)
-            .limit((crate::registry::MAX_TOTAL_ATTACHED_FIELDS + 1) as u64);
-        let definitions = match db.get_database_backend() {
-            sea_orm::DatabaseBackend::Postgres | sea_orm::DatabaseBackend::MySql => {
-                query.lock_exclusive().all(&txn).await
-            }
-            _ => query.all(&txn).await,
-        }
-        .map_err(database_error)?;
-        crate::registry::validate_field_definition_total_read(self.entity_type, definitions.len())?;
+    async fn reorder_in_admitted_tx(
+        &self,
+        txn: &DatabaseTransaction,
+        tenant_id: Uuid,
+        actor_id: Option<Uuid>,
+        ids: &[Uuid],
+    ) -> Result<(Vec<FieldDefinitionView>, Vec<EventEnvelope>), FlexError> {
+        crate::registry::validate_field_definition_reorder_request(ids)?;
+        let definitions = self.locked_directory_rows(txn, tenant_id).await?;
         let existing_ids = definitions
             .iter()
             .map(|definition| definition.id)
@@ -307,46 +321,70 @@ impl FieldDefinitionService for GenericAttachedFieldDefinitionService {
             .map(|definition| (definition.id, definition))
             .collect::<std::collections::HashMap<_, _>>();
         let mut rows = Vec::with_capacity(ids.len());
+        let mut events = Vec::with_capacity(ids.len());
         for (position, id) in ids.iter().copied().enumerate() {
             let Some(definition) = definitions_by_id.remove(&id) else {
                 // Coverage validation above proved the id is in the locked set.
                 return Err(FlexError::NotFound(id));
             };
+            let next_timestamp =
+                crate::registry::next_field_definition_timestamp(definition.updated_at)?;
             let mut active: ActiveModel = definition.into();
             active.position = Set(position as i32);
-            active.updated_at = Set(Utc::now().fixed_offset());
-            let definition = active.update(&txn).await.map_err(database_error)?;
+            active.updated_at = Set(next_timestamp);
+            let definition = active.update(txn).await.map_err(database_error)?;
+            let event = field_definition_updated_event(
+                tenant_id,
+                actor_id,
+                self.entity_type,
+                definition.field_key.clone(),
+            );
+            crate::registry::persist_field_definition_event(
+                self.events.as_ref(),
+                txn,
+                event.clone(),
+            )
+            .await?;
+            events.push(event);
             rows.push(FieldDefinitionView::from_source(&definition));
         }
-        txn.commit().await.map_err(database_error)?;
-        Ok(rows)
+        Ok((rows, events))
     }
 
-    async fn create(
+    async fn begin_create(
         &self,
         db: &DatabaseConnection,
         tenant_id: Uuid,
-        actor_id: Option<Uuid>,
-        input: CreateFieldDefinitionCommand,
-    ) -> Result<(FieldDefinitionView, EventEnvelope), FlexError> {
-        crate::registry::validate_attached_definition_create(&input)?;
+        input: &CreateFieldDefinitionCommand,
+    ) -> Result<DatabaseTransaction, FlexError> {
+        crate::registry::validate_attached_definition_create(input)?;
         let txn = self
             .write_admission
             .begin(db, tenant_id, self.entity_type)
             .await?;
         crate::lock_field_definition_generation_in_tx(&txn).await?;
+        Ok(txn)
+    }
+
+    async fn create_in_admitted_tx(
+        &self,
+        txn: &DatabaseTransaction,
+        tenant_id: Uuid,
+        actor_id: Option<Uuid>,
+        input: CreateFieldDefinitionCommand,
+    ) -> Result<(FieldDefinitionView, EventEnvelope), FlexError> {
         let existing = Entity::find()
             .filter(Column::TenantId.eq(tenant_id))
             .filter(Column::EntityType.eq(self.entity_type))
             .filter(Column::FieldKey.eq(&input.field_key))
-            .one(&txn)
+            .one(txn)
             .await
             .map_err(database_error)?;
         let active_count = Entity::find()
             .filter(Column::TenantId.eq(tenant_id))
             .filter(Column::EntityType.eq(self.entity_type))
             .filter(Column::IsActive.eq(true))
-            .count(&txn)
+            .count(txn)
             .await
             .map_err(database_error)?;
 
@@ -361,7 +399,7 @@ impl FieldDefinitionService for GenericAttachedFieldDefinitionService {
         let total_count = Entity::find()
             .filter(Column::TenantId.eq(tenant_id))
             .filter(Column::EntityType.eq(self.entity_type))
-            .count(&txn)
+            .count(txn)
             .await
             .map_err(database_error)?;
         crate::registry::validate_field_definition_capacity(
@@ -398,7 +436,7 @@ impl FieldDefinitionService for GenericAttachedFieldDefinitionService {
             created_at: Set(now),
             updated_at: Set(now),
         }
-        .insert(&txn)
+        .insert(txn)
         .await;
 
         let row = match insert {
@@ -415,27 +453,45 @@ impl FieldDefinitionService for GenericAttachedFieldDefinitionService {
             field_key,
             field_type,
         );
-        crate::registry::persist_field_definition_event(self.events.as_ref(), &txn, event.clone())
+        crate::registry::persist_field_definition_event(self.events.as_ref(), txn, event.clone())
             .await?;
-        txn.commit().await.map_err(database_error)?;
         Ok((FieldDefinitionView::from_source(&row), event))
     }
 
-    async fn update(
+    async fn begin_definition_write(
         &self,
         db: &DatabaseConnection,
         tenant_id: Uuid,
-        actor_id: Option<Uuid>,
-        id: Uuid,
-        input: UpdateFieldDefinitionCommand,
-    ) -> Result<(FieldDefinitionView, EventEnvelope), FlexError> {
+    ) -> Result<DatabaseTransaction, FlexError> {
         let txn = self
             .write_admission
             .begin(db, tenant_id, self.entity_type)
             .await?;
         crate::lock_field_definition_generation_in_tx(&txn).await?;
+        Ok(txn)
+    }
+
+    async fn read_for_update_in_tx(
+        &self,
+        txn: &DatabaseTransaction,
+        tenant_id: Uuid,
+        id: Uuid,
+    ) -> Result<Option<FieldDefinitionView>, FlexError> {
+        self.find_scoped_for_update(txn, tenant_id, id)
+            .await
+            .map(|row| row.as_ref().map(FieldDefinitionView::from_source))
+    }
+
+    async fn update_in_admitted_tx(
+        &self,
+        txn: &DatabaseTransaction,
+        tenant_id: Uuid,
+        actor_id: Option<Uuid>,
+        id: Uuid,
+        input: UpdateFieldDefinitionCommand,
+    ) -> Result<(FieldDefinitionView, EventEnvelope), FlexError> {
         let row = self
-            .find_scoped_for_update(&txn, tenant_id, id)
+            .find_scoped_for_update(txn, tenant_id, id)
             .await?
             .ok_or(FlexError::NotFound(id))?;
         if input.verify_existing_values {
@@ -448,7 +504,7 @@ impl FieldDefinitionService for GenericAttachedFieldDefinitionService {
                 crate::registry::attached_definition_update_candidate(&row, &input)?;
             // Refuse identity/scope/required changes even when the stored rows pass.
             definition_evolution_requires_value_verification(&before, &after)?;
-            verify_flex_owned_values(&txn, tenant_id, self.entity_type, after).await?;
+            verify_flex_owned_values(txn, tenant_id, self.entity_type, after).await?;
         } else {
             crate::registry::validate_attached_definition_update(&row, &input)?;
         }
@@ -457,7 +513,7 @@ impl FieldDefinitionService for GenericAttachedFieldDefinitionService {
                 .filter(Column::TenantId.eq(tenant_id))
                 .filter(Column::EntityType.eq(self.entity_type))
                 .filter(Column::IsActive.eq(true))
-                .count(&txn)
+                .count(txn)
                 .await
                 .map_err(database_error)?;
             crate::registry::validate_field_definition_capacity(
@@ -467,6 +523,7 @@ impl FieldDefinitionService for GenericAttachedFieldDefinitionService {
             )?;
         }
         let field_key = row.field_key.clone();
+        let next_timestamp = crate::registry::next_field_definition_timestamp(row.updated_at)?;
         let mut active: ActiveModel = row.into();
         if let Some(label) = input.label {
             active.label = Set(field_definition_label_json(&label));
@@ -492,42 +549,36 @@ impl FieldDefinitionService for GenericAttachedFieldDefinitionService {
         if let Some(is_active) = input.is_active {
             active.is_active = Set(is_active);
         }
-        active.updated_at = Set(Utc::now().fixed_offset());
-        let row = active.update(&txn).await.map_err(database_error)?;
+        active.updated_at = Set(next_timestamp);
+        let row = active.update(txn).await.map_err(database_error)?;
         let event =
             field_definition_updated_event(tenant_id, actor_id, self.entity_type, field_key);
-        crate::registry::persist_field_definition_event(self.events.as_ref(), &txn, event.clone())
+        crate::registry::persist_field_definition_event(self.events.as_ref(), txn, event.clone())
             .await?;
-        txn.commit().await.map_err(database_error)?;
         Ok((FieldDefinitionView::from_source(&row), event))
     }
 
-    async fn deactivate(
+    async fn deactivate_in_admitted_tx(
         &self,
-        db: &DatabaseConnection,
+        txn: &DatabaseTransaction,
         tenant_id: Uuid,
         actor_id: Option<Uuid>,
         id: Uuid,
     ) -> Result<EventEnvelope, FlexError> {
-        let txn = self
-            .write_admission
-            .begin(db, tenant_id, self.entity_type)
-            .await?;
-        crate::lock_field_definition_generation_in_tx(&txn).await?;
         let row = self
-            .find_scoped_for_update(&txn, tenant_id, id)
+            .find_scoped_for_update(txn, tenant_id, id)
             .await?
             .ok_or(FlexError::NotFound(id))?;
         let field_key = row.field_key.clone();
+        let next_timestamp = crate::registry::next_field_definition_timestamp(row.updated_at)?;
         let mut active: ActiveModel = row.into();
         active.is_active = Set(false);
-        active.updated_at = Set(Utc::now().fixed_offset());
-        active.update(&txn).await.map_err(database_error)?;
+        active.updated_at = Set(next_timestamp);
+        active.update(txn).await.map_err(database_error)?;
         let event =
             field_definition_deleted_event(tenant_id, actor_id, self.entity_type, field_key);
-        crate::registry::persist_field_definition_event(self.events.as_ref(), &txn, event.clone())
+        crate::registry::persist_field_definition_event(self.events.as_ref(), txn, event.clone())
             .await?;
-        txn.commit().await.map_err(database_error)?;
         Ok(event)
     }
 }

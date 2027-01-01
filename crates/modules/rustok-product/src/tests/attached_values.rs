@@ -38,7 +38,14 @@ impl ProductAttachedValuesWriteAdmission for TestWriteAdmission {
         _db: &DatabaseConnection,
         _transaction: &DatabaseTransaction,
         _tenant_id: Uuid,
+        authoring_locale: Option<&str>,
     ) -> Result<(), PortError> {
+        if authoring_locale.is_some_and(|locale| locale == "ar") {
+            return Err(PortError::validation(
+                "test.locale_disabled",
+                "Authoring locale disabled",
+            ));
+        }
         if self.0.load(Ordering::SeqCst) {
             Ok(())
         } else {
@@ -229,6 +236,30 @@ async fn exercise_owner_values(db: DatabaseConnection) {
     assert_eq!(unchanged.revision, 1);
     assert_eq!(SysEvents::find().count(&db).await.unwrap(), 0);
     admission.0.store(true, Ordering::SeqCst);
+    assert_eq!(
+        catalog
+            .update_attached_values(
+                write(tenant, "ar", "disabled-locale"),
+                id,
+                Some(json!({"tagline": "must not persist"})),
+            )
+            .await
+            .unwrap_err()
+            .code,
+        "test.locale_disabled"
+    );
+    assert_eq!(
+        product::Entity::find_by_id(id)
+            .one(&db)
+            .await
+            .unwrap()
+            .unwrap()
+            .revision,
+        1
+    );
+    assert_eq!(SysEvents::find().count(&db).await.unwrap(), 0);
+    // Retain the existing subsequent successful writes and all-locales clear:
+    // clearing does not carry an authoring language to the selected callback.
 
     let mut no_deadline = read_context(tenant, "en");
     no_deadline.deadline_ms = None;
@@ -367,7 +398,7 @@ async fn exercise_owner_values(db: DatabaseConnection) {
     }
 
     catalog
-        .delete_attached_values(write(tenant, "en", "delete"), id)
+        .delete_attached_values(write(tenant, "ar", "delete"), id)
         .await
         .unwrap();
     assert_eq!(

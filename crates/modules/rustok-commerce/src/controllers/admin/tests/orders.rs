@@ -28,6 +28,10 @@ async fn admin_order_transport_returns_order_with_payment_and_fulfillment() {
     };
     let shipping_option_id = Uuid::new_v4();
     let order = OrderService::new(db.clone(), mock_non_durable_event_bus())
+        .with_native_runtime(Some(rustok_order::OrderServiceRuntime::new(
+            None,
+            Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+        )))
         .create_order(
             tenant_id,
             actor_id,
@@ -211,6 +215,10 @@ async fn admin_order_transport_returns_typed_adjustments_and_totals() {
         grant_type: "direct".to_string(),
     };
     let order = OrderService::new(db.clone(), mock_non_durable_event_bus())
+        .with_native_runtime(Some(rustok_order::OrderServiceRuntime::new(
+            None,
+            Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+        )))
         .create_order(
             tenant_id,
             actor_id,
@@ -325,6 +333,10 @@ async fn admin_order_transport_returns_shipping_total_and_shipping_scoped_adjust
         grant_type: "direct".to_string(),
     };
     let order = OrderService::new(db.clone(), mock_non_durable_event_bus())
+        .with_native_runtime(Some(rustok_order::OrderServiceRuntime::new(
+            None,
+            Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+        )))
         .create_order(
             tenant_id,
             actor_id,
@@ -440,7 +452,12 @@ async fn admin_orders_transport_lists_orders_with_pagination_and_status_filter()
         scopes: vec![],
         grant_type: "direct".to_string(),
     };
-    let service = OrderService::new(db.clone(), mock_non_durable_event_bus());
+    let service = OrderService::new(db.clone(), mock_non_durable_event_bus()).with_native_runtime(
+        Some(rustok_order::OrderServiceRuntime::new(
+            None,
+            Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+        )),
+    );
     let first_order = service
         .create_order(
             tenant_id,
@@ -623,7 +640,12 @@ async fn admin_order_lifecycle_transport_marks_paid_ships_delivers_and_reads_det
         scopes: vec![],
         grant_type: "direct".to_string(),
     };
-    let service = OrderService::new(db.clone(), mock_non_durable_event_bus());
+    let service = OrderService::new(db.clone(), mock_non_durable_event_bus()).with_native_runtime(
+        Some(rustok_order::OrderServiceRuntime::new(
+            None,
+            Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+        )),
+    );
     let order = service
         .create_order(
             tenant_id,
@@ -781,7 +803,12 @@ async fn admin_order_lifecycle_transport_cancels_order() {
         scopes: vec![],
         grant_type: "direct".to_string(),
     };
-    let service = OrderService::new(db.clone(), mock_non_durable_event_bus());
+    let service = OrderService::new(db.clone(), mock_non_durable_event_bus()).with_native_runtime(
+        Some(rustok_order::OrderServiceRuntime::new(
+            None,
+            Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+        )),
+    );
     let order = service
         .create_order(
             tenant_id,

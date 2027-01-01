@@ -857,3 +857,53 @@ error mapping and bounded diagnostic facts. No raw technical string becomes a pu
 
 Rust, database/concurrency, guest capability/cookie continuity, mounted auth/tenant transitions,
 WASM and remote-port verification remain unproven. New source regressions were added, not run.
+
+
+## Selected Cart Tenant locale and transaction response (2027-01-01)
+
+CodeGraph traced `cart_fallback_locale` to ordinary add, marketplace add,
+and Cart response projection. Cart now uses its existing shipping/Region/
+Tax composition binding to select `rustok-tenant-ports` locale transaction
+authority as another independent optional slot. Host selection is shared
+with Order and Flex, with explicit withdrawal taking precedence; no
+consumer reads Tenant storage or falls back to a reconstructed default.
+The namespace locale reader remains only in Channel, pending its own cut.
+
+The exact contextual cart locale (or the selected Tenant default) is
+admitted on the existing caller transaction via `read_for_authoring_on`
+before Cart row locks and new authoring, exercising the same parent fence
+as Order. A canonical enabled locale and valid scope/default/fallback are
+required. Creation, context updates, checkout preparation, ordinary and
+marketplace line creation use this selected evidence. Existing locale
+snapshots are not rewritten when a language is disabled; historical title
+reads and locale-independent embedded settlement keep their distinctions.
+
+A single selected policy provides both authoring locale and default
+display fallback, and the response is computed on the original transaction
+before commit. All Cart mutations returning a `CartResponse` now materialize
+that response before commit, with awaited rollback for a failed projection.
+This removes the prior post-commit locale-provider error ambiguity, without
+introducing a new receipt or replay scheme. Marketplace title, immutable
+listing snapshot and readback remain one transaction. Context-free reads
+now use a read snapshot and fail closed on missing or malformed selected
+authority. Cart identity reads and external checkout settlement that do
+not return titles do not acquire a locale dependency.
+
+Test-only native fixtures explicitly select a configured language provider,
+including when asserting Tax or Shipping withdrawal; no production fallback
+is introduced. Locked metadata adds exactly Cart → Tenant, not a new
+package, migration or owner-runtime dependency.
+
+
+Verification at local HEAD `d001e1c8ff` plus worktree: **109 distinct Rust
+cases passed, zero ignored** (32 Cart unit, 2 checkout concurrency, 1
+lifecycle serialization, 70 Cart service, 2 Cart module and 2 Tenant
+ports). The real SQLite selected native fixture adds ordinary and
+marketplace titles in the newly configured script/region language, disables
+that language, refuses new ordinary and marketplace writes without changing
+the retained titles/snapshot, and proves rollback of a status change when
+readback authority is withheld. The existing shipping, tax, repricing and
+context/lifecycle tests still pass. Strict Cart and Tenant FBA layouts,
+multilingual, priced-write and GraphQL cart-read source guards, and locked
+metadata table pass: 71 owners / 48 nested ports / 104 portable pairs /
+4 DDL-only Flex root pairs.

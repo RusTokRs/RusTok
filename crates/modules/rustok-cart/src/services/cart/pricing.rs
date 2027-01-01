@@ -106,8 +106,8 @@ impl CartService {
         )
         .await?;
         reconcile_cart_shipping_state(&txn, cart_id).await?;
-        txn.commit().await?;
-        self.get_cart(tenant_id, cart_id).await
+        self.finish_with_response(txn, tenant_id, cart_id, None)
+            .await
     }
 
     pub async fn reprice_line_items(
@@ -122,8 +122,9 @@ impl CartService {
         ensure_active(&cart.status, "reprice_line_items")?;
         pricing_context.verify_locked(&txn, &cart).await?;
         if updates.is_empty() {
-            txn.commit().await?;
-            return self.get_cart(tenant_id, cart_id).await;
+            return self
+                .finish_with_response(txn, tenant_id, cart_id, None)
+                .await;
         }
         apply_pricing_updates(&txn, &cart, updates, PricingCoverage::Supplied).await?;
         recalculate_totals(
@@ -135,8 +136,8 @@ impl CartService {
         )
         .await?;
         reconcile_cart_shipping_state(&txn, cart_id).await?;
-        txn.commit().await?;
-        self.get_cart(tenant_id, cart_id).await
+        self.finish_with_response(txn, tenant_id, cart_id, None)
+            .await
     }
 }
 

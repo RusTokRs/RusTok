@@ -587,7 +587,15 @@ fn enrich_runtime_extensions_after_event_start(
                             )
                         })
                     });
-                rustok_order::OrderServiceRuntime::new(participant)
+                rustok_order::OrderServiceRuntime::new(
+                    Some(participant),
+                    ctx.shared_get::<Option<
+                        rustok_tenant_ports::SharedTenantLocalePolicyTransactionPort<
+                            sea_orm::DatabaseTransaction,
+                        >,
+                    >>()
+                    .flatten(),
+                )
             });
         ctx.shared_insert(order_runtime.clone());
         enriched.insert(order_runtime.clone());
@@ -1251,6 +1259,23 @@ pub(super) fn materialize_prepared_runtime_extensions_with_host_providers(
         }
     }
 
+    #[cfg(any(feature = "mod-flex", feature = "mod-order", feature = "mod-cart"))]
+    type Locales =
+        rustok_tenant_ports::SharedTenantLocalePolicyTransactionPort<sea_orm::DatabaseTransaction>;
+    #[cfg(any(feature = "mod-flex", feature = "mod-order", feature = "mod-cart"))]
+    if registry.contains("flex") || registry.contains("order") || registry.contains("cart") {
+        let selected = runtime_ctx
+            .shared_get::<Option<Locales>>()
+            .or_else(|| extensions.get::<Option<Locales>>().cloned())
+            .or_else(|| runtime_ctx.shared_get::<Locales>().map(Some))
+            .or_else(|| extensions.get::<Locales>().cloned().map(Some))
+            .unwrap_or_else(|| {
+                Some(rustok_tenant::in_process_tenant_locale_policy_transaction_port())
+            });
+        runtime_ctx.shared_insert(selected.clone());
+        extensions.insert(selected);
+    }
+
     #[cfg(feature = "mod-flex")]
     if let Some(donors) = extensions
         .get::<flex_ports::FlexDonorRegistry>()
@@ -1267,8 +1292,6 @@ pub(super) fn materialize_prepared_runtime_extensions_with_host_providers(
         >;
         type Admission =
             flex_ports::SharedFlexGenericDonorAdmissionPort<sea_orm::DatabaseTransaction>;
-        type Locales =
-            rustok_tenant::SharedTenantLocalePolicyTransactionPort<sea_orm::DatabaseTransaction>;
         let storage = extensions
             .get::<Storage>()
             .cloned()
@@ -1276,10 +1299,7 @@ pub(super) fn materialize_prepared_runtime_extensions_with_host_providers(
             .unwrap_or_else(|| {
                 flex::in_process_registered_generic_attached_values_transaction_port(donors.clone())
             });
-        let locale = runtime_ctx
-            .shared_get::<Locales>()
-            .or_else(|| extensions.get::<Locales>().cloned())
-            .unwrap_or_else(rustok_tenant::in_process_tenant_locale_policy_transaction_port);
+        let locale = runtime_ctx.shared_get::<Option<Locales>>().flatten();
         let admission = runtime_ctx
             .shared_get::<Admission>()
             .or_else(|| extensions.get::<Admission>().cloned())
@@ -1292,10 +1312,8 @@ pub(super) fn materialize_prepared_runtime_extensions_with_host_providers(
                 )
             });
         runtime_ctx.shared_insert(storage.clone());
-        runtime_ctx.shared_insert(locale.clone());
         runtime_ctx.shared_insert(admission.clone());
         extensions.insert(storage);
-        extensions.insert(locale);
         extensions.insert(admission);
     }
 
@@ -1440,7 +1458,8 @@ pub(super) fn materialize_prepared_runtime_extensions_with_host_providers(
             .as_ref()
             .map(|binding| CartShippingRuntime::new(binding.storefront.clone()))
             .unwrap_or_default()
-            .with_region_tax_policy(region);
+            .with_region_tax_policy(region)
+            .with_locale_policy(runtime_ctx.shared_get::<Option<Locales>>().flatten());
         let shipping = match tax {
             Some(tax) => shipping.with_tax_calculation_port(tax),
             None => shipping,
@@ -3658,9 +3677,10 @@ mod lifecycle_tests {
             .register(rustok_commerce::CommerceModule)
             .register(rustok_order::OrderModule);
         let order_runtime = rustok_order::OrderServiceRuntime::new(
-            flex::in_process_attached_values_transaction_port(
+            Some(flex::in_process_attached_values_transaction_port(
                 flex_ports::FlexDonorRegistry::default(),
-            ),
+            )),
+            Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
         );
         let events = rustok_core::events::TransactionalEventBus::new(Arc::new(
             rustok_outbox::OutboxTransport::new(ctx.db_clone()),

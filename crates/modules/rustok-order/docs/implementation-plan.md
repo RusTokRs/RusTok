@@ -299,9 +299,9 @@ digital order creation or historical reads. The canonical matrix is in
   without receiving a Flex dependency. Continue replacing remaining concrete
   Commerce → Order compatibility calls with the selected public owner contracts.
   Detached compatibility callers must explicitly select a native participant for localized use.
-  Second CodeGraph pass: classify the remaining direct Tenant default-locale SQL
-  in `load_tenant_default_locale` and move locale authority to the selected Tenant
-  contract rather than declaring Order fully migrated on layout alone.
+  Second CodeGraph pass: the [selected native Tenant locale policy](#selected-order-locale-policy-2027-01-01)
+  replaces the six actual `display_locale_on` call sites rather than declaring
+  Order fully migrated on layout alone.
   Move create preparation and localized persistence into the admitted donor
   transaction; keep metadata read resolution on one snapshot, including receipt
   replay. Do not introduce a local Flex
@@ -628,3 +628,59 @@ all unrun; source syntax/guards/formatting do not establish Rust types, SQL or r
 - [ ] Complete shipment/cancel/reopen tenant/allocation/history and stock event/outbox/Index
   convergence; this return-identity slice does not prove historical unit movements or authorize
   automatic backfill, compensation, identity rotation or metadata repair.
+
+
+## Selected Order locale policy (2027-01-01)
+
+CodeGraph traced the only six consumers of the former base display-locale
+helper: create, default get/list, deliver, cancel and other lifecycle
+transitions. Order now imports `rustok-tenant-ports` rather than reading
+the Tenant table via `rustok-api::storage_namespace`. The unused
+`display_locale_on` helper was removed; other Cart/Channel namespace
+read consumers remain separate work. Host composition and financial-event
+composition bind one selected optional locale policy and selected optional
+Flex storage participant in `OrderServiceRuntime`. A withdrawn locale
+provider is not reconstructed by the owner.
+
+Fresh Order create selects `read_for_authoring_on` on the original write
+transaction before the schema generation/Order effects. Tenant owns the
+live active-parent fence: shared locks permit multiple authoring transactions
+while conflicting with exclusive locale replacement/deactivation; SQLite
+uses its existing write admission. Selected policy verifies tenant,
+nonnegative revision and enabled exact default; explicit authoring tags
+must be valid canonical runtime languages and enabled in that same
+projection. Invalid or disabled locale, missing/foreign/unavailable provider
+and timeout deny creation. Default get/list and missing historical lifecycle
+locale use the selected read-only transaction projection; saved locale
+metadata and explicitly contextual reads retain their existing historical
+behavior. Existing checkout/owner receipts, transaction/Outbox semantics and
+all-locales cleanup are not changed. Tests without Tenant storage explicitly
+select a configured test policy; no production default or local owner is
+constructed. The native real Tenant fixture exercises the selected
+authoring and read path.
+
+
+Verification at local HEAD `d001e1c8ff` plus worktree: **131 distinct Rust
+cases passed; four ignored** (Order unit, checkout completion/identity,
+module, lifecycle and service suites, plus Tenant unit, SQLite integration,
+module and portable tests). The real native SQLite Order fixture inserts
+a script/region default, verifies the exact persisted line-title locale,
+disables another language, refuses disabled/unknown/malformed language or
+withdrawn policy without an additional Order, continues explicit contextual
+read, confirms the existing Order and refuses new creation after Tenant
+deactivation. The compensation fixture still proves effect rejection,
+rollback and exact replay with an explicitly selected policy. Existing
+Root Tenant migration already existed in the owner list but its dependency
+descriptor was missing; restored the exact predecessor descriptor and
+strengthened the stale count fixture without any new migration DDL.
+Strict Order/Tenant FBA layout, locked metadata and selected source guards
+passed: 71 owners / 48 ports / 103 portable pairs / 4 historical Flex
+DDL-only root pairs. Direct owner runtime pair count remains zero.
+The locked `mod-commerce,mod-flex` production server and Commerce admin
+SSR library typechecks passed, together with affected Commerce checkout,
+compensation, GraphQL parity, cancellation, inventory/adoption and returns
+fixtures, Payment service fixture, both migration smoke fixtures, and the
+selected Flex Standalone and server module-surface targets. These wider
+integration fixtures were compiled, not executed; the 131-case local
+packet above is the execution evidence. No live PostgreSQL or independent
+deployed profile acceptance was performed.

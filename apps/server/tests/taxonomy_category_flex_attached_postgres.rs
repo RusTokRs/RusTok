@@ -95,6 +95,13 @@ async fn category_flex_transport_roundtrips_real_owner_and_hard_delete_cleans_va
                 "INSERT INTO tenants (id, name, slug) VALUES ($1, $2, $3)",
                 [id.into(), name.into(), slug.into()],
             )).await?;
+            for (locale, is_default) in [("en", true), ("ar", false)] {
+                db.execute_raw(Statement::from_sql_and_values(
+                    DbBackend::Postgres,
+                    "INSERT INTO tenant_locales (id, tenant_id, locale, name, native_name, is_default, is_enabled, policy_revision) VALUES ($1,$2,$3,$3,$3,$4,true,1)",
+                    [Uuid::new_v4().into(), id.into(), locale.into(), is_default.into()],
+                )).await?;
+            }
         }
     let taxonomy = TaxonomyService::new(db.clone());
     let category_id = create_term(
@@ -129,7 +136,7 @@ async fn category_flex_transport_roundtrips_real_owner_and_hard_delete_cleans_va
         .await
         .expect("localized Category definition should create");
 
-    let adapter = FlexAttachedValuesGraphqlAdapter::new(db.clone());
+    let adapter = FlexAttachedValuesGraphqlAdapter::new(db.clone(), Some(rustok_tenant::in_process_tenant_locale_policy_transaction_port()));
     let context = |locale| {
         PortContext::new(
             tenant_id.to_string(),
@@ -162,6 +169,27 @@ async fn category_flex_transport_roundtrips_real_owner_and_hard_delete_cleans_va
         .expect("Arabic Category values should resolve");
     assert_eq!(arabic, json!({"badge": "gold", "tagline": "مرحبا"}));
 
+    // Withdrawal and language deactivation cannot change the retained
+    // Arabic row or the shared badge. Exact display/storage access remains.
+    let withheld = FlexAttachedValuesGraphqlAdapter::new(db.clone(), None);
+    assert!(matches!(
+        withheld.update_values(context("ar"), TAXONOMY_CATEGORY_ENTITY_TYPE, category_id,
+            Some(json!({"tagline": "must not persist"}))).await,
+        Err(AttachedValuesCommandError::Owner(error)) if error.code == "flex.donor_locale_unavailable"
+    ));
+    db.execute_raw(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        "UPDATE tenant_locales SET is_enabled = CASE WHEN locale = 'ar' THEN false ELSE is_enabled END,
+         policy_revision = 2 WHERE tenant_id = $1",
+        [tenant_id.into()],
+    )).await?;
+    assert!(matches!(
+        adapter.update_values(context("ar"), TAXONOMY_CATEGORY_ENTITY_TYPE, category_id,
+            Some(json!({"tagline": "must not persist"}))).await,
+        Err(AttachedValuesCommandError::Owner(error)) if error.code == "tenant.locale_disabled"
+    ));
+    assert_eq!(adapter.resolve_values(context("ar"), TAXONOMY_CATEGORY_ENTITY_TYPE, category_id, "en").await?,
+        Some(json!({"badge": "gold", "tagline": "مرحبا"})));
     let fallback = adapter
         .resolve_values(
             PortContext::new(
