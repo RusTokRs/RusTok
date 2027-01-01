@@ -8,6 +8,10 @@ on:
       - 'apps/next-frontend/src/shared/security/**'
       - 'apps/next-frontend/src/app/layout.tsx'
       - 'apps/next-frontend/src/app/not-found.tsx'
+      - 'apps/next-frontend/src/styles/globals.css'
+      - 'apps/next-frontend/packages/rustok-pages/src/components/landing-host.css'
+      - 'apps/next-frontend/packages/rustok-pages/src/pages-frontend.test.mjs'
+      - 'apps/next-frontend/tests/e2e/fly-react-integration.spec.ts'
       - 'apps/next-frontend/packages/rustok-pages/src/components/page-builder-content.tsx'
       - 'apps/next-frontend/packages/rustok-pages/src/components/published-landing-styles.tsx'
       - 'apps/next-frontend/packages/rustok-pages/src/components/published-section-home.tsx'
@@ -55,6 +59,8 @@ jobs:
         run: node ../../scripts/verify/verify-csp-next-style-boundary.mjs
       - name: Install dependencies
         run: npm ci --no-audit --no-fund
+      - name: Verify Pages owner frontend contracts
+        run: npm run test:pages
       - name: Typecheck the storefront
         run: npm run typecheck
       - name: Build the storefront
@@ -66,4 +72,6 @@ jobs:
       - name: Install Chromium
         run: npx --no-install playwright install --with-deps chromium
       - name: Verify focused Chromium CSP navigation and refusal cases
-        run: npm run test:e2e:fly-host -- --grep "production CSP|Blog composes|assigned site root"
+        run: npm run test:e2e:fly-host -- --grep "production CSP|Blog composes|assigned site root|Forum heading fallback|shared demo links open the canonical Forum FAQ"
+      - name: Verify mounted React landing capability guards
+        run: npm run test:e2e:fly -- --grep "the React landing uses|a capability disable updates"

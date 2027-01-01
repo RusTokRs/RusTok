@@ -79,11 +79,13 @@ test('production CSP keeps published Forum styles active across client navigatio
   const topicMarker = page.locator('[data-testid="topic-layout-marker"]:visible');
   const faq = page.getByRole('link', { name: faqTitle, exact: true });
   await expect(faq).toHaveAttribute('href', faqPath);
-  await expect(layoutStyle).toHaveCount(1);
-  await expect.poll(() => layoutStyle.evaluate((element, expected) => {
-    const style = element as HTMLStyleElement;
-    return style.nonce === expected && Boolean(style.sheet);
-  }, documentNonce)).toBe(true);
+  const visibleLanding = page.locator('[data-rustok-forum-layout-host] .fly-page-container:visible');
+  await expect(visibleLanding).toHaveCount(1);
+  await expect(visibleLanding).toHaveCSS('isolation', 'isolate');
+  await expect(visibleLanding).toHaveCSS('contain', 'layout style');
+  // The fixture index has no authored CSS. Host containment is bundled, so
+  // the document needs no inline style element for this publication.
+  await expect(layoutStyle).toHaveCount(0);
   expect(await enforcedCspViolations(page)).toEqual([]);
 
   await faq.click();
@@ -92,6 +94,8 @@ test('production CSP keeps published Forum styles active across client navigatio
   // actually rendered to the customer, never a positional first match.
   await expect(topicMarker).toHaveCount(1);
   await expect(topicMarker).toHaveCSS('color', 'rgb(20, 30, 40)');
+  await expect(visibleLanding).toHaveCSS('contain', 'layout style');
+  await expect(visibleLanding).toHaveCSS('isolation', 'isolate');
   await expect(page.getByRole('heading', { name: faqTitle, level: 1 })).toBeVisible();
   expect(await page.evaluate(() => performance.timeOrigin)).toBe(documentTimeOrigin);
   await expect(layoutStyle).toHaveCount(1);
@@ -109,6 +113,8 @@ test('production CSP keeps published Forum styles active across client navigatio
   // actually rendered to the customer, never a positional first match.
   await expect(topicMarker).toHaveCount(1);
   await expect(topicMarker).toHaveCSS('color', 'rgb(20, 30, 40)');
+  await expect(visibleLanding).toHaveCSS('contain', 'layout style');
+  await expect(visibleLanding).toHaveCSS('isolation', 'isolate');
   await expect(layoutStyle).toHaveCount(1);
   await expect.poll(() => layoutStyle.evaluate((element, expected) => {
     const style = element as HTMLStyleElement;
@@ -200,6 +206,9 @@ test('Blog composes the published Page Builder homepage and the owner archive', 
   // Production streaming may include a second, hidden copy of the landing.
   const published = page.getByRole('heading', { name: 'Published Blog smoke homepage', exact: true });
   await expect(published).toBeVisible();
+  const blogLanding = page.locator('.fly-page-container:visible').filter({ has: published });
+  await expect(blogLanding).toHaveCSS('contain', 'layout style');
+  await expect(blogLanding.locator('style[data-fly-landing-styles="true"]')).toHaveCount(0);
   const archive = page.getByRole('link', { name: 'Browse the smoke archive', exact: true });
   await expect(archive).toHaveAttribute('href', '/en/blog?view=archive');
   await archive.click();
@@ -284,10 +293,12 @@ test('shared demo links open the canonical Forum FAQ and its accepted reply', as
   await expect(page).toHaveURL(/\/ru\/modules\/forum$/);
   const faq = page.getByRole('link', { name: faqTitle, exact: true });
   await expect(faq).toHaveAttribute('href', faqPath);
-  const homeStyle = page.locator('[data-rustok-forum-layout-host] style[data-fly-landing-styles="true"]');
-  const documentNonce = await homeStyle.evaluate(element => (element as HTMLStyleElement).nonce);
+  const forumLanding = page.locator('[data-rustok-forum-layout-host] .fly-page-container:visible');
+  await expect(forumLanding).toHaveCount(1);
+  await expect(forumLanding).toHaveCSS('contain', 'layout style');
+  await expect(forumLanding.locator('style[data-fly-landing-styles="true"]')).toHaveCount(0);
+  const documentNonce = await page.locator('script[nonce]').first().evaluate(element => (element as HTMLScriptElement).nonce);
   expect(Boolean(documentNonce), 'initial Forum document has CSP nonce').toBe(true);
-  expect(await homeStyle.evaluate(element => Boolean((element as HTMLStyleElement).sheet))).toBe(true);
   const documentTimeOrigin = await page.evaluate(() => performance.timeOrigin);
   await faq.click();
   await expect(page).toHaveURL(new RegExp(faqPath + '$'));
@@ -322,13 +333,11 @@ test('shared demo links open the canonical Forum FAQ and its accepted reply', as
 });
 
 test('Forum heading fallback is visible until its matching owner heading renders', async ({ page }) => {
-  const nextSource = await readFile(resolve(process.cwd(),
-    'packages/rustok-pages/src/components/page-builder-content.tsx'), 'utf8');
+  const nextCss = await readFile(resolve(process.cwd(),
+    'packages/rustok-pages/src/components/landing-host.css'), 'utf8');
   const nativeSource = await readFile(resolve(process.cwd(),
     '../../crates/modules/rustok-page-builder/storefront/src/lib.rs'), 'utf8');
-  // Use the actual host-owned CSS constants, not a copied selector.
-  const nextDeclaration = nextSource.split('const FORUM_HEADING_CSS =')[1].split(';')[0];
-  const nextCss = Array.from(nextDeclaration.matchAll(/"([^"]*)"/g), match => match[1]).join('');
+  // Read the actual package stylesheet and Rust-owned CSS, not a copied selector.
   const nativeCss = nativeSource.match(/const FORUM_HEADING_CSS: &str = "([^"]+)";/)?.[1] ?? '';
   for (const [css, markup] of [
     [nextCss, '<div data-rustok-forum-layout-host><div><div class="fly-page-container"><div data-fly-page-body>BODY</div></div></div><div id="owner"></div></div>'],

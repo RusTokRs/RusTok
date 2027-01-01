@@ -23,6 +23,7 @@ const webpack = require('next/dist/compiled/webpack/webpack').webpack as (
 ) => void;
 let output = '';
 let bundle = '';
+let landingHostCss = '';
 
 test.beforeAll(async () => {
   output = await mkdtemp(join(tmpdir(), 'fly-react-harness-'));
@@ -54,13 +55,17 @@ test.beforeAll(async () => {
     else done();
   }));
   bundle = await readFile(join(output, 'bundle.js'), 'utf8');
+  landingHostCss = await readFile(join(root, 'packages/rustok-pages/src/components/landing-host.css'), 'utf8');
 });
 
 test.afterAll(async () => { if (output) await rm(output, { recursive: true, force: true }); });
 
 async function mount(page: Page) {
   await page.route('https://react.test/**', (route) => route.fulfill({
-    contentType: 'text/html', body: '<!doctype html><html><body><div id="app"></div></body></html>',
+    contentType: 'text/html', body: '<!doctype html><html><head><link rel="stylesheet" href="/landing-host.css"></head><body><div id="app"></div></body></html>',
+  }));
+  await page.route('https://react.test/landing-host.css', (route) => route.fulfill({
+    contentType: 'text/css', body: landingHostCss,
   }));
   await page.goto('https://react.test/ru/pages/landing');
   await page.addScriptTag({ content: bundle });

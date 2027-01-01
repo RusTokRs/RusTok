@@ -269,6 +269,19 @@ test("the storefront route renders the landing of the page read and nothing else
   }
 });
 
+test("host rules are static and an empty authored stylesheet needs no inline style", async () => {
+  const component = await readFile(new URL("./components/page-builder-content.tsx", import.meta.url), "utf8");
+  const stylesheet = await readFile(new URL("./components/landing-host.css", import.meta.url), "utf8");
+  const globals = await readFile(new URL("../../../src/styles/globals.css", import.meta.url), "utf8");
+  assert.equal(scopeLandingCss("  \n\t "), "");
+  assert.match(component, /scopedCss \? <PublishedLandingStyles css=\{scopedCss\} requestNonce=\{nonce\} \/> : null/);
+  assert.doesNotMatch(component, /LANDING_CONTAINMENT_CSS|LANDING_CAPABILITY_CSS|FORUM_HEADING_CSS/);
+  assert.ok(globals.includes('@import "../../packages/rustok-pages/src/components/landing-host.css";'));
+  assert.ok(stylesheet.includes("contain: style layout !important"));
+  assert.ok(stylesheet.includes("isolation: isolate !important"));
+  assert.ok(stylesheet.includes("@layer rustok-landing-host"));
+});
+
 test("scopeLandingCss wraps and remaps root body/html selectors to :scope", () => {
   const raw = `body { margin: 0; background: #fff; }
 html, body { height: 100%; }
