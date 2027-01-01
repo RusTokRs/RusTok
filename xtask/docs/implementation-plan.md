@@ -1425,6 +1425,27 @@ refused. Two queued candidates and the original serving composition remained
 unchanged. This is a local signature fixture, not production KMS/Cosign
 evidence or activation. No general tests or old-format compatibility path.
 
+**Scoped exact-case regression verification, 2027-01-01.** PR
+[#4960](https://github.com/RusTokRs/RusTok/pull/4960), base `8031f223`:
+`--generated-native-control-plane-api-tests-only --postgres` passed both
+exact governance and candidate cases (2/2) on implementation head
+`4efed105d4bee10b591b6f872c2d43ab0ade6b4e`, snapshot
+`d4066b0dc754d18cc9e106eeb35e0aa44d3ceb1a43d2b9c2ed64037d417656f0`.
+The first publication run reproduced PostgreSQL `2BP01` at the populated
+rollback fixture because the newer install-grant table references admissions.
+After correcting the fixture order and asserting the exact nonempty intent
+and receipt migration errors, the unchanged named
+`--generated-native-server-publication-tests-only --postgres` case passed
+(1/1) on `db9af72127bfa1310b73c38e7ed8c3d79d2819bd`, snapshot
+`1e39c0df91a3b1e9c23a987818e3cef9bb7e706aca473e07bce1b8fd82378a0b`.
+Both runs exited 0 on private PostgreSQL 17.12; the final database catalog
+contained only `postgres`, `template0` and `template1`, and the server was
+stopped. The three exact xtask regressions, six CLI preview/refusal controls,
+changed-file formatting and fixture syntax rerun passed. The change between
+the two tested heads affects only the publication fixture and documentation;
+no production migrations, workspace tests, full scaffold matrix or release
+activation were run. This evidence record is documentation only.
+
 
 ### Native signature verification of an exact OCI referrer
 
