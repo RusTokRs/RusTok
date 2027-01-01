@@ -126,15 +126,18 @@ test("a client-supplied nonce cannot control the enforced policy", async () => {
 });
 
 test("HTML 404 responses, including dotted paths, receive the strict policy", async () => {
-  const plainPath = await fetchHtml("/__csp-runtime-test-not-found__");
+  // A single segment under a locale is a real dynamic section-alias route.
+  // Its streamed notFound() can have already committed the HTTP status.
+  // Probe an actually unmatched route, not an unresolved owner alias.
+  const plainPath = await fetchHtml("/en/__csp-runtime-test-not-found__/missing");
   await assertNonceResponse(plainPath, { status: 404 });
 
-  const dottedPath = await fetchHtml("/__csp-runtime-test-not-found__.html");
+  const dottedPath = await fetchHtml("/en/__csp-runtime-test-not-found__/missing.html");
   await assertNonceResponse(dottedPath, { status: 404 });
 });
 
 test("document navigation cannot bypass strict CSP with conflicting fetch hints", async () => {
-  const path = "/__csp-runtime-test-not-found__.html";
+  const path = "/en/__csp-runtime-test-not-found__/missing.html";
   const conflicting = await fetchHtml(path, { "sec-fetch-dest": "image" });
   await assertNonceResponse(conflicting, { status: 404 });
 
