@@ -159,7 +159,11 @@ impl SearchFixture {
                     correlation_id: Uuid::new_v4().to_string(),
                 });
             match channel_id {
-                Some(id) => request.data(super::public_policy::site_admission(tenant_id, id, "main", if locale == "en" { &["en"] } else { &["en", locale] }, "en")),
+                Some(id) => {
+                    let enabled = ["en", locale];
+                    let enabled = if locale == "en" { &enabled[..1] } else { &enabled[..] };
+                    request.data(super::public_policy::site_admission(tenant_id, id, "main", enabled, "en"))
+                },
                 None => request,
             }
         };
