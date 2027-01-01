@@ -520,8 +520,12 @@ async fn assert_public_graphql_contract(db: DatabaseConnection) {
 
     let french: PublicRecord = success(allowed.execute(localized("fr", "en", Some(site_admission(tenant, PUBLIC_CHANNEL, "main", &["en", "fr"], "en")))).await, PATH);
     assert_eq!(french.title, "Published French");
-    let english: PublicRecord = success(allowed.execute(localized("fr", "en", Some(site_admission(tenant, PUBLIC_CHANNEL, "main", &["en"], "en")))).await, PATH);
-    assert_eq!(english.title, "Published", "generated native public GraphQL Channel locale admission");
+    let english = allowed.execute(localized("fr", "en", Some(site_admission(tenant, PUBLIC_CHANNEL, "main", &["en"], "en")))).await;
+    assert!(english.errors.is_empty(), "{:?}", english.errors);
+    // A raw-preference regression can also become null because the exact
+    // detail guard rejects the unadmitted locale. Assert the wire result
+    // directly so either wrong title or missing data fails at this contract.
+    assert_eq!(english.data.into_json().unwrap()["storefront__MODULE_STEM__Record"]["title"].as_str(), Some("Published"), "generated native public GraphQL Channel locale admission");
     let de_only = site_admission(tenant, PUBLIC_CHANNEL, "main", &["de"], "de");
     let no_copy = allowed.execute(localized("fr", "de", Some(de_only))).await;
     assert!(no_copy.errors.is_empty(), "{:?}", no_copy.errors);
